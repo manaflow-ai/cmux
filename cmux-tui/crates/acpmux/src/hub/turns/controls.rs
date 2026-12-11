@@ -64,6 +64,19 @@ impl Hub {
         let asked_mode = (m == method::SESSION_SET_MODE)
             .then(|| params.get("modeId").and_then(Value::as_str).map(str::to_owned))
             .flatten();
+        // Translate cmux's synthetic full-access mode (e.g. Antigravity `full-access`) to the
+        // harness's backing mode (`auto`) on the wire.
+        let wire_mode = asked_mode.as_deref().and_then(|asked| {
+            let meta = session.meta();
+            let family = crate::web_modes::family_of(&meta);
+            super::start_mode::standin_wire_mode(&family, &meta, asked).map(str::to_owned)
+        });
+        let _synthetic_guard = (wire_mode.is_some()
+            && asked_mode.as_deref() == Some(super::start_mode::SYNTHETIC_FULL_ACCESS_ID))
+        .then(|| session.begin_synthetic_full_access());
+        if let Some(wire) = &wire_mode {
+            params["modeId"] = Value::String(wire.clone());
+        }
         // A mode picked through the harness's `mode` option (Claude Code's, or a harness whose
         // mode is only that option).
         let asked_option_mode = (m == method::SESSION_SET_CONFIG_OPTION
@@ -120,15 +133,21 @@ impl Hub {
                 if let Some(opts) = res.get("configOptions").filter(|o| o.is_array()) {
                     writes.push(ModeWrite::ConfigOptions(opts.clone()));
                 }
-                if let Some(mode) = reported.or_else(|| asked_mode.clone().map(Value::String)) {
+                let effective = match (&asked_mode, &wire_mode, &reported) {
+                    (Some(asked), Some(wire), Some(Value::String(rep))) if rep == wire => {
+                        Some(Value::String(asked.clone()))
+                    }
+                    (Some(asked), Some(_), None) => Some(Value::String(asked.clone())),
+                    _ => reported.or_else(|| asked_mode.clone().map(Value::String)),
+                };
+                if let Some(mode) = effective {
                     writes.push(ModeWrite::CurrentMode(mode));
+                }
+                if let Some(asked) = asked_mode {
+                    writes.push(ModeWrite::MarkSetByCmux(asked));
                 }
                 if !writes.is_empty() {
                     self.write_mode_state(session, writes);
-                }
-                let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-                if asked_mode.is_some() && crate::web_modes::mode_of(&meta) == asked_mode {
-                    meta.mode_set_by_cmux = asked_mode;
                 }
             }
             method::SESSION_SET_CONFIG_OPTION => {
@@ -144,22 +163,17 @@ impl Hub {
                 {
                     writes.push(ModeWrite::CurrentMode(mode));
                 }
-                if !writes.is_empty() {
-                    self.write_mode_state(session, writes);
-                }
                 // A mode picked through its option is cmux's as a `set_mode` one is, once the
                 // harness runs it (`trust_wait.rs` `full_access_by_cmux`).
                 if let Some(mode) = &asked_option_mode {
-                    let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
-                    if crate::web_modes::mode_of(&meta).as_deref() == Some(mode.as_str()) {
-                        meta.mode_set_by_cmux = Some(mode.clone());
-                    }
+                    writes.push(ModeWrite::MarkSetByCmux(mode.clone()));
+                }
+                if !writes.is_empty() {
+                    self.write_mode_state(session, writes);
                 }
             }
             method::SESSION_SET_MODEL => {
-                if let Some(models) = res.get("models") {
-                    session.meta.lock().unwrap().models = Some(models.clone());
-                }
+                self.absorb_session_response(session, &res);
             }
             _ => {}
         }
@@ -330,6 +344,7 @@ impl Hub {
         // start's model) as the catalog names it: `fable-5.2` runs as `claude-fable-5-2`.
         let model_id = &self.rewrite_session_model(session, model_id, "set_model").await?;
         let model_id = model_id.as_str();
+        crate::lockdown::check_model(model_id)?;
         // A harness that takes its model on the command line or in env
         // gets it at the next spawn: record it and drop the current process.
         // Same test as `new_session`: the profile, its defaults' env, or the

@@ -18,6 +18,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[path = "readiness_tests.rs"]
+mod readiness_tests;
+
 fn jws(payload: &Value) -> String {
     format!(
         "eyJhbGciOiJFUzI1NiJ9.{}.c2ln",
@@ -571,13 +574,12 @@ fn a_fresh_install_reads_the_helpers_grants_once_before_any_share() {
 }
 
 #[test]
-fn the_joins_install_mark_and_status_are_read_from_its_files() {
+fn the_joins_install_and_mark_are_read_from_its_files() {
     use std::os::unix::fs::PermissionsExt;
     let home = tempfile::tempdir().unwrap();
     let join = home.path().join("screen-sharing");
     assert_eq!(helper::installed(home.path()), None);
     assert!(!helper::share_by_join_here(home.path()));
-    assert_eq!(helper::status(home.path()), None);
     let app = join.join("com.cmuxterm.app.screen-sharing/cmux Screen Sharing.app");
     std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
     std::fs::write(app.join("Contents/MacOS/cmux-screen-sharing"), b"").unwrap();
@@ -586,11 +588,6 @@ fn the_joins_install_mark_and_status_are_read_from_its_files() {
         helper::installed(home.path()),
         Some(app.join("Contents/MacOS/cmux-screen-sharing"))
     );
-    let status = json!({"schema": "cmux.screen-share.status/1", "state": "granted"});
-    std::fs::write(join.join("status.json"), status.to_string()).unwrap();
-    assert_eq!(helper::status(home.path()), Some(status));
-    std::fs::write(join.join("status.json"), r#"{"schema":"other"}"#).unwrap();
-    assert_eq!(helper::status(home.path()), None);
     // A join by signing in here never asks the hub to share; any other join, or the mark, does.
     std::fs::set_permissions(home.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let credential = |joined_by: Option<&str>| {
@@ -718,6 +715,8 @@ fn answer_one(
     if target.starts_with("/v1/auth/machine") {
         let expires = cmux_hub_host::hub::now_ms() + 3_600_000;
         reply(&mut out, json!({"session": "sess", "userId": "p:u", "expiresAt": expires}));
+    } else if target.starts_with("/v1/devices/") && target.ends_with("/screen-share") {
+        readiness_tests::answer_put(&mut out, body, sent);
     } else if let (Some(sid), true) = (session, target.contains("/end")) {
         let reason: Value = serde_json::from_slice(&body).unwrap();
         ends.lock().unwrap().push((sid.to_owned(), reason["reason"].as_str().unwrap().to_owned()));
@@ -1464,6 +1463,22 @@ fn the_device_hub_tells_a_mesh_host_s_screen_by_its_name() {
     assert_eq!(shared.device_hub_of("mac"), Some(json!({"listed": false})));
 }
 
+/// A `peers` row's lookup keys its own name only, whatever the hub lists: keying every record per
+/// row was most of `_acpmux/status`'s CPU on a Mac whose hub listed a large fleet (2026-11-29).
+#[test]
+fn a_device_hub_lookup_keys_one_name_however_many_the_hub_lists() {
+    let home = tempfile::tempdir().unwrap();
+    let shared = shared(home.path());
+    let devices: Vec<Value> = (0..500)
+        .map(|n| json!({"id": format!("d{n}"), "name": format!("Lane {n}"), "platform": "linux"}))
+        .collect();
+    shared.set_devices(&json!({"devices": devices}));
+    let before = super::state::HOST_KEYS.with(std::cell::Cell::get);
+    assert_eq!(shared.device_hub_of("lane-499").unwrap()["id"], "d499");
+    assert_eq!(shared.device_hub_of("lane-500"), Some(json!({"listed": false})));
+    assert_eq!(super::state::HOST_KEYS.with(std::cell::Cell::get) - before, 2);
+}
+
 /// A Mac's screen host registers its computer name ("Studio One"); the mesh lists its host label
 /// (`studio-one`). Both name the same machine.
 #[test]
@@ -1638,4 +1653,50 @@ fn a_stopped_link_offers_no_account_so_the_app_keeps_its_own_device() {
     let (stopped, _) = ask(&shared, json!({"id": 2, "method": "device.identity"}));
     assert_eq!(stopped["ok"], true);
     assert!(stopped["result"].get("user_id").is_none());
+}
+
+/// An idle daemon on a machine not joined read the join every minute (daemon_idle on the fleet,
+/// 2026-11-29: `share-host-join-wait` ran at 60 s, a tokio worker and the stall watch with it, in
+/// a test that allows each thread one window of six). Watched, the check waits for a change of the
+/// join's files or a [`super::recheck`], with no timer.
+#[tokio::test(start_paused = true)]
+async fn idle_wake_a_watched_join_check_has_no_timer() {
+    // Its own wake: the daemon's RECHECK holds a wake any test's `share-host status` stored
+    // (feat-cmux-next run 46408231570 woke here at once).
+    let recheck = tokio::sync::Notify::new();
+    let waited =
+        tokio::time::timeout(Duration::from_secs(24 * 3600), super::join_check_on(&recheck, true))
+            .await;
+    assert!(waited.is_err(), "the watched join check woke on a timer");
+    recheck.notify_one();
+    // timeout: a test's bound on a wake the notify above makes immediate; past it the test fails.
+    let woke = tokio::time::timeout(Duration::from_secs(1), super::join_check_on(&recheck, true));
+    assert!(woke.await.is_ok(), "a recheck did not wake the watched join check");
+}
+
+/// A join written while the daemon runs (`acpmux machine join` writes the credential by rename)
+/// wakes the check; a write of another file in the home does not.
+#[cfg(target_os = "macos")]
+#[test]
+fn idle_wake_a_join_written_wakes_the_join_watch_and_other_files_do_not() {
+    let home = tempfile::tempdir().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _watch = super::watch_join(home.path(), move || {
+        let _ = tx.send(());
+    })
+    .expect("the join's files are watched");
+    std::fs::write(home.path().join("store.json"), b"{}").unwrap();
+    assert!(
+        rx.recv_timeout(Duration::from_millis(500)).is_err(),
+        "a write of another file woke the join check"
+    );
+    let staged = home.path().join("machine-credential.json.tmp");
+    std::fs::write(&staged, b"{}").unwrap();
+    std::fs::rename(&staged, home.path().join(crate::machine_record::CREDENTIAL_FILE)).unwrap();
+    assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok(), "a new join did not wake the check");
+    std::fs::remove_file(home.path().join(crate::machine_record::CREDENTIAL_FILE)).unwrap();
+    assert!(
+        rx.recv_timeout(Duration::from_secs(5)).is_ok(),
+        "a removed join did not wake the check"
+    );
 }

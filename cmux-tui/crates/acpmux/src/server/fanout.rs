@@ -94,13 +94,15 @@ pub(super) fn deliver_once(hub: &Arc<Hub>, conn: &Arc<Conn>, ev: crate::hub::Hub
     tests::panic_if_marked(&ev.session_id);
     #[cfg(test)]
     tests::count_wake(conn);
-    let row = ev.row.clone();
+    let (row, line, params) = (ev.row.clone(), ev.update_line.clone(), ev.event_params.clone());
     deliver(hub, conn, ev);
     // Queued what this connection owes for it: the last connection to get here times the
-    // event's fan-out (`gauges.fanout`) and lets go of the rows kept for the others
-    // (`SharedRow`).
+    // event's fan-out (`gauges.fanout`) and lets go of the rows, line and params kept for the
+    // others (`SharedRow`, `Shared`).
     if row.fanout.taken() {
         row.release();
+        line.release();
+        params.release();
     }
 }
 
@@ -155,8 +157,9 @@ pub(super) fn start(
                 }
                 note = harnesses.recv() => {
                     match note {
+                        // A hidden page hears it when it shows (`hidden_list.rs`).
                         Ok(note) if conn.watch_all.load(Ordering::SeqCst) => {
-                            harness_admin::watch_note(&conn, note)
+                            conn.watch_note_or_owe(note);
                         }
                         // Lagged: a newer change follows with the full list.
                         Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
@@ -171,11 +174,21 @@ pub(super) fn start(
                     let hears = !super::view::a_link(&conn)
                         && conn.watch_all.load(Ordering::SeqCst);
                     match note {
-                        Ok(note) if hears => harness_admin::watch_note(&conn, note),
+                        Ok(note) if hears => {
+                            if conn.is_list_hidden() {
+                                conn.rows_left_out.fetch_add(1, Ordering::SeqCst);
+                            } else {
+                                harness_admin::watch_note(&conn, note);
+                            }
+                        }
                         // Fell behind: a note carries one change, so each peer's last one again.
                         Err(broadcast::error::RecvError::Lagged(_)) if hears => {
-                            for note in hub.peer_states().snapshot() {
-                                harness_admin::watch_note(&conn, note);
+                            if conn.is_list_hidden() {
+                                conn.rows_left_out.fetch_add(1, Ordering::SeqCst);
+                            } else {
+                                for note in hub.peer_states().snapshot() {
+                                    harness_admin::watch_note(&conn, note);
+                                }
                             }
                         }
                         Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}

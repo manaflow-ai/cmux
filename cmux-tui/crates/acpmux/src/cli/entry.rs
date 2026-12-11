@@ -4,21 +4,18 @@
 //! daemon is started with (`<current exe> <prefix…> daemon run`).
 
 use crate::cli::command::{Cli, Command, aliases, flatten};
-use crate::cli::errors;
-use crate::cli::one_shot::{ONE_SHOT_WORKERS, one_shot_kind, workers_for};
+use crate::cli::command_daemon::DaemonRunArgs;
+#[cfg(test)]
+use crate::cli::one_shot::ONE_SHOT_WORKERS;
+use crate::cli::one_shot::{one_shot_kind, workers_for};
 use crate::cli::run::run_client;
 use crate::daemon::{DaemonOptions, connect};
+use crate::errors;
 use anyhow::Result;
 use clap::{CommandFactory, FromArgMatches, Subcommand};
 use std::ffi::OsString;
 
 static ORIGINAL_ARGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-static PROGRAM: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-
-/// The command the caller used, for follow-up commands printed by the CLI.
-pub(crate) fn program() -> &'static str {
-    PROGRAM.get().map_or("acpmux", String::as_str)
-}
 
 /// The engine arguments, with the executable or cmux scope removed.
 pub(crate) fn original_args() -> Option<&'static [String]> {
@@ -71,6 +68,32 @@ pub unsafe fn process_main() -> Result<()> {
     main(std::env::args_os().skip(1).collect(), Invocation::default())
 }
 
+/// Runs this process again (`execv`, same pid, same argv and descriptors) without the keys
+/// [`crate::config::daemon_start_scrub`] names, when `args` is `daemon run` and the env holds
+/// any. The env goes in the new image's exec, so nothing mutates this process's own env while
+/// another thread may read it. An exec that fails is logged on stderr and the daemon runs on:
+/// its children still drop the keys (`agent/command.rs`, `mcp_gateway::server_env`).
+#[cfg(unix)]
+fn daemon_run_without_turn_scope(args: &[OsString]) {
+    use std::os::unix::process::CommandExt as _;
+    let drop = crate::config::daemon_start_scrub(args, std::env::vars_os().map(|(k, _)| k));
+    if drop.is_empty() {
+        return;
+    }
+    let mut argv = std::env::args_os();
+    let (Some(argv0), Ok(exe)) = (argv.next(), std::env::current_exe()) else { return };
+    let mut command = std::process::Command::new(exe);
+    command.arg0(argv0).args(argv);
+    for key in &drop {
+        command.env_remove(key);
+    }
+    let error = command.exec();
+    eprintln!(
+        "acpmux daemon: could not start again without {}: {error}",
+        drop.iter().map(|k| k.to_string_lossy()).collect::<Vec<_>>().join(", ")
+    );
+}
+
 /// Run the acpmux command line. `args` excludes the program name.
 pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     // A launcher can hand us a blocked signal mask (an app thread that
@@ -83,6 +106,11 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
         libc::sigemptyset(&mut empty);
         libc::pthread_sigmask(libc::SIG_SETMASK, &empty, std::ptr::null_mut());
     }
+    // A daemon never serves with a Chief turn's tool scope in its env (`config::CHIEF_TOOL_SCOPE_ENV`):
+    // a `daemon run` a launcher started with one runs itself again without it, before any thread
+    // or child of its own exists.
+    #[cfg(unix)]
+    daemon_run_without_turn_scope(&args);
     crate::daemon::set_daemon_prefix(invocation.daemon_prefix.clone());
     // An agent host serves one harness for its controller; it has no CLI.
     // Its tier (`qos.rs`) is set before any thread starts.
@@ -113,14 +141,31 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     if args.first().is_some_and(|a| a == crate::god_fixture::SEED_CHAT_ARG) {
         return crate::god_fixture::seed_chat_main(args.get(1..).unwrap_or_default());
     }
-    // A shared MCP server's relay for a harness (`mcp_pool.rs`): no runtime, stdout is MCP's.
+    // A shared MCP server's relay for a harness, or the pool alone for a bench (`mcp_pool.rs`).
     #[cfg(unix)]
-    if args.first().is_some_and(|a| a == crate::mcp_pool::SHIM_ARG) {
-        return crate::mcp_pool::shim_main(args.get(1..).unwrap_or_default());
+    if let Some(run) = crate::mcp_pool::subcommand(&args) {
+        return run;
+    }
+    // A Codex chat's relay to its shared app-server, and that server's keeper (`codex_pool.rs`).
+    if let Some(run) = crate::codex_pool::subcommand(&args) {
+        return run;
+    }
+    // `acpmux collate stats|install` (`collate.rs`): no daemon, no runtime. A collate shim's own
+    // call comes in as `run-vm --shim collate-PROGRAM` (below), whose exit the shell reads.
+    if args.first().is_some_and(|a| a == crate::collate::SUBCOMMAND) {
+        let rest: Vec<String> =
+            args.iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+        return crate::collate::cli_main(&rest);
     }
     // Claude Code's PreToolUse hook for background shells (`bg_hook.rs`).
     if args.first().is_some_and(|a| a == crate::bg_hook::HOOK_ARG) {
         return crate::bg_hook::main(args.get(1).map(std::path::PathBuf::from));
+    }
+    // The census of subagent stops misread as the person's (`stop_note.rs`).
+    if args.first().is_some_and(|a| a == crate::stop_note::CENSUS_ARG) {
+        let rest: Vec<String> =
+            args.iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+        return crate::stop_note::census_main(&rest);
     }
     // A parked wait (`parked_wait.rs`): one `sleep` handed to the platform, no CLI.
     if args.first().is_some_and(|a| a == crate::parked_wait::ARG) {
@@ -253,7 +298,10 @@ fn runtime_with(daemon: bool, workers: Option<usize>) -> std::io::Result<tokio::
         // Only a worker parks: a stall capture tells the workers from the blocking pool's threads,
         // which carry the same name, and a park is the stall watch's beat (`daemon/runtime_stall.rs`).
         builder.on_thread_park(crate::daemon::runtime_stall::parked);
-        builder.on_thread_unpark(crate::daemon::runtime_stall::unparked);
+        builder.on_thread_unpark(|| {
+            crate::daemon::runtime_stall::unparked();
+            crate::gauges::runtime_unparked();
+        });
     }
     if let Some(workers) = workers {
         builder.worker_threads(workers);
@@ -266,6 +314,29 @@ fn runtime_with(daemon: bool, workers: Option<usize>) -> std::io::Result<tokio::
 struct Parsed {
     cli: Cli,
     json_out: bool,
+}
+
+/// The group words a session list is typed under (`sessions ls`): none of them has an `ls`.
+pub(super) const LIST_GROUPS: &[&str] = &["session", "sessions", "s", "agent", "agents"];
+
+/// `GROUP ls|list …` (a [`LIST_GROUPS`] word) is `ls …`, and a bare `sessions` is `ls`; true when
+/// rewritten. Only the group word goes, so the filters and flags after it stay `ls`'s.
+pub(super) fn list_group_is_ls(argv: &mut Vec<OsString>, at: usize) -> bool {
+    let word = |i: usize| argv.get(i).and_then(|a| a.to_str());
+    let Some(group) = word(at).filter(|w| LIST_GROUPS.contains(w)) else { return false };
+    let next = word(at + 1);
+    if matches!(next, Some("ls" | "list")) {
+        argv.remove(at);
+        return true;
+    }
+    if group == "sessions"
+        && (next.is_none() || next.is_some_and(|w| w.starts_with('-')))
+        && let Some(slot) = argv.get_mut(at)
+    {
+        *slot = "ls".into();
+        return true;
+    }
+    false
 }
 
 fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
@@ -293,6 +364,15 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
         *word = "session".into();
         argv.insert(at + 1, "stop".into());
     }
+    // `acpmux wait pr N` and `wait run ID` wait on GitHub CI (`ci wait`), not on a session.
+    let after_wait: Vec<&str> =
+        argv.iter().skip(at + 1).take(2).filter_map(|a| a.to_str()).collect();
+    if argv.get(at).is_some_and(|a| a == "wait") && crate::cli::ci_wait::wait_alias(&after_wait) {
+        argv.insert(at, "ci".into());
+    }
+    // `acpmux sessions ls`, `session list`, `agent ls`, `agents ls` list sessions (`ls`), as
+    // `cmux agent ls` and `cmux chats ls` do (ask-cbd4994acf); `agent ls` ran `ls agent`.
+    list_group_is_ls(&mut argv, at);
     let run_alias = argv.get(at).map(|a| a == "run" || a == "exec").unwrap_or(false);
     let exec_alias = argv.get(at).map(|a| a == "exec").unwrap_or(false);
     // `events`, `log`, `logs`: a guess at `session tail`, run and named so the next call uses it.
@@ -302,7 +382,7 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
         .filter(|a| aliases::TAIL.contains(a))
         .map(str::to_owned);
     // clap keeps command names as `&'static str`; one per process.
-    let name = PROGRAM.get_or_init(|| invocation.display_name.clone()).as_str();
+    let name = crate::program_name::set(&invocation.display_name);
     let build_grammar = |front_door| {
         crate::cli::help_examples::attach(Cli::command(), front_door).name(name).bin_name(name)
     };
@@ -392,6 +472,8 @@ async fn async_main(parsed: Parsed) -> Result<()> {
         Some(Command::PrWait(args)) => crate::cli::pr_wait::run(args, json_out).await,
         Some(Command::GhRead(args)) => crate::cli::gh_read::run(args, json_out).await,
         Some(Command::GhWrite(args)) => crate::cli::gh_write::run(args, json_out).await,
+        Some(Command::GhContent(args)) => crate::cli::gh_content::run(args),
+        Some(Command::GhMerged(args)) => crate::cli::gh_merged::run(args).await,
         Some(Command::Ci(ci)) => crate::cli::ci_wait::run(ci, json_out).await,
         Some(Command::RunAsk { file }) => crate::run_ask::run_cli(file).await,
         // Before anything that reads or writes the home: this runs as root.
@@ -399,7 +481,7 @@ async fn async_main(parsed: Parsed) -> Result<()> {
         Some(Command::DaemonEnroll { person_key_fd }) => {
             let status = crate::daemon::provision::enroll_running(person_key_fd).await?;
             if json_out {
-                crate::cli::output::print_json(&status);
+                crate::output::print_json(&status);
             } else {
                 println!(
                     "enrolled: personKey {} personInstance {}",
@@ -418,20 +500,23 @@ async fn async_main(parsed: Parsed) -> Result<()> {
             crate::tui_entry::run(client, None).await
         }
         Some(Command::DaemonRun {
-            listen,
-            token,
-            insecure_network_listen,
-            memory,
-            log,
-            ready_fd,
-            person_key_fd,
-            allow_dev_origin,
-            dev,
-            take_over,
-            handoff_lock_fd,
-            handoff_unix_fd,
-            handoff_ws_fd,
-            handoff_count,
+            args:
+                DaemonRunArgs {
+                    listen,
+                    token,
+                    insecure_network_listen,
+                    memory,
+                    log,
+                    ready_fd,
+                    person_key_fd,
+                    allow_dev_origin,
+                    dev,
+                    take_over,
+                    handoff_lock_fd,
+                    handoff_unix_fd,
+                    handoff_ws_fd,
+                    handoff_count,
+                },
         }) => {
             // Any of them: this start is a restart's exec in place (`daemon/handoff.rs`).
             let handoff = (handoff_lock_fd.is_some()
@@ -460,7 +545,25 @@ async fn async_main(parsed: Parsed) -> Result<()> {
             match crate::log_sink::Sink::start(out) {
                 Ok(sink) => {
                     sink.install();
-                    init_logs(logs.with_writer(sink).finish());
+                    // A line that repeats past its call site's budget is held back and counted
+                    // before it is formatted (`log_repeats.rs`).
+                    match crate::log_repeats::Policy::from_env() {
+                        Some(policy) => {
+                            use tracing_subscriber::layer::SubscriberExt as _;
+                            let summaries = sink.clone();
+                            let repeats = crate::log_repeats::Repeats::new(
+                                policy,
+                                std::sync::Arc::new(move |line| summaries.write_line(line)),
+                            );
+                            repeats.install();
+                            init_logs(
+                                logs.with_writer(sink)
+                                    .finish()
+                                    .with(crate::log_repeats::RepeatLayer(repeats)),
+                            );
+                        }
+                        None => init_logs(logs.with_writer(sink).finish()),
+                    }
                 }
                 Err(e) => {
                     init_logs(logs.finish());
@@ -498,7 +601,9 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 &exit_tasks,
             )
             .await;
-            // The lines logged so far reach the log before the process ends.
+            // The lines logged so far reach the log before the process ends, and the counts of
+            // the repeats held back since their last summary.
+            crate::log_repeats::say_pending();
             crate::log_sink::flush(crate::daemon::shutdown_time_left().unwrap_or(LOG_FLUSH_BUDGET));
             if let Err(error) = result {
                 // A systemd start can race the daemon that is handing over
@@ -508,14 +613,14 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 // A supervised owner (`--take-over`) exits 1 instead: the unit restarts it
                 // (`Restart=always`) until the home is its own, never leaving the unit failed.
                 if !take_over && error.to_string().starts_with("another acpmux daemon holds ") {
-                    let error: anyhow::Error = crate::cli::errors::AppError::new(
-                        crate::cli::errors::Code::Runtime,
+                    let error: anyhow::Error = crate::errors::AppError::new(
+                        crate::errors::Code::Runtime,
                         "daemon_lock_held",
                         error.to_string(),
                     )
                     .with_exit(75)
                     .into();
-                    crate::cli::errors::exit_with(&error, false);
+                    crate::errors::exit_with(&error, false);
                 }
                 return Err(error);
             }
@@ -595,6 +700,14 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 Err(e) => errors::exit_with(&e, json_out),
             }
         }
+        // This Mac's read grants, read and narrowed in place; no daemon.
+        Some(Command::Mac(cmd)) => {
+            let json_out = cli.json;
+            match crate::cli::mac_read_grants::run(cmd, json_out) {
+                Ok(()) => Ok(()),
+                Err(e) => errors::exit_with(&e, json_out),
+            }
+        }
         Some(Command::ForkRun(cmd)) => {
             let json_out = cli.json;
             match crate::cli::fork_run::run(cmd, json_out).await {
@@ -611,7 +724,7 @@ async fn async_main(parsed: Parsed) -> Result<()> {
         }
         Some(Command::Resolve { query }) => {
             let json_out = cli.json;
-            match crate::cli::resolve::run(query, json_out).await {
+            match crate::resolve::run(query, json_out).await {
                 Ok(()) => Ok(()),
                 Err(e) => errors::exit_with(&e, json_out),
             }
@@ -730,6 +843,13 @@ async fn async_main(parsed: Parsed) -> Result<()> {
             let code = match cmd {
                 Command::RunVm { shim, command } => {
                     let ran = match shim {
+                        // A collate shim (`collate.rs`): shared reads and the scan budget.
+                        Some(program) if program.starts_with(crate::collate::SHIM_PREFIX) => {
+                            let program = program
+                                .strip_prefix(crate::collate::SHIM_PREFIX)
+                                .unwrap_or_default();
+                            Ok(crate::collate::shim_main(program, &command))
+                        }
                         Some(program) => {
                             crate::placement::exec_router::shim_main(&program, &command).await
                         }
@@ -750,6 +870,11 @@ async fn async_main(parsed: Parsed) -> Result<()> {
             // crash-allow: the agent's shell reads the command's own exit code, as if it ran here
             std::process::exit(code)
         }
+        // No daemon: two reads of the person's plan and machines.
+        Some(Command::VmUsage) => match crate::placement::tier_gate::usage_main().await {
+            Ok(()) => Ok(()),
+            Err(e) => errors::exit_with(&e, cli.json),
+        },
         Some(Command::Exec(crate::cli::command::ExecCmd::Trace { last })) => {
             match crate::placement::exec_router::trace_main(last, cli.json) {
                 Ok(()) => Ok(()),
@@ -779,6 +904,10 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 Err(e) => errors::exit_with(&e, cli.json),
             }
         }
+        Some(Command::ForkMerge(args)) => match crate::cli::fork_merge::run(&args) {
+            Ok(()) => Ok(()),
+            Err(e) => errors::exit_with(&e, cli.json),
+        },
         Some(Command::SubForkJob) => match crate::placement::sub_fork_run::job_main().await {
             Ok(()) => Ok(()),
             Err(e) => errors::exit_with(&e, cli.json),
@@ -799,6 +928,35 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                     errors::Code::Runtime,
                     "machine_auth_not_ok",
                     "this machine's agents do not reach models through the Cloud service",
+                )
+                .with_exit(1);
+                errors::exit_with(&anyhow::Error::new(app), cli.json)
+            }
+        }
+        Some(Command::MachineLogout { provider }) => {
+            let agents = match crate::cli::machine_logout::agents(provider.as_deref()) {
+                Ok(agents) => agents,
+                Err(message) => {
+                    let app = errors::AppError::new(errors::Code::Usage, "usage.invalid", message)
+                        .with_exit(2);
+                    errors::exit_with(&anyhow::Error::new(app), cli.json)
+                }
+            };
+            let report = crate::cli::machine_logout::report(&agents).await;
+            if cli.json {
+                println!("{report}");
+            } else {
+                for line in crate::cli::machine_logout::lines(&report) {
+                    println!("{line}");
+                }
+            }
+            if report["ok"] == true {
+                Ok(())
+            } else {
+                let app = errors::AppError::new(
+                    errors::Code::Runtime,
+                    "machine_logout_not_ok",
+                    "a provider login is still on this machine",
                 )
                 .with_exit(1);
                 errors::exit_with(&anyhow::Error::new(app), cli.json)
@@ -849,6 +1007,6 @@ where
     logs.with(crate::perf_trace::from_env()).init();
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "entry_tests.rs"]
 mod tests;

@@ -85,7 +85,7 @@ fn a_single_chat_lends_its_name() {
         ..mixed(Mode::Workspace)
     };
     assert_eq!(title::row_title(&single), "Draft the row");
-    let terminal = TitleRequest { tabs: vec![tab("a", "zsh", false)], ..single.clone() };
+    let terminal = TitleRequest { tabs: vec![tab("a", "zsh", false)], ..single };
     assert_eq!(title::row_title(&terminal), "Sidebar breadcrumb");
 }
 
@@ -276,8 +276,22 @@ fn a_swipe_fires_once_when_mostly_sideways() {
     assert_eq!(swipe.feed(-70.0, 0.0, Phase::Changed, 60.0), None, "ended: inactive");
     assert_eq!(swipe.feed(-70.0, 10.0, Phase::Began, 60.0), Some(1));
     let mut vertical = Swipe::default();
-    assert_eq!(vertical.feed(70.0, 40.0, Phase::Began, 60.0), None);
+    assert_eq!(vertical.feed(40.0, 70.0, Phase::Began, 60.0), None);
     assert!(vertical.is_vertical() && !vertical.is_horizontal());
+}
+
+/// A sideways swipe that starts a little diagonal pages the spaces (Lucas 2026-12-05: "a sensitivity issue with
+/// horizontal scrolling"): under the old 2:1 rule over 4 points it was a vertical scroll for the whole gesture.
+#[test]
+fn a_diagonal_start_that_goes_mostly_sideways_is_horizontal() {
+    let mut swipe = Swipe::default();
+    swipe.feed(2.0, 2.0, Phase::Began, 60.0);
+    assert!(!swipe.is_horizontal() && !swipe.is_vertical(), "undecided over the first points");
+    swipe.feed(5.0, 2.0, Phase::Changed, 60.0);
+    assert!(swipe.is_horizontal() && !swipe.is_vertical());
+    let mut up = Swipe::default();
+    up.feed(3.0, 7.0, Phase::Began, 60.0);
+    assert!(up.is_vertical() && !up.is_horizontal());
 }
 
 #[test]

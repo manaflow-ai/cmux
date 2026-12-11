@@ -437,7 +437,8 @@ impl Hub {
                     }),
                     same_rules: q.run.control == head.control
                         && q.run.trust_gate == head.trust_gate
-                        && q.run.cloud_mobile == head.cloud_mobile,
+                        && q.run.cloud_mobile == head.cloud_mobile
+                        && q.run.full_access_device == head.full_access_device,
                     fits: bytes + size <= DIGEST_MAX_BYTES,
                 };
                 match queue_fold::step(lead, next) {
@@ -524,6 +525,7 @@ impl Hub {
                 resume: false,
                 steer: false,
                 steer_on_start: false,
+                agent_steer: false,
                 held: false,
                 awaiting_owner: false,
                 revision: 0,
@@ -590,7 +592,7 @@ impl Hub {
         for q in &taken {
             position += 1;
             let text = prompt_text(&q.run.blocks);
-            let mut queued = json!({"text": text, "client": q.client, "position": position, "promptId": q.prompt_id, "turnId": q.turn_id, "prompt": q.run.blocks, "control": q.run.control.as_str(), "trustGate": q.run.trust_gate, "cloudMobile": q.run.cloud_mobile, "requeued": true});
+            let mut queued = json!({"text": text, "client": q.client, "position": position, "promptId": q.prompt_id, "turnId": q.turn_id, "prompt": q.run.blocks, "control": q.run.control.as_str(), "trustGate": q.run.trust_gate, "cloudMobile": q.run.cloud_mobile, "phoneAsApp": self.phone_record(q.run.control, q.run.full_access_device.as_deref()), "requeued": true});
             if let Some(agent) = &q.run.agent {
                 queued.set("fromAgent", json!(agent));
             }
@@ -741,6 +743,6 @@ fn blocks_bytes(blocks: &[Value]) -> usize {
         .sum()
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "digest_tests.rs"]
 mod tests;

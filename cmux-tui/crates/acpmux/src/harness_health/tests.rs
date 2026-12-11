@@ -2,6 +2,7 @@ use super::{
     Auth, Channel, HarnessHealth, HealthService, Subject, auth_failure, codex_login_in_file,
     codex_project_config,
 };
+use super::{channel, latest};
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -330,10 +331,48 @@ async fn a_check_runs_its_subjects_a_few_at_a_time() {
             i
         }
     });
+    let person = crate::background_cli::PersonWaits::default();
     let out: Vec<usize> =
-        super::run_bounded(jobs, 2).await.into_iter().map(Result::unwrap).collect();
+        super::run_bounded(jobs, 2, crate::background_cli::Asker::Person, &person)
+            .await
+            .into_iter()
+            .map(Result::unwrap)
+            .collect();
     assert_eq!(out, (0..8).collect::<Vec<_>>());
     assert_eq!(most.load(Ordering::SeqCst), 2, "at most 2 at once, and the slots are used");
+}
+
+/// A background check's subjects share the daemon's background CLI budget
+/// (`background_cli::GATE`) whatever its own pool allows, each job is marked background (its
+/// CLIs start at background priority), and every one completes in order.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_background_check_runs_within_the_daemons_background_cli_budget() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let (running, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let jobs = (0..8).map(|i| {
+        let (running, most) = (running.clone(), most.clone());
+        move || {
+            let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+            most.fetch_max(now, Ordering::SeqCst);
+            let marked = crate::background_cli::on_background_thread();
+            // Long enough for the others to try to get in.
+            for _ in 0..1000 {
+                std::thread::yield_now();
+            }
+            running.fetch_sub(1, Ordering::SeqCst);
+            (i, marked)
+        }
+    });
+    let person = crate::background_cli::PersonWaits::default();
+    let out: Vec<(usize, bool)> =
+        super::run_bounded(jobs, 4, crate::background_cli::Asker::Background, &person)
+            .await
+            .into_iter()
+            .map(Result::unwrap)
+            .collect();
+    assert_eq!(out, (0..8).map(|i| (i, true)).collect::<Vec<_>>());
+    assert!(most.load(Ordering::SeqCst) <= crate::background_cli::budget());
 }
 
 /// Three profiles on one CLI ask its `--version` once per check.
@@ -350,4 +389,58 @@ fn profiles_on_one_program_share_its_version_answer() {
     }
     assert_eq!(versions.of("/usr/bin/claude", ask), Ok("1.2.3".to_owned()));
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+/// A native Claude Code asks its installer's bucket, not npm (whose `latest` is another channel).
+#[test]
+fn native_claude_asks_its_own_release_bucket() {
+    let sources = latest::Sources::public();
+    let native = channel::Install {
+        channel: channel::Channel::Native,
+        package: Some(channel::CLAUDE_PACKAGE.into()),
+        writes: None,
+    };
+    let url = latest::url(&native, &sources).unwrap();
+    assert!(url.starts_with(&sources.claude), "{url}");
+    assert!(url.ends_with("/latest") || url.ends_with("/stable"), "{url}");
+    let npm = channel::Install { channel: channel::Channel::Npm, ..native };
+    assert!(latest::url(&npm, &sources).unwrap().starts_with(&sources.npm));
+    let body = latest::plain_version(b"2.1.339\n").unwrap();
+    assert_eq!(latest::parse(channel::Channel::Native, &body).as_deref(), Some("2.1.339"));
+    assert!(latest::plain_version(b"<html>nope</html>").is_none());
+}
+
+/// cmux#79890: no `auth.json` and no `model_provider` in config.toml, but the `codex` the harness
+/// runs is a wrapper that routes Codex itself. The picker and a chat start read it signed in, not
+/// "`codex login status`: not logged in".
+#[cfg(unix)]
+#[test]
+fn a_routing_codex_wrapper_is_signed_in_without_a_chatgpt_login() {
+    use std::os::unix::fs::PermissionsExt;
+    let (home, env) = home_with(30, None);
+    assert!(!home.join("auth.json").exists());
+    let bin = home.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let codex = bin.join("codex");
+    std::fs::write(
+        &codex,
+        "#!/bin/sh\nexec /opt/codex/bin/codex -c model_provider=router \"$@\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let program = codex.display().to_string();
+    let profile = serde_json::from_value(json!({
+        "argv": [program, "app-server"],
+        "env": env,
+    }))
+    .unwrap();
+
+    let (auth, detail) = super::fresh_auth("codex", &profile, None).expect("the route answers");
+    assert_eq!(auth, Auth::SignedIn, "{detail}");
+    assert!(detail.contains("model_provider"), "{detail}");
+    // The account readiness (first run, Chief) reads the same rule.
+    let route = super::codex_route(&program, &env);
+    assert_eq!(route.as_deref(), Some(detail.as_str()));
+
+    let _ = std::fs::remove_dir_all(home);
 }

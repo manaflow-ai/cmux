@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use cmux_cloud_disk::{self as disk, DiskReport, DiskState, DiskView, SegmentKind};
 
 use crate::Fields;
-use crate::args::{BootstrapKind, NewMachine, create_size};
+use crate::args::{BootstrapKind, NewMachine, create_size, size_note};
 use crate::time;
 
 fn object(value: Value) -> Fields {
@@ -121,6 +121,11 @@ pub fn new_machine(request: &NewMachine, machine: Option<&Machine>) -> Fields {
     }
     if let Some(memory) = machine.and_then(|m| m.memory_mb).or(asked.map(|(.., memory)| memory)) {
         fields.insert("memory_mb".into(), json!(memory));
+    }
+    // From the size itself, so a request the app read back (no `size_note`) still says it.
+    let note = request.size_note.clone().or_else(|| request.size.as_deref().and_then(size_note));
+    if let Some(note) = note {
+        fields.insert("size_note".into(), json!(note));
     }
     if let Some(machine) = machine {
         fields.insert("persistent".into(), json!(machine.idle_pause_minutes == Some(0)));
@@ -543,6 +548,9 @@ pub struct Listed {
     pub last_api_activity_at: Option<f64>,
     /// When it last started running, unix seconds; none while paused.
     pub running_since: Option<f64>,
+    /// When the provider reported it running (its record's `running_since`), unix seconds: the row's
+    /// `running_since_ms`, and nothing else's input.
+    pub provider_running_since: Option<f64>,
     pub failure: Option<Failure>,
     /// A create the server is still retrying: its last provider error (`message` is the shown
     /// text, naming the failed tries); none once it binds or fails.
@@ -620,6 +628,13 @@ pub fn machine_list(list: &MachineList) -> Fields {
                 if let Some(obj) = row.as_object_mut() {
                     if let Some(linked) = m.linked {
                         obj.insert("linked".into(), json!(linked));
+                    }
+                    // When the provider said it runs, epoch ms: a record that exists is not yet a machine that
+                    // runs, and a start's stages tell the two apart (`cmux chat --timings`, start_stages.rs).
+                    if let Some(since) =
+                        m.provider_running_since.filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+                    {
+                        obj.insert("running_since_ms".into(), json!((since * 1000.0).round() as u64));
                     }
                     if let Some(f) = &m.pending_error {
                         obj.insert("pending_error".into(), json!({"code": f.code, "message": f.message}));

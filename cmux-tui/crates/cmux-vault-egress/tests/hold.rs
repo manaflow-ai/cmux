@@ -133,6 +133,7 @@ fn quick() -> Timings {
         ping: Duration::from_millis(20),
         max_body: 1 << 20,
         drain: Duration::from_secs(1),
+        auth_budget: Duration::from_secs(2),
         unfilled_wait: Duration::from_millis(600),
         unfilled_step: Duration::from_millis(50),
     }
@@ -373,4 +374,43 @@ async fn other_hosts_and_methods_are_not_held() {
     assert_eq!(send(&p, "other.test", "POST", BODY).await.status, 529);
     assert_eq!(send(&p, "hub.test", "PUT", BODY).await.status, 529);
     assert_eq!(seen.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_401_is_held_then_answered_with_the_credential_substituted_afresh() {
+    let refused = r#"{"type":"error","error":{"type":"authentication_error","message":"x"}}"#;
+    let (up, ca, seen) = hub(vec![
+        Step::Status(401, None, refused),
+        Step::Status(401, None, refused),
+        Step::Ok("answer"),
+    ])
+    .await;
+    let p = proxy(up, ca, quick()).await;
+    let a = send(&p, "hub.test", "POST", BODY).await;
+    assert_eq!((a.status, a.body.as_str()), (200, "answer"));
+    assert_same_request_each_try(&seen, 3, BODY);
+}
+
+#[tokio::test]
+async fn a_401_hold_that_runs_out_hands_up_the_401() {
+    let refused = r#"{"type":"error","error":{"type":"authentication_error","message":"no"}}"#;
+    let (up, ca, seen) = hub(vec![Step::Status(401, None, refused); 1000]).await;
+    let timings = Timings { auth_budget: Duration::from_millis(300), ..quick() };
+    let started = std::time::Instant::now();
+    let p = proxy(up, ca, timings).await;
+    let a = send(&p, "hub.test", "POST", BODY).await;
+    assert_eq!((a.status, a.body.as_str()), (401, refused));
+    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+    let tries = seen.lock().unwrap().len();
+    assert!(tries >= 2, "held before handing up: {tries}");
+    assert_same_request_each_try(&seen, tries, BODY);
+}
+
+#[tokio::test]
+async fn a_401_from_another_host_is_not_held() {
+    let refused = r#"{"type":"error","error":{"type":"authentication_error","message":"x"}}"#;
+    let (up, ca, seen) = hub(vec![Step::Status(401, None, refused)]).await;
+    let p = proxy(up, ca, quick()).await;
+    assert_eq!(send(&p, "other.test", "POST", BODY).await.status, 401);
+    assert_eq!(seen.lock().unwrap().len(), 1);
 }

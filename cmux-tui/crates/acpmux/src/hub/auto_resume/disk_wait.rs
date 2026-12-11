@@ -57,6 +57,8 @@ pub(in crate::hub) struct RefusedRules<'a> {
     pub trust_gate: bool,
     /// The family sender its prompt spoke for (`subsession_guard::is_family`).
     pub from: Option<&'a str>,
+    /// The phone served as the app that sent its Local prompt (`CutTurn::device`).
+    pub device: Option<&'a str>,
     /// The refused prompt's own slash command, resent as itself rather than a generic continue.
     pub slash: Option<&'a str>,
     /// Whether its prompt is one a cut turn of goes on for (no trigger's, no cache compaction's,
@@ -98,6 +100,7 @@ impl Hub {
             prompt_id,
             turn_id,
             control: rules.control,
+            device: rules.device,
             trust_gate: rules.trust_gate,
             error,
             not_before: None,
@@ -145,6 +148,6 @@ fn recheck_ms(delays: Option<&[u64]>) -> u64 {
     delays.and_then(|d| d.first().copied()).unwrap_or(RECHECK_MS).clamp(1, RECHECK_MS)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "disk_wait_tests.rs"]
 mod tests;

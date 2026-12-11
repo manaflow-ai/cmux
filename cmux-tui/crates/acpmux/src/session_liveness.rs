@@ -107,7 +107,7 @@ pub fn failure_error(summary: &Value) -> Value {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod blocked_reply_tests {
     use super::{blocked_reply, failure_error, sandbox_failed};
     use serde_json::json;
@@ -255,7 +255,7 @@ fn redact(error: &str) -> String {
 }
 
 fn classify(result: &Value, error: &str) -> Option<StuckReason> {
-    use crate::hub::turn_errors;
+    use crate::turn_errors;
     use StuckReason::*;
     let m = error.to_lowercase();
     // A gateway's 503 mentioning authentication is still an unavailable harness.
@@ -286,6 +286,6 @@ fn classify(result: &Value, error: &str) -> Option<StuckReason> {
     turn_errors::is_transport_error(error).then_some(HarnessUnavailable)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "session_liveness_tests.rs"]
 mod tests;

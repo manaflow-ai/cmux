@@ -88,6 +88,7 @@ pub(super) async fn serve_connection_from(
         sent_rows: StdMutex::default(),
         omit_time_breakdown: AtomicBool::new(false),
         rows_left_out: AtomicU64::new(0),
+        hidden: Default::default(),
         watch_inventory: StdMutex::new(false),
         peer,
         socket_peer,
@@ -131,6 +132,8 @@ pub(super) async fn serve_connection_from(
     // A peer daemon's link mirrors the list and reads it again only when it links again: its
     // list notices are never left out (`outbound.rs`). Named again at its `initialize`.
     conn.out.describe(format!("{} {}", origin_usage_key(origin), conn.id), origin != Origin::Peer);
+    // A phone or browser reads over the network: a slow link is never cut as a stalled reader.
+    conn.out.set_network(origin.web_class());
     tracing::debug!(conn = %conn.id, "client connected");
 
     let mut fan = fanout::start(hub.clone(), conn.clone(), flushes);
@@ -159,6 +162,11 @@ pub(super) async fn serve_connection_from(
     let cancel_waiters = Arc::new(Semaphore::new(NOTIFICATION_WAIT_LIMIT));
     let mut cancel_waits: Vec<tokio::task::JoinHandle<()>> = Vec::new();
     let dropped_notifications = Arc::new(AtomicU64::new(0));
+    // A take-over may capture this connection once its reader parks (`conn_capture.rs`).
+    let capturable = match &conn.transport {
+        Transport::LocalStream { movable: Some(movable), .. } => Some(movable.clone()),
+        _ => None,
+    };
     loop {
         // A reader past its byte bound is disconnected (`outbound.rs`): it reads again from its
         // cursor on a new connection, so nothing this one would still ask is answered. So is one
@@ -166,6 +174,7 @@ pub(super) async fn serve_connection_from(
         // fan-out task ended (a panic, the hub's feed closed): it would answer requests and never
         // push another record, so an attached client would wait on a chat that never moves. Its
         // reader sees the connection end and attaches again from its cursor.
+        let mut capture_now = false;
         let line = tokio::select! {
             biased;
             () = conn.out.closed() => None,
@@ -175,7 +184,24 @@ pub(super) async fn serve_connection_from(
                 None
             }
             line = inbound.recv() => line,
+            () = async {
+                match &capturable {
+                    Some(movable) => movable.capture_asked().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                capture_now = true;
+                None
+            }
         };
+        if capture_now {
+            if let Some(movable) = &capturable
+                && conn_capture::capture(&conn, movable, &mut fan, &inbound).await
+            {
+                break;
+            }
+            continue;
+        }
         let Some(line) = line else { break };
         if line.trim().is_empty() {
             continue;
@@ -234,6 +260,8 @@ pub(super) async fn serve_connection_from(
                         line_bytes,
                     );
                 }
+                // A prompt's legs are timed from its read (`gauges.promptLegs`).
+                let prompt_read = (m == method::SESSION_PROMPT).then(std::time::Instant::now);
                 // An open of a chat's view is timed from here to its reply (`gauges.attach`).
                 let attach_from = crate::gauges::opens_a_chat(&m).then(std::time::Instant::now);
                 // Once a local connection has been admitted as a trigger
@@ -250,6 +278,18 @@ pub(super) async fn serve_connection_from(
                         .with_data(json!({"reason": "trigger.connection_scope"})),
                     ));
                     continue;
+                }
+                // A newer request of a key (a chat window's next spec) frees the older ones of its
+                // key at once, in order and before its own slot is taken, and answers them as
+                // superseded (`request_supersede.rs`): they no longer fill the work budget.
+                let supersede = request_supersede::of(&m, params.as_ref());
+                if let Some(by) = &supersede {
+                    for (older, older_method, dual, answer) in conn.in_flight.supersede(by) {
+                        if let Some(key) = dual {
+                            dual_requests::cancel(&key);
+                        }
+                        conn.send_replying(&Message::ok(older, answer), Some(&older_method));
+                    }
                 }
                 let slot = match try_request_slot(&request_slots, &m) {
                     Ok(slot) => slot,
@@ -284,6 +324,7 @@ pub(super) async fn serve_connection_from(
                 // The host's sender token (`sender_token.rs`) leaves the request here, before
                 // anything reads, stores, logs or forwards it; only a send's checks see it.
                 let sender_token = params.as_mut().and_then(crate::sender_token::take);
+                conn_capture::note_request(&conn, &id, &m, params.as_mut());
                 conn.bind_person(&hub, &m, &mut params);
                 if m == method::INITIALIZE {
                     requests::note_initialize(&conn, params.as_ref().unwrap_or(&Value::Null));
@@ -312,6 +353,9 @@ pub(super) async fn serve_connection_from(
                 // Registered in order, before the request is spawned: a `$/cancel_request` read
                 // after it finds it, and taking it frees its slot (`in_flight.rs`).
                 let mut ticket = conn.in_flight.begin(&id, &m, slot, dual_key);
+                if let Some(supersede) = supersede {
+                    conn.in_flight.supersedable(&ticket, supersede);
+                }
                 // A pane's stall check: its answer stays behind the records queued before it.
                 let in_order = outbound::asks_in_order(&m, params.as_ref());
                 #[cfg(test)]
@@ -355,15 +399,23 @@ pub(super) async fn serve_connection_from(
                     let cancel =
                         std::mem::replace(&mut ticket.cancel, tokio::sync::oneshot::channel().1);
                     let claim = ticket.claim();
+                    if let Some(read) = prompt_read {
+                        crate::gauges::prompt_legs().serve_wait.record(read.elapsed());
+                    }
                     let serve = async {
                         let stage = crate::hub::RequestStage::Dispatch;
                         hub.request_hold(stage, &m, &id).await;
                         list_reply::scope(id.clone(), &m, claim, route).await
                     };
                     let serve = tracing::Instrument::instrument(serve, rpc_span);
+                    let serve = crate::gauges::PROMPT_READ.scope(prompt_read, serve);
                     // Handler time per method, for `acpmux daemon stats` (`caller_stats.rs`).
                     let busy = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
                     let serve = crate::caller_stats::polled(serve, &busy);
+                    // Named while polled: a stalled runtime's watch names the request a worker
+                    // is stuck inside (`cmux_scope::polling`, `daemon/runtime_stall.rs`).
+                    let serve =
+                        cmux_scope::polling::named(std::sync::Arc::from(format!("rpc {m}")), serve);
                     let handler_from = std::time::Instant::now();
                     // A cancel of its copy on another connection stops it too (`dual_requests.rs`).
                     let also = first.as_mut().and_then(dual_requests::First::take_stop);
@@ -461,6 +513,16 @@ pub(super) async fn serve_connection_from(
                     conn.send_replying(&Message::err(id.clone(), error), Some(&cancelled));
                 }
             }
+            // Page-level visibility hint from the host (`_acpmux/view {visible}` notification):
+            // pauses pushing other chats' list updates while hidden and sends one catch-up on show.
+            Message::Notification { method: m, params } if m == method::MUX_VIEW => {
+                if let Some(params) = params.as_ref()
+                    && crate::author::author(params).ok().flatten().is_none()
+                    && let Some(visible) = params.get("visible").and_then(Value::as_bool)
+                {
+                    view::set_page_visible(&hub, &conn, visible);
+                }
+            }
             // A `_acpmux/v2` notification not in a frame line's form is no frame (`link_v2.rs`).
             Message::Notification { method: m, .. } if m == method::MUX_V2 => {
                 hub.link_v2.counters.value_parses.fetch_add(1, Ordering::Relaxed);
@@ -539,11 +601,8 @@ pub(super) async fn serve_connection_from(
     drop(link_v2);
     let preparations: Vec<_> =
         conn.preparation_cancels.lock().unwrap_or_else(|e| e.into_inner()).drain().collect();
-    for (session, cancel) in preparations {
+    for (_, cancel) in preparations {
         cancel.send_replace(true);
-        if let Ok(session) = hub.resolve(&session) {
-            session.abandon_prepared_connection(&conn.id);
-        }
     }
     // Cancellation has to reach the hub even when ordinary notifications are
     // still draining. Its worker is bounded independently and must never be

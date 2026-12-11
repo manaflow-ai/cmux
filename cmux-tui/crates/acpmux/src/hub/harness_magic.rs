@@ -102,6 +102,13 @@ fn enabled_now() -> Vec<String> {
     FEATURES.iter().filter(|f| (f.on)()).map(|f| f.name.to_owned()).collect()
 }
 
+/// The features on now, each by its own gate, as a turn's `harnessMagic.enabled` stamp lists them:
+/// for a tool outside the daemon that must know what a turn may start beside its harness
+/// (`cmux dev stress-mock` refuses to run while one that could call a model is on).
+pub fn on_now() -> Vec<String> {
+    enabled_now()
+}
+
 /// The `harnessMagic` object of a `turn_result` message, made when missing (a message that is
 /// not an object is left alone: `None`).
 fn object(msg: &mut Value) -> Option<&mut Map<String, Value>> {
@@ -139,6 +146,6 @@ pub(crate) fn add_counter(msg: &mut Value, feature: &str, counter: &str, n: u64)
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "harness_magic_tests.rs"]
 mod tests;

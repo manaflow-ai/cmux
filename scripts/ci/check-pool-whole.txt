@@ -57,6 +57,7 @@ bash scripts/cmux-next/tests/generated-autofixable.test.sh
 bash scripts/cmux-next/tests/generated-ownership.test.sh
 bash scripts/cmux-next/tests/godfiles-grower.test.sh
 bash scripts/cmux-next/tests/judge-action-exports.test.sh
+bash scripts/cmux-next/tests/nightly-app-ffi-tip-pin.test.sh
 bash scripts/cmux-next/tests/nightly-tree-at-install.test.sh
 bash scripts/cmux-next/tests/pin-cmux-tui-acpmux-only.test.sh
 bash scripts/cmux-next/tests/pin-cmux-tui-dispatch.test.sh
@@ -111,6 +112,7 @@ python3 -I scripts/cmux-next/tests/test_check_v2_app_callers.py
 python3 -I scripts/cmux-next/tests/test_fetch_nightly_dmg.py
 python3 -I scripts/cmux-next/tests/test_herdr_sync.py
 python3 -I scripts/cmux-next/tests/test_hot_verify_ci.py
+python3 -I scripts/cmux-next/tests/test_look_flow.py
 python3 -I scripts/cmux-next/tests/test_motion_inventory.py
 python3 -I scripts/cmux-next/tests/test_renderer_rest.py
 python3 -I scripts/cmux-next/tests/test_rj_update.py
@@ -142,8 +144,17 @@ python3 tests/test_ci_cmux_next_compile_status.py
 python3 tests/test_ci_compile_test_plan.py
 python3 tests/test_ci_github_token_budget.py
 python3 tests/test_ci_guard_base_verdicts.py
+python3 tests/test_ci_hot_verify_paths_cover_visual.py
+python3 tests/test_ci_ios_verify_auto_request.py
+python3 tests/test_ci_ios_verify_auto_resolve.py
+python3 tests/test_ci_pool_checkout_keyed_by_sparse.py
+python3 tests/test_ci_pr_dispatch_pool.py
+python3 tests/test_ci_pr_full_at_land.py
+python3 tests/test_ci_rust_workspaces_reads_past_post_merge.py
 python3 tests/test_ci_swiftpm_build_metrics.py
 python3 tests/test_ci_target_graph.py
+python3 tests/test_ci_tui_darwin_on_linux_fat_runner.py
+python3 tests/test_cmux_linux_archive.py
 python3 tests/test_cmux_next_base_autofix_finishes.py
 python3 tests/test_cmux_next_base_tier.py
 python3 tests/test_cmux_next_checks_workflow.py
@@ -151,9 +162,11 @@ python3 tests/test_cmux_next_dev_cas_seed.py
 python3 tests/test_cmux_next_dev_landing_workflow.py
 python3 tests/test_cmux_next_dev_release_host_root.py
 python3 tests/test_cmux_next_dispatch_heavy_compiles.py
+python3 tests/test_cmux_next_fast_tier_seed_retry_window.py
 python3 tests/test_cmux_next_generated_catch_up.py
 python3 tests/test_cmux_next_generated_fold.py
 python3 tests/test_cmux_next_hybrid_ref_capture.py
+python3 tests/test_cmux_next_media_clip_clock_cap.py
 python3 tests/test_cmux_next_perf_gate_unlit.py
 python3 tests/test_cmux_next_pr_autofix_push_gate.py
 python3 tests/test_cmux_next_pr_autofix_settings.py
@@ -178,15 +191,16 @@ python3 tests/test_guards_new_reds.py
 python3 tests/test_idea_ledger.py
 python3 tests/test_ios_internal_builder.py
 python3 tests/test_ios_internal_notes.py
-python3 tests/test_ios_internal_wait_handoff.py
 python3 tests/test_ios_internal_yolo.py
 python3 tests/test_job_input_fingerprint.py
 python3 tests/test_next_batch.py
 python3 tests/test_next_batch_groups.py
 python3 tests/test_nightly_fallback_covers.py
+python3 tests/test_nightly_prebuild.py
 python3 tests/test_nightly_release_product_key.py
 python3 tests/test_nightly_release_product_reuse.py
 python3 tests/test_pr_capture_check_paths.py
+python3 tests/test_python_tests_reading_changes.py
 python3 tests/test_rebuild_mirror.py
 python3 tests/test_run_checks_concurrently.py
 python3 tests/test_test_reds.py

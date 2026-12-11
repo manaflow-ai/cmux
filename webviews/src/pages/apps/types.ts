@@ -66,6 +66,10 @@ export interface CatalogApp extends AppGitSource {
   shelf?: AppShelf;
   /** The host failed to load the app (the listing's install `failure`); Discover leaves it out. */
   failed?: boolean;
+  /** The scopes the card shows as one value: the install sends it back, and the owner refuses the
+   * install if the app asks for other scopes by then. Without it the owner grants the tier
+   * defaults only (read scopes). Absent from an owner older than list digests. */
+  scopes_digest?: string;
 }
 
 export interface CatalogListResult {
@@ -81,6 +85,8 @@ export interface ScopeRequest {
   reason: string;
   risk: ScopeRisk;
   optional: boolean;
+  /** Whether the Install click grants it (the owner's mark); absent from an older owner: it does. */
+  granted_on_install?: boolean;
 }
 
 export interface AppVersion {
@@ -211,11 +217,6 @@ export interface WireAsset {
 export interface AppsChanged {
   revision: number;
   app?: string;
-}
-
-/** A mutation that needs a person: the Mac host confirms natively and answers with the outcome. */
-export interface ConfirmedResult {
-  status: "done" | "cancelled";
 }
 
 /** The App Store's own app id: the store never lists itself (FIRST-PARTY-APPS). */

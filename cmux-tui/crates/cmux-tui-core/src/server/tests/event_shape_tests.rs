@@ -1,4 +1,5 @@
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 #[test]
 fn screen_device_changed_event_preserves_identity_and_removal() {

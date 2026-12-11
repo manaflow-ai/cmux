@@ -130,8 +130,7 @@ async fn start_adopted(spec: &SpawnSpec, adopt: Adopt) -> Result<Started> {
     let alive = match &pidfd {
         Some(fd) => !pidfd_exited(fd),
         None => {
-            // SAFETY: signal 0 only checks existence.
-            let exists = unsafe { libc::kill(pid as i32, 0) == 0 };
+            let exists = cmux_process::pid::running(pid);
             exists && (adopt.harness_start.is_none() || start_time(pid) == adopt.harness_start)
         }
     };
@@ -588,6 +587,9 @@ fn panic_text(payload: Box<dyn std::any::Any + Send>) -> String {
 impl Started {
     async fn serve(self, spec: SpawnSpec) -> Result<()> {
         let Started { record, listener, harness, holder, _live } = self;
+        // Keep the child's stdin open for this host's lifetime. EOF ends the relay
+        // after a host crash as well as on orderly shutdown.
+        let _broker_relay = crate::codex_app_server::broker_cache::start_session_relay(&spec);
         let (events_tx, mut events) = mpsc::channel::<Event>(1024);
         type Writer = Box<dyn tokio::io::AsyncWrite + Unpin + Send>;
         type Reader = Box<dyn tokio::io::AsyncRead + Unpin + Send>;
@@ -824,8 +826,12 @@ impl Started {
             }
             tr
         });
-        let codex = (spec.translator.is_none() && spec.codex_bridge)
-            .then(|| crate::codex_app_server::translator_with(spec.codex_prompt_suggestions));
+        let codex = (spec.translator.is_none() && spec.codex_bridge).then(|| {
+            crate::codex_app_server::translator_with_broker_cache(
+                spec.codex_prompt_suggestions,
+                spec.codex_broker_cache.clone(),
+            )
+        });
         let resumed_at = holder.as_ref().and_then(|h| h.adopt.as_ref());
         let (start_h, start_out_id) = resumed_at.map_or((0, 0), |a| (a.last_h, a.max_out_id));
         let mut state = State {
@@ -925,9 +931,9 @@ impl Started {
                     state.read_held(&events_tx).await;
                     if state.exit_h.is_none() {
                         state.end_background_shells().await;
-                        state.codex_closed();
                     }
                     state.stdout_done = true;
+                    state.codex_closed_after_stderr();
                     state.maybe_push_exit();
                 }
                 Event::Stderr(Some(line)) => {
@@ -937,6 +943,7 @@ impl Started {
                 }
                 Event::Stderr(None) => {
                     state.stderr_done = true;
+                    state.codex_closed_after_stderr();
                     state.maybe_push_exit();
                 }
                 Event::Exited(code) => {
@@ -1406,10 +1413,13 @@ impl State {
             tr.inbound(&raw).await
         })
         .await;
-        self.push(Entry::Tap {
-            dir: TapDir::In,
-            msg: crate::claude_stdio::logged_line_owned(raw).into_value(),
-        });
+        // A hook run's report is counted (claude_stdio/hook_bytes.rs), not logged.
+        if !crate::claude_stdio::hook_line_unlogged(&raw) {
+            self.push(Entry::Tap {
+                dir: TapDir::In,
+                msg: crate::claude_stdio::logged_line_owned(raw).into_value(),
+            });
+        }
         let translated = match translated {
             Ok(translated) => translated,
             Err(why) => {
@@ -1487,7 +1497,18 @@ impl State {
     /// it, before the exit entry.
     fn codex_closed(&mut self) {
         if let Some(cx) = self.codex.clone() {
-            self.codex_out(cx.server_closed("it exited"));
+            self.codex_out(cx.server_closed(crate::codex_app_server::EXITED));
+        }
+    }
+
+    /// [`Self::codex_closed`] once both of the app-server's pipes ended, so the line it printed
+    /// as it died (a sign-in failure, its account's limit) is logged before the error that
+    /// answers its open prompt: the hub classes the cut turn by that line, and a turn whose
+    /// answer overtook it would be continued as a plain process exit. An output that stays open
+    /// past the exit is closed by the drain bound, which answers too (`Event::DrainOver`).
+    fn codex_closed_after_stderr(&mut self) {
+        if self.stdout_done && self.stderr_done && self.exit_h.is_none() {
+            self.codex_closed();
         }
     }
 
@@ -1907,10 +1928,10 @@ fn can_enter(dir: &std::path::Path) -> bool {
     unsafe { libc::access(c.as_ptr(), libc::X_OK) == 0 }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "host_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "host_launch_key_redaction_tests.rs"]
 mod launch_key_redaction_tests;

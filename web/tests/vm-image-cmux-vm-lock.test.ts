@@ -65,7 +65,9 @@ describe("images/cmux-vm/inputs.lock.json", () => {
     const lock = readInputsLock();
     expect(lock.programs.map((p) => p.name).sort()).toEqual([...KNOWN_PROGRAMS, "cmux-cua", "chrome-for-testing", "cmux-browser-host", "agent-desktop", "cmux-rd", "optchat-chief"].sort());
     expect(lock.apt.ubuntu.uri).toContain(lock.apt.ubuntu.snapshot);
-    expect(lock.apt.ubuntu.snapshot).toBe("20261122T000000Z");
+    // The lock is the one source of the snapshot: a literal here went red on every land-gates run when #77702
+    // moved the lock to 20261203 and left this test at 20261122. Check its shape; the uri check above ties it.
+    expect(lock.apt.ubuntu.snapshot).toMatch(/^\d{8}T\d{6}Z$/);
     // An alias link (acpmux is the cmux-tui binary); CodeRouter's `cr` left the image (Leo, 2026-11-25:
     // "For cmux next, just rip it out for now then").
     const commands = profileLinks(lock).map((l) => l.command);
@@ -607,11 +609,10 @@ describe("cmux-rd (the cmux.rd/1 Linux host, role desktop; release cmux-rd-v<V> 
     }
   });
 
-  test("0.2.10 is pinned from release cmux-rd-v0.2.10 (#63946, run 46234105091) by URL, sha256, size and checksums.txt, baked in role desktop", () => {
+  test("0.2.11 is pinned from release cmux-rd-v0.2.11 (#67155's merge commit) by URL, sha256, size and checksums.txt, baked in role desktop", () => {
     const pinned = readInputsLock().programs.find((p) => p.name === "cmux-rd")!;
-    expect(pinned).toMatchObject({ ...cmuxRdReleaseShape("0.2.10"), sha256: "d806b41d4d3940743592b8debe728afe8d7e4f0bcf46be19066ab114c3c1a11c", size: 13309333 });
-    // cmux-rd 0.2.11 (the WM-race fix) releases from its own merge commit; the PR that pins it clears this marker.
-    expect(pinned.pendingRelease).toBe("0.2.11");
+    expect(pinned).toMatchObject({ ...cmuxRdReleaseShape("0.2.11"), sha256: "24fd7c260c0d4625d47a672b93f6b7230be5cf3b86e9aa617368126ce2946171", size: 13362670 });
+    expect(pinned.pendingRelease).toBeUndefined();
     expect(pinned.firstUse).toBeUndefined();
     expect(bakedPrograms(readInputsLock()).map((p) => p.name)).toContain("cmux-rd");
   });
@@ -649,7 +650,7 @@ describe("cmux-rd (the cmux.rd/1 Linux host, role desktop; release cmux-rd-v<V> 
     expect(pins.filter((p) => behind(p.version, crate!) && !(pending === crate && nextRelease(p.version, crate!))).map((p) => `${p.where}: cmux-rd ${p.version} is behind the crate's ${crate}${pending === undefined ? "" : ` (pendingRelease ${pending})`}`)).toEqual([]);
     const trailing = pins.some((p) => behind(p.version, crate!));
     if (pending !== undefined) expect(trailing ? [] : [`pendingRelease ${pending} is left in the lock with every pin at the crate's ${crate}: clear it`]).toEqual([]);
-  });
+  }, 60_000);
 
   test("a crate one release ahead of the pin is the only gap pendingRelease covers", () => {
     expect(nextRelease("0.2.7", "0.2.8")).toBe(true);

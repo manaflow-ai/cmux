@@ -25,6 +25,10 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pr_head_ref  # noqa: E402  (a missing refs/pull/N/head falls back to the head commit)
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux")
 BASE = "feat-cmux-next"
@@ -236,8 +240,11 @@ def cmd_run(prs_text: str, dry_run: bool) -> int:
     numbers = parse_numbers(prs_text) if prs_text.strip() else None
     prs = read_prs(numbers)
     take, refused = choose(prs)
-    git("fetch", "--quiet", "--no-tags", "origin", f"+refs/heads/{BASE}:refs/remotes/origin/{BASE}",
-        *[f"+refs/pull/{p.number}/head:refs/ios-yolo/pr/{p.number}" for p in take])
+    pr_head_ref.fetch_pull_heads(
+        lambda specs: git("fetch", "--quiet", "--no-tags", "origin", *specs),
+        [f"+refs/heads/{BASE}:refs/remotes/origin/{BASE}",
+         *[pr_head_ref.spec(p.number, f"refs/ios-yolo/pr/{p.number}") for p in take]],
+        {p.number: p.sha for p in take})
     base = git("rev-parse", f"refs/remotes/origin/{BASE}").stdout.strip()
     stack = build_stack(base, take)
     now = dt.datetime.now(dt.timezone.utc)
@@ -257,7 +264,13 @@ def cmd_run(prs_text: str, dry_run: bool) -> int:
     if path := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(path, "a") as fh:
             fh.write(text)
-    return 0 if stack.included or dry_run else 1
+    if not stack.included and not dry_run:
+        # Nothing stacked (every PR conflicted, was refused, or none is labelled) is the request's outcome, not a
+        # broken build: each left-out PR was told above and the summary says why. A failure here was a red on
+        # feat-cmux-next that no later run could clear, since push runs skip this job (run 46581173792,
+        # 2026-12-01: #70569 conflicted, the job exited 1 and stayed NOW's base red). Warn instead.
+        print("::warning title=iPhone YOLO::Nothing to build: no PR stacked, nothing dispatched (see the summary).")
+    return 0
 
 
 def main(argv: list[str]) -> int:

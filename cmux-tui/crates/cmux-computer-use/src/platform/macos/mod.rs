@@ -377,9 +377,9 @@ pub(super) fn active_pid() -> Option<i32> {
     workspace::frontmost_pid()
 }
 
-/// How a press posted to `pid` right now is aimed ([`roles::press_aiming`]).
+/// How a press posted to `pid` right now is aimed ([`locked_keys::press_aiming_now`]).
 pub(super) fn press_aiming(pid: i32) -> roles::Aiming {
-    roles::press_aiming(active_pid(), frontmost_pid(), pid)
+    locked_keys::press_aiming_now(locked_keys::locked(), active_pid(), frontmost_pid(), pid)
 }
 
 /// The press aiming as the posting function takes it: addressed or not,
@@ -552,6 +552,14 @@ impl Desktop for MacDesktop {
         crate::locked::session_screen_locked()
     }
 
+    fn raise_window(&self, window_id: &str) -> DResult<u32> {
+        let t = self.target(window_id)?;
+        let (_, win) = self.ax_window(&t)?;
+        win.perform("AXRaise").map_err(|e| ax::ax_error(e, "raising the window"))?;
+        u32::try_from(t.window.pid)
+            .map_err(|_| DesktopError::TargetNotFound(format!("window {window_id}")))
+    }
+
     fn permissions(&self) -> Permissions {
         Permissions {
             accessibility: grant(ax::trusted()),
@@ -696,11 +704,7 @@ impl Desktop for MacDesktop {
     }
 
     fn pointer(&self) -> Option<Point> {
-        // SAFETY: a null source makes a plain event at the pointer; released by Cf.
-        let event = sys::Cf::created(unsafe { sys::CGEventCreate(std::ptr::null()) })?;
-        // SAFETY: event is a live CGEvent.
-        let at = unsafe { sys::CGEventGetLocation(event.ptr()) };
-        Some(Point { x: at.x, y: at.y })
+        idle::pointer_location()
     }
 
     /// The window server's on-screen windows front to back at the pointer:

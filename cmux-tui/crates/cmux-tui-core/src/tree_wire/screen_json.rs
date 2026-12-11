@@ -52,6 +52,7 @@ pub(crate) fn screen_layout_json(
     let mut value = json!({
         "active_pane": screen.active_pane,
         "zoomed_pane": screen.zoomed_pane,
+        "layout_revision": screen.layout_revision,
         "layout": node_json(&screen.root, screen.active_pane, split_ids),
     });
     if !screen.viewport_splits.is_empty() {
@@ -125,14 +126,14 @@ pub(crate) fn screen_layout_json(
     // `floating-panes-v1`: the panes above the tiled layout, back to front. Only when any.
     let floating = screen.floating_panes();
     if !floating.is_empty() {
-        value.insert("floating", super::floating_json(&floating));
+        value.insert("floating", floating_json(&floating));
     }
     // `quick-terminal-v1`: the mark of the quick terminal. Only when the screen has one. It is read from the
     // list above: the list is settled one time for a screen JSON.
     if let Some(entry) = cmux_layout_reducer::floating_panes::quick_terminal(&floating)
         && let Some(mark) = entry.quick
     {
-        value.insert("quick_terminal", super::quick_terminal_json(entry.pane, mark));
+        value.insert("quick_terminal", quick_terminal_json(entry.pane, mark));
     }
     value
 }

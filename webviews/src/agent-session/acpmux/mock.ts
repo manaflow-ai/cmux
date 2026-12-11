@@ -384,6 +384,8 @@ export class MockAcpmuxSocket {
   private queue: Promise<unknown> = Promise.resolve();
   /// Prompts sent and not yet finished; one sent while another runs is reported queued.
   private pending = 0;
+  /// The text of the prompt whose turn runs now: a `/compact` makes a prompt sent behind it `afterCompaction`.
+  private runningText: string | undefined;
   /// The first-user journey cell this daemon serves (`?journey=HARNESS:STATE`), if any.
   private readonly journey: JourneyCell | undefined;
 
@@ -815,8 +817,7 @@ export class MockAcpmuxSocket {
               origin: "local",
               operations: [FORK_OP, ...Object.values(HANDOFF_OPS)],
               // The memory inbox (`memory_offer` records, `_acpmux/memory_resolve`).
-              // The prompt coach (`coach_offer` and `coach` records, `_acpmux/prompt_coach`).
-              features: ["queueApproval", "queueGet", "memory-inbox-v1", "prompt-coach-v1"],
+              features: ["queueApproval", "queueGet", "memory-inbox-v1"],
               handoff: { maxCapsuleBytes: 65536 },
               ...((globalThis as MockAuthGlobals).cmuxAcpmuxMockSessionAuth ? { features: ["sessionAuth"] } : {}),
               ...((globalThis as MockAuthGlobals).cmuxAcpmuxMockCapabilities
@@ -1077,25 +1078,6 @@ export class MockAcpmuxSocket {
           this.emit(target, { mux: "memory_resolved", msg: { offerId, file, accepted, dismissed } });
         return { file, accepted, dismissed, wrote: accepted.length > 0 };
       }
-      // The prompt coach's rewrite (acpmux prompt_coach.rs): no model call here; it logs the `coach`
-      // record the daemon would, the chat's first prompt with what the person said later, once.
-      case "_acpmux/prompt_coach": {
-        const coachId = String(params.coachId ?? "");
-        const own = this.events.filter((event) => event.sessionId === target);
-        const offer = own.find((event) => event.kind === "coach_offer" && event.msg?.coachId === coachId);
-        if (!offer || own.some((event) => event.kind === "coach" && event.msg?.coachId === coachId))
-          return { made: false };
-        const said = own
-          .filter((event) => event.kind === "user_message" && typeof event.msg?.text === "string")
-          .map((event) => String(event.msg?.text));
-        const firstPrompt = said[0] ?? "";
-        const rewrite = [firstPrompt, ...said.slice(1).map((text) => `- ${text}`)].join("\n");
-        this.emit(target, {
-          mux: "coach",
-          msg: { coachId, firstPrompt, rewrite, corrections: Number(offer.msg?.corrections ?? said.length - 1) },
-        });
-        return { made: true };
-      }
       // A preset approval card's answer (hub/unattended_presets.rs): it counts only for the digest
       // the chat's latest request for that preset names, and records the decision in that chat.
       case "_acpmux/presets": {
@@ -1296,16 +1278,30 @@ export class MockAcpmuxSocket {
             return { id, mimeType, ...(block.name ? { name: block.name } : {}), ...size };
           });
         const queued = this.pending > 0 && promptId !== undefined;
+        // The prompt next in line behind a running compaction starts when it ends: its bubble stays in the
+        // transcript (acpmux hub/queue.rs `afterCompaction`), never a composer queue row.
+        const afterCompaction = queued && this.pending === 1 && /^\/compact\b/.test(this.runningText?.trim() ?? "");
         // A queued prompt's record names its images too, so its row shows them (ComposerQueue.tsx).
-        if (queued) this.emit(target, { mux: "queued", msg: { promptId, text, ...(images.length && { images }) } });
+        if (queued)
+          this.emit(target, {
+            mux: "queued",
+            msg: {
+              promptId,
+              text,
+              ...(images.length && { images }),
+              ...(afterCompaction && { afterCompaction: true }),
+            },
+          });
         this.pending += 1;
         const turn = this.queue
           .then(() => {
             if (queued) this.emit(target, { mux: "dequeued", msg: { promptId } });
+            this.runningText = text;
             return this.prompt(target, text, promptId, images, recorded.pasted.length ? recorded : undefined);
           })
           .finally(() => {
             this.pending -= 1;
+            if (this.runningText === text) this.runningText = undefined;
           });
         this.queue = turn.catch(() => undefined);
         return turn;

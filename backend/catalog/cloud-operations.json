@@ -498,6 +498,25 @@
       },
       "description": "A stored avatar: its SHA-256, its media type (from the bytes) and its size."
     },
+    "BoardMember": {
+      "kind": "object",
+      "fields": {
+        "user": {
+          "required": true,
+          "type": {
+            "kind": "ref",
+            "name": "UserId"
+          }
+        },
+        "name": {
+          "required": false,
+          "type": {
+            "kind": "primitive",
+            "name": "string"
+          }
+        }
+      }
+    },
     "Body": {
       "kind": "union",
       "variants": [
@@ -3045,245 +3064,6 @@
         }
       }
     },
-    "CloudSessionActivity": {
-      "kind": "enum",
-      "values": [
-        "working",
-        "needs_attention",
-        "idle"
-      ]
-    },
-    "CloudSessionId": {
-      "kind": "primitive",
-      "name": "string",
-      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
-      "description": "The chat's acpmux session id, or the workspace's id on its VM."
-    },
-    "CloudSessionKind": {
-      "kind": "enum",
-      "values": [
-        "workspace",
-        "chat"
-      ]
-    },
-    "CloudSessionMachineState": {
-      "kind": "enum",
-      "values": [
-        "running",
-        "asleep",
-        "waking",
-        "unresponsive",
-        "gone"
-      ]
-    },
-    "CloudSessionScope": {
-      "kind": "enum",
-      "values": [
-        "mine",
-        "team",
-        "following"
-      ]
-    },
-    "CloudSessionView": {
-      "kind": "object",
-      "fields": {
-        "key": {
-          "required": true,
-          "type": {
-            "kind": "primitive",
-            "name": "string"
-          }
-        },
-        "team": {
-          "required": true,
-          "type": {
-            "kind": "ref",
-            "name": "TeamId"
-          }
-        },
-        "vm": {
-          "required": true,
-          "type": {
-            "kind": "ref",
-            "name": "CloudSessionVm"
-          }
-        },
-        "session": {
-          "required": true,
-          "type": {
-            "kind": "ref",
-            "name": "CloudSessionId"
-          }
-        },
-        "kind": {
-          "required": true,
-          "type": {
-            "kind": "ref",
-            "name": "CloudSessionKind"
-          }
-        },
-        "workspace": {
-          "required": false,
-          "type": {
-            "kind": "ref",
-            "name": "CloudSessionId"
-          }
-        },
-        "title": {
-          "required": true,
-          "type": {
-            "kind": "primitive",
-            "name": "string",
-            "max_length": 200
-          }
-        },
-        "harness": {
-          "required": false,
-          "type": {
-            "kind": "primitive",
-            "name": "string",
-            "pattern": "^[a-z0-9-]{1,64}$"
-          }
-        },
-        "owner": {
-          "required": true,
-          "type": {
-            "kind": "ref",
-            "name": "UserId"
-          }
-        },
-        "owner_name": {
-          "required": true,
-          "type": {
-            "kind": "nullable",
-            "inner": {
-              "kind": "primitive",
-              "name": "string"
-            }
-          }
-        },
-        "assignee": {
-          "required": true,
-          "type": {
-            "kind": "ref",
-            "name": "UserId"
-          }
-        },
-        "assignee_name": {
-          "required": true,
-          "type": {
-            "kind": "nullable",
-            "inner": {
-              "kind": "primitive",
-              "name": "string"
-            }
-          }
-        },
-        "machine_state": {
-          "required": true,
-          "type": {
-            "kind": "ref",
-            "name": "CloudSessionMachineState"
-          }
-        },
-        "activity": {
-          "required": true,
-          "type": {
-            "kind": "ref",
-            "name": "CloudSessionActivity"
-          }
-        },
-        "last_activity_at": {
-          "required": true,
-          "type": {
-            "kind": "primitive",
-            "name": "int64"
-          }
-        },
-        "created_at": {
-          "required": true,
-          "type": {
-            "kind": "primitive",
-            "name": "int64"
-          }
-        },
-        "archived": {
-          "required": true,
-          "type": {
-            "kind": "primitive",
-            "name": "boolean"
-          }
-        },
-        "followers": {
-          "required": true,
-          "type": {
-            "kind": "array",
-            "items": {
-              "kind": "ref",
-              "name": "UserId"
-            }
-          }
-        },
-        "follower_count": {
-          "required": true,
-          "type": {
-            "kind": "primitive",
-            "name": "int64"
-          }
-        },
-        "following": {
-          "required": true,
-          "type": {
-            "kind": "primitive",
-            "name": "boolean"
-          }
-        },
-        "assigned_to_you": {
-          "required": true,
-          "type": {
-            "kind": "primitive",
-            "name": "boolean"
-          }
-        },
-        "viewers": {
-          "required": true,
-          "type": {
-            "kind": "array",
-            "items": {
-              "kind": "ref",
-              "name": "UserId"
-            }
-          }
-        },
-        "can_reassign": {
-          "required": true,
-          "type": {
-            "kind": "primitive",
-            "name": "boolean"
-          }
-        },
-        "can_archive": {
-          "required": true,
-          "type": {
-            "kind": "primitive",
-            "name": "boolean"
-          }
-        },
-        "link": {
-          "required": true,
-          "type": {
-            "kind": "primitive",
-            "name": "string"
-          }
-        }
-      }
-    },
-    "CloudSessionVm": {
-      "kind": "primitive",
-      "name": "string",
-      "pattern": "^vm[_-][A-Za-z0-9]{1,64}$",
-      "description": "The Cloud machine the session runs on."
-    },
     "CloudSnapshot": {
       "kind": "object",
       "fields": {
@@ -3835,6 +3615,218 @@
               "test",
               "live"
             ]
+          }
+        },
+        "plan": {
+          "required": false,
+          "type": {
+            "kind": "nullable",
+            "inner": {
+              "kind": "ref",
+              "name": "CloudUsagePlan"
+            }
+          }
+        }
+      }
+    },
+    "CloudUsagePlan": {
+      "kind": "object",
+      "fields": {
+        "plan_id": {
+          "required": true,
+          "type": {
+            "kind": "primitive",
+            "name": "string"
+          }
+        },
+        "kind": {
+          "required": true,
+          "type": {
+            "kind": "enum",
+            "values": [
+              "monthly",
+              "pass"
+            ]
+          }
+        },
+        "included_minutes": {
+          "required": true,
+          "type": {
+            "kind": "union",
+            "variants": [
+              {
+                "kind": "primitive",
+                "name": "float64"
+              },
+              {
+                "kind": "enum",
+                "values": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          }
+        },
+        "released_minutes": {
+          "required": true,
+          "type": {
+            "kind": "union",
+            "variants": [
+              {
+                "kind": "primitive",
+                "name": "float64"
+              },
+              {
+                "kind": "enum",
+                "values": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          }
+        },
+        "next_release_at": {
+          "required": true,
+          "type": {
+            "kind": "nullable",
+            "inner": {
+              "kind": "primitive",
+              "name": "int64"
+            }
+          }
+        },
+        "used_minutes": {
+          "required": true,
+          "type": {
+            "kind": "union",
+            "variants": [
+              {
+                "kind": "primitive",
+                "name": "float64"
+              },
+              {
+                "kind": "enum",
+                "values": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          }
+        },
+        "remaining_minutes": {
+          "required": true,
+          "type": {
+            "kind": "union",
+            "variants": [
+              {
+                "kind": "primitive",
+                "name": "float64"
+              },
+              {
+                "kind": "enum",
+                "values": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          }
+        },
+        "percent": {
+          "required": true,
+          "type": {
+            "kind": "union",
+            "variants": [
+              {
+                "kind": "primitive",
+                "name": "float64"
+              },
+              {
+                "kind": "enum",
+                "values": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          }
+        },
+        "overage_minutes": {
+          "required": true,
+          "type": {
+            "kind": "union",
+            "variants": [
+              {
+                "kind": "primitive",
+                "name": "float64"
+              },
+              {
+                "kind": "enum",
+                "values": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          }
+        },
+        "overage_usd": {
+          "required": true,
+          "type": {
+            "kind": "union",
+            "variants": [
+              {
+                "kind": "primitive",
+                "name": "float64"
+              },
+              {
+                "kind": "enum",
+                "values": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          }
+        },
+        "overage_vcpu_hour_usd": {
+          "required": true,
+          "type": {
+            "kind": "union",
+            "variants": [
+              {
+                "kind": "primitive",
+                "name": "float64"
+              },
+              {
+                "kind": "enum",
+                "values": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          }
+        },
+        "ends_at": {
+          "required": true,
+          "type": {
+            "kind": "nullable",
+            "inner": {
+              "kind": "primitive",
+              "name": "int64"
+            }
           }
         }
       }
@@ -7969,6 +7961,7 @@
         "github.requireOrgAdmin",
         "github.repoAllowList",
         "github.allowWorkflows",
+        "github.allowPersonalLoginProxy",
         "integrations.allowedProviders",
         "mcp.server",
         "mcp.remoteTransport",
@@ -9653,6 +9646,13 @@
                   "kind": "primitive",
                   "name": "boolean"
                 }
+              },
+              "allow_personal_login_proxy": {
+                "required": false,
+                "type": {
+                  "kind": "primitive",
+                  "name": "boolean"
+                }
               }
             }
           }
@@ -9920,6 +9920,28 @@
           }
         },
         "github.allowWorkflows": {
+          "required": false,
+          "type": {
+            "kind": "object",
+            "fields": {
+              "value": {
+                "required": true,
+                "type": {
+                  "kind": "primitive",
+                  "name": "boolean"
+                }
+              },
+              "mode": {
+                "required": true,
+                "type": {
+                  "kind": "ref",
+                  "name": "PolicyMode"
+                }
+              }
+            }
+          }
+        },
+        "github.allowPersonalLoginProxy": {
           "required": false,
           "type": {
             "kind": "object",
@@ -10854,6 +10876,70 @@
             "inner": {
               "kind": "primitive",
               "name": "int64"
+            }
+          }
+        }
+      }
+    },
+    "TeamProviderKeyProvider": {
+      "kind": "enum",
+      "values": [
+        "e2b",
+        "daytona",
+        "freestyle"
+      ]
+    },
+    "TeamProviderKeyState": {
+      "kind": "object",
+      "fields": {
+        "provider": {
+          "required": true,
+          "type": {
+            "kind": "ref",
+            "name": "TeamProviderKeyProvider"
+          }
+        },
+        "set": {
+          "required": true,
+          "type": {
+            "kind": "primitive",
+            "name": "boolean"
+          }
+        },
+        "generation": {
+          "required": true,
+          "type": {
+            "kind": "primitive",
+            "name": "int64"
+          }
+        },
+        "updated_at": {
+          "required": true,
+          "type": {
+            "kind": "nullable",
+            "inner": {
+              "kind": "primitive",
+              "name": "int64"
+            }
+          }
+        },
+        "updated_by": {
+          "required": true,
+          "type": {
+            "kind": "nullable",
+            "inner": {
+              "kind": "ref",
+              "name": "UserId"
+            }
+          }
+        },
+        "hint": {
+          "required": true,
+          "type": {
+            "kind": "nullable",
+            "inner": {
+              "kind": "primitive",
+              "name": "string"
             }
           }
         }
@@ -31713,6 +31799,169 @@
         }
       }
     },
+    "cloud.machine.board": {
+      "class": "read",
+      "idempotency": "forbidden",
+      "target": "team",
+      "ancestors": [
+        "user"
+      ],
+      "params": {
+        "selectors": {},
+        "fields": {},
+        "extra": false
+      },
+      "result": {
+        "kind": "object",
+        "fields": {
+          "machines": {
+            "required": true,
+            "type": {
+              "kind": "array",
+              "items": {
+                "kind": "primitive",
+                "name": "json"
+              }
+            }
+          },
+          "usage": {
+            "required": true,
+            "type": {
+              "kind": "primitive",
+              "name": "json"
+            }
+          },
+          "audit": {
+            "required": true,
+            "type": {
+              "kind": "array",
+              "items": {
+                "kind": "primitive",
+                "name": "json"
+              }
+            }
+          },
+          "members": {
+            "required": true,
+            "type": {
+              "kind": "nullable",
+              "inner": {
+                "kind": "array",
+                "items": {
+                  "kind": "ref",
+                  "name": "BoardMember"
+                }
+              }
+            }
+          },
+          "self": {
+            "required": true,
+            "type": {
+              "kind": "ref",
+              "name": "UserId"
+            }
+          }
+        }
+      },
+      "errors": [
+        "auth.forbidden",
+        "auth.sso_required",
+        "auth.unauthenticated",
+        "client.too_old",
+        "owner.unreachable",
+        "selector.not_found",
+        "validation.invalid"
+      ],
+      "owner": "cloud:CloudDO",
+      "risk": "read",
+      "principals": [
+        "session",
+        "install"
+      ],
+      "focuses": false,
+      "queue_offline": false,
+      "remote_relay": "deny",
+      "transport": {
+        "http": {
+          "method": "POST",
+          "path": "/v1/read"
+        }
+      },
+      "cli": {
+        "path": "cloud machine board",
+        "visible": true
+      },
+      "mcp": {
+        "expose": "default",
+        "group": "cloud"
+      },
+      "docs": "The team board in one read: `machines`, `usage` and `audit` are exactly what GET /v1/machines, GET /v1/machines/usage (the last 30 days) and GET /v1/machines/audit (the newest 50 rows) answer the caller (TeamMachine[], MachineUsage, MachineAuditRow[]); `members` is the first 200 of the team's members by user id with their display names (team.members.list), or null when the caller may not read them; `self` is the caller's user id. The same access as those reads: a member of the team, or its billing role.",
+      "since": "cloud-1",
+      "input_json_schema": {
+        "not": {
+          "type": "null"
+        },
+        "$defs": {}
+      },
+      "output_json_schema": {
+        "type": "object",
+        "properties": {
+          "machines": {
+            "type": "array"
+          },
+          "usage": {},
+          "audit": {
+            "type": "array"
+          },
+          "members": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/BoardMember"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "self": {
+            "$ref": "#/$defs/UserId"
+          }
+        },
+        "required": [
+          "machines",
+          "usage",
+          "audit",
+          "members",
+          "self"
+        ],
+        "additionalProperties": true,
+        "$defs": {
+          "UserId": {
+            "type": "string",
+            "pattern": "^user_[a-z0-9]{20}$",
+            "description": "A cmux user (Stack user id kept as an external id)."
+          },
+          "BoardMember": {
+            "type": "object",
+            "properties": {
+              "user": {
+                "$ref": "#/$defs/UserId"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "user"
+            ],
+            "additionalProperties": true
+          }
+        }
+      }
+    },
     "cloud.machine.connect_info": {
       "class": "read",
       "idempotency": "forbidden",
@@ -40868,6 +41117,180 @@
       "output_json_schema": {
         "$ref": "#/$defs/CloudUsageCurrent",
         "$defs": {
+          "CloudUsagePlan": {
+            "type": "object",
+            "properties": {
+              "plan_id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "monthly",
+                  "pass"
+                ]
+              },
+              "included_minutes": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "released_minutes": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "next_release_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "used_minutes": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "remaining_minutes": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "percent": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "overage_minutes": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "overage_usd": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "overage_vcpu_hour_usd": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "ends_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "plan_id",
+              "kind",
+              "included_minutes",
+              "released_minutes",
+              "next_release_at",
+              "used_minutes",
+              "remaining_minutes",
+              "percent",
+              "overage_minutes",
+              "overage_usd",
+              "overage_vcpu_hour_usd",
+              "ends_at"
+            ],
+            "additionalProperties": true
+          },
           "CloudUsageCurrent": {
             "type": "object",
             "properties": {
@@ -41109,6 +41532,16 @@
                 "enum": [
                   "test",
                   "live"
+                ]
+              },
+              "plan": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/CloudUsagePlan"
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               }
             },
@@ -41501,6 +41934,247 @@
         },
         "required": [
           "delivered"
+        ],
+        "additionalProperties": true,
+        "$defs": {}
+      }
+    },
+    "cloud.vm.machine.keep_warm": {
+      "class": "mutation",
+      "idempotency": "none",
+      "target": "team",
+      "ancestors": [
+        "user"
+      ],
+      "params": {
+        "selectors": {},
+        "fields": {
+          "machine": {
+            "required": true,
+            "type": {
+              "kind": "ref",
+              "name": "MachineId"
+            }
+          },
+          "hours": {
+            "required": true,
+            "type": {
+              "kind": "union",
+              "variants": [
+                {
+                  "kind": "primitive",
+                  "name": "float64"
+                },
+                {
+                  "kind": "enum",
+                  "values": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            }
+          },
+          "for": {
+            "required": true,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 500
+            }
+          }
+        },
+        "extra": false
+      },
+      "result": {
+        "kind": "apply",
+        "name": "MutationResult",
+        "arguments": [
+          {
+            "kind": "object",
+            "fields": {
+              "outcome": {
+                "required": true,
+                "type": {
+                  "kind": "enum",
+                  "values": [
+                    "kept",
+                    "ended",
+                    "refused"
+                  ]
+                }
+              },
+              "message": {
+                "required": true,
+                "type": {
+                  "kind": "primitive",
+                  "name": "string"
+                }
+              },
+              "machine": {
+                "required": true,
+                "type": {
+                  "kind": "primitive",
+                  "name": "string"
+                }
+              },
+              "until": {
+                "required": false,
+                "type": {
+                  "kind": "primitive",
+                  "name": "int64"
+                }
+              },
+              "usd_per_hour": {
+                "required": false,
+                "type": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "kind": "primitive",
+                      "name": "float64"
+                    },
+                    {
+                      "kind": "enum",
+                      "values": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "code": {
+                "required": false,
+                "type": {
+                  "kind": "primitive",
+                  "name": "string"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "errors": [
+        "auth.forbidden",
+        "auth.unauthenticated",
+        "cloud.machine.not_found",
+        "cloud.rate_limited",
+        "validation.invalid"
+      ],
+      "owner": "cloud:CloudDO",
+      "risk": "execute",
+      "principals": [
+        "install"
+      ],
+      "focuses": false,
+      "queue_offline": false,
+      "remote_relay": "deny",
+      "transport": {
+        "http": {
+          "method": "POST",
+          "path": "/v1/ops"
+        }
+      },
+      "cli": {
+        "path": "",
+        "visible": false
+      },
+      "mcp": {
+        "expose": "never",
+        "group": "cloud"
+      },
+      "docs": "Keep this machine awake for N hours (at most 24): no idle or backstop pause until then, billed at its size while it runs; 0 hours ends it. A person's pause still pauses it. No idempotency key: a report or event is a fresh fact and nothing replays. VM installs only (kind vm, grant vm-self, its own bound machine).",
+      "since": "cloud-1",
+      "input_json_schema": {
+        "type": "object",
+        "properties": {
+          "machine": {
+            "$ref": "#/$defs/MachineId"
+          },
+          "hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          },
+          "for": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "machine",
+          "hours",
+          "for"
+        ],
+        "additionalProperties": true,
+        "$defs": {
+          "MachineId": {
+            "type": "string",
+            "pattern": "^vm_[a-z0-9]{20}$",
+            "description": "A Cloud machine."
+          }
+        }
+      },
+      "output_json_schema": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "kept",
+              "ended",
+              "refused"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "machine": {
+            "type": "string"
+          },
+          "until": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "usd_per_hour": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          },
+          "code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "message",
+          "machine"
         ],
         "additionalProperties": true,
         "$defs": {}
@@ -67556,6 +68230,9 @@
                   },
                   "allow_workflows": {
                     "type": "boolean"
+                  },
+                  "allow_personal_login_proxy": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -67678,6 +68355,13 @@
                     "kind": "primitive",
                     "name": "boolean"
                   }
+                },
+                "allow_personal_login_proxy": {
+                  "required": false,
+                  "type": {
+                    "kind": "primitive",
+                    "name": "boolean"
+                  }
                 }
               }
             }
@@ -67780,6 +68464,9 @@
               },
               "allow_workflows": {
                 "type": "boolean"
+              },
+              "allow_personal_login_proxy": {
+                "type": "boolean"
               }
             },
             "additionalProperties": true
@@ -67864,6 +68551,9 @@
                     ]
                   },
                   "allow_workflows": {
+                    "type": "boolean"
+                  },
+                  "allow_personal_login_proxy": {
                     "type": "boolean"
                   }
                 },
@@ -82398,2261 +83088,6 @@
         }
       }
     },
-    "team.cloud.session.archive": {
-      "class": "mutation",
-      "idempotency": "required",
-      "target": "team",
-      "ancestors": [
-        "team"
-      ],
-      "params": {
-        "selectors": {},
-        "fields": {
-          "vm": {
-            "required": true,
-            "type": {
-              "kind": "ref",
-              "name": "CloudSessionVm"
-            }
-          },
-          "session": {
-            "required": true,
-            "type": {
-              "kind": "ref",
-              "name": "CloudSessionId"
-            }
-          },
-          "archived": {
-            "required": true,
-            "type": {
-              "kind": "primitive",
-              "name": "boolean"
-            }
-          },
-          "expected_revision": {
-            "required": false,
-            "type": {
-              "kind": "primitive",
-              "name": "decimal"
-            },
-            "description": "Optimistic concurrency cursor revision. Omit for no revision precondition."
-          }
-        },
-        "extra": false
-      },
-      "result": {
-        "kind": "apply",
-        "name": "MutationResult",
-        "arguments": [
-          {
-            "kind": "ref",
-            "name": "CloudSessionView"
-          }
-        ]
-      },
-      "errors": [
-        "auth.forbidden",
-        "auth.unauthenticated",
-        "cloud_session.not_found",
-        "idempotency.conflict",
-        "revision.conflict",
-        "validation.invalid"
-      ],
-      "owner": "cloud:TeamDO",
-      "risk": "mutate-shared",
-      "principals": [
-        "session",
-        "install"
-      ],
-      "focuses": false,
-      "queue_offline": false,
-      "remote_relay": "deny",
-      "transport": {
-        "http": {
-          "method": "POST",
-          "path": "/v1/ops"
-        }
-      },
-      "cli": {
-        "path": "cloud archive-session",
-        "visible": true
-      },
-      "mcp": {
-        "expose": "default",
-        "group": "cloud"
-      },
-      "docs": "Archive (or restore) a Cloud workspace or chat on the team's list (its assignee, its owner, or a team owner or admin). Archived sessions show only under Archived.",
-      "since": "cloud-1",
-      "input_json_schema": {
-        "type": "object",
-        "properties": {
-          "vm": {
-            "$ref": "#/$defs/CloudSessionVm"
-          },
-          "session": {
-            "$ref": "#/$defs/CloudSessionId"
-          },
-          "archived": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "vm",
-          "session",
-          "archived"
-        ],
-        "additionalProperties": true,
-        "$defs": {
-          "CloudSessionVm": {
-            "type": "string",
-            "pattern": "^vm[_-][A-Za-z0-9]{1,64}$",
-            "description": "The Cloud machine the session runs on."
-          },
-          "CloudSessionId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
-            "description": "The chat's acpmux session id, or the workspace's id on its VM."
-          }
-        }
-      },
-      "output_json_schema": {
-        "$ref": "#/$defs/CloudSessionView",
-        "$defs": {
-          "TeamId": {
-            "type": "string",
-            "pattern": "^team_[a-z0-9]{20}$",
-            "description": "A team; a personal account is a team of one."
-          },
-          "CloudSessionVm": {
-            "type": "string",
-            "pattern": "^vm[_-][A-Za-z0-9]{1,64}$",
-            "description": "The Cloud machine the session runs on."
-          },
-          "CloudSessionId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
-            "description": "The chat's acpmux session id, or the workspace's id on its VM."
-          },
-          "CloudSessionKind": {
-            "type": "string",
-            "enum": [
-              "workspace",
-              "chat"
-            ]
-          },
-          "UserId": {
-            "type": "string",
-            "pattern": "^user_[a-z0-9]{20}$",
-            "description": "A cmux user (Stack user id kept as an external id)."
-          },
-          "CloudSessionMachineState": {
-            "type": "string",
-            "enum": [
-              "running",
-              "asleep",
-              "waking",
-              "unresponsive",
-              "gone"
-            ]
-          },
-          "CloudSessionActivity": {
-            "type": "string",
-            "enum": [
-              "working",
-              "needs_attention",
-              "idle"
-            ]
-          },
-          "CloudSessionView": {
-            "type": "object",
-            "properties": {
-              "key": {
-                "type": "string"
-              },
-              "team": {
-                "$ref": "#/$defs/TeamId"
-              },
-              "vm": {
-                "$ref": "#/$defs/CloudSessionVm"
-              },
-              "session": {
-                "$ref": "#/$defs/CloudSessionId"
-              },
-              "kind": {
-                "$ref": "#/$defs/CloudSessionKind"
-              },
-              "workspace": {
-                "$ref": "#/$defs/CloudSessionId"
-              },
-              "title": {
-                "type": "string",
-                "maxLength": 200
-              },
-              "harness": {
-                "type": "string",
-                "pattern": "^[a-z0-9-]{1,64}$"
-              },
-              "owner": {
-                "$ref": "#/$defs/UserId"
-              },
-              "owner_name": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "assignee": {
-                "$ref": "#/$defs/UserId"
-              },
-              "assignee_name": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "machine_state": {
-                "$ref": "#/$defs/CloudSessionMachineState"
-              },
-              "activity": {
-                "$ref": "#/$defs/CloudSessionActivity"
-              },
-              "last_activity_at": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "created_at": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "archived": {
-                "type": "boolean"
-              },
-              "followers": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/$defs/UserId"
-                }
-              },
-              "follower_count": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "following": {
-                "type": "boolean"
-              },
-              "assigned_to_you": {
-                "type": "boolean"
-              },
-              "viewers": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/$defs/UserId"
-                }
-              },
-              "can_reassign": {
-                "type": "boolean"
-              },
-              "can_archive": {
-                "type": "boolean"
-              },
-              "link": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "key",
-              "team",
-              "vm",
-              "session",
-              "kind",
-              "title",
-              "owner",
-              "owner_name",
-              "assignee",
-              "assignee_name",
-              "machine_state",
-              "activity",
-              "last_activity_at",
-              "created_at",
-              "archived",
-              "followers",
-              "follower_count",
-              "following",
-              "assigned_to_you",
-              "viewers",
-              "can_reassign",
-              "can_archive",
-              "link"
-            ],
-            "additionalProperties": true
-          }
-        }
-      }
-    },
-    "team.cloud.session.follow": {
-      "class": "mutation",
-      "idempotency": "required",
-      "target": "team",
-      "ancestors": [
-        "team"
-      ],
-      "params": {
-        "selectors": {},
-        "fields": {
-          "vm": {
-            "required": true,
-            "type": {
-              "kind": "ref",
-              "name": "CloudSessionVm"
-            }
-          },
-          "session": {
-            "required": true,
-            "type": {
-              "kind": "ref",
-              "name": "CloudSessionId"
-            }
-          },
-          "follow": {
-            "required": true,
-            "type": {
-              "kind": "primitive",
-              "name": "boolean"
-            }
-          },
-          "expected_revision": {
-            "required": false,
-            "type": {
-              "kind": "primitive",
-              "name": "decimal"
-            },
-            "description": "Optimistic concurrency cursor revision. Omit for no revision precondition."
-          }
-        },
-        "extra": false
-      },
-      "result": {
-        "kind": "apply",
-        "name": "MutationResult",
-        "arguments": [
-          {
-            "kind": "ref",
-            "name": "CloudSessionView"
-          }
-        ]
-      },
-      "errors": [
-        "auth.forbidden",
-        "auth.unauthenticated",
-        "cloud_session.assigned_to_you",
-        "cloud_session.not_found",
-        "idempotency.conflict",
-        "revision.conflict",
-        "validation.invalid"
-      ],
-      "owner": "cloud:TeamDO",
-      "risk": "mutate-own",
-      "principals": [
-        "session",
-        "install"
-      ],
-      "focuses": false,
-      "queue_offline": false,
-      "remote_relay": "deny",
-      "transport": {
-        "http": {
-          "method": "POST",
-          "path": "/v1/ops"
-        }
-      },
-      "cli": {
-        "path": "cloud follow",
-        "visible": true
-      },
-      "mcp": {
-        "expose": "default",
-        "group": "cloud"
-      },
-      "docs": "Follow (or stop following) a teammate's Cloud workspace or chat: it shows under Following in your sidebar. A session assigned to you cannot be followed.",
-      "since": "cloud-1",
-      "input_json_schema": {
-        "type": "object",
-        "properties": {
-          "vm": {
-            "$ref": "#/$defs/CloudSessionVm"
-          },
-          "session": {
-            "$ref": "#/$defs/CloudSessionId"
-          },
-          "follow": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "vm",
-          "session",
-          "follow"
-        ],
-        "additionalProperties": true,
-        "$defs": {
-          "CloudSessionVm": {
-            "type": "string",
-            "pattern": "^vm[_-][A-Za-z0-9]{1,64}$",
-            "description": "The Cloud machine the session runs on."
-          },
-          "CloudSessionId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
-            "description": "The chat's acpmux session id, or the workspace's id on its VM."
-          }
-        }
-      },
-      "output_json_schema": {
-        "$ref": "#/$defs/CloudSessionView",
-        "$defs": {
-          "TeamId": {
-            "type": "string",
-            "pattern": "^team_[a-z0-9]{20}$",
-            "description": "A team; a personal account is a team of one."
-          },
-          "CloudSessionVm": {
-            "type": "string",
-            "pattern": "^vm[_-][A-Za-z0-9]{1,64}$",
-            "description": "The Cloud machine the session runs on."
-          },
-          "CloudSessionId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
-            "description": "The chat's acpmux session id, or the workspace's id on its VM."
-          },
-          "CloudSessionKind": {
-            "type": "string",
-            "enum": [
-              "workspace",
-              "chat"
-            ]
-          },
-          "UserId": {
-            "type": "string",
-            "pattern": "^user_[a-z0-9]{20}$",
-            "description": "A cmux user (Stack user id kept as an external id)."
-          },
-          "CloudSessionMachineState": {
-            "type": "string",
-            "enum": [
-              "running",
-              "asleep",
-              "waking",
-              "unresponsive",
-              "gone"
-            ]
-          },
-          "CloudSessionActivity": {
-            "type": "string",
-            "enum": [
-              "working",
-              "needs_attention",
-              "idle"
-            ]
-          },
-          "CloudSessionView": {
-            "type": "object",
-            "properties": {
-              "key": {
-                "type": "string"
-              },
-              "team": {
-                "$ref": "#/$defs/TeamId"
-              },
-              "vm": {
-                "$ref": "#/$defs/CloudSessionVm"
-              },
-              "session": {
-                "$ref": "#/$defs/CloudSessionId"
-              },
-              "kind": {
-                "$ref": "#/$defs/CloudSessionKind"
-              },
-              "workspace": {
-                "$ref": "#/$defs/CloudSessionId"
-              },
-              "title": {
-                "type": "string",
-                "maxLength": 200
-              },
-              "harness": {
-                "type": "string",
-                "pattern": "^[a-z0-9-]{1,64}$"
-              },
-              "owner": {
-                "$ref": "#/$defs/UserId"
-              },
-              "owner_name": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "assignee": {
-                "$ref": "#/$defs/UserId"
-              },
-              "assignee_name": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "machine_state": {
-                "$ref": "#/$defs/CloudSessionMachineState"
-              },
-              "activity": {
-                "$ref": "#/$defs/CloudSessionActivity"
-              },
-              "last_activity_at": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "created_at": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "archived": {
-                "type": "boolean"
-              },
-              "followers": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/$defs/UserId"
-                }
-              },
-              "follower_count": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "following": {
-                "type": "boolean"
-              },
-              "assigned_to_you": {
-                "type": "boolean"
-              },
-              "viewers": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/$defs/UserId"
-                }
-              },
-              "can_reassign": {
-                "type": "boolean"
-              },
-              "can_archive": {
-                "type": "boolean"
-              },
-              "link": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "key",
-              "team",
-              "vm",
-              "session",
-              "kind",
-              "title",
-              "owner",
-              "owner_name",
-              "assignee",
-              "assignee_name",
-              "machine_state",
-              "activity",
-              "last_activity_at",
-              "created_at",
-              "archived",
-              "followers",
-              "follower_count",
-              "following",
-              "assigned_to_you",
-              "viewers",
-              "can_reassign",
-              "can_archive",
-              "link"
-            ],
-            "additionalProperties": true
-          }
-        }
-      }
-    },
-    "team.cloud.session.get": {
-      "class": "read",
-      "idempotency": "forbidden",
-      "target": "team",
-      "ancestors": [
-        "team"
-      ],
-      "params": {
-        "selectors": {},
-        "fields": {
-          "vm": {
-            "required": true,
-            "type": {
-              "kind": "ref",
-              "name": "CloudSessionVm"
-            }
-          },
-          "session": {
-            "required": true,
-            "type": {
-              "kind": "ref",
-              "name": "CloudSessionId"
-            }
-          }
-        },
-        "extra": false
-      },
-      "result": {
-        "kind": "object",
-        "fields": {
-          "session": {
-            "required": true,
-            "type": {
-              "kind": "ref",
-              "name": "CloudSessionView"
-            }
-          }
-        }
-      },
-      "errors": [
-        "auth.forbidden",
-        "auth.unauthenticated",
-        "selector.not_found",
-        "team.not_member"
-      ],
-      "owner": "cloud:TeamDO",
-      "risk": "read",
-      "principals": [
-        "session",
-        "install"
-      ],
-      "focuses": false,
-      "queue_offline": false,
-      "remote_relay": "deny",
-      "transport": {
-        "http": {
-          "method": "POST",
-          "path": "/v1/read"
-        }
-      },
-      "cli": {
-        "path": "cloud team-session",
-        "visible": true
-      },
-      "mcp": {
-        "expose": "default",
-        "group": "cloud"
-      },
-      "docs": "One Cloud workspace or chat of the team, for a member opening its link. A person outside the team is refused auth.forbidden (or team.not_member); a closed or removed one is selector.not_found.",
-      "since": "cloud-1",
-      "input_json_schema": {
-        "type": "object",
-        "properties": {
-          "vm": {
-            "$ref": "#/$defs/CloudSessionVm"
-          },
-          "session": {
-            "$ref": "#/$defs/CloudSessionId"
-          }
-        },
-        "required": [
-          "vm",
-          "session"
-        ],
-        "additionalProperties": true,
-        "$defs": {
-          "CloudSessionVm": {
-            "type": "string",
-            "pattern": "^vm[_-][A-Za-z0-9]{1,64}$",
-            "description": "The Cloud machine the session runs on."
-          },
-          "CloudSessionId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
-            "description": "The chat's acpmux session id, or the workspace's id on its VM."
-          }
-        }
-      },
-      "output_json_schema": {
-        "type": "object",
-        "properties": {
-          "session": {
-            "$ref": "#/$defs/CloudSessionView"
-          }
-        },
-        "required": [
-          "session"
-        ],
-        "additionalProperties": true,
-        "$defs": {
-          "TeamId": {
-            "type": "string",
-            "pattern": "^team_[a-z0-9]{20}$",
-            "description": "A team; a personal account is a team of one."
-          },
-          "CloudSessionVm": {
-            "type": "string",
-            "pattern": "^vm[_-][A-Za-z0-9]{1,64}$",
-            "description": "The Cloud machine the session runs on."
-          },
-          "CloudSessionId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
-            "description": "The chat's acpmux session id, or the workspace's id on its VM."
-          },
-          "CloudSessionKind": {
-            "type": "string",
-            "enum": [
-              "workspace",
-              "chat"
-            ]
-          },
-          "UserId": {
-            "type": "string",
-            "pattern": "^user_[a-z0-9]{20}$",
-            "description": "A cmux user (Stack user id kept as an external id)."
-          },
-          "CloudSessionMachineState": {
-            "type": "string",
-            "enum": [
-              "running",
-              "asleep",
-              "waking",
-              "unresponsive",
-              "gone"
-            ]
-          },
-          "CloudSessionActivity": {
-            "type": "string",
-            "enum": [
-              "working",
-              "needs_attention",
-              "idle"
-            ]
-          },
-          "CloudSessionView": {
-            "type": "object",
-            "properties": {
-              "key": {
-                "type": "string"
-              },
-              "team": {
-                "$ref": "#/$defs/TeamId"
-              },
-              "vm": {
-                "$ref": "#/$defs/CloudSessionVm"
-              },
-              "session": {
-                "$ref": "#/$defs/CloudSessionId"
-              },
-              "kind": {
-                "$ref": "#/$defs/CloudSessionKind"
-              },
-              "workspace": {
-                "$ref": "#/$defs/CloudSessionId"
-              },
-              "title": {
-                "type": "string",
-                "maxLength": 200
-              },
-              "harness": {
-                "type": "string",
-                "pattern": "^[a-z0-9-]{1,64}$"
-              },
-              "owner": {
-                "$ref": "#/$defs/UserId"
-              },
-              "owner_name": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "assignee": {
-                "$ref": "#/$defs/UserId"
-              },
-              "assignee_name": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "machine_state": {
-                "$ref": "#/$defs/CloudSessionMachineState"
-              },
-              "activity": {
-                "$ref": "#/$defs/CloudSessionActivity"
-              },
-              "last_activity_at": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "created_at": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "archived": {
-                "type": "boolean"
-              },
-              "followers": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/$defs/UserId"
-                }
-              },
-              "follower_count": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "following": {
-                "type": "boolean"
-              },
-              "assigned_to_you": {
-                "type": "boolean"
-              },
-              "viewers": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/$defs/UserId"
-                }
-              },
-              "can_reassign": {
-                "type": "boolean"
-              },
-              "can_archive": {
-                "type": "boolean"
-              },
-              "link": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "key",
-              "team",
-              "vm",
-              "session",
-              "kind",
-              "title",
-              "owner",
-              "owner_name",
-              "assignee",
-              "assignee_name",
-              "machine_state",
-              "activity",
-              "last_activity_at",
-              "created_at",
-              "archived",
-              "followers",
-              "follower_count",
-              "following",
-              "assigned_to_you",
-              "viewers",
-              "can_reassign",
-              "can_archive",
-              "link"
-            ],
-            "additionalProperties": true
-          }
-        }
-      }
-    },
-    "team.cloud.session.list": {
-      "class": "read",
-      "idempotency": "forbidden",
-      "target": "team",
-      "ancestors": [
-        "team"
-      ],
-      "params": {
-        "selectors": {},
-        "fields": {
-          "scope": {
-            "required": false,
-            "type": {
-              "kind": "ref",
-              "name": "CloudSessionScope"
-            }
-          },
-          "by": {
-            "required": false,
-            "type": {
-              "kind": "ref",
-              "name": "UserId"
-            }
-          },
-          "archived": {
-            "required": false,
-            "type": {
-              "kind": "primitive",
-              "name": "boolean"
-            }
-          },
-          "cursor": {
-            "required": false,
-            "type": {
-              "kind": "primitive",
-              "name": "string",
-              "max_length": 256
-            }
-          },
-          "limit": {
-            "required": false,
-            "type": {
-              "kind": "primitive",
-              "name": "int64"
-            }
-          }
-        },
-        "extra": false
-      },
-      "result": {
-        "kind": "object",
-        "fields": {
-          "team": {
-            "required": true,
-            "type": {
-              "kind": "ref",
-              "name": "TeamId"
-            }
-          },
-          "sessions": {
-            "required": true,
-            "type": {
-              "kind": "array",
-              "items": {
-                "kind": "ref",
-                "name": "CloudSessionView"
-              }
-            }
-          },
-          "next_cursor": {
-            "required": true,
-            "type": {
-              "kind": "nullable",
-              "inner": {
-                "kind": "primitive",
-                "name": "string"
-              }
-            }
-          }
-        }
-      },
-      "errors": [
-        "auth.forbidden",
-        "auth.unauthenticated",
-        "validation.invalid"
-      ],
-      "owner": "cloud:TeamDO",
-      "risk": "read",
-      "principals": [
-        "session",
-        "install"
-      ],
-      "focuses": false,
-      "queue_offline": false,
-      "remote_relay": "deny",
-      "transport": {
-        "http": {
-          "method": "POST",
-          "path": "/v1/read"
-        }
-      },
-      "cli": {
-        "path": "cloud team-sessions",
-        "visible": true
-      },
-      "mcp": {
-        "expose": "default",
-        "group": "cloud"
-      },
-      "docs": "The team's Cloud workspaces and chats, most recently active first: yours (mine), everyone's (team, optionally by one member) or the ones you follow (following); archived only with archived=true.",
-      "since": "cloud-1",
-      "input_json_schema": {
-        "type": "object",
-        "properties": {
-          "scope": {
-            "$ref": "#/$defs/CloudSessionScope"
-          },
-          "by": {
-            "$ref": "#/$defs/UserId"
-          },
-          "archived": {
-            "type": "boolean"
-          },
-          "cursor": {
-            "type": "string",
-            "maxLength": 256
-          },
-          "limit": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 200
-          }
-        },
-        "additionalProperties": true,
-        "$defs": {
-          "CloudSessionScope": {
-            "type": "string",
-            "enum": [
-              "mine",
-              "team",
-              "following"
-            ]
-          },
-          "UserId": {
-            "type": "string",
-            "pattern": "^user_[a-z0-9]{20}$",
-            "description": "A cmux user (Stack user id kept as an external id)."
-          }
-        }
-      },
-      "output_json_schema": {
-        "type": "object",
-        "properties": {
-          "team": {
-            "$ref": "#/$defs/TeamId"
-          },
-          "sessions": {
-            "type": "array",
-            "items": {
-              "$ref": "#/$defs/CloudSessionView"
-            }
-          },
-          "next_cursor": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "team",
-          "sessions",
-          "next_cursor"
-        ],
-        "additionalProperties": true,
-        "$defs": {
-          "TeamId": {
-            "type": "string",
-            "pattern": "^team_[a-z0-9]{20}$",
-            "description": "A team; a personal account is a team of one."
-          },
-          "CloudSessionVm": {
-            "type": "string",
-            "pattern": "^vm[_-][A-Za-z0-9]{1,64}$",
-            "description": "The Cloud machine the session runs on."
-          },
-          "CloudSessionId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
-            "description": "The chat's acpmux session id, or the workspace's id on its VM."
-          },
-          "CloudSessionKind": {
-            "type": "string",
-            "enum": [
-              "workspace",
-              "chat"
-            ]
-          },
-          "UserId": {
-            "type": "string",
-            "pattern": "^user_[a-z0-9]{20}$",
-            "description": "A cmux user (Stack user id kept as an external id)."
-          },
-          "CloudSessionMachineState": {
-            "type": "string",
-            "enum": [
-              "running",
-              "asleep",
-              "waking",
-              "unresponsive",
-              "gone"
-            ]
-          },
-          "CloudSessionActivity": {
-            "type": "string",
-            "enum": [
-              "working",
-              "needs_attention",
-              "idle"
-            ]
-          },
-          "CloudSessionView": {
-            "type": "object",
-            "properties": {
-              "key": {
-                "type": "string"
-              },
-              "team": {
-                "$ref": "#/$defs/TeamId"
-              },
-              "vm": {
-                "$ref": "#/$defs/CloudSessionVm"
-              },
-              "session": {
-                "$ref": "#/$defs/CloudSessionId"
-              },
-              "kind": {
-                "$ref": "#/$defs/CloudSessionKind"
-              },
-              "workspace": {
-                "$ref": "#/$defs/CloudSessionId"
-              },
-              "title": {
-                "type": "string",
-                "maxLength": 200
-              },
-              "harness": {
-                "type": "string",
-                "pattern": "^[a-z0-9-]{1,64}$"
-              },
-              "owner": {
-                "$ref": "#/$defs/UserId"
-              },
-              "owner_name": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "assignee": {
-                "$ref": "#/$defs/UserId"
-              },
-              "assignee_name": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "machine_state": {
-                "$ref": "#/$defs/CloudSessionMachineState"
-              },
-              "activity": {
-                "$ref": "#/$defs/CloudSessionActivity"
-              },
-              "last_activity_at": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "created_at": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "archived": {
-                "type": "boolean"
-              },
-              "followers": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/$defs/UserId"
-                }
-              },
-              "follower_count": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "following": {
-                "type": "boolean"
-              },
-              "assigned_to_you": {
-                "type": "boolean"
-              },
-              "viewers": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/$defs/UserId"
-                }
-              },
-              "can_reassign": {
-                "type": "boolean"
-              },
-              "can_archive": {
-                "type": "boolean"
-              },
-              "link": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "key",
-              "team",
-              "vm",
-              "session",
-              "kind",
-              "title",
-              "owner",
-              "owner_name",
-              "assignee",
-              "assignee_name",
-              "machine_state",
-              "activity",
-              "last_activity_at",
-              "created_at",
-              "archived",
-              "followers",
-              "follower_count",
-              "following",
-              "assigned_to_you",
-              "viewers",
-              "can_reassign",
-              "can_archive",
-              "link"
-            ],
-            "additionalProperties": true
-          }
-        }
-      }
-    },
-    "team.cloud.session.publish": {
-      "class": "mutation",
-      "idempotency": "required",
-      "target": "team",
-      "ancestors": [
-        "team"
-      ],
-      "params": {
-        "selectors": {},
-        "fields": {
-          "vm": {
-            "required": true,
-            "type": {
-              "kind": "ref",
-              "name": "CloudSessionVm"
-            }
-          },
-          "session": {
-            "required": true,
-            "type": {
-              "kind": "ref",
-              "name": "CloudSessionId"
-            }
-          },
-          "kind": {
-            "required": true,
-            "type": {
-              "kind": "ref",
-              "name": "CloudSessionKind"
-            }
-          },
-          "title": {
-            "required": true,
-            "type": {
-              "kind": "primitive",
-              "name": "string",
-              "max_length": 200
-            }
-          },
-          "workspace": {
-            "required": false,
-            "type": {
-              "kind": "ref",
-              "name": "CloudSessionId"
-            }
-          },
-          "harness": {
-            "required": false,
-            "type": {
-              "kind": "primitive",
-              "name": "string",
-              "pattern": "^[a-z0-9-]{1,64}$"
-            }
-          },
-          "machine_state": {
-            "required": true,
-            "type": {
-              "kind": "ref",
-              "name": "CloudSessionMachineState"
-            }
-          },
-          "activity": {
-            "required": true,
-            "type": {
-              "kind": "ref",
-              "name": "CloudSessionActivity"
-            }
-          },
-          "last_activity_at": {
-            "required": true,
-            "type": {
-              "kind": "primitive",
-              "name": "int64"
-            }
-          },
-          "expected_revision": {
-            "required": false,
-            "type": {
-              "kind": "primitive",
-              "name": "decimal"
-            },
-            "description": "Optimistic concurrency cursor revision. Omit for no revision precondition."
-          }
-        },
-        "extra": false
-      },
-      "result": {
-        "kind": "apply",
-        "name": "MutationResult",
-        "arguments": [
-          {
-            "kind": "ref",
-            "name": "CloudSessionView"
-          }
-        ]
-      },
-      "errors": [
-        "auth.forbidden",
-        "auth.unauthenticated",
-        "cloud_session.not_found",
-        "cloud_session.not_yours",
-        "idempotency.conflict",
-        "revision.conflict",
-        "validation.invalid"
-      ],
-      "owner": "cloud:TeamDO",
-      "risk": "mutate-own",
-      "principals": [
-        "session",
-        "install"
-      ],
-      "focuses": false,
-      "queue_offline": false,
-      "remote_relay": "deny",
-      "transport": {
-        "http": {
-          "method": "POST",
-          "path": "/v1/ops"
-        }
-      },
-      "cli": {
-        "path": "cloud team publish",
-        "visible": false
-      },
-      "mcp": {
-        "expose": "never",
-        "group": "cloud"
-      },
-      "docs": "Publish one of your Cloud workspaces or chats to your team (title, machine state, activity). The first publish makes you its owner and assignee; later ones by its owner or assignee update it. A publish never changes the assignee, followers or archived.",
-      "since": "cloud-1",
-      "input_json_schema": {
-        "type": "object",
-        "properties": {
-          "vm": {
-            "$ref": "#/$defs/CloudSessionVm"
-          },
-          "session": {
-            "$ref": "#/$defs/CloudSessionId"
-          },
-          "kind": {
-            "$ref": "#/$defs/CloudSessionKind"
-          },
-          "title": {
-            "type": "string",
-            "maxLength": 200
-          },
-          "workspace": {
-            "$ref": "#/$defs/CloudSessionId"
-          },
-          "harness": {
-            "type": "string",
-            "pattern": "^[a-z0-9-]{1,64}$"
-          },
-          "machine_state": {
-            "$ref": "#/$defs/CloudSessionMachineState"
-          },
-          "activity": {
-            "$ref": "#/$defs/CloudSessionActivity"
-          },
-          "last_activity_at": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991
-          }
-        },
-        "required": [
-          "vm",
-          "session",
-          "kind",
-          "title",
-          "machine_state",
-          "activity",
-          "last_activity_at"
-        ],
-        "additionalProperties": true,
-        "$defs": {
-          "CloudSessionVm": {
-            "type": "string",
-            "pattern": "^vm[_-][A-Za-z0-9]{1,64}$",
-            "description": "The Cloud machine the session runs on."
-          },
-          "CloudSessionId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
-            "description": "The chat's acpmux session id, or the workspace's id on its VM."
-          },
-          "CloudSessionKind": {
-            "type": "string",
-            "enum": [
-              "workspace",
-              "chat"
-            ]
-          },
-          "CloudSessionMachineState": {
-            "type": "string",
-            "enum": [
-              "running",
-              "asleep",
-              "waking",
-              "unresponsive",
-              "gone"
-            ]
-          },
-          "CloudSessionActivity": {
-            "type": "string",
-            "enum": [
-              "working",
-              "needs_attention",
-              "idle"
-            ]
-          }
-        }
-      },
-      "output_json_schema": {
-        "$ref": "#/$defs/CloudSessionView",
-        "$defs": {
-          "TeamId": {
-            "type": "string",
-            "pattern": "^team_[a-z0-9]{20}$",
-            "description": "A team; a personal account is a team of one."
-          },
-          "CloudSessionVm": {
-            "type": "string",
-            "pattern": "^vm[_-][A-Za-z0-9]{1,64}$",
-            "description": "The Cloud machine the session runs on."
-          },
-          "CloudSessionId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
-            "description": "The chat's acpmux session id, or the workspace's id on its VM."
-          },
-          "CloudSessionKind": {
-            "type": "string",
-            "enum": [
-              "workspace",
-              "chat"
-            ]
-          },
-          "UserId": {
-            "type": "string",
-            "pattern": "^user_[a-z0-9]{20}$",
-            "description": "A cmux user (Stack user id kept as an external id)."
-          },
-          "CloudSessionMachineState": {
-            "type": "string",
-            "enum": [
-              "running",
-              "asleep",
-              "waking",
-              "unresponsive",
-              "gone"
-            ]
-          },
-          "CloudSessionActivity": {
-            "type": "string",
-            "enum": [
-              "working",
-              "needs_attention",
-              "idle"
-            ]
-          },
-          "CloudSessionView": {
-            "type": "object",
-            "properties": {
-              "key": {
-                "type": "string"
-              },
-              "team": {
-                "$ref": "#/$defs/TeamId"
-              },
-              "vm": {
-                "$ref": "#/$defs/CloudSessionVm"
-              },
-              "session": {
-                "$ref": "#/$defs/CloudSessionId"
-              },
-              "kind": {
-                "$ref": "#/$defs/CloudSessionKind"
-              },
-              "workspace": {
-                "$ref": "#/$defs/CloudSessionId"
-              },
-              "title": {
-                "type": "string",
-                "maxLength": 200
-              },
-              "harness": {
-                "type": "string",
-                "pattern": "^[a-z0-9-]{1,64}$"
-              },
-              "owner": {
-                "$ref": "#/$defs/UserId"
-              },
-              "owner_name": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "assignee": {
-                "$ref": "#/$defs/UserId"
-              },
-              "assignee_name": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "machine_state": {
-                "$ref": "#/$defs/CloudSessionMachineState"
-              },
-              "activity": {
-                "$ref": "#/$defs/CloudSessionActivity"
-              },
-              "last_activity_at": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "created_at": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "archived": {
-                "type": "boolean"
-              },
-              "followers": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/$defs/UserId"
-                }
-              },
-              "follower_count": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "following": {
-                "type": "boolean"
-              },
-              "assigned_to_you": {
-                "type": "boolean"
-              },
-              "viewers": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/$defs/UserId"
-                }
-              },
-              "can_reassign": {
-                "type": "boolean"
-              },
-              "can_archive": {
-                "type": "boolean"
-              },
-              "link": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "key",
-              "team",
-              "vm",
-              "session",
-              "kind",
-              "title",
-              "owner",
-              "owner_name",
-              "assignee",
-              "assignee_name",
-              "machine_state",
-              "activity",
-              "last_activity_at",
-              "created_at",
-              "archived",
-              "followers",
-              "follower_count",
-              "following",
-              "assigned_to_you",
-              "viewers",
-              "can_reassign",
-              "can_archive",
-              "link"
-            ],
-            "additionalProperties": true
-          }
-        }
-      }
-    },
-    "team.cloud.session.reassign": {
-      "class": "mutation",
-      "idempotency": "required",
-      "target": "team",
-      "ancestors": [
-        "team"
-      ],
-      "params": {
-        "selectors": {},
-        "fields": {
-          "vm": {
-            "required": true,
-            "type": {
-              "kind": "ref",
-              "name": "CloudSessionVm"
-            }
-          },
-          "session": {
-            "required": true,
-            "type": {
-              "kind": "ref",
-              "name": "CloudSessionId"
-            }
-          },
-          "to": {
-            "required": true,
-            "type": {
-              "kind": "ref",
-              "name": "UserId"
-            }
-          },
-          "expected_revision": {
-            "required": false,
-            "type": {
-              "kind": "primitive",
-              "name": "decimal"
-            },
-            "description": "Optimistic concurrency cursor revision. Omit for no revision precondition."
-          }
-        },
-        "extra": false
-      },
-      "result": {
-        "kind": "apply",
-        "name": "MutationResult",
-        "arguments": [
-          {
-            "kind": "ref",
-            "name": "CloudSessionView"
-          }
-        ]
-      },
-      "errors": [
-        "auth.forbidden",
-        "auth.unauthenticated",
-        "cloud_session.assignee_not_member",
-        "cloud_session.not_found",
-        "idempotency.conflict",
-        "revision.conflict",
-        "validation.invalid"
-      ],
-      "owner": "cloud:TeamDO",
-      "risk": "mutate-shared",
-      "principals": [
-        "session",
-        "install"
-      ],
-      "focuses": false,
-      "queue_offline": false,
-      "remote_relay": "deny",
-      "transport": {
-        "http": {
-          "method": "POST",
-          "path": "/v1/ops"
-        }
-      },
-      "cli": {
-        "path": "cloud reassign",
-        "visible": true
-      },
-      "mcp": {
-        "expose": "default",
-        "group": "cloud"
-      },
-      "docs": "Reassign a Cloud workspace or chat to another member of the team (its assignee, its owner, or a team owner or admin). Followers keep following; the previous assignee follows it; turns still spend the owner's plan.",
-      "since": "cloud-1",
-      "input_json_schema": {
-        "type": "object",
-        "properties": {
-          "vm": {
-            "$ref": "#/$defs/CloudSessionVm"
-          },
-          "session": {
-            "$ref": "#/$defs/CloudSessionId"
-          },
-          "to": {
-            "$ref": "#/$defs/UserId"
-          }
-        },
-        "required": [
-          "vm",
-          "session",
-          "to"
-        ],
-        "additionalProperties": true,
-        "$defs": {
-          "CloudSessionVm": {
-            "type": "string",
-            "pattern": "^vm[_-][A-Za-z0-9]{1,64}$",
-            "description": "The Cloud machine the session runs on."
-          },
-          "CloudSessionId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
-            "description": "The chat's acpmux session id, or the workspace's id on its VM."
-          },
-          "UserId": {
-            "type": "string",
-            "pattern": "^user_[a-z0-9]{20}$",
-            "description": "A cmux user (Stack user id kept as an external id)."
-          }
-        }
-      },
-      "output_json_schema": {
-        "$ref": "#/$defs/CloudSessionView",
-        "$defs": {
-          "TeamId": {
-            "type": "string",
-            "pattern": "^team_[a-z0-9]{20}$",
-            "description": "A team; a personal account is a team of one."
-          },
-          "CloudSessionVm": {
-            "type": "string",
-            "pattern": "^vm[_-][A-Za-z0-9]{1,64}$",
-            "description": "The Cloud machine the session runs on."
-          },
-          "CloudSessionId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
-            "description": "The chat's acpmux session id, or the workspace's id on its VM."
-          },
-          "CloudSessionKind": {
-            "type": "string",
-            "enum": [
-              "workspace",
-              "chat"
-            ]
-          },
-          "UserId": {
-            "type": "string",
-            "pattern": "^user_[a-z0-9]{20}$",
-            "description": "A cmux user (Stack user id kept as an external id)."
-          },
-          "CloudSessionMachineState": {
-            "type": "string",
-            "enum": [
-              "running",
-              "asleep",
-              "waking",
-              "unresponsive",
-              "gone"
-            ]
-          },
-          "CloudSessionActivity": {
-            "type": "string",
-            "enum": [
-              "working",
-              "needs_attention",
-              "idle"
-            ]
-          },
-          "CloudSessionView": {
-            "type": "object",
-            "properties": {
-              "key": {
-                "type": "string"
-              },
-              "team": {
-                "$ref": "#/$defs/TeamId"
-              },
-              "vm": {
-                "$ref": "#/$defs/CloudSessionVm"
-              },
-              "session": {
-                "$ref": "#/$defs/CloudSessionId"
-              },
-              "kind": {
-                "$ref": "#/$defs/CloudSessionKind"
-              },
-              "workspace": {
-                "$ref": "#/$defs/CloudSessionId"
-              },
-              "title": {
-                "type": "string",
-                "maxLength": 200
-              },
-              "harness": {
-                "type": "string",
-                "pattern": "^[a-z0-9-]{1,64}$"
-              },
-              "owner": {
-                "$ref": "#/$defs/UserId"
-              },
-              "owner_name": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "assignee": {
-                "$ref": "#/$defs/UserId"
-              },
-              "assignee_name": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "machine_state": {
-                "$ref": "#/$defs/CloudSessionMachineState"
-              },
-              "activity": {
-                "$ref": "#/$defs/CloudSessionActivity"
-              },
-              "last_activity_at": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "created_at": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "archived": {
-                "type": "boolean"
-              },
-              "followers": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/$defs/UserId"
-                }
-              },
-              "follower_count": {
-                "type": "integer",
-                "minimum": -9007199254740991,
-                "maximum": 9007199254740991
-              },
-              "following": {
-                "type": "boolean"
-              },
-              "assigned_to_you": {
-                "type": "boolean"
-              },
-              "viewers": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/$defs/UserId"
-                }
-              },
-              "can_reassign": {
-                "type": "boolean"
-              },
-              "can_archive": {
-                "type": "boolean"
-              },
-              "link": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "key",
-              "team",
-              "vm",
-              "session",
-              "kind",
-              "title",
-              "owner",
-              "owner_name",
-              "assignee",
-              "assignee_name",
-              "machine_state",
-              "activity",
-              "last_activity_at",
-              "created_at",
-              "archived",
-              "followers",
-              "follower_count",
-              "following",
-              "assigned_to_you",
-              "viewers",
-              "can_reassign",
-              "can_archive",
-              "link"
-            ],
-            "additionalProperties": true
-          }
-        }
-      }
-    },
-    "team.cloud.session.remove": {
-      "class": "mutation",
-      "idempotency": "required",
-      "target": "team",
-      "ancestors": [
-        "team"
-      ],
-      "params": {
-        "selectors": {},
-        "fields": {
-          "vm": {
-            "required": true,
-            "type": {
-              "kind": "ref",
-              "name": "CloudSessionVm"
-            }
-          },
-          "session": {
-            "required": true,
-            "type": {
-              "kind": "ref",
-              "name": "CloudSessionId"
-            }
-          },
-          "expected_revision": {
-            "required": false,
-            "type": {
-              "kind": "primitive",
-              "name": "decimal"
-            },
-            "description": "Optimistic concurrency cursor revision. Omit for no revision precondition."
-          }
-        },
-        "extra": false
-      },
-      "result": {
-        "kind": "apply",
-        "name": "MutationResult",
-        "arguments": [
-          {
-            "kind": "object",
-            "fields": {
-              "removed": {
-                "required": true,
-                "type": {
-                  "kind": "primitive",
-                  "name": "boolean"
-                }
-              }
-            }
-          }
-        ]
-      },
-      "errors": [
-        "auth.forbidden",
-        "auth.unauthenticated",
-        "cloud_session.not_yours",
-        "idempotency.conflict",
-        "revision.conflict",
-        "validation.invalid"
-      ],
-      "owner": "cloud:TeamDO",
-      "risk": "mutate-shared",
-      "principals": [
-        "session",
-        "install"
-      ],
-      "focuses": false,
-      "queue_offline": false,
-      "remote_relay": "deny",
-      "transport": {
-        "http": {
-          "method": "POST",
-          "path": "/v1/ops"
-        }
-      },
-      "cli": {
-        "path": "cloud team remove",
-        "visible": false
-      },
-      "mcp": {
-        "expose": "never",
-        "group": "cloud"
-      },
-      "docs": "Take a closed Cloud workspace or chat off the team's list (its owner or assignee, or a team owner or admin). Its followers stop following it.",
-      "since": "cloud-1",
-      "input_json_schema": {
-        "type": "object",
-        "properties": {
-          "vm": {
-            "$ref": "#/$defs/CloudSessionVm"
-          },
-          "session": {
-            "$ref": "#/$defs/CloudSessionId"
-          }
-        },
-        "required": [
-          "vm",
-          "session"
-        ],
-        "additionalProperties": true,
-        "$defs": {
-          "CloudSessionVm": {
-            "type": "string",
-            "pattern": "^vm[_-][A-Za-z0-9]{1,64}$",
-            "description": "The Cloud machine the session runs on."
-          },
-          "CloudSessionId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
-            "description": "The chat's acpmux session id, or the workspace's id on its VM."
-          }
-        }
-      },
-      "output_json_schema": {
-        "type": "object",
-        "properties": {
-          "removed": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "removed"
-        ],
-        "additionalProperties": true,
-        "$defs": {}
-      }
-    },
-    "team.cloud.session.viewing": {
-      "class": "mutation",
-      "idempotency": "required",
-      "target": "team",
-      "ancestors": [
-        "team"
-      ],
-      "params": {
-        "selectors": {},
-        "fields": {
-          "vm": {
-            "required": true,
-            "type": {
-              "kind": "ref",
-              "name": "CloudSessionVm"
-            }
-          },
-          "session": {
-            "required": true,
-            "type": {
-              "kind": "ref",
-              "name": "CloudSessionId"
-            }
-          },
-          "viewing": {
-            "required": true,
-            "type": {
-              "kind": "primitive",
-              "name": "boolean"
-            }
-          },
-          "expected_revision": {
-            "required": false,
-            "type": {
-              "kind": "primitive",
-              "name": "decimal"
-            },
-            "description": "Optimistic concurrency cursor revision. Omit for no revision precondition."
-          }
-        },
-        "extra": false
-      },
-      "result": {
-        "kind": "apply",
-        "name": "MutationResult",
-        "arguments": [
-          {
-            "kind": "object",
-            "fields": {
-              "viewing": {
-                "required": true,
-                "type": {
-                  "kind": "primitive",
-                  "name": "boolean"
-                }
-              },
-              "viewers": {
-                "required": true,
-                "type": {
-                  "kind": "array",
-                  "items": {
-                    "kind": "ref",
-                    "name": "UserId"
-                  }
-                }
-              }
-            }
-          }
-        ]
-      },
-      "errors": [
-        "auth.forbidden",
-        "auth.unauthenticated",
-        "cloud_session.not_found",
-        "idempotency.conflict",
-        "revision.conflict",
-        "validation.invalid"
-      ],
-      "owner": "cloud:TeamDO",
-      "risk": "mutate-own",
-      "principals": [
-        "session",
-        "install"
-      ],
-      "focuses": false,
-      "queue_offline": false,
-      "remote_relay": "deny",
-      "transport": {
-        "http": {
-          "method": "POST",
-          "path": "/v1/ops"
-        }
-      },
-      "cli": {
-        "path": "cloud team viewing",
-        "visible": false
-      },
-      "mcp": {
-        "expose": "never",
-        "group": "cloud"
-      },
-      "docs": "Say you have a Cloud workspace or chat open (or closed it). Teammates see you among its viewers for 90 s after the last call; the app repeats it every 60 s while it shows.",
-      "since": "cloud-1",
-      "input_json_schema": {
-        "type": "object",
-        "properties": {
-          "vm": {
-            "$ref": "#/$defs/CloudSessionVm"
-          },
-          "session": {
-            "$ref": "#/$defs/CloudSessionId"
-          },
-          "viewing": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "vm",
-          "session",
-          "viewing"
-        ],
-        "additionalProperties": true,
-        "$defs": {
-          "CloudSessionVm": {
-            "type": "string",
-            "pattern": "^vm[_-][A-Za-z0-9]{1,64}$",
-            "description": "The Cloud machine the session runs on."
-          },
-          "CloudSessionId": {
-            "type": "string",
-            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
-            "description": "The chat's acpmux session id, or the workspace's id on its VM."
-          }
-        }
-      },
-      "output_json_schema": {
-        "type": "object",
-        "properties": {
-          "viewing": {
-            "type": "boolean"
-          },
-          "viewers": {
-            "type": "array",
-            "items": {
-              "$ref": "#/$defs/UserId"
-            }
-          }
-        },
-        "required": [
-          "viewing",
-          "viewers"
-        ],
-        "additionalProperties": true,
-        "$defs": {
-          "UserId": {
-            "type": "string",
-            "pattern": "^user_[a-z0-9]{20}$",
-            "description": "A cmux user (Stack user id kept as an external id)."
-          }
-        }
-      }
-    },
     "team.device.compliance": {
       "class": "read",
       "idempotency": "forbidden",
@@ -88119,6 +86554,22 @@
                 ],
                 "additionalProperties": true
               },
+              "github.allowPersonalLoginProxy": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "boolean"
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
               "integrations.allowedProviders": {
                 "type": "object",
                 "properties": {
@@ -89116,6 +87567,22 @@
                 ],
                 "additionalProperties": true
               },
+              "github.allowPersonalLoginProxy": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "boolean"
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
               "integrations.allowedProviders": {
                 "type": "object",
                 "properties": {
@@ -89798,6 +88265,7 @@
               "github.requireOrgAdmin",
               "github.repoAllowList",
               "github.allowWorkflows",
+              "github.allowPersonalLoginProxy",
               "integrations.allowedProviders",
               "mcp.server",
               "mcp.remoteTransport",
@@ -90164,6 +88632,22 @@
                 "additionalProperties": true
               },
               "github.allowWorkflows": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "boolean"
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "github.allowPersonalLoginProxy": {
                 "type": "object",
                 "properties": {
                   "value": {
@@ -91022,6 +89506,7 @@
               "github.requireOrgAdmin",
               "github.repoAllowList",
               "github.allowWorkflows",
+              "github.allowPersonalLoginProxy",
               "integrations.allowedProviders",
               "mcp.server",
               "mcp.remoteTransport",
@@ -91250,6 +89735,22 @@
                 "additionalProperties": true
               },
               "github.allowWorkflows": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "boolean"
+                  },
+                  "mode": {
+                    "$ref": "#/$defs/PolicyMode"
+                  }
+                },
+                "required": [
+                  "value",
+                  "mode"
+                ],
+                "additionalProperties": true
+              },
+              "github.allowPersonalLoginProxy": {
                 "type": "object",
                 "properties": {
                   "value": {
@@ -91981,6 +90482,683 @@
               "updated_by"
             ],
             "additionalProperties": true
+          }
+        }
+      }
+    },
+    "team.provider_key.remove": {
+      "class": "mutation",
+      "idempotency": "required",
+      "target": "team",
+      "ancestors": [
+        "team"
+      ],
+      "params": {
+        "selectors": {},
+        "fields": {
+          "provider": {
+            "required": true,
+            "type": {
+              "kind": "ref",
+              "name": "TeamProviderKeyProvider"
+            }
+          },
+          "expected_revision": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "decimal"
+            },
+            "description": "Optimistic concurrency cursor revision. Omit for no revision precondition."
+          }
+        },
+        "extra": false
+      },
+      "result": {
+        "kind": "apply",
+        "name": "MutationResult",
+        "arguments": [
+          {
+            "kind": "object",
+            "fields": {
+              "provider": {
+                "required": true,
+                "type": {
+                  "kind": "ref",
+                  "name": "TeamProviderKeyProvider"
+                }
+              },
+              "removed": {
+                "required": true,
+                "type": {
+                  "kind": "primitive",
+                  "name": "boolean"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "errors": [
+        "auth.forbidden",
+        "auth.unauthenticated",
+        "idempotency.conflict",
+        "revision.conflict",
+        "validation.invalid"
+      ],
+      "owner": "cloud:TeamDO",
+      "risk": "destructive",
+      "principals": [
+        "session"
+      ],
+      "focuses": false,
+      "queue_offline": false,
+      "remote_relay": "deny",
+      "transport": {
+        "http": {
+          "method": "POST",
+          "path": "/v1/ops"
+        }
+      },
+      "cli": {
+        "path": "team provider-key remove",
+        "visible": false
+      },
+      "mcp": {
+        "expose": "never",
+        "group": "team"
+      },
+      "docs": "Remove the team's own sandbox provider key (owners and admins). New sandboxes go back to the deployment's key.",
+      "since": "cloud-1",
+      "input_json_schema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "$ref": "#/$defs/TeamProviderKeyProvider"
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "additionalProperties": true,
+        "$defs": {
+          "TeamProviderKeyProvider": {
+            "type": "string",
+            "enum": [
+              "e2b",
+              "daytona",
+              "freestyle"
+            ]
+          }
+        }
+      },
+      "output_json_schema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "$ref": "#/$defs/TeamProviderKeyProvider"
+          },
+          "removed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "provider",
+          "removed"
+        ],
+        "additionalProperties": true,
+        "$defs": {
+          "TeamProviderKeyProvider": {
+            "type": "string",
+            "enum": [
+              "e2b",
+              "daytona",
+              "freestyle"
+            ]
+          }
+        }
+      }
+    },
+    "team.provider_key.set": {
+      "class": "mutation",
+      "idempotency": "required",
+      "target": "team",
+      "ancestors": [
+        "team"
+      ],
+      "params": {
+        "selectors": {},
+        "fields": {
+          "provider": {
+            "required": true,
+            "type": {
+              "kind": "ref",
+              "name": "TeamProviderKeyProvider"
+            }
+          },
+          "secret": {
+            "required": true,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 4,
+              "max_length": 4096
+            }
+          },
+          "expected_revision": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "decimal"
+            },
+            "description": "Optimistic concurrency cursor revision. Omit for no revision precondition."
+          }
+        },
+        "extra": false
+      },
+      "result": {
+        "kind": "apply",
+        "name": "MutationResult",
+        "arguments": [
+          {
+            "kind": "ref",
+            "name": "TeamProviderKeyState"
+          }
+        ]
+      },
+      "errors": [
+        "auth.forbidden",
+        "auth.unauthenticated",
+        "idempotency.conflict",
+        "revision.conflict",
+        "team_provider_key.not_configured",
+        "validation.invalid"
+      ],
+      "owner": "cloud:TeamDO",
+      "risk": "mutate-shared",
+      "principals": [
+        "session"
+      ],
+      "focuses": false,
+      "queue_offline": false,
+      "remote_relay": "deny",
+      "transport": {
+        "http": {
+          "method": "POST",
+          "path": "/v1/ops"
+        }
+      },
+      "cli": {
+        "path": "team provider-key set",
+        "visible": false
+      },
+      "mcp": {
+        "expose": "never",
+        "group": "team"
+      },
+      "docs": "Add or replace the team's own sandbox provider key (owners and admins, in a person's session). The team's sandboxes on that provider run on this key instead of the deployment's. The key is never returned.",
+      "since": "cloud-1",
+      "input_json_schema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "$ref": "#/$defs/TeamProviderKeyProvider"
+          },
+          "secret": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "provider",
+          "secret"
+        ],
+        "additionalProperties": true,
+        "$defs": {
+          "TeamProviderKeyProvider": {
+            "type": "string",
+            "enum": [
+              "e2b",
+              "daytona",
+              "freestyle"
+            ]
+          }
+        }
+      },
+      "output_json_schema": {
+        "$ref": "#/$defs/TeamProviderKeyState",
+        "$defs": {
+          "TeamProviderKeyProvider": {
+            "type": "string",
+            "enum": [
+              "e2b",
+              "daytona",
+              "freestyle"
+            ]
+          },
+          "UserId": {
+            "type": "string",
+            "pattern": "^user_[a-z0-9]{20}$",
+            "description": "A cmux user (Stack user id kept as an external id)."
+          },
+          "TeamProviderKeyState": {
+            "type": "object",
+            "properties": {
+              "provider": {
+                "$ref": "#/$defs/TeamProviderKeyProvider"
+              },
+              "set": {
+                "type": "boolean"
+              },
+              "generation": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "updated_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "updated_by": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "hint": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "provider",
+              "set",
+              "generation",
+              "updated_at",
+              "updated_by",
+              "hint"
+            ],
+            "additionalProperties": true
+          }
+        }
+      }
+    },
+    "team.provider_key.status": {
+      "class": "read",
+      "idempotency": "forbidden",
+      "target": "team",
+      "ancestors": [
+        "team"
+      ],
+      "params": {
+        "selectors": {},
+        "fields": {
+          "team": {
+            "required": false,
+            "type": {
+              "kind": "ref",
+              "name": "TeamId"
+            }
+          }
+        },
+        "extra": false
+      },
+      "result": {
+        "kind": "object",
+        "fields": {
+          "team": {
+            "required": true,
+            "type": {
+              "kind": "ref",
+              "name": "TeamId"
+            }
+          },
+          "can_manage": {
+            "required": true,
+            "type": {
+              "kind": "primitive",
+              "name": "boolean"
+            }
+          },
+          "providers": {
+            "required": true,
+            "type": {
+              "kind": "array",
+              "items": {
+                "kind": "ref",
+                "name": "TeamProviderKeyState"
+              }
+            }
+          }
+        }
+      },
+      "errors": [
+        "auth.forbidden",
+        "auth.unauthenticated"
+      ],
+      "owner": "cloud:TeamDO",
+      "risk": "read",
+      "principals": [
+        "session"
+      ],
+      "focuses": false,
+      "queue_offline": false,
+      "remote_relay": "deny",
+      "transport": {
+        "http": {
+          "method": "POST",
+          "path": "/v1/read"
+        }
+      },
+      "cli": {
+        "path": "team provider-key status",
+        "visible": false
+      },
+      "mcp": {
+        "expose": "never",
+        "group": "team"
+      },
+      "docs": "Whether the team has its own key for each sandbox provider (members). Never returns a key.",
+      "since": "cloud-1",
+      "input_json_schema": {
+        "type": "object",
+        "properties": {
+          "team": {
+            "$ref": "#/$defs/TeamId"
+          }
+        },
+        "additionalProperties": true,
+        "$defs": {
+          "TeamId": {
+            "type": "string",
+            "pattern": "^team_[a-z0-9]{20}$",
+            "description": "A team; a personal account is a team of one."
+          }
+        }
+      },
+      "output_json_schema": {
+        "type": "object",
+        "properties": {
+          "team": {
+            "$ref": "#/$defs/TeamId"
+          },
+          "can_manage": {
+            "type": "boolean"
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/TeamProviderKeyState"
+            }
+          }
+        },
+        "required": [
+          "team",
+          "can_manage",
+          "providers"
+        ],
+        "additionalProperties": true,
+        "$defs": {
+          "TeamId": {
+            "type": "string",
+            "pattern": "^team_[a-z0-9]{20}$",
+            "description": "A team; a personal account is a team of one."
+          },
+          "TeamProviderKeyProvider": {
+            "type": "string",
+            "enum": [
+              "e2b",
+              "daytona",
+              "freestyle"
+            ]
+          },
+          "UserId": {
+            "type": "string",
+            "pattern": "^user_[a-z0-9]{20}$",
+            "description": "A cmux user (Stack user id kept as an external id)."
+          },
+          "TeamProviderKeyState": {
+            "type": "object",
+            "properties": {
+              "provider": {
+                "$ref": "#/$defs/TeamProviderKeyProvider"
+              },
+              "set": {
+                "type": "boolean"
+              },
+              "generation": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "updated_at": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "updated_by": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/UserId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "hint": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "provider",
+              "set",
+              "generation",
+              "updated_at",
+              "updated_by",
+              "hint"
+            ],
+            "additionalProperties": true
+          }
+        }
+      }
+    },
+    "team.provider_key.test": {
+      "class": "mutation",
+      "idempotency": "required",
+      "target": "team",
+      "ancestors": [
+        "team"
+      ],
+      "params": {
+        "selectors": {},
+        "fields": {
+          "provider": {
+            "required": true,
+            "type": {
+              "kind": "ref",
+              "name": "TeamProviderKeyProvider"
+            }
+          },
+          "expected_revision": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "decimal"
+            },
+            "description": "Optimistic concurrency cursor revision. Omit for no revision precondition."
+          }
+        },
+        "extra": false
+      },
+      "result": {
+        "kind": "apply",
+        "name": "MutationResult",
+        "arguments": [
+          {
+            "kind": "object",
+            "fields": {
+              "provider": {
+                "required": true,
+                "type": {
+                  "kind": "ref",
+                  "name": "TeamProviderKeyProvider"
+                }
+              },
+              "ok": {
+                "required": true,
+                "type": {
+                  "kind": "primitive",
+                  "name": "boolean"
+                }
+              },
+              "status": {
+                "required": true,
+                "type": {
+                  "kind": "nullable",
+                  "inner": {
+                    "kind": "primitive",
+                    "name": "int64"
+                  }
+                }
+              },
+              "message": {
+                "required": true,
+                "type": {
+                  "kind": "primitive",
+                  "name": "string"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "errors": [
+        "auth.forbidden",
+        "auth.unauthenticated",
+        "idempotency.conflict",
+        "revision.conflict",
+        "validation.invalid"
+      ],
+      "owner": "cloud:TeamDO",
+      "risk": "send-external",
+      "principals": [
+        "session"
+      ],
+      "focuses": false,
+      "queue_offline": false,
+      "remote_relay": "deny",
+      "transport": {
+        "http": {
+          "method": "POST",
+          "path": "/v1/ops"
+        }
+      },
+      "cli": {
+        "path": "team provider-key test",
+        "visible": false
+      },
+      "mcp": {
+        "expose": "never",
+        "group": "team"
+      },
+      "docs": "Check the team's stored key with one read-only call to the provider (owners and admins). Says whether the provider accepted it, never the key.",
+      "since": "cloud-1",
+      "input_json_schema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "$ref": "#/$defs/TeamProviderKeyProvider"
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "additionalProperties": true,
+        "$defs": {
+          "TeamProviderKeyProvider": {
+            "type": "string",
+            "enum": [
+              "e2b",
+              "daytona",
+              "freestyle"
+            ]
+          }
+        }
+      },
+      "output_json_schema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "$ref": "#/$defs/TeamProviderKeyProvider"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "ok",
+          "status",
+          "message"
+        ],
+        "additionalProperties": true,
+        "$defs": {
+          "TeamProviderKeyProvider": {
+            "type": "string",
+            "enum": [
+              "e2b",
+              "daytona",
+              "freestyle"
+            ]
           }
         }
       }

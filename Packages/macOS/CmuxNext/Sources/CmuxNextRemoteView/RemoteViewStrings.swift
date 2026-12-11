@@ -16,6 +16,9 @@ nonisolated enum RemoteViewStrings {
     static var displayPlaceholder: String { t("rd.toolbar.displayPlaceholder", "Other displays appear here when the host has them") }
     static var quality: String { t("rd.toolbar.quality", "Quality") }
     static var stop: String { t("rd.toolbar.stop", "Stop") }
+    static var showToolbar: String { t("rd.toolbar.showToolbar", "Show Toolbar") }
+    static var more: String { t("rd.toolbar.more", "More Controls") }
+    static var keepToolbarShown: String { t("rd.toolbar.keepShown", "Keep Toolbar Shown") }
 
     static func quality(_ preset: RemoteQualityPreset) -> String {
         switch preset {

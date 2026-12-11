@@ -264,7 +264,8 @@ nonisolated struct WebBundlePins {
 public protocol WebReloadCovering: AnyObject {
     /// Runs `reload` (the page's reload) with the page as it draws now held on screen until the reloaded
     /// document drew. It runs `reload` once, at once or after a picture is taken.
-    func reloadUnderCover(_ reload: @escaping @MainActor () -> Void)
+    /// `cause`: who asked, for the host's ring line.
+    func reloadUnderCover(cause: PageReloadCause, _ reload: @escaping @MainActor () -> Void)
     /// Whether ``reloadUnderCover(_:)`` would hold the page on screen now (false: it reloads it bare).
     var coversNextReload: Bool { get }
 }
@@ -398,7 +399,10 @@ public final class WebBundleServedViews {
         var rest: [WKWebView] = []
         for webView in views {
             if let cover = covers.object(forKey: webView) as? any WebReloadCovering, cover.coversNextReload {
-                cover.reloadUnderCover { [weak webView] in webView?.reload() }
+                // The picture goes up first, then the page hands its state over and reloads (CoveredReloadHandOff).
+                cover.reloadUnderCover(cause: .webUpdate) { [weak webView] in
+                    if let webView { CoveredReloadHandOff.reload(webView) }
+                }
             } else {
                 rest.append(webView)
             }
@@ -412,7 +416,7 @@ public final class WebBundleServedViews {
         guard !views.isEmpty else { return }
         let pages = PageRegistry.pages()
         for webView in views {
-            guard let page = pages.first(where: { $0.webKitView === webView }) else {
+            guard let page = pages.first(where: { $0.webKitViewIfLoaded === webView }) else {
                 // An agent chat's pane (not a page view): the same hand-off and still (WebViewSwap.swift).
                 // task-owner: one swap per view; it ends with the view's restored frame or its cover limit
                 Task { await WebViewSwap.reload(webView) }

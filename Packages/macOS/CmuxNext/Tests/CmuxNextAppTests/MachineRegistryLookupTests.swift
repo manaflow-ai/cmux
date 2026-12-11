@@ -6,7 +6,7 @@ import Foundation
 import Observation
 import Testing
 
-/// `MachineRegistry.daemon(forTab:)` and `daemon(forPane:)` resolve this Mac's models by one
+/// `MachineRegistry.daemon(forTab:)`, `daemon(forPane:)`, `workspace(id:)` and `daemon(session:)` resolve this Mac's models by one
 /// index lookup and remote ones without building `remoteDaemons` (field hang 08eb54bd9c:
 /// observation state closures asked once per tab, and each ask built and freed that array).
 @MainActor
@@ -74,6 +74,8 @@ struct MachineRegistryLookupTests {
         let fixture = try Fixture(remotes: 8, tabs: 2_000)
         let machines = fixture.services.machines
         let tabs = fixture.localTabs + fixture.remoteTabs
+        machines.local.store.resetSurfaceLookupReads()
+        for remote in fixture.remotes { remote.daemon.store.resetSurfaceLookupReads() }
         func before(_ tab: TabModel) -> DaemonService {
             for daemon in machines.remoteDaemons where daemon.store.tab(surface: tab.surface) === tab { return daemon }
             return machines.local
@@ -86,9 +88,62 @@ struct MachineRegistryLookupTests {
             }
         }
         _ = measure(before)
-        let old = measure(before), new = measure { machines.daemon(forTab: $0) }
-        print("MachineRegistryLookup duress: 8 remotes, \(tabs.count) tabs x 20 rounds under observation: before \(old), after \(new)")
+        let old = measure(before)
+        let beforeIndexedReads = machines.local.store.surfaceLookupReads + fixture.remotes.reduce(0) { $0 + $1.daemon.store.surfaceLookupReads }
+        let new = measure { machines.daemon(forTab: $0) }
+        let afterIndexedReads = machines.local.store.surfaceLookupReads + fixture.remotes.reduce(0) { $0 + $1.daemon.store.surfaceLookupReads }
+        print("MachineRegistryLookup duress: 8 remotes, \(tabs.count) tabs x 20 rounds under observation: before \(old), after \(new), indexed reads before \(beforeIndexedReads), after \(afterIndexedReads)")
         for tab in tabs { #expect(machines.daemon(forTab: tab) === before(tab)) }
+        #expect(new < old)
+        #expect(afterIndexedReads == beforeIndexedReads, "owner metadata should avoid new surface-index reads")
+    }
+
+    @Test func removedTabOwnerFallsBackThroughIdentityLookup() throws {
+        let fixture = try Fixture(remotes: 1, tabs: 1)
+        let machines = fixture.services.machines
+        let remote = try #require(fixture.remotes.first)
+        let removed = try #require(fixture.remoteTabs.first)
+        remote.daemon.store.apply(snapshot: DaemonTree(workspaces: []))
+        machines.local.store.resetSurfaceLookupReads()
+        remote.daemon.store.resetSurfaceLookupReads()
+
+        // The old model is no longer indexed, so its direct owner is cleared and routing must
+        // take the identity fallback instead of returning the removed remote daemon.
+        #expect(machines.daemon(forTab: removed) === machines.local)
+        #expect(machines.local.store.surfaceLookupReads + remote.daemon.store.surfaceLookupReads > 0)
+    }
+
+    /// `workspace(id:)` and `daemon(session:)` resolve a remote's model the same way, building no `remoteDaemons` or
+    /// `daemons` array (field hang b3297c7c65: a tracked closure asked once per workspace, and on a miss in this Mac's
+    /// store each ask built and freed that array). Before and after run here, in one harness.
+    @Test func resolvingEveryRemoteWorkspaceUnderObservationBuildsNoMachineList() throws {
+        let fixture = try Fixture(remotes: 8, tabs: 1)
+        let machines = fixture.services.machines
+        let last = try #require(fixture.remotes.last)
+        let remoteID = try #require(last.daemon.store.workspaces.first?.id)
+        // A workspace id this Mac does not list, as every remote one is in the field.
+        let localID = try #require(machines.local.store.workspaces.first?.id)
+        let ids = Array(repeating: "missing-\(UUID().uuidString)", count: 4_000) + [remoteID, localID]
+        func before(_ id: String) -> (WorkspaceModel, DaemonService)? {
+            if let workspace = machines.local.store.workspace(id: id) { return (workspace, machines.local) }
+            return machines.remoteDaemons.lazy.compactMap { daemon in daemon.store.workspace(id: id).map { ($0, daemon) } }.first
+        }
+        for id in ids {
+            let old = before(id), new = machines.workspace(id: id)
+            #expect(old?.0 === new?.0 && old?.1 === new?.1)
+        }
+        #expect(machines.workspace(id: localID)?.1 === machines.local)
+        #expect(machines.daemon(session: "no-such-session") == nil) // walks every machine, as before, building no list
+        func measure(_ resolve: (String) -> (WorkspaceModel, DaemonService)?) -> Duration {
+            ContinuousClock().measure {
+                for _ in 0..<20 {
+                    _ = withObservationTracking { ids.reduce(0) { $0 &+ (resolve($1) == nil ? 0 : 1) } } onChange: {}
+                }
+            }
+        }
+        _ = measure(before)
+        let old = measure(before), new = measure { machines.workspace(id: $0) }
+        print("MachineRegistryLookup duress (workspace id): 8 remotes, \(ids.count) ids x 20 rounds under observation: before \(old), after \(new)")
         #expect(new < old)
     }
 }

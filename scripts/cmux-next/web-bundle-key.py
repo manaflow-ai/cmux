@@ -14,9 +14,10 @@ fields only: the Xcode verify phase runs with a PATH that may lack bun.
 pathspecs a change to which runs the web CI checks (routed_inputs below); `--checked` adds the paths a webviews
 file reads by name (checked_inputs).
 
-The source key includes the pinned Bun and Node toolchain identity. Set CMUX_WEB_BUN_VERSION or
-CMUX_WEB_NODE_VERSION when a workflow computes the key so a toolchain change cannot reuse a
-published manifest for the same sources.
+The source key includes the pinned Bun and Node toolchain identity: the bun
+webviews/package.json declares and the node ROOT/.node-version declares (CMUX_WEB_BUN_VERSION
+or CMUX_WEB_NODE_VERSION override them), so a toolchain change cannot reuse a published
+manifest for the same sources.
 
 Usage: web-bundle-key.py ROOT [--stamp | --verify-stamp | --source | --outputs | --inputs | --routed | --checked]
 """
@@ -37,7 +38,8 @@ import sys
 # scales feed gen-design-scale.mjs (its Tailwind theme and token list, build output gen-strings.mjs
 # makes: motion-scale.json is imported by no source, so a change to it left this key unchanged, and a
 # sparse checkout given these inputs had no file for it, 2026-11-22); the acpmux protocol IR is what
-# webviews' postinstall and gen-strings.mjs generate the pane's protocol types from (#50853).
+# webviews' postinstall and gen-strings.mjs generate the pane's protocol types from (#50853);
+# .node-version is the Node the builds run on (toolchain_identity keys its value too; listing it routes a pin-only bump).
 INPUTS = [
     "webviews",
     "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
@@ -56,6 +58,7 @@ INPUTS = [
     "scripts/cmux-next/build-optchat-inspector-web.sh",
     "scripts/cmux-next/build-web-bundles.sh",
     "scripts/cmux-next/web-bundle-key.py",
+    ".node-version",
     ":(glob)Packages/macOS/CmuxNext/Sources/**/*.xcstrings",
 ]
 # The key hashes every CmuxNext catalog (a superset is safe for a cache key); the web CI routing
@@ -114,13 +117,88 @@ def unresolved(message):
     print(f"web-bundle-key: warning: {message}", file=sys.stderr)
 
 
+_TRACKED = {}
+
+
+def parents(rel):
+    parts = rel.split("/")[:-1]
+    return ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+
+
+def tracked(root):
+    """(files, directories) git's index holds under ROOT, skip-worktree entries included: a sparse checkout (hot-verify's
+    web tree, `cmux app try`'s, wt's) leaves most folders off disk, and an import into one resolved to no file, so
+    the key and the sparse patterns named a bare `web/services/upstreamError` that matches nothing and the dev server
+    served Vite's "Failed to resolve import" overlay (cmux#72893's look, 2026-12-03)."""
+    if root not in _TRACKED:
+        listed = subprocess.run(["git", "-C", root, "ls-files", "-z", "--cached"], capture_output=True)
+        files = {os.fsdecode(p) for p in listed.stdout.split(b"\0") if p} if listed.returncode == 0 else set()
+        _TRACKED[root] = (files, {d for f in files for d in parents(f)})
+    return _TRACKED[root]
+
+
 def resolve(root, target):
     """The file a bundler resolves `target` to (a file before a directory index), or the
-    directory itself, or None."""
+    directory itself, or None. A file or folder the index tracks counts though a sparse checkout left it off disk."""
+    files, dirs = tracked(root)
     for candidate in [target + s for s in FILE_SUFFIXES] + [target + s for s in INDEX_FILES]:
-        if os.path.isfile(os.path.join(root, candidate)):
+        if candidate in files or os.path.isfile(os.path.join(root, candidate)):
             return candidate
-    return target if os.path.isdir(os.path.join(root, target)) else None
+    return target if target in dirs or os.path.isdir(os.path.join(root, target)) else None
+
+
+def read_source(root, rel):
+    """REL's text: the file on disk, else its blob in the index (a sparse checkout's skipped file), else None. An
+    import is followed through a file the checkout does not hold, so the inputs are the same on a sparse tree and a full one."""
+    try:
+        with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        pass
+    if rel in tracked(root)[0]:
+        blob = index_blob(root, rel)
+        if blob is not None:
+            return blob.decode("utf-8", errors="replace")
+    return None
+
+
+_BATCH = {}
+
+
+def index_blob(root, rel):
+    """REL's blob in ROOT's index, through one `git cat-file --batch` per ROOT, or None. One process for every read:
+    a `git cat-file blob :PATH` each opened the repository again (its ~1,000 promisor packs listed per process), and a
+    sparse blob-less checkout read webviews/ that way, file by file, for 40+ min (2026-12-06). 300 files: 11.3 s one
+    process each, 0.1 s through one --batch. A dead or confused reader falls back to the old one-shot read for that
+    file."""
+    proc = _BATCH.get(root)
+    if proc is None or proc.poll() is not None:
+        try:
+            proc = subprocess.Popen(["git", "-C", root, "cat-file", "--batch"], stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
+            proc = None
+        _BATCH[root] = proc
+    if proc is not None and "\n" not in rel:
+        try:
+            proc.stdin.write(f":{rel}\n".encode())
+            proc.stdin.flush()
+            header = proc.stdout.readline().split()
+            if len(header) == 2 and header[1] == b"missing":
+                return None
+            if len(header) == 3:
+                body = proc.stdout.read(int(header[2]) + 1)
+                if len(body) == int(header[2]) + 1:
+                    return body[:-1] if header[1] == b"blob" else None
+        except (OSError, ValueError):
+            pass
+        _BATCH[root] = None  # out of step: never read another answer from it
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    blob = subprocess.run(["git", "-C", root, "cat-file", "blob", f":{rel}"], capture_output=True)
+    return blob.stdout if blob.returncode == 0 else None
 
 
 def git_files(root, pathspecs):
@@ -213,10 +291,8 @@ def imported_inputs(root):
     seen = set(queue)
     while queue:
         rel = queue.pop()
-        try:
-            with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as f:
-                text = f.read()
-        except OSError:
+        text = read_source(root, rel)
+        if text is None:
             continue
         for spec in specifiers(text):
             if spec.startswith("!"):
@@ -240,7 +316,8 @@ def imported_inputs(root):
                 unresolved(f"{rel} imports {spec}, which resolves to no file ({target})")
                 path = target
             found.add(path)
-            if path not in seen and path.endswith(SCANNED_SUFFIXES) and os.path.isfile(os.path.join(root, path)):
+            if path not in seen and path.endswith(SCANNED_SUFFIXES) \
+                    and (path in tracked(root)[0] or os.path.isfile(os.path.join(root, path))):
                 seen.add(path)
                 queue.append(path)
     return sorted(found)
@@ -397,11 +474,30 @@ def declared_bun_version(root):
         sys.exit(f"web-bundle-key: {error}")
 
 
+# The Node every tree from before .node-version existed was keyed and built with (the old
+# CMUX_WEB_NODE_VERSION default). A tree without the file keeps the key it always had; it is
+# history, not a pin: a tree that has .node-version is keyed on that file only.
+PRE_NODE_VERSION_FILE_NODE = "24.22.1"
+
+
+def declared_node_version(root):
+    # .node-version at ROOT is the one Node pin (every setup-node step reads it with
+    # node-version-file). A tree from before that file (a web bisect candidate, a fixture repo)
+    # keys as it did then.
+    try:
+        with open(os.path.join(root, ".node-version"), encoding="utf-8") as handle:
+            value = handle.read().strip()
+    except FileNotFoundError:
+        return PRE_NODE_VERSION_FILE_NODE
+    if not value:
+        sys.exit(f"web-bundle-key: {os.path.join(root, '.node-version')} is empty; it must hold one Node version")
+    return value
+
 def toolchain_identity(root):
-    # Keep these defaults in one place: workflows export the same values before computing keys.
-    # CMUX_WEB_BUN_VERSION, when set, is used without reading the pin.
+    # The pins are webviews/package.json devEngines (bun) and .node-version (node).
+    # CMUX_WEB_BUN_VERSION / CMUX_WEB_NODE_VERSION, when set, are used without reading the pins.
     bun = normalize_toolchain_version(os.environ.get("CMUX_WEB_BUN_VERSION") or declared_bun_version(root))
-    node = normalize_toolchain_version(os.environ.get("CMUX_WEB_NODE_VERSION", "24.22.1"))
+    node = normalize_toolchain_version(os.environ.get("CMUX_WEB_NODE_VERSION") or declared_node_version(root))
     return f"bun={bun}\nnode={node}\n"
 
 

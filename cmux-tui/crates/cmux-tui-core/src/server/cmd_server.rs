@@ -19,6 +19,8 @@ use crate::Mux;
 use crate::MuxEvent;
 use crate::PaneId;
 use crate::mux::DaemonHandoffRequest;
+#[cfg(unix)]
+use crate::server::phone_carrier::MuxPhoneCarrierExt;
 use serde_json::Value;
 use serde_json::json;
 use std::sync::Arc;
@@ -28,14 +30,14 @@ pub(super) fn server_stats(
     client: u64,
     include: Option<Vec<String>>,
 ) -> anyhow::Result<Value> {
-    if !mux.control_clients.is_unix(client) {
+    if !mux.control_clients().is_unix(client) {
         anyhow::bail!("server stats requires a trusted local connection");
     }
     Ok(serde_json::to_value(server_stats::server_stats(mux, include.as_deref()))?)
 }
 
 pub(super) fn process_census(mux: &Arc<Mux>, client: u64) -> anyhow::Result<Value> {
-    if !mux.control_clients.is_unix(client) {
+    if !mux.control_clients().is_unix(client) {
         anyhow::bail!("process census requires a trusted local connection");
     }
     #[cfg(any(unix, windows))]
@@ -104,6 +106,9 @@ fn insert_revision_fields(identity: &mut Value) {
     let channel = crate::release::InstallChannel::current();
     identity.insert("api_revision", json!(current));
     identity.insert("min_api_revision", json!(base));
+    // The oldest client protocol served: a client below it updates itself.
+    identity
+        .insert("min_protocol", json!(super::identify_reply::parts::MIN_CLIENT_PROTOCOL_VERSION));
     let (version, oldest) = super::api_revision_wire::identify_versions();
     identity.insert("api_version", json!(version));
     identity.insert("min_api_version", json!(oldest));
@@ -127,20 +132,45 @@ pub(super) fn shutdown_daemon(
     keep_layout: bool,
     restart: Option<bool>,
     if_idle: bool,
+    hand_listener_to: Option<std::path::PathBuf>,
 ) -> anyhow::Result<Value> {
     anyhow::ensure!(
         end_terminals || !keep_layout,
         "bad request: keep_layout requires end_terminals"
     );
-    let actual_identity =
-        mux.begin_daemon_handoff(client, DaemonHandoffRequest::fenced(pid, generation, force))?;
+    // Where to send the listening socket once the handoff commits
+    // (`takeover.rs`); a stop or an older caller leaves it unset. Set before
+    // the reservation: a first request never meets the reservation first.
+    #[cfg(unix)]
+    super::takeover::trace::mark("request");
+    #[cfg(unix)]
+    let reserved =
+        super::takeover::reserve(mux, client, hand_listener_to.filter(|_| !end_terminals));
+    #[cfg(not(unix))]
+    let _ = hand_listener_to;
+    #[cfg(unix)]
+    super::takeover::trace::mark("reserved");
+    let actual_identity = match mux
+        .begin_daemon_handoff(client, DaemonHandoffRequest::fenced(pid, generation, force))
+    {
+        Ok(identity) => identity,
+        Err(error) => {
+            #[cfg(unix)]
+            if reserved {
+                super::takeover::cancelled(mux);
+            }
+            return Err(error);
+        }
+    };
     // The reservation refuses every new client from here on, so what the
     // check sees stays true until the stop (stop_if_idle.rs).
     if if_idle && let Err(busy) = super::stop_if_idle::check(mux, client) {
         mux.cancel_daemon_handoff(client);
         return Err(busy);
     }
-    mux.control_clients.set_daemon_handoff_restart(client, restart);
+    mux.control_clients().set_daemon_handoff_restart(client, restart);
+    #[cfg(unix)]
+    super::takeover::trace::mark("begun");
     // The fenced handoff reservation is held, so no second shutdown
     // can start while the hosts end. A failure releases it and keeps
     // this daemon serving.
@@ -236,7 +266,7 @@ pub(super) fn set_client_info(
     // Refuse an unsupported revision before changing anything else; the
     // refusal names the client's own update command.
     if let Some(revision) = api_revision {
-        mux.control_clients.set_api_revision(client, revision).map_err(|error| {
+        mux.control_clients().set_api_revision(client, revision).map_err(|error| {
             anyhow::anyhow!(
                 "{}",
                 super::api_revision_wire::too_old_text(
@@ -250,9 +280,17 @@ pub(super) fn set_client_info(
     let identity =
         ClientIdentityWire { user_id, display_name, device_kind, device_name, device_id };
     let identity_changed = !identity.is_empty();
-    let (name, kind) = mux.control_clients.set_info(client, name, kind, capabilities)?;
+    let (name, kind) =
+        mux.control_clients().set_info_with_remote(client, name, kind, capabilities, remote)?;
     if identity_changed {
-        mux.control_clients.set_sizing_identity(client, identity);
+        mux.control_clients().set_sizing_identity(client, identity);
+    }
+    // A paired phone's daemon lane (the mobile host's mark): the phone it serves, kept from now,
+    // and said back, so the mobile host knows this daemon serves the lane (an older one drops the
+    // capability, and its links would be its own: the mobile host then refuses the agent verbs).
+    mux.control_clients().note_phone_lane(client);
+    if let Some(phone) = mux.control_clients().phone_lane_device(client) {
+        reply.insert("phone_lane", json!(phone));
     }
     // A phone's carrier channel (`cloud-mobile-chat-v1` on a unix connection, phone_carrier.rs)
     // is a remote device whether or not it says `remote`: incognito workspaces stay off it
@@ -263,7 +301,17 @@ pub(super) fn set_client_info(
     #[cfg(not(unix))]
     let phone = false;
     if remote || phone {
-        mux.control_clients.mark_remote_device(client);
+        mux.control_clients().mark_remote_device(client);
+    }
+    // The acpmux this daemon runs the agent verbs on (`AcpmuxSocket::of_client`), or `null` without
+    // one, for the mobile host's probe before it marks a phone's Chief lane (only when that is the
+    // app's acpmux, which holds the phone's record; a daemon that says nothing is older than the
+    // lane). A path in the person's home: said only to a local connection that is no remote
+    // device's and no phone's lane.
+    let local = !(remote || phone || super::incognito_remote::is_remote_device(mux, client))
+        && mux.control_clients().is_unix(client);
+    if local && mux.control_clients().phone_lane_device(client).is_none() {
+        reply.insert("acpmux_socket", json!(mux.control_clients().agent_sessions.socket()));
     }
     mux.refresh_terminal_client_identity(client);
     mux.emit(MuxEvent::ClientChanged { client, name, kind });
@@ -288,7 +336,7 @@ pub(super) fn pairing_response(
     request: u64,
     approve: bool,
 ) -> anyhow::Result<Value> {
-    if !mux.control_clients.is_unix(client) {
+    if !mux.control_clients().is_unix(client) {
         anyhow::bail!("pairing decisions require a trusted local connection");
     } else if approve && !origin_gate::may_approve_pairing(mux, client) {
         anyhow::bail!(origin_gate::PAIRING_APPROVAL_NEEDS_HUMAN);

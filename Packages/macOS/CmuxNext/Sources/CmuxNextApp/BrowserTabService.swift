@@ -95,6 +95,9 @@ final class BrowserTabService {
     var sleep: BrowserRecordWriter.Sleep = { try await ContinuousClock().sleep(for: $0) }
     private(set) var writers: [String: BrowserRecordWriter] = [:]
     private(set) var historyWriters: [String: BrowserHistoryWriter] = [:]
+    /// Whether tab `key` is on screen (the content cache's): a history writer starts knowing it, and the cache tells it each show and hide (`pageShown`).
+    var isShown: (String) -> Bool = { _ in false }
+    func pageShown(_ key: String, _ shown: Bool) { historyWriters[key]?.setShown(shown) }
     /// Stored-history reads in flight, by tab id (cancelled with the page).
     private var historyFetches: [String: Task<Void, Never>] = [:]
     /// Record addresses written with no page writer (``writeRecordURL(_:for:)``), awaited by ``flushRecords()``.
@@ -113,7 +116,7 @@ final class BrowserTabService {
     /// Where `localhost` goes for a new tab of `pane` on `daemon` with `engine` (the notice says so).
     var localhostRoute: @MainActor (DaemonService, PaneModel, BrowserEngineKind) -> RemoteLocalhostRoute? = { _, _, _ in nil }
     /// Start URLs of incognito tabs, by surface, in memory only.
-    private var incognitoURLs: [SurfaceKey: String] = [:]
+    private var incognitoURLs: [SurfaceKey: String] = [:]; var onIncognitoStartURLStored: @MainActor (String) -> Void = { _ in }
     /// Surfaces created in this process (`open`): pages the user asked for
     /// now, as opposed to tabs restored from the daemon.
     private var openedSurfaces: Set<SurfaceKey> = []
@@ -139,12 +142,12 @@ final class BrowserTabService {
         daemons = { [local] in [local] }
         create = { daemon, pane, url, engine, profile, activate, after, split in
             // An older daemon without the capability would ignore the field: send it only when served.
-            let background = !activate && daemon.supports(DaemonCapability.frontendBrowserActivate.rawValue)
-            let slot = daemon.supports(DaemonCapability.frontendBrowserInsertAfter.rawValue) ? after : nil
+            let background = !activate && daemon.supports(DaemonCapability.frontendBrowserActivate.rawValue), slot = daemon.supports(DaemonCapability.frontendBrowserInsertAfter.rawValue) ? after : nil
+            let targetPane = try await daemon.store.daemonTarget(pane)
             // Through the funnel: the action scope waits for the tab's echo
             // before it maps `created` to public ids.
             return try await daemon.perform(NewFrontendBrowserTabRequest.command) { connection in
-                try await connection.newFrontendBrowserTab(url: url, engine: engine, in: pane, profileID: profile,
+                try await connection.newFrontendBrowserTab(url: url, engine: engine, in: targetPane, profileID: profile,
                                                            activate: background ? false : nil, after: slot, split: split).surface
             }
         }
@@ -319,9 +322,9 @@ final class BrowserTabService {
         guard BrowserAvailability(enabled: browserEnabled()).allows(url) else { throw ActionFailure(message: MiscHandlerStrings.browserOff) }
         let ended = offTheRecord ? nil : split.map { openingSplits.begin($0, on: daemon) } // incognito keeps about:blank until the reply
         defer { ended?() }
-        let surface = try await create(daemon, pane, offTheRecord ? Self.incognitoPlaceholderURL : url, choice.engine, profile, activate, after, split)
+        let surface = try await create(daemon, try await daemon.store.daemonTarget(pane), offTheRecord ? Self.incognitoPlaceholderURL : url, choice.engine, profile, activate, after, split) // rule b: a stand-in pane id never leaves for the daemon, as terminal creates
         let key = key(daemon, surface)
-        if offTheRecord { incognitoURLs[key] = url }
+        if offTheRecord { incognitoURLs[key] = url; if let tab = daemon.store.tab(surface: surface) { await onIncognitoStartURLStored(tab.id) } }
         // The tab's page may exist already (the store echoed the tab before
         // the reply): it shows the notice now; else its page takes it.
         if let notice, !showNotice(daemon, surface, notice) {
@@ -435,7 +438,7 @@ final class BrowserTabService {
             }
             self.historyWriters[id] = BrowserHistoryWriter(page: restoring, recorded: saved, keepsEngineState: daemon.isLocal
                                                            && !self.offTheRecord.isOffTheRecord(page.profileID),
-                                                           delay: self.writeBackDelay, sleep: self.sleep) { [weak self] history in
+                                                           delay: self.writeBackDelay, sleep: self.sleep, shown: self.isShown(id)) { [weak self] history in
                 guard let tab = self?.tabModel(id) else { return false }
                 // Engine state stays on this Mac, also for a tab that moved to another machine.
                 let daemon = daemonForTab(tab)

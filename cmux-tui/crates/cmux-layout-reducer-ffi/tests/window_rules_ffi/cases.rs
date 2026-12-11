@@ -28,6 +28,20 @@ fn call_json(operation: &CStr, request: &Value) -> (i32, Value) {
 }
 
 #[test]
+fn close_key_closes_a_window_holding_only_its_chief() {
+    let (code, body) = call_json(c"window_close_key", &json!({"key": "tab", "shownIsHome": true}));
+    assert_eq!(code, OK);
+    assert_eq!(body, json!({"decision": "closeWindow"}));
+    let (code, body) = call_json(
+        c"window_close_key",
+        &json!({"key": "workspace", "shownIsHome": true, "otherWorkspaces": 1}),
+    );
+    assert_eq!(code, OK);
+    assert_eq!(body, json!({"decision": "run"}));
+    assert_eq!(call(c"window_close_key", b"not json").0, ERR_INVALID);
+}
+
+#[test]
 fn close_toast_skips_an_idle_terminal() {
     let (code, body) = call_json(
         c"window_close_toast",
@@ -1048,11 +1062,14 @@ fn editors_table_and_pick_answer_the_app() {
 }
 
 /// Leo ask-b7aac8d3f9: a fresh launch lands on Home, a New Tab workspace when no saved window is open, and waits
-/// while Home is not ensured yet.
+/// while Home is not ensured yet. A Home the tree lists counts when `ensure_home` named none (dev build
+/// itp-setting-58).
 #[test]
 fn launch_fresh_landing_answers_home_new_tab_or_wait() {
     let empty = json!({"emptyTree": true, "homeEnsured": true});
     assert_eq!(call_json(c"window_launch_fresh_landing", &empty), (OK, json!({"kind": "home"})));
+    let listed = json!({"emptyTree": true, "homeListed": true});
+    assert_eq!(call_json(c"window_launch_fresh_landing", &listed), (OK, json!({"kind": "home"})));
     let none_open = json!({"noSavedWindowOpen": true, "homeEnsured": true});
     assert_eq!(call_json(c"window_launch_fresh_landing", &none_open).1, json!({"kind": "newTab"}));
     let waiting = json!({"emptyTree": true, "homeNotEnsuredYet": true});

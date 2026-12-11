@@ -6,7 +6,7 @@ use anyhow::Result;
 use clap::Args;
 use serde_json::{Value, json};
 
-use crate::cli::output::{page_events, print_json};
+use crate::output::{page_events, print_json};
 use crate::rpc::method;
 
 #[derive(Args)]
@@ -74,6 +74,6 @@ pub async fn run(args: NoticesArgs, json_out: bool) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "notices_tests.rs"]
 mod tests;

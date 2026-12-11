@@ -14,7 +14,7 @@
 /// <reference types="bun" />
 import { chromium } from "./browsers";
 import type { StreamReport } from "../test/browser/streaming-text.harness";
-import { gotoBenchPage, serveBenchPage } from "./support/benchPage";
+import { gotoBenchPage, requireProductionReact, serveBenchPage } from "./support/benchPage";
 
 const argv = process.argv.slice(2);
 const flag = (name: string) => {
@@ -60,6 +60,7 @@ try {
         scope.cmuxExperiments = { ...scope.cmuxExperiments, "follow-motion": "blocks" };
       });
       await gotoBenchPage(page, served);
+      await requireProductionReact(page, { dev: served.dev });
       await page.waitForFunction(() => "__streamingText" in window, null, { timeout: 60_000 });
       await page.getByText("History answer 6.").waitFor();
       await page.waitForFunction(

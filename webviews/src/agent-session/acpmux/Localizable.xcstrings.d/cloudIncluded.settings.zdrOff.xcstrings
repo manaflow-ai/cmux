@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "cloudIncluded.settings.zdrOff" : {
+      "comment" : "Settings > Cloud > Included models: under the Zero data retention switch while it is off ({provider} is a company name).",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "オフ。{provider} は、そのモデルを使うチャットのプロンプト、出力、ファイルを保存し、利用することがあります。オンに戻すと次のメッセージから反映されます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Off. {provider} may retain and use prompts, outputs and files of chats on its models. Turning this back on applies from your next message."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -46,7 +46,12 @@ REAL_GH=gh # --install writes the real gh's path here
 
 set -u
 
-ledger_dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gh-budget-wait"
+# The ledger is this job's alone: a self-hosted runner can keep $RUNNER_TEMP across jobs (2026-12-03: an
+# earlier job's 08:31Z deadline left in it cut RFD 0135 gates (move) at 09:30Z, run 47076421035), so the
+# directory is keyed by the runner's per-job RUNNER_TRACKING_ID (else run, attempt and job). job_deadline.py
+# ledger_dir() is the same; tests/test_job_deadline_ledger_scoped.py holds every copy to it.
+ledger_job="${RUNNER_TRACKING_ID:-${GITHUB_RUN_ID:+$GITHUB_RUN_ID-${GITHUB_RUN_ATTEMPT:-1}-${GITHUB_JOB:-}}}"
+ledger_dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/gh-budget-wait${ledger_job:+/job-$ledger_job}"
 max_total="${GH_BUDGET_WAIT_MAX_SECONDS:-3600}"
 # Seconds a wait leaves before the job's deadline, for the call itself and the steps after it.
 leave="${GH_BUDGET_WAIT_LEAVE_SECONDS:-90}"
@@ -64,6 +69,41 @@ unsent="$unsent|could not create workflow dispatch event: HTTP 422: .*twirp erro
 
 # No ledger yet is nothing waited; one that cannot be read or parsed counts as the whole
 # budget spent (fail closed: an earlier step's waits are unknown).
+# One `gh-refused` line per rate-limit refusal, every try, so refused calls an hour can be counted
+# from job logs (2026-11-29: the repository's GITHUB_TOKEN hour runs dry 10-26 min in, and demand
+# past 5,000 an hour is only inferred, since nothing counted the refusals). Fields: time, workflow,
+# job, HTTP status, primary (an exhausted hour) or secondary (a per-token burst limit), the call
+# with an 8-hex token fingerprint (never the token). Into the API call log's sink when it is on, else
+# stderr when stderr is its own stream (a caller reading 2>&1 must get only gh's output), else the
+# step summary.
+count_refusal() {
+  local text status kind fp tok line sink
+  text="$(cat "$work/err" "$work/out" 2>/dev/null | tr '\n' ' ' | cut -c1-2000)"
+  status="$(printf '%s' "$text" | grep -oE 'HTTP (403|429)' | head -n 1 | cut -c6-)"
+  [ -n "$status" ] || status=403
+  case "$text" in
+    *[Ss]econdary* | *[Aa]buse* | *[Tt]oo\ [Mm]any\ [Rr]equests*) kind=secondary ;;
+    *) kind=primary ;;
+  esac
+  tok=${GH_TOKEN:-${GITHUB_TOKEN:-}}
+  if [ -z "$tok" ]; then fp=none; else
+    fp=$(printf '%s' "$tok" | { sha256sum 2>/dev/null || shasum -a 256 2>/dev/null; } | cut -c1-8)
+  fi
+  unset tok
+  line="$(printf 'gh-refused\t%s\t%s\t%s\t%s\t%s\tgh %s %s [gh tok=%s]' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    "${GITHUB_WORKFLOW:-}" "${GITHUB_JOB:-}" "$status" "$kind" "${1:-}" "${2:-}" "$fp" | tr '\r\n' '  ')"
+  { mkdir -p "$ledger_dir" && printf '%s\n' "$line" >>"$ledger_dir/refused.log"; } 2>/dev/null
+  sink=${API_CALL_LOG_SINK:-}
+  if [ -n "$sink" ] && printf '%s\n' "$line" >>"$sink" 2>/dev/null; then
+    :
+  elif ! [ /dev/fd/1 -ef /dev/fd/2 ]; then
+    printf '%s\n' "$line" >&2
+  elif [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    printf -- '- %s\n' "$line" >>"$GITHUB_STEP_SUMMARY" 2>/dev/null
+  fi
+  return 0
+}
+
 waited_so_far() {
   local spent
   [ -e "$ledger_dir/waited" ] || { echo 0; return; }
@@ -121,7 +161,7 @@ log_wait() {
 # this copy is inlined because --install runs a copy of this file from the runner's temp directory).
 job_deadline() {
   local best="" at
-  for at in "${JOB_END_EPOCH:-}" "$(h="${GH_HTTP_DEADLINE_AT:-}"; echo "${h%%.*}")" "$(cat "$ledger_dir/deadline" 2>/dev/null || true)"; do
+  for at in "${JOB_END_EPOCH:-}" "$(h="${GH_HTTP_DEADLINE_AT:-}"; echo "${h%%.*}")" "$(l="$(cat "$ledger_dir/deadline" 2>/dev/null || true)"; case "$l" in ('' | *[!0-9]*) ;; (*) [ "$l" -gt "$(date +%s)" ] && echo "$l" ;; esac)"; do
     case "$at" in '' | *[!0-9]*) continue ;; esac
     if [ -z "$best" ] || [ "$at" -lt "$best" ]; then best="$at"; fi
   done
@@ -315,6 +355,8 @@ while [ "$try" -le "$attempts" ]; do
     "$REAL_GH" "$@" >"$work/out" 2>"$work/err"
   fi
   rc=$?
+  # Counted on every refused try, the last one too (it breaks out below before any wait).
+  if [ "$rc" -ne 0 ] && grep -qiE "$throttled" "$work/err" "$work/out"; then count_refusal "$@"; fi
   [ "$rc" -ne 0 ] && [ "$try" -lt "$attempts" ] || break
   if ! grep -qiE "$throttled" "$work/err" "$work/out"; then
     if [ -n "$moved" ] && grep -qiE "$denied" "$work/err" "$work/out"; then

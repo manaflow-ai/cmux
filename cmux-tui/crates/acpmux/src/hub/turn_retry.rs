@@ -25,7 +25,7 @@
 //! request that got no answer up to 14 times, about 290 s of backoff, and the chat sat silent
 //! for 300 s before it said anything (Cloud start runs 46185996168 and 46208856682, the second
 //! with its gateway reported online and 13 retries of `"error": "unknown"`; Leo: "WE CANNOT
-//! AFFORD TO BE UNRELIABLE WHEN STARTING FUCKING WORK"). When the agent's model has not said a
+//! Afford to be unreliable when starting work"). When the agent's model has not said a
 //! word since it started and Claude retries a request for the
 //! [`ROUTE_UNANSWERED_END_ATTEMPT`]th time (about 8 s of its backoff after five tries, so four
 //! retries still ride out a transient blip), acpmux ends the turn failed with
@@ -136,7 +136,7 @@ fn attempt_of(text: &str) -> Option<(u64, u64)> {
 
 /// An HTTP status anywhere in Codex's `codexErrorInfo` (`{"responseStreamDisconnected":
 /// {"httpStatusCode": 502}}`).
-fn http_status(info: &Value) -> Option<u64> {
+pub(super) fn http_status(info: &Value) -> Option<u64> {
     match info {
         Value::Object(map) => map
             .iter()
@@ -223,8 +223,9 @@ fn route_of(session: &Session, retry: &Value) -> String {
 /// The `env.ANTHROPIC_BASE_URL` of the last inline `--settings` JSON in `argv`.
 fn settings_base_url(argv: &[String]) -> Option<String> {
     argv.windows(2).rev().find_map(|pair| {
-        let json = pair[1].trim_start();
-        if pair[0] != "--settings" || !json.starts_with('{') {
+        let [flag, value] = pair else { return None };
+        let json = value.trim_start();
+        if flag != "--settings" || !json.starts_with('{') {
             return None;
         }
         let settings: Value = serde_json::from_str(json).ok()?;
@@ -271,8 +272,12 @@ impl Hub {
             return;
         }
         // Only an agent whose model has said nothing yet: one that answered before rides out a
-        // later outage on its own retries, as it did.
+        // later outage on its own retries, as it did. An agent adopted across a daemon restart
+        // counts as one that answered: the new daemon's counters start at 0 while its turn's
+        // retries are the restart's gap (a lane VM, 2026-11-29: 11 turns ended this way 1-7 s
+        // after the two restarts whose stop took 92 s, none after any other).
         if session.last_model_at.load(Ordering::SeqCst) != 0
+            || session.floor.adopted_host.load(Ordering::SeqCst)
             || session.heard.load(Ordering::SeqCst) != session.prompt_heard.load(Ordering::SeqCst)
         {
             return;
@@ -323,6 +328,7 @@ impl Hub {
                     && let (Some(child), Some(sid)) =
                         (child, session.read_meta(|m| m.agent_session_id.clone()))
                 {
+                    super::cut_cause::set(&session, super::cut_cause::api_error(why));
                     let _ = child.notify(method::SESSION_CANCEL, json!({"sessionId": sid})).await;
                 }
             })
@@ -390,8 +396,6 @@ impl Hub {
     /// `session`'s harness retries its turn's model request (module docs): logs `turn_retrying`
     /// and marks the turn silent, so its model's next sign logs `turn_heard`.
     pub(super) fn turn_retrying(&self, session: &Session, mut retry: Value) {
-        // Counted on a traced prompt's first_token span (`send_trace.rs`), turn or not.
-        crate::send_trace::retried(&session.id, &retry);
         let Some(turn) = session.turn() else { return };
         // Held while it logs, as `watch_silent_turn` does, so a sign the tap counts meanwhile
         // finds the retry to end.
@@ -408,8 +412,26 @@ impl Hub {
         let line = retry_line(&retry);
         retry.set("line", json!(line));
         retry.set("showAfterMs", json!(if line == "busy" { 0 } else { UNAVAILABLE_QUIET_MS }));
+        // A retry the model API answered (a status: 429 capacity, 529 overloaded, a 5xx) is the
+        // agent at work waiting out a refusal, not a model gone quiet: the stalled count
+        // (`stalled_turn.rs`) starts again, and the turn is not due before the next try.
+        // cherry-chi-1, 2026-11-30/12-01: 30-55 turns an hour ended "no sign of work for 14m"
+        // seconds after Claude logged its 429 retries; each sat `stranded: error` until
+        // `acpmux retry`. A retry with no status (a route that never answered) moves nothing:
+        // `end_route_unanswered` bounds that one.
+        let answered = retry.get("errorStatus").and_then(Value::as_u64).is_some();
+        let delay_ms = retry.get("retryDelayMs").and_then(Value::as_u64).unwrap_or(0);
         self.append(session, "mux", "turn_retrying", retry);
         *silent = Some(turn.turn_id);
+        drop(silent);
+        if answered {
+            // Alive and on its model request (`stalled_turn.rs` `harness_beat`): the count starts
+            // again, and the turn waits on an open request, not a harness that never began.
+            self.harness_beat(session);
+            let next_try = self.clock_now().saturating_add(delay_ms.saturating_mul(1_000_000));
+            session.stalled_recheck.fetch_max(next_try, Ordering::Relaxed);
+            self.idle_wake.notify_one();
+        }
     }
 }
 
@@ -422,6 +444,6 @@ pub(super) fn route_refusal(session_id: &str, message: &str) -> bool {
         && !crate::turn_errors::says_unreachable(message)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "turn_retry_tests.rs"]
 mod tests;

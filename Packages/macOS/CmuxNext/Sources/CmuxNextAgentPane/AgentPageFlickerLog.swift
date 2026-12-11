@@ -11,6 +11,8 @@ nonisolated private let flickerLogger = Logger(subsystem: "com.cmuxterm.app.next
 ///
 /// - `web-content-ended`: the page's WebContent process ended (``AgentPageTerminations``).
 /// - `navigation`: the pane's main frame committed a document (a load or a reload).
+/// - `reload`: a reload of the pane's page started, with its `cause` (``PageReloadCause``: `app.health`,
+///   `web-update`, `user`, `crash-retry`; `unknown` for one the page asked for itself) and whether it was `covered`.
 /// - `window-occlusion`: a window became visible or occluded.
 /// - From the page (`diag.flicker`, webviews `acpmux/flickerLog.ts`): `page-load` (its navigation
 ///   type), `visibility` (the document's visibility), `transcript-mount` (the transcript's root
@@ -52,6 +54,8 @@ nonisolated private let flickerLogger = Logger(subsystem: "com.cmuxterm.app.next
     nonisolated static let pageKinds: Set<String> = [
         "page-load", "visibility", "transcript-mount", "transcript-replace", "remount", "reply-unpainted",
         "long-frame", "frames", "focus-lost", "first-load", "host-line", "fold-copy-orphan",
+        // A web swap's probe (graceful-swap.py reads it) and an undeclared layout move (motionAudit.ts).
+        "swap", "layout-undeclared",
     ]
     nonisolated static let maximumPageEvents = 32
 
@@ -92,6 +96,11 @@ nonisolated private let flickerLogger = Logger(subsystem: "com.cmuxterm.app.next
     nonisolated func recordPage(_ params: [String: Any]?, page: String, pid: Int32) {
         let lines = Self.pageLines(params, page: page, pid: pid)
         if !lines.isEmpty { append(lines) }
+    }
+
+    /// Whether the page's events (`{events: [...]}`) hold a `long-frame`.
+    nonisolated static func hasLongFrame(_ params: [String: Any]?) -> Bool {
+        (params?["events"] as? [Any])?.contains { ($0 as? [String: Any])?["kind"] as? String == "long-frame" } ?? false
     }
 
     /// A pane's page name in a line: `chat:<session>`, or `new-tab`.

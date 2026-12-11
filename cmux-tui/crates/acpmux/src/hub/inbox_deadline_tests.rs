@@ -207,7 +207,7 @@ async fn a_programs_fyi_rides_along_and_never_wakes_the_chat_at_its_deadline() {
     let program = || {
         let mut item = held("p1", "other", PromptClass::Fyi, at);
         item.from_session = None;
-        item.sender = relayed_sender("vm-2/rfd-idle", "coord-host/coord");
+        item.sender = relayed_sender("vm-2/rfd-idle", "coord-host/coord").into();
         item
     };
     assert!(program().rides_along());
@@ -215,7 +215,7 @@ async fn a_programs_fyi_rides_along_and_never_wakes_the_chat_at_its_deadline() {
     assert_eq!(program().expiry_due(), at + FYI_DEADLINE_MS, "it expires from the FYI deadline");
 
     let mut agent = held("a1", "other", PromptClass::Fyi, at);
-    agent.sender = relayed_sender("vm-2/lane-7", "vm-2/lane-7");
+    agent.sender = relayed_sender("vm-2/lane-7", "vm-2/lane-7").into();
     assert!(!agent.rides_along(), "an agent's FYI is not a program's");
     assert_eq!(agent.due(), at + FYI_DEADLINE_MS);
     let mut fire = program();
@@ -292,7 +292,7 @@ async fn a_programs_fyi_no_notice_took_expires_from_the_fyi_deadline() {
     let at = now_ms().saturating_sub(FYI_DEADLINE_MS + EXPIRE_AFTER_MS + 60_000);
     let mut item = held("p-old", "other", PromptClass::Fyi, at);
     item.from_session = None;
-    item.sender = relayed_sender("vm-2/rfd-idle", "coord-host/coord");
+    item.sender = relayed_sender("vm-2/rfd-idle", "coord-host/coord").into();
     session.inbox().items.push(item);
     assert_eq!(hub.inbox_deadline_sweep(), 1, "the stale program notice expired");
     assert!(session.inbox().items.is_empty());

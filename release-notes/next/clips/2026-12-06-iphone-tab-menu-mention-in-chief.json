@@ -1,0 +1,10 @@
+{
+  "app": "iphone",
+  "caption": "On iPhone, a tab's menu has no Panes or Screens rows, and Mention in Chief opens Chief with a link to the tab.",
+  "launch_args": ["-cmux-mobile-tab", "workspaces", "-devswitch.shell.toolbarPlacement", "top", "-cmux-mobile-demo", "tab-chip-menu"],
+  "steps": [
+    {"title": "The cmux workspace opens on its web page", "wait": 4},
+    {"title": "The web page's menu, then the agent tab's: Command Palette, Mention in Chief and the Copy rows", "wait": 7, "clip": true}
+  ],
+  "crop": [0, 0, 1, 0.7]
+}

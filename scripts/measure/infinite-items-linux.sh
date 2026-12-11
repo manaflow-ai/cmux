@@ -102,6 +102,7 @@ fi
 # The ghostty-next submodule, the pinned Rust and Zig, clang (linux-build-env.sh; memory_bisect.py runs it too).
 source scripts/measure/linux-build-env.sh
 measure_linux_build_env "$PWD"
+source scripts/measure/build-progress.sh
 started_at=$SECONDS
 # alloc_ab=1 builds acpmux three times. The release profile (thin LTO, one codegen unit) took 25 min for one build
 # and 15 min for each rebuild (job e45696a9: 3400 s of builds, no round run), so every arm, the shipped allocator's
@@ -126,9 +127,12 @@ if [[ "$musl" == 1 ]]; then
   # as acpmux; `-p acpmux --bin acpmux` is not what users run, and its musl-only DT_RELR link flag (build.rs) is one
   # this zig refuses ("unsupported linker extension flag: -z pack-relative-relocs", job of run 46100970694).
   build_log="$(mktemp)"
-  if ! { cargo zigbuild --locked --release --target "$musl_target" -p cmux-tui --bin cmux-tui --bin cmux-tui-host \
+  musl_build() {
+    cargo zigbuild --locked --release --target "$musl_target" -p cmux-tui --bin cmux-tui --bin cmux-tui-host \
       && cargo zigbuild --locked --release --target "$musl_target" -p acpmux-standalone --bin acpmux-standalone \
-        $("$root/scripts/ci/acpmux-build-features.sh" crates/acpmux-standalone/Cargo.toml "$musl_target"); } >"$build_log" 2>&1; then
+        $("$root/scripts/ci/acpmux-build-features.sh" crates/acpmux-standalone/Cargo.toml "$musl_target")
+  }
+  if ! measure_quiet "infinite-items musl build" "$build_log" musl_build; then
     grep -E -A30 '^error' "$build_log" | head -n 120 >&2 || tail -n 60 "$build_log" >&2
     exit 1
   fi
@@ -191,7 +195,7 @@ elif [[ "$before" == ref:* ]]; then
     if [[ "$ref" =~ ^[0-9a-f]{4,39}$ ]]; then
       # GitHub fetches a commit only by its full SHA: an abbreviated one is looked up in the base branches'
       # recent history instead (the usual before=ref: is the merge base).
-      git fetch -q ${depth[@]+"${depth[@]/--depth=1/--depth=500}"} origin feat-cmux-next main
+      git fetch --no-recurse-submodules -q ${depth[@]+"${depth[@]/--depth=1/--depth=500}"} origin feat-cmux-next main
       git rev-parse --verify -q "$ref^{commit}" >/dev/null || {
         echo "infinite-items-linux.sh: $ref is in neither feat-cmux-next's nor main's last 500 commits; give the full SHA" >&2
         exit 2

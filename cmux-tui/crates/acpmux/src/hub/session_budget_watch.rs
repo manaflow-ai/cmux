@@ -135,6 +135,7 @@ impl Hub {
     }
 
     /// Carries out one watcher `action` for `sample`'s scope and tells its chat.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     async fn session_budget_act(self: &Arc<Self>, sample: &Sample, action: Action) {
         let budget = session_disk::shared().lock().unwrap_or_else(|e| e.into_inner()).budget;
         let gib = |b: u64| format!("{:.1} GiB", b as f64 / (1u64 << 30) as f64);
@@ -251,7 +252,7 @@ impl Hub {
             let mut watch = session_store::shared().lock().unwrap_or_else(|e| e.into_inner());
             (watch.budget, watch.compress) = (budget, compress);
         }
-        if budget == 0 || !cfg!(target_os = "linux") {
+        if budget == 0 || !session_store::SUPPORTED {
             return;
         }
         // Weak: the pass never keeps a stopped hub alive; the hub's scope ends it.
@@ -401,7 +402,7 @@ pub(crate) fn status() -> Value {
     let store = session_store::shared()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .json(cfg!(target_os = "linux"));
+        .json(session_store::SUPPORTED);
     crate::session_budget::status(
         &budget,
         &task,
@@ -412,6 +413,6 @@ pub(crate) fn status() -> Value {
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "session_budget_watch_tests.rs"]
 mod tests;

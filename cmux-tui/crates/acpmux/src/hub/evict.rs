@@ -74,6 +74,9 @@ pub(crate) struct EvictedKeys {
     pub(super) former_names: Vec<String>,
     pub(super) create_key: Option<String>,
     pub(super) agent_session_id: Option<String>,
+    /// Its summary's `hasDraft` ([`super::views::has_draft`]) when it left: a census's
+    /// `activeOnly` keeps it by this, unbuilt (an evicted chat has no work below).
+    pub(super) has_draft: bool,
 }
 
 impl EvictedKeys {
@@ -88,6 +91,7 @@ impl EvictedKeys {
             former_names: m.former_names.clone(),
             create_key: m.create_key.clone(),
             agent_session_id: m.agent_session_id.clone(),
+            has_draft: super::views::has_draft(m),
         }
     }
 }
@@ -725,6 +729,6 @@ pub(super) fn with_usage_field(text: &str, stats: Option<&str>) -> Option<String
     Some(out)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "evict_tests.rs"]
 mod tests;

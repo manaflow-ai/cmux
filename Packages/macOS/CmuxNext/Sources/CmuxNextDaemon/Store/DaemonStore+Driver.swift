@@ -304,6 +304,7 @@ extension DaemonStore {
             var failed = false
             do {
                 let (tree, barrier) = try await driver.connection.snapshot()
+                await ResyncTestDelay.elapse() // DEBUG proofs only: a slow snapshot on demand
                 // The comparison with the last applied snapshot reads the whole tree: off the main
                 // thread. Main applies only what differs (or everything, when the memo cannot vouch).
                 let diff = await snapshotDiff(of: tree)

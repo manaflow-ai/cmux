@@ -50,6 +50,14 @@ class ScanRule:
     private_identity_exceptions: frozenset[str] = frozenset()
 
 
+# The remote daemon's relay routing key (`--relay-slot`) belongs to its
+# separately versioned transport protocol, not to the resource-v2 selector
+# model. Every public CLI file may name the flag: `cmux ssh` forwards it from
+# cli/ssh_native.rs as well as main.rs, so exempting it in one CLI file and not
+# another turned a plain flag pass-through into a base red.
+CLI_TRANSPORT_IDENTITY_EXCEPTIONS = frozenset({"relay-slot"})
+
+
 # Every high-level package is scanned.  Tests, examples, generated manifest
 # members, and directories literally named raw/internal are outside this
 # public-boundary pass and have their own conformance coverage.
@@ -98,15 +106,14 @@ SCAN_RULES = (
         "crates/cmux-tui/src/main.rs",
         frozenset({".rs"}),
         cli_literals_only=True,
-        # The remote daemon's relay routing key belongs to its separately
-        # versioned transport protocol, not to the resource-v2 selector model.
-        private_identity_exceptions=frozenset({"relay-slot"}),
+        private_identity_exceptions=CLI_TRANSPORT_IDENTITY_EXCEPTIONS,
     ),
     ScanRule(
         "public CLI",
         "crates/cmux-tui/src/cli.rs",
         frozenset({".rs"}),
         cli_literals_only=True,
+        private_identity_exceptions=CLI_TRANSPORT_IDENTITY_EXCEPTIONS,
     ),
     ScanRule(
         "public CLI modules",
@@ -115,7 +122,7 @@ SCAN_RULES = (
         cli_literals_only=True,
         # `cmux live` reads web-overlay.sh's state folder, `~/Library/Caches/cmux-next/web-slot`:
         # a file path on this Mac, not a resource identity.
-        private_identity_exceptions=frozenset({"web-slot"}),
+        private_identity_exceptions=CLI_TRANSPORT_IDENTITY_EXCEPTIONS | frozenset({"web-slot"}),
     ),
 )
 
@@ -1166,6 +1173,9 @@ def _validate_catalog_type(
                 # frontend projection (OWNERSHIP-PRINCIPLES window records).
                 "types.WindowRecordSnapshot.fields.record",
                 "operations.window_record.put.params.fields.record",
+                # What changed in that record: the same opaque fields, and the
+                # entries of its lists (state/window_record_patch.rs).
+                "operations.window_record.put.params.fields.patch",
                 # Settings values are data the settings schema describes, not
                 # the catalog (plans/cmux-next/settings-react.md section 2).
                 "operations.settings.set.params.fields.value",
@@ -3434,44 +3444,49 @@ def _files_for_rule(tui: Path, rule: ScanRule) -> Iterator[Path]:
 RUST_SOURCE_PATH_RE = re.compile(
     r"(?:\binclude_(?:str|bytes)!\s*\(\s*|#\s*\[\s*path\s*=\s*)$"
 )
+# RUST_SOURCE_PATH_RE without its `$`: where each match ends is where a literal that RUST_SOURCE_PATH_RE would see
+# directly after it starts (the trailing `\s*` is greedy, so a match ends at the first non-space character).
+RUST_SOURCE_PATH_PREFIX_RE = re.compile(RUST_SOURCE_PATH_RE.pattern[:-1])
+# The next string literal opening: a raw one first at a position, as the scan below used to try one character at a
+# time, else a plain quote.
+RUST_LITERAL_OPEN_RE = re.compile(r'(?P<raw>(?:br|cr|r)(?P<hashes>#{0,255})")|"')
+# A plain string's body up to its closing quote; a backslash escapes the next character, newline included.
+RUST_PLAIN_STRING_BODY_RE = re.compile(r'[^"\\]*(?:\\[\s\S][^"\\]*)*"')
 
 
 def _rust_string_regions(text: str) -> Iterator[tuple[int, int]]:
-    """Yield byte-index-equivalent Python offsets for Rust string contents."""
+    """Yield byte-index-equivalent Python offsets for Rust string contents.
+
+    Linear in the file: it searches for the next literal instead of retrying a match on a fresh copy of the rest of
+    the file at every character, and finds the include/path prefixes once instead of searching a copy of everything
+    before each literal (that was quadratic: 45 s of the check's 100 s under a profiler, 2026-11-30)."""
     text = _blank_rust_comments(text, blank_chars=True)
+    # Direct include arguments and path attributes name source files, not help text.
+    source_paths = {match.end() for match in RUST_SOURCE_PATH_PREFIX_RE.finditer(text)}
     index = 0
-    while index < len(text):
-        raw = re.match(r"(?:br|cr|r)(?P<hashes>#{0,255})\"", text[index:])
-        if raw is not None:
-            hashes = raw.group("hashes")
-            content_start = index + raw.end()
-            terminator = '"' + hashes
+    while True:
+        opening = RUST_LITERAL_OPEN_RE.search(text, index)
+        if opening is None:
+            return
+        index = opening.start()
+        if opening.group("raw") is not None:
+            terminator = '"' + opening.group("hashes")
+            content_start = opening.end()
             end = text.find(terminator, content_start)
             if end < 0:
                 return
-            # Direct include arguments and path attributes name source files.
-            if not RUST_SOURCE_PATH_RE.search(text[:index]):
+            if index not in source_paths:
                 yield content_start, end
             index = end + len(terminator)
             continue
-        if text[index] == '"':
-            content_start = index + 1
-            cursor = content_start
-            while cursor < len(text):
-                if text[cursor] == "\\":
-                    cursor += 2
-                elif text[cursor] == '"':
-                    # Keep help/diagnostic strings in the scan; exclude only
-                    # direct compile-time resource paths and module paths.
-                    if not RUST_SOURCE_PATH_RE.search(text[:index]):
-                        yield content_start, cursor
-                    cursor += 1
-                    break
-                else:
-                    cursor += 1
-            index = cursor
-            continue
-        index += 1
+        content_start = index + 1
+        body = RUST_PLAIN_STRING_BODY_RE.match(text, content_start)
+        if body is None:
+            return
+        # Keep help/diagnostic strings in the scan; exclude only direct compile-time resource paths and module paths.
+        if index not in source_paths:
+            yield content_start, body.end() - 1
+        index = body.end()
 
 
 # Share inventory's offset-preserving Rust test-module reader. This also keeps
@@ -3510,6 +3525,12 @@ UI_FIELD_EXPRESSIONS = {
         r'\bname:\s*"customize_docs",\s*verb:\s*"docs",\s*'
         r'description:\s*"(?:\\.|[^"\\])*",\s*argument:\s*Some\(\(\s*"(surface)"'
     ),
+    # `cmux ui goto` reads the app's DEV-only `debug.update_surfaces` socket method (#77489): the app's
+    # method name, not a public resource.
+    CLI_ROOT / "app/ui_goto.rs": re.compile(r'\bdebug\.(update_surfaces)\b'),
+    # The generative UI tool's description names the page's theme CSS variables (#77010); `--cmux-surface`
+    # is a color token, not a public resource.
+    CLI_ROOT / "mcp/render_tool.rs": re.compile(r'--(cmux-surface)\b'),
 }
 
 
@@ -3554,6 +3575,11 @@ def _scan_region(
             # machine. The public resource vocabulary is still terminal and
             # browser; only the dash-prefixed compatibility flag is exempt.
             if match.group(0) == "surface" and region[max(0, match.start() - 2):match.start()] == "--":
+                continue
+            # `cmux welcome` resolves its shortcut rows from the action
+            # catalog, whose stable key-binding id for a new terminal tab is
+            # `newSurface` (a persisted config key, not public vocabulary).
+            if match.group(0) == "newSurface" and path.as_posix().endswith("crates/cmux-tui/src/cli/welcome.rs"):
                 continue
             # A terminal identity variable's name (`CMUX_SURFACE_ID`) is a
             # process-environment key the terminal carries, not vocabulary.

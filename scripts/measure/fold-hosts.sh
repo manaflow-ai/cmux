@@ -48,7 +48,7 @@ if [[ -z "$base" ]]; then
   if [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]]; then
     git -C "$root" fetch -q --no-tags --no-recurse-submodules --shallow-since="14 days ago" "$fetch_url" feat-cmux-next 2>/dev/null \
       || git -C "$root" fetch -q --no-tags --no-recurse-submodules "$fetch_url" feat-cmux-next
-    git -C "$root" -c gc.auto=0 fetch -q --deepen=200 "$fetch_url" "$head_sha" 2>/dev/null
+    git -C "$root" -c gc.auto=0 fetch --no-recurse-submodules -q --deepen=200 "$fetch_url" "$head_sha" 2>/dev/null
     git -C "$root" fetch -q --no-tags --no-recurse-submodules "$fetch_url" feat-cmux-next 2>/dev/null
   else
     git -C "$root" fetch -q --no-tags --no-recurse-submodules "$fetch_url" feat-cmux-next

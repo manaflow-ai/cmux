@@ -51,17 +51,21 @@ LEGACY = {
     "ci_health_report.py": 1,
     "ci_steps.py": 3,
     "ci_timing_readout.py": 1,
-    "cleanup-stale-runs.py": 1,
-    "cloud_overflow_switch.py": 1,
     "cmux_binaries_prune.py": 1,
     "cmux_machine_channel_latency.py": 1,
     "cmux_machine_channel_pr_head.py": 1,
-    "cmux_tui_artifacts_retry.py": 1,
+    # 2 (the job-log read came with the cmux/ move): its GitHub reads go through gh_http, which makes it a reader;
+    # cmux-tui-artifacts.yml's 2-minute stop-linux-legs-on-compile-red job names it, so that job needs
+    # GH_HTTP_DEADLINE_S first (tests/test_ci_gh_http.py).
+    "cmux_tui_artifacts_retry.py": 2,
     "cmux_tui_channel_heal.py": 1,
     "cmux_tui_channel_keeper.py": 1,
     "cmux_tui_superseded_push.py": 1,
     "fast_linux_gate.py": 1,
     "finalize-release.py": 1,
+    # Sparse checkouts carry this file alone (rivals-nightly.yml and about 20 more): deadline_http.py must be listed
+    # beside it in each before it can import it.
+    "fleet_client_fetch.py": 1,
     "fleet-test-products.py": 3,
     "fleet_compile_result.py": 1,
     "fleet_fast_tier_result.py": 1,
@@ -70,8 +74,12 @@ LEGACY = {
     "hosted_queue_wait.py": 1,
     "ios_internal_builder.py": 1,
     "ios_internal_notes.py": 1,
+    # test-ios.yml's sparse checkout carries this file alone (no deadline_http.py, no gh_http.py beside it).
+    "ios_simulator_inputs.py": 1,
     "job_reuse.py": 2,
     "machine_channel_cargo_seed_due.py": 1,
+    # nightly.yml's four sparse checkouts carry it with github_refusal.py only, not deadline_http.py or gh_http.py.
+    "macos_matrix_gate.py": 2,
     "manual_dispatch_guard.py": 1,
     "media_app_cache.py": 1,
     "next_macos_cascade.py": 1,
@@ -81,6 +89,9 @@ LEGACY = {
     "nightly_next_artifact_check.py": 1,
     "nightly_next_canary_mode.py": 2,
     "nightly_next_feed_watch.py": 2,
+    # A GitHub read: gh_http, once nightly.yml's 5-minute nightly-next-hedge-verdict job sets GH_HTTP_DEADLINE_S
+    # (tests/test_ci_gh_http.py).
+    "nightly_next_hedge_verdict.py": 1,
     "nightly_next_launch_smoke.py": 1,
     "nightly_next_live_feed_check.py": 3,
     "nightly_next_ring.py": 1,
@@ -89,7 +100,6 @@ LEGACY = {
     "nightly_speed.py": 1,
     "nightly_version.py": 1,
     "notify-indexnow.py": 1,
-    "owned_pool_rescue.py": 1,
     "package-test-lane/swift_suite_outcomes.py": 1,
     "pinned_files_mirror.py": 1,
     "poll-notary-submission.py": 1,
@@ -97,7 +107,6 @@ LEGACY = {
     "protocol_skew_check.py": 1,
     "publish-nightly-next-r2.py": 3,
     "published_in_comments.py": 1,
-    "queue_janitor.py": 1,
     "r2-canary-cloudflare.py": 1,
     "receipt_signed.py": 2,
     "required_status_checks.py": 1,
@@ -121,7 +130,6 @@ GH_HTTP_READERS = (
     "ci_pool_tokens.py",
     "ci_receipt.py",
     "cmux_machine_channel_head_built.py",
-    "ios_internal_wait_handoff.py",
     "pr_red_checks_comment.py",
     "proof_record.py",
     "tooling_reuse.py",
@@ -136,7 +144,6 @@ DIRECT_GITHUB = {
     "cancel_superseded_pr_runs.py": 1,
     "ci_receipt.py": 1,
     "cmux_next_tree_notify.py": 2,
-    "cmux_tui_feat_supersede.py": 1,
     "delta_since_green.py": 1,
     "dev_release_product_reuse.py": 1,
     "docs_only_paths.py": 1,
@@ -290,7 +297,7 @@ class Server:
         with conn:
             try:
                 conn.settimeout(1)
-                data = conn.recv(65536)
+                data = self.read_request(conn)
                 if not data:
                     return
                 self.requests.append((time.monotonic(), data))
@@ -305,6 +312,30 @@ class Server:
                     conn.sendall(bytes([byte]))
             except OSError:
                 return
+
+    @staticmethod
+    def read_request(conn: socket.socket) -> bytes:
+        """The whole request: its head, then the Content-Length body. http.client sends a POST's body in a send of
+        its own, so one recv could stop at the head, and closing on the unread body sends a reset: the client then
+        read ConnectionResetError, not the short answer a test sent (cmux run 48151281876)."""
+        data = b""
+        while b"\r\n\r\n" not in data:
+            chunk = conn.recv(65536)
+            if not chunk:
+                return data
+            data += chunk
+        head, _, body = data.partition(b"\r\n\r\n")
+        length = 0
+        for line in head.split(b"\r\n")[1:]:
+            name, _, value = line.partition(b":")
+            if name.strip().lower() == b"content-length":
+                length = int(value.strip() or 0)
+        while len(body) < length:
+            chunk = conn.recv(65536)
+            if not chunk:
+                break
+            body += chunk
+        return head + b"\r\n\r\n" + body
 
     def stop(self) -> None:
         self.done.set()
@@ -513,10 +544,12 @@ class Transport(unittest.TestCase):
 
     def test_a_stream_error_status_is_an_answer_or_with_raise_errors_an_http_error(self):
         server = self.serve(b"HTTP/1.1 503 Busy\r\nRetry-After: 3\r\nContent-Length: 4\r\n\r\nbusy")
-        with deadline_http.stream(server.url, self.BOUND) as answer:
+        # Exercise both status modes without depending on subsecond loopback scheduling.
+        status_timeout = 2.0
+        with deadline_http.stream(server.url, status_timeout) as answer:
             self.assertEqual((answer.status, answer.headers.get("Retry-After"), answer.read()), (503, "3", b"busy"))
         with self.assertRaises(urllib.error.HTTPError) as raised:
-            with deadline_http.stream(server.url, self.BOUND, raise_errors=True):
+            with deadline_http.stream(server.url, status_timeout, raise_errors=True):
                 self.fail("an error status entered the block")
         self.assertEqual((raised.exception.code, raised.exception.headers.get("Retry-After")), (503, "3"))
         self.assertEqual(raised.exception.read(), b"busy")

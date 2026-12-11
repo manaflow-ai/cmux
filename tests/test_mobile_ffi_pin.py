@@ -29,6 +29,14 @@ from pathlib import Path
 
 import yaml
 
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
 ROOT = Path(__file__).resolve().parents[1]
 PIN_TOOL = ROOT / "scripts/cmux-next/mobile_ffi_pin.py"
 CHECK = ROOT / "scripts/cmux-next/check-mobile-ffi-pin.sh"
@@ -48,6 +56,8 @@ _GIT = shutil.which("git", path="/usr/local/bin:/usr/bin:/bin") or "git"
 _BIN = tempfile.mkdtemp(prefix="mobile-ffi-pin-bin-")
 os.symlink(_GIT, os.path.join(_BIN, "git"))
 CLEAN_ENV.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+# without_auto_maintenance: the test points GIT_CONFIG_GLOBAL at os.devnull itself.
+git_fixture_env.without_auto_maintenance(CLEAN_ENV)
 CLEAN_ENV["PATH"] = _BIN + os.pathsep + CLEAN_ENV.get("PATH", "")
 
 
@@ -105,6 +115,25 @@ class Workflow(unittest.TestCase):
                 f"{item} is an input of the published library but not in cmux-mobile-ffi.yml's push paths",
             )
 
+    def test_no_gh_pr_edit_in_ci(self):
+        # `gh pr edit` reads repository.pullRequest.projectCards, which GitHub refuses ("Projects (classic) is
+        # being deprecated"): the mobile FFI repin went red on it after the app FFI repin had already moved to
+        # REST (run 46992028951). Every script and workflow edits pull requests through `gh api` instead.
+        offenders = []
+        for top in ("scripts", ".github"):
+            for path in sorted((ROOT / top).rglob("*")):
+                if not path.is_file() or path.suffix not in {".sh", ".py", ".yml", ".yaml", ".bash", ""}:
+                    continue
+                try:
+                    text = path.read_text(encoding="utf-8")
+                except (UnicodeDecodeError, OSError):
+                    continue
+                for number, line in enumerate(text.splitlines(), 1):
+                    code = line.split("#", 1)[0]
+                    if "gh pr edit" in code:
+                        offenders.append(f"{path.relative_to(ROOT)}:{number}")
+        self.assertEqual(offenders, [], "edit pull requests with `gh api -X PATCH repos/$R/pulls/N`, not `gh pr edit`")
+
     def test_publish_and_repin_jobs(self):
         build = yaml.safe_load(WORKFLOW.read_text())["jobs"]
         self.assertIn("check-mobile-ffi-pin.sh", json.dumps(build["rust"]["steps"]))
@@ -114,12 +143,22 @@ class Workflow(unittest.TestCase):
         self.assertEqual(build["release"]["uses"], "./.github/workflows/cmux-mobile-ffi-release.yml")
         self.assertEqual(sorted(build["release"]["with"]), ["checksum", "run_id", "source"])
         self.assertNotIn("gh workflow run", json.dumps(build))
-        # The wildcard-push build workflow hands the release only the base pin's
-        # push identity; the FFI release App credentials never pass through it.
-        self.assertEqual(sorted(build["release"]["secrets"]), ["CMUX_PR_AUTOFIX_APP_ID", "CMUX_PR_AUTOFIX_APP_KEY"])
-        others = {name: job for name, job in build.items() if name != "release"}
+        # The wildcard-push build workflow hands the release the base pin's push
+        # identity and the FFI release App credentials by name only: the caller
+        # has no environment, so its value is empty, and GitHub gives a called
+        # job its own ffi-release value only for a name the caller passed (not
+        # passed, it was "" and the publish failed: runs 46247187514, 46298962770).
+        self.assertNotIn("environment", build["release"])
+        self.assertEqual(
+            build["release"]["secrets"],
+            {name: "${{ secrets.%s }}" % name for name in (
+                "CMUX_PR_AUTOFIX_APP_ID", "CMUX_PR_AUTOFIX_APP_KEY",
+                "CMUX_FFI_RELEASE_APP_ID", "CMUX_FFI_RELEASE_APP_KEY")},
+        )
+        # RFD 0284's ci-infra-overlay job alone passes the cmux-infra read token (tests/test_ci_infra_overlay_steps.py).
+        others = {name: job for name, job in build.items() if name not in ("release", "ci-infra-overlay")}
         self.assertNotIn("secrets.", json.dumps(others), "no other build job reads a secret")
-        self.assertNotIn("CMUX_FFI_RELEASE_APP", WORKFLOW.read_text())
+        self.assertNotIn("CMUX_FFI_RELEASE_APP", json.dumps(others))
         release = yaml.safe_load(RELEASE_WORKFLOW.read_text())
         on = release.get("on", release.get(True))
         self.assertEqual(sorted(on), ["push", "workflow_call", "workflow_dispatch"])
@@ -150,7 +189,7 @@ class Repin(unittest.TestCase):
         self.remote = self.tmp / "remote.git"
         self.work = self.tmp / "work"
         self.releases = self.tmp / "releases"
-        run(["git", "init", "--quiet", "--bare", "-b", "feat-cmux-next", str(self.remote)])
+        git_fixture_env.init_repo(self.remote, "--bare", "-b", "feat-cmux-next", env=CLEAN_ENV)
         run(["git", "init", "--quiet", "-b", "feat-cmux-next", str(self.work)])
         for rel in SCRIPTS:
             dest = self.work / rel
@@ -244,6 +283,76 @@ class Repin(unittest.TestCase):
         out = run(["bash", "scripts/cmux-next/check-mobile-ffi-pin.sh", "--verify-release"], cwd=self.work, env=env).stdout
         self.assertIn("committed bindings", out)
 
+
+
+FAKE_GH = r"""#!/usr/bin/env bash
+# A release store in $STATE: create answers HTTP 504 yet makes the release with
+# only the archive, as a GitHub 5xx can; view, upload and download act on it.
+set -u
+rel="$STATE/release"
+echo "$*" >> "$STATE/calls"
+case "$1 $2" in
+  "release view")
+    [[ -d "$rel" ]] || { echo "release not found" >&2; exit 1; }
+    if [[ " $* " == *" --json assets "* ]]; then ls "$rel"; fi
+    exit 0 ;;
+  "release create")
+    mkdir -p "$rel"; cp "$4" "$rel/"
+    echo "HTTP 504: We couldn't respond to your request in time." >&2; exit 1 ;;
+  "release upload")
+    shift 3
+    for f in "$@"; do [[ "$f" == --clobber ]] && exit 9; cp "$f" "$rel/"; done ;;
+  "release download")
+    cp "$rel/CmuxMobileFFIFFI.xcframework.zip" "${@: -1}/" ;;
+esac
+"""
+
+
+class PublishStepIsIdempotent(unittest.TestCase):
+    """A create that answers 504 but half-makes the release is finished by
+    uploading only the missing assets, never by overwriting (forum 1671)."""
+
+    def test_half_made_release_gets_its_missing_assets(self):
+        steps = yaml.safe_load(RELEASE_WORKFLOW.read_text())["jobs"]["publish"]["steps"]
+        script = next(s["run"] for s in steps if s.get("name") == "Create the release (never overwrite)")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            assets = tmp / "artifact/xcframework"
+            assets.mkdir(parents=True)
+            source = "a" * 40
+            (assets / "CmuxMobileFFIFFI.xcframework.zip").write_bytes(b"zip")
+            (assets / "CmuxMobileFFI.swift").write_text("swift")
+            (assets / "SOURCE_SHA").write_text(source + "\n")
+            checksum = hashlib.sha256(b"zip").hexdigest()
+            sums = f"{checksum}  CmuxMobileFFIFFI.xcframework.zip\n"
+            sums += f"{hashlib.sha256(b'swift').hexdigest()}  CmuxMobileFFI.swift\n"
+            (assets / "SHA256SUMS").write_text(sums)
+            bin_dir = tmp / "bin"
+            bin_dir.mkdir()
+            for name, body in (("gh", FAKE_GH), ("sleep", "#!/bin/sh\nexit 0\n")):
+                (bin_dir / name).write_text(body)
+                (bin_dir / name).chmod(0o755)
+            state = tmp / "state"
+            state.mkdir()
+            env = git_fixture_env.fixture_env({
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "STATE": str(state),
+                "RUNNER_TEMP": str(tmp),
+                "TAG": f"cmux-mobile-ffi-{source}",
+                "SOURCE": source,
+                "CHECKSUM": checksum,
+                "HAND_PUBLISH": "by hand",
+                "GH_REPO": "o/r",
+            })
+            result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(
+                sorted(p.name for p in (state / "release").iterdir()),
+                ["CmuxMobileFFI.swift", "CmuxMobileFFIFFI.xcframework.zip", "SHA256SUMS", "SOURCE_SHA"],
+            )
+            calls = (state / "calls").read_text()
+            self.assertEqual(calls.count("release create"), 1, calls)
+            self.assertNotIn("--clobber", calls)
 
 if __name__ == "__main__":
     try:

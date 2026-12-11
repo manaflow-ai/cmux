@@ -240,7 +240,8 @@ async fn a_subagent_that_keeps_failing_is_given_up_after_the_attempts() {
     assert_eq!(provenance["kind"], "subagent_failed", "{told}");
     assert_eq!(provenance["agentId"], "a503a503a503a503");
     assert_eq!(provenance["attempts"], 2);
-    assert_eq!(provenance["reason"], "capacity");
+    // The failure this test makes: a dropped connection (an outage is waited out, never given up).
+    assert_eq!(provenance["reason"], "transport");
     let text = told["text"].as_str().unwrap();
     assert!(text.contains("failed for good") && text.contains("not done"), "{text}");
     assert!(text.contains("\"Push relay\""), "{text}");
@@ -249,6 +250,40 @@ async fn a_subagent_that_keeps_failing_is_given_up_after_the_attempts() {
     assert_eq!(given_up["state"], "failed", "{given_up}");
     assert_eq!(given_up["retry"], Value::Null, "{given_up}");
     assert_eq!(given_up["retryable"], true, "{given_up}");
+}
+
+/// A helper its chat left stopped on purpose (helper_stall dismiss, a replaced plan) is asked
+/// about once. One chat, 2026-11-30: a capacity outage's retries asked 11 times in 2 h about a
+/// helper it had dismissed, each answer a whole turn. The retry's turn ends well with the
+/// subagent still failed: its automatic attempts end there, even within an outage's horizon.
+#[tokio::test]
+async fn a_subagent_its_chat_leaves_stopped_is_asked_once() {
+    let env = BTreeMap::from([("FAKE_CLAUDE_DECLINES_RESUME".to_owned(), "1".to_owned())]);
+    let (hub, _c, id) = chat_env("agent-503", vec![20, 20], env).await;
+    let got = until(&hub, &id, |o| o.iter().any(|o| o == "declined")).await;
+    assert_eq!(got, ["scheduled", "fired", "declined"], "one prompt, then no more");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(outcomes(&hub, &id), ["scheduled", "fired", "declined"]);
+    let messages = user_messages(&hub, &id);
+    assert_eq!(messages.len(), 2, "the first prompt and one retry: {messages:?}");
+    let text = messages[1]["text"].as_str().unwrap();
+    assert!(text.contains("stopped it on purpose") && text.contains("not asked again"), "{text}");
+    // Not a silent loss: still failed, and a person's retry still works.
+    let left = entries_of(&hub, &id, &retried(&hub, &id)).last().cloned().unwrap();
+    assert_eq!(left["state"], "failed", "{left}");
+    assert_eq!(left["retry"], Value::Null, "{left}");
+    assert_eq!(left["retryInFlight"], Value::Null, "{left}");
+    assert_eq!(left["retryable"], true, "{left}");
+}
+
+/// A retry whose turn failed was never answered: not a decline, the next attempt still comes.
+#[tokio::test]
+async fn a_retry_whose_turn_failed_is_not_a_decline() {
+    let mut env = repeated_transport_failure();
+    env.insert("FAKE_CLAUDE_DECLINES_RESUME".to_owned(), "error".to_owned());
+    let (hub, _c, id) = chat_env("agent-reset", vec![20, 20], env).await;
+    let got = until(&hub, &id, |o| o.iter().any(|o| o == "exhausted")).await;
+    assert_eq!(got, ["scheduled", "fired", "scheduled", "fired", "exhausted"], "both attempts");
 }
 
 /// A capacity outage keeps retrying beyond the ordinary attempt budget, including failures
@@ -682,7 +717,9 @@ async fn restarts_after_every_failure_neither_lose_a_subagent_nor_reset_its_atte
     let faults: usize =
         std::env::var("DURESS_FAULTS").ok().and_then(|n| n.parse().ok()).unwrap_or(3);
     let dir = std::env::temp_dir().join(format!("acpmux-duress-{}", uuid::Uuid::now_v7()));
-    let env = || BTreeMap::from([("FAKE_CLAUDE_RESUME_FAILS".to_owned(), "1".to_owned())]);
+    // A dropped connection, which spends the attempt budget; a capacity outage (agent-503) is
+    // waited out to the outage horizon instead (#58817), so it never reaches `exhausted`.
+    let env = repeated_transport_failure;
     // The daemon that restarts `k` times waits 30 ms for attempt `k` (the one it re-armed) and
     // a minute for every other: each next attempt is cut off by the next restart.
     let delays = |k: usize| (0..faults).map(|i| if i + 1 == k { 30 } else { 60_000 }).collect();
@@ -690,7 +727,7 @@ async fn restarts_after_every_failure_neither_lose_a_subagent_nor_reset_its_atte
     let mut c = connect_to(&hub).await;
     let s = c.request(method::SESSION_NEW, json!({"cwd": cwd(), "mcpServers": []})).await.unwrap();
     let id = s["sessionId"].as_str().unwrap().to_owned();
-    c.request(method::SESSION_PROMPT, prompt(&id, "agent-503", Some("p-first"))).await.unwrap();
+    c.request(method::SESSION_PROMPT, prompt(&id, "agent-reset", Some("p-first"))).await.unwrap();
     until(&hub, &id, |o| o.iter().any(|o| o == "scheduled")).await;
     hub.shutdown_all().await;
     drop(c);

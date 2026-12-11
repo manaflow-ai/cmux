@@ -4,48 +4,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-wire_enum! {
-    CloudSessionScope {
-        Mine = "mine",
-        Team = "team",
-        Following = "following",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct CloudSessionView {
-    pub key: String,
-    pub team: TeamId,
-    pub vm: CloudSessionVm,
-    pub session: CloudSessionId,
-    pub kind: CloudSessionKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workspace: Option<CloudSessionId>,
-    pub title: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub harness: Option<String>,
-    pub owner: UserId,
-    pub owner_name: Option<String>,
-    pub assignee: UserId,
-    pub assignee_name: Option<String>,
-    pub machine_state: CloudSessionMachineState,
-    pub activity: CloudSessionActivity,
-    pub last_activity_at: i64,
-    pub created_at: i64,
-    pub archived: bool,
-    pub followers: Vec<UserId>,
-    pub follower_count: i64,
-    pub following: bool,
-    pub assigned_to_you: bool,
-    pub viewers: Vec<UserId>,
-    pub can_reassign: bool,
-    pub can_archive: bool,
-    pub link: String,
-}
-
-/// The Cloud machine the session runs on.
-pub type CloudSessionVm = String;
-
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CloudSnapshot {
     pub id: SnapshotId,
@@ -124,6 +82,8 @@ pub struct CloudUsageCurrent {
     pub gaps: Vec<String>,
     pub payment_method: CloudUsageCurrentPaymentMethod,
     pub stripe_mode: CloudUsageCurrentStripeMode,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
+    pub plan: Option<Option<CloudUsagePlan>>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -154,6 +114,29 @@ wire_enum! {
     CloudUsageCurrentStripeMode {
         Test = "test",
         Live = "live",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CloudUsagePlan {
+    pub plan_id: String,
+    pub kind: CloudUsagePlanKind,
+    pub included_minutes: WireNumber,
+    pub released_minutes: WireNumber,
+    pub next_release_at: Option<i64>,
+    pub used_minutes: WireNumber,
+    pub remaining_minutes: WireNumber,
+    pub percent: WireNumber,
+    pub overage_minutes: WireNumber,
+    pub overage_usd: WireNumber,
+    pub overage_vcpu_hour_usd: WireNumber,
+    pub ends_at: Option<i64>,
+}
+
+wire_enum! {
+    CloudUsagePlanKind {
+        Monthly = "monthly",
+        Pass = "pass",
     }
 }
 
@@ -677,7 +660,7 @@ pub struct HomeChief {
     pub owner_user: String,
     pub display_name: String,
     pub is_default: bool,
-    pub brain: LitCloud,
+    pub brain: HomeChiefBrain,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
     pub brain_place: Option<Option<ChiefBrainPlace>>,
     pub main_conversation: Option<ConversationId>,
@@ -688,6 +671,12 @@ pub struct HomeChief {
     pub archived_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<HomeChiefChannel>,
+}
+
+wire_enum! {
+    HomeChiefBrain {
+        Cloud = "cloud",
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -903,4 +892,11 @@ pub struct HomeLinkPreviewImage {
     pub hash: HomeSha256,
     pub mime_type: HomeLinkPreviewImageMimeType,
     pub byte_count: i64,
+}
+
+wire_enum! {
+    HomeLinkPreviewImageMimeType {
+        ImageJpeg = "image/jpeg",
+        ImageWebp = "image/webp",
+    }
 }

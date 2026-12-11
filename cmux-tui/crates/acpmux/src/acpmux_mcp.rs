@@ -34,8 +34,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::cli::output::{PromptId, last_replies};
 use crate::client::Client;
+use crate::output::{PromptId, last_replies};
 use crate::rpc::method;
 use crate::secret_mcp::error_result;
 use anyhow::Result;
@@ -51,14 +51,14 @@ const STATUS_WAIT: Duration = Duration::from_secs(5);
 /// unified exec background terminals end when the agent hibernates, and only the whole feature
 /// can be turned off), and Claude Code's, behind the PreToolUse hook (`bg_hook.rs`).
 const BG_STEER: &str = "Start long-running commands (dev servers, watchers, long builds or tests) \
-with bg_start, not a background shell of your own, which ends when this chat's agent hibernates \
-after 2 idle minutes; bg_output reads it later.";
+with bg_start, not your own background shell, which ends when this chat hibernates after 2 idle \
+minutes; bg_output reads it later.";
 /// How every chat with the background tools is asked to pace its work: the reads and searches a
 /// task already needs go out as one batch, and a bg_start task runs while the agent goes on.
 /// Some chats did read early and concurrently and others went one call at a time on the same
 /// model (Leo, 2026-11-04); the harness prompts allow both, so cmux says which it wants.
-const PARALLEL_STEER: &str = "Run the reads and searches you already know you need as one batch \
-of independent tool calls, and keep working while a bg_start task runs.";
+const PARALLEL_STEER: &str = "Run the reads and searches you know you need as one batch of \
+independent tool calls, and keep working while a bg_start task runs.";
 /// Most replies `last` returns.
 const MAX_LAST: u64 = 20;
 /// How many sessions `ls` lists unless asked for another `limit`, and the most it lists: a fleet
@@ -94,12 +94,18 @@ pub(crate) mod pr;
 pub(crate) use pr::pr_state;
 #[path = "acpmux_mcp_control.rs"]
 mod control;
+#[path = "acpmux_mcp_keep_warm.rs"]
+mod keep_warm;
 #[path = "acpmux_mcp_look.rs"]
 mod look;
 #[path = "acpmux_mcp_machine.rs"]
 mod machine;
+#[path = "acpmux_mcp_machine_preview.rs"]
+mod machine_preview;
 #[path = "acpmux_mcp_machine_request.rs"]
 mod machine_request;
+#[path = "acpmux_mcp_machine_resize.rs"]
+mod machine_resize;
 #[path = "acpmux_mcp_race.rs"]
 mod race;
 #[path = "acpmux_mcp_send.rs"]
@@ -114,13 +120,15 @@ mod start;
 mod watch;
 #[path = "acpmux_mcp_who_else.rs"]
 mod who_else;
+#[path = "acpmux_mcp_worktree.rs"]
+mod worktree;
 #[path = "acpmux_mcp_wrap_up.rs"]
 mod wrap_up;
+/// The most facts a wrap-up offers, and the longest one (`memory_inbox.rs`).
+pub(crate) use crate::memory_inbox::{WRAP_UP_MAX_FACT, WRAP_UP_MAX_LEARNED};
 /// The box a wrap-up call draws, built from the call's own input (`code_mode.rs` records it as a
 /// folded call's `shown`; the call's answer echoes none of it).
 pub use wrap_up::box_of as wrap_up_box;
-/// The most facts a wrap-up offers, and the longest one (`memory_inbox.rs`).
-pub(crate) use wrap_up::{MAX_FACT as WRAP_UP_MAX_FACT, MAX_LEARNED as WRAP_UP_MAX_LEARNED};
 
 pub(crate) fn tools() -> Value {
     let mut all = base_tools();
@@ -141,6 +149,10 @@ pub(crate) fn tools() -> Value {
         list.extend(control::tools());
         list.extend(machine::tools());
         list.push(machine_request::tool());
+        list.push(machine_resize::tool());
+        list.push(keep_warm::tool());
+        list.push(machine_preview::tool());
+        list.push(worktree::tool());
         for tool in list.iter_mut() {
             let named = tool.get("name").and_then(Value::as_str);
             if named.is_some_and(|n| ALWAYS_LOADED.contains(&n)) {
@@ -177,14 +189,14 @@ fn base_tools() -> Value {
     let mut all = json!([
         {
             "name": "inbox_read",
-            "description": "List inbox threads with unread counts. Pass thread to read its messages newest first and mark them read. Notices arrive at the next tool step and can wait.",
+            "description": "Inbox threads with unread counts; thread reads one's messages newest first and marks them read. Notices arrive at the next tool step and can wait.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "thread": {"type": "string", "description": "threadId from a notice or the thread list."},
-                    "unread": {"type": "boolean", "description": "List only threads with unread messages."},
-                    "from": {"type": "string", "description": "List only threads from this sender: a name, HOST/NAME or session id."},
-                    "limit": {"type": "integer", "minimum": 1, "description": "List at most this many threads, newest first as listed; the answer says how many more match."}
+                    "unread": {"type": "boolean", "description": "Only threads with unread messages."},
+                    "from": {"type": "string", "description": "Only threads from this sender (name, HOST/NAME or id)."},
+                    "limit": {"type": "integer", "minimum": 1, "description": "At most this many threads, newest first; the answer counts the rest."}
                 }
             }
         },
@@ -202,20 +214,20 @@ fn base_tools() -> Value {
         },
         {
             "name": "ls",
-            "description": "List the agent sessions on this machine and its peers, one line each: name, state and title, newest first. Closed sessions only with status closed; stops at limit and says how many more match.",
+            "description": "List agent sessions here and on peers, one line each: name, state and title, newest first. Closed ones only with status closed; stops at limit and says how many more match.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "status": {"type": "string", "description": "Only sessions in this state: running, ready, idle, waiting, disconnected or closed."},
-                    "query": {"type": "string", "description": "Only sessions whose name, title or peer contains this text (any case)."},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": LS_MAX_LIMIT, "description": "Most sessions to list (default 50)."},
+                    "status": {"type": "string", "description": "Only this state: running, ready, idle, waiting, disconnected or closed."},
+                    "query": {"type": "string", "description": "Only sessions whose name, title or peer has this text (any case)."},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": LS_MAX_LIMIT, "description": "Most sessions listed (default 50)."},
                     "detail": {"type": "boolean", "description": "Also each session's folder and last update."}
                 }
             }
         },
         {
             "name": "last",
-            "description": "Read another session's last replies, newest last: what a lane said after your message.",
+            "description": "Another session's last replies, newest last: what a lane said after your message.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -236,7 +248,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "machine_info",
-            "description": "What this machine can do: identity, repository, background work, ports and previews, browser/display support, the verify command, and secret names with status (never values). Missing capabilities name the next step.",
+            "description": "What this machine can do: identity (Cloud: size, idle pause), repo, background work, ports and previews, browser/display support, the verify command, and secret names with status (never values). Missing ones name the next step.",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -244,7 +256,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "team_send",
-            "description": "Send an information message to a teammate's agent or a team role. Addresses are team-scoped (for example @lawrence/coordinator or @team/reviewer). The receipt says how the hub resolved it; a normal message never starts work.",
+            "description": "Send an info message to a teammate's agent or a team role. Addresses are team-scoped (e.g. @lawrence/coordinator or @team/reviewer). The receipt says how the hub resolved it; it never starts work.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -256,18 +268,18 @@ fn base_tools() -> Value {
         },
         {
             "name": "team_inbox",
-            "description": "List durable messages addressed to this agent's team address. Messages are information by default and are delivered when the agent reaches its next turn boundary.",
+            "description": "List durable messages to this agent's team address: information by default, delivered at its next turn boundary.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "unreadOnly": {"type": "boolean", "description": "Only messages that have not been read or acknowledged (default true)."},
-                    "before": {"type": "integer", "minimum": 0, "description": "Continue from a previous response's next cursor."}
+                    "unreadOnly": {"type": "boolean", "description": "Only unread, unacknowledged messages (default true)."},
+                    "before": {"type": "integer", "minimum": 0, "description": "A previous answer's next cursor."}
                 }
             }
         },
         {
             "name": "team_ack",
-            "description": "Acknowledge a team message after reading it. The acknowledgement is recorded by the team hub.",
+            "description": "Acknowledge a team message after reading it; the team hub records it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -278,7 +290,7 @@ fn base_tools() -> Value {
         },
         {
             "name": "team_listen",
-            "description": "Listen on a teammate's agent address (@member/agent) and read what it receives, once its owner granted your user. op open starts a listen (ttlSeconds 60..604800, the hub's default without it), ls lists yours and others' on your addresses, close ends one by id, read pages the messages the address received (newest first; before continues from next).",
+            "description": "Listen on a teammate's agent address (@member/agent) once its owner granted your user. op open starts one (ttlSeconds 60..604800), ls lists them, close ends one by id, read pages its messages (newest first; before continues from next).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -286,14 +298,14 @@ fn base_tools() -> Value {
                     "to": {"type": "string", "description": "The address, @member/agent (open, read)."},
                     "ttlSeconds": {"type": "integer", "minimum": 60, "maximum": 604800, "description": "How long the listen stays open (open)."},
                     "id": {"type": "string", "description": "The listen id, lsn_... (close)."},
-                    "before": {"type": "integer", "minimum": 0, "description": "Continue from a previous read's next cursor (read)."}
+                    "before": {"type": "integer", "minimum": 0, "description": "A previous read's next cursor (read)."}
                 },
                 "required": ["op"]
             }
         },
         {
             "name": "search",
-            "description": "Find a session's messages (prompts, replies, tool titles) holding every word of a query, newest first, from acpmux's index: use it instead of grepping a transcript. Searches your own session unless name says another (across sessions: `cmux agent search`); role assistant finds what you wrote earlier.",
+            "description": "Find a session's messages (prompts, replies, tool titles) holding every word of a query, newest first, from acpmux's index, instead of grepping a transcript. Your own session unless name says another (across sessions: `cmux agent search`); role assistant finds what you wrote.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -437,9 +449,7 @@ fn served_with(
                 // of its own env from a harness's, and the mark from the harness profile's env
                 // too (`agent/command.rs`), so only the runner's server can.
                 let sub = crate::subagent_call::of_call(&crate::config::home(), &session, &params)
-                    .or_else(|| {
-                        crate::cli::sender::subagent_of_this_process().map(|s| s.to_value())
-                    });
+                    .or_else(|| crate::sender::subagent_of_this_process().map(|s| s.to_value()));
                 if bg::TOOLS.contains(&name) {
                     let mut args = args;
                     // Every bg call names its caller: a start runs as it, and a list or stop
@@ -454,6 +464,9 @@ fn served_with(
                 }
                 if name == pr::NAME {
                     return pr::call(&daemon, &session, &args).await;
+                }
+                if name == worktree::NAME {
+                    return worktree::call(&daemon, &session, &args).await;
                 }
                 if name == pr::WAIT_NAME {
                     return pr::wait(&daemon, &session, &args).await;
@@ -494,7 +507,7 @@ fn served_with(
                     return start::call(&daemon, name, &args).await;
                 }
                 if name == "machine_info" {
-                    return machine_info(&daemon, &session).await;
+                    return machine_request::machine_info(&daemon, &session).await;
                 }
                 if control::TOOLS.contains(&name) {
                     return control::call(&daemon, &session, name, &args).await;
@@ -503,15 +516,6 @@ fn served_with(
             }
         },
     )
-}
-
-async fn machine_info(daemon: &Arc<Client>, session: &str) -> Value {
-    match daemon.request(method::MUX_MACHINE_INFO, json!({"sessionId": session})).await {
-        Ok(result) => {
-            ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()), result)
-        }
-        Err(error) => refusal(error),
-    }
 }
 
 fn ok(text: String, structured: Value) -> Value {
@@ -549,6 +553,9 @@ async fn call_as(daemon: &Arc<Client>, params: &Value, sub: Option<&Value>) -> V
         name if race::TOOLS.contains(&name) => race::call(daemon, name, &args).await,
         name if machine::TOOLS.contains(&name) => machine::call(daemon, name, &args).await,
         machine_request::NAME => machine_request::call(&args).await,
+        machine_resize::NAME => machine_resize::call(daemon, &args).await,
+        keep_warm::NAME => keep_warm::call(&args).await,
+        machine_preview::NAME => machine_preview::call(&args).await,
         "last" => {
             let Some(name) = arg(&args, "name") else {
                 return error_result("name is required".to_owned());
@@ -601,7 +608,7 @@ async fn team_send(daemon: &Arc<Client>, args: &Value) -> Value {
     let params =
         json!({"to": to, "body": body, "idempotencyKey": uuid::Uuid::now_v7().to_string()});
     let deadline = tokio::time::Instant::now() + TEAM_SEND_RESTART_WAIT;
-    let sent = crate::cli::output::through_restart(daemon, deadline, |daemon, _resend| {
+    let sent = crate::output::through_restart(daemon, deadline, |daemon, _resend| {
         let params = params.clone();
         async move { daemon.request(method::MUX_TEAM_SEND, params).await }
     })
@@ -617,10 +624,10 @@ async fn team_send(daemon: &Arc<Client>, args: &Value) -> Value {
 async fn team_inbox(daemon: &Arc<Client>, args: &Value) -> Value {
     let unread_only = args.get("unreadOnly").and_then(Value::as_bool).unwrap_or(true);
     let mut params = json!({"unreadOnly": unread_only});
-    if let Some(before) = args.get("before").and_then(Value::as_u64) {
-        if let Some(object) = params.as_object_mut() {
-            object.insert("before".to_owned(), json!(before));
-        }
+    if let Some(before) = args.get("before").and_then(Value::as_u64)
+        && let Some(object) = params.as_object_mut()
+    {
+        object.insert("before".to_owned(), json!(before));
     }
     match daemon.request(method::MUX_TEAM_INBOX, params).await {
         Ok(result) => ok(team_result_text(&result), result),
@@ -1051,14 +1058,14 @@ pub(crate) async fn ls_via(
         }
     };
     let (mut all, far) =
-        match tokio::try_join!(local, async { Ok(crate::cli::ls_far::relay_rows().await) }) {
+        match tokio::try_join!(local, async { Ok(crate::ls_far::relay_rows().await) }) {
             Ok(rows) => rows,
             Err(e) => return refusal(e),
         };
     if !far.is_empty()
         && let Some(rows) = all.get_mut("sessions").and_then(Value::as_array_mut)
     {
-        crate::cli::send_relay::merge_rows(rows, far);
+        crate::send_relay::merge_rows(rows, far);
     }
     ls_result(&all, args)
 }
@@ -1136,9 +1143,9 @@ fn ls_result(all: &Value, args: &Value) -> Value {
 }
 
 // The proxy stands in front of the daemon on a unix socket.
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "acpmux_mcp_restart_tests.rs"]
 mod restart_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "acpmux_mcp_tests.rs"]
 mod tests;

@@ -1492,7 +1492,10 @@ impl ChildAgent {
                             }
                         };
                         // Keep the raw claude line in the log under its own kind.
-                        tap(Direction::In, &crate::claude_stdio::logged_line(&raw), None);
+                        // A hook run's report is counted (hook_bytes.rs), not logged.
+                        if !crate::claude_stdio::hook_line_unlogged(&raw) {
+                            tap(Direction::In, &crate::claude_stdio::logged_line(&raw), None);
+                        }
                         let translated = tr.inbound(&raw).await;
                         // Answers the translator owes claude itself.
                         for l in tr.take_stdin_replies().await {
@@ -1635,13 +1638,16 @@ impl ChildAgent {
                         }
                     }
                 }
-                // Settle the app-server translator's requests too.
-                if let Some(cx) = &agent_for_exit.codex {
-                    let closed = crate::codex_app_server::split(cx.tr.server_closed("it exited"));
-                    agent_for_exit.codex_to_hub(cx, closed.hub).await;
-                }
                 // Queue stderr first so limit/sign-in deaths are not continued.
                 let _ = tokio::time::timeout(STDERR_DRAIN, stderr_done).await;
+                // Settle the app-server translator's requests too: after the stderr, as its
+                // answer to the open prompt is classed by the line the process died on.
+                if let Some(cx) = &agent_for_exit.codex {
+                    let closed = crate::codex_app_server::split(
+                        cx.tr.server_closed(crate::codex_app_server::EXITED),
+                    );
+                    agent_for_exit.codex_to_hub(cx, closed.hub).await;
+                }
                 let mut p = pending.lock().await;
                 for (_, tx) in p.map.drain() {
                     let _ = tx.send(Err(RpcError::internal(AGENT_CLOSED)));

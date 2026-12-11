@@ -114,7 +114,7 @@ fn writes_are_held_to_githubs_secondary_limits_with_a_merge_reserve() {
     let e = b.admit_write("lane/land", Class::MergeCritical, NOW).unwrap_err();
     assert_eq!(e.data.as_ref().unwrap()["reason"], "github.budget.write_pace");
     let retry = e.data.as_ref().unwrap()["retryAfterMs"].as_u64().unwrap();
-    assert!(retry >= MINUTE_MS && retry < MINUTE_MS + RETRY_SPREAD_MS);
+    assert!((MINUTE_MS..MINUTE_MS + RETRY_SPREAD_MS).contains(&retry));
     // A minute on, the minute's slots are back.
     b.admit_write("lane/b", Class::Reader, NOW + MINUTE_MS).unwrap();
 
@@ -132,15 +132,19 @@ fn writes_are_held_to_githubs_secondary_limits_with_a_merge_reserve() {
     b.admit_write("lane/land", Class::MergeCritical, t).unwrap();
     // Writes never count toward a caller's reads.
     b.set_pool_reading(Pool::Core, reading(4000));
-    assert!(b.callers.get("lane/loop").is_none());
+    assert!(!b.callers.contains_key("lane/loop"));
     let rows = b.ledger(t);
     let write = rows.iter().find(|r| r.pool == Pool::Write).unwrap();
     assert_eq!(write.spent, plain_hour + 1);
     assert_eq!(write.limit, Some(WRITES_PER_HOUR as u64));
     assert_eq!(write.top(), Some(("lane/loop", plain_hour)));
     assert_eq!(write.to_json()["pool"], "write");
-    // An hour after the first, it frees again.
-    b.admit_write("lane/other", Class::Reader, NOW + HOUR_MS).unwrap();
+    // An hour after the first, the window holds the plain hour less one and the merge's write:
+    // a plain write is still over its share (the merge's write counts, as a merge read counts
+    // toward the read floor). An hour after the second, it frees again.
+    let e = b.admit_write("lane/other", Class::Reader, NOW + HOUR_MS).unwrap_err();
+    assert_eq!(e.data.as_ref().unwrap()["reason"], "github.budget.write_hour");
+    b.admit_write("lane/other", Class::Reader, NOW + HOUR_MS + 1000).unwrap();
 }
 
 #[test]

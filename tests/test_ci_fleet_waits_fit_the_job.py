@@ -99,14 +99,17 @@ class FleetWaitsFitTheJob(unittest.TestCase):
 
     def test_swift_listed_suites_budget_from_the_job_clock(self):
         wf = yaml.safe_load((WORKFLOWS / "swift-linux-packages.yml").read_text())
-        for job, step_id in (("swift-linux-packages", "fleet-suites"), ("mac-fallback", None)):
+        # The Mac fallback is "mac-fallback-fleet" once it runs on the gateway (cmux#78568); "mac-fallback" before.
+        fallback = next(j for j in ("mac-fallback-fleet", "mac-fallback") if j in wf["jobs"])
+        for job, step_id in (("swift-linux-packages", "fleet-suites"), (fallback, None)):
             steps = wf["jobs"][job]["steps"]
             names = [s.get("name") for s in steps]
             clock = names.index("Job clock")
             fleet = next(i for i, s in enumerate(steps) if CALL.search(s.get("run") or ""))
             self.assertLess(clock, fleet, job)
             self.assertIn("JOB_STARTED_AT=$(date +%s)", steps[clock]["run"])
-            self.assertIn("timeout -s TERM", steps[fleet]["run"], job)
+            # The wait is bounded, TERM first: GNU timeout on Linux, scripts/ci/timeout.sh where runs-on can be a Mac (#68328).
+            self.assertRegex(steps[fleet]["run"], r"timeout -s TERM|scripts/ci/timeout\.sh --kill-after=", job)
 
 
 class FfiSeedMacBuildsWarm(unittest.TestCase):

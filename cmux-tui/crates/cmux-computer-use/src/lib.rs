@@ -14,6 +14,8 @@
 //! - [`desktop`]: the platform trait. Every input is window-scoped and
 //!   background-first: no app is activated, the real pointer never moves, and
 //!   a route that cannot prove its target refuses instead of guessing.
+//! - [`leases`]: one agent session per window: another session's acting
+//!   call on a window one drives is refused.
 //! - [`menus`]: whether a background call may open an app's menu, item
 //!   matching, and the deny list inside menus.
 //! - [`alerts`]: system alerts on an unattended machine (opt-in): their
@@ -23,6 +25,7 @@
 //! - [`platform`]: the macOS, Windows and Linux (X11, Wayland, headless)
 //!   desktops, behind the `desktop` feature.
 
+pub mod activity;
 pub mod alerts;
 #[cfg(unix)]
 pub mod client;
@@ -33,12 +36,14 @@ pub mod displays;
 pub mod engine;
 pub mod frame;
 pub mod keys;
+pub mod leases;
 pub mod locked;
 pub mod menus;
 pub mod observe;
 pub mod outcome;
 pub mod policy;
 pub mod preview;
+pub mod preview_poll;
 pub mod record;
 pub mod reread;
 pub mod session;

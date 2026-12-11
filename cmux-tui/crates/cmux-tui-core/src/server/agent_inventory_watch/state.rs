@@ -148,7 +148,7 @@ impl Watch {
     }
     pub(super) fn current_socket(&self) -> bool {
         self.mux.upgrade().is_some_and(|mux| {
-            mux.control_clients
+            mux.control_clients()
                 .agent_sessions
                 .with_inventory_socket(&self.socket, self.generation, || ())
                 .is_some()
@@ -156,7 +156,7 @@ impl Watch {
     }
     pub(super) fn respond(&self, id: Option<Value>) -> Result<bool, Failure> {
         let mux = self.mux.upgrade().ok_or(Failure::Unavailable)?;
-        mux.control_clients
+        mux.control_clients()
             .agent_sessions
             .with_inventory_socket(&self.socket, self.generation, || {
                 let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -195,7 +195,7 @@ impl Watch {
     pub(super) fn activate(&self, id: Option<Value>, initial: &Value) -> Result<bool, Failure> {
         let revision = revision(initial)?;
         let mux = self.mux.upgrade().ok_or(Failure::Unavailable)?;
-        mux.control_clients
+        mux.control_clients()
             .agent_sessions
             .with_inventory_socket(&self.socket, self.generation, || {
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -219,7 +219,7 @@ impl Watch {
                     .mux
                     .upgrade()
                     .and_then(|mux| {
-                        mux.control_clients.agent_sessions.with_inventory_socket(
+                        mux.control_clients().agent_sessions.with_inventory_socket(
                             &self.socket,
                             self.generation,
                             || self.observe(&value),
@@ -270,7 +270,7 @@ impl Watch {
             link.close();
         }
         if let Some(mux) = self.mux.upgrade() {
-            mux.control_clients.agent_sessions.inventory_watches.remove(self);
+            mux.control_clients().agent_sessions.inventory_watches.remove(self);
         }
     }
 }

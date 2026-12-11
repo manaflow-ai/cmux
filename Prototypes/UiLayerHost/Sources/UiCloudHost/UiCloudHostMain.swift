@@ -1,5 +1,5 @@
 import AppKit
-import CmuxNextCloudUI
+import UiCloudScenes
 import Foundation
 import UiShellShootKit
 
@@ -10,11 +10,6 @@ import UiShellShootKit
 @main
 @MainActor
 struct UiCloudHostMain {
-    #if DEBUG
-    /// The playground's owner outlives `open`: the shooter draws its window after the scene returns.
-    static var envSecrets: EnvSecretsPlayground?
-    #endif
-
     static func main() {
         UiShellShooter.runIfAsked { _ in scenes() }
         let usage = "usage: cmux-ui-cloud --shoot DIR [--scene S] [--variant V] [--appearance light,dark] | --list\n"
@@ -22,15 +17,5 @@ struct UiCloudHostMain {
         exit(64)
     }
 
-    static func scenes() -> [UiShellScene] {
-        #if DEBUG
-        [UiShellScene(name: "env-secrets", module: "CmuxNextCloudUI") {
-            let playground = envSecrets ?? EnvSecretsPlayground()
-            envSecrets = playground
-            playground.show(direction: 1, state: 2, dark: true)
-        }]
-        #else
-        []
-        #endif
-    }
+    static func scenes() -> [UiShellScene] { UiCloudScenes.all() }
 }

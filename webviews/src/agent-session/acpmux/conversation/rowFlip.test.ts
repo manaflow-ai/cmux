@@ -1,7 +1,7 @@
 // The list's FLIP of the rows under a disclosure (rowFlip.ts; docs/design/transcript-motion-model.md
 // rule 7, step 5): rows play from where they were drawn to their new place on one clock, only
 // `translate` moves, and the end leaves no animation.
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { captureRowFlip, endRowFlip, playRowFlip } from "./rowFlip";
 import { MOTION_MS } from "../../../motion/scale.generated";
 
@@ -79,5 +79,22 @@ describe("row flip", () => {
   test("no motion time (Reduce Motion, motion off) captures nothing", () => {
     const anchor = fakeRow(0);
     expect(captureRowFlip(anchor.el, [fakeRow(40).el], { now: 0, ms: 0, easing: "linear" })).toBeUndefined();
+  });
+});
+
+describe("Reduce Motion", () => {
+  const had = "matchMedia" in globalThis;
+  const prior = globalThis.matchMedia;
+  afterEach(() => {
+    if (had) globalThis.matchMedia = prior;
+    else delete (globalThis as { matchMedia?: unknown }).matchMedia;
+  });
+
+  test("no flip when the system asks for reduced motion", () => {
+    const anchor = fakeRow(0);
+    const below = fakeRow(40);
+    globalThis.matchMedia = ((q: string) => ({ matches: q.includes("reduce") })) as unknown as typeof matchMedia;
+    expect(captureRowFlip(anchor.el, [below.el], { now: 0, ms: MS, easing: "linear" })).toBeUndefined();
+    expect(below.moves).toHaveLength(0);
   });
 });

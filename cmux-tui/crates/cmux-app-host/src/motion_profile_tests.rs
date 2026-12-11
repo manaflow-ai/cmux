@@ -104,7 +104,7 @@ fn the_canonical_json_round_trips() {
     }));
     let canonical = profile.to_json();
     assert_eq!(canonical["presets"]["drawer"]["dampingFraction"], json!(0.9));
-    let mut again = canonical.clone();
+    let mut again = canonical;
     for spec in again["presets"].as_object_mut().into_iter().flat_map(|m| m.values_mut()) {
         let spec = spec.as_object_mut().expect("object");
         spec.remove("response");

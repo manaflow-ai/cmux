@@ -232,10 +232,15 @@ impl Peer {
 
     /// The link ends (`Peer::finish_link`, before it is marked down). A ready link has chats
     /// open on it: after a restart (Close 1012), or once it stayed ready `READY_FOR`, the peer
-    /// is wanted. One that drops right after each handshake keeps its backoff.
+    /// is wanted. One that drops right after each handshake keeps its backoff. A ready link that
+    /// went silent is wanted however short it lived: it answered, then the network went away.
+    /// A link that reconnected after one blackout and dropped 4.8 s later at the next was read as
+    /// a crash loop: no client bound on its waits, so the doubling backoff put the first dial
+    /// 2-8 s after a 60 s blackout ended (reconnect-production runs 46387414106, 46393094079).
     pub(super) fn link_ending(&self, restarting: bool) {
         let ready_for = self.link().ready_for(crate::store::now_ms());
-        if ready_for.is_some_and(|up| restarting || up >= READY_FOR) {
+        let silent = self.silence_ended.load(std::sync::atomic::Ordering::SeqCst);
+        if ready_for.is_some_and(|up| restarting || silent || up >= READY_FOR) {
             self.want_for(if restarting { RESTART_WANTED_FOR } else { WANTED_OUTAGE_FOR });
         }
     }
@@ -291,6 +296,12 @@ impl Peer {
     /// ever less often, not once per `WANTED_CAP` for as long as the asks last.
     pub(super) async fn wait_backoff_after(&self, delay: Duration, failures: u32) -> BackoffWait {
         let started = Instant::now();
+        // Failures in the first `Backoff::WANTED_FAST_OUTAGE` of an outage do not grow the bound.
+        let down_for = self
+            .link()
+            .down_since
+            .map(|at| Duration::from_millis(crate::store::now_ms().saturating_sub(at)));
+        let failures = Backoff::outage_failures(failures, down_for);
         let cap = Backoff::wanted_cap(failures);
         let wanted = Backoff::wanted_after(delay, crate::peer_link::jitter(), failures);
         // After a refused ssh login no ask shortens the wait: a chat that keeps asking would
@@ -305,8 +316,16 @@ impl Peer {
             asked.as_mut().enable();
             // Read each turn: a message mid-wait (`Peer::wake`) makes asks count again.
             let heed = heed_asks && self.asks_shorten(crate::store::now_ms());
-            let deadline = started + if heed && self.is_wanted() { wanted } else { delay };
+            let bounded = heed && self.is_wanted();
+            let deadline = started + if bounded { wanted } else { delay };
             if Instant::now() >= deadline {
+                // An attempt the wanted bound started counts as a cut: the next ask cuts no
+                // sooner than `cap` after it, so asks that keep coming space the attempts at
+                // least half the cap apart, not a cut `cap` after the last one right behind it.
+                if bounded {
+                    *self.wanted.cut_at.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(Instant::now());
+                }
                 return BackoffWait::Done;
             }
             let check = (Instant::now() + SleepWatch::EVERY).min(deadline);
@@ -346,6 +365,6 @@ impl Peer {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "peer_wanted_tests.rs"]
 mod tests;

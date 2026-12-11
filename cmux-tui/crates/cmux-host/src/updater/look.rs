@@ -10,7 +10,7 @@
 //! - `outcome`, `reason` and `at` describe the last check: `current`,
 //!   `older`, `rolled-back-before`, `held` (reason `connect-hold`), `busy`
 //!   (reasons `turn`, `carrier`, `unread`, joined by `+`), `swapped`, `off`
-//!   or `failed`.
+//!   or `failed` (reason: the step it stopped at, [`failed_step`]).
 //! - `seen_at` and `waited` describe the last update run: when a check first
 //!   found a build to take (it was held, busy, or swapped at once), and the
 //!   run's last wait (`held:<reason>` or `busy:<reason>`). A run ends at its
@@ -45,6 +45,9 @@ pub struct FirstReady {
     pub check_ms: u64,
     pub update_ms: Option<u64>,
     pub outcome: String,
+    /// Why an `on_image` step left the image's build, as a [`failed_step`] code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// The updater's last check and its last update run.
@@ -107,7 +110,8 @@ pub enum Seen {
     /// The flip to this commit happened.
     Swapped(String),
     Off,
-    Failed,
+    /// The check failed at this step ([`failed_step`]).
+    Failed(&'static str),
 }
 
 /// A commit as the Cloud's census names a build: its first 12 characters.
@@ -134,7 +138,10 @@ impl Look {
             Seen::Older => "older".to_owned(),
             Seen::RolledBackBefore => "rolled-back-before".to_owned(),
             Seen::Off => "off".to_owned(),
-            Seen::Failed => "failed".to_owned(),
+            Seen::Failed(step) => {
+                look.reason = Some(step.to_owned());
+                "failed".to_owned()
+            }
             Seen::Held(reason) => {
                 start_run(&mut look);
                 look.waited = Some(format!("held:{reason}"));
@@ -227,6 +234,36 @@ pub fn busy_seen(items: &[String]) -> Seen {
     Seen::Busy(codes.join("+"))
 }
 
+/// The step a failed check or a first-ready `on_image` stopped at, as a fixed
+/// code, from its own line (`role.rs` `stage_with`, `first_ready.rs` `step` and
+/// `restore_step`): the line can carry paths and URLs, so only the code leaves
+/// the machine. Without it a guest that stayed on the image's build said
+/// `failed` and nothing else (staging bench runs 46260128612, 46310048540,
+/// 46317956957: `image_behind`, `on_image` in 211 to 422 ms).
+pub fn failed_step(why: &str) -> &'static str {
+    const STEPS: [(&str, &[&str]); 15] = [
+        ("disk-space", &[" bytes free; the update needs "]),
+        ("download", &["downloading ", " bytes, not the channel's "]),
+        ("channel-read", &["the channel was not read in time", "refusing ", "curl: ("]),
+        ("lock", &["another update check runs"]),
+        ("restart-gate", &["the restart gate: "]),
+        ("bound", &["staged past the bound", "armed the guard past the bound"]),
+        ("profile", &["building profile "]),
+        ("record", &["recording the update: "]),
+        ("guard", &["arming the guard: "]),
+        ("flip", &["flipping to profile "]),
+        ("stopped", &["the updater stopped"]),
+        ("pending", &["an update is waiting for its health check"]),
+        ("download-dir", &["/self-update/download: "]),
+        ("older", &["the channel's build is older than this one"]),
+        ("rolled-back", &["the channel's build was rolled back here"]),
+    ];
+    STEPS
+        .iter()
+        .find(|(_, needles)| needles.iter().any(|n| why.contains(n)))
+        .map_or("other", |(code, _)| code)
+}
+
 /// One check's [`super::role::Outcome`] as codes.
 #[cfg(target_os = "linux")]
 pub fn seen_of(outcome: &super::role::Outcome) -> Seen {
@@ -239,7 +276,7 @@ pub fn seen_of(outcome: &super::role::Outcome) -> Seen {
         Outcome::Staged(_) => Seen::Held("rollout".to_owned()),
         Outcome::Busy(items) => busy_seen(items),
         Outcome::Updating(commit) => Seen::Swapped(commit.clone()),
-        Outcome::Failed(_) => Seen::Failed,
+        Outcome::Failed(why) => Seen::Failed(failed_step(why)),
     }
 }
 

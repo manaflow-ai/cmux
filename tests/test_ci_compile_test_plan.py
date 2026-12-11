@@ -437,8 +437,18 @@ class PullRequestRunsOnTheLandTierTests(unittest.TestCase):
         self.assertIn("contains(github.event.pull_request.labels.*.name, 'ready-to-land')", condition)
         self.assertIn("(github.event.action != 'labeled' || github.event.label.name == 'ready-to-land')", condition)
         self.assertIn("github.event.pull_request.draft != true", condition)
-        # 2026-11-29: once, at the land handoff; a later push of a labeled head runs it only with CI_HEAVY_AT_LAND=0.
-        self.assertIn("(github.event.action == 'labeled' || (vars.CI_HEAVY_AT_LAND || '1') == '0')", condition)
+        # 2026-11-29: once, at the land handoff. A later push of a labeled head still plans, and its carry step
+        # (test_compile_carry.py) compiles only when the previous head's verdict was red or open (cmux#57047).
+        self.assertNotIn("CI_HEAVY_AT_LAND", condition)
+        carry = plan.split("      - name: Carry the previous head's verdict unless it was red\n", 1)[1].split("\n      - name: ", 1)[0]
+        self.assertIn("if: ${{ github.event.action != 'labeled' && (vars.CI_HEAVY_AT_LAND || '1') != '0' }}", carry)
+        self.assertIn("scripts/ci/test_compile_carry.py", carry)
+        self.assertIn("|| word=compile", carry)
+        self.assertIn("BEFORE: ${{ github.event.before }}", carry)
+        self.assertLess(plan.index("id: carry"), plan.index("id: plan"))
+        self.assertIn('if [[ "${CARRIED:-}" == true ]]; then', plan)
+        self.assertIn("      checks: read", plan)
+        self.assertIn("      statuses: read", plan)
         group = re.search(r"(?m)^  group: (.*)$", WORKFLOW.read_text()).group(1)
         self.assertIn("github.event.action == 'labeled' && format('-label-{0}', github.run_id)", group)
         # The compile job needs the plan, so a skipped plan skips it.

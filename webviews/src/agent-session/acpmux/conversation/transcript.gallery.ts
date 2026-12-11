@@ -459,7 +459,7 @@ const shellDisclosureChecks = {
 };
 
 /// A search call whose label (a long alternation) is cut at the row's edge until it is opened
-/// (ToolRow.tsx `is-whole-open`; Leo, ask-486cb2cec3: "why the fuck did you guys ffucking ellipsis
+/// (ToolRow.tsx `is-whole-open`; Leo, ask-486cb2cec3: "why did you guys ellipsis
 /// EVERYTHING WITH NO WAY TO EXPAND WHAT WAS SAID TO SEE").
 const CUT_PATTERN =
   "useAnchoredCollapse|useTranscriptDisclosure|holdFold|keepFold|foldToggleAt|ANCHORED_COLLAPSE_EVENT|trimmedFoldRoom";
@@ -1969,49 +1969,17 @@ export default agentPaneEntry({
         );
       },
     },
-    "try-another-approach-cloud": {
-      note: "Cloud's latest completed turn offers Try another approach. It snapshots the machine now, copies the transcript through that turn, and opens one sibling labelled with its parent; the parent stays selected.",
-      // This action is host-owned; keep the preview transport so the fixture's transcript remains
-      // the selected parent's latest turn while the native call is recorded by the gallery bridge.
+    "fork-cloud-chat": {
+      note: "Play: a Cloud chat's footer offers the same Fork as any chat, and no separate Cloud-only action.",
       ready: { cloudMachineID: "vm_gallery_cloud" },
-      native: {
-        "chat.tryAnotherApproach": {
-          childId: "child-gallery",
-          parentLabel: "Try another approach · Add retries to the fetch helper",
-        },
-      },
       snapshot: forkTurns(undefined),
       play: async (ctx) => {
-        const page = ctx.document.defaultView as unknown as { cmuxGalleryLog: GalleryCall[] };
         await ctx.focus({ selector: "[contenteditable='true']" });
         await ctx.waitFor(
-          () =>
-            ctx.document.querySelectorAll('.cv-turn-actions button[aria-label="Try another approach"]').length === 1,
+          () => ctx.document.querySelectorAll('.cv-turn-actions button[aria-label="Fork from here"]').length === 1,
         );
-        const buttons = ctx.document.querySelectorAll<HTMLButtonElement>(
-          '.cv-turn-actions button[aria-label="Try another approach"]',
-        );
-        buttons[0]!.click();
-        await ctx.waitFor(() =>
-          page.cmuxGalleryLog.some(
-            ({ method, params }) => method === "chat.tryAnotherApproach" && params?.throughSeq === 6,
-          ),
-        );
-        // The button says it is working until the snapshot call answers, then offers itself again.
-        await ctx.waitFor(() => ctx.document.querySelector('.cv-turn-try-another[data-try-state="idle"]'));
-        if (ctx.document.querySelectorAll('.cv-turn-actions button[aria-label="Try another approach"]').length !== 1)
-          throw new Error("parent action changed");
-      },
-    },
-    "try-another-approach-child": {
-      note: "Sibling chat opened by Try another approach, with the parent label visible in its title.",
-      ready: { cloudMachineID: "vm_gallery_cloud" },
-      snapshot: forkTurns(undefined, "Try another approach · Add retries to the fetch helper"),
-      play: async (ctx) => {
-        await ctx.focus({ selector: "[contenteditable='true']" });
-        await ctx.waitFor(() =>
-          ctx.document.querySelector('[aria-label="Try another approach · Add retries to the fetch helper"]'),
-        );
+        if (ctx.document.querySelector('.cv-turn-actions button[aria-label="Try another approach"]'))
+          throw new Error("a Cloud-only fork action is still drawn");
       },
     },
     "mark-unread-menu": {
@@ -3105,7 +3073,7 @@ export default agentPaneEntry({
           2.8,
         ),
         assistant("The helper throws on the first failure. I'll wrap it in a retry loop with backoff next.", 2.5),
-        summary(2.33, { status: "cancelled", durationMs: 40_000, toolCount: 1 }),
+        summary(2.33, { status: "cancelled", stopCause: "person", durationMs: 40_000, toolCount: 1 }),
       ]),
     },
     "turn-stopped-then-continued": {
@@ -3545,8 +3513,13 @@ export default agentPaneEntry({
       ]),
     },
     "web-video": {
-      note: "A GitHub attachment alone on its line: with images.remote = click (the default) it shows its site and Load video.",
-      chipHost: { media: { [WEB_VIDEO]: `data:video/mp4;base64,${LOGIN_TESTS_MP4}` } },
+      note: "A GitHub attachment alone on its line: a click-free source (AgentPaneSafeFetch.clickFreeMediaSources), so under images.remote = click (the default) it plays inline at once, its poster frame first.",
+      chipHost: {
+        policy: {
+          clickFreeMediaSources: ["https://raw.githubusercontent.com/", "https://github.com/user-attachments/assets/"],
+        },
+        media: { [WEB_VIDEO]: `data:video/mp4;base64,${LOGIN_TESTS_MP4}` },
+      },
       snapshot: chat([
         user("Did the PR's recording show the login tests passing?", 3),
         assistant(WEB_VIDEO_REPLY, 2.9),
@@ -3616,11 +3589,11 @@ export default agentPaneEntry({
       snapshot: BASH_PERMISSION,
     },
     "permission-expanded": {
-      note: "Play: Show full command opens the whole script, wrapper included, in a scrolling mono block.",
+      note: "Play: Expand opens the command well to 300 px.",
       snapshot: BASH_PERMISSION,
       play: async (ctx) => {
-        await ctx.click({ role: "button", name: "Show full command" });
-        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-permission-command-full"));
+        await ctx.click({ role: "button", name: "Expand" });
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-ask-well[data-expanded]"));
       },
     },
     "permission-deny-feedback": {
@@ -4064,7 +4037,7 @@ export default agentPaneEntry({
       },
     },
     "cut-line-closed": {
-      note: "Leo, ask-486cb2cec3: \"why the fuck did you guys ffucking ellipsis EVERYTHING WITH NO WAY TO EXPAND WHAT WAS SAID TO SEE\". A search call's long pattern cut at the row's edge, closed. Play: open Worked for.",
+      note: "Leo, ask-486cb2cec3: \"why did you guys ellipsis everything with no way to expand what was said to see\". A search call's long pattern cut at the row's edge, closed. Play: open Worked for.",
       checks: shellDisclosureChecks,
       snapshot: chat(cutLineRows),
       play: showCutLine(false),

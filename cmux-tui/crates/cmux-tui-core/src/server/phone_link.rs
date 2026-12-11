@@ -132,7 +132,7 @@ pub(super) fn phone_for(
 /// `offer-link-to-phone {terminal_id, url}` from the Mac app's own connection.
 pub(super) fn offer(mux: &Mux, client: u64, terminal_id: &str, url: &str) -> anyhow::Result<Value> {
     anyhow::ensure!(
-        mux.control_clients.is_unix(client)
+        mux.control_clients().is_unix(client)
             && !super::incognito_remote::is_remote_device(mux, client),
         "offer-link-to-phone is only for this Mac's own app"
     );
@@ -144,8 +144,8 @@ pub(super) fn offer(mux: &Mux, client: u64, terminal_id: &str, url: &str) -> any
     let Some(surface) = mux.resource_surface_for_terminal(&terminal) else {
         return Ok(json!({"offered": false}));
     };
-    let last_input = mux.control_clients.last_inputs.last(surface);
-    let (connections, writers) = mux.control_clients.link_connections(surface);
+    let last_input = mux.control_clients().last_inputs.last(surface);
+    let (connections, writers) = mux.control_clients().link_connections(surface);
     let Some(phone) = phone_for(url, last_input, Instant::now(), &connections) else {
         return Ok(json!({"offered": false}));
     };

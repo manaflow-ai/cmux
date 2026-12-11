@@ -318,6 +318,9 @@ fn record_first_ready(
         _ => "on_image",
     }
     .to_owned();
+    if let First::OnImage(why) = first {
+        observation.reason = Some(super::look::failed_step(why).to_owned());
+    }
     observation.update_ms =
         observation.image_behind.map(|behind| if behind { observation.check_ms } else { 0 });
     let mut state = load_state(paths);
@@ -426,11 +429,11 @@ fn step(
 }
 
 /// The machine's own effects.
-pub(super) struct Machine;
+pub(super) struct Machine<'a>(pub(super) &'a Paths);
 
-impl Io for Machine {
+impl Io for Machine<'_> {
     fn read_channel(&mut self) -> Result<Payload, String> {
-        role::read_channel()
+        role::read_channel(self.0)
     }
     fn download(&mut self, bin: &Binary, to: &Path) -> Result<(), String> {
         role::fetch(&bin.url, bin.size, Some(to)).map(drop)
@@ -464,7 +467,7 @@ pub fn run(paths: &Paths) -> bool {
     let Some(target) = channel::local_target() else { return true };
     let started = Instant::now();
     let deadline = started + BOUND;
-    let first = role::within(deadline, || before_ready(paths, target, deadline, &mut Machine));
+    let first = role::within(deadline, || before_ready(paths, target, deadline, &mut Machine(paths)));
     log(&format!("before the first ready: {first:?} in {} ms", started.elapsed().as_millis()));
     if !matches!(first, First::Flipped(_)) {
         return true;

@@ -1,7 +1,7 @@
 // A queued prompt's row shows ChatGPT's and Codex's actions, in their order (Leo, 2026-10-21: "I
 // thought we had a trash can"): Steer (its text beside its glyph), a trash can that deletes it, and
 // a ⋯ menu with Edit message and Turn off queueing. Steer sends the prompt now through
-// `_acpmux/queue_edit` send_now; Delete withdraws it. Steer is a click only: no key sends it.
+// `_acpmux/queue_edit` steer (a stop for an agent that cannot steer); Delete withdraws it. Steer is a click only: no key sends it.
 import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -102,6 +102,26 @@ async function settle() {
   });
 }
 
+/// Moves the pointer onto `element`, waits out ui/Tooltip's open delay on the real clock, and reads the
+/// tooltip's words (undefined when none opened).
+async function tooltipOn(element: HTMLElement): Promise<string | undefined> {
+  const view = dom!.window;
+  await act(async () => {
+    for (const type of ["pointerover", "pointerenter", "pointermove"])
+      element.dispatchEvent(new view.PointerEvent(type, { bubbles: true, pointerType: "mouse" }));
+    for (const type of ["mouseover", "mouseenter", "mousemove"])
+      element.dispatchEvent(new view.MouseEvent(type, { bubbles: true }));
+    // timeout: a test's wait for the tooltip; past it the test's own assertion fails.
+    const deadline = Date.now() + 5000;
+    while (!view.document.querySelector('[role="tooltip"]') && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  const tip = view.document.querySelector('[role="tooltip"]');
+  // The one tooltip look: the glass label.
+  if (tip) expect(tip.className).toContain("ui-tooltip ui-glass");
+  return tip?.textContent ?? undefined;
+}
+
 /** A menu item's label, without the key it names (Edit message's ↩). */
 const itemLabel = (item: Element) =>
   [...item.childNodes]
@@ -189,9 +209,42 @@ test("Steer sends the prompt now through the queue's steer path; Delete withdraw
   await act(async () => steer!.click());
   const [, remove] = actions(container, "p-1");
   await act(async () => remove!.click());
-  expect(edits).toEqual([["p-2", { op: "send_now" }]]);
+  // `steer`: acpmux stops a turn its agent cannot steer, so a Steer never only waits for the turn to
+  // end (Lucas, 2026-11-28: Antigravity ran it 85 s later). An agent that steers takes the steer.
+  expect(edits).toEqual([["p-2", { op: "steer" }]]);
   expect(removed).toEqual(["p-1"]);
   expect(container.querySelector('[data-prompt-id="p-1"]')).toBeNull();
+});
+
+test("Steer falls back to send_now when acpmux refuses the steer op (an older acpmux)", async () => {
+  const edits: QueueEdit[] = [];
+  const container = await render(
+    async (_id, edit) => {
+      edits.push(edit);
+      if (edit.op === "steer") throw Object.assign(new Error("op must be ..."), { code: "rpc.invalid_params" });
+      return true;
+    },
+    async () => true,
+  );
+  const [steer] = actions(container, "p-2");
+  await act(async () => steer!.click());
+  await settle();
+  expect(edits).toEqual([{ op: "steer" }, { op: "send_now" }]);
+});
+
+test("a Steer whose answer was lost is not sent again as send_now", async () => {
+  const edits: QueueEdit[] = [];
+  const container = await render(
+    async (_id, edit) => {
+      edits.push(edit);
+      throw Object.assign(new Error("timed out"), { code: "native.timed_out" });
+    },
+    async () => true,
+  );
+  const [steer] = actions(container, "p-2");
+  await act(async () => steer!.click());
+  await settle();
+  expect(edits).toEqual([{ op: "steer" }]);
 });
 
 test("a successful Steer hides its action before the next queue snapshot", async () => {
@@ -1213,6 +1266,50 @@ test("an edit pulled back while its images load, from a row that turned out a te
   expect(touched).toEqual([]);
 });
 
+test("messages held by the account's rate limit say when they go in, in the person's own clock", async () => {
+  // Leo, 2026-11-27: "oh it prob steered bc error? idk if we should do that tho": what was sent while
+  // the chat was held says exactly that, never "Steering".
+  const seen: [string, unknown][] = [];
+  const say = ((key: string, values?: unknown) => (seen.push([key, values]), key)) as typeof t;
+  const until = Date.now() + 29 * 60_000;
+  const container = installDom();
+  await act(async () => {
+    root = createRoot(container);
+    root.render(
+      <ComposerQueue
+        queue={queue}
+        chat="c"
+        t={say}
+        heldUntil={until}
+        onChange={async () => true}
+        onRemove={async () => true}
+      />,
+    );
+  });
+  const note = container.querySelector('[data-held-for="rate-limit"]');
+  expect(note?.textContent).toBe("composer.queueHeldUntil");
+  const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(until));
+  expect(
+    seen.some(([key, values]) => key === "composer.queueHeldUntil" && (values as { time: string }).time.length > 0),
+  ).toBe(true);
+  expect(seen.find(([key]) => key === "composer.queueHeldUntil")![1]).toEqual({ time });
+  expect(container.textContent).not.toContain("composer.steering");
+  // A reset already past says nothing.
+  await act(async () => {
+    root!.render(
+      <ComposerQueue
+        queue={queue}
+        chat="c"
+        t={say}
+        heldUntil={Date.now() - 1000}
+        onChange={async () => true}
+        onRemove={async () => true}
+      />,
+    );
+  });
+  expect(container.querySelector('[data-held-for="rate-limit"]')).toBeNull();
+});
+
 test("a prompt sent now that acpmux has not taken yet is an ordinary queued row: no Steering label, no Steer button", async () => {
   // Leo, 2026-11-27: "this just shouldnt exist tho i think i just said that like it should just be
   // steered if steered".
@@ -1354,6 +1451,41 @@ test("a Save begun and answered while cancel and edit reads the row's images kee
   expect(run.lost).toEqual([]);
 });
 
+// A press in the list gives its row focus without scrolling it in whole; the next keyboard focus
+// does scroll it in. A press released where the page never hears it (over another window) ends on the
+// next move with no button down, so keyboard focus scrolls rows in again.
+for (const release of ["none", "a move with no button down"] as const)
+  test(`a row's focus after a press ${release === "none" ? "still held does not scroll the list" : `ended by ${release} scrolls it in whole`}`, async () => {
+    const container = await render(
+      async () => true,
+      async () => true,
+    );
+    // An AbortSignal the page's own window takes (listeners may be added with one).
+    saved.set("AbortController", scope.AbortController);
+    scope.AbortController = dom!.window.AbortController;
+    const list = container.querySelector<HTMLElement>(".acpmux-composer-queue")!;
+    const row = container.querySelector<HTMLElement>('[data-prompt-id="p-2"]')!;
+    // A list 40px tall, the second row 60px down it: below the fold.
+    let scrollTop = 0;
+    Object.defineProperty(list, "clientHeight", { configurable: true, get: () => 40 });
+    Object.defineProperty(list, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (to) => (scrollTop = to),
+    });
+    const box = { top: 60, bottom: 100, left: 0, right: 100, width: 100, height: 40, x: 0, y: 60 };
+    row.getBoundingClientRect = () => ({ ...box, toJSON: () => box }) as DOMRect;
+    await act(async () => {
+      row.dispatchEvent(new dom!.window.MouseEvent("pointerdown", { bubbles: true, button: 0, buttons: 1 }));
+      if (release !== "none")
+        dom!.window.document.body.dispatchEvent(
+          new dom!.window.MouseEvent("pointermove", { bubbles: true, buttons: 0 }),
+        );
+      row.dispatchEvent(new dom!.window.FocusEvent("focusin", { bubbles: true }));
+    });
+    expect(scrollTop).toBe(release === "none" ? 0 : 60);
+  });
+
 test("a prompt listed twice draws one row, and the list carries no summary tooltip", async () => {
   const container = await render(
     async () => true,
@@ -1395,4 +1527,144 @@ test("a thumbnail whose first read failed is read again, not left blank", async 
   await until(() => reads === 2 && !!slot()?.querySelector("img"), actTurn);
   expect(reads).toBe(2);
   expect(slot()?.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,QQ==");
+});
+
+test("when the harness cannot steer mid-turn, the row action says Stop & send while running and Send now while idle", async () => {
+  const edits: [string, QueueEdit][] = [];
+  const container = installDom();
+  const draw = (opts: { running: boolean; canSteer: boolean; hasRunningSubagents: boolean }) =>
+    act(async () => {
+      root = root ?? createRoot(container);
+      root.render(
+        <ComposerQueue
+          queue={queue}
+          chat="c"
+          running={opts.running}
+          canSteer={opts.canSteer}
+          hasRunningSubagents={opts.hasRunningSubagents}
+          t={t}
+          onChange={async (id, edit) => {
+            edits.push([id, edit]);
+            return true;
+          }}
+          onRemove={async () => true}
+        />,
+      );
+    });
+
+  await draw({ running: true, canSteer: false, hasRunningSubagents: false });
+  const [btn] = actions(container, "p-1");
+  expect(btn!.dataset.action).toBe("steer");
+  expect(btn!.dataset.interrupt).toBe("true");
+  expect(btn!.getAttribute("aria-label")).toBe("composer.queueStopAndSend");
+  expect(btn!.getAttribute("aria-keyshortcuts")).toBe("Meta+Enter");
+  expect(btn!.querySelector("span")?.textContent?.trim()).toBe("composer.queueStopAndSend");
+  const hint = btn!.querySelector("kbd.ui-key-hint");
+  expect(hint?.getAttribute("data-keys")).toBe("⌘↩");
+  expect(hint?.textContent).toBe("⌘↩");
+  // What Stop & send stops is its ui/Tooltip, the glass label a title tooltip draws too, not a native title.
+  expect(btn!.hasAttribute("title")).toBe(false);
+  expect(await tooltipOn(btn!)).toBe("composer.queueStopAndSendTooltip");
+
+  // The pointer still on it: running subagents are named too.
+  await draw({ running: true, canSteer: false, hasRunningSubagents: true });
+  const [btnWithSubagents] = actions(container, "p-1");
+  expect(btnWithSubagents).toBe(btn);
+  expect(btnWithSubagents!.hasAttribute("title")).toBe(false);
+  expect(await tooltipOn(btnWithSubagents!)).toBe("composer.queueStopAndSendSubagentsTooltip");
+  const menuItems = await openMenu(container, "p-1");
+  expect(menuItems[0]).toBe("composer.queueStopAndSend");
+  const stopMenuShortcut = dom!.window.document.querySelector('[role="menuitem"] .ui-menu-shortcut kbd.ui-key-hint');
+  expect(stopMenuShortcut?.textContent).toBe("⌘↩");
+
+  // While idle (e.g. queue paused after an error or stop), no turn is running to stop or steer: its
+  // tooltip goes at once, and the button stays the same element.
+  await draw({ running: false, canSteer: false, hasRunningSubagents: true });
+  const [idleNonSteerBtn] = actions(container, "p-1");
+  expect(idleNonSteerBtn).toBe(btn);
+  expect(dom!.window.document.querySelector('[role="tooltip"]')).toBeNull();
+  expect(idleNonSteerBtn!.dataset.interrupt).toBeUndefined();
+  expect(idleNonSteerBtn!.getAttribute("aria-keyshortcuts")).toBeNull();
+  expect(idleNonSteerBtn!.querySelector("kbd.ui-key-hint")).toBeNull();
+  expect(idleNonSteerBtn!.getAttribute("aria-label")).toBe("steer.sendNow");
+  expect(idleNonSteerBtn!.textContent?.trim()).toBe("steer.sendNow");
+  expect(idleNonSteerBtn!.hasAttribute("title")).toBe(false);
+  const idleMenuItems = await openMenu(container, "p-1");
+  expect(idleMenuItems[0]).toBe("steer.sendNow");
+
+  await draw({ running: false, canSteer: true, hasRunningSubagents: false });
+  const [idleSteerBtn] = actions(container, "p-1");
+  expect(idleSteerBtn!.dataset.interrupt).toBeUndefined();
+  expect(idleSteerBtn!.querySelector("kbd.ui-key-hint")).toBeNull();
+  expect(idleSteerBtn!.getAttribute("aria-label")).toBe("steer.sendNow");
+  expect(idleSteerBtn!.hasAttribute("title")).toBe(false);
+  // Its own look, as before: the row's action classes on a native button.
+  expect(idleSteerBtn!.tagName).toBe("BUTTON");
+  expect(idleSteerBtn!.type).toBe("button");
+  expect(idleSteerBtn!.className).toBe("acpmux-queued-action acpmux-queued-steer");
+
+  await act(async () => idleSteerBtn!.click());
+  expect(edits).toEqual([["p-1", { op: "steer" }]]);
+});
+
+test("⌘↩ triggers Stop & send on a focused row and outside editors when non-steering", async () => {
+  const edits: [string, QueueEdit][] = [];
+  const container = installDom();
+  const draw = (opts: { running: boolean; canSteer: boolean }) =>
+    act(async () => {
+      root = root ?? createRoot(container);
+      root.render(
+        <ComposerQueue
+          queue={queue}
+          chat="c"
+          running={opts.running}
+          canSteer={opts.canSteer}
+          t={t}
+          onChange={async (id, edit) => {
+            edits.push([id, edit]);
+            return true;
+          }}
+          onRemove={async () => true}
+        />,
+      );
+    });
+
+  await draw({ running: true, canSteer: false });
+  const row2 = container.querySelector<HTMLElement>('[data-prompt-id="p-2"]')!;
+  row2.focus();
+  // Repeated key does nothing.
+  await act(async () => {
+    row2.dispatchEvent(
+      new dom!.window.KeyboardEvent("keydown", {
+        key: "Enter",
+        metaKey: true,
+        repeat: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(edits).toEqual([]);
+
+  // Single ⌘↩ on focused row sends that row.
+  await act(async () => {
+    row2.dispatchEvent(
+      new dom!.window.KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }),
+    );
+  });
+  await settle();
+  expect(edits).toEqual([["p-2", { op: "steer" }]]);
+
+  // ⌘↩ outside editors (e.g. body) sends the first sendable row (p-1).
+  dom!.window.document.body.focus();
+  await act(async () => {
+    dom!.window.document.body.dispatchEvent(
+      new dom!.window.KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }),
+    );
+  });
+  await settle();
+  expect(edits).toEqual([
+    ["p-2", { op: "steer" }],
+    ["p-1", { op: "steer" }],
+  ]);
 });

@@ -250,6 +250,9 @@ pub(crate) fn rss_bound(env: Option<&str>) -> Option<u64> {
 
 /// Starts the self-check for the daemon serving `socket`, when systemd armed a watchdog.
 pub(crate) fn start(socket: PathBuf) {
+    // Watch `/run/cmux-pausing` even when systemd armed no watchdog, so pause quiescing still runs
+    // if `_acpmux/watchdog_hold` is skipped or times out (`daemon_pause.rs`).
+    crate::daemon_pause::watch_pausing_mark_once();
     let Some((set, notify)) = armed() else { return };
     let limit = set.unwrap_or(LIMIT);
     if set.is_none() {
@@ -471,7 +474,8 @@ pub(crate) fn hello(socket: &Path, bound: Duration) -> Result<(), String> {
         "id": 1,
         "method": crate::rpc::method::INITIALIZE,
         "params": {"protocolVersion": 1, "clientCapabilities": {},
-                   "clientInfo": {"name": "acpmux-watchdog", "version": crate::hub::VERSION}},
+                   "clientInfo": {"name": "acpmux-watchdog", "version": crate::hub::VERSION},
+                   "_meta": crate::abi_hello::meta()},
     });
     (&stream).write_all(format!("{hello}\n").as_bytes()).map_err(|e| format!("write: {e}"))?;
     let mut reader = BufReader::new(&stream);
@@ -527,6 +531,6 @@ fn notify_line(notify: &str, line: &str) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "watchdog_tests.rs"]
 mod tests;

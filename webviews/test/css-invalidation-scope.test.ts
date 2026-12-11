@@ -14,6 +14,11 @@
 //   after a `:focus-visible` there): Chromium then treats that part as any element, so every node a
 //   streaming reply inserted restyled its later siblings and searched their subtrees (2026-11-17:
 //   25-40% of the chat page's style time while a reply streamed). Write one selector per state.
+// - a `:has()` on the transcript's scroller, thread or an ancestor of them that looks at its whole subtree
+//   (`.acpmux-scroll:has(.acpmux-row[...]) X`): Chromium checks it again for every node a streamed chunk
+//   inserts, and each check restyled the mounted rows (Leo, 2026-11-22: "the interactive/visible parts of cmux
+//   are not prioritized enough": 5,900 elements in one recalc while a reply streamed, composer-typing.bench.ts
+//   --trace). The component sets an attribute instead (`data-live-line`, `data-asks`); `:has(> X)` is fine.
 // Each subject names a class, an id or an attribute instead (or `:nth-child(of)` / `:not(:first-child)`).
 // The selectors checked are the built ones: after the focus-ring gate (scripts/postcss/focusRingGate.mjs).
 import { expect, test } from "bun:test";
@@ -130,11 +135,23 @@ const namelessList = (compound: string): boolean =>
     }),
   );
 
+/// The transcript's scroller and thread and the pane boxes above them: every streamed node lands under these.
+const TRANSCRIPT_ANCESTOR = /\.acpmux-(?:scroll|thread|stage|main|pane)(?![\w-])/;
+
+/// A compound's `:has()` arguments that reach into the whole subtree (not `> X`, `+ X` or `~ X`).
+const subtreeHas = (compound: string) =>
+  [...compound.matchAll(/:has\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)/g)].some(([, argument]) =>
+    splitTop(argument!, (ch) => ch === ",").some((branch) => !/^[>+~]/.test(branch.trim())),
+  );
+
 function findings(file: string, selector: string): string[] {
   const out: string[] = [];
+  const all = compounds(selector).parts;
+  if (all.some((part) => TRANSCRIPT_ANCESTOR.test(ownPart(part)) && subtreeHas(part)))
+    out.push("a :has() on a transcript ancestor that looks at its whole subtree");
   const { parts, combinators } = compounds(selector);
   const subject = parts.at(-1);
-  if (!subject || parts.length < 2) return out;
+  if (!subject || parts.length < 2) return out.filter(() => !ALLOWED.has(`${file} ${selector}`));
   if (parts.slice(0, -1).some((part) => /\[\s*style\b/.test(part))) out.push("a rule on an ancestor's style attribute");
   const hasAt = parts.findIndex((part) => part.includes(":has("));
   if (hasAt >= 0 && hasAt < parts.length - 1 && !named(subject))
@@ -239,7 +256,7 @@ test("the wide :has() ban catches each replaced form", () => {
   expect(wideHas(".nt-composer:has(.acpmux-composer-strip) .nt-box { color: red }")).toEqual([]);
 });
 
-// Size containers over the transcript (Leo, 2026-11-29, ask c-1105ee4cc6: "we don't fucking adjust fast like
+// Size containers over the transcript (Leo, 2026-11-29, ask c-1105ee4cc6: "we don't adjust fast like
 // Claude Code does when the, you know, the pane is resized"). WebKit re-resolves a size container's whole
 // subtree whenever its width changes, so `.acpmux-scroll{container-type:inline-size}` restyled every mounted
 // row on each step of a pane drag: 23 ms a step at 2000 turns, 2 ms without (bench/pane-resize-drag.bench.ts
@@ -277,4 +294,9 @@ test("the size-container detector catches each form", () => {
   expect(sizeContainersOver(".acpmux-stage[data-x]{container-type:size}")).toEqual([".acpmux-stage[data-x]"]);
   expect(sizeContainersOver(".acpmux-scroll{container-type:normal}")).toEqual([]);
   expect(sizeContainersOver(".acpmux-scroll .cv-fit{container-type:inline-size}")).toEqual([]);
+  expect(findings("x.css", '.acpmux-scroll:has(.acpmux-row[data-row-id="x"]) .acpmux-row')).toHaveLength(1);
+  expect(findings("x.css", ".acpmux-main:has(.acpmux-asks-stack)")).toHaveLength(1);
+  expect(findings("x.css", ".acpmux-scroll:has(> .acpmux-find)")).toEqual([]);
+  expect(findings("x.css", ".acpmux-stage:has(>.acpmux-scroll>.acpmux-find)>.acpmux-summary-card")).toEqual([]);
+  expect(findings("x.css", ".acpmux-dock:has(.acpmux-composer-foot)")).toEqual([]);
 });

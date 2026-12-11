@@ -18,8 +18,8 @@ import cmux_tui_channel_heal as heal  # noqa: E402
 NOW = 1_800_000_000.0
 
 
-def run(i, status="completed", conclusion="success", attempt=1, age_h=1.0):
-    return heal.Run(i, status, conclusion, attempt, NOW - age_h * 3600)
+def run(i, status="completed", conclusion="success", attempt=1, age_h=1.0, event="push"):
+    return heal.Run(i, status, conclusion, attempt, NOW - age_h * 3600, 0.0, event)
 
 
 class Decide(unittest.TestCase):
@@ -28,6 +28,16 @@ class Decide(unittest.TestCase):
 
     def test_in_flight_run_waits(self):
         a, rid, _ = heal.decide(120, [run(2, status="in_progress", conclusion=None), run(1, conclusion="failure")], NOW)
+        self.assertEqual((a, rid), ("waiting", 2))
+
+    def test_push_runs_do_not_starve_the_heal_past_the_bound(self):
+        # 2026-11-29 10Z-21Z: a push run was always queued or running, so every tick said waiting for 11 h.
+        a, _, _ = heal.decide(300, [run(2, status="queued", conclusion=None), run(1)], NOW)
+        self.assertEqual(a, "dispatch")
+
+    def test_a_dispatch_in_flight_still_waits_when_starved(self):
+        a, rid, _ = heal.decide(300, [run(3, status="queued", conclusion=None), run(2, status="in_progress",
+                                conclusion=None, event="workflow_dispatch")], NOW)
         self.assertEqual((a, rid), ("waiting", 2))
 
     def test_newest_failed_run_is_rerun(self):
@@ -75,6 +85,22 @@ class Alarm(unittest.TestCase):
         self.assertIsNotNone(line)
         self.assertTrue(line.startswith("::error"))
         self.assertIn("run 7", line)
+
+    def test_mac_live_lag_has_its_own_alarm(self):
+        # 2026-12-01: mac-live.json named an 08:03Z commit at 10:30Z and nothing watched it.
+        line = heal.mac_live_alarm(200, [run(5, conclusion="failure")], 180)
+        self.assertIn("Mac live channel stalled", line)
+        self.assertIn("mac-live.json", line)
+        self.assertIsNone(heal.mac_live_alarm(100, [], 180))
+        self.assertIsNone(heal.mac_live_alarm(None, [], 180))
+
+    def test_the_tick_acts_on_the_channel_furthest_behind(self):
+        self.assertEqual(heal.worst_lag(10, 150), 150)
+        self.assertEqual(heal.worst_lag(None, 150), 150)
+        self.assertEqual(heal.worst_lag(30, None), 30)
+        self.assertIsNone(heal.worst_lag(None, None))
+        # a fresh acpmux channel with a stalled Mac live file still dispatches
+        self.assertEqual(heal.decide(heal.worst_lag(5, 300), [run(1)], NOW)[0], "dispatch")
 
     def test_lag_under_the_bound_is_quiet(self):
         self.assertIsNone(heal.alarm(120, [run(7, conclusion="failure")], 180))

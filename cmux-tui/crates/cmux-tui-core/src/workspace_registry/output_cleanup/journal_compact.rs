@@ -53,8 +53,9 @@
 //! A rewritten record's subjects are narrowed, and so are its
 //! `journal_subject_index` rows (the pack derives them from the subjects).
 //! The live path names as subjects the session, the resources of the
-//! commit's patch, every public id in the result and the changes, and their
-//! ancestors (`session_journal.rs` `append_resource_journal_record_at`); a
+//! commit's patch, every public id in the result and the changes (of a
+//! window record, the ids its put changed), and their ancestors
+//! (`session_journal.rs` `append_resource_journal_record_at`); a
 //! record that restated 5,713 resources has that many index rows, twice
 //! (the table and its by-subject index), which is most of such a registry's
 //! file. The patch and the tables of that commit are gone, so the subjects

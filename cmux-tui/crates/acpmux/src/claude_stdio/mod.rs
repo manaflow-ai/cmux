@@ -158,29 +158,10 @@ fn effort_value(effort: &str) -> &str {
     }
 }
 
-/// The model id Claude Code accepts for `value`. A versioned family name
-/// without the `claude-` prefix (`opus-5-5`, `sonnet-5-5[1m]`) is not a
-/// Claude Code alias: Claude Code sends it to the API as typed and every turn
-/// fails with "There's an issue with the selected model (opus-5-5)". It takes
-/// the prefix, as the live list's `launch_id` does. Bare aliases (`opus`,
-/// `opusplan`), full ids and other providers' names pass unchanged. Any other spelling of a
-/// catalog id (`fable-5.2`, `Fable 5.2`) is that id (`model_catalog.rs`): Claude Code refused
-/// `fable-5.2` with `unrecognized_model`.
-pub fn model_id(value: &str) -> String {
-    let value = value.trim();
-    if let Some(found) = crate::model_catalog::bundled_harness("claude")
-        .and_then(|entry| crate::model_catalog::canonical_model(&entry, value).ok())
-        .filter(|c| c.changed())
-    {
-        return found.model;
-    }
-    let versioned = ["opus-", "sonnet-", "haiku-", "fable-"].iter().any(|family| {
-        value
-            .strip_prefix(family)
-            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
-    });
-    if versioned { format!("claude-{value}") } else { value.to_owned() }
-}
+mod model_ids;
+#[cfg(test)]
+pub(crate) use model_ids::init_model;
+pub use model_ids::model_id;
 
 /// The Reasoning select's value for a session effort: Ultracode runs at xhigh.
 fn shown_level(effort: &str) -> &str {
@@ -286,26 +267,26 @@ pub fn models() -> &'static [(String, String)] {
 }
 
 pub(crate) mod agent_transcript;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod agent_transcript_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod background_output_tests;
 // A turn ends when Claude Code ends it; a steer it reads after is the next turn's (`carry.rs`).
 mod carry;
 pub use carry::HOLD_MAX as CARRY_HOLD_MAX;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod carry_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod context_usage_tests;
 mod early_calls;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod early_calls_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod edit_diff_tests;
 mod elicitation;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod elicitation_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod subagent_title_tests;
 // The chat's own tool calls running in the foreground, and for how long (`FOREGROUND_WORK`).
 mod dedupe;
@@ -317,26 +298,33 @@ pub(crate) use dedupe::enabled_with as dedupe_enabled_with;
 pub(crate) use dedupe::{CodexShell as DedupeCodexShell, enabled_now as dedupe_enabled_now};
 mod dedupe_shell;
 mod dir_rules;
+mod hook_bytes;
+#[cfg(all(test, acpmux_tests_rest))]
+mod hook_bytes_tests;
+mod hook_runs;
+#[cfg(all(test, acpmux_tests_rest))]
+mod hook_runs_tests;
 /// Whether path rules are on now, for the harness-magic stamp (`hub/harness_magic.rs`).
 pub(crate) use dir_rules::enabled as dir_rules_enabled;
-#[cfg(test)]
+pub use hook_bytes::unlogged as hook_line_unlogged;
+#[cfg(all(test, acpmux_tests_rest))]
 mod dedupe_tests;
 // Harness magic `pathRules`: a repo's rule loads when a session touches its paths.
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod dir_rules_tests;
 mod foreground_work;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod foreground_work_tests;
 mod hook_callback;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod hook_callback_tests;
 mod inbound;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod initialize_tests;
 mod path_rules;
 /// The feature name and its gate, for the harness-magic stamp (`hub/harness_magic.rs`).
 pub(crate) use path_rules::{FEATURE as PATH_RULES_FEATURE, enabled as path_rules_enabled};
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod path_rules_tests;
 // What the log keeps of Claude's raw assistant and user lines (`logged_bodies.rs`).
 mod logged_bodies;
@@ -346,63 +334,63 @@ mod logged_init;
 pub use logged_init::{InitSections, LoggedInit};
 pub mod cache_faults;
 mod live_name;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod live_name_tests;
 mod loops;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod loops_tests;
 // When each model call went out and came back, for the turn's Timeline (`model_calls.rs`).
 mod model_calls;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod model_calls_tests;
 pub(crate) mod native_messaging;
 mod outbound;
 mod policy_gate;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod policy_gate_tests;
 pub mod prompt_cache;
 pub mod prompt_suggestions;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod prompt_suggestions_tests;
 // A tool result's images as ACP image blocks (`result_images.rs`).
 mod result_images;
 pub(crate) use result_images::result_images;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod result_images_tests;
 // A prompt Claude Code queued behind a turn of its own (`queued_prompt_tests.rs`).
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod queued_prompt_tests;
 pub mod resume_cut;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod resume_cut_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod steer_now_tests;
 // A "success" result after Claude Code's own API error line is the turn's failure.
-mod api_error;
-#[cfg(test)]
+pub(crate) mod api_error;
+#[cfg(all(test, acpmux_tests_rest))]
 mod api_error_tests;
 // Claude's background shells, a workflow agent's under its agent (`background_shells.rs`).
 mod background_shells;
 // Other sessions' messages steered into one step go in as one line (`steer_batch.rs`).
 mod steer_batch;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod steer_batch_tests;
 mod steer_withdraw;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod steer_withdraw_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod stop_spares_background_tests;
 mod subagent_route;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod subagent_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests;
 mod usage_limits;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod usage_limits_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod workflow_shell_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod workflow_tests;
 mod workflows;
 use background_shells::{BackgroundShell, background_task_update, origin, shell_update};
@@ -411,10 +399,11 @@ pub use usage_limits::{merge_usage_limits, usage_limit_reached};
 /// Longest failure text a failed subagent's end carries, in characters.
 const MAX_FAILURE_CHARS: usize = 600;
 
-/// Most failed subagents remembered for a resume (`failed_agents`); the oldest goes first. A
-/// resume of one forgotten still streams under its own session (`subagent_route.rs`); only its
-/// `running` again is not said.
-const MAX_FAILED_AGENTS: usize = 64;
+/// Most ended subagents remembered for a resume (`ended_agents`), and most resumes of agents this
+/// harness never started remembered until their first line (`unplaced_resumes`); the oldest goes
+/// first. A resume of one forgotten still streams under its own session (`subagent_route.rs`);
+/// only its `running` again is not said.
+const MAX_ENDED_AGENTS: usize = 64;
 
 /// The internal ACP request that stops one of Claude Code's background
 /// tasks (`hub/processes.rs`), `{sessionId, taskId}`: Claude Code's
@@ -518,6 +507,7 @@ pub struct SpawnPlan {
 /// Moves Claude Code's per-machine system prompt sections into the first user message, so
 /// every chat on every folder shares one cached system prompt (`spawn_plan`).
 pub const EXCLUDE_DYNAMIC_FLAG: &str = "--exclude-dynamic-system-prompt-sections";
+pub const HOOK_EVENTS_FLAG: &str = "--include-hook-events";
 
 /// Build the claude command line. `resume` reopens an existing Claude
 /// session (or forks it); `fresh_id` pins the id of a brand-new one so acpmux
@@ -585,6 +575,12 @@ pub fn spawn_plan(
     if !profile.argv.iter().any(|a| a == EXCLUDE_DYNAMIC_FLAG) {
         args.push(EXCLUDE_DYNAMIC_FLAG.into());
     }
+    // Each command hook's run as a `system/hook_response` line, so a turn's result can say how
+    // many bytes hooks added to its context (RFD 0179 build 10, hook_bytes.rs); the lines
+    // themselves stay out of the log and the client stream.
+    if !profile.argv.iter().any(|a| a == HOOK_EVENTS_FLAG) {
+        args.push(HOOK_EVENTS_FLAG.into());
+    }
     // A later --model wins over one the profile pins in its argv.
     if let Some(m) = model.filter(|m| !m.is_empty() && *m != "default") {
         args.push("--model".into());
@@ -618,6 +614,20 @@ fn pinned_mode(argv: &[String]) -> Option<&str> {
         Some(rest) => rest.strip_prefix('='),
         None => None,
     })
+}
+
+/// The mode a Claude Code chat on `profile` starts in when nothing chose one (a pooled spare, a
+/// fresh chat acpmux sets no start mode for): Bypass permissions when the profile's argv passes
+/// `--dangerously-skip-permissions`, else [`OWN_MODE`]. That flag is the profile pinning its mode
+/// (`hub/start_mode.rs` `profile_sets_mode`), so acpmux sets no start mode over it; spawned with
+/// `--permission-mode auto` beside it, a `claude-sr2` chat ran in Auto though the composer named
+/// Bypass permissions. A `--permission-mode` the argv pins still wins (`spawn_mode`).
+pub fn unchosen_mode(profile: &HarnessProfile) -> &'static str {
+    if profile.argv.iter().any(|a| a == "--dangerously-skip-permissions") {
+        "bypassPermissions"
+    } else {
+        OWN_MODE
+    }
 }
 
 /// The mode a Claude Code process that `spawn_plan` starts for `mode` runs in: the mode the
@@ -669,6 +679,11 @@ pub struct Translator {
     path_rules: Arc<path_rules::PathRules>,
     /// Harness magic `dirRules` (dir_rules.rs).
     dir_rules: Arc<dir_rules::DirRules>,
+    /// RFD 0179 build 10: the bytes hooks added to this turn's context (hook_bytes.rs).
+    hook_bytes: hook_bytes::HookBytes,
+    /// The partial folders (RFD 0206) this session was told of, once each (`hook_callback.rs`).
+    #[cfg(unix)]
+    partial_said: Arc<std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>>,
     next_control: AtomicI64,
     pub session_id: Mutex<Option<String>>,
     pub acp_session_id: String,
@@ -761,9 +776,19 @@ pub struct Translator {
     /// Claude's task ids of running subagents -> their Agent tool call
     /// (`task_updated` names only the task).
     subagent_tasks: Mutex<HashMap<String, String>>,
-    /// Subagents that ended failed, oldest first: the agent id SendMessage resumes each by, its
-    /// Agent call and its session, so a resume reports that subagent running again.
-    failed_agents: Mutex<std::collections::VecDeque<(String, String, String)>>,
+    /// Plain agents that ended (completed, failed or stopped), oldest first: the agent id
+    /// SendMessage resumes each by, its Agent call and its session, so a resume reports that
+    /// subagent running again. Not only failed ones: a coordinator continues a helper that
+    /// finished ("Good work. Next, ...") as often as one that failed, and a continued helper
+    /// nobody counted read as no work below the chat, so the idle pass hibernated the harness
+    /// 15 s after its turn ended and killed the helper (a coordinator's helper, 2026-12-09:
+    /// 7 restarts in 8 h, each right after a SendMessage continue, `hub/idle.rs`).
+    ended_agents: Mutex<std::collections::VecDeque<(String, String, String)>>,
+    /// SendMessage resumes of agents this harness never started (one a harness before it ran,
+    /// continued after a restart): agent id -> the SendMessage call. Its `task_started` names only
+    /// that call; its first line names its Agent call (`parent_tool_use_id`), and then it is
+    /// tracked and reported running as a background subagent under that call's session.
+    unplaced_resumes: Mutex<std::collections::VecDeque<String>>,
     /// Running Workflow tool calls (`workflows.rs`): each run's transcript
     /// dir once its launch named it, and what was last sent of its agents.
     workflows: Mutex<HashMap<String, workflows::WorkflowRun>>,
@@ -895,6 +920,9 @@ impl Translator {
             stop_continue: Default::default(),
             path_rules: Default::default(),
             dir_rules: Default::default(),
+            hook_bytes: Default::default(),
+            #[cfg(unix)]
+            partial_said: Default::default(),
             next_control: AtomicI64::new(1),
             session_id: Mutex::new(None),
             acp_session_id,
@@ -931,7 +959,8 @@ impl Translator {
             subagents: Mutex::new(HashMap::new()),
             background_subagents: Mutex::new(HashSet::new()),
             subagent_tasks: Mutex::new(HashMap::new()),
-            failed_agents: Mutex::new(Default::default()),
+            ended_agents: Mutex::new(Default::default()),
+            unplaced_resumes: Mutex::new(Default::default()),
             workflows: Mutex::new(HashMap::new()),
             background_shells: Mutex::new(HashMap::new()),
             context_window: AtomicU64::new(0),
@@ -1002,7 +1031,7 @@ impl Translator {
     /// without reading them (acpmux always asks for echoes, `--replay-user-messages`,
     /// and Claude Code echoes each line it reads). Each answers `STEER_NO_TURN`, so the
     /// hub runs it as the next prompt (`hub/steer_end.rs`), never "Not sent" (Leo,
-    /// 2026-11-05: "WTF IS THIS").
+    /// 2026-11-05: "What is this").
     async fn fail_steers(&self) -> Vec<Message> {
         let mut batches = self.batches.lock().await;
         let mut steers = self.steers.lock().await;
@@ -1068,7 +1097,14 @@ impl Translator {
     }
 
     pub async fn take_stdin_replies(&self) -> Vec<Value> {
-        std::mem::take(&mut *self.stdin_replies.lock().await)
+        let replies = std::mem::take(&mut *self.stdin_replies.lock().await);
+        // What acpmux's own callback hooks add to the context (hook_bytes.rs).
+        for reply in &replies {
+            if let Some(counted) = hook_bytes::reply_bytes(reply) {
+                self.hook_bytes.add(counted);
+            }
+        }
+        replies
     }
 
     /// Fires (keeping a permit when nobody waits) each time an answer worked out off the

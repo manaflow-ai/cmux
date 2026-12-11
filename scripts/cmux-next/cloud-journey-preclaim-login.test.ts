@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { OWN_LOGIN_CHECK, ownLoginCheck, preclaimSkipReason, spareLoginReceipt, stubCodexAuth, WARM_HOME_COMMAND, warmHomeCommand } from "./cloud-journey";
+import { NO_WARM_PATH, OWN_LOGIN_CHECK, ownLoginCheck, preclaimSkipReason, spareLoginReceipt, stubCodexAuth, WARM_HOME_COMMAND, warmHomeCommand, warmMissText, warmSpareOnly } from "./cloud-journey";
 import { FIXTURE_LOGIN, runJourney } from "./cloud-journey-fake";
 
 // The journey plays the app's part on a warm spare (--preclaim-login): before create it copies the login on the
@@ -61,6 +61,19 @@ describe("the production journey copies the login on spare.ready, as the app's S
     expect(pre?.status).toBe("pass");
   });
 
+  test("without --v1-spare-warm the retired warm is never asked: the step skips naming no warm path, not a 404", () => {
+    // cmux-platform#3568 retired POST /v1/cloud/spare/warm with Cloud v1; every run after it skipped with "the cmux
+    // platform refused the reservation (404 )" and measured a cold create anyway.
+    const { steps, log, probe } = runJourney({ preclaim: { receipt: true, noV1Warm: true }, login: FIXTURE_LOGIN });
+    const pre = steps.find((s) => s.step === "preclaim login (spare.ready)");
+    expect(pre?.status).toBe("skip");
+    expect(pre?.detail).toBe(NO_WARM_PATH);
+    expect(pre?.detail ?? "").not.toContain("refused");
+    expect(log).not.toContain("fs/write credential");
+    expect(steps.find((s) => s.step === "create machine")?.status).toBe("pass");
+    expect(probe.login_path).toBe("launch");
+  });
+
   test("without --preclaim-login the login goes with the agent's start, as the app sends it (cmux#40159), never a copy", () => {
     const { steps, probe, log } = runJourney({ login: FIXTURE_LOGIN });
     expect(steps.find((s) => s.step === "preclaim login (spare.ready)")).toBeUndefined();
@@ -104,5 +117,24 @@ describe("a Codex stub leg prepares its spare and warms a Codex home chat", () =
     // No cmux-tui runs: a ledger read would always answer not installed for Codex (spare_warm.rs COPIED_PROVIDER).
     expect(await spareLoginReceipt("/nonexistent/cmux-tui", api, "/nonexistent", "", prepared, "vm_spare")).toBe(true);
     expect(await spareLoginReceipt("/nonexistent/cmux-tui", api, "/nonexistent", "", prepared, "vm_other")).toBe(false);
+  });
+});
+
+describe("a warm that names no spare says why", () => {
+  test("the platform's reason, why, pool count, skips and fill outcome ride the row", () => {
+    expect(warmMissText({ machine: null, reason: "spare.none", spares: 2, spare_skips: { capped: 2, warming: 0 }, fill: { outcome: "not_due", at: 1 } }))
+      .toBe("reason spare.none; spares 2; skips capped 2; fill not_due");
+    expect(warmMissText({ machine: null, reason: "not_eligible", why: "no_scaler" })).toBe("reason not_eligible; why no_scaler");
+  });
+  test("free text, ids and empty answers add nothing", () => {
+    expect(warmMissText({ machine: null, reason: "vm_6c5a4e7008cad4b718fa", why: "Owner Said No" })).toBe("");
+    expect(warmMissText({})).toBe("");
+    expect(warmMissText(null)).toBe("");
+  });
+  test("the login-less warm (a non-Claude leg) carries it too", async () => {
+    const api = { origin: "https://x", bearer: "b", team: "t" } as any;
+    const got = await warmSpareOnly({ api, cmux: "", stateDir: "", installToken: "", request: {}, warm: async () => ({ machine: null, reason: "spare.none", spares: 0 }) });
+    expect(got.spare).toBeNull();
+    expect(got.warmMiss).toBe("reason spare.none; spares 0");
   });
 });

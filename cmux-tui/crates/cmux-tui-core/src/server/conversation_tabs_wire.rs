@@ -38,6 +38,8 @@ use crate::state::conversation_tabs_store::{
 };
 use crate::workspace_registry::WorkspaceMutation;
 
+#[cfg(unix)]
+use crate::server::agent_transfer::landed::MuxLandedExt;
 pub(crate) use crate::tab_projection::TabProjection;
 
 /// `new-conversation-tab`: a tab showing `conversation` of the `local` or
@@ -89,6 +91,10 @@ pub(super) struct NewConversationTabParams {
 }
 
 impl NewConversationTabParams {
+    pub(super) fn is_split(&self) -> bool {
+        self.split.is_some()
+    }
+
     /// A Native owner provisions this machine's agent tabs only. Other
     /// conversation owners and app pages keep their existing admission path.
     #[cfg(unix)]
@@ -128,6 +134,9 @@ pub(super) struct ConversationTabSplitParams {
     /// `pane` must be its last leaf and `direction` `right` or `down`.
     #[serde(default)]
     around: Option<crate::SplitId>,
+    /// `split-sizing-policy-v1`: atomic split sizing policy (`even` | `halve`).
+    #[serde(default)]
+    sizing: Option<crate::SplitSizingPolicy>,
 }
 
 impl ConversationTabSplitParams {
@@ -164,6 +173,8 @@ impl ConversationTabSplitParams {
             split_id: self.split_id,
             ratio: None,
             around: self.around,
+            reopen_chain: None,
+            sizing: self.sizing,
         })
     }
 }
@@ -274,7 +285,7 @@ const TRANSFER_LOOKUP_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 #[cfg(unix)]
 fn root_session_stays_here(mux: &Mux, session: &str) -> bool {
     use super::agent_session_attach::agent_session_link::AcpmuxLink;
-    let Some(socket) = mux.control_clients.agent_sessions.socket() else { return false };
+    let Some(socket) = mux.control_clients().agent_sessions.socket() else { return false };
     let Ok(link) = AcpmuxLink::connect(&socket, |_| {}) else { return false };
     let info = link.call(
         "_acpmux/info",
@@ -308,7 +319,7 @@ fn landed_agent_session(_mux: &Mux, _session: &str) -> bool {
 
 #[cfg(unix)]
 fn started_here(mux: &Mux, session: &str) -> bool {
-    mux.control_clients.agent_sessions.known_children.contains(session)
+    mux.control_clients().agent_sessions.known_children.contains(session)
 }
 
 /// Agent session attach is unix-only (server.rs).
@@ -466,7 +477,7 @@ pub(super) fn bind(
     // No write to or for a teammate's attachment lands between its tab check and its write
     // (agent_session_attach.rs `while_shared`).
     #[cfg(unix)]
-    let _rebinding = mux.control_clients.agent_sessions.rebinding();
+    let _rebinding = mux.control_clients().agent_sessions.rebinding();
     let (record, replayed) = mux.bind_conversation_tab_session_as(
         actor,
         surface,
@@ -646,7 +657,7 @@ pub(super) fn set_resource_capabilities(
     let capabilities: Vec<String> = serde_json::from_value(capabilities.clone()).map_err(|_| {
         crate::resource::ResourceError::validation_invalid(Some("capabilities"), "must be strings")
     })?;
-    mux.control_clients.set_info(target, None, None, Some(capabilities)).map(|_| ()).map_err(
+    mux.control_clients().set_info(target, None, None, Some(capabilities)).map(|_| ()).map_err(
         |error| crate::resource::ResourceError::validation_invalid(None, error.to_string()),
     )
 }
@@ -655,7 +666,7 @@ pub(super) fn set_resource_capabilities(
 #[path = "conversation_tabs_tests.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // agent_session_attach is unix-only
 #[path = "agent_session_tabs_tests.rs"]
 mod agent_session_tests;
 

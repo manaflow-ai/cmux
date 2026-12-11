@@ -42,7 +42,7 @@ use super::{
     RESTART_WINDOW_ENV, RESTART_WINDOW_FILE, RESTART_WINDOW_SECS, UpdateOptions, build_commit,
     embedded_build, is_own_unit, local_target, update_peer,
 };
-use crate::cli::output::print_json;
+use crate::output::print_json;
 use anyhow::{Context, Result, anyhow, bail};
 use futures::future::BoxFuture;
 use serde::Deserialize;
@@ -61,11 +61,19 @@ use rd::{RdOutcome, RdPaths};
 
 #[path = "host_self_update_controller.rs"]
 mod controller;
+#[path = "host_self_update_profile_token.rs"]
+mod profile_token;
+#[path = "host_self_update_web_fetch.rs"]
+mod web_fetch;
 pub(super) use controller::Controller;
-use controller::{Marker, newer_than_marker};
+use controller::marker_skip;
+use web_fetch::{CONTROLLER_FETCH, R2_FETCH};
 
 #[path = "host_self_update_tui.rs"]
 pub(super) mod tui;
+
+#[path = "host_self_update_signed.rs"]
+pub(crate) mod signed;
 
 #[path = "host_self_update_ring.rs"]
 pub(crate) mod ring_tick;
@@ -110,7 +118,7 @@ pub(crate) struct Channel {
     #[serde(default)]
     pub(super) rollout: cmux_rollout::Rollout,
     /// The commit's committer time (RFC 3339). With the controller marker's own, the
-    /// later one decides acpmux's build ([`newer_than_marker`]). Missing in channel files
+    /// later one decides acpmux's build ([`controller::newer_than_marker`]). Missing in channel files
     /// from before the field: the marker decides, as before.
     #[serde(default)]
     pub(super) committed_at: Option<String>,
@@ -187,75 +195,11 @@ pub(crate) fn channel_url(channel: &str) -> Result<String> {
     Ok(format!("{FILES}/channels/{channel}.json"))
 }
 
-/// Reads a URL. The command uses [`WebFetch`]; tests pass fakes, so they
+/// Reads a URL. The command uses [`web_fetch::WebFetch`]; tests pass fakes, so they
 /// need no network.
 pub(super) trait Fetch: Send + Sync {
     /// The body of `url`, at most `max` bytes.
     fn get<'a>(&'a self, url: &'a str, max: usize) -> BoxFuture<'a, Result<Vec<u8>, String>>;
-}
-
-/// A GET with no redirects, a timeout and a body cap, through the crate's
-/// reqwest and ring rustls provider (as `catalog/fetch.rs`).
-struct WebFetch {
-    /// Refuse plain http: the R2 files and the binaries the controller's
-    /// presigned URLs point at are HTTPS. The controller itself is plain
-    /// http on the tailnet.
-    https_only: bool,
-    /// The whole request's limit, and the connect's.
-    timeout: std::time::Duration,
-    connect_timeout: std::time::Duration,
-}
-
-/// R2: the channel file and every binary download.
-const R2_FETCH: WebFetch = WebFetch {
-    https_only: true,
-    timeout: std::time::Duration::from_secs(600),
-    connect_timeout: std::time::Duration::from_secs(30),
-};
-
-/// The build controller's marker and artifact lookup: small answers, so a
-/// controller that is down costs the timer seconds, not minutes.
-const CONTROLLER_FETCH: WebFetch = WebFetch {
-    https_only: false,
-    timeout: std::time::Duration::from_secs(10),
-    connect_timeout: std::time::Duration::from_secs(5),
-};
-
-impl WebFetch {
-    async fn body(&self, url: &str, max: usize) -> Result<Vec<u8>, String> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let client = crate::happy_dial::http_client()
-            .https_only(self.https_only)
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(self.timeout)
-            .connect_timeout(self.connect_timeout)
-            .user_agent(concat!("acpmux/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|e| e.to_string())?;
-        let mut response = client.get(url).send().await.map_err(|e| e.to_string())?;
-        let status = response.status().as_u16();
-        if status != 200 {
-            return Err(format!("the server answered {status}"));
-        }
-        let over = || format!("the body is above the {max} byte limit");
-        if response.content_length().is_some_and(|n| n > max as u64) {
-            return Err(over());
-        }
-        let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
-            if body.len() + chunk.len() > max {
-                return Err(over());
-            }
-            body.extend_from_slice(&chunk);
-        }
-        Ok(body)
-    }
-}
-
-impl Fetch for WebFetch {
-    fn get<'a>(&'a self, url: &'a str, max: usize) -> BoxFuture<'a, Result<Vec<u8>, String>> {
-        Box::pin(self.body(url, max))
-    }
 }
 
 /// Where the plan's acpmux build comes from.
@@ -398,16 +342,6 @@ pub(super) enum Step {
     Install(PathBuf),
 }
 
-/// Why the controller's `marker` is passed over for the channel `feed` (when it was read): the
-/// marker names a revoked build, or the channel's build is the newer one. None takes the marker.
-fn marker_skip(feed: Option<&Channel>, marker: &Marker, target: &str) -> Option<String> {
-    let feed = feed?;
-    if let Some(why) = feed.revokes(&marker.sha256, Some(marker.commit.as_str())) {
-        return Some(format!("the marker names a revoked build ({why})"));
-    }
-    newer_than_marker(feed, marker, target)
-}
-
 /// Take the update lock, read the R2 channel (and refresh cmux-rd from it),
 /// then pick acpmux's build: the `controller`'s marker when it is on and has
 /// this host's target, else the R2 channel's. When the installed binary
@@ -429,22 +363,19 @@ pub(super) async fn prepare(
     if paths.cloud_vm.exists() && !own_unit(&paths.unit) {
         bail!("this host is a cmux Cloud VM: `cmux link machine update --to-bundled` updates it");
     }
-    let url = channel_url(channel)?;
+    channel_url(channel)?;
     let Some(lease) = Lease::take(&paths.home)? else {
         return Ok(Prepared::Locked);
     };
-    // The R2 channel is read every run (cmux-rd follows it), but an R2 that
-    // cannot be read fails only the R2 path: the controller's marker still
-    // updates acpmux, so the update never depends on a service we do not run.
-    let feed = match fetch.get(&url, CHANNEL_MAX_BYTES).await {
-        Err(e) => Err(format!("reading the {channel} channel ({url}): {e}")),
-        Ok(body) => {
-            Channel::parse(&body).map_err(|e| format!("the {channel} channel ({url}): {e:#}"))
+    let keys = cmux_signed_envelope::linux_release::trusted_keys();
+    let feed_result =
+        signed::fetch_channel(&paths.home, fetch, channel, &keys, &[], signed::now_secs()).await;
+    let (feed, tui_source) = match feed_result {
+        Ok((feed, from_signed)) => {
+            let src = Ok(TuiSource::of(&feed, paths.target, from_signed));
+            (Ok(feed), src)
         }
-    };
-    let tui_source = match &feed {
-        Ok(feed) => Ok(TuiSource::of(feed, paths.target)),
-        Err(why) => Err(why.clone()),
+        Err(why) => (Err(why.clone()), Err(why)),
     };
     // cmux-rd first: a restart of acpmux below never waits on it, and its
     // outcome never fails acpmux's update.
@@ -468,39 +399,42 @@ pub(super) async fn prepare(
         Some(ctl) => match ctl.marker(channel, paths.target).await {
             Err(why) => why,
             // A match arm's `if let` guard needs Rust 1.95; the workspace MSRV is 1.91.
-            Ok(marker) => match marker_skip(feed.as_ref().ok(), &marker, paths.target) {
-                Some(why) => why,
-                None => {
-                    let picked = Picked {
-                        source: Source::Controller,
-                        marker_skipped: None,
-                        kept_installed: None,
-                    };
-                    let sha = marker.sha256.clone();
-                    let from = Origin::Controller(ctl);
-                    match choose(paths, fetch, &downloads, installed.as_deref(), &sha, from).await?
-                    {
-                        Ok(Some(step)) => {
-                            return Ok(Prepared::Ready(Plan {
-                                commit: marker.commit,
-                                sha256: sha,
-                                step,
-                                rd,
-                                picked,
-                                allow_downgrade,
-                                revoked_installed,
-                                tui_source,
-                                dir: downloads.join(&marker.sha256),
-                                lease,
-                            }));
+            Ok(marker) => {
+                match marker_skip(feed.as_ref().ok(), &marker, paths.target, installed.as_deref()) {
+                    Some(why) => why,
+                    None => {
+                        let picked = Picked {
+                            source: Source::Controller,
+                            marker_skipped: None,
+                            kept_installed: None,
+                        };
+                        let sha = marker.sha256.clone();
+                        let from = Origin::Controller(ctl);
+                        match choose(paths, fetch, &downloads, installed.as_deref(), &sha, from)
+                            .await?
+                        {
+                            Ok(Some(step)) => {
+                                return Ok(Prepared::Ready(Plan {
+                                    commit: marker.commit,
+                                    sha256: sha,
+                                    step,
+                                    rd,
+                                    picked,
+                                    allow_downgrade,
+                                    revoked_installed,
+                                    tui_source,
+                                    dir: downloads.join(&marker.sha256),
+                                    lease,
+                                }));
+                            }
+                            Ok(None) => {
+                                return Ok(Prepared::RolledBackBefore(marker.commit, rd, picked));
+                            }
+                            Err(why) => why,
                         }
-                        Ok(None) => {
-                            return Ok(Prepared::RolledBackBefore(marker.commit, rd, picked));
-                        }
-                        Err(why) => why,
                     }
                 }
-            },
+            }
         },
     };
     // Neither source can be read: the update fails, nothing changed.

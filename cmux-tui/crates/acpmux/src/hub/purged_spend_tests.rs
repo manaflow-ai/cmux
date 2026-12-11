@@ -52,8 +52,9 @@ fn meta() -> SessionMeta {
     .unwrap()
 }
 
-/// Turns in two UTC hours are kept per hour, tokens apart from cache reads, and the line names
-/// the chat, its tags and when the counts are whole from.
+/// Turns in two UTC hours are kept per hour, every token (cache reads included, as
+/// `tokensByModel1h` counts them) and the cache reads apart, and the line names the chat, its
+/// tags and when the counts are whole from.
 #[test]
 fn a_purged_chats_line_keeps_its_tokens_by_hour() {
     let home = tempfile::tempdir().unwrap();
@@ -71,8 +72,8 @@ fn a_purged_chats_line_keeps_its_tokens_by_hour() {
     let ten = ms("2026-11-28T10:00:00Z");
     let eleven = ms("2026-11-28T11:00:00Z");
     assert_eq!(spend.hours.keys().copied().collect::<Vec<_>>(), vec![ten, eleven]);
-    assert_eq!(spend.hours[&ten].0["claude-haiku-5-5"], 15);
-    assert_eq!(spend.hours[&eleven].0["claude-haiku-5-5"], 66);
+    assert_eq!(spend.hours[&ten].0["claude-haiku-5-5"], 10 + 500 + 5);
+    assert_eq!(spend.hours[&eleven].0["claude-haiku-5-5"], 20 + 600 + 7 + 30 + 700 + 9);
     assert_eq!(spend.hours[&eleven].1["claude-haiku-5-5"], 1300);
     assert!(spend.known_since.is_some_and(|at| at <= ten), "{:?}", spend.known_since);
 
@@ -82,7 +83,7 @@ fn a_purged_chats_line_keeps_its_tokens_by_hour() {
     assert_eq!(line["name"], "decide-rule");
     assert_eq!(line["tags"]["lane.reportsTo"], "coord-a");
     assert_eq!(line["purgedAt"], now);
-    assert_eq!(line["hours"][eleven.to_string()]["tokensByModel"]["claude-haiku-5-5"], 66);
+    assert_eq!(line["hours"][eleven.to_string()]["tokensByModel"]["claude-haiku-5-5"], 1366);
     assert_eq!(line["hours"][eleven.to_string()]["cacheReadByModel"]["claude-haiku-5-5"], 1300);
 }
 

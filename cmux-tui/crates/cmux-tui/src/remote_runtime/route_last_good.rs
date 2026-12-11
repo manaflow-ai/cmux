@@ -24,9 +24,16 @@
 //! The file also counts how each route kind fared in every pass (`"legs"`:
 //! `{"wss":{"won":12,"timeout":1}}`, [`cmux_braid_path::legs`]), so how often each leg wins is
 //! a number a reader of this file can take.
+//!
+//! No dial waits on the disk (cmuxterm-hq#37116 F2): a connect, a failure and each leg's
+//! outcome queue their change ([`acpmux::write_behind`]), and one thread per memory reads the
+//! file, applies every change queued since its last round and writes it once (temp file,
+//! fsync, rename). Before, each of them did that inline on the dial's task, and every raced
+//! loser did it as its dial was dropped, right as the winner's connection was handed back. A
+//! write lost to the process exiting first costs the next launch only the candidates' order.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -89,6 +96,12 @@ enum Change {
     Failed(String),
 }
 
+/// One queued change to the file: this daemon's entry, or a leg's count.
+enum Op {
+    Entry(Change),
+    Leg { leg: String, outcome: &'static str },
+}
+
 /// The most networks kept per daemon; the oldest goes first.
 const MAX_NETWORKS: usize = 16;
 
@@ -97,13 +110,14 @@ const MAX_NETWORKS: usize = 16;
 /// when none did here yet, the latest winner anywhere (the memory before B2).
 #[derive(Debug)]
 pub(super) struct LastGoodRoute {
-    path: Option<PathBuf>,
     daemon: String,
     /// This machine's network fingerprint at open (`None`: offline or switched off).
     network: Option<String>,
     remembered: Mutex<Option<Remembered>>,
     /// The routes broken on this network (keyed by route hash).
     broken: cmux_braid_path::LastGood<(), String>,
+    /// Writes the queued changes to `path`, off the dial (`None`: in memory only).
+    writer: Option<acpmux::write_behind::WriteBehind<Op>>,
 }
 
 impl LastGoodRoute {
@@ -147,7 +161,13 @@ impl LastGoodRoute {
             }
         });
         let broken = cmux_braid_path::LastGood::new(STALE_AFTER);
-        Some(Self { path, daemon, network, remembered: Mutex::new(remembered), broken })
+        let writer = path.clone().map(|path| {
+            let (daemon, network) = (daemon.clone(), network.clone());
+            acpmux::write_behind::WriteBehind::new(move |ops: Vec<Op>| {
+                write_ops(&path, &daemon, network.as_deref(), ops);
+            })
+        });
+        Some(Self { daemon, network, remembered: Mutex::new(remembered), broken, writer })
     }
 
     /// The candidate to dial first: the remembered one, when it is still a candidate. `None`
@@ -179,16 +199,9 @@ impl LastGoodRoute {
     pub(super) fn leg(&self, endpoint: &Url, outcome: cmux_braid_path::Outcome) {
         let leg = endpoint.scheme();
         cmux_braid_path::legs::record("remote.route", leg, outcome);
-        let Some(path) = &self.path else { return };
-        let mut file =
-            read_file(path).unwrap_or_else(|| File { version: VERSION, ..File::default() });
-        *file
-            .legs
-            .entry(leg.to_owned())
-            .or_default()
-            .entry(outcome.as_str().to_owned())
-            .or_default() += 1;
-        let _ = write_json(path, &file);
+        if let Some(writer) = &self.writer {
+            writer.push(Op::Leg { leg: leg.to_owned(), outcome: outcome.as_str() });
+        }
     }
 
     /// How long the remembered route's last connect took, when known.
@@ -197,10 +210,11 @@ impl LastGoodRoute {
         remembered.as_ref()?.route.connect_ms.map(Duration::from_millis)
     }
 
-    /// `endpoint` connected: remember it.
+    /// `endpoint` connected: remember it, on disk before it returns (tests read it back).
     #[cfg(test)]
     pub(super) fn connected(&self, endpoint: &Url) {
         self.remember(endpoint, None);
+        self.flush(Duration::from_secs(10));
     }
 
     /// `endpoint` connected in `took`: remember it and how long it took.
@@ -246,18 +260,45 @@ impl LastGoodRoute {
     }
 
     fn write(&self, change: Change) {
-        let Some(path) = &self.path else { return };
-        // Other daemons' entries are read again here, so two clients of two daemons keep both.
-        let mut file =
-            read_file(path).unwrap_or_else(|| File { version: VERSION, ..File::default() });
-        let mut entry = file.daemons.remove(&self.daemon).unwrap_or_default();
-        apply(&mut entry, self.network.as_deref(), change);
-        if entry != Entry::default() {
-            file.daemons.insert(self.daemon.clone(), entry);
+        if let Some(writer) = &self.writer {
+            writer.push(Op::Entry(change));
         }
-        // A memory that cannot be saved only costs the next launch the candidates' own order.
-        let _ = write_json(path, &file);
     }
+
+    /// Wait for the changes queued so far to reach the disk, at most `bound`.
+    pub(super) fn flush(&self, bound: Duration) -> bool {
+        self.writer.as_ref().is_none_or(|writer| writer.flush(bound))
+    }
+}
+
+#[cfg(test)]
+impl Drop for LastGoodRoute {
+    /// Tests read the file a dropped memory wrote: let it land first. (A running client never
+    /// waits here: the memory drops as its first connect returns.)
+    fn drop(&mut self) {
+        self.flush(Duration::from_secs(10));
+    }
+}
+
+/// `ops`, oldest first, applied to the file at `path` in one write, as `daemon` seen from
+/// `network`.
+fn write_ops(path: &Path, daemon: &str, network: Option<&str>, ops: Vec<Op>) {
+    // Other daemons' entries are read again here, so two clients of two daemons keep both.
+    let mut file = read_file(path).unwrap_or_else(|| File { version: VERSION, ..File::default() });
+    let mut entry = file.daemons.remove(daemon).unwrap_or_default();
+    for op in ops {
+        match op {
+            Op::Entry(change) => apply(&mut entry, network, change),
+            Op::Leg { leg, outcome } => {
+                *file.legs.entry(leg).or_default().entry(outcome.to_owned()).or_default() += 1;
+            }
+        }
+    }
+    if entry != Entry::default() {
+        file.daemons.insert(daemon.to_owned(), entry);
+    }
+    // A memory that cannot be saved only costs the next launch the candidates' own order.
+    let _ = write_json(path, &file);
 }
 
 /// `change` applied to one daemon's `entry`, seen from `network`.
@@ -326,8 +367,27 @@ fn read_file(path: &Path) -> Option<File> {
     (file.version == VERSION).then_some(file)
 }
 
+/// A slow disk on demand, for one file: each write to it takes this long first (tests).
+#[cfg(test)]
+pub(super) static SLOW_DISK: Mutex<Option<(std::path::PathBuf, Duration)>> = Mutex::new(None);
+
+/// How many writes reached a slowed file (tests).
+#[cfg(test)]
+pub(super) static SLOW_WRITES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 /// Replace `path` with `value` as JSON, mode 0600, through a temp file and a rename.
 fn write_json(path: &Path, value: &impl Serialize) -> std::io::Result<()> {
+    #[cfg(test)]
+    {
+        let slow = SLOW_DISK.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some((slowed, delay)) = slow
+            && slowed == path
+        {
+            SLOW_WRITES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::thread::sleep(delay);
+        }
+    }
     let text = serde_json::to_vec(value).map_err(std::io::Error::other)?;
     let dir = path.parent().ok_or_else(|| std::io::Error::other("no parent"))?;
     std::fs::create_dir_all(dir)?;

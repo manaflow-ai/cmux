@@ -58,9 +58,12 @@ import json, os, pathlib, signal, socket as net, sys, threading
 home = {home}
 socket = {socket}
 args = sys.argv[1:]
+{master}
 # session_move.rs PLAIN_SCRIPT, the folder a move makes on the target, by its exact text:
 # other scripts (the carry's APPLY_SCRIPT) also read `d` and `mkdir -p`.
 PLAIN = 'read -r d || exit 2; mkdir -p -- "$d"'
+UNPACK = 'tar -xzf "$b" -C "$d"'
+POSIX = "exec /bin/sh -c '"
 # The host's master (`peer_ssh_channel.rs`): a login (`-f -N`) leaves its socket at `-S` and
 # exits; a forward over it (`-O forward`) is refused, so a stream falls back to `-W` (as on a
 # master that refuses forwards).
@@ -103,12 +106,22 @@ elif PLAIN in command:
     assert str(folder).startswith(home + '/')
     folder.mkdir(parents=True, exist_ok=True)
     print(folder.resolve())
+elif UNPACK in command and command.startswith(POSIX):
+    # session_move_files.rs UNPACK_INTO_SCRIPT, a plain folder's files into the folder the move
+    # names (`--cwd`): the target is this machine, so the script runs here as the remote /bin/sh
+    # would, only under the target's home.
+    import subprocess
+    script = command[len(POSIX):-1].replace("'\\''", "'")
+    data = sys.stdin.buffer.read()
+    assert data.split(b'\n', 1)[0].decode().startswith(home + '/')
+    sys.exit(subprocess.run(['/bin/sh', '-c', script], input=data).returncode)
 elif 'peer.token' in command:
     out = open(os.path.join(home, 'config.json'), 'rb').read() + b'\0'
     os.write(1, out + open(os.path.join(home, 'run', 'peer.token'), 'rb').read())
 else:
     sys.exit(1)
 "#,
+        master = super::session_move::FAKE_SSH_MASTER,
         home = serde_json::to_string(&target.home.to_string_lossy()).unwrap(),
         socket = serde_json::to_string(&target.socket.to_string_lossy()).unwrap(),
     );

@@ -40,8 +40,7 @@ use crate::terminal_host_protocol::{
     PROTOCOL_VERSION, RESIZE_ACK_CANONICAL_CHANGED, SPAWN_CWD_MARKER_PROTOCOL_VERSION,
     TERMINAL_METADATA_PROTOCOL_VERSION, TerminalExit, decode_host_launch_failure,
     decode_terminal_exit, encode_host_launch_failure, encode_terminal_exit, read_frame,
-    wait_for_native_child_status_with_reap_result, write_frame, write_frames,
-    write_frames_at_version,
+    wait_for_native_child_status_with_reap_result, write_frame, write_frames_at_version,
 };
 #[cfg(unix)]
 use crate::terminal_host_protocol::{PTY_CUSTODY_PROTOCOL_VERSION, pty_custody_versions};
@@ -538,7 +537,9 @@ mod unix {
     pub(crate) use adopt_launch::launch_terminal_host_adopting_with_program_status;
     pub use adopt_launch::{TerminalHostAdoption, launch_terminal_host_adopting};
     pub use host_session::enter_terminal_host_process;
-    pub(crate) use host_session::{OWNER_FLAG, host_malloc_env, host_owner_args, host_session_env};
+    pub(crate) use host_session::{
+        OWNER_FLAG, holder_owner_args, host_malloc_env, host_owner_args, host_session_env,
+    };
     pub(crate) use host_start::HostChild;
     pub(crate) use pty_custody::serve as serve_pty_custody;
     pub use pty_custody::{PtyCustody, request_terminal_host_pty_custody};
@@ -721,8 +722,11 @@ pub(crate) use unix::launch_terminal_host_adopting_with_program_status;
 pub(crate) use unix::sweep_released_pty_locks;
 #[cfg(all(unix, test))]
 pub(crate) use unix::{input_ack_surface_fixture, record_fixture};
-// The holder launch marks the holder with the same owner (holder_runtime).
+// The holder launch marks the holder with the app and tag (holder_runtime).
 #[cfg(unix)]
+pub(crate) use unix::holder_owner_args;
+// A test compares the holder's mark with the hosts' (holder_runtime).
+#[cfg(all(unix, test))]
 pub(crate) use unix::host_owner_args;
 #[cfg(unix)]
 pub use unix::{

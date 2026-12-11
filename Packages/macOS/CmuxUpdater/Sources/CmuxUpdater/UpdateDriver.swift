@@ -33,6 +33,9 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
     var installsInBackground = false
     /// With background installs: whether a found update downloads without a click.
     var downloadsInBackground = true
+    /// Whether installing an update needs an administrator's password (``UpdateInstallAuthorization``,
+    /// for the host bundle; ``UpdateController`` sets it). Such an update never downloads by itself.
+    var installNeedsPassword: @MainActor () -> Bool = { false }
     /// The automatic install whose app quits for it (``UpdateActionDelegate/updaterQuitsForAutomaticInstall(build:)``):
     /// Sparkle's held reply, kept until the app ends so a refused quit can stage it again.
     var quitInstall: (item: SUAppcastItem, install: () -> Void, cancel: (() -> Void)?)?
@@ -52,6 +55,9 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
     var refusesBuild: (@MainActor (String) -> Bool)?
     /// The host's bounded refusal-policy read, awaited before any item is accepted.
     var prepareUpdate: (@MainActor () async -> Void)?
+    /// Optional async pre-download security verifier for a found appcast item (CMUX-2531).
+    /// Returns nil to allow, else a plain-language refusal reason (the item is dismissed before download).
+    var verifyUpdateItem: (@MainActor (UpdateVerificationTarget) async -> String?)?
     private var preparedOfferGeneration: UInt64 = 0
     private var preparedOfferReply: (@Sendable (SPUUserUpdateChoice) -> Void)?
     /// The update a background check accepted, and its held install once it is ready.
@@ -155,12 +161,35 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
             reply(.skip)
             return
         }
-        guard let prepareUpdate else { return handleUpdateFound(appcastItem, reply: reply) }
+        guard prepareUpdate != nil || verifyUpdateItem != nil else {
+            return handleUpdateFound(appcastItem, reply: reply)
+        }
         let generation = preparedOfferGeneration
         preparedOfferReply = reply
+        let prepare = prepareUpdate
+        let verify = verifyUpdateItem
         Task { @MainActor [weak self] in
-            await prepareUpdate()
+            if let prepare {
+                await prepare()
+            }
             guard let self, self.preparedOfferGeneration == generation else { return }
+            if let verify {
+                let enclosure = appcastItem.propertiesDictionary["enclosure"] as? [AnyHashable: Any]
+                let target = UpdateVerificationTarget(
+                    version: appcastItem.versionString,
+                    fileURL: appcastItem.fileURL,
+                    contentLength: appcastItem.contentLength > 0 ? Int(clamping: appcastItem.contentLength) : nil,
+                    edSignature: enclosure?["sparkle:edSignature"] as? String
+                )
+                if let refusal = await verify(target) {
+                    guard self.preparedOfferGeneration == generation else { return }
+                    self.preparedOfferReply = nil
+                    self.log.append("not offering \(appcastItem.versionString): \(refusal)")
+                    self.setState(.idle)
+                    return reply(.dismiss)
+                }
+            }
+            guard self.preparedOfferGeneration == generation else { return }
             self.preparedOfferReply = nil
             self.handleUpdateFound(appcastItem, reply: reply)
         }
@@ -195,7 +224,14 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
         }
         // On a build the person picked (a rollback or Install this version) a newer build waits for
         // their click, never installs by itself: they chose this build, so forward is theirs too.
-        if installsInBackground && downloadsInBackground && !asksBeforeInstalling { return acceptInBackground(available) }
+        if installsInBackground && downloadsInBackground && !asksBeforeInstalling {
+            // Background mode never asks anything: Sparkle's password dialog would hold the main thread with
+            // nobody to answer it (``UpdateInstallAuthorization``). A click's install may ask; a person is there.
+            // A check the person started waits for that click too: a check can come from a script, and the
+            // dialog comes when the download ends, so the click is the moment someone is known to be there.
+            guard installNeedsPassword() else { return acceptInBackground(available) }
+            log.append("not downloading \(appcastItem.versionString) by itself: installing it needs an administrator's password; it waits for a click")
+        }
         setState(.updateAvailable(available))
     }
 

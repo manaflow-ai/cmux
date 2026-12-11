@@ -303,7 +303,10 @@ class HotApplyRust(unittest.TestCase):
 
     def test_a_short_stamp_missing_here_fetches_the_branch(self):
         clone = self.tmp / "clone"
-        subprocess.run(["git", "init", "-q", str(clone)], check=True)
+        git_fixture_env.init_repo(clone)
+        # An origin to fetch from: without one fetch_remotes tries the public repository instead (#66789).
+        subprocess.run(["git", "-C", str(clone), "remote", "add", "origin", str(self.tmp / "no-such-origin")],
+                       check=True)
         objects = run_git("rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip() + "/objects"
         with open(self.app / "Contents/Info.plist", "wb") as handle:
             plistlib.dump({"CMUXCommit": self.base[:11]}, handle)
@@ -315,7 +318,8 @@ class HotApplyRust(unittest.TestCase):
         real = hot.subprocess.run
 
         def run(argv, **kwargs):
-            if argv[:4] == ["git", "-C", str(clone), "fetch"]:
+            # git_fetch puts `-c gc.auto=0 -c maintenance.auto=false` before `fetch` (#67185).
+            if argv[:3] == ["git", "-C", str(clone)] and "fetch" in argv:
                 fetched.append(argv)
                 # The fetch brings the nightly's commit: here, this checkout's objects.
                 (clone / ".git/objects/info/alternates").write_text(objects + "\n")
@@ -830,9 +834,11 @@ class OtherSessions(unittest.TestCase):
         self.restarted, self.restart_works, self.surfaces, self.state_dirs = [], True, [], []
         self.exes = {}
         test = self
+        rust_live = self.hot.load("rust_live", "rust-live.py")
 
-        class Swapper:
+        class Swapper(rust_live.Swapper):
             def __init__(self, _cli, socket, state=None):
+                super().__init__(None, socket, state=state)
                 self.socket = socket
 
             def owner(self, _cli, timeout=60):
@@ -868,8 +874,8 @@ class OtherSessions(unittest.TestCase):
         self.addCleanup(setattr, self.hot.subprocess, "run", real_run)
         self.hot.outside_login_session = lambda: False
         # The Chief's daemon keeps its session in its own state dir, as on Leo's NIGHTLY.
-        self.real_owner_state_dir = self.hot.owner_state_dir
-        self.hot.owner_state_dir = lambda pid: "/u/.cmux/chief/default/tui" if pid == 200 else None
+        self.real_owner_state_dir = rust_live.owner_state_dir
+        rust_live.owner_state_dir = lambda pid: "/u/.cmux/chief/default/tui" if pid == 200 else None
 
     def tearDown(self):
         subprocess.run(["rm", "-rf", str(self.tmp)])
@@ -1050,7 +1056,7 @@ class LiveFrom(unittest.TestCase):
             def git(*args):
                 return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True, text=True)
 
-            git("init", "-q")
+            git_fixture_env.init_repo(repo)
             git("config", "user.email", "t@example.com")
             git("config", "user.name", "t")
             Path(repo, "base").write_text("base\n")
@@ -1075,7 +1081,7 @@ class LiveFromWholeApp(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.repo = Path(self.tmp.name)
         self.hot = load_hot("hot_apply_whole_app_under_test")
-        self.git("init", "-q")
+        git_fixture_env.init_repo(self.repo)
         self.git("config", "user.email", "t@example.com")
         self.git("config", "user.name", "t")
         # The app bundles this helper separately from app try's bin payload.
@@ -1134,6 +1140,33 @@ class LiveFromWholeApp(unittest.TestCase):
         out = self.hot.live_from(self.repo, with_web, 3)
         self.assertEqual((out["live_from"], out["floor"]), ([with_web, bumped], bumped))
         self.assertIn("webviews/src/web-abi.json", out["floor_paths"])
+
+    def test_web_bundle_builders_ride_the_web_channel_unless_the_web_abi_moves(self):
+        # The app's Xcode project names the web bundle builders, but they are web source key inputs: the web
+        # channel rebuilds and ships the bundles when one changes (#67426 floored four publishes before this).
+        project = self.repo / "cmux.xcodeproj/project.pbxproj"
+        project.write_text(project.read_text() + '"$(SRCROOT)/scripts/cmux-next/build-web-bundles.sh"\n'
+                           '"$(SRCROOT)/scripts/cmux-next/bundle-acpmux.sh"\n')
+        self.commit("webviews/src/web-abi.json", '{"abi": 9}\n')
+        builder = self.commit("scripts/cmux-next/build-web-bundles.sh", "#!/bin/sh\necho 1\n")
+        daemon = self.commit("cmux-tui/crates/cmux-wg/src/lib.rs", builder)
+        out = self.hot.live_from(self.repo, daemon, 3)
+        self.assertEqual(out["live_from"][:2], [daemon, builder])
+        bundled = self.commit("scripts/cmux-next/bundle-acpmux.sh", "#!/bin/sh\necho 2\n")
+        self.assertEqual(self.hot.live_from(self.repo, bundled, 3)["floor"], bundled)
+        bumped = self.commit("webviews/src/web-abi.json", '{"abi": 10}\n')
+        after = self.commit("scripts/cmux-next/build-web-bundles.sh", "#!/bin/sh\necho 3\n")
+        out = self.hot.live_from(self.repo, after, 3)
+        self.assertEqual((out["live_from"], out["floor"]), ([after, bumped], bumped))
+
+    def test_helper_crate_scripts_and_tests_do_not_floor(self):
+        # cmux-git builds into the diff sidecar the app bundles, but its scripts/ and tests/ never reach the
+        # binary (#67423's screen-share-vs.py under cmux-rd-host/scripts floored a publish before this).
+        source = self.commit("cmux-tui/crates/cmux-git/src/lib.rs", "pub fn git() {}\n")
+        script = self.commit("cmux-tui/crates/cmux-git/scripts/measure.py", "print(1)\n")
+        test = self.commit("cmux-tui/crates/cmux-git/tests/hostile.rs", "#[test] fn t() {}\n")
+        out = self.hot.live_from(self.repo, test, 3)
+        self.assertEqual((out["live_from"], out["floor"]), ([test, script, source], source))
 
     def test_daemon_from_walks_past_the_whole_app_floor(self):
         # The nightly-live channel swaps only the daemon: an app built before a Swift or web change can still
@@ -1256,7 +1289,7 @@ class PinCompatibility(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.repo = Path(self.tmp.name)
         self.hot = load_hot("hot_apply_pin_compat_under_test")
-        self.git("init", "-q")
+        git_fixture_env.init_repo(self.repo)
         self.git("config", "user.email", "t@example.com")
         self.git("config", "user.name", "t")
         (self.repo / "base").write_text("base\n")
@@ -1396,7 +1429,7 @@ class StringCatalogs(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.repo = Path(self.tmp.name)
         self.hot = load_hot("hot_apply_strings_under_test")
-        self.git("init", "-q")
+        git_fixture_env.init_repo(self.repo)
         self.git("config", "user.email", "t@example.com")
         self.git("config", "user.name", "t")
         gen = self.repo / "webviews/scripts/pages/gen-strings.mjs"
@@ -2173,7 +2206,7 @@ class HotApplyFFI(unittest.TestCase):
 
 
     def test_a_relaunch_stays_behind_unless_the_app_was_in_front(self):
-        # Leo, 2026-10-31: "WHY THE F*** DOES THE DEV BUILD KEEP STEALING F*** FOCUS". A swap nobody watched
+        # Leo, 2026-10-31: "Why does the dev build keep stealing focus". A swap nobody watched
         # reopens the app behind the app the person types in; a person who was in the app gets it back in front.
         calls = []
 
@@ -2434,15 +2467,14 @@ class AppCommitOnAShallowSource(unittest.TestCase):
         def git(repo, *args):
             return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True,
                                   env=env).stdout.strip()
-        subprocess.run(["git", "init", "-q", "-b", "feat-cmux-next", str(upstream)], check=True)
+        git_fixture_env.init_repo(upstream, "-b", "feat-cmux-next")
         for n in (1, 2):
             (upstream / "f").write_text(f"{n}\n")
             git(upstream, "add", "f")
             git(upstream, "commit", "-q", "-m", f"c{n}")
         self.nightly = git(upstream, "rev-parse", "HEAD~1")  # the app's commit: not the checkout's head
         self.clone = self.tmp / "src"
-        subprocess.run(["git", "clone", "-q", "--depth", "1", "-b", "feat-cmux-next", f"file://{upstream}",
-                        str(self.clone)], check=True)
+        git_fixture_env.clone_repo(f"file://{upstream}", self.clone, "--depth", "1", "-b", "feat-cmux-next")
         self.assertEqual(git(self.clone, "rev-parse", "--is-shallow-repository"), "true")
         # GitHub 403s the office IP: the origin is unreachable.
         git(self.clone, "remote", "set-url", "origin", str(self.tmp / "unreachable"))

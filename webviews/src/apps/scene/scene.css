@@ -115,12 +115,6 @@
   padding: var(--grid-base) var(--grid-gap);
   border-radius: var(--ds-radius-control);
 }
-
-/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS OVER A PICTURE): a button read under 4.5:1 on the busy picture. */
-:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .cmux-app-scene-button {
-  color: var(--ui-picture-ink);
-  background-image: var(--ui-picture-backing);
-}
 .cmux-app-scene-divider {
   width: 100%;
   border-top: var(--cmux-hairline, 0.5px) solid var(--agent-border);
@@ -187,12 +181,27 @@
   font: inherit;
   caret-color: var(--cmux-caret);
 }
+/* A TextField takes its row's free space, as SwiftUI's does, so its placeholder is not cut short. */
+.cmux-app-scene-hstack > .cmux-app-scene-textfield {
+  flex: 1 1 0;
+  min-width: 0;
+}
+/* A Menu's title with a chevron after it (cmux's filter reads "All" and a down chevron), on the row's baseline. */
+.cmux-app-scene-menu-trigger {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.cmux-app-scene-menu-chevron {
+  align-self: center;
+  opacity: 0.7;
+}
 .cmux-app-scene-field::placeholder {
   color: var(--agent-muted);
 }
 .cmux-app-scene-circle,
 .cmux-app-scene-capsule {
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
 }
 .cmux-app-scene-roundedrectangle {
   border-radius: var(--grid-base);
@@ -522,7 +531,7 @@
   width: 100%;
   height: var(--grid-base);
   overflow: hidden;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--agent-control);
 }
 .cmux-app-scene-progress-fill {
@@ -666,6 +675,13 @@
   }
 }
 
+/* `Icon("harness:<id>")`: the agent's mark, centered in the symbol's box. */
+.cmux-app-scene-harness {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
 .cmux-app-scene-move-row {
   position: relative;
 }

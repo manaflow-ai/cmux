@@ -47,7 +47,8 @@ public nonisolated protocol AgentSessionRemoteClient: Sendable {
     func view(_ visible: Bool) async throws
     /// The person's attention state and last on-screen sequence when supported by the owning
     /// daemon (`agent-session-attention-v1`). The default keeps older clients visible-only.
-    func view(_ visible: Bool, attending: Bool?, seenSeq: UInt64?) async throws
+    /// Answers acpmux's answer to `_acpmux/view` (`{lastReturn?, readThrough?}`) as JSON.
+    func view(_ visible: Bool, attending: Bool?, seenSeq: UInt64?) async throws -> Data
     /// The person's model, mode and option picks for the chat (`agent-session-settings-v1`):
     /// acpmux's `session/set_model`, `session/set_mode` and `session/set_config_option` on that
     /// machine, answered as acpmux answers them (a config option answers `{configOptions}`).
@@ -67,6 +68,15 @@ public nonisolated protocol AgentSessionRemoteClient: Sendable {
     /// The composer's `/btw <question>` on that machine (`agent-session-btw-v1`): acpmux's inline
     /// side question about the chat, `{text}` or `{refused: {reason}}`.
     func btw(_ question: String) async throws -> Data
+    /// Whether that machine's daemon forks this chat through a turn there (`agent-session-fork-v1`).
+    func servesFork() async -> Bool
+    /// Whether that machine's daemon also forks this chat as it is now (`agent-session-fork-live-v1`).
+    func servesLiveFork() async -> Bool
+    /// Fork from here and Fork Conversation (`agent-session-fork-v1`): that machine's acpmux forks
+    /// this chat through the turn `throughSeq` ends, or as it is now with `throughSeq` nil
+    /// (`agent-session-fork-live-v1`), leaving it as it is. Answers `{sessionId}`: the fork's id on
+    /// that machine.
+    func fork(throughSeq: Int?) async throws -> Data
     /// Whether that machine's daemon opens a side chat of this chat there (`agent-session-side-v1`).
     func servesSide() async -> Bool
     /// New side chat and `/side [prompt]` (`agent-session-side-v1`): that machine's acpmux forks
@@ -102,8 +112,9 @@ extension AgentSessionRemoteClient {
     /// A daemon without `agent-session-presence-v1` shows no one: typing and view go nowhere.
     public func typing(_ on: Bool) async throws {}
     public func view(_ visible: Bool) async throws {}
-    public func view(_ visible: Bool, attending: Bool?, seenSeq: UInt64?) async throws {
+    public func view(_ visible: Bool, attending: Bool?, seenSeq: UInt64?) async throws -> Data {
         try await view(visible)
+        return Data("{}".utf8)
     }
     /// A daemon without `agent-session-settings-v1` changes nothing: the pick says so.
     public func setModel(_ modelId: String) async throws -> Data { throw Self.settingsUnsupported }
@@ -124,6 +135,12 @@ extension AgentSessionRemoteClient {
     }
     /// A daemon without `agent-session-login-v1` offers no sign-in.
     public func servesLogin() async -> Bool { false }
+    /// A daemon without `agent-session-fork-v1` forks nothing there.
+    public func servesFork() async -> Bool { false }
+    public func servesLiveFork() async -> Bool { false }
+    public func fork(throughSeq: Int?) async throws -> Data {
+        throw AgentSessionRemoteError(code: "agent_session.fork_unsupported", message: "Update cmux on that machine to fork this chat there.")
+    }
     /// A daemon without `agent-session-side-v1` opens no side chat there.
     public func servesSide() async -> Bool { false }
     public func side(throughSeq: Int?, prompt: String?, promptID: String) async throws -> Data {

@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import Darwin
 
 /// How ``NSWindow/snapshotImage()`` captured a window.
@@ -11,9 +12,8 @@ public nonisolated enum WindowSnapshotMethod: String, Sendable {
 }
 
 extension NSWindow {
-    /// Encodes an immutable capture as PNG and writes it atomically, off the
-    /// main actor: AppKit capture stays on the main actor, the compression
-    /// and the file write do not.
+    /// Encodes an immutable capture as PNG and writes it atomically, off the main actor:
+    /// AppKit capture stays on the main actor, the compression and the file write do not.
     public static func encodeSnapshotPNG(_ image: CGImage, to url: URL) async throws {
         try await Task.detached(priority: .userInitiated) {
             guard let data = image.pngData() else { throw CocoaError(.fileWriteUnknown) }

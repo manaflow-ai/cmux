@@ -5,19 +5,19 @@
 //! candidates both ways, report the path, and end on `bye`, the process ending, or the hub's
 //! revocation.
 
+use crate::Res;
 use crate::b64;
 use crate::hub::Hub;
 use crate::net::Message;
 use crate::rd_doc::{self, RdDocument};
-use crate::Res;
 use cmux_process::{Child, Command, Stdio};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::ChildStdin;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::sync::Arc;
 use std::time::Duration;
 
 /// A `session.ticket` push for the host role.
@@ -177,10 +177,10 @@ impl Serve {
         std::thread::Builder::new().name("rd-serve-out".into()).spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
-                if let Ok(value) = serde_json::from_str::<Value>(&line) {
-                    if tx.send(value).is_err() {
-                        break;
-                    }
+                if let Ok(value) = serde_json::from_str::<Value>(&line)
+                    && tx.send(value).is_err()
+                {
+                    break;
                 }
             }
         })?;
@@ -298,17 +298,18 @@ pub fn serve(
                         }
                         // The answer goes once this side's host candidates are known (serve
                         // says candidates_done then); reflexive and relayed ones trickle after it.
-                        if line["candidates_done"].as_bool() == Some(true) && !answered {
-                            if let Some(doc) = answer.as_ref().filter(|d| !d.key.is_empty()) {
-                                answered = true;
-                                match signed("answer", &doc.text(), &ticket.session_id, hub) {
-                                    Ok(frame) => {
-                                        if let Err(e) = ws.send_text(&frame) {
-                                            eprintln!("{log}: answer not sent: {e}");
-                                        }
+                        if line["candidates_done"].as_bool() == Some(true)
+                            && !answered
+                            && let Some(doc) = answer.as_ref().filter(|d| !d.key.is_empty())
+                        {
+                            answered = true;
+                            match signed("answer", &doc.text(), &ticket.session_id, hub) {
+                                Ok(frame) => {
+                                    if let Err(e) = ws.send_text(&frame) {
+                                        eprintln!("{log}: answer not sent: {e}");
                                     }
-                                    Err(e) => eprintln!("{log}: answer not signed: {e}"),
                                 }
+                                Err(e) => eprintln!("{log}: answer not signed: {e}"),
                             }
                         }
                         if line["connected"].as_bool() == Some(true) && !connected {
@@ -538,6 +539,10 @@ pub fn setup_line(ticket: &Ticket, offer: &RdDocument, view_only: bool) -> Value
         "max_kbps": offer.max_kbps,
         "cursor": offer.cursor,
         "encode_profile": offer.encode_profile,
+        // Clipboard text both ways for a session that holds control (Leo, 2026-11-29: "the
+        // clipboard was not shared to the screen sharing thing"); the viewer still offers the
+        // cap only under its own clipboard setting, and a view session never syncs it.
+        "clipboard": !view_only,
     })
 }
 

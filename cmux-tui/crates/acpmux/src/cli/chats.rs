@@ -23,9 +23,9 @@ use anyhow::Result;
 use clap::Subcommand;
 use serde_json::{Value, json};
 
-use crate::cli::errors::{AppError, Code};
-use crate::cli::output::print_json;
 use crate::client::Client;
+use crate::errors::{AppError, Code};
+use crate::output::print_json;
 use crate::rpc::method;
 use cmux_json::JsonSet as _;
 
@@ -620,6 +620,6 @@ fn outcome_text(outcome: &OpenOutcome) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "chats_tests.rs"]
 mod tests;

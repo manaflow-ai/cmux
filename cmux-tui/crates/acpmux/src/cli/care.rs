@@ -25,7 +25,7 @@ use cmux_worktree_care::inventory::now_ms;
 use serde_json::json;
 
 use crate::care_machine::{self, Ask, Tick};
-use crate::cli::output::print_json;
+use crate::output::print_json;
 
 #[derive(Subcommand, Debug, PartialEq, Eq)]
 pub enum CareCmd {
@@ -76,32 +76,34 @@ pub fn run(cmd: CareCmd, json_out: bool) -> Result<()> {
         CareCmd::PausedClean { root, caches, apply, ended_worktrees } => {
             crate::cli::care_paused::run(root, caches, apply, ended_worktrees, json_out)
         }
-        CareCmd::Tick { force } => match care_machine::tick(force).map_err(|e| anyhow!(e))? {
-            Tick::Off => {
-                emit(json_out, json!({"ran": false, "reason": "auto cleanup is off"}), || {
-                    println!("care: auto cleanup is off (worktrees.autoCleanup)");
-                })
-            }
-            Tick::NotDue { used, next_in_ms } => emit(
-                json_out,
-                json!({"ran": false, "reason": "not due", "used": used, "spacingMs": next_in_ms}),
-                || {
-                    println!(
-                        "care: {:.0}% used, no pass due (spacing {} min)",
-                        used * 100.0,
-                        next_in_ms / 60_000
-                    );
-                },
-            ),
-            Tick::Ran(report) => {
-                if json_out {
-                    print_json(&json!({"ran": true, "report": &*report}));
-                } else {
-                    print_report(&report);
+        CareCmd::Tick { force } => {
+            match care_machine::tick_within_deadline(force).map_err(|e| anyhow!(e))? {
+                Tick::Off => {
+                    emit(json_out, json!({"ran": false, "reason": "auto cleanup is off"}), || {
+                        println!("care: auto cleanup is off (worktrees.autoCleanup)");
+                    })
                 }
-                Ok(())
+                Tick::NotDue { used, next_in_ms } => emit(
+                    json_out,
+                    json!({"ran": false, "reason": "not due", "used": used, "spacingMs": next_in_ms}),
+                    || {
+                        println!(
+                            "care: {:.0}% used, no pass due (spacing {} min)",
+                            used * 100.0,
+                            next_in_ms / 60_000
+                        );
+                    },
+                ),
+                Tick::Ran(report) => {
+                    if json_out {
+                        print_json(&json!({"ran": true, "report": &*report}));
+                    } else {
+                        print_report(&report);
+                    }
+                    Ok(())
+                }
             }
-        },
+        }
         CareCmd::InstallTimer => {
             let lines = care_machine::install_timer().map_err(|e| anyhow!(e))?;
             emit(json_out, json!({"installed": &lines}), || {

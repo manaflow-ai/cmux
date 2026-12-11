@@ -437,6 +437,10 @@
       "scope": "cloud:write",
       "class": "mutation"
     },
+    "cloud.machine.board": {
+      "scope": "cloud:read",
+      "class": "read"
+    },
     "cloud.machine.connect": {
       "scope": "cloud:write",
       "class": "mutation"
@@ -538,6 +542,10 @@
       "class": "mutation"
     },
     "cloud.vm.event.emit": {
+      "scope": "cloud:execute",
+      "class": "mutation"
+    },
+    "cloud.vm.machine.keep_warm": {
       "scope": "cloud:execute",
       "class": "mutation"
     },
@@ -704,6 +712,14 @@
     "domain.list": {
       "scope": "domain:read",
       "class": "read"
+    },
+    "effect.shake": {
+      "scope": "effect:write",
+      "class": "mutation"
+    },
+    "effect.sparks": {
+      "scope": "effect:write",
+      "class": "mutation"
     },
     "feed.adopt": {
       "scope": "feed:write",
@@ -1869,38 +1885,6 @@
       "scope": "team:read",
       "class": "read"
     },
-    "team.cloud.session.archive": {
-      "scope": "team:write",
-      "class": "mutation"
-    },
-    "team.cloud.session.follow": {
-      "scope": "team:write",
-      "class": "mutation"
-    },
-    "team.cloud.session.get": {
-      "scope": "team:read",
-      "class": "read"
-    },
-    "team.cloud.session.list": {
-      "scope": "team:read",
-      "class": "read"
-    },
-    "team.cloud.session.publish": {
-      "scope": "team:write",
-      "class": "mutation"
-    },
-    "team.cloud.session.reassign": {
-      "scope": "team:write",
-      "class": "mutation"
-    },
-    "team.cloud.session.remove": {
-      "scope": "team:write",
-      "class": "mutation"
-    },
-    "team.cloud.session.viewing": {
-      "scope": "team:write",
-      "class": "mutation"
-    },
     "team.device.compliance": {
       "scope": "team:read",
       "class": "read"
@@ -2239,6 +2223,7 @@
     "cloud.fs.remove",
     "cloud.machine.archive_delete",
     "cloud.machine.chat_access",
+    "cloud.machine.chat_secrets",
     "cloud.machine.chief_resize",
     "cloud.machine.chief_start",
     "cloud.machine.create",
@@ -2249,6 +2234,7 @@
     "cloud.machine.resize",
     "cloud.machine.setup_desktop",
     "cloud.machine.share_chat",
+    "cloud.owner.account",
     "cloud.owner.acpmux_keyed_start",
     "cloud.owner.acpmux_person_holds",
     "cloud.owner.fork_run",
@@ -2406,6 +2392,10 @@
     "team.members.remove",
     "team.models_policy.get",
     "team.models_policy.set",
+    "team.provider_key.remove",
+    "team.provider_key.set",
+    "team.provider_key.status",
+    "team.provider_key.test",
     "team_vm.rebuild",
     "team_vm.retired.delete",
     "team_vm.retired.export",

@@ -27,6 +27,7 @@ case "$1" in
     printf '{"workspace_members":["x 0.1.0"],"packages":[{"id":"x 0.1.0","name":"x","manifest_path":"%s/cmux-tui/crates/x/Cargo.toml"}]}\n' "$root"
     ;;
   clippy)
+    if [[ "${FAKE_SLOW:-}" == 1 ]]; then sed -i 's/let  x/let x/' crates/x/src/lib.rs; sleep 30; fi
     if [[ "${FAKE_BROKEN:-}" == 1 ]]; then echo "error[E0308]: mismatched types"; exit 101; fi
     sed -i 's/let  x/let x/' crates/x/src/lib.rs
     if [[ " $* " != *" -A unused_imports "* ]]; then
@@ -66,5 +67,15 @@ out="$(run FAKE_BROKEN=1)" || fail "autofix-clippy failed on a broken crate: $ou
 [[ "$out" == *"left: cargo clippy --fix could not build x"* ]] || fail "a broken crate was not left: $out"
 [[ "$(grep -c 'clippy --fix' "$tmp/calls")" == 1 ]] || fail "a crate broken before any fix was retried: $(cat "$tmp/calls")"
 [[ -z "$(git -C "$tmp/repo" status --porcelain)" ]] || fail "a broken crate's tree was changed"
+
+# 3. A clippy build past CMUX_AUTOFIX_CLIPPY_BUDGET_S (a cold whole-workspace build, run 46278765736) is
+# stopped, left once with its edits undone, and not retried, so the other repairs still land.
+setup
+start=$(date +%s)
+out="$(run FAKE_SLOW=1 CMUX_AUTOFIX_CLIPPY_BUDGET_S=2)" || fail "autofix-clippy failed past its budget: $out $(cat "$tmp/err")"
+(($(date +%s) - start < 20)) || fail "the budget did not stop clippy"
+[[ "$out" == *"left: cargo clippy --fix ran past its 2s budget on x"* ]] || fail "an over-budget clippy was not left: $out"
+[[ "$(grep -c 'clippy --fix' "$tmp/calls")" == 1 ]] || fail "an over-budget clippy was retried: $(cat "$tmp/calls")"
+[[ -z "$(git -C "$tmp/repo" status --porcelain)" ]] || fail "an over-budget clippy's edits were kept"
 
 echo "PASS autofix-clippy"

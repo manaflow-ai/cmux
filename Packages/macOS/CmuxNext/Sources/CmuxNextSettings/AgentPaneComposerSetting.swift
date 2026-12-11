@@ -8,7 +8,7 @@ import CmuxNextDesign
 /// webviews/src/agent-session/acpmux/composerSettings.ts):
 ///
 /// ```jsonc
-/// "agentPane": { "showContextUsage": true, "composerRing": "context", "showDictation": true, "spellChecking": false, "attachmentView": "strip", "scrollToBottomOnSend": true, "showMachineLoadWarnings": true }
+/// "agentPane": { "showContextUsage": true, "composerRing": "context", "showDictation": true, "spellChecking": false, "attachmentView": "inline", "scrollToBottomOnSend": true, "showMachineLoadWarnings": true }
 /// ```
 ///
 /// `showContextUsage`: the context usage ring beside the model. The ring's right-click hides it,
@@ -31,8 +31,8 @@ import CmuxNextDesign
 /// w, b, e, 0, $, x, dd, u). It is off by default and never steals a key when off
 /// (webviews composer/vimKeys.ts).
 /// `attachmentView`: how pictures and files show in every composer and in sent messages, `inline`
-/// (each in the text where it was added, as Messages does), `strip` (in a row; the default) or
-/// `both` (an older value; the page reads it as `strip`). The last write wins, from Settings, the
+/// (each in the text where it was added, as Messages does; the default), `strip` (in a row) or
+/// `both` (an older value; the page reads it as `inline`). The last write wins, from Settings, the
 /// composer's right-click or a sent message's (webviews composerSettings.ts). Only the look: a
 /// draft's text, its attachments and their order are the same in all.
 /// `scrollToBottomOnSend`: when enabled, sending while reading up jumps to the newest row (the
@@ -80,9 +80,6 @@ public nonisolated struct AgentPaneComposerSetting: Sendable, Hashable {
     public var emptyChatComposerPosition = Self.emptyChatComposerPositionDefault
     public var composerPlaceholder = Self.composerPlaceholderDefault
     public var followUpMode = Self.followUpModeDefault
-    /// `developerTools.overloadNotice` (``HostOverloadNoticeSetting``, Settings > Advanced >
-    /// Developer Tools; off by default): the chat's "This Mac is overloaded" banner.
-    public var showOverloadNotice = HostOverloadNoticeSetting.fallback
     /// `agentPane.savedPrompts`, checked here only: acpmux reads it from cmux.json at each list
     /// (crates/acpmux/src/prompts.rs) and serves it to the page, so it is not in `pageValue`.
     public var savedPrompts = Self.savedPromptsDefault
@@ -95,7 +92,7 @@ public nonisolated struct AgentPaneComposerSetting: Sendable, Hashable {
 
     public static let fallback = AgentPaneComposerSetting()
 
-    /// The page's value (the `composer` host event): `{showContextUsage, composerRing, showDictation, dictationSource, dictationShortcut, spellChecking, composerVimKeys, attachmentView, scrollToBottomOnSend, showMachineLoadWarnings, newChatsIn, composerLook, emptyChatComposerPosition, composerPlaceholder, followUpMode, showOverloadNotice, reasoningSlider, reasoningSliderStyle}`.
+    /// The page's value (the `composer` host event): `{showContextUsage, composerRing, showDictation, dictationSource, dictationShortcut, spellChecking, composerVimKeys, attachmentView, scrollToBottomOnSend, showMachineLoadWarnings, newChatsIn, composerLook, emptyChatComposerPosition, composerPlaceholder, followUpMode, reasoningSlider, reasoningSliderStyle}`.
     public var pageValue: JSONValue {
         [
             "showContextUsage": .bool(showContextUsage),
@@ -114,7 +111,6 @@ public nonisolated struct AgentPaneComposerSetting: Sendable, Hashable {
             "emptyChatComposerPosition": .string(emptyChatComposerPosition.rawValue),
             "composerPlaceholder": .string(composerPlaceholder),
             "followUpMode": .string(followUpMode.rawValue),
-            "showOverloadNotice": .bool(showOverloadNotice),
             "reasoningSlider": .bool(reasoningSlider),
             "reasoningSliderStyle": .string(reasoningSliderStyle)
         ]

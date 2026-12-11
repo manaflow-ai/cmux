@@ -53,6 +53,27 @@ class Verdict(unittest.TestCase):
         flows["switch"] = {"max_gap_ms": 0, "max_ms": 300}
         self.assertEqual(bench.verdict(report(flows=flows))[:2], ("fail", 1))
 
+    def test_budget_scales_with_measured_host_contention(self):
+        # Under a reservation on a shared Mac the budget is 250 ms x contention: 400 ms at 2x passes, 400 ms idle fails.
+        flows = report()["flows"]
+        flows["switch"] = {"max_gap_ms": 400, "max_ms": 0, "contention": 2.0}
+        self.assertEqual(bench.verdict(report(flows=flows))[:2], ("pass", 0))
+        flows["switch"] = {"max_gap_ms": 400, "max_ms": 0, "contention": 1.0}
+        self.assertEqual(bench.verdict(report(flows=flows))[:2], ("fail", 1))
+
+    def test_contention_is_capped_so_a_beach_ball_still_fails(self):
+        flows = report()["flows"]
+        flows["flush"] = {"max_gap_ms": 2400, "max_ms": 0, "contention": 50.0}
+        name, code, reasons = bench.verdict(report(flows=flows))
+        self.assertEqual((name, code), ("fail", 1))
+        self.assertIn("x host contention 3.0", reasons[0])
+
+    def test_contention_factor_is_the_clamped_median(self):
+        self.assertEqual(bench.contention_factor([]), 1.0)
+        self.assertEqual(bench.contention_factor([0.5, 0.9]), 1.0)
+        self.assertEqual(bench.contention_factor([1.0, 2.0, 9.0]), 2.0)
+        self.assertGreater(bench.spin_ratio(0.005), 0.9)  # wall over CPU time: ~1 idle, clock granularity aside
+
     def test_blind_when_probe_unseen(self):
         name, code, _ = bench.verdict(report(probe={"seen_ms": 0}))
         self.assertEqual((name, code), ("blind", 2))
@@ -119,8 +140,11 @@ class Config(unittest.TestCase):
         self.assertGreaterEqual(size, 160_000)
         self.assertLess(size, 200_000)
 
-    def test_big_config_names_a_chief_mascot(self):
-        self.assertEqual(bench.big_config(1_000)["home"]["chiefPetMascot"], "fox")
+    def test_big_config_keeps_current_settings_and_bench_shape(self):
+        config = bench.big_config(1_000)
+        self.assertEqual(config["appearance"]["backgroundOpacity"], 1)
+        self.assertIn("bench", config)
+        self.assertEqual(config["bench"]["key0"]["title"], "bench 0")
 
 
 class GateStep(unittest.TestCase):
@@ -142,7 +166,7 @@ class GateStep(unittest.TestCase):
                        DETACH="1", REPORT_CHECK="cmux-next scale fixture (fleet)", CONTROLLER="",
                        LOCAL_CLIENT_ONLY="0", BUILD_FIRST="1", ARGS_FILE=str(Path(d, "args")))
             env.update(extra)
-            r = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True)
+            r = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             return r, summary.read_text() if summary.exists() else ""
 
     def test_queue_timeout_passes_open(self):

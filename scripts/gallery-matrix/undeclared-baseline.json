@@ -313,10 +313,6 @@
       "count": 1,
       "issue": "https://github.com/manaflow-ai/cmuxterm-hq/issues/25939"
     },
-    "agent-pane.composer#agent-home": {
-      "count": 2,
-      "issue": "https://github.com/manaflow-ai/cmuxterm-hq/issues/25939"
-    },
     "agent-pane.composer#attach-screenshot": {
       "count": 1,
       "issue": "https://github.com/manaflow-ai/cmuxterm-hq/issues/13423"
@@ -883,10 +879,6 @@
     },
     "agent-pane.new-tab#composer-template-holds-its-place": {
       "count": 4,
-      "issue": "https://github.com/manaflow-ai/cmuxterm-hq/issues/13423"
-    },
-    "agent-pane.new-tab#fix-from-link-error": {
-      "count": 1,
       "issue": "https://github.com/manaflow-ai/cmuxterm-hq/issues/13423"
     },
     "agent-pane.new-tab#style-switch": {

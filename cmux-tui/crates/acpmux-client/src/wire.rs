@@ -308,13 +308,59 @@ pub fn validate_mirror_view(view: Option<ListView>) -> Result<(), FrameError> {
     Ok(())
 }
 
+/// The newest v2 wire protocol this build speaks.
+pub const PROTOCOL: u16 = 2;
+/// The oldest v2 wire protocol this build still speaks.
+pub const MIN_PROTOCOL: u16 = 2;
+/// The optional v2 features this build serves or uses. A name the other side does not know is
+/// ignored, never refused, so either side can add one without a lockstep release.
+pub const CAPABILITIES: &[&str] = &[];
+
+/// The protocol both sides speak: the newest one in both `[min, max]` ranges, or `None` when the
+/// ranges do not meet. A peer from before ranges sent only `protocol`, which is then both ends.
+pub fn negotiate_protocol(peer_min: Option<u16>, peer_max: u16) -> Option<u16> {
+    let peer_min = peer_min.unwrap_or(peer_max).min(peer_max);
+    let chosen = peer_max.min(PROTOCOL);
+    (chosen >= peer_min.max(MIN_PROTOCOL)).then_some(chosen)
+}
+
+/// The capabilities in `theirs` that this build also has, in this build's order.
+pub fn shared_capabilities(theirs: &[String]) -> Vec<String> {
+    CAPABILITIES
+        .iter()
+        .filter(|ours| theirs.iter().any(|t| t == *ours))
+        .map(|ours| (*ours).to_owned())
+        .collect()
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Hello {
     pub client_kind: String,
+    /// The newest protocol the client speaks.
     pub protocol: u16,
+    /// The oldest protocol the client speaks; absent from clients built before ranges, which
+    /// speak only `protocol`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_protocol: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub identity: Option<String>,
+    /// Optional features the client can use; unknown names are ignored.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
+}
+
+impl Hello {
+    /// This build's hello: its whole protocol range and capabilities.
+    pub fn ours(client_kind: impl Into<String>, identity: Option<String>) -> Self {
+        Self {
+            client_kind: client_kind.into(),
+            protocol: PROTOCOL,
+            min_protocol: Some(MIN_PROTOCOL),
+            identity,
+            capabilities: CAPABILITIES.iter().map(|c| (*c).to_owned()).collect(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -344,6 +390,25 @@ impl Default for Limits {
 pub struct HelloReply {
     pub daemon_id: String,
     pub limits: Limits,
+    /// The protocol the daemon chose from the client's range; a daemon from before ranges sends
+    /// none, and speaks only 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<u16>,
+    /// The capabilities both sides have; unknown names are ignored.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<String>,
+}
+
+impl HelloReply {
+    /// A reply that names no protocol or capability, as a daemon from before ranges sent.
+    pub fn new(daemon_id: impl Into<String>, limits: Limits) -> Self {
+        Self { daemon_id: daemon_id.into(), limits, protocol: None, capabilities: Vec::new() }
+    }
+
+    /// The protocol the connection speaks: the one named, else 2.
+    pub fn protocol(&self) -> u16 {
+        self.protocol.unwrap_or(2)
+    }
 }
 
 /// A request to perform one idempotent action on a chat.
@@ -824,6 +889,14 @@ fn is_zero(value: &usize) -> bool {
 // fields, which a `RawJson` cannot come through.
 impl<'de> Deserialize<'de> for ChatOp {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Known::<ChatOp>::deserialize(deserializer)?
+            .into_op::<D::Error>(&["row", "text", "patch", "queue", "presence"])
+    }
+}
+
+impl<'de> Deserialize<'de> for Known<ChatOp> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        type Op = ChatOp;
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Fields {
@@ -842,39 +915,36 @@ impl<'de> Deserialize<'de> for ChatOp {
         }
         let fields = Fields::deserialize(deserializer)?;
         let seq = fields.seq;
-        match fields.op.as_str() {
-            "row" => Ok(Self::Row {
+        Ok(Known(match fields.op.as_str() {
+            "row" => Ok(Op::Row {
                 seq: seq.ok_or_else(|| D::Error::missing_field("seq"))?,
                 row: fields.row.ok_or_else(|| D::Error::missing_field("row"))?,
                 body_len: fields.body_len,
             }),
-            "text" => Ok(Self::Text {
+            "text" => Ok(Op::Text {
                 seq: seq.ok_or_else(|| D::Error::missing_field("seq"))?,
                 row_id: fields.row_id.ok_or_else(|| D::Error::missing_field("rowId"))?,
                 text: fields.text.ok_or_else(|| D::Error::missing_field("text"))?,
             }),
-            "patch" => Ok(Self::Patch {
+            "patch" => Ok(Op::Patch {
                 seq: seq.ok_or_else(|| D::Error::missing_field("seq"))?,
                 row: fields.row.ok_or_else(|| D::Error::missing_field("row"))?,
             }),
-            "queue" => Ok(Self::Queue {
+            "queue" => Ok(Op::Queue {
                 seq: seq.ok_or_else(|| D::Error::missing_field("seq"))?,
                 entry: fields.entry,
                 removed: fields.removed,
                 count: fields.count.ok_or_else(|| D::Error::missing_field("count"))?,
                 head: fields.head,
             }),
-            "presence" => Ok(Self::Presence {
+            "presence" => Ok(Op::Presence {
                 participants: fields
                     .participants
                     .ok_or_else(|| D::Error::missing_field("participants"))?,
                 trimmed: fields.trimmed.unwrap_or_default(),
             }),
-            other => Err(D::Error::unknown_variant(
-                other,
-                &["row", "text", "patch", "queue", "presence"],
-            )),
-        }
+            _ => Err(fields.op),
+        }))
     }
 }
 
@@ -886,6 +956,9 @@ pub struct ChatDelta {
     pub sid: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay: Option<ReplayMark>,
+    /// Ops of a kind this client does not know, from a newer daemon, are skipped
+    /// ([`known_ops`]): the frame's other ops still apply.
+    #[serde(deserialize_with = "known_ops")]
     pub ops: Vec<ChatOp>,
 }
 
@@ -958,6 +1031,9 @@ pub struct DeltaFrame<T> {
     pub sid: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay: Option<ReplayMark>,
+    /// Ops of a kind this client does not know, from a newer daemon, are skipped
+    /// ([`known_ops`]): the frame's other ops still apply.
+    #[serde(deserialize_with = "known_ops", bound(deserialize = "T: Deserialize<'de>"))]
     pub ops: Vec<DeltaOp<T>>,
 }
 
@@ -1000,6 +1076,20 @@ pub enum DeltaOp<T> {
 // RawValue. This keeps opaque extension bytes on the original JSON decoder.
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for DeltaOp<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Known::<DeltaOp<T>>::deserialize(deserializer)?.into_op::<D::Error>(&[
+            "summary",
+            "gone",
+            "queue",
+            "origin",
+            "folder",
+            "folderGone",
+        ])
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Known<DeltaOp<T>> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        type Op<T> = DeltaOp<T>;
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase", bound(deserialize = "T: Deserialize<'de>"))]
         struct Fields<T> {
@@ -1017,21 +1107,21 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for DeltaOp<T> {
             folder: Option<String>,
         }
         let fields = Fields::<T>::deserialize(deserializer)?;
-        match fields.op.as_str() {
-            "summary" => Ok(Self::Summary {
+        Ok(Known(match fields.op.as_str() {
+            "summary" => Ok(Op::Summary {
                 seq: fields.seq,
                 summary: fields.summary.ok_or_else(|| D::Error::missing_field("summary"))?,
             }),
-            "gone" => Ok(Self::Gone {
+            "gone" => Ok(Op::Gone {
                 seq: fields.seq,
                 origin: fields.origin.ok_or_else(|| D::Error::missing_field("origin"))?,
                 chat_id: fields.chat_id.ok_or_else(|| D::Error::missing_field("chatId"))?,
             }),
-            "queue" => Ok(Self::Queue {
+            "queue" => Ok(Op::Queue {
                 seq: fields.seq,
                 bytes: fields.bytes.ok_or_else(|| D::Error::missing_field("bytes"))?,
             }),
-            "origin" => Ok(Self::Origin {
+            "origin" => Ok(Op::Origin {
                 seq: fields.seq,
                 origin: Origin {
                     id: fields.id.ok_or_else(|| D::Error::missing_field("id"))?,
@@ -1040,20 +1130,72 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for DeltaOp<T> {
                     extra: fields.extra,
                 },
             }),
-            "folder" => Ok(Self::Folder {
+            "folder" => Ok(Op::Folder {
                 seq: fields.seq,
                 row: fields.row.ok_or_else(|| D::Error::missing_field("row"))?,
             }),
-            "folderGone" => Ok(Self::FolderGone {
+            "folderGone" => Ok(Op::FolderGone {
                 seq: fields.seq,
                 origin: fields.origin.ok_or_else(|| D::Error::missing_field("origin"))?,
                 folder: fields.folder.ok_or_else(|| D::Error::missing_field("folder"))?,
             }),
-            other => Err(D::Error::unknown_variant(
-                other,
-                &["summary", "gone", "queue", "origin", "folder", "folderGone"],
-            )),
+            _ => Err(fields.op),
+        }))
+    }
+}
+
+/// One decoded op, or the name of an op kind this client does not know.
+///
+/// Leo: "ok well we need to add better gracefulness for all our various version changes".
+/// A daemon one release ahead may send an op kind this client was built before. Inside a frame's
+/// `ops` that op is skipped and logged ([`known_ops`]); a malformed op of a known kind still fails.
+struct Known<Op>(Result<Op, String>);
+
+impl<Op> Known<Op> {
+    fn into_op<E: serde::de::Error>(self, expected: &'static [&'static str]) -> Result<Op, E> {
+        self.0.map_err(|op| E::unknown_variant(&op, expected))
+    }
+}
+
+/// Decodes a frame's `ops`, skipping op kinds this client does not know.
+fn known_ops<'de, D, Op>(deserializer: D) -> Result<Vec<Op>, D::Error>
+where
+    D: Deserializer<'de>,
+    Known<Op>: Deserialize<'de>,
+{
+    struct Ops<Op>(std::marker::PhantomData<Op>);
+    impl<'de, Op> serde::de::Visitor<'de> for Ops<Op>
+    where
+        Known<Op>: Deserialize<'de>,
+    {
+        type Value = Vec<Op>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("a list of ops")
         }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<Op>, A::Error> {
+            let mut ops = Vec::with_capacity(seq.size_hint().unwrap_or(0).min(1024));
+            while let Some(Known(op)) = seq.next_element::<Known<Op>>()? {
+                match op {
+                    Ok(op) => ops.push(op),
+                    Err(kind) => note_skipped_op(&kind),
+                }
+            }
+            Ok(ops)
+        }
+    }
+    deserializer.deserialize_seq(Ops(std::marker::PhantomData))
+}
+
+/// Logs each skipped op kind once per process, by name only.
+fn note_skipped_op(kind: &str) {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    let Ok(mut seen) = SEEN.get_or_init(Default::default).lock() else { return };
+    if seen.len() < 64 && seen.insert(kind.chars().take(64).collect()) {
+        eprintln!(
+            "acpmux-client: skipped op {kind:?}: this client does not know it (daemon newer than client?)"
+        );
     }
 }
 
@@ -1287,3 +1429,7 @@ mod raw_delta_tests;
 #[cfg(test)]
 #[path = "wire_other_delta_tests.rs"]
 mod other_delta_tests;
+
+#[cfg(test)]
+#[path = "wire_skew_tests.rs"]
+mod skew_tests;

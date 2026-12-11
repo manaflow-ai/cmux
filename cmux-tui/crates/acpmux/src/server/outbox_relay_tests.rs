@@ -42,7 +42,9 @@ impl MeshHub for FakeHub {
         &'a self,
         _: &'a Heartbeat,
     ) -> BoxFuture<'a, Result<HeartbeatReply, HubError>> {
-        Box::pin(async { Ok(HeartbeatReply { daemon_id: "inst_a".into(), ttl_seconds: 90 }) })
+        Box::pin(async {
+            Ok(HeartbeatReply { daemon_id: "inst_a".into(), ttl_seconds: 90, ..Default::default() })
+        })
     }
 
     fn send<'a>(&'a self, message: &'a OutMessage) -> BoxFuture<'a, Result<Receipt, HubError>> {
@@ -132,7 +134,9 @@ fn request(target: &str, prompt_id: &str) -> Value {
     json!({"request": {
         "sessionId": target,
         "prompt": [{"type": "text", "text": "from a lane VM"}],
-        "_meta": {"acpmux": {"promptId": prompt_id}},
+        // One text to many far sessions is what these tests send; the script fan-out guard
+        // (`script_fanout.rs`, tested in `script_fanout_tests.rs`) would refuse the ninth.
+        "_meta": {"acpmux": {"promptId": prompt_id, "fanoutOk": true}},
     }})
 }
 
@@ -245,6 +249,7 @@ async fn a_delivery_that_may_have_reached_the_peer_is_never_relayed() {
             relay_post: None,
             relay_unreached: false,
             direct_maybe: false,
+            broker_maybe: false,
             open_on_peer: false,
             pin: None,
             proof: None,
@@ -316,6 +321,7 @@ fn an_attempt_on_the_peer_link_is_saved_as_maybe_sent_until_the_link_refuses_it(
         relay_post: None,
         relay_unreached: false,
         direct_maybe: false,
+        broker_maybe: false,
         open_on_peer: false,
         pin: None,
         proof: None,

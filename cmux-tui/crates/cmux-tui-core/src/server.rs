@@ -43,7 +43,6 @@ use ghostty_vt::KittyReplayState;
 use ghostty_vt::{KeyAction, Mods, sys};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::Digest;
 #[cfg(test)]
 use tungstenite::WebSocket;
 use zeroize::Zeroize;
@@ -94,7 +93,7 @@ use crate::{
     PairingDecision, PaneId, ScreenId, SplitDir, SplitId, SurfaceId, SurfaceKind,
     ViewportWidthError, WorkspaceId, WorkspaceMutation, ZoomMode,
 };
-// `Node`: only the tests below `server` build layout nodes; `node_json` is in `tree_wire`.
+// `Node`: only tests below `server` build layout nodes; `node_json` is in `tree_wire`.
 #[cfg(test)]
 use crate::Node;
 #[cfg(test)]
@@ -122,7 +121,7 @@ mod window_title;
 use window_title::sanitize_window_title;
 pub use window_title::window_title_osc;
 #[path = "server/loopback_forward.rs"]
-mod loopback_forward;
+pub mod loopback_forward;
 pub use loopback_forward::{
     AuditReporter as LoopbackAuditReporter, LOOPBACK_FORWARD_CAPABILITY, LoopbackForwardPolicy,
 };
@@ -140,13 +139,11 @@ mod agent_cli_job;
 #[cfg(unix)]
 mod agent_inventory;
 #[cfg(unix)]
-pub(crate) mod agent_session_attach;
+pub mod agent_session_attach;
 #[cfg(unix)]
 mod machine_chats;
 #[cfg(unix)]
 mod mobile_chat;
-#[cfg(unix)]
-pub(crate) use agent_session_attach::agent_session_link::chat_marks::ChatMarkError;
 #[cfg(unix)]
 pub use agent_session_attach::{
     AGENT_SESSION_ATTACH_CAPABILITY, AGENT_SESSION_FOLDERS_CAPABILITY,
@@ -176,19 +173,16 @@ mod command_args;
 #[cfg(unix)]
 mod fs_wire;
 mod input_qos;
-#[cfg(unix)]
-mod projection_away;
-#[cfg(all(test, target_os = "macos"))]
-pub(crate) use input_qos::current_thread_qos as current_input_thread_qos;
-pub(crate) use input_qos::raise_this_thread as raise_input_thread_qos;
 mod line_connection;
 mod line_value;
+#[cfg(unix)]
+mod projection_away;
 pub(crate) mod tree_reply_text;
 use command_args::{
     parse_direction, parse_split_dir, parse_zoom_mode, present_nullable, workspace_mutation,
 };
 mod origin_gate;
-mod orphan_shutdown;
+pub mod orphan_shutdown;
 mod owner_keepers;
 mod page_router;
 pub use orphan_shutdown::stop_orphaned_owner;
@@ -227,10 +221,12 @@ use resource_trust::{
     trusted_local_resource_client,
 };
 mod api_revision_wire;
+#[cfg(unix)]
+mod carrier_role;
 mod conversation_tabs_wire;
 mod conversations;
 mod detached_terminals;
-mod feed_client_ops;
+pub mod feed_client_ops;
 mod feed_local;
 mod feed_places;
 #[cfg(unix)]
@@ -239,11 +235,6 @@ mod frontend_browser_history;
 mod history_search;
 mod icon_assets;
 mod launch_snapshot;
-pub(crate) use launch_snapshot::{
-    LAUNCH_SNAPSHOT_FILE, LaunchSnapshotFlush, MAX_LAUNCH_SNAPSHOT_BYTES,
-};
-#[cfg(unix)]
-mod carrier_role;
 #[cfg(unix)]
 mod native_owner;
 mod new_screen;
@@ -254,7 +245,7 @@ mod personal;
 mod phone_carrier;
 #[cfg(unix)]
 mod remote_entry;
-mod remote_relay;
+pub mod remote_relay;
 mod remote_terminal_tabs_wire;
 #[cfg(test)]
 use remote_relay::handle_connection_message;
@@ -287,7 +278,7 @@ mod command_history;
 mod floating_panes;
 mod page_credential;
 mod page_files;
-mod page_listener;
+pub mod page_listener;
 pub use page_files::page_bundle_dir;
 pub use page_listener::{PageListenerOpener, WS_LISTEN_CAPABILITY, WS_LISTEN_ORIGINS_CAPABILITY};
 mod responses;
@@ -301,7 +292,7 @@ mod tab_create_wire;
 mod tab_park;
 mod tab_restart;
 mod websocket_listener;
-use crate::tree_wire::{node_json, screen_json, tree_json};
+use crate::tree_wire::{node_json, tree_json};
 pub(crate) use cmd_subscribe::AGENT_PRESENCE_REPLAY_CAPABILITY;
 pub(crate) use cmd_subscribe::SCREEN_DEVICE_IDENTITY_CAPABILITY;
 pub(crate) use cmd_subscribe::SUBSCRIBE_SCROLL_ON_ATTACH_CAPABILITY;
@@ -354,7 +345,7 @@ pub use capabilities::{
 mod daemon_build;
 #[cfg(test)]
 use crate::socket_path::default_socket_path_in_runtime_dir;
-#[cfg(unix)]
+#[cfg(all(unix, test))]
 pub(crate) use crate::socket_path::unix_socket_path_fits;
 pub use crate::socket_path::{
     default_socket_path, try_default_socket_path, try_default_socket_path_in_base,
@@ -381,11 +372,15 @@ mod url_open;
 use capabilities::advertised_capabilities;
 use capabilities::identify_capabilities;
 use cmd_panes::LayoutSizeWire;
-/// Maximum JSON payload accepted on the Unix JSON-lines control socket.
+/// Max JSON payload on the Unix JSON-lines control socket.
 const MAX_JSON_LINE_BYTES: usize = crate::REMOTE_CLIENT_MESSAGE_MAX_BYTES;
 const WORKSPACE_REGISTRY_CAPABILITY: &str = "workspace-registry-v1";
 pub const GUARDED_BROWSER_POINTER_CAPABILITY: &str = "browser-pointer-frame-guard-v1";
 pub const DAEMON_HANDOFF_FORCE_CAPABILITY: &str = "daemon-handoff-force-v1";
+/// `--take-over-from PID:GENERATION`: a new owner takes this owner's
+/// listener and session warm (`server/takeover.rs`, RFD 0082 path 4).
+#[cfg(unix)]
+pub const DAEMON_TAKEOVER_CAPABILITY: &str = "daemon-takeover-v1";
 pub const VIEWPORT_SPLITS_CAPABILITY: &str = "viewport-splits-v1";
 pub const VIEWPORT_COLUMN_RESIZE_CAPABILITY: &str = "viewport-column-resize-v1";
 /// `set-layout-sizes`: a resize gesture's divider values as one change (R-DAEMON-STATE DESIGN 2.10.1).
@@ -657,7 +652,9 @@ pub use frontend_browser_history::{
 /// `move-tab-to-column`, `move-tab-to-new-workspace`, layout undo for
 /// same-screen drags, and a client `transaction` id echoed in `tab-changed`.
 pub const TAB_DRAG_CAPABILITY: &str = "tab-drag-v1";
-pub use split_respawn::{TAB_SPLIT_KEEP_FOCUS_CAPABILITY, TAB_SPLIT_RESPAWN_CAPABILITY};
+pub use split_respawn::{
+    TAB_SPLIT_CLIENT_PANE_CAPABILITY, TAB_SPLIT_KEEP_FOCUS_CAPABILITY, TAB_SPLIT_RESPAWN_CAPABILITY,
+};
 pub use tab_column::{TAB_COLUMN_CLIENT_PANE_CAPABILITY, TAB_COLUMN_RESPAWN_CAPABILITY};
 /// Optional `name` on `move-tab-to-new-workspace`: the new workspace takes
 /// it in the same commit (else the default `workspace-N`).
@@ -766,9 +763,6 @@ pub fn api_revision_compat() -> &'static cmux_api_compat::Compat {
 #[cfg(test)]
 use crate::protocol_key::PROTOCOL_KEY_TEXT_MAX_BYTES;
 pub use crate::protocol_key::ProtocolKeyInput;
-pub(crate) use crate::protocol_key::{
-    decode_terminal_host_clear_history, encode_terminal_host_clear_history,
-};
 
 mod wire_values;
 use wire_values::{default_renderer_capability_ttl_ms, json_line_payload_len, machine_usage_json};
@@ -1072,6 +1066,12 @@ enum Command {
         /// Checked under the handoff reservation, which refuses new clients.
         #[serde(default)]
         if_idle: bool,
+        /// A replacement owner's private side socket, next to the session
+        /// socket: once the handoff commits, the listening socket goes there
+        /// instead of closing, so the socket file never goes missing
+        /// (`server/takeover.rs`, RFD 0082 path 4). Older owners ignore it.
+        #[serde(default)]
+        hand_listener_to: Option<PathBuf>,
     },
     Ping,
     SetClientInfo {
@@ -1222,12 +1222,15 @@ enum Command {
     },
     ClearWindowTitle,
     /// `known`, `limit` and `after`: server/list_workspaces_page.rs; `since`:
-    /// server/list_workspaces_delta.rs.
+    /// server/list_workspaces_delta.rs; `snapshot`: server/list_workspaces_snapshot.rs.
     ListWorkspaces {
         known: Option<cmd_workspaces::KnownTree>,
         limit: Option<usize>,
         after: Option<usize>,
         since: Option<list_workspaces_delta::DeltaCursor>,
+        /// `list-workspaces-snapshot-v1` (server/list_workspaces_snapshot.rs): with `limit`,
+        /// `true` takes a snapshot for this page and the later ones, an id names it.
+        snapshot: Option<list_workspaces_snapshot::SnapshotParam>,
     },
     GetFrontendProjection {
         frontend: String,
@@ -1464,6 +1467,11 @@ enum Command {
         terminal_id: Option<String>,
         #[serde(default, deserialize_with = "present_nullable")]
         command: Option<Option<String>>,
+    },
+    /// OSC 7577 records (docs/program-resume.md) of one terminal or all; never a token.
+    ProgramResumeRecords {
+        #[serde(default)]
+        terminal_id: Option<String>,
     },
     /// The newest command the shell of one live terminal finished (OSC 133),
     /// named by exactly one of a PTY `surface` or a stable `terminal_id`;
@@ -1806,6 +1814,8 @@ enum Command {
         ratio: f32,
         #[serde(default)]
         transaction: Option<u64>,
+        #[serde(default)]
+        expected_layout_revision: Option<u64>,
     },
     /// `split-divider-visibility-v1`: hide (`visible` false) or show the
     /// divider of split `split`. The screen's layout lists hidden dividers
@@ -1821,6 +1831,8 @@ enum Command {
         width: f32,
         #[serde(default)]
         transaction: Option<u64>,
+        #[serde(default)]
+        expected_layout_revision: Option<u64>,
     },
     /// `layout-sizes-batch-v1`: the divider values one resize gesture ends with (a key trade's two widths, a drag
     /// release's widths and ratios) as one change of the resize transaction `transaction`: one commit and one undo
@@ -1828,6 +1840,8 @@ enum Command {
     SetLayoutSizes {
         values: Vec<LayoutSizeWire>,
         transaction: u64,
+        #[serde(default)]
+        expected_layout_revision: Option<u64>,
     },
     /// `dock-columns-v1`: pin or unpin the viewport column containing
     /// `pane`. `edge`, `mode` and `role` (`dock-column-role-v1`) stay strings
@@ -1968,6 +1982,8 @@ enum Command {
         #[serde(default)]
         ratio: Option<f32>,
         #[serde(default)]
+        sizing: Option<crate::SplitSizingPolicy>,
+        #[serde(default)]
         transaction: Option<String>,
     },
     MoveTabGroupToColumn {
@@ -2000,6 +2016,8 @@ enum Command {
         group: String,
         #[serde(default)]
         end_terminals: bool,
+        #[serde(default)]
+        close_sizing: Option<crate::CloseSizingPolicy>,
     },
     ListSavedTabGroups,
     SaveTabGroup {
@@ -2051,20 +2069,7 @@ enum Command {
         transaction: Option<String>,
     },
     /// Drop a tab on a pane edge: a new split beside `pane` holding the tab.
-    MoveTabToSplit {
-        surface: SurfaceId,
-        pane: PaneId,
-        edge: String,
-        #[serde(default)]
-        ratio: Option<f32>,
-        #[serde(default)]
-        respawn: Option<SplitRespawnRequest>,
-        /// `tab-split-keep-focus-v1`: the focused pane stays focused.
-        #[serde(default)]
-        keep_focus: bool,
-        #[serde(default)]
-        transaction: Option<String>,
-    },
+    MoveTabToSplit(split_respawn::MoveTabToSplitParams),
     /// Drop a tab between strip columns: a new column holding the tab.
     MoveTabToColumn(tab_column::MoveTabToColumnParams),
     NewRow(rows::NewRowParams),
@@ -2438,6 +2443,8 @@ enum Command {
     /// Close one tab.
     CloseSurface {
         surface: SurfaceId,
+        #[serde(default)]
+        close_sizing: Option<crate::CloseSizingPolicy>,
     },
     /// Close several tab placements in one durable commit. With
     /// `end_terminals`, also end every terminal whose views all close and that is not kept.
@@ -2447,9 +2454,10 @@ enum Command {
         end_terminals: bool,
         #[serde(default)]
         transaction: Option<String>,
-        /// `close-reason-v1`: `session_end` keeps the close out of closed history.
         #[serde(default)]
         reason: Option<crate::mux::CloseReason>,
+        #[serde(default)]
+        close_sizing: Option<crate::CloseSizingPolicy>,
         #[serde(flatten)]
         mutation: MutationRequest,
     },
@@ -2458,6 +2466,8 @@ enum Command {
         pane: PaneId,
         #[serde(default)]
         end_terminals: bool,
+        #[serde(default)]
+        close_sizing: Option<crate::CloseSizingPolicy>,
     },
     CloseScreen {
         screen: ScreenId,
@@ -2714,7 +2724,7 @@ impl Command {
             | Self::TerminalPorts { surface }
             | Self::MoveTab { surface, .. }
             | Self::MoveTabToWorkspace { surface, .. }
-            | Self::CloseSurface { surface }
+            | Self::CloseSurface { surface, .. }
             | Self::RenameSurface { surface, .. }
             | Self::ResizeSurface { surface, .. }
             | Self::ResizeAttachedView { surface, .. }
@@ -2735,33 +2745,6 @@ impl Command {
             | Self::GetHostSizePolicy { surface } => *surface,
             _ => None,
         }
-    }
-
-    fn is_clear_history(&self) -> bool {
-        matches!(self, Self::ClearHistory { .. })
-    }
-
-    fn can_overtake_clear_barrier(&self) -> bool {
-        matches!(
-            self,
-            Self::ClearHistory { .. }
-                | Self::Send(_)
-                | Self::SendKey { .. }
-                | Self::BrowserFramePresented { .. }
-                | Self::BrowserMouse { .. }
-                | Self::BrowserMouseGuarded { .. }
-                | Self::BrowserWheel { .. }
-                | Self::BrowserWheelGuarded { .. }
-                | Self::BrowserKey { .. }
-                | Self::BrowserKeyPress { .. }
-                | Self::BrowserInsertText { .. }
-                | Self::BrowserNavigate { .. }
-                | Self::BrowserBack { .. }
-                | Self::BrowserForward { .. }
-                | Self::BrowserReload { .. }
-                | Self::BrowserActivate { .. }
-                | Self::ScrollSurface { .. }
-        )
     }
 }
 
@@ -3094,12 +3077,19 @@ use client_registry::{
 mod client_registry_views;
 
 mod listen;
+#[cfg(unix)]
+pub use listen::take_over_session_socket;
 pub use listen::{
     BoundSocket, PendingServer, START_LOCK_DEADLINE, SocketStartLock, bind_session_socket,
     connect_session_socket, prepare_socket_parent, remove_socket_start_lock, serve, serve_bound,
     serve_paused, socket_start_lock_path, verify_session_socket_directory,
 };
+pub(crate) mod listener_handed;
 mod restoring;
+#[cfg(unix)]
+mod takeover;
+#[cfg(unix)]
+pub use takeover::TakeOver;
 mod terminal_admission;
 #[cfg(all(test, unix))]
 use listen::still_at_path;
@@ -3137,10 +3127,12 @@ use journal_stream::run_session_journal_stream;
 use session_event_stream::run_session_event_stream;
 
 mod git_lane;
+pub mod hooks;
+pub(crate) use hooks::hooks;
 mod resource_waits;
 use resource_waits::start_resource_wait;
 mod resource_clients;
-pub(crate) use resource_clients::public_client_id;
+pub(crate) use crate::client_public_id::public_client_id;
 use resource_clients::{
     browser_cells_for_pixels, browser_pixels_for_cells, prepare_resource_client_detach,
     resource_browser_surface, resource_browser_viewer_release, resource_browser_viewer_resize,
@@ -3149,7 +3141,7 @@ use resource_clients::{
     resource_session_id, resource_session_snapshot, resource_terminal_surface,
     resource_terminal_viewer_release, resource_terminal_viewer_resize,
 };
-mod resource_attach;
+pub(crate) mod resource_attach;
 #[cfg(test)]
 use resource_attach::browser_resource_frame;
 use resource_attach::{
@@ -3206,7 +3198,7 @@ fn layout_request_to_spec(layout: LayoutRequest) -> anyhow::Result<LayoutSpec> {
     }
 }
 
-use tree_json::{ShortIds, pane_json, tree_delta_json};
+use tree_json::tree_delta_json;
 // Tests below `server` build trees through these; the daemon reaches them via `tree_wire`.
 #[cfg(test)]
 use tree_json::{tree_entity_json, workspaces_json};
@@ -3224,9 +3216,9 @@ fn get_surface(mux: &Mux, id: SurfaceId) -> anyhow::Result<Arc<crate::Surface>> 
 
 /// [`get_surface`] that never starts a parked tab (closing one).
 fn get_surface_without_start(mux: &Mux, id: SurfaceId) -> anyhow::Result<Arc<crate::Surface>> {
-    mux.surface(id)
-        .filter(|surface| !surface.is_dead())
-        .ok_or_else(|| anyhow::anyhow!("unknown surface {id}"))
+    mux.surface(id).filter(|surface| !surface.is_dead()).ok_or_else(|| {
+        responses::unknown_surface(id, mux.with_state(|state| state.pane_of(id).is_some()))
+    })
 }
 
 fn require_pty(surface: &crate::Surface) -> anyhow::Result<()> {
@@ -3278,10 +3270,17 @@ fn handle_command(
 }
 
 mod command_dispatch;
+mod command_dispatch_layout;
 use command_dispatch::handle_command_with_cancellation;
 
 /// Remove the socket file (call on clean shutdown).
 pub fn cleanup(path: &Path) {
+    // Handed to a replacement owner (`takeover.rs`): the file is its; tell
+    // it the session is free instead.
+    #[cfg(unix)]
+    if takeover::release(path) {
+        return;
+    }
     let _ = std::fs::remove_file(path);
 }
 
@@ -3296,6 +3295,10 @@ mod agent_session_attach_tests;
 #[cfg(all(test, unix))]
 #[path = "server/agent_session_start_phone_tests.rs"]
 mod agent_session_start_phone_tests;
+
+#[cfg(all(test, unix))]
+#[path = "server/agent_session_start_app_tab_tests.rs"]
+mod agent_session_start_app_tab_tests;
 
 #[cfg(all(test, unix))]
 #[path = "server/agent_session_credentials_tests.rs"]
@@ -3407,6 +3410,4 @@ mod tests;
 mod cloud_api;
 #[cfg(unix)]
 mod cloud_repos;
-#[cfg(unix)]
-mod cloud_runs;
 mod language_packs_op;

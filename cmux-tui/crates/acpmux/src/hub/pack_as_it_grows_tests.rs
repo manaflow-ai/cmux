@@ -147,8 +147,15 @@ async fn a_growing_log_has_its_pack_sealed_unasked_and_no_append_waits_for_it() 
     let first = sealed_by_worker(&hub, id, 2).await;
     assert!(first.segments.iter().take(2).all(|s| s.raw >= 4 << 20));
 
-    // Past a third mark: extended from the sealed end.
+    // Past a third mark: extended from the sealed end. The turn is held across the growth, as
+    // in (c): the mark's seal runs once every record is stored. Unheld, it can run at the mark
+    // itself, packing only the records stored by then (the module docs: "one whose append is
+    // under way waits for the next seal"), and its third segment fills only at the next mark,
+    // 4 MiB on, which this log never reaches ("2 sealed of 3" under CI load).
+    let held = PackTurn::take(id);
     grow(&hub, &session, &sessions, (12 << 20) + (1 << 20), &mut text);
+    assert_eq!(sealed(&manifest(&hub, id)), 2, "nothing more sealed while the turn is held");
+    drop(held);
     sealed_by_worker(&hub, id, 3).await;
     // Once more by hand, so the pack covers every record appended.
     let last = hub.seal_pack(id).unwrap().unwrap();
@@ -420,6 +427,7 @@ fn a_whole_pack_runs_in_pieces_and_is_the_one_pass_pack() {
 /// process's peak memory (VmHWM).
 #[test]
 #[ignore]
+#[cfg(unix)]
 fn duress_whole_pack_of_a_real_chat() {
     // A copy of a real chat (`ACPMUX_DURESS_SESSION`), or one grown here to
     // `ACPMUX_DURESS_SYNTH_MB` with `ACPMUX_DURESS_SEGMENT_MB` log segments (CI has no real chat).
@@ -437,9 +445,12 @@ fn duress_whole_pack_of_a_real_chat() {
     let sessions = root.path().join("sessions");
     std::fs::create_dir_all(&sessions).unwrap();
     // The store refuses a group-writable ancestor; the temp folder takes the umask.
-    use std::os::unix::fs::PermissionsExt;
-    for d in [root.path(), sessions.as_path()] {
-        std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for d in [root.path(), sessions.as_path()] {
+            std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
     }
     let segment: u64 = std::env::var("ACPMUX_DURESS_SEGMENT_MB")
         .map_or(LOG_SEGMENT, |v| v.parse::<u64>().unwrap() << 20);

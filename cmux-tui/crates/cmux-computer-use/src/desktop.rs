@@ -741,6 +741,13 @@ pub trait Desktop: Send + Sync {
     fn displays(&self) -> DResult<Vec<crate::displays::Display>> {
         Err(DesktopError::Unsupported("this desktop does not list displays".into()))
     }
+
+    /// Show Window (the person's ask, from the cmux menu bar): raises the
+    /// window within its app, without activating the app (the cmux app does
+    /// that). The window's process.
+    fn raise_window(&self, _window_id: &str) -> DResult<u32> {
+        Err(DesktopError::Unsupported("this desktop cannot raise a window".into()))
+    }
 }
 
 pub mod fake;

@@ -12,6 +12,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
+import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
 import type { CmuxCommand, CmuxCommandResult } from "../src/agent-session/acpmux/cmuxCommands";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
@@ -21,6 +22,9 @@ const { cmuxCommandRefusal, mergedCommands } = await importWithDom(
   () => import("../src/agent-session/acpmux/cmuxCommands"),
 );
 const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+// These tests read a pending attachment's chip at its place in the text: the inline view. The strip
+// view (the default since #55723) draws no chip in the text's hidden nodes since #65738.
+const { setComposerSettings } = await importWithDom(() => import("../src/agent-session/acpmux/composerSettings"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -92,6 +96,7 @@ beforeAll(() => {
     },
   });
   host = window.document.getElementById("root")!;
+  setComposerSettings({ attachmentView: "inline" });
 });
 
 afterEach(() => {
@@ -102,6 +107,7 @@ afterEach(() => {
 });
 
 afterAll(async () => {
+  setComposerSettings({ attachmentView: "inline" });
   await teardownDom(saved, { window: dom.window, scope });
 });
 
@@ -691,6 +697,21 @@ test("a paragraph the input method inserts with no Return key behind it adds a l
   expect({ sent, inserted, lines: lines(field) }).toEqual({ sent: [], inserted: false, lines: 2 });
 });
 
+// A composition whose end never reached the field (WebKit ended it on a replaced node) left the
+// field composing, and Dictation's "new paragraph" then did nothing: the guard above read it as an
+// input method's candidate confirmation. That one comes right after the input method's key; this
+// one comes long after the composition last showed life.
+test("Dictation's paragraph long after a composition that never ended adds a line and sends nothing", async () => {
+  const { field, sent } = await composer(working(), "What is Spotlight?");
+  await dispatch(field, new window.CompositionEvent("compositionstart", { bubbles: true }), 1_000);
+  const inserted = await dispatch(
+    field,
+    new window.InputEvent("beforeinput", { inputType: "insertParagraph", bubbles: true, cancelable: true }),
+    20_000,
+  );
+  expect({ sent, inserted, lines: lines(field) }).toEqual({ sent: [], inserted: false, lines: 2 });
+});
+
 test("a dictated message with paragraphs stays one draft until Return sends it once", async () => {
   const { field, sent } = await composer(chat(), "First paragraph");
   for (const inputType of ["insertParagraph", "insertLineBreak"])
@@ -749,14 +770,16 @@ test("Return with the command menu closed sends the typed /word", async () => {
 // mark the row chosen, else Return sent the half-typed prompt.
 test("Return picks the $ row the arrows chose instead of sending the half-typed prompt", async () => {
   const commands = [
-    { name: "browser-use", insert: "@browser-use ", description: "Browser use", source: "extension" as const },
+    // A skill: since #65999 the `/` and `$` menus list no tool rows (those come after `@`).
+    { name: "browser-notes", description: "Browser notes", source: "skill" as const },
   ];
   const { field, sent } = await composer(chat({ commands }), "open it with $brow");
   expect(host.querySelector("#acpmux-slash-menu")).not.toBeNull();
   await dispatch(field, key({ key: "ArrowDown" }));
   const proceeded = await dispatch(field, key({ key: "Enter", keyCode: 13 }));
   expect({ sent, proceeded }).toEqual({ sent: [], proceeded: false });
-  expect(field.textContent).toContain("@browser-use");
+  expect(field.textContent).toContain("browser-notes");
+  expect(field.textContent).not.toContain("$brow ");
 });
 
 test("Shift-Return adds a line and sends nothing", async () => {
@@ -765,6 +788,24 @@ test("Shift-Return adds a line and sends nothing", async () => {
   await dispatch(field, key({ key: "Enter", keyCode: 13, shiftKey: true }));
   expect({ sent, lines: lines(field) }).toEqual({ sent: [], lines: 2 });
 });
+
+for (const modifier of [
+  { name: "Shift-Return", shiftKey: true, altKey: false },
+  { name: "Option-Return", shiftKey: false, altKey: true },
+] as const) {
+  test(`${modifier.name} inside a table exits onto a new line below it and sends nothing`, async () => {
+    const { field, sent } = await composer(chat(), "| Col A | Col B |\n| --- | --- |\n| one | two |");
+    expect(field.querySelector("table")).not.toBeNull();
+    expect(field.querySelector(":scope > p")).toBeNull();
+    await dispatch(field, key({ key: "Enter", keyCode: 13, shiftKey: modifier.shiftKey, altKey: modifier.altKey }));
+    expect(sent).toEqual([]);
+    const below = field.querySelector(":scope > p");
+    expect(below).not.toBeNull();
+    const handle = field.closest<MarkdownFieldElement>(".acpmux-md-field")!.acpmuxMarkdownField!;
+    await act(async () => handle.insertTyped("after table"));
+    expect(handle.plainText()).toBe("Col A\nCol B\none\ntwo\nafter table");
+  });
+}
 
 // A turn can start a moment before the pane hears of it (another agent's message, a trigger, an
 // automatic retry). A Return sent then went without steer, so acpmux queued it behind that turn

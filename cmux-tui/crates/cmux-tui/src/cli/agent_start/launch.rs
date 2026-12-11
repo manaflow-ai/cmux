@@ -23,7 +23,8 @@ pub(super) const DEFAULT_LAUNCHER: &str = "claude";
 /// Shells whose `-c SCRIPT NAME ARGS…` sets `$0` and `$@` the POSIX way.
 const POSIX_SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh", "mksh"];
 /// The harnesses `resume` knows, in the order a launcher is searched.
-const HARNESSES: &[&str] = &["claude", "codex", "opencode", "gemini", "amp", "antigravity", "cursor"];
+const HARNESSES: &[&str] =
+    &["claude", "codex", "opencode", "gemini", "amp", "antigravity", "cursor"];
 
 /// One agent launch: the shell, the launcher line and its extra arguments.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,6 +120,16 @@ pub(in crate::cli) fn resume_args(harness: &str, id: &str) -> Option<Vec<String>
     let mut args: Vec<String> = words.iter().map(|word| (*word).to_owned()).collect();
     args.push(id.to_owned());
     Some(args)
+}
+
+/// Whether a launch already picks its model (`--model X` or `--model=X`, in
+/// its launcher line or its arguments): an Antigravity resume then adds none.
+pub(in crate::cli) fn names_model(launch: &Launch) -> bool {
+    launch
+        .launcher
+        .split_whitespace()
+        .chain(launch.args.iter().map(String::as_str))
+        .any(|word| word == "--model" || word.starts_with("--model="))
 }
 
 /// Whether `id` can be a harness session id: what the daemon publishes

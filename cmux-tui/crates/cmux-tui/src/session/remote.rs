@@ -12,6 +12,7 @@ use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
+use cmux_daemon_conn_core::handshake::Verdict;
 use cmux_tui_core::scrolled_back_anchor::{restore_scrolled_back_anchor, scrolled_back_anchor};
 use cmux_tui_core::server::{VIEWPORT_COLUMN_RESIZE_CAPABILITY, VIEWPORT_SPLITS_CAPABILITY};
 use cmux_tui_core::sizing_policy::TerminalSizingState;
@@ -154,9 +155,13 @@ fn validate_remote_identity(ident: &Value) -> anyhow::Result<()> {
     } else {
         None
     };
-    let client_too_old = protocol > SUPPORTED_PROTOCOL_VERSION
+    // The protocol window, the app's rule (cmux-daemon-conn-core handshake):
+    // any server protocol from PROTOCOL_MIN up connects unless the server's
+    // `min_protocol` is past ours; features gate on capabilities.
+    let window = protocol_window_verdict(ident, protocol);
+    let client_too_old = matches!(window, Some(Verdict::AppTooOld { .. }))
         || theirs_min.is_some_and(|min| min > u64::from(ours));
-    if protocol != SUPPORTED_PROTOCOL_VERSION || revision_error.is_some() || client_too_old {
+    if window.is_some() || revision_error.is_some() || client_too_old {
         anyhow::bail!("{}", skew_refusal(ident, protocol, client_too_old));
     }
     parse_identity_capabilities(ident)
@@ -164,15 +169,31 @@ fn validate_remote_identity(ident: &Value) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `cmux_daemon_conn_core::handshake::protocol_verdict` on this reply's
+/// `protocol` and `min_protocol`; `None` when the window accepts it.
+fn protocol_window_verdict(ident: &Value, protocol: u64) -> Option<Verdict> {
+    let identity = cmux_daemon_conn_core::identity::Identity {
+        app: "cmux-tui".to_owned(),
+        protocol: i64::try_from(protocol).unwrap_or(i64::MAX),
+        min_protocol: ident
+            .get("min_protocol")
+            .and_then(Value::as_u64)
+            .map(|min| i64::try_from(min).unwrap_or(i64::MAX)),
+        ..Default::default()
+    };
+    cmux_daemon_conn_core::handshake::protocol_verdict(&identity)
+}
+
 /// The refusal for a version skew, naming the exact update command of the
 /// side that is too old (plans/cmux-next/tui-tester-rollout.md #4).
 fn skew_refusal(ident: &Value, protocol: u64, client_too_old: bool) -> String {
-    use crate::version_report::{DISTRIBUTION_VERSION, InstallChannel};
+    use crate::version_report::{InstallChannel, distribution_version};
     use cmux_tui_core::release::update_hint_for;
     let server = ident.get("version").and_then(Value::as_str).unwrap_or("unknown");
+    let ours = distribution_version();
     if client_too_old {
         format!(
-            "this cmux ({DISTRIBUTION_VERSION}) is too old for the cmux-tui server ({server}, protocol {protocol}). To fix it, {}",
+            "this cmux ({ours}) is too old for the cmux-tui server ({server}, protocol {protocol}). To fix it, {}",
             InstallChannel::current().update_hint()
         )
     } else {
@@ -184,7 +205,7 @@ fn skew_refusal(ident: &Value, protocol: u64, client_too_old: bool) -> String {
             None => update_hint_for(ident.get("install").and_then(Value::as_str)),
         };
         format!(
-            "the cmux-tui server ({server}, protocol {protocol}) is older than this cmux ({DISTRIBUTION_VERSION}, protocol {SUPPORTED_PROTOCOL_VERSION}). To fix it, {hint}, then restart the server"
+            "the cmux-tui server ({server}, protocol {protocol}) is older than this cmux ({ours}, protocol {SUPPORTED_PROTOCOL_VERSION}). To fix it, {hint}, then restart the server"
         )
     }
 }

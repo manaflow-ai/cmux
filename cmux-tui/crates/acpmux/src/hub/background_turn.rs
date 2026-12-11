@@ -136,7 +136,9 @@ impl BackgroundTurns {
             m if m.starts_with("claude.result") => {
                 self.hint = None;
                 self.pending = None;
-                let failed = line.get("is_error") == Some(&Value::Bool(true));
+                // A turn that answered after a soft error answered (`api_error::soft_errors`).
+                let failed = line.get("is_error") == Some(&Value::Bool(true))
+                    && crate::claude_stdio::api_error::soft_errors(line).is_none();
                 out.extend(self.end("result").map(|mut ended| {
                     ended.set("failed", json!(failed));
                     ended
@@ -407,6 +409,9 @@ impl Hub {
         open: bool,
     ) -> AdoptedTurn<'a> {
         session.background_turns.lock().unwrap_or_else(|e| e.into_inner()).adopted_turn = open;
+        // An earlier daemon started its host: whether its model answered is not in this one's
+        // counters (`FloorState::adopted_host`).
+        session.floor.adopted_host.store(true, Ordering::SeqCst);
         AdoptedTurn(session)
     }
 
@@ -467,6 +472,6 @@ impl Drop for AdoptedTurn<'_> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "background_turn_tests.rs"]
 mod tests;

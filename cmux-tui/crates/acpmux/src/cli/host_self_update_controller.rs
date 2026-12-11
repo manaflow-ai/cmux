@@ -110,23 +110,62 @@ fn committed_time(at: Option<&str>) -> Option<chrono::DateTime<chrono::FixedOffs
     at.and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
 }
 
+/// Why the controller's `marker` is passed over for the channel `feed` (when it was read): the
+/// marker names a revoked build, or the channel's build is the newer one. None takes the marker.
+pub(super) fn marker_skip(
+    feed: Option<&Channel>,
+    marker: &Marker,
+    target: &str,
+    installed: Option<&[u8]>,
+) -> Option<String> {
+    let feed = feed?;
+    if let Some(why) = feed.revokes(&marker.sha256, Some(marker.commit.as_str())) {
+        return Some(format!("the marker names a revoked build ({why})"));
+    }
+    newer_than_marker(feed, marker, target, installed)
+}
+
 /// Why the R2 channel decides over a marker that is on: both name their commit's committer
 /// time, the channel's is later, and it has this host's build. feat-cmux-next lands by squash
 /// merge, so a later committer time is a later commit on the branch. On 2026-11-29 the
 /// controller's marker stood 5 hours behind the channel and lane hosts kept its build, 17853 s
-/// behind the branch: a marker that stopped moving must cost nothing. A file without the field,
-/// or a time that does not parse, keeps the marker-first pick.
-pub(super) fn newer_than_marker(feed: &Channel, marker: &Marker, target: &str) -> Option<String> {
+/// behind the branch: a marker that stopped moving must cost nothing. A channel time that is
+/// absent or does not parse keeps the marker-first pick.
+///
+/// A marker with no time of its own (one written before the field, as the stalled marker of
+/// 2026-11-29 10:46Z was: R2 on cba2b29cf5 of 09:00Z carried the fix every lane host waited for,
+/// the marker still named 2f4e03e499 of 22:48Z the day before with no `committed_at`, and every
+/// host kept a build older than R2's as `newerInstalled`) is judged by the `installed` binary's
+/// commit stamp instead: the channel decides when it is newer than what this host runs. The
+/// marker's build is never newer than an installed build it cannot replace, so this never takes
+/// a host back; nothing installed or no stamp keeps the marker-first pick.
+pub(super) fn newer_than_marker(
+    feed: &Channel,
+    marker: &Marker,
+    target: &str,
+    installed: Option<&[u8]>,
+) -> Option<String> {
     if feed.commit == marker.commit || feed.sha256_for(target).is_err() {
         return None;
     }
     let ours = committed_time(feed.committed_at.as_deref())?;
-    let theirs = committed_time(marker.committed_at.as_deref())?;
-    (ours > theirs).then(|| {
+    if let Some(theirs) = committed_time(marker.committed_at.as_deref()) {
+        return (ours > theirs).then(|| {
+            format!(
+                "the R2 channel's commit {} ({ours}) is newer than the marker's {} ({theirs})",
+                short(&feed.commit),
+                short(&marker.commit)
+            )
+        });
+    }
+    let stamp = crate::daemon::start_exe::embedded_commit_time(installed?).filter(|t| *t > 0)?;
+    let runs = chrono::DateTime::from_timestamp(i64::try_from(stamp).ok()?, 0)?;
+    (ours.timestamp() > runs.timestamp()).then(|| {
         format!(
-            "the R2 channel's commit {} ({ours}) is newer than the marker's {} ({theirs})",
+            "the marker {} names no commit time and the R2 channel's commit {} ({ours}) is newer than the installed build's ({})",
+            short(&marker.commit),
             short(&feed.commit),
-            short(&marker.commit)
+            runs.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
         )
     })
 }

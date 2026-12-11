@@ -230,6 +230,12 @@ impl SocketDaemon {
 }
 
 impl crate::daemon_skew::RawDaemon for SocketDaemon {
+    fn restart_lock(&self) -> Option<std::path::PathBuf> {
+        let mut name = self.path.file_name()?.to_os_string();
+        name.push(".skew-restart.lock");
+        Some(self.path.with_file_name(name))
+    }
+
     fn restart_in_place(&self, cli: &std::path::Path) -> Result<(), String> {
         crate::daemon_skew::restart_in_place(cli, &self.path)
     }
@@ -1011,6 +1017,6 @@ pub(crate) fn routable_in(data: &Value, except: Option<&str>) -> Vec<String> {
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "client_tests.rs"]
 mod tests;

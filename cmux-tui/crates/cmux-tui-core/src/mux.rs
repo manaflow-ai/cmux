@@ -12,8 +12,8 @@ pub(crate) use journal_plugin_demand::demand_tapped as journal_plugin_demand_tap
 pub(crate) use terminal_size_clamp::clamp_terminal_size;
 mod terminal_exit_snapshot;
 use terminal_exit_snapshot::{
-    render_terminal_output_plain, run_placement_for_surface, terminal_exit_snapshot_in_state,
-    terminal_output_read_result,
+    ProjectionTooLarge, render_terminal_output_plain, render_terminal_output_plain_lossy,
+    run_placement_for_surface, terminal_exit_snapshot_in_state, terminal_output_read_result,
 };
 mod terminal_records;
 #[cfg(test)]
@@ -45,7 +45,7 @@ mod restore;
 #[cfg(test)]
 use restore::expected_panes_by_screen;
 use restore::{restore_layout_node_from_known_splits, restore_resource_state};
-mod tree_edit;
+pub(crate) mod tree_edit;
 use tree_edit::{
     active_tree_selection, append_to_auto_layout, clamp_split_ratio, close_pane_delta,
     close_screen_delta, close_surface_delta, close_workspace_delta, collapse_empty_pane,
@@ -236,6 +236,7 @@ mod ledger_maintenance;
 mod output_cleanup;
 mod park_eligibility;
 mod pinned_columns;
+pub(crate) mod program_resume;
 #[cfg(unix)]
 mod project_chats;
 mod pty_reclaim;
@@ -370,9 +371,11 @@ mod terminal_reap;
 pub(crate) use terminal_port_watch::PortMark;
 mod terminal_tail_pins;
 pub(crate) use terminal_tail_pins::RESERVED_TAIL_KEY_PREFIX;
+mod hookless_agent;
 #[cfg(unix)]
 mod terminal_rehost;
 mod terminal_relaunch;
+pub(crate) use hookless_agent::HooklessProbe;
 pub(crate) mod terminal_respawn;
 mod terminal_sizing;
 pub(crate) use terminal_sizing::host_policy;
@@ -657,6 +660,7 @@ pub struct Mux {
     #[cfg(test)]
     terminal_create_after_terminal_reservation: Mutex<Option<TerminalReservationHook>>,
     pending_terminal_hosts: Mutex<HashMap<SurfaceId, TerminalHostIdentity>>,
+    program_resume: Mutex<program_resume::ProgramResumeState>, // OSC 7577 (program_resume.rs)
     reserved_in_process_terminals: Mutex<HashMap<SurfaceId, TerminalHostIdentity>>,
     #[cfg(test)]
     viewport_split_after_spawn: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -833,7 +837,7 @@ pub struct Mux {
     /// mutex on the reconnect hot path. Startup can adopt a hosted surface
     /// before the frontend installs the sink, so the first diagnostics are
     /// retained per mux until the first reporter arrives.
-    diagnostic_reporter: OnceLock<DiagnosticReporter>,
+    diagnostic_sinks: journal_maintenance::DiagnosticSinks,
     pending_diagnostics: Mutex<Vec<String>>,
     /// Held across one call of `seal_journal_segments`: the owner's sealers
     /// (the maintenance worker, a client's seal, the registry generator)
@@ -920,7 +924,27 @@ pub struct Mux {
     /// Called after `request_daemon_shutdown`, so the owner loop that waits
     /// for it blocks instead of polling the flag.
     daemon_shutdown_waker: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
-    pub(crate) control_clients: crate::server::ClientRegistry,
+    /// The daemon's connection table behind its port (clients_port.rs). `server` reads the table itself
+    /// with `Mux::control_clients()`.
+    pub(crate) clients: Arc<dyn crate::clients_port::ClientsPort>,
+    /// The daemon's app supervisor slot (`app-screens-v1` checks installs). The connection table holds a
+    /// clone: a connection that leaves ends its app calls.
+    pub(crate) apps: Arc<crate::apps::AppsSlot>,
+    /// The local Tasks owner link of the routed `tasks` namespace (tasks_link.rs).
+    pub(crate) tasks: crate::tasks_link::TasksLink,
+    /// Script sessions by connection (`script-*`, crate::scripts). The connection table holds a clone.
+    pub(crate) scripts: Arc<crate::scripts::ScriptsSlot>,
+    pub(crate) browser_host: crate::browser_host::BrowserHostSupervisor,
+    pub(crate) remote_host: crate::remote_host::RemoteHostSupervisor,
+    /// Agent tickets and the agent share's auto-off (remote_host/agent_share.rs).
+    pub(crate) remote_agents: Arc<crate::remote_host::agent_share::AgentShare>,
+    /// The Linux and Windows Computer Use worker (computer_use_host.rs).
+    pub(crate) computer_use: crate::computer_use_host::ComputerUseHost,
+    /// What the app's menu bar may list of the workers' Computer Use sessions (computer_use_reaper.rs).
+    pub(crate) computer_use_reaper: crate::computer_use_reaper::Reaper,
+    /// R-DAEMON-STATE stage S1 (`CMUX_TUI_RDS_INPUT`), shared with the connection table: the line and key
+    /// paths read published facts and routes instead of taking the registry and session locks.
+    pub(crate) input_lane: Arc<crate::rds_switch::InputLaneSwitch>,
     /// One whole-tree `list-workspaces` build for concurrent readers.
     pub(crate) tree_reply_flight: crate::tree_reply_flight::TreeReplyFlight,
     /// The ring of changed workspace ids for `list-workspaces {since}`
@@ -934,7 +958,7 @@ pub struct Mux {
     #[cfg(unix)]
     pub(crate) access_requests: crate::access_request_store::AccessRequests,
     /// VM activity facts for `subscribe-activity` (server/activity.rs).
-    pub(crate) activity: crate::activity_stream::ActivityStream,
+    pub(crate) activity: crate::server::activity::ActivityStream,
     idle_close: Mutex<idle_close::IdleCloseTracker>,
     /// Wakes the idle-close reaper when a policy changes.
     idle_close_waker: Mutex<Option<std::sync::mpsc::Sender<idle_close::ReaperMessage>>>,
@@ -1073,7 +1097,7 @@ impl Mux {
     pub(crate) fn published_routes(
         &self,
     ) -> anyhow::Result<Arc<crate::route_table::RouteSnapshot>> {
-        if self.control_clients.input_lane.on() {
+        if self.input_lane.on() {
             let routes = self.state.routes();
             if !self.state.is_poisoned() {
                 return Ok(arc_swap::Guard::into_inner(routes));
@@ -1088,7 +1112,7 @@ impl Mux {
     pub fn surface(&self, id: SurfaceId) -> Option<Arc<Surface>> {
         // The last finished change's routes, no lock (R-DAEMON-STATE S1); loaded before the poison check (poison
         // never clears), and a poisoned state takes the old read, which fails as it does.
-        if self.control_clients.input_lane.on() {
+        if self.input_lane.on() {
             let routes = self.state.routes();
             if !self.state.is_poisoned() {
                 return routes.surface(id);
@@ -1122,7 +1146,7 @@ impl Mux {
     #[cfg(test)]
     pub(crate) fn set_input_lane_for_test(&self, on: bool) {
         self.state.set_route_publishing_for_test(on);
-        self.control_clients.set_input_lane_for_test(on);
+        self.clients.set_input_lane_for_test(on);
         self.remote_relay().peers.set_publishing_for_test(on);
         self.surface_operation_admission.set_lock_free_for_test(on);
         self.client_sizing.set_publishing_for_test(on);

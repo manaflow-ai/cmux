@@ -84,6 +84,7 @@ pub fn sample(probe: &dyn Probe, os: Os) -> Host {
         battery_percent: None,
         person_cpu_share: 0.0,
         person_heavy: false,
+        share_left: None,
     };
     match os {
         Os::Linux => {
@@ -390,6 +391,6 @@ pub fn hook_goes(on: bool, machine: Option<&str>, command: &str) -> Option<&'sta
     (route == Route::Fork).then_some(class)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "work_wire_tests.rs"]
 mod tests;

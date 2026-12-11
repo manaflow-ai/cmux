@@ -395,12 +395,18 @@ def find_action_misses(root: Path) -> list[str]:
                     options = step.get("with") or {}
                     if str(options.get("path") or ".").strip().strip("/") not in ("", ".", "${{ github.workspace }}"):
                         continue  # another folder: local actions still resolve from the workspace root
-                    flush(entries, wanted)
                     cone = options.get("sparse-checkout-cone-mode")
                     raw = options.get("sparse-checkout")
                     non_cone = cone is False or str(cone).strip().lower() == "false"
-                    entries = sparse_entries(raw) if raw is not None and non_cone else None
-                    wanted = {}
+                    new_entries = sparse_entries(raw) if raw is not None and non_cone else None
+                    # A conditional full-tree checkout is an alternative to the sparse one before it (one
+                    # runs per event), not a replacement: the sparse run still reaches every later step, so
+                    # keep checking those steps against its list (cmux-next-web-bundle-publish's build lost
+                    # .github/actions/cache-restore that way, 13:14Z to 16:40Z on 2026-11-29).
+                    if new_entries is None and entries is not None and step.get("if"):
+                        continue
+                    flush(entries, wanted)
+                    entries, wanted = new_entries, {}
                     continue
                 if entries is None or not uses.startswith("./" + ACTIONS_DIR + "/"):
                     continue
@@ -673,6 +679,20 @@ class SparseCheckoutActionTests(unittest.TestCase):
 
 
 class SparseCheckoutImportTests(unittest.TestCase):
+    def test_smoke_checkouts_carry_the_app_copy_imports_without_the_overlay(self) -> None:
+        smoke = "scripts/ci/fresh_home_launch_smoke.py"
+        imports = set(import_closure(smoke, ROOT))
+        self.assertIn("scripts/ci/apfs_clone.py", imports)
+        checkouts = [
+            (workflow, job, entries)
+            for workflow, job, _, entries in non_cone_sparse_steps(ROOT)
+            if workflow in {"nightly-next-launch-smoke.yml", "stable-next.yml"} and smoke in entries
+        ]
+        self.assertEqual(len(checkouts), 3, "expected Nightly plus both Stable smoke checkouts")
+        for workflow, job, entries in checkouts:
+            with self.subTest(workflow=workflow, job=job):
+                self.assertEqual(imports - checked_out(entries, imports, ROOT), set())
+
     def test_workflows_list_every_imported_ci_module(self) -> None:
         steps = list(non_cone_sparse_steps(ROOT))
         self.assertTrue(steps, "expected at least one non-cone sparse checkout in .github/workflows")

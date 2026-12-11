@@ -83,6 +83,26 @@ pub fn here_is_interactive() -> bool {
     )
 }
 
+/// The agent a placement is for (`resolve`): `new`'s `-m` spec and `--preset`.
+#[derive(Clone, Copy, Default)]
+pub struct Agent<'a> {
+    pub model: Option<&'a str>,
+    pub preset: Option<&'a str>,
+}
+
+impl Agent<'_> {
+    /// `params` with `model` and `preset` as given, which the daemon reads the harness from
+    /// (`server/place.rs` `placed_harness`).
+    fn add_to(self, params: &mut Value) {
+        if let Some(m) = self.model.filter(|m| !m.is_empty()) {
+            params.set("model", json!(m));
+        }
+        if let Some(p) = self.preset.filter(|p| !p.is_empty()) {
+            params.set("preset", json!(p));
+        }
+    }
+}
+
 /// The host `new --host auto` creates on: the one already running a session
 /// of that name, else the daemon's pick. `None` is this machine. A running
 /// session is used only with `--reuse`, as for `new -n`; without it this
@@ -94,8 +114,9 @@ pub fn here_is_interactive() -> bool {
 /// only warn, unless the registry holds this machine. An explicit Auto choice also falls back
 /// here so admission can wait for a provider-created machine.
 /// `skip`: the machines whose remote chain refused this start already (`try_next`), which the
-/// pick leaves out for the rest of it. `harness` (`--model`'s harness; the daemon's default when
-/// `None`): the pick leaves out the hosts that cannot sign it in (`placement::signed_in`).
+/// pick leaves out for the rest of it. `agent`: the `-m` spec (`HARNESS/MODEL`) and `--preset`
+/// of the lane being placed, so the pick leaves out the machines whose sign-in for its harness
+/// is broken (`placement::sign_in`); with neither, the daemon's default harness.
 pub async fn resolve(
     client: &Client,
     work: &str,
@@ -104,8 +125,8 @@ pub async fn resolve(
     off_interactive: bool,
     here_if_none: bool,
     skip: &[String],
-    harness: Option<&str>,
     auto_requested: bool,
+    agent: Agent<'_>,
 ) -> Result<Option<String>> {
     if let Some(name) = name {
         let list = client.whole_list(method::MUX_SESSIONS, json!({})).await?;
@@ -129,9 +150,7 @@ pub async fn resolve(
     if !skip.is_empty() {
         params.set("skip", json!(skip));
     }
-    if let Some(harness) = harness {
-        params.set("harness", json!(harness));
-    }
+    agent.add_to(&mut params);
     let v = client.request("_acpmux/place", params).await?;
     let (Some(pick), Some(placed)) =
         (v.get("pick").and_then(Value::as_str), crate::placement::placed(&v))
@@ -161,18 +180,48 @@ pub const PLACE_TRIES: usize = 3;
 /// value) would be refused on every machine, so it ends the start at once with its reason.
 /// `tried`: the hosts started on so far, this one included; at `PLACE_TRIES` it stops. A named
 /// machine is always tried, never moved off: that is how its record clears once it is fixed.
+/// So does a start the mesh hub answered [`HUB_UNLISTED`] for: the pick chose a machine the census
+/// listed but the hub's address book did not (paused, restarting or between heartbeats), so the
+/// hub never asked it and another candidate can take the start. Before, that ended an automatic
+/// `new` with `retryable: false` while three listed machines sat idle and naming one worked
+/// (2026-11-29 10:14Z, fs-agent-lane-59).
 pub fn try_next(placed: bool, host: Option<&str>, tried: usize, error: &anyhow::Error) -> bool {
-    placed
-        && host.is_some()
-        && tried < PLACE_TRIES
-        && error.downcast_ref::<crate::client::DaemonError>().is_some_and(|d| {
-            crate::start_refusals::reason(d.0.data.as_ref()) == Some(crate::start_refusals::REASON)
-        })
+    placed && host.is_some() && tried < PLACE_TRIES && moved_on_for(error).is_some()
 }
 
-/// The line an automatic `new` prints when it moves on from `host` (`try_next`).
-pub fn next_line(host: &str) -> String {
+/// The reason a start through the hub carries when the hub lists no machine by the picked name
+/// (`server/mesh_control_send.rs` `start_error`).
+pub const HUB_UNLISTED: &str = "mesh.unknown_recipient";
+
+/// The refusal reason an automatic start moves on for ([`try_next`]), if `error` carries one.
+fn moved_on_for(error: &anyhow::Error) -> Option<&'static str> {
+    let d = error.downcast_ref::<crate::client::DaemonError>()?;
+    match crate::start_refusals::reason(d.0.data.as_ref())? {
+        crate::start_refusals::REASON => Some(crate::start_refusals::REASON),
+        HUB_UNLISTED => Some(HUB_UNLISTED),
+        _ => None,
+    }
+}
+
+/// The line an automatic `new` prints when it moves on from `host` after `error` (`try_next`).
+pub fn next_line(host: &str, error: &anyhow::Error) -> String {
+    if moved_on_for(error) == Some(HUB_UNLISTED) {
+        return format!(
+            "the mesh hub lists no machine {host} right now (paused, restarting or between \
+             heartbeats), so it never got the start: trying the next machine"
+        );
+    }
     format!("{host} refused the start (its remote chain): trying the next machine")
+}
+
+/// What an automatic `new --worktree` prints when it moves on from `host`: a worktree that
+/// machine made for this start before its chain refused stays there, unused, until its own
+/// worktree cleanup (`acpmux worktree clean`, which archives work that lives only there).
+pub fn worktree_left_line(host: &str) -> String {
+    format!(
+        "{host} may keep a worktree it made for this start before refusing it; no session uses \
+         it, and `acpmux worktree clean` on {host} archives and removes it"
+    )
 }
 
 /// A verdict with no pick: Auto and a `new` that named no host start here with a warning,
@@ -253,6 +302,6 @@ pub fn lines(v: &Value) -> Vec<String> {
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "place_tests.rs"]
 mod tests;

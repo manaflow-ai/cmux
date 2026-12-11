@@ -29,7 +29,7 @@ import Testing
     static func onCurvedMainPane<T>(_ body: () throws -> T) rethrows -> T {
         let design = DesignSettings.shared
         let before = design.chromeStyle
-        design.chromeStyle = .default
+        design.chromeStyle = .shell
         pinsCornerFlushOff(true)
         defer {
             pinsCornerFlushOff(false)

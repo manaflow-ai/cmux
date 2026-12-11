@@ -43,7 +43,7 @@
 #             Lanes: cmux-ci run --class light --script
 #             scripts/ci/package-test-lane.sh --ref SHA --arg=suite
 #             --arg=Packages/macOS/CmuxNext --arg=SuiteA,SuiteB,SuiteC
-#             --env CMUX_CI_XCODE_APP=/Applications/Xcode_26.6.app
+#             --env CMUX_CI_XCODE_APP=/Applications/Xcode_27.2.app
 #             each:WORD (macOS) is every suite whose name holds WORD, each in
 #             its own `swift test` process: `--arg=each:Sidebar` for the
 #             whole-Sidebar run, which as one `--filter Sidebar` process
@@ -148,7 +148,7 @@ case "${1:-}" in
         echo "package-test-lane.sh: a suite filter has a newline (got '$suite_arg')" >&2; exit 2
       fi
       # Split on commas, keeping empty fields so "A,,B" and "A," are refused.
-      IFS=, read -r -a suite_parts <<< "$suite_arg,"
+      IFS=, read -r -a suite_parts < <(printf '%s\n' "$suite_arg,")
       for suite_filter in ${suite_parts[@]+"${suite_parts[@]}"}; do
         if ! [[ "$suite_filter" =~ ^[A-Za-z0-9_][A-Za-z0-9_./:-]*$ ]]; then
           echo "package-test-lane.sh: suite needs test filters such as SuiteA,SuiteB (got '$suite_arg')" >&2; exit 2
@@ -239,7 +239,7 @@ ensure_parent() {
   # .git/shallow and truncates history for every worktree sharing it.
   local depth=()
   [ "$(git rev-parse --is-shallow-repository)" = true ] && depth=(--depth=2)
-  git fetch --no-tags --no-write-fetch-head ${depth[@]+"${depth[@]}"} "$remote" "$(git rev-parse HEAD)" || true
+  git fetch --no-recurse-submodules --no-tags --no-write-fetch-head ${depth[@]+"${depth[@]}"} "$remote" "$(git rev-parse HEAD)" || true
 }
 
 # A package whose manifest names GhosttyKit.xcframework has a binaryTarget on
@@ -312,6 +312,9 @@ select_packages() {
     CmuxVNCWebRTC
     GlassHost
     CmuxLiveCode
+    CmuxAgentCursorKit
+    CmuxTelemetryUplink
+    CmuxSurfaceLatency
   )
 
   changed="$work/changed-files.txt"
@@ -388,7 +391,7 @@ select_xcode() {
 
 # SDKROOT is the macOS SDK of the Xcode whose swiftc runs, for every phase.
 # Without it an xcrun shim picks its own: on 2026-10-07 the /usr/bin/python3
-# shim that starts hung_test_watchdog.py, with DEVELOPER_DIR=Xcode_26.6,
+# shim that starts hung_test_watchdog.py, with DEVELOPER_DIR=Xcode_27.2,
 # exported SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk (Swift
 # 6.4) to `swift test`, and every suite failed with "Invalid manifest" after a
 # good build. An SDKROOT from the environment is replaced: it may be that leak.
@@ -794,10 +797,10 @@ linux_suite_setup() {
     echo "::error title=Not a Linux package::package-test-lane.sh: $suite_package is not in $linux_list; its suites run on macOS" >&2
     exit 2
   fi
-  read -r dir targets envs <<< "$row"
+  read -r dir targets envs < <(printf '%s\n' "$row")
   for filter in "${suite_filters[@]}"; do
     ok=0
-    IFS=, read -r -a linux_targets <<< "$targets"
+    IFS=, read -r -a linux_targets < <(printf '%s\n' "$targets")
     for target in "${linux_targets[@]}"; do
       case "$filter" in "$target"|"$target".*|"$target"/*) ok=1 ;; esac
     done
@@ -807,7 +810,7 @@ linux_suite_setup() {
     fi
   done
   if [ "${envs:--}" != - ]; then
-    IFS=, read -r -a linux_envs <<< "$envs"
+    IFS=, read -r -a linux_envs < <(printf '%s\n' "$envs")
     for pair in "${linux_envs[@]}"; do
       [[ "$pair" =~ ^[A-Z_][A-Z0-9_]*=[A-Za-z0-9_.:/-]*$ ]] || { echo "package-test-lane.sh: bad ENV '$pair' in $linux_list" >&2; exit 2; }
       export "${pair?}"
@@ -1002,6 +1005,17 @@ run_suite() {
   if [ -n "${CMUX_SWIFT_SANITIZE:-}" ]; then
     configuration+=(--sanitize="$CMUX_SWIFT_SANITIZE" --scratch-path "$suite_package/.build-sanitize-$CMUX_SWIFT_SANITIZE"
       "${sanitize_link_flags[@]}")
+  fi
+  # A filter that names no test this configuration compiles (a helper type named *Tests, a suite inside an #if
+  # the build leaves out) fails the step at discovery, after the build: refuse it now, in seconds, from the
+  # source (scripts/ci/swift_static_suites.py; 2026-12-03 an omnibar gate lost two 13-minute CmuxNext builds
+  # per shard this way). The build-time guard below still reads what the build really holds.
+  # CMUX_SWIFT_STATIC_SUITE_CHECK=0 skips it should the reader ever be wrong.
+  if [ "$lane_os" != Linux ] && [ "${CMUX_SWIFT_STATIC_SUITE_CHECK:-1}" != 0 ]; then
+    local static_configuration=debug
+    [ "${CMUX_SWIFT_SUITE_CONFIGURATION:-debug}" != release ] || static_configuration=release
+    python3 scripts/ci/swift_static_suites.py check "$suite_package" "${suite_filters[@]}" \
+      --configuration "$static_configuration" || exit 1
   fi
   local suite_outcome_state outcome_status=0 outcome_filter outcome_configuration outcome_args=()
   suite_outcome_state="$(mktemp -t swift-suite-outcome.XXXXXX)"
@@ -1247,7 +1261,7 @@ run_compile_tests() {
     if ! git cat-file -e "$compile_base^{commit}" 2>/dev/null; then
       local depth=()
       [ "$(git rev-parse --is-shallow-repository)" = true ] && depth=(--depth=1)
-      git fetch --no-tags --no-write-fetch-head ${depth[@]+"${depth[@]}"} \
+      git fetch --no-recurse-submodules --no-tags --no-write-fetch-head ${depth[@]+"${depth[@]}"} \
         "$(git remote get-url origin 2>/dev/null || echo https://github.com/manaflow-ai/cmux.git)" "$compile_base" \
         || { echo "compile-tests: could not fetch the merge base $compile_base" >&2; exit 3; }
     fi

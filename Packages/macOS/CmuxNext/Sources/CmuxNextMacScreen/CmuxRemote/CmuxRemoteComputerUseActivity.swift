@@ -34,11 +34,20 @@ public struct CmuxRemoteComputerUseSession: Equatable, Sendable {
     }
 
     /// The session as the File menu's Computer Use actions and the drive indicator's Stop read it.
-    /// The worker names no terminal: Focus Calling Terminal finds none.
+    /// A terminal agent's key is `terminal:<terminal id>:<pid>` (the daemon's `surface_of`): Focus Calling Terminal
+    /// reveals that terminal; any other key is an agent chat's session, which the app finds by its tab.
     public var live: ComputerUseLiveSession {
         let target = appID == nil && appName == nil && appPID == nil
             ? nil : ComputerUseLiveSession.Target(pid: appPID, bundleID: appID, appName: appName)
-        return ComputerUseLiveSession(id: id, lastActionAt: lastAction, target: target)
+        return ComputerUseLiveSession(id: id, lastActionAt: lastAction, target: target, terminalID: Self.terminal(ofKey: id))
+    }
+
+    /// The terminal id of a `terminal:<terminal id>:<pid>` session key, nil for any other key.
+    static func terminal(ofKey key: String) -> String? {
+        guard key.hasPrefix("terminal:") else { return nil }
+        let rest = key.dropFirst("terminal:".count)
+        guard let colon = rest.lastIndex(of: ":"), colon > rest.startIndex else { return nil }
+        return String(rest[..<colon])
     }
 
     /// The session in Rust's shape (cmux-rd-ffi `remote::Session`).

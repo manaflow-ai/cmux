@@ -4,9 +4,9 @@
 //! (`_acpmux/inbox_thread`). The MCP tool `inbox_read` reads the same, as text from
 //! [`describe`].
 
-use crate::cli::output::print_json;
 use crate::cli::run::resolve_id;
 use crate::client::Client;
+use crate::output::print_json;
 use crate::rpc::method;
 use anyhow::Result;
 use serde_json::{Value, json};
@@ -208,6 +208,6 @@ pub fn describe(reply: &Value) -> String {
     format!("Sent into thread {} (promptId {}).", s(&reply["threadId"]), s(&reply["promptId"]))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "session_inbox_tests.rs"]
 mod tests;

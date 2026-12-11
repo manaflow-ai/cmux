@@ -27,6 +27,7 @@
 //! listed 87 running (cmuxterm-hq `docs/findings/2026-11-23-acpmux-ls-peer-down-rows.md`). A miss also starts one detached refresh (`ls --refresh-relay-cache`, at most one at a
 //! time, its child killed at [`send_relay::LS_DEADLINE`]), so the next `ls` serves a newer copy.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -34,12 +35,12 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
-use crate::cli::send_relay::{self, SendRelay};
 use crate::client::Client;
+use crate::send_relay::{self, SendRelay};
 
 /// How long `ls` waits for the far reads: a healthy `lane-gh sessions` answers well inside it,
 /// and a listing that cannot have them in time is printed without them.
-pub(crate) const FAR_BUDGET: Duration = Duration::from_millis(1500);
+pub(crate) const FAR_BUDGET: Duration = Duration::from_millis(600);
 
 /// Overrides [`FAR_BUDGET`] (milliseconds), for a script that would rather wait.
 const BUDGET_ENV: &str = "ACPMUX_LS_FAR_BUDGET_MS";
@@ -86,6 +87,8 @@ pub(crate) const FROM_CACHE: &str = "from the last listing, refreshing";
 /// After the budget, how long `finish` still waits for a read the deadline already killed.
 const GRACE: Duration = Duration::from_millis(250);
 
+const _: () = assert!(FAR_BUDGET.as_millis() + GRACE.as_millis() < 1000);
+
 /// The far budget: [`BUDGET_ENV`] when set to a number of milliseconds, else [`FAR_BUDGET`].
 pub(crate) fn budget() -> Duration {
     std::env::var(BUDGET_ENV)
@@ -118,7 +121,7 @@ pub(crate) struct RelayRead {
     pub state: RemoteState,
     /// The relay program (`lane-gh`).
     pub source: String,
-    /// Why the fresh read was not used (`not read within 1.5s`, `failed: ...`).
+    /// Why the fresh read was not used (`not read within 0.6s`, `failed: ...`).
     pub missed: Option<String>,
 }
 
@@ -148,7 +151,7 @@ impl RelayRead {
                 return None;
             }
             RemoteState::Stale { as_of_ms } => {
-                format!("listed as of {} ago", crate::cli::ls_table::ago(now, as_of_ms))
+                format!("listed as of {} ago", crate::ls_table::ago(now, as_of_ms))
             }
             RemoteState::Missing => "not listed".to_owned(),
         };
@@ -284,6 +287,8 @@ pub(crate) struct FarRead {
     relay: Option<RelayPart>,
     /// Read for the down ssh peers in [`FarRead::finish`], beside the relay.
     client: Option<Arc<Client>>,
+    /// The machines whose down ssh peers are read ([`FarRead::only_machines`]); `None`: all.
+    only: Option<BTreeSet<String>>,
 }
 
 /// Starts the far reads for `client`'s listing, each by `budget` from now: the relay's at once
@@ -342,22 +347,31 @@ pub(crate) fn start_with(
         let task = relay_task(relay, deadline, lease);
         RelayPart::Reading(source, cache, task)
     });
-    FarRead { deadline, budget, relay, client }
+    FarRead { deadline, budget, relay, client, only: None }
 }
 
 impl FarRead {
+    /// Only these machines' (lowercase names) down ssh peers are read. A listing whose patterns
+    /// or `--machine` name its machines keeps no other machine's rows, so it does not ssh to
+    /// every down peer for rows it drops (lw#15416's class: 40-odd ssh logins per `ls HOST/*`).
+    pub(crate) fn only_machines(mut self, machines: Option<BTreeSet<String>>) -> Self {
+        self.only = machines;
+        self
+    }
+
     /// What the far reads gave by their deadline (and [`GRACE`] for a killed read to return).
     /// A relay read that missed it is served from the cache, and a refresh is started.
     pub(crate) async fn finish(self) -> Far {
-        let FarRead { deadline, budget, relay, client } = self;
+        let FarRead { deadline, budget, relay, client, only } = self;
         let until = deadline + GRACE;
         let ssh = async move {
             let Some(client) = client else { return (Vec::new(), Vec::new()) };
             let read = async {
                 // Each peer's url and link state (`_acpmux/peers`, the read `machine ls` makes).
                 let socket = client.socket().to_owned();
-                let peers = peer_rows(client).await.unwrap_or_default();
-                crate::cli::ls_ssh::rows(&socket, &peers, false, deadline).await
+                let mut peers = peer_rows(client).await.unwrap_or_default();
+                peers.retain(|peer| named_peer(peer, only.as_ref()));
+                crate::ls_ssh::rows(&socket, &peers, false, deadline).await
             };
             tokio::time::timeout_at(until, read).await.unwrap_or_default()
         };
@@ -445,6 +459,15 @@ impl FarRead {
         let (relay, (ssh_hosts, ssh_rows)) = tokio::join!(relay, ssh);
         Far { relay, ssh_hosts, ssh_rows }
     }
+}
+
+/// Whether `peer` (a `_acpmux/peers` row) is one of `only`'s machines, any case; `None`: all.
+pub(crate) fn named_peer(peer: &Value, only: Option<&BTreeSet<String>>) -> bool {
+    only.is_none_or(|only| {
+        peer.get("name")
+            .and_then(Value::as_str)
+            .is_some_and(|name| only.contains(&name.to_ascii_lowercase()))
+    })
 }
 
 pub(crate) fn missed_mark_live(cache: &Path, now: u64) -> bool {
@@ -601,6 +624,6 @@ pub(crate) async fn relay_rows() -> Vec<Value> {
     far.finish().await.relay.map(|r| r.rows).unwrap_or_default()
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "ls_far_tests.rs"]
 pub(crate) mod tests;

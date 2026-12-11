@@ -58,21 +58,39 @@
 # queue-depth=N  (3..8) CMUX_RD_SCK_QUEUE_DEPTH=N on the host's serve: the ScreenCaptureKit surface pool depth
 #             (cmux-rd-host mac/capture.rs; default none set: its own depth). The label gains `-qN`.
 # max-refresh=1  CMUX_RD_MAC_MAX_REFRESH=1 on the host's serve: the captured display switches to its fastest
-#             refresh at the current size for the serve process (a 60 Hz-only display stays at 60). The label
-#             gains `-maxhz`. Pair it with max-fps=120 so the viewer asks for the rate.
+#             refresh at the current size for the serve process. The label gains `-maxhz`. Pair it with
+#             max-fps=120 so the viewer asks for the rate. It brings vdisplay=120 with it unless vdisplay= is given,
+#             so it runs on any fleet Mac (Leo, 2026-11-29: "just give it a virtual screen tho?"; "they all have
+#             vvirtual screen capacbility"); vdisplay=0 keeps the real display (a 60 Hz panel stays at 60).
+# vdisplay=HZ  (24..240; 0: none) the host half holds a HZ virtual display (scripts/ci/frame-pacing/vdisplay.m, the
+#             private CGVirtualDisplay API) as the main display, 1920x1200, for the whole run, so the captured
+#             main display composites at HZ on any fleet Mac, headless or a 60 Hz panel. Before any leg it checks
+#             the helper's ready line: the virtual display is main and ticks within 15 % of HZ; otherwise the run
+#             stops with exit 3 (`SSVP vdisplay FAIL`), never measuring the real display in its place. probe.txt
+#             holds `SSVP vdisplay HZ ok ...`. The label gains `-vdHZ`.
 # max-fps=N   the viewer's asked frame rate (--max-fps; default 60). The label gains `-fpsN` when not 60.
 #             Each row records host_env; host=nightly runs the NIGHTLY's helper, which may not read either.
 # vt-power-efficient=0|1  CMUX_RD_VT_POWER_EFFICIENT=0|1 on the host's serve: VideoToolbox's MaximizePowerEfficiency
 #             hint off or on (cmux-encode videotoolbox.rs; unset: the shipping default). The label gains `-pw0`/`-pw1`.
+# ultra-guard=on|off  CMUX_RD_VT_ULTRA_GUARD on the host's serve: ultra's frame-size guard (frame_guard.rs) on or off
+#             (unset: the shipping default, on). The label gains `-guardon`/`-guardoff`.
+# ultra-min-qp=N  CMUX_RD_VT_ULTRA_MIN_QP=N (1-51) on the host's serve: a fixed ultra QP floor. The label gains `-mqpN`.
+# ultra-max-qp=N  CMUX_RD_VT_ULTRA_MAX_QP=N (1-51) on the host's serve: an ultra QP ceiling. The label gains `-xqpN`.
+# ultra-speed=0|1  CMUX_RD_VT_ULTRA_SPEED on the host's serve: 0 builds the ultra session without speed over quality.
+#             The label gains `-spd0`/`-spd1`.
+# ultra-quality=Q  CMUX_RD_VT_ULTRA_QUALITY=Q (0, 1, 0.N or 1.0) on the host's serve: the ultra session's Quality hint.
+#             The label gains `-qQ`.
 # timing-log=1  keep the host's CMUX_RD_TIMING_LOG frame lines of every key attempt (idr_reason, target_kbps,
 #             the frame's times) as host-timing.jsonl in report.tgz (screen-share-vs.py --keep-timing).
+# partner=self  host and viewer both on this Mac over 127.0.0.1 (--via local): no ssh, no LAN, no second Mac; the
+#             leg's --link is `loopback`. With the rate leg's args it reads the encoder and send path alone.
 # mode=encode-ab  no viewer and no partner=: run cmux-tui/crates/cmux-rd-host/scripts/encode-gap-ab.sh on this Mac
 #             (VideoToolbox encode back to back vs 150 ms key-press gaps, the power hint unset/0/1) and put its
 #             encode-gap-ab.jsonl and log in report.tgz.
 # Exit: 0 measured, 1 the run failed, 2 bad arguments, 3 the partner is unreachable or the tools did not build.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
-mode="" partner="" partner_ip="" loss=0 profile= source=screen fps_trials=3 trials=10 inputs=key samples=30 host=commit role=host peer_token="" hold_s=3600 host_ip_kind=lan queue_depth="" max_refresh=0 max_fps=60 scene="" stats_ms="" marker_log=0 vt_power="" timing_log=0
+mode="" partner="" partner_ip="" loss=0 profile= source=screen fps_trials=3 trials=10 inputs=key samples=30 host=commit role=host peer_token="" hold_s=3600 host_ip_kind=lan queue_depth="" max_refresh=0 max_fps=60 scene="" stats_ms="" marker_log=0 vt_power="" ultra_guard="" ultra_min_qp="" ultra_max_qp="" ultra_speed="" ultra_quality="" timing_log=0 vdisplay_hz="" suffix_vd=""
 for arg in "$@"; do
   case "$arg" in
     mode=probe|mode=run|mode=encode-ab) mode="${arg#mode=}" ;;
@@ -92,11 +110,17 @@ for arg in "$@"; do
     host-ip=lan|host-ip=tailnet) host_ip_kind="${arg#host-ip=}" ;;
     queue-depth=*) queue_depth="${arg#queue-depth=}" ;;
     max-refresh=0|max-refresh=1) max_refresh="${arg#max-refresh=}" ;;
+    vdisplay=*) vdisplay_hz="${arg#vdisplay=}" ;;
     max-fps=*) max_fps="${arg#max-fps=}" ;;
     scene=bars|scene=text|scene=noise|scene=churn) scene="${arg#scene=}" ;;
     stats-ms=*) stats_ms="${arg#stats-ms=}" ;;
     marker-log=0|marker-log=1) marker_log="${arg#marker-log=}" ;;
     vt-power-efficient=0|vt-power-efficient=1) vt_power="${arg#vt-power-efficient=}" ;;
+    ultra-guard=on|ultra-guard=off) ultra_guard="${arg#ultra-guard=}" ;;
+    ultra-min-qp=[1-9]|ultra-min-qp=[1-4][0-9]|ultra-min-qp=5[01]) ultra_min_qp="${arg#ultra-min-qp=}" ;;
+    ultra-max-qp=[1-9]|ultra-max-qp=[1-4][0-9]|ultra-max-qp=5[01]) ultra_max_qp="${arg#ultra-max-qp=}" ;;
+    ultra-speed=0|ultra-speed=1) ultra_speed="${arg#ultra-speed=}" ;;
+    ultra-quality=0|ultra-quality=1|ultra-quality=1.0|ultra-quality=0.[0-9]|ultra-quality=0.[0-9][0-9]) ultra_quality="${arg#ultra-quality=}" ;;
     timing-log=0|timing-log=1) timing_log="${arg#timing-log=}" ;;
     *) echo "screen-share-vs-pair.sh: unknown argument: $arg" >&2; exit 2 ;;
   esac
@@ -105,6 +129,10 @@ done
 [[ "$hold_s" =~ ^[0-9]{1,5}$ ]] || { echo "hold-s= is seconds" >&2; exit 2; }
 [[ -z "$queue_depth" || "$queue_depth" =~ ^[3-8]$ ]] || { echo "queue-depth= is 3 to 8" >&2; exit 2; }
 [[ "$max_fps" =~ ^[0-9]{2,3}$ ]] || { echo "max-fps= is a frame rate" >&2; exit 2; }
+[[ -z "$vdisplay_hz" && "$max_refresh" == 1 ]] && vdisplay_hz=120  # max-refresh needs a fast display: any fleet Mac makes one
+[[ -z "$vdisplay_hz" || "$vdisplay_hz" == 0 || ( "$vdisplay_hz" =~ ^[0-9]{2,3}$ && "$vdisplay_hz" -ge 24 && "$vdisplay_hz" -le 240 ) ]] \
+  || { echo "vdisplay= is a refresh rate in Hz, 24 to 240 (0: none)" >&2; exit 2; }
+[[ "$vdisplay_hz" == 0 ]] && vdisplay_hz=""
 [[ -z "$stats_ms" || "$stats_ms" =~ ^[0-9]{2,5}$ ]] || { echo "stats-ms= is milliseconds (10 to 99999)" >&2; exit 2; }
 [[ -z "$scene" || "$source" == synthetic ]] || { echo "scene= needs source=synthetic" >&2; exit 2; }
 [[ "$role" == host || -n "$peer_token" ]] || { echo "role=viewer needs peer-token=" >&2; exit 2; }
@@ -122,7 +150,11 @@ if [[ "$mode" == encode-ab ]]; then
   tar -czf "$out/report.tgz" -C "$work" $(cd "$work" && ls encode-gap-ab.jsonl encode-gap-ab.log 2>/dev/null)
   exit "$ab"
 fi
-[[ "$partner" =~ ^[a-z0-9-]+$ ]] || { echo "screen-share-vs-pair.sh: partner= is a fleet Mac name" >&2; exit 2; }
+# A fleet worker name as cmux-ci lists it: some carry a .local suffix and capitals (2026-11-30: a clip half waited
+# 90 min in the queue, then exited 2 here on one). The Mac answers `hostname -s` without the suffix, so matches use
+# partner_short, and the ssh tries add .local only to a name without it.
+[[ "$partner" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || { echo "screen-share-vs-pair.sh: partner= is a fleet Mac name" >&2; exit 2; }
+partner_short=${partner%.local}
 [[ -z "$partner_ip" || "$partner_ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "partner-ip= is an IPv4 address" >&2; exit 2; }
 [[ "$loss" =~ ^[0-9]{1,2}([.][0-9]{1,3})?$ ]] || { echo "loss= is a percentage below 100" >&2; exit 2; }
 [[ "$fps_trials" =~ ^[0-9]{1,2}$ && "$trials" =~ ^[0-9]{1,3}$ && "$samples" =~ ^[0-9]{1,3}$ ]] \
@@ -146,7 +178,23 @@ urllib.request.urlopen(urllib.request.Request(sys.argv[1] + "/done", data=b"{}",
     headers={"X-Eval-Token": open(sys.argv[2]).read().strip()}), timeout=10).close()' "$viewer_url" "$work/peer-token" || true
   viewer_url=""
 }
-trap 'viewer_done; rm -rf "$work"' EXIT
+# rig_quit: the launcher's rig (and its peer relay) ends with this step, on every exit.
+rig_pid="" rig_root=""
+rig_quit() {
+  [[ -n "$rig_pid" ]] || return 0
+  python3 -I "$vs" rig-call --root "$rig_root" '{"cmd": "quit"}' >/dev/null 2>&1
+  for _ in $(seq 1 50); do kill -0 "$rig_pid" 2>/dev/null || break; sleep 0.2; done
+  kill "$rig_pid" 2>/dev/null; wait "$rig_pid" 2>/dev/null
+  rig_pid=""
+}
+# vd_stop: the virtual display helper this step started (by its PID); its display goes away when it exits.
+vd_pid=""
+vd_stop() {
+  [[ -n "$vd_pid" ]] || return 0
+  kill "$vd_pid" 2>/dev/null; wait "$vd_pid" 2>/dev/null
+  vd_pid=""
+}
+trap 'viewer_done; rig_quit; vd_stop; [[ -n "$rig_root" ]] && rm -rf "$rig_root"; rm -rf "$work"' EXIT
 mkdir -p "$out"
 self=$(hostname -s)
 self_ip=$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null)
@@ -155,6 +203,21 @@ pack() { tar -czf "$out/report.tgz" -C "$work" $(cd "$work" && ls run.jsonl run.
 {
   echo "SSVP self $self ip=${self_ip:-?} user=$(id -un)"
   echo "SSVP keys $(ls ~/.ssh 2>/dev/null | grep -v -E '^known_hosts' | tr '\n' ' ')"
+  # The main display's mode and every refresh rate it offers at that pixel size: a 60 Hz-only display
+  # floors the key-to-frame time near 40 ms (capture plus present wait a refresh each), and max-refresh=1
+  # can only raise to a rate listed here. `offered=60` on the host means a faster display, not a flag.
+  echo "SSVP display $(perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 120 xcrun swift - 2>&1 <<'SWIFT' | tail -1
+import CoreGraphics
+import Foundation
+let id = CGMainDisplayID()
+let opts = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
+guard let cur = CGDisplayCopyDisplayMode(id) else { print("none"); exit(0) }
+let modes = (CGDisplayCopyAllDisplayModes(id, opts) as? [CGDisplayMode]) ?? []
+let hz = Set(modes.filter { $0.pixelWidth == cur.pixelWidth && $0.pixelHeight == cur.pixelHeight }
+  .map { Int($0.refreshRate.rounded()) }).sorted()
+print("\(cur.pixelWidth)x\(cur.pixelHeight)@\(Int(cur.refreshRate.rounded()))Hz offered=\(hz.map(String.init).joined(separator: ","))")
+SWIFT
+)"
 } | tee "$work/probe.txt"
 vs=cmux-tui/crates/cmux-rd-host/scripts/screen-share-vs.py
 # tcp_check ADDR PORT: one TCP connect from this step, printed as `ok` or the errno and its name.
@@ -166,12 +229,17 @@ except OSError as e:
     print("errno=%s %s %s" % (e.errno, errno.errorcode.get(e.errno or 0, "?"), e.strerror or type(e).__name__))' "$1" "$2"
 }
 peer_port=4181
-rig_root=""
 if [[ -n "$peer_token" ]]; then
   printf '%s\n' "$peer_token" >"$work/peer-token"; chmod 600 "$work/peer-token"
   # Each cmux-ci step has its own HOME, so the two halves share no home-relative --root: both use one
   # absolute path, named from the token so both halves agree on it, and each removes it when done.
   rig_root="/tmp/ssvp-rd-$(printf '%s' "$peer_token" | shasum -a 256 | cut -c1-12)"
+elif [[ "$partner" == self ]]; then
+  # partner=self: host and viewer share this step's HOME, which on a fleet worker sits under
+  # "/Library/Application Support/...": the home-relative default root had a space, and every unquoted
+  # `python3 ROOT/screen-share-vs.py clock-serve` died at its argv (2026-12-09: "clock-serve
+  # did not start: None" three times). A fresh space-free root instead, removed on exit like the peer one.
+  rig_root=$(mktemp -d /tmp/ssvp-rd.XXXXXX)
 fi
 # The rig root screen-share-vs.py uses on both Macs. Over peer-serve the two steps run in different homes (a
 # worker's step home, the bench account's), so its home-relative default fails "different homes". Absolute, the
@@ -199,43 +267,111 @@ if [[ "$role" == viewer ]]; then
   [[ -n "$rig_root" ]] && rm -rf "$rig_root"
   pack; exit "$rc"
 fi
+# vdisplay=HZ: before the rig and the host start, so the serve's main display is the virtual one from its first frame.
+if [[ "$role" == host && "$mode" == run && -n "$vdisplay_hz" ]]; then
+  vd="$work/vdisplay"
+  mkdir -p "$vd/VDisplay.app/Contents/MacOS"
+  vd_line="error: the virtual display helper did not compile"
+  if xcrun clang -fobjc-arc -O2 -Wno-deprecated-declarations -framework AppKit -framework CoreVideo \
+      scripts/ci/frame-pacing/vdisplay.m -o "$vd/VDisplay.app/Contents/MacOS/VDisplay" 2>"$vd/clang.err"; then
+    cp scripts/ci/frame-pacing/VDisplay-Info.plist "$vd/VDisplay.app/Contents/Info.plist"
+    codesign -s - --force "$vd/VDisplay.app" 2>/dev/null
+    "$vd/VDisplay.app/Contents/MacOS/VDisplay" "$vdisplay_hz" "$((hold_s + 600))" main 1920x1200 >"$vd/out" 2>"$vd/err" &
+    vd_pid=$!
+    for _ in $(seq 1 20); do  # the helper's own ready line, within 20 s
+      grep -q '^ready\|^error' "$vd/out" 2>/dev/null && break
+      kill -0 "$vd_pid" 2>/dev/null || break
+      sleep 1
+    done
+    vd_line="$(grep -m1 '^ready\|^error' "$vd/out" 2>/dev/null || echo "error: the virtual display never reported ($(head -c 300 "$vd/err" 2>/dev/null))")"
+  else
+    vd_line="$vd_line: $(head -c 300 "$vd/clang.err")"
+  fi
+  # `ready DISPLAY_ID P50_MS main=MAIN_ID ...`: the main display, ticking within 15 % of the asked rate.
+  if python3 -I -c 'import re, sys
+m = re.match(r"ready (\d+) ([\d.]+) main=(\d+)", sys.argv[1])
+period = 1000 / float(sys.argv[2])
+sys.exit(0 if m and m.group(1) == m.group(3) and abs(float(m.group(2)) - period) <= 0.15 * period else 1)' "$vd_line" "$vdisplay_hz"; then
+    echo "SSVP vdisplay $vdisplay_hz ok $vd_line" | tee -a "$work/probe.txt"
+    suffix_vd="-vd$vdisplay_hz"
+  else
+    echo "SSVP vdisplay FAIL no $vdisplay_hz Hz main display ($vd_line); not measuring the real display in its place" | tee -a "$work/probe.txt"
+    vd_stop; pack; exit 3
+  fi
+fi
 target=""
 [[ -n "$peer_token" ]] && [[ -z "$partner_ip" ]] && { echo "peer-token= needs partner-ip=" >&2; exit 2; }
 via_args=(--via ssh)
+# partner=self: host and viewer on this Mac over 127.0.0.1 (--via local), no ssh, no LAN: what the encoder and the
+# send path give with no network between them, beside a pair's run of the same args.
+[[ "$partner" == self ]] && target="$self" via_args=(--via local)
+if [[ -n "$peer_token" && "$source" == screen ]]; then
+  # source=screen: the rig (it starts the host and posts the input) runs in the launcher app's grants, which a
+  # step's own processes lack (screen-stream-eval.sh rig=); the legs reach it at --root. It starts before the
+  # viewer is dialed: its peer_relay child makes that dial, below.
+  mkdir -p "$rig_root" && chmod 700 "$rig_root"
+  bash scripts/measure/screen-stream-eval.sh "rig=$rig_root" >"$work/rig.log" 2>&1 &
+  rig_pid=$!
+  up=0
+  for _ in $(seq 1 600); do  # up to 2 min: the first run on a Mac installs the launcher
+    python3 -I "$vs" rig-call --root "$rig_root" '{"cmd": "ping"}' 2>/dev/null | grep -q '"ok": *true' && { up=1; break; }
+    kill -0 "$rig_pid" 2>/dev/null || break
+    sleep 0.2
+  done
+  echo "SSVP rig up=$up $(grep -m1 SCREEN-STREAM-EVAL-RIG "$work/rig.log")" | tee -a "$work/probe.txt"
+  if [[ "$up" != 1 ]]; then
+    tail -20 "$work/rig.log" | tee -a "$work/probe.txt"
+    pack; exit 3
+  fi
+fi
 if [[ -n "$peer_token" ]]; then
   # The viewer half starts with its step: wait for its server up to 30 min (it may queue behind the host's).
   url="http://$partner_ip:$peer_port"
+  # The step's own sockets to the LAN get EHOSTUNREACH where macOS Local Network privacy denies this step's
+  # python (2026-11-29: the host half "SSVP peer ... [Errno 65] No route to host" while its viewer served, and
+  # the same host's launcher-held rig reached the LAN). With the rig up, every /run and /done goes through its
+  # peer_relay child on 127.0.0.1, which dials the viewer with the launcher's Local Network grant.
+  if [[ -n "$rig_pid" ]]; then
+    relay=$(python3 -I "$vs" rig-call --root "$rig_root" "{\"cmd\": \"peer_relay\", \"to\": \"$url\"}" 2>&1)
+    echo "SSVP relay ${relay:0:300}" | tee -a "$work/probe.txt"
+    relay_port=$(printf '%s' "$relay" | python3 -I -c 'import json, sys; r = json.load(sys.stdin); print(r["port"] if r.get("ok") else "")' 2>/dev/null)
+    [[ "$relay_port" =~ ^[0-9]+$ ]] || { echo "SSVP no peer relay from the rig" | tee -a "$work/probe.txt"; pack; exit 3; }
+    url="http://127.0.0.1:$relay_port"
+  fi
   # Each try's last line names its error (`URLError ... [Errno 65] No route to host` is macOS Local Network
   # privacy refusing this step the LAN; a refused or timed-out connect is a viewer not up yet).
-  echo "SSVP tcp $partner_ip:22 $(tcp_check "$partner_ip" 22)" | tee -a "$work/probe.txt"
+  echo "SSVP tcp $partner_ip:22 $(tcp_check "$partner_ip" 22) (this step's own socket)" | tee -a "$work/probe.txt"
   echo "SSVP route $(route -n get "$partner_ip" 2>&1 | awk '/gateway|interface/ {printf "%s ", $0}' | tr -s ' ')" \
     | tee -a "$work/probe.txt"
   unreach=0
   for _ in $(seq 1 360); do
     got=$(python3 -I - "$url" "$work/peer-token" <<'PY' 2>&1 | tail -1
-import json, sys, urllib.request
+import json, sys, urllib.error, urllib.request
 token = open(sys.argv[2]).read().strip()
 req = urllib.request.Request(sys.argv[1] + "/run", method="POST", headers={"X-Eval-Token": token},
                              data=json.dumps({"cmd": "hostname -s", "timeout": 10}).encode())
-res = json.loads(urllib.request.urlopen(req, timeout=10).read())
+try:
+    res = json.loads(urllib.request.urlopen(req, timeout=45).read())
+except urllib.error.HTTPError as e:  # the relay's 502 carries the dial's own error
+    sys.exit("HTTP %s %s" % (e.code, e.read().decode(errors="replace")[-300:]))
 print(res["out"].strip() if res.get("rc") == 0 else "rc=%s" % res.get("rc"))
 PY
     )
-    [[ "$got" == "$partner"* ]] && break
+    [[ "$got" == "$partner_short"* ]] && break
     # EHOSTUNREACH a minute running is not a viewer still queued: the dial itself is refused, every try alike.
     if [[ "$got" == *"Errno 65"* ]]; then unreach=$((unreach + 1)); else unreach=0; fi
     [[ "$unreach" -ge 12 ]] && break
     sleep 5
   done
   echo "SSVP peer $url out=${got:0:300}" | tee -a "$work/probe.txt"
-  [[ "$got" == "$partner"* ]] && target="$partner" viewer_url="$url" \
-    via_args=(--via peer --peer-url "$url" --peer-token-file "$work/peer-token")
+  [[ "$got" == "$partner_short"* ]] && target="$partner" viewer_url="$url" \
+    via_args=(--via peer --peer-url "$url" --peer-token-file "$work/peer-token" --peer-lan-ip "$partner_ip")
 fi
-[[ -n "$peer_token" ]] || for t in "$partner" "$partner.local" ${partner_ip:+"$partner_ip"}; do
+[[ -n "$peer_token" || "$partner" == self ]] || for t in "$partner_short" "$partner_short.local" ${partner_ip:+"$partner_ip"}; do
   got=$(ssh -o BatchMode=yes -o ConnectTimeout=6 -o StrictHostKeyChecking=accept-new "$t" 'hostname -s' 2>&1 | tail -1)
   rc=$?
   echo "SSVP ssh $t rc=$rc out=${got:0:160}" | tee -a "$work/probe.txt"
-  [[ -z "$target" && "$got" == "$partner"* ]] && target="$t"
+  [[ -z "$target" && "$got" == "$partner_short"* ]] && target="$t"
 done
 if [[ -z "$target" ]]; then
   echo "SSVP unreachable: no ssh route from $self to $partner" | tee -a "$work/probe.txt"
@@ -244,10 +380,13 @@ fi
 [[ "$mode" == probe ]] && { pack; exit 0; }
 
 viewer_ip="$partner_ip"
-[[ -n "$peer_token" ]] || viewer_ip=$(ssh -o BatchMode=yes "$target" 'ipconfig getifaddr en0 || ipconfig getifaddr en1' 2>/dev/null | tail -1)
+[[ "$partner" == self ]] && viewer_ip=127.0.0.1
+[[ -n "$peer_token" || "$partner" == self ]] || viewer_ip=$(ssh -o BatchMode=yes "$target" 'ipconfig getifaddr en0 || ipconfig getifaddr en1' 2>/dev/null | tail -1)
 echo "SSVP pair host $self ${self_ip:-?} -> viewer $target ${viewer_ip:-?}" | tee -a "$work/probe.txt"
-[[ -n "$self_ip" ]] || { echo "SSVP no LAN address on $self" | tee -a "$work/probe.txt"; pack; exit 3; }
+# partner=self dials 127.0.0.1 and needs no LAN address (a Mac with none exited 3 here: 2026-12-09).
+[[ -n "$self_ip" || "$partner" == self ]] || { echo "SSVP no LAN address on $self" | tee -a "$work/probe.txt"; pack; exit 3; }
 dial_ip="$self_ip"
+[[ "$partner" == self ]] && dial_ip=127.0.0.1
 if [[ "$host_ip_kind" == tailnet ]]; then
   # This Mac's tailnet address, from its interfaces (no tailscale CLI needed): the first inet in 100.64.0.0/10.
   dial_ip=$(ifconfig 2>/dev/null | awk '$1 == "inet" && $2 ~ /^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\./ {print $2; exit}')
@@ -303,27 +442,9 @@ if [[ "$host" == nightly ]]; then
   echo "SSVP host NIGHTLY ${version:-?} $dmg helper=$helper helper_version=${helper_version:-?}" | tee -a "$work/probe.txt"
 fi
 
-# source=screen over the peer route: the rig (it starts the host and posts the input) runs in the launcher app's
-# grants, which a step's own processes lack (screen-stream-eval.sh rig=); the legs reach it at --root.
-rig_pid=""
-if [[ "$source" == screen && -n "$rig_root" ]]; then
-  mkdir -p "$rig_root" && chmod 700 "$rig_root"
-  bash scripts/measure/screen-stream-eval.sh "rig=$rig_root" >"$work/rig.log" 2>&1 &
-  rig_pid=$!
-  up=0
-  for _ in $(seq 1 600); do  # up to 2 min: the first run on a Mac installs the launcher
-    python3 -I "$vs" rig-call --root "$rig_root" '{"cmd": "ping"}' 2>/dev/null | grep -q '"ok": *true' && { up=1; break; }
-    kill -0 "$rig_pid" 2>/dev/null || break
-    sleep 0.2
-  done
-  echo "SSVP rig up=$up $(grep -m1 SCREEN-STREAM-EVAL-RIG "$work/rig.log")" | tee -a "$work/probe.txt"
-  if [[ "$up" != 1 ]]; then
-    tail -20 "$work/rig.log" | tee -a "$work/probe.txt"
-    kill "$rig_pid" 2>/dev/null; rm -rf "$rig_root"; pack; exit 3
-  fi
-fi
 link=wired loss_args=() profile_args=() suffix=
 [[ "$host_ip_kind" == tailnet ]] && link=wired-tailnet
+[[ "$partner" == self ]] && link=loopback
 [[ -n "$profile" ]] && { profile_args=(--encode-profile "$profile"); suffix="-$profile"; }
 env_args=() rate_args=()
 [[ -n "$scene" ]] && rate_args+=(--synthetic-scene "$scene")
@@ -331,7 +452,13 @@ env_args=() rate_args=()
 [[ "$marker_log" == 1 ]] && rate_args+=(--marker-log)
 [[ -n "$queue_depth" ]] && { env_args+=(--host-env "CMUX_RD_SCK_QUEUE_DEPTH=$queue_depth"); suffix+="-q$queue_depth"; }
 [[ "$max_refresh" == 1 ]] && { env_args+=(--host-env CMUX_RD_MAC_MAX_REFRESH=1); suffix+="-maxhz"; }
+suffix+="$suffix_vd"
 [[ -n "$vt_power" ]] && { env_args+=(--host-env "CMUX_RD_VT_POWER_EFFICIENT=$vt_power"); suffix+="-pw$vt_power"; }
+[[ -n "$ultra_guard" ]] && { env_args+=(--host-env "CMUX_RD_VT_ULTRA_GUARD=$ultra_guard"); suffix+="-guard$ultra_guard"; }
+[[ -n "$ultra_min_qp" ]] && { env_args+=(--host-env "CMUX_RD_VT_ULTRA_MIN_QP=$ultra_min_qp"); suffix+="-mqp$ultra_min_qp"; }
+[[ -n "$ultra_max_qp" ]] && { env_args+=(--host-env "CMUX_RD_VT_ULTRA_MAX_QP=$ultra_max_qp"); suffix+="-xqp$ultra_max_qp"; }
+[[ -n "$ultra_speed" ]] && { env_args+=(--host-env "CMUX_RD_VT_ULTRA_SPEED=$ultra_speed"); suffix+="-spd$ultra_speed"; }
+[[ -n "$ultra_quality" ]] && { env_args+=(--host-env "CMUX_RD_VT_ULTRA_QUALITY=$ultra_quality"); suffix+="-q$ultra_quality"; }
 [[ "$timing_log" == 1 ]] && rate_args+=(--keep-timing "$work/host-timing.jsonl")
 [[ "$max_fps" != 60 ]] && suffix+="-fps$max_fps"
 if [[ "$loss" != 0 ]]; then
@@ -353,13 +480,10 @@ for kind in ${inputs//,/ }; do
   cat "$work/run-$kind.jsonl" >>"$work/run.jsonl" 2>/dev/null
   [[ "$leg" == 0 ]] || rc=$leg
 done
-if [[ -n "$rig_pid" ]]; then
-  python3 -I "$vs" rig-call --root "$rig_root" '{"cmd": "quit"}' >/dev/null 2>&1
-  for _ in $(seq 1 50); do kill -0 "$rig_pid" 2>/dev/null || break; sleep 0.2; done
-  kill "$rig_pid" 2>/dev/null; wait "$rig_pid" 2>/dev/null
-fi
+viewer_done  # the viewer half ends now, not at its hold (through the relay, so before the rig quits)
+rig_quit
+vd_stop
 [[ -n "$rig_root" ]] && rm -rf "$rig_root"
-viewer_done  # the viewer half ends now, not at its hold
 echo "SSVP done rc=$rc host=$self ($host) viewer=$partner link=$link inputs=$inputs at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 pack
 [[ "$rc" == 0 ]] || exit 1

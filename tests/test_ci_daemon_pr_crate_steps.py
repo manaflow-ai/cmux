@@ -35,7 +35,6 @@ POST_MERGE = {
     "cmux-tui-core": "its lib tests compile ghostty-vt with Zig and most of the workspace; step cmux-next-tui-core",
     "cmux-tui": "its test targets build the daemon binary over cmux-tui-core; step cmux-next-tui",
     "cmux-config": "its published_keys test is the settings-published-keys step's (named settings files)",
-    "cmux-vmd": "no test name of it matches cmux_next_ (the filter runs none of its tests)",
 }
 # Files outside the members that can break their build: the workspace manifest, its lock and the toolchain.
 WORKSPACE_INPUTS = ("cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock", "cmux-tui/rust-toolchain.toml")
@@ -152,7 +151,8 @@ class DaemonPrCrateStep(unittest.TestCase):
         dirs = closure({self.members[p] for p, _ in self.runs})
         missed = [f for f in [*tracked(*sorted(dirs)), *WORKSPACE_INPUTS]
                   if not any(p.match(f) for p in self.named)]
-        self.assertEqual(missed, [], f"add each file's directory as `DIR/*` to [step.{STEP}] inputs")
+        self.assertEqual(missed, [], f"add these lines to [step.{STEP}] inputs in ci/steps.toml (sorted among its "
+                                     f"siblings):\n" + "\n".join(ci_steps.input_lines_to_add(self.step.inputs, missed)))
 
     def test_every_cmux_next_test_of_its_members_is_in_a_target_it_runs(self) -> None:
         by_pkg: dict[str, set[str]] = {}

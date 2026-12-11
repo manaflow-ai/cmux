@@ -21,7 +21,7 @@ fn hashed(env: &BTreeMap<String, String>) -> u64 {
     h.finish()
 }
 
-fn key(auth: &str) -> PoolKey {
+pub(super) fn key(auth: &str) -> PoolKey {
     PoolKey {
         origin: Origin::Local,
         cwd: PathBuf::from("/a"),
@@ -38,6 +38,7 @@ fn key(auth: &str) -> PoolKey {
         model: Some("haiku".into()),
         effort: None,
         binding: None,
+        session_rules: None,
     }
 }
 

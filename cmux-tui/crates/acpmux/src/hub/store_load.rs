@@ -5,8 +5,9 @@ use super::*;
 pub(super) struct StoreLoad {
     pub ready: tokio::sync::watch::Sender<bool>,
     pub total: std::sync::atomic::AtomicUsize,
-    /// Startup host evidence, shared with residency reads after loading completes.
-    pub residency_hosts: StdMutex<residency::HostSnapshot>,
+    /// Which chats' agent hosts may run: the start's read, then read again as hosts start and
+    /// end (`host_view.rs`). What a row's residency reads.
+    pub hosts: Arc<host_view::HostView>,
 }
 
 impl StoreLoad {
@@ -14,7 +15,7 @@ impl StoreLoad {
         Self {
             ready: tokio::sync::watch::channel(!loading).0,
             total: Default::default(),
-            residency_hosts: Default::default(),
+            hosts: Default::default(),
         }
     }
 }
@@ -46,11 +47,7 @@ impl Hub {
         let unknown = read.is_none();
         let hosted = read.unwrap_or_default();
         // Rows reuse startup's host evidence before adoption attaches their child links.
-        self.store_load
-            .residency_hosts
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .seed(hosted.clone());
+        self.store_load.hosts.seed(hosted.clone());
         let waiting =
             metas.iter().filter(|m| m.status == SessionStatus::Waiting).map(|m| m.id.clone());
         if deferred && (!hosted.is_empty() || unknown) {
@@ -95,6 +92,9 @@ impl Hub {
         let result = tokio::task::spawn_blocking(move || {
             tracing::debug!(target: crate::daemon::HANDOFF_TIMING, "handoff timing: store load");
             hub.load_from_store(true);
+            // Lanes started before this daemon report to their starters again
+            // (`lane_links_file.rs`), before any of their turns can end here.
+            hub.lane_links_restore();
             tracing::debug!(target: crate::daemon::HANDOFF_TIMING, "handoff timing: store installed");
             // Before spawns are released, after the index is complete. This sweep must never
             // mistake the initially empty in-memory session map for an empty store.
@@ -175,7 +175,12 @@ impl Hub {
             }
             // Unknown liveness is kept for adoption; it never turns a possibly running turn
             // into a lost one. The full pass makes the same conservative choice.
-            let hosted = Self::read_live_host_sessions().is_none_or(|h| h.contains(&id));
+            let read = Self::read_live_host_sessions();
+            // Its row reads the host this read found, before the full pass seeds every chat's.
+            if read.as_ref().is_some_and(|h| h.contains(&id)) {
+                hub.store_load.hosts.add(&id);
+            }
+            let hosted = read.is_none_or(|h| h.contains(&id));
             {
                 let mut plan = hub.load_plan.lock().unwrap_or_else(|e| e.into_inner());
                 if hosted {

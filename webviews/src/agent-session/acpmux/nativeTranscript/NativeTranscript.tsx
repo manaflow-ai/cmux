@@ -8,7 +8,7 @@
 // Read-only and additive: the React transcript stays mounted underneath and takes the input, and is
 // what shows once the person scrolls up. Only a real socket has a link a Worker can dial
 // (direct.ts `nativeLink`); over the app's bridge this draws nothing yet.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, memo } from "react";
 import { useExperimentSwitch } from "../../../experiments/switches";
 import type { NativeTranscriptCommand } from "./worker";
 
@@ -17,7 +17,7 @@ type Link = { endpoint: string; protocols?: string[] };
 /** The scroller follows the bottom when it is within this many px of it. */
 const BOTTOM_SLACK_PX = 4;
 
-export function NativeTranscript({ link, sessionId }: { link: () => Link | undefined; sessionId: string | undefined }) {
+function NativeTranscriptView({ link, sessionId }: { link: () => Link | undefined; sessionId: string | undefined }) {
   const on = useExperimentSwitch("nativeTranscript");
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [atBottom, setAtBottom] = useState(true);
@@ -101,3 +101,7 @@ export function NativeTranscript({ link, sessionId }: { link: () => Link | undef
     />
   );
 }
+
+// The pane draws again on every streamed token (its snapshot is new each time); these take no props that change
+// with it, so they draw only when their own props or state do (bench/transcript-scroll-roundtrip.bench.ts, STREAM=1).
+export const NativeTranscript = memo(NativeTranscriptView);

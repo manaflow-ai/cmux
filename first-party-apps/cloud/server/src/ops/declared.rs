@@ -50,6 +50,7 @@ const PROVIDER: &[&str] = &["cloud.provider.unavailable", "mutation.indeterminat
 /// `(op, class base, the op's own codes)`.
 const OPS: &[(&str, &[&str], &[&str])] = &[
     ("cloud.machine.list", READ, &[]),
+    ("cloud.machine.board", READ, &[]),
     ("cloud.machine.get", READ, &["cloud.machine.not_found"]),
     (
         "cloud.machine.create",
@@ -219,6 +220,12 @@ const OPS: &[(&str, &[&str], &[&str])] = &[
     // `cmux machine request` from the agent on the machine (agent-work-placement RFD 9, 13).
     (
         "cloud.vm.machine.request",
+        VM_SELF,
+        &["cloud.machine.not_found", "cloud.rate_limited", "validation.invalid"],
+    ),
+    // `cmux machine keep-warm` from the agent on the machine (RFD 0214 sections 9, 13).
+    (
+        "cloud.vm.machine.keep_warm",
         VM_SELF,
         &["cloud.machine.not_found", "cloud.rate_limited", "validation.invalid"],
     ),

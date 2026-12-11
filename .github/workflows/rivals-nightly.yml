@@ -48,6 +48,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   CI_CACHE_R2_BUCKET: cmux-ci-cache-next
   CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
   RECORD_HOURS: "22"
@@ -102,11 +104,13 @@ jobs:
           submodules: false
           fetch-depth: 1
           sparse-checkout: |
+            /.gitmodules
             .github/actions/fleet-client
             /scripts/ci/fleet_client_fetch.py
             scripts/perf-bench
             scripts/bench
             .gitmodules
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client
@@ -162,6 +166,13 @@ jobs:
             # A detached submit exits 0 at once; a controller without check runs waited here instead, so 0 means
             # queued only when no results came back.
             if [[ $status == 0 ]] && grep -q 'detached; check run' "$out/step.log"; then status=75; fi
+          fi
+          # The controller refused the step because no registered worker carries its labels: fail here, naming the
+          # refusal as an infra error, so the red reads as the fleet's and not as one against $GITHUB_SHA (before,
+          # this step passed and "Render the page" went red with "returned no results.json").
+          if [[ $status != 0 ]] && refusal="$(grep -m1 -o 'no registered worker can run this job[^"]*' "$out/step.log")"; then
+            echo "::error::cmux-ci infra error: $refusal"
+            exit 1
           fi
           # Detached (75 above), exit 75 (a queue wait), 2 (wait's timeout) or 3 (controller unreachable): the step
           # keeps its place; the next push re-attaches.

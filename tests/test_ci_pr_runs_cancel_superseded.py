@@ -91,10 +91,6 @@ ALLOWED = {
     # `superseded`); a cancel would read as a red run. The batch job is never
     # cancelled. See OWN_SUPERSESSION in test_ci_required_checks_are_bounded.py.
     "cmux-next-batch.yml": "debounce runs supersede themselves; the batch is never cancelled",
-    # Opt-in measurements (a marker line in the body): a new head runs beside the one running, never cancelled
-    # (cloud-resume-matrix.yml's header), so an hour of samples on staging machines is not thrown away mid-cell.
-    "cloud-resume-matrix.yml": "opt-in resume measurement; a new head runs beside the running one, never cancelled",
-    "cloud-wake-echo.yml": "opt-in wake measurement, as cloud-resume-matrix.yml: a new head runs beside the running one",
     # One image bake and boot per pull request (#65993): a newer push queues behind the running one, which is never
     # cancelled, so its always() cleanup deletes the staging VM and image it made.
     "cloud-vm-image-canary.yml": "a running bake is never cancelled, so its always() cleanup removes its staging VM and image",
@@ -103,9 +99,13 @@ ALLOWED = {
 
 # Workflows whose every job's `if:` rules out a push (synchronize) run with its repository variables unset, so a
 # superseded push run holds no runner: heavy-at-land, the job runs only on the land's labeled event, in a group of its
-# own per pull request. A job that starts on a push again fails here (jobs_on is no longer empty).
+# own per pull request; or the work moved to a dispatched run that supersedes its own. A job that starts on a push again
+# fails here (jobs_on is no longer empty).
 PUSH_STARTS_NO_JOB = {
     "cmux-next-ios-verify-auto.yml": "request runs only on the ready-to-land or full-ci labeled event (CI_IOS_VERIFY_AT_LAND)",
+    # #71075: pr-router.yml dispatches the advisory run on feat-cmux-next; the pull_request run skips its one job and
+    # takes a group of its own, and a newer push's dispatch cancels the older dispatch (group pr-checks-dispatch-PR-push).
+    "pr-checks.yml": "advisory runs only on workflow_dispatch (pr-router.yml's route job dispatches it)",
 }
 
 
@@ -398,6 +398,8 @@ def pr_context(workflow: dict, event: str, number: int, run: int) -> dict[str, A
         "labels": [],
         "body": "",
         "title": f"PR {number}",
+        # an agent's pull request: gated jobs run only for agents (#67787, scripts/ci/pr_author.py)
+        "user": {"login": "cmux-agents-lander[bot]", "type": "Bot"},
     }
     return {
         "github": {
@@ -707,6 +709,154 @@ def comment_problems(workflow: dict) -> list[str]:
     return []
 
 
+# --- A cancelled run that cannot end (pattern cancelled-run-holds-group) -------
+
+# `always()` starts a job even when its run is cancelled. In a workflow whose newer push cancels the older run, that
+# job then waits for a runner of its own, the cancelled run stays in flight holding the concurrency group, and the
+# newer head's run waits behind it as `pending`. cmux#47223, 2026-11-19: the 10:36Z head's `tab switch (frames,
+# under load)`, `ios-e2e-status`, `rust workspaces` and `web-validation` jobs were created by the 11:06Z push's cancel
+# and sat queued on a Blacksmith label that started nothing; the 11:06Z head's runs of those four workflows were still
+# `pending` an hour later. `!cancelled()` runs the job on every needs result (success, failure, skip) but not on a
+# cancel, and nobody reads a superseded run's verdict.
+ALWAYS = re.compile(r"\balways\(\)")
+NOT_CANCELLED = re.compile(r"!\s*cancelled\(\)")
+
+
+def keepalive_problems(workflow: dict) -> list[str]:
+    """Jobs a superseded pull request run's cancel starts: `always()` with no `!cancelled()`."""
+    out: list[str] = []
+    for event in PR_EVENTS:
+        trigger = triggers(workflow).get(event, False)
+        if trigger is False or not push_starts_a_run(trigger):
+            continue
+        concurrency = workflow.get("concurrency")
+        if not isinstance(concurrency, dict):
+            continue
+        try:
+            cancels = _truthy(resolve(concurrency.get("cancel-in-progress", False), pr_context(workflow, event, 101, 2)))
+        except (ExpressionError, KeyError, IndexError, TypeError, ValueError):
+            cancels = True
+        if not cancels:
+            continue
+        for job_id, job in (workflow.get("jobs") or {}).items():
+            if not isinstance(job, dict):
+                continue
+            text = " ".join(str(job.get("if", "")).split())
+            if not ALWAYS.search(text) or NOT_CANCELLED.search(text):
+                continue
+            # Cancelled after its needs passed, with outputs unknown: does the job start on this event?
+            needs = job.get("needs") or []
+            needs = [needs] if isinstance(needs, str) else list(needs)
+            context = pr_context(workflow, event, 101, 1)
+            context["needs"] = {name: {"result": "success", "outputs": {}} for name in needs}
+            try:
+                starts = condition(job.get("if"), context)
+            except (ExpressionError, KeyError, IndexError, TypeError, ValueError, AttributeError):
+                starts = True
+            if starts:
+                out.append(f"{event}: job {job_id} runs on `always()`, so a superseded run's cancel starts it and the "
+                           "cancelled run holds the concurrency group until a runner takes it: use `!cancelled()`")
+        return out
+    return out
+
+
+# --- Release runs are never cancelled by a newer one --------------------------
+
+# A nightly, DEV, release or promote run that a newer run cancels stops halfway through a publication: a tag with no
+# release, a feed with no build. Every workflow that makes one is named for it (RELEASE_NAME); each of its non pull
+# request runs is evaluated twice, two pushes to one ref or two dispatches, schedules or upstream completions, and
+# the second run may share the first one's group only with `cancel-in-progress` false. So may cmux-next.yml's DEV
+# dispatch (inputs.dev_daily) and a push to a release branch (RELEASE_BRANCHES) of any workflow.
+RELEASE_NAME = re.compile(r"nightly|release|promot|stable|dev-daily|appcast|notari|publish|deliver|canary|rollback|train")
+RELEASE_BRANCHES = ("nightly-next", "rc/", "stable-next", "release/")
+RELEASE_EVENTS = ("schedule", "workflow_dispatch", "workflow_run", "repository_dispatch")
+
+# Release-named workflows whose cancelled run publishes nothing, and why. Empty since #75068: release-rails.yml and
+# cmux-browser-host-release.yml no longer cancel a push run (`github.event_name != 'push'`), so neither needs it.
+RELEASE_CANCEL_ALLOWED: dict[str, str] = {}
+
+
+def release_context(workflow: dict, event: str, ref: str, run: int, inputs: dict[str, Any] | None = None) -> dict:
+    context = pr_context(workflow, "pull_request", 101, run)
+    context["github"].update(
+        event_name=event, ref=ref, ref_name=ref.split("/", 2)[-1],
+        ref_type="tag" if ref.startswith("refs/tags/") else "branch",
+        head_ref="", base_ref="", sha=f"{run:040d}", run_id=5000 + run, run_number=run)
+    context["github"]["event"] = {}
+    if event == "workflow_run":
+        context["github"]["event"] = {"workflow_run": {
+            "id": run, "run_attempt": 1, "event": "push", "conclusion": "success", "head_branch": "main",
+            "head_sha": f"{run:040d}", "path": ".github/workflows/upstream.yml", "pull_requests": [],
+            "head_repository": {"full_name": "manaflow-ai/cmux"}}}
+    context["inputs"] = dict(inputs or {})
+    return context
+
+
+def _concrete(pattern: str) -> str:
+    return pattern.replace("**", "x").replace("*", "x")
+
+
+def release_runs(workflow: dict, name: str) -> list[tuple[str, dict, dict]]:
+    """(what, first run, second run) for each release run kind of this workflow."""
+    named = bool(RELEASE_NAME.search(name))
+    out: list[tuple[str, dict, dict]] = []
+    for event, spec in triggers(workflow).items():
+        spec = spec if isinstance(spec, dict) else {}
+        if event == "push":
+            branches = [str(b) for b in spec.get("branches") or []]
+            tags = [str(t) for t in spec.get("tags") or []]
+            refs = [f"refs/tags/{_concrete(t).replace('x', '1')}" for t in tags] if named else []
+            for branch in branches or (["main"] if named and not tags else []):
+                if named or _concrete(branch).startswith(RELEASE_BRANCHES):
+                    refs.append(f"refs/heads/{_concrete(branch)}")
+            if not branches and not tags and not named:
+                refs.append("refs/heads/nightly-next")  # every branch, release branches included
+            for ref in refs:
+                out.append((f"push to {ref}", release_context(workflow, "push", ref, 1),
+                            release_context(workflow, "push", ref, 2)))
+        elif event in RELEASE_EVENTS and named:
+            inputs = {}
+            if event == "workflow_dispatch":
+                inputs = {key: (value or {}).get("default") for key, value in (spec.get("inputs") or {}).items()}
+            out.append((event, release_context(workflow, event, "refs/heads/main", 1, inputs),
+                        release_context(workflow, event, "refs/heads/main", 2, inputs)))
+    if name == "cmux-next.yml":
+        dev = {"dev_daily": True, "same_tree_sha": ""}
+        ref = "refs/heads/feat-cmux-next"
+        out.append(("DEV dispatch (dev_daily)", release_context(workflow, "workflow_dispatch", ref, 1, dev),
+                    release_context(workflow, "workflow_dispatch", ref, 2, dev)))
+    return out
+
+
+def release_problems(workflow: dict, name: str) -> list[str]:
+    """Why a newer run cancels one of this workflow's nightly, DEV, release or promote runs."""
+    out: list[str] = []
+    for what, first, second in release_runs(workflow, name):
+        scopes = [("workflow", workflow.get("concurrency"))]
+        for job_id, job in (workflow.get("jobs") or {}).items():
+            if not isinstance(job, dict) or not isinstance(job.get("concurrency"), dict):
+                continue
+            try:
+                runs = condition(job.get("if"), second)
+            except (ExpressionError, KeyError, IndexError, TypeError, ValueError, AttributeError):
+                runs = True
+            if runs:
+                scopes.append((f"job {job_id}", job["concurrency"]))
+        for scope, concurrency in scopes:
+            if not isinstance(concurrency, dict):
+                continue  # none, or a bare group: a newer run waits and never cancels a running one
+            try:
+                groups = (_text(resolve(concurrency.get("group"), first)), _text(resolve(concurrency.get("group"), second)))
+                cancels = _truthy(resolve(concurrency.get("cancel-in-progress", False), second))
+            except (ExpressionError, KeyError, IndexError, TypeError, ValueError) as error:
+                out.append(f"{what}: {scope}: cannot evaluate its concurrency: {error}")
+                continue
+            if groups[0] == groups[1] and cancels:
+                out.append(f"{what}: {scope}: a newer run cancels this one (group {groups[0]!r} with "
+                           "cancel-in-progress true): a nightly, DEV, release or promote run must finish")
+    return out
+
+
 def closed_context(workflow: dict, number: int, labels: list[str]) -> dict[str, Any]:
     """The contexts of the `closed` run of pull request `number`."""
     context = pr_context(workflow, "pull_request", number, 1)
@@ -824,6 +974,38 @@ def self_check() -> list[str]:
                                             "contains(github.event.comment.body, '@claude')", "runs-on": "x"}}}
     if comment_problems(command):
         failures.append("self-check: a comment workflow gated on its command must pass")
+    # A cancelled run's always() job (pattern cancelled-run-holds-group).
+    cancelling = {"on": {"pull_request": None}, "concurrency": {"group": "w-${{ github.ref }}", "cancel-in-progress": True}}
+    if not keepalive_problems({**cancelling, "jobs": {"verdict": {"needs": ["a"], "if": "always()", "runs-on": "x"}}}):
+        failures.append("self-check: an always() verdict in a cancelling workflow must fail")
+    if not keepalive_problems({**cancelling, "jobs": {"r": {"needs": ["plan"], "if": "always() && needs.plan.result == 'success'"}}}):
+        failures.append("self-check: always() && a needs result must fail (the needs succeeded before the cancel)")
+    for ok in ("${{ !cancelled() }}", "${{ always() && !cancelled() }}", "success()"):
+        if keepalive_problems({**cancelling, "jobs": {"verdict": {"if": ok, "runs-on": "x"}}}):
+            failures.append(f"self-check: {ok!r} must pass")
+    serial = {**cancelling, "concurrency": {"group": "w-${{ github.ref }}", "cancel-in-progress": False}}
+    if keepalive_problems({**serial, "jobs": {"verdict": {"if": "always()", "runs-on": "x"}}}):
+        failures.append("self-check: a workflow that never cancels a pull request run may use always()")
+    # Release runs.
+    nightly = {"on": {"push": {"branches": ["nightly-next"]}, "workflow_dispatch": None}}
+    if not release_problems({**nightly, "concurrency": {"group": "n-${{ github.ref }}", "cancel-in-progress": True}},
+                            "nightly-x.yml"):
+        failures.append("self-check: a nightly whose newer push cancels the older one must fail")
+    if not release_problems({"on": {"push": {"branches": ["rc/**"]}},
+                             "concurrency": {"group": "w-${{ github.ref }}", "cancel-in-progress": True}}, "w.yml"):
+        failures.append("self-check: any workflow cancelling a release-branch push must fail")
+    for ok in ({"group": "n-${{ github.ref }}", "cancel-in-progress": False},
+               {"group": "n-${{ github.run_id }}", "cancel-in-progress": True},
+               {"group": "n-${{ github.ref }}", "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"}):
+        if release_problems({**nightly, "concurrency": ok}, "nightly-x.yml"):
+            failures.append(f"self-check: a nightly with {ok} must pass")
+    dev = {"on": {"workflow_dispatch": {"inputs": {"dev_daily": {"type": "boolean", "default": False}}}},
+           "concurrency": {"group": "${{ inputs.dev_daily && format('d-{0}', github.run_id) || 'd' }}",
+                           "cancel-in-progress": True}}
+    if release_problems(dev, "cmux-next.yml"):
+        failures.append("self-check: a DEV dispatch with a group of its own must pass")
+    if not release_problems({**dev, "concurrency": {"group": "d", "cancel-in-progress": True}}, "cmux-next.yml"):
+        failures.append("self-check: a DEV dispatch a newer dispatch cancels must fail")
 
 
     target = {"name": "W", "concurrency": {"group": "${{ github.workflow }}-${{ github.ref }}"}}
@@ -854,11 +1036,46 @@ READY_GROUP_SUFFIX = ("${{ startsWith(github.event_name, 'pull_request') && gith
                       "format('-ready-{0}', github.run_id) || '' }}")
 
 
-def same_head_context(workflow: dict, event: str, action: str, draft: bool) -> dict[str, Any]:
+# The same-head events pr-router.yml runs in groups of its own (its concurrency block): a land's ready-to-land and
+# land-judge's full-ci pulse queue per head. A workflow it calls inherits that event but keys its
+# own group, so a per-PR group there still cancelled the push run's callee at the same head: cmux#68041 at 739461ec,
+# ready-to-land 15:03:25Z, its run 46276229522 cancelled run 46275320762's 13 min tui compile at 15:09 (the
+# cmux-next fast gates group fast-gates-68041). In 15-17Z 11-29, 14 pr router jobs cancelled by a later run of the same
+# head were 22 runner-h/day of the 221 cancelled after start.
+CALLER_SAME_HEAD = (("labeled", "ready-to-land"), ("labeled", "full-ci"))
+# What each such callee appends: a handoff label run gets a group per label and head. (An edit stays out: an edit can
+# change a callee's input, as a `size:` line does cmux-next-size-budget.yml's, and then it should cancel.)
+CALLER_GROUP_SUFFIX = ("${{ github.event.action == 'labeled' && contains(fromJSON('[\"full-ci\",\"ready-to-land\"]'), "
+                       "github.event.label.name) && format('-{0}-{1}', github.event.label.name, "
+                       "github.event.pull_request.head.sha) || '' }}")
+ROUTER = "pr-router.yml"
+
+
+def router_callees() -> set[str]:
+    """The workflows pr-router.yml calls, directly or through a workflow it calls: each runs on the router's event."""
+    seen: set[str] = set()
+    todo = [ROUTER]
+    while todo:
+        path = WORKFLOWS / todo.pop()
+        if not path.exists():
+            continue
+        for job in (load(path).get("jobs") or {}).values():
+            uses = job.get("uses") if isinstance(job, dict) else None
+            if isinstance(uses, str) and uses.startswith("./.github/workflows/"):
+                name = uses.rsplit("/", 1)[1]
+                if name not in seen:
+                    seen.add(name)
+                    todo.append(name)
+    return seen
+
+
+def same_head_context(workflow: dict, event: str, action: str, draft: bool, label: str | None = None) -> dict[str, Any]:
     """The contexts of an ACTION run of pull request 101 at the head its opened run had."""
     context = pr_context(workflow, event, 101, 1)
     context["github"]["event"]["action"] = action
     context["github"]["event"]["pull_request"]["draft"] = draft
+    if label is not None:
+        context["github"]["event"]["label"] = {"name": label}
     return context
 
 
@@ -880,21 +1097,29 @@ SAME_HEAD_PENDING = {
 }
 
 
-def same_head_problems(workflow: dict) -> list[str]:
+def same_head_problems(workflow: dict, router_callee: bool = False) -> list[str]:
     """Why a ready_for_review run of this workflow (or, for a reusable workflow, of its pull request caller, whose
     event it inherits) cancels the in-flight draft run of the same head, in the workflow's group or a job's."""
     on = triggers(workflow)
-    events = [(event, action) for event in PR_EVENTS if event in on
+    events = [(event, action, None) for event in PR_EVENTS if event in on
               for action in SAME_HEAD_ACTIONS if action in event_types(on[event])]
     if "workflow_call" in on and not any(event in on for event in PR_EVENTS):
-        events = [("pull_request", action) for action in SAME_HEAD_ACTIONS]
+        events = [("pull_request", action, None) for action in SAME_HEAD_ACTIONS]
+    if router_callee:
+        events += [("pull_request", action, label) for action, label in CALLER_SAME_HEAD]
     scopes = [("workflow", workflow.get("concurrency"))] + [
         (f"job {job_id}", job.get("concurrency"))
         for job_id, job in (workflow.get("jobs") or {}).items() if isinstance(job, dict)]
     out: list[str] = []
-    for event, action in events:
+    for event, action, label in events:
         earlier = same_head_context(workflow, event, "opened", True)
-        later = same_head_context(workflow, event, action, False)
+        later = same_head_context(workflow, event, action, False, label)
+        # The later event starts a run of its own at the same head: a new run id, never the opened run's.
+        later["github"]["run_id"] += 1
+        later["github"]["run_number"] += 1
+        if label is not None:
+            earlier["github"]["event"]["pull_request"]["draft"] = False
+            action = f"{action} {label}"
         for scope, concurrency in scopes:
             if not concurrency:
                 continue
@@ -905,7 +1130,11 @@ def same_head_problems(workflow: dict) -> list[str]:
             except (ExpressionError, KeyError, IndexError, TypeError, ValueError) as error:
                 out.append(f"{event} {action}: cannot evaluate {scope}'s concurrency: {error}")
                 continue
-            if shared and cancels:
+            if shared and cancels and label is not None:
+                out.append(f"{event} {action}: in {scope}, pr-router.yml's {action} run (a group of its own there) "
+                           f"calls this workflow in the push run's group {group_of(concurrency, later)!r} and cancels "
+                           f"it at the same head: append {CALLER_GROUP_SUFFIX!r} to its group")
+            elif shared and cancels:
                 out.append(f"{event} {action}: in {scope}, a {action} run shares the draft run's group "
                            f"{group_of(concurrency, later)!r} and cancels it at the same head: append "
                            f"{READY_GROUP_SUFFIX!r} to its group (or queue: "
@@ -940,13 +1169,21 @@ def same_head_self_check() -> list[str]:
     callee = {"on": {"workflow_call": None}, "concurrency": {"group": group, "cancel-in-progress": True}}
     if not same_head_problems(callee):
         failures.append("self-check: a reusable workflow inherits its caller's ready_for_review event")
+    if not same_head_problems(callee, router_callee=True) or same_head_problems(
+            {**callee, "concurrency": {"group": group + READY_GROUP_SUFFIX + CALLER_GROUP_SUFFIX,
+                                       "cancel-in-progress": True}}, router_callee=True):
+        failures.append("self-check: a router callee must fail on the router's same-head events, and pass with "
+                        "CALLER_GROUP_SUFFIX")
     if same_head_problems({"on": {"pull_request": None}, "concurrency": {"group": group, "cancel-in-progress": True}}):
         failures.append("self-check: a workflow with no ready_for_review type gets no ready run")
+    if same_head_problems({**on, "concurrency": {"group": "w-${{ github.run_id }}", "cancel-in-progress": True}}):
+        failures.append("self-check: a ready run is a new run: a group keyed by the run id is never the draft run's")
     return failures
 
 
 def main() -> int:
     failures = self_check() + same_head_self_check()
+    callees = router_callees()
     checked = 0
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
         workflow = load(path)
@@ -956,12 +1193,20 @@ def main() -> int:
             if not edits:
                 failures.append(f"EDIT_SKIP_PENDING names {path.name}, which passes the edit rule now: remove it")
             edits = []
-        same_head = same_head_problems(workflow)
+        same_head = same_head_problems(workflow, path.name in callees)
         if path.name in SAME_HEAD_PENDING:
             if not same_head:
                 failures.append(f"SAME_HEAD_PENDING names {path.name}, which passes the same-head rule now: remove it")
             same_head = []
-        for reason in edits + comment_problems(workflow) + same_head:
+        for reason in edits + comment_problems(workflow) + same_head + keepalive_problems(workflow):
+            failures.append(f"{path.relative_to(ROOT)}: {reason}")
+        releases = release_problems(workflow, path.name)
+        if path.name in RELEASE_CANCEL_ALLOWED:
+            if not releases:
+                failures.append(f"RELEASE_CANCEL_ALLOWED names {path.name}, whose release runs are never cancelled "
+                                "now: remove it")
+            releases = []
+        for reason in releases:
             failures.append(f"{path.relative_to(ROOT)}: {reason}")
         if not any(event in triggers(workflow) for event in PR_EVENTS):
             continue
@@ -992,6 +1237,9 @@ def main() -> int:
     for name, why in sorted(SAME_HEAD_PENDING.items()):
         if not why.strip() or not (WORKFLOWS / name).exists():
             failures.append(f"SAME_HEAD_PENDING names {name}, which no longer exists or has no reason")
+    for name, why in sorted(RELEASE_CANCEL_ALLOWED.items()):
+        if not why.strip() or not (WORKFLOWS / name).exists():
+            failures.append(f"RELEASE_CANCEL_ALLOWED names {name}, which no longer exists or has no reason")
     if failures:
         print("superseded pull request runs that keep running:", file=sys.stderr)
         for failure in failures:

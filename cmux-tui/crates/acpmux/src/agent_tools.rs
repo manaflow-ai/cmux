@@ -85,33 +85,22 @@ use serde_json::{Map, Value, json};
 
 pub mod claude_plugin_dirs;
 mod cmux_mcp;
+mod codex_aliases;
 pub mod project_mcp;
 #[cfg(unix)]
 pub mod shared_servers;
 mod upstreams;
 
 pub use claude_plugin_dirs::{CLAUDE_PLUGIN_DIRS_ENV, without_cmux_tui_plugins};
+pub use codex_aliases::{
+    AGENT_HARNESS_ENV, AGENT_SESSION_ENV, AGENT_SESSION_ID_ENV, INHERITED_CALLER_ENV,
+};
 pub use upstreams::{HTTP_FIELD, SHARED_FIELD, takes_http};
 
 /// Directory that overrides where the cmux binaries are looked up.
 pub const BIN_DIR_ENV: &str = "CMUX_AGENT_TOOLS_BIN_DIR";
 /// `0` turns the agent tools off for this daemon.
 pub const SWITCH_ENV: &str = "ACPMUX_AGENT_TOOLS";
-/// The agent session the cmux CLI and `cmux mcp serve` name as their caller
-/// (`caller.agent_session`), so the app opens their tabs beside its chat.
-pub const AGENT_SESSION_ENV: &str = "CMUX_AGENT_SESSION";
-
-/// Caller ids an agent must not inherit from the daemon's own environment
-/// (a daemon an agent started carries that agent's session too, and a
-/// terminal Claude's answer to cmux's tools, [`TOOLS_ANSWER_ENV`]; a chat's own
-/// answer comes from its session env, applied after).
-pub const INHERITED_CALLER_ENV: [&str; 5] = [
-    "CMUX_TUI_TERMINAL_ID",
-    "CMUX_SURFACE_ID",
-    "CMUX_PANEL_ID",
-    AGENT_SESSION_ENV,
-    TOOLS_ANSWER_ENV,
-];
 
 /// The harness families whose ACP server refuses `mcpServers` in `session/new` and
 /// `session/load`: OpenClaw's bridge answers "ACP bridge mode does not support per-session MCP
@@ -227,7 +216,7 @@ pub const CHIEF_TURN_TOOLS: &str = "agents_snapshot,agents_workspace_create,\
     acpmux_inbox_read,acpmux_inbox_reply,acpmux_watch_add,acpmux_watch_ls,acpmux_watch_rm,\
     cloud_machines,cloud_chat_start,cloud_chat_send,\
     cloud_chat_status,cloud_computer,cloud_computer_control,workspace_list,workspace_rename,workspace_move,\
-    workspace_place,workspace_group_list,workspace_group_create,workspace_group_update";
+    workspace_place,workspace_group_list,workspace_group_create,workspace_group_update,video_info,video_frames";
 /// What every agent chat is told about asking the person, in the cmux MCP
 /// server's `instructions` (`cmux mcp serve`, both modes). Chats start in
 /// Full access (`hub/policy_mode.rs`), and an agent there asked Leo a
@@ -571,6 +560,15 @@ pub const DESKTOP_LEASE_SERVER: &str = "cmux-desktop";
 const DESKTOP_LEASE_OWNER_ENV: &str = "DESKTOP_LEASE_OWNER";
 const DESKTOP_LEASE_SOCKET_ENV: &str = "DESKTOP_LEASE_SOCKET";
 
+/// The `cmux` CLI next to this executable (the app's bundle), as sessions get it: None when
+/// there is none there.
+pub fn cmux_cli() -> Option<PathBuf> {
+    let dir = std::env::var_os(BIN_DIR_ENV).filter(|v| !v.is_empty()).map(PathBuf::from).or_else(
+        || std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)),
+    )?;
+    Some(dir.join("cmux")).filter(|path| is_executable(path))
+}
+
 impl Inputs {
     pub fn current() -> Self {
         let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
@@ -691,7 +689,7 @@ pub fn settings_turn_off(env: &BTreeMap<String, String>, cwd: &Path) -> bool {
     files.iter().any(|file| {
         let Ok(bytes) = std::fs::read(file) else { return false };
         let Ok(json) = serde_json::from_slice::<Value>(&bytes) else { return false };
-        match &json["env"][TOOL_SEARCH_ENV] {
+        match json.get("env").and_then(|env| env.get(TOOL_SEARCH_ENV)).unwrap_or(&Value::Null) {
             Value::Null => false,
             Value::String(v) => !matches!(v.trim(), "true" | "1"),
             Value::Bool(on) => !on,
@@ -789,9 +787,9 @@ pub fn acp_servers_for(
     #[cfg(unix)]
     let servers = match (codex, servers) {
         (Some(_), Value::Array(mut list)) => {
-            let taken: std::collections::BTreeSet<String> =
-                list.iter().filter_map(|s| s["name"].as_str().map(str::to_owned)).collect();
-            list.extend(shared_servers::codex(env, cwd, &taken, &crate::config::home()));
+            let taken = list.iter().filter_map(|s| s["name"].as_str().map(str::to_owned)).collect();
+            let home = crate::config::home();
+            list.extend(shared_servers::codex(env, cwd, &taken, &home, session_id));
             Value::Array(list)
         }
         (_, servers) => servers,
@@ -850,8 +848,8 @@ pub fn person_entry_env(
 /// program), its config options, the chat's folder and the Codex child's environment
 /// (`login_env::effective_for`, with the profile env's `${keychain:…}` and `${env:…}` references
 /// resolved, as the launch resolves them). An ACP adapter (not a `codex ... app-server` launch)
-/// loads the person's config through the Codex this machine runs (`managed_codex::codex_binary`),
-/// asked with no options; none is no answer. Codex is asked once per start
+/// loads the person's config through its `CODEX_PATH`, else the Codex this machine runs
+/// (`managed_codex::codex_binary`), asked with no options; none is no answer. Codex is asked once per start
 /// (`CodexLaunch::answer`: one chat start, shared by its tool rows, its pool spec and its
 /// `session/new`; one fork), never across starts, so a config the person changes counts at the
 /// next one; how long Codex took is logged. Run it off the runtime ([`warm_codex_answer`]).
@@ -891,22 +889,28 @@ pub(crate) fn persons_cmux_entry_under(
         let effective = crate::login_env::effective_for(Some("codex"), &env);
         let app_server = crate::codex_app_server::is_profile_launch(launch.argv);
         let program = if app_server {
+            // A gateway launcher (`sr2 codex app-server`) runs its own codex: it is asked.
             effective
                 .get("CODEX_PATH")
-                .filter(|p| !p.is_empty())
+                .filter(|p| {
+                    !p.is_empty() && !crate::codex_app_server::is_profile_launcher(launch.argv)
+                })
                 .cloned()
                 .or_else(|| launch.argv.first().cloned())
         } else {
-            // The `codex` on the adapter's PATH, else the one this machine runs.
-            effective
-                .get("PATH")
-                .and_then(|path| {
-                    std::env::split_paths(path)
-                        .map(|dir| dir.join("codex"))
-                        .find(|file| file.is_file())
-                        .map(|file| file.to_string_lossy().into_owned())
-                })
-                .or_else(crate::managed_codex::codex_binary)
+            // The profile's `CODEX_PATH` (a Chief turn's own codex, `config/chief_builtins.rs`),
+            // else the `codex` on the adapter's PATH, else the one this machine runs.
+            effective.get("CODEX_PATH").filter(|p| !p.is_empty()).cloned().or_else(|| {
+                effective
+                    .get("PATH")
+                    .and_then(|path| {
+                        std::env::split_paths(path)
+                            .map(|dir| dir.join("codex"))
+                            .find(|file| file.is_file())
+                            .map(|file| file.to_string_lossy().into_owned())
+                    })
+                    .or_else(crate::managed_codex::codex_binary)
+            })
         };
         let Some(program) = program.filter(|p| !p.is_empty()) else {
             return unsure(CmuxEntry::Unknown);
@@ -1151,7 +1155,7 @@ pub(crate) fn claude_args_and_hooks_for(
         Map::new()
     } else {
         let taken = project_servers.keys().cloned().collect();
-        shared_servers::claude(env, cwd, &taken, &crate::config::home())
+        shared_servers::claude(env, cwd, &taken, &crate::config::home(), session_id)
     };
     #[cfg(not(unix))]
     let shared = Map::new();
@@ -1225,7 +1229,7 @@ fn project_servers_at_head(env: &BTreeMap<String, String>, cwd: &Path) -> Map<St
     if !project_mcp::filling(&cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf())) {
         return Map::new();
     }
-    let Some(cmux) = project_mcp::cmux_program() else {
+    let Some(cmux) = project_mcp::cmux_program().filter(crate::peer_verbs::serves_mcp_lazy) else {
         tracing::warn!("agent tools: no cmux-tui beside acpmux; project MCP servers start at once");
         return Map::new();
     };
@@ -1497,6 +1501,21 @@ impl AgentTools {
         if let Some(keep) = keep {
             let keep: Vec<&str> = keep.split(',').map(str::trim).collect();
             self.servers.retain(|s| keep.contains(&s.name.as_str()));
+        }
+        // The chat's chosen hosted MCP servers (`hosted_mcp_select.rs`, the composer's Cloud
+        // options): none chosen takes `cmux-hosted` out; else its server filters by the list.
+        let hosted_env = crate::hosted_mcp_select::SESSION_SERVERS_ENV;
+        if let Some(chosen) = session_env.get(hosted_env) {
+            let selection = crate::hosted_mcp_select::Selection::parse(Some(chosen.as_str()));
+            if selection.is_some_and(|s| !s.keeps_any()) {
+                self.servers.retain(|s| s.name != crate::hosted_mcp::SERVER_NAME);
+            }
+            for server in
+                self.servers.iter_mut().filter(|s| s.name == crate::hosted_mcp::SERVER_NAME)
+            {
+                server.env.retain(|(k, _)| k != hosted_env);
+                server.env.push((hosted_env.to_owned(), chosen.clone()));
+            }
         }
         let tools = session_env.get(MCP_TOOLS_ENV);
         let engine = session_env.get(CHIEF_ENGINE_ENV);

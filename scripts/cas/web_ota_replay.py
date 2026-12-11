@@ -60,17 +60,20 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 ARTIFACT = "cmux-next-web-bundles"
 # Seconds a run waits in total for the API budget to reset before it skips the report.
 WAIT_BUDGET = 180
+# HTTP codes a GET retries with backoff inside the same budget (GitHub or its blob store busy).
+TRANSIENT = (500, 502, 503, 504)
 
 
 class RateLimited(Exception):
-    """The token's API budget is spent past what this report waits for."""
+    """The token's API budget is spent, or GitHub stays busy, past what this report waits for."""
 
 
 def api(path, token, raw=False, budget=None):
     """GET one GitHub API path. The token goes only to GitHub, never to the blob storage an
     artifact download redirects to (it rejects a Bearer header with 401). A rate-limit 403/429
-    waits for its reset while `budget` (seconds of total waiting, shared across calls) lasts,
-    then raises RateLimited; any other HTTP error exits with GitHub's message."""
+    waits for its reset, and a 5xx (blob storage's 503 ServerBusy) backs off, while `budget`
+    (seconds of total waiting, shared across calls) lasts, then raises RateLimited; any other
+    HTTP error exits with GitHub's message."""
     budget = budget if budget is not None else [WAIT_BUDGET]
     url = path if "://" in path else f"https://api.github.com/{path}"
     req = urllib.request.Request(url, headers={
@@ -78,7 +81,7 @@ def api(path, token, raw=False, budget=None):
         "X-GitHub-Api-Version": "2022-11-28",
     })
     req.add_unredirected_header("Authorization", f"Bearer {token}")
-    for _ in range(8):
+    for attempt in range(8):
         try:
             with urllib.request.urlopen(req, timeout=120) as r:
                 body = r.read()
@@ -88,15 +91,22 @@ def api(path, token, raw=False, budget=None):
             h = e.headers
             limited = e.code == 429 or (e.code == 403 and (
                 h.get("retry-after") or h.get("x-ratelimit-remaining") == "0" or "rate limit" in msg))
-            if not limited:
+            # A 5xx is the service, not the request: the artifact blob store answers 503 ServerBusy
+            # ("Egress is over the account limit") under load and serves the same URL seconds later.
+            busy = e.code in TRANSIENT
+            if not (limited or busy):
                 raise SystemExit(f"GET {url}: HTTP {e.code}: {msg}")
-            wait = int(h.get("retry-after") or 0) or max(5, int(h.get("x-ratelimit-reset") or 0) - int(time.time()))
+            if limited:
+                wait = int(h.get("retry-after") or 0) or max(5, int(h.get("x-ratelimit-reset") or 0) - int(time.time()))
+            else:
+                wait = int(h.get("retry-after") or 0) or min(60, 5 * 2 ** attempt)
+            why = "rate limited" if limited else "server busy"
             if wait > budget[0]:
-                raise RateLimited(f"GET {url}: rate limited (HTTP {e.code}), reset in {wait}s: {msg[:200]}")
+                raise RateLimited(f"GET {url}: {why} (HTTP {e.code}), retry in {wait}s past the wait budget: {msg[:200]}")
             budget[0] -= wait
-            print(f"GET {url}: rate limited (HTTP {e.code}), retrying in {wait}s", file=sys.stderr)
-            job_deadline.sleep(wait, "GitHub read (rate limit)")
-    raise RateLimited(f"GET {url}: still rate limited after 8 tries")
+            print(f"GET {url}: {why} (HTTP {e.code}), retrying in {wait}s", file=sys.stderr)
+            job_deadline.sleep(wait, f"GitHub read ({why})")
+    raise RateLimited(f"GET {url}: still rate limited or busy after 8 tries")
 
 
 def fetch(repo, token, count, work):

@@ -4,7 +4,7 @@
 A gateway runner hands work to the build fleet with `~/.local/bin/cmux-ci`. On
 a gateway without the client the shell exits 127 ("command not found"), and a
 step that maps exit codes to verdicts can read that as one: fleet-compile-check
-on cmux17 (run 39573725240) posted "The app did not compile" for a commit that
+on a fleet mini (run 39573725240) posted "The app did not compile" for a commit that
 compiles. So a step resolves the client once, checks it, and leaves before the
 call when it is missing, saying so with the runner's name:
 
@@ -46,6 +46,8 @@ FALLBACK = {
         "fetches the controller's client first; the installed one is the fallback when the fetched one cannot start",
     (".github/workflows/first-run-setup-check.yml", "Submit the walk to a display worker"):
         "a client that cannot --detach (or none) is replaced by the controller's, sha256-checked (#64451)",
+    (".github/workflows/cmux-next-cef-shim-compile.yml", "Compile the shim on a fleet Mac"):
+        "a client that cannot --detach (or none) is replaced by the controller's, sha256-checked (#68742)",
 }
 
 

@@ -10,6 +10,7 @@ Run: python3 tests/test_mac_screen_replay_movie.py
 from __future__ import annotations
 
 import importlib.util
+import json
 import subprocess
 import tempfile
 import unittest
@@ -72,6 +73,51 @@ class NoFfmpegMovieTest(unittest.TestCase):
             movie = replay.make_movie(self.work)
         self.assertEqual(movie.name, replay.TEST_MOVIE)
         self.assertEqual(calls[0][0], "/usr/bin/ffmpeg")
+
+
+class TabReadTest(unittest.TestCase):
+    """A Screen Sharing open that names no tab still replays, into the tab the app picks."""
+
+    def test_named_tab_is_passed(self) -> None:
+        self.assertEqual(replay.tab_from('{"tab": "t-1"}'), "t-1")
+        argv = replay.replay_argv("cmux", "t-1", Path("/m.mp4"), "120")
+        self.assertEqual(argv[1:5], ["app", "mac-screen-replay", "--tab", "t-1"])
+
+    def test_no_tab_replays_without_one(self) -> None:
+        for out in ("", "{}", '{"ok": true}', "not json", "[]"):
+            self.assertIsNone(replay.tab_from(out))
+        argv = replay.replay_argv("cmux", None, Path("/m.mp4"), "120")
+        self.assertNotIn("--tab", argv)
+        self.assertEqual(argv[-5:], ["--path", "/m.mp4", "--frames", "120", "--json"])
+
+    def test_tail_keeps_both_streams(self) -> None:
+        proc = subprocess.CompletedProcess([], 0, '{"ok":true}\n', "warn\nrefused: no window\n")
+        self.assertEqual(replay.tail(proc), 'stderr=warn refused: no window stdout={"ok":true}')
+        self.assertEqual(replay.tail(subprocess.CompletedProcess([], 0, "", "")), "no output")
+
+
+    def test_retry_only_a_replay_that_missed_glass(self) -> None:
+        self.assertEqual(replay.retry_tabs({"ok": True, "tab": "t", "decode_present_ms": {"p50": 9}}), [])
+        self.assertEqual(replay.retry_tabs({"ok": False, "tab": "t", "frames_presented": 0}), ["t"])
+        self.assertEqual(replay.retry_tabs({"ok": True, "store_tab": "s", "decode_present_ms": None}), ["s"])
+        self.assertEqual(replay.retry_tabs({"ok": False, "error": "no app"}), [])
+
+    def test_retry_focuses_the_store_tab_before_the_page_key(self) -> None:
+        # A fleet Mac, 2026-11-30 07:30Z: `tab local-page:mac-screen:UUID focus` -> "no tab matches"; tab.focus takes tab_...
+        got = replay.retry_tabs({"ok": False, "tab": "local-page:mac-screen:e98f", "store_tab": "tab_10df",
+                                 "frames_presented": 0})
+        self.assertEqual(got, ["tab_10df", "local-page:mac-screen:e98f"])
+
+    def test_window_tab_picks_a_tab_with_a_window(self) -> None:
+        rows = {"tabs": [{"tab": "a", "window_id": None}, {"tab": "b", "window_id": 41}]}
+        self.assertEqual(replay.window_tab(json.dumps(rows)), "b")
+        self.assertIsNone(replay.window_tab(json.dumps({"tabs": [{"tab": "a", "window_id": None}]})))
+        self.assertIsNone(replay.window_tab("not json"))
+
+    def test_diag_keeps_why_a_window_got_no_present_time(self) -> None:
+        got = replay.diag(json.dumps({"tabs": [{"tab": "b", "window_id": 41, "window_occluded": True, "x": 1}]}))
+        self.assertEqual(got[0]["window_occluded"], True)
+        self.assertNotIn("x", got[0])
 
 
 if __name__ == "__main__":

@@ -155,6 +155,34 @@ impl Reply {
     }
 }
 
+/// The process's clients for one build space's headers, built once and shared by every call.
+/// A client per call built a new connection pool, so every Cloud call paid a full TLS handshake
+/// and certificate check (2026-11-29: `rustls` session config and `webpki` issuer checks were
+/// the acpmux daemon's top frames). A shared client keeps its connections and TLS sessions.
+/// Everything else the builder sets is per process: the egress gate reads the allow list and the
+/// proxy environment per connection, so a host `allow_named` adds later still passes.
+fn shared_clients(
+    space: reqwest::header::HeaderMap,
+) -> reqwest::Result<cmux_cloud_client::connect_retry::Clients> {
+    let mut clients = SHARED_CLIENTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, found)) = clients.iter().find(|(key, _)| *key == space) {
+        return Ok(found.clone());
+    }
+    let built = cmux_cloud_client::connect_retry::Clients::build(|| {
+        cmux_egress::client_builder("cmux_cloud_api::http")
+            .default_headers(space.clone())
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent(concat!("cmux/", env!("CARGO_PKG_VERSION")))
+    })?;
+    clients.push((space, built.clone()));
+    Ok(built)
+}
+
+/// [`shared_clients`]' cache: one entry per distinct build-space header set (one in practice).
+static SHARED_CLIENTS: std::sync::Mutex<
+    Vec<(reqwest::header::HeaderMap, cmux_cloud_client::connect_retry::Clients)>,
+> = std::sync::Mutex::new(Vec::new());
+
 /// One call's session: the client, the base URL and the credentials.
 pub struct Http {
     clients: cmux_cloud_client::connect_retry::Clients,
@@ -178,13 +206,7 @@ impl Http {
         // try connects with no connect timeout. Both clients carry the space.
         // The API base is the person's (or the build's) setting, so the gate lets its host through.
         cmux_egress::allow_named(base.as_str());
-        let clients = cmux_cloud_client::connect_retry::Clients::build(|| {
-            cmux_egress::client_builder("cmux_cloud_api::http")
-                .default_headers(space.clone())
-                .redirect(reqwest::redirect::Policy::none())
-                .user_agent(concat!("cmux/", env!("CARGO_PKG_VERSION")))
-        })
-        .map_err(|e| Failure::Transport(e.to_string()))?;
+        let clients = shared_clients(space).map_err(|e| Failure::Transport(e.to_string()))?;
         Ok(Http {
             clients,
             base,
@@ -195,6 +217,12 @@ impl Http {
             app_version: request.app_version.clone().unwrap_or_else(|| "cmux-next".into()),
             local_only: request.local_only,
         })
+    }
+
+    /// The call's own credential: the bearer, which `owner.account` also hands on in its account
+    /// token header ([`crate::account`]).
+    pub(crate) fn credential(&self) -> &str {
+        &self.credential
     }
 
     /// `base` and `segments` (each one percent-encoded, `/` included) with `query`.
@@ -279,7 +307,11 @@ impl Http {
         let mut builder =
             self.clients.fast.request(method, url).bearer_auth(&self.credential).timeout(timeout);
         for (name, value) in headers {
-            builder = builder.header(*name, value);
+            builder = match named_value(name, value) {
+                Ok(value) => builder.header(*name, value),
+                // Not a header value: the builder records the same error, which the send answers.
+                Err(_) => builder.header(*name, value),
+            };
         }
         match self.auth {
             Auth::Stack => {
@@ -294,9 +326,16 @@ impl Http {
             // RULE (cx-kvmz, hq-84): Authorization, Content-Type, Content-Length and x-cmux-team
             // only, plus the client's x-cmux-build-space (a dev build's tag, no secret) and
             // `owner.op`'s x-cmux-client-version (the app's version, no secret) and
-            // `vm.agent_key_create`'s x-cmux-team-id (a team id, no secret). The
-            // Worker's invocation log records every other header and the URL, so no other
-            // header, no query and no path part that could hold a key is ever added.
+            // `vm.agent_key_create`'s x-cmux-team-id (a team id, no secret) and the keyed
+            // start's x-cmux-acpmux-restart (the word `never`; owner.rs RESTART_HEADER). No other
+            // header, no query and no path part that could hold a key is ever added. The API
+            // Worker's invocation log records every header but Authorization; it is off in every
+            // environment (backend/apps/api/wrangler.jsonc, cx-dgsp; #75768 turned off the last,
+            // development and previews), and a log turned back on must find no key. One
+            // exception, kept from the app's Swift: `owner.account`'s x-cmux-account-token is the
+            // same token as Authorization, which the control plane's model route requires on
+            // those four routes (cloud-ts MODEL_ROUTE_ACCOUNT_HEADER; account.rs); it is marked
+            // sensitive like Authorization ([`named_value`]).
             Auth::Owner | Auth::Worker => {
                 if let Some(team) = &self.team {
                     builder = builder.header(crate::session::TEAM_HEADER, team);
@@ -426,6 +465,18 @@ pub(crate) async fn bounded_json(response: reqwest::Response, limit: usize) -> O
     serde_json::from_slice(&body).ok()
 }
 
+/// A named header's value. The account token is the credential itself, so it is marked
+/// sensitive as `bearer_auth` marks Authorization: HTTP/2 never indexes it in a header table and
+/// a debug print of the request shows `Sensitive`.
+fn named_value(
+    name: &str,
+    value: &str,
+) -> Result<reqwest::header::HeaderValue, reqwest::header::InvalidHeaderValue> {
+    let mut value = reqwest::header::HeaderValue::from_str(value)?;
+    value.set_sensitive(name.eq_ignore_ascii_case(crate::account::ACCOUNT_TOKEN_HEADER));
+    Ok(value)
+}
+
 fn transport_text(error: reqwest::Error) -> String {
     format!("the Cloud API did not answer: {}", error.without_url())
 }
@@ -481,12 +532,40 @@ pub(crate) fn vm_error(status: u16, body: &[u8], header_code: Option<&str>) -> F
     }
 }
 
-/// The Worker's refusal: `{error: {code, message}}`.
+/// A Worker refusal: the one platform parser ([`super::turns::refusal_with`]), so the flat
+/// `{_tag, code, message, retryable}` a 503 can answer with keeps its code, message and
+/// `retryable` like the nested `{error: {code, message}}`.
 pub(crate) fn worker_error(status: u16, body: Option<&Value>) -> Failure {
-    let error = body.and_then(|b| b.get("error"));
-    let text =
-        |name: &str| error.and_then(|e| e.get(name)).and_then(Value::as_str).map(str::to_owned);
-    Failure::http(status, text("code"), text("message"))
+    super::turns::refusal_with(status, body, None)
+}
+
+#[cfg(test)]
+mod worker_error_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn parts(f: Failure) -> (Option<String>, Option<String>, Option<bool>) {
+        match f {
+            Failure::Http { code, message, retryable, .. } => (code, message, retryable),
+            other => panic!("not http: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn nested_and_flat_refusals_both_name_code_and_message() {
+        let nested = json!({"ok": false, "error": {"code": "a.b", "message": "nested"}});
+        assert_eq!(
+            parts(worker_error(400, Some(&nested))),
+            (Some("a.b".into()), Some("nested".into()), None)
+        );
+        let flat = json!({"_tag": "Unavailable", "code": "do.reset", "message": "cpu limit", "retryable": true});
+        assert_eq!(
+            parts(worker_error(503, Some(&flat))),
+            (Some("do.reset".into()), Some("cpu limit".into()), Some(true))
+        );
+        assert_eq!(parts(worker_error(500, Some(&json!({"x": 1})))), (None, None, None));
+        assert_eq!(parts(worker_error(500, None)), (None, None, None));
+    }
 }
 
 #[cfg(test)]

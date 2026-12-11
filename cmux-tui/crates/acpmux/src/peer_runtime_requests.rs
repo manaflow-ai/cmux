@@ -25,6 +25,9 @@ impl Peer {
         // or a full queue ahead of it) times out on the schedule of one the peer is slow to
         // answer, never later.
         let started = tokio::time::Instant::now();
+        if m == method::SESSION_PROMPT {
+            crate::gauges::prompt_leg(|l| &l.to_forward);
+        }
         let turn_wait = waits_on_turn(m)
             || (m == method::MUX_DISPATCH
                 && params.get("durable").and_then(Value::as_bool) == Some(true)
@@ -120,7 +123,13 @@ impl Peer {
         // The link of `tag` carries it; bound to the link's connection, it is sent again on the
         // next link if this one switches paths before it answers, never raced on two
         // (`Peer::resend_switched`). Its entry goes with `forget`.
-        self.carried.lock_or_recover().sent(key.clone(), tag, retry.then(|| line.clone()));
+        {
+            let mut carried = self.carried.lock_or_recover();
+            carried.sent(key.clone(), tag, retry.then(|| line.clone()));
+            if retry && dual::rerun_on_restart(m) {
+                carried.rerun_on_restart(&key);
+            }
+        }
         // Its client may cancel it from here: every link that still carries it hears
         // `$/cancel_request`, when the peer says it takes one (an older peer ignores the
         // notification), and each late answer is dropped and logged either way.
@@ -134,6 +143,9 @@ impl Peer {
             tell: self.lists(crate::request_cancel::FEATURE),
             peer: self.name.clone(),
         });
+        if m == method::SESSION_PROMPT {
+            crate::gauges::prompt_legs().queued(&self.name, &key);
+        }
         let frame = Outbound { epoch: tag, key: Some(key), line };
         let sending = async {
             if sent_early {
@@ -146,6 +158,7 @@ impl Peer {
             Ok(Ok(())) => {
                 forget.cancel = cancel;
                 if m == method::SESSION_PROMPT {
+                    crate::gauges::prompt_legs().link_in.record(started.elapsed());
                     let _ = PROMPT_ON_WIRE.try_with(|on_wire| on_wire.notify_one());
                 }
             }
@@ -255,6 +268,9 @@ impl Peer {
         // A link that switched paths keeps the requests bound to its connection: the next link
         // sends them again (`resend_switched`).
         let switched = self.switched.swap(false, Ordering::SeqCst);
+        // A link whose daemon restarted (Close 1012) keeps its reads that may run again: the
+        // next daemon answers them, so its caller sees no failure (RFD 0082 path 5).
+        let restarted = self.restarted.swap(false, Ordering::SeqCst);
         let mut survivors = HashMap::new();
         for (key, tx) in pending.drain() {
             // An accepted prompt is recovered on the next link; a request sent on both paths
@@ -263,7 +279,8 @@ impl Peer {
                 && !tx.is_closed()
                 && (self.prompts.lock_or_recover().get(&key).is_some_and(|p| p.accepted)
                     || self.dual_carried(&key)
-                    || (switched && self.carried.lock_or_recover().is_bound(&key)))
+                    || (switched && self.carried.lock_or_recover().is_bound(&key))
+                    || (restarted && self.carried.lock_or_recover().reruns_on_restart(&key)))
             {
                 survivors.insert(key, tx);
                 continue;
@@ -280,7 +297,7 @@ impl Peer {
         }
         *pending = survivors;
         // What no live link carries leaves the record, but for what a switch sends again.
-        self.carried.lock_or_recover().link_ended(self.link_epoch(), switched);
+        self.carried.lock_or_recover().link_ended(self.link_epoch(), switched, restarted);
     }
 
     /// Rebind the original caller to the ledger's result, never resend its prompt.
@@ -325,17 +342,34 @@ impl Peer {
             // A restored journal may be shorter than the copy we saw on
             // the previous link. Reset both cursors before requesting its
             // bounded pages, or every new live event below `after` is lost.
-            if page.get("lastSeq").and_then(Value::as_u64).is_some_and(|last| last < after) {
+            if let Some(last) =
+                page.get("lastSeq").and_then(Value::as_u64).filter(|last| *last < after)
+            {
                 if rewound {
                     tracing::warn!(peer = %self.name, session = %sid, "the peer's journal kept moving backwards during replay");
                     self.clear_attached(&sid);
                     break;
                 }
-                let mut highwater = self.replay_highwater.lock_or_recover();
-                self.cursors.lock_or_recover().insert(sid.clone(), 0);
-                // Replayed from its start: 0 is its baseline now.
-                self.baselined.lock_or_recover().insert(sid.clone());
-                highwater.insert(sid.clone(), 0);
+                {
+                    let mut highwater = self.replay_highwater.lock_or_recover();
+                    self.cursors.lock_or_recover().insert(sid.clone(), 0);
+                    // Replayed from its start: 0 is its baseline now.
+                    self.baselined.lock_or_recover().insert(sid.clone());
+                    highwater.insert(sid.clone(), 0);
+                }
+                // The clients here hold records past `last` that the machine no longer has (it
+                // hard-stopped before syncing them, `store/durability.rs`), and its new records
+                // reuse those seqs: told first, ahead of the replay, they drop theirs past `last`
+                // and read on from it, or every new record up to their old cursor is lost.
+                tracing::warn!(peer = %self.name, session = %sid, last, after, "the peer's journal went backwards");
+                let notice = PeerNotice::Notification {
+                    method: method::MUX_REWOUND.to_owned(),
+                    params: json!({"sessionId": sid, "lastSeq": last}),
+                    link,
+                };
+                if self.notices.send((self.name.clone(), self.generation, notice)).await.is_err() {
+                    return Err(RpcError::internal("peer replay notice channel closed"));
+                }
                 after = 0;
                 rewound = true;
                 continue;

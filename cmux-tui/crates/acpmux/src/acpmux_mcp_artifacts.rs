@@ -245,7 +245,17 @@ pub struct File {
 impl Artifacts {
     pub fn new(base: String, bearer: Bearer) -> Result<Self> {
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let http = crate::happy_dial::http_client()
+        let mut http = crate::happy_dial::http_client();
+        let origin = reqwest::Url::parse(&base).context("artifacts URL")?;
+        if origin.host_str().is_some_and(|host| {
+            host.eq_ignore_ascii_case("localhost")
+                || host.parse::<std::net::IpAddr>().is_ok_and(|address| address.is_loopback())
+        }) {
+            // A loopback override is the local development service (and the HTTP test
+            // fixture). It must never leave the machine through an inherited proxy.
+            http = http.no_proxy();
+        }
+        let http = http
             .default_headers(cmux_build_space::headers()?)
             .redirect(reqwest::redirect::Policy::none())
             .read_timeout(CALL_TIMEOUT)
@@ -943,6 +953,6 @@ async fn execute(client: &Artifacts, name: &str, args: &Value) -> Result<Value> 
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "acpmux_mcp_artifacts_tests.rs"]
 mod tests;

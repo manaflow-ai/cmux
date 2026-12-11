@@ -1391,3 +1391,114 @@ async fn another_shape_or_an_old_shared_answer_asks_the_server() {
     }
     assert_eq!(chat.start_answer("tools/list", &json!({})), None, "an old answer is not used");
 }
+
+/// A server whose first `tools/list` takes `FIRST_LIST_MS` (as `cmux mcp serve`'s first starts
+/// each of its other servers and asks the app for its actions) and whose later ones are quick.
+const SLOW_FIRST_LIST: &str = r#"
+import json, os, sys, time
+listed = False
+for line in sys.stdin:
+    m = json.loads(line)
+    if "id" not in m:
+        continue
+    method, i = m.get("method"), m["id"]
+    if method == "initialize":
+        out = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "fake"}}
+    elif method == "tools/list":
+        if not listed:
+            time.sleep(int(os.environ["FIRST_LIST_MS"]) / 1000)
+        listed = True
+        out = {"tools": [{"name": "who", "inputSchema": {"type": "object"}}]}
+    else:
+        out = {"content": [{"type": "text", "text": "ok"}]}
+    print(json.dumps({"jsonrpc": "2.0", "id": i, "result": out}), flush=True)
+"#;
+
+fn slow_first_list(dir: &Path, round: &str) -> Launch {
+    Launch {
+        command: "python3".into(),
+        args: vec!["-c".into(), SLOW_FIRST_LIST.into()],
+        env: vec![("FIRST_LIST_MS".into(), "1000".into()), ("ROUND".into(), round.into())],
+        cwd: Some(dir.to_owned()),
+    }
+}
+
+/// A new chat's server starts and lists while its harness boots (`Gateway::prestart`), so the
+/// harness's own `initialize` and `tools/list` (what Claude Code's first turn waits on) no longer
+/// wait for that first list. Same harness, same 1 s first list, 1.2 s of harness boot.
+#[tokio::test]
+async fn a_new_chats_server_lists_while_its_harness_boots() {
+    let home = tempfile::tempdir().unwrap();
+    let g = gateway(home.path(), IDLE_STOP).await;
+    let boot = Duration::from_millis(1200);
+    let start = async |session: &str| {
+        tokio::time::sleep(boot).await;
+        let started = Instant::now();
+        rpc(&g, session, init(1)).await;
+        let listed = rpc(&g, session, list(2)).await;
+        assert_eq!(listed.pointer("/result/tools/0/name"), Some(&json!("who")), "{listed}");
+        started.elapsed()
+    };
+    // Before: kept only, the server starts on the harness's first request.
+    g.keep("chat-cold", slow_first_list(home.path(), "cold")).unwrap();
+    assert_eq!(g.server_pid("chat-cold").await, None);
+    let before = start("chat-cold").await;
+    // After: registered, the server is already up and listed once.
+    assert!(g.register("chat-pre", slow_first_list(home.path(), "pre")).is_some());
+    let after = start("chat-pre").await;
+    eprintln!(
+        "harness initialize + tools/list after a 1.2 s boot: before {before:?}, after {after:?}"
+    );
+    assert!(before >= Duration::from_millis(1000), "{before:?}");
+    assert!(after < Duration::from_millis(500), "{after:?}");
+    // The harness's list was the server's own: kept for its wakes.
+    let chat = g.chat("chat-pre").unwrap();
+    assert!(chat.kept_answer("tools/list", &json!({})).is_some());
+    assert_eq!(chat.inflight.load(Ordering::SeqCst), 0);
+}
+
+/// A chat whose start a kept or shared list answers starts no server at register.
+#[tokio::test]
+async fn a_chat_answered_from_kept_lists_starts_nothing_at_register() {
+    let home = tempfile::tempdir().unwrap();
+    let g = gateway(home.path(), IDLE_STOP).await;
+    g.keep("chat-k1", launch(home.path())).unwrap();
+    rpc(&g, "chat-k1", init(1)).await;
+    rpc(&g, "chat-k1", list(2)).await;
+    // Same shape, another chat: the shared list answers it.
+    assert!(g.register("chat-k2", launch(home.path())).is_some());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(g.server_pid("chat-k2").await, None, "a shared list starts nothing");
+}
+
+/// A chat's server never inherits the daemon's own cmux tool list, Chief engine or upstreams: a
+/// daemon restarted from a Chief turn's shell carried `CMUX_MCP_TOOLS`, and every chat on the
+/// machine then listed only the Chief's tools, no `cmux_exec` (2026-12-03). A chat's own value
+/// (a Chief turn's preset, in its launch) still reaches it; the daemon's other env still does.
+#[test]
+fn a_chats_server_never_inherits_the_daemons_tool_list() {
+    let daemon = [
+        ("PATH", "/usr/bin:/bin"),
+        ("CMUX_MCP_TOOLS", "agents_snapshot,render"),
+        ("CMUX_CHIEF_ENGINE", "/chief/engine.json"),
+        ("CMUX_MCP_UPSTREAMS", "[]"),
+        ("CMUX_AGENT_SESSION", "daemon-terminal"),
+    ]
+    .map(|(k, v)| (std::ffi::OsString::from(k), std::ffi::OsString::from(v)));
+    let get = |env: &[(std::ffi::OsString, std::ffi::OsString)], key: &str| {
+        let found: Vec<_> = env.iter().filter(|(k, _)| k == key).collect();
+        assert!(found.len() <= 1, "{key} twice: {env:?}");
+        found.first().map(|(_, v)| v.to_string_lossy().into_owned())
+    };
+    let own = vec![("CMUX_AGENT_SESSION".to_owned(), "chat-1".to_owned())];
+    let env = server_env(daemon.clone(), &own);
+    assert_eq!(get(&env, "CMUX_MCP_TOOLS"), None, "{env:?}");
+    assert_eq!(get(&env, "CMUX_CHIEF_ENGINE"), None, "{env:?}");
+    assert_eq!(get(&env, "CMUX_MCP_UPSTREAMS"), None, "{env:?}");
+    assert_eq!(get(&env, "PATH").as_deref(), Some("/usr/bin:/bin"));
+    assert_eq!(get(&env, "CMUX_AGENT_SESSION").as_deref(), Some("chat-1"));
+    // A Chief turn names its own list in its launch: that one, never the daemon's.
+    let own = vec![("CMUX_MCP_TOOLS".to_owned(), "workspace_list".to_owned())];
+    let env = server_env(daemon, &own);
+    assert_eq!(get(&env, "CMUX_MCP_TOOLS").as_deref(), Some("workspace_list"));
+}

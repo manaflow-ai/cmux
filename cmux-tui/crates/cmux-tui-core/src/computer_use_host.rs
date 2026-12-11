@@ -41,7 +41,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -51,6 +51,7 @@ use serde_json::{Value, json};
 
 use crate::backoff::Backoff;
 
+pub(crate) mod activity;
 pub(crate) mod config;
 #[cfg(target_os = "linux")]
 #[path = "computer_use_host/linux.rs"]
@@ -232,6 +233,24 @@ struct Inner {
     next_request: AtomicU64,
     watcher: Mutex<Option<cmux_config::Watcher>>,
     recompute: Mutex<()>,
+    /// The worker's agent sessions (its `activity` lines), and where a
+    /// change goes (the mux's `computer-use-activity`).
+    activity: Mutex<activity::ActivityTable>,
+    activity_expiry: Condvar,
+    activity_expiry_started: AtomicBool,
+    /// Override for `activity::FORGET_AFTER_MS` in tests (0 uses the default).
+    activity_forget_after_ms: AtomicI64,
+    on_activity: Mutex<Option<ActivitySink>>,
+}
+
+/// Where the worker's activity goes: `{"event":"computer-use-activity","sessions":[...]}`
+/// (any thread; must not block).
+pub(crate) type ActivitySink = Arc<dyn Fn(Value) + Send + Sync>;
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -260,6 +279,60 @@ impl ComputerUseHost {
 
     pub(crate) fn configured(&self) -> bool {
         lock(&self.inner.setup).is_some()
+    }
+
+    /// Where the worker's activity goes from now on.
+    pub(crate) fn on_activity(&self, sink: ActivitySink) {
+        *lock(&self.inner.on_activity) = Some(sink);
+    }
+
+    /// The worker's agent sessions now, newest action first.
+    pub(crate) fn activity(&self) -> Value {
+        lock(&self.inner.activity).rows()
+    }
+
+    /// The person's Stop, Resume, Show Cursor (`spotlight`) or Show Window
+    /// (`raise_window`) for one agent session, from the cmux menu bar
+    /// (`remote-host-call computer_use.session`, which checks who may ask).
+    /// Goes to the running worker only: with none running no agent acts.
+    pub(crate) fn session_control(
+        &self,
+        action: &str,
+        session: &str,
+        label: &str,
+    ) -> Result<Value, (&'static str, String)> {
+        let link = lock(&self.inner.link)
+            .clone()
+            .ok_or(("unavailable", "no Computer Use worker runs".to_string()))?;
+        let id = self.inner.next_request.fetch_add(1, Ordering::Relaxed) + 1;
+        let line = match action {
+            "stop" | "resume" => json!({
+                "type": "session", "action": action, "session": session, "label": label, "id": id,
+            }),
+            "spotlight" => json!({"type": "cursor/spotlight", "session": session, "id": id}),
+            "raise_window" => json!({"type": "window/raise", "session": session, "id": id}),
+            _ => {
+                return Err((
+                    "bad_request",
+                    format!("unknown computer_use.session action {action:?}"),
+                ));
+            }
+        };
+        let (tx, rx) = sync_channel(1);
+        lock(&self.inner.replies).insert(id, tx);
+        if !link.send(&line) {
+            lock(&self.inner.replies).remove(&id);
+            return Err(("unavailable", "the Computer Use worker stopped".into()));
+        }
+        let reply = rx.recv_timeout(CONTROL_WAIT);
+        lock(&self.inner.replies).remove(&id);
+        let reply = reply
+            .map_err(|_| ("unavailable", "the Computer Use worker did not answer".to_string()))?;
+        if let Some(error) = reply.get("error") {
+            let message = error.get("message").and_then(Value::as_str).unwrap_or("refused");
+            return Err(("refused", message.to_string()));
+        }
+        Ok(reply.get("result").cloned().unwrap_or_else(|| json!({})))
     }
 
     pub(crate) fn set_router(&self, router: AskRouter) {
@@ -336,7 +409,7 @@ impl ComputerUseHost {
     /// The running worker's socket and secret; `None` while none is ready.
     /// Never starts a worker.
     #[cfg(unix)]
-    fn ready_endpoint(&self) -> Option<(String, String)> {
+    pub(crate) fn ready_endpoint(&self) -> Option<(String, String)> {
         match &*lock(&self.inner.phase) {
             Phase::Ready { socket, secret, .. } => Some((socket.clone(), secret.clone())),
             _ => None,
@@ -359,6 +432,24 @@ impl ComputerUseHost {
         Ok(answer.get("result").cloned().unwrap_or(Value::Null))
     }
 
+    /// Sends `method` (`session/idle` or `session/end`) for `session` to the
+    /// running worker: the reaper's, for a session whose owner is gone
+    /// (computer_use_reaper.rs). Never starts a worker. Blocks on the
+    /// worker's answer: call it off the mux's threads.
+    #[cfg(unix)]
+    pub(crate) fn session_request(&self, method: &str, session: &str) -> std::io::Result<Value> {
+        let Some((socket, secret)) = self.ready_endpoint() else { return Ok(Value::Null) };
+        let request = json!({"id": 1, "method": method, "session": session});
+        let answer = cmux_computer_use::client::request(&socket, &secret, &request)?;
+        Ok(answer.get("result").cloned().unwrap_or(Value::Null))
+    }
+
+    /// No worker socket to reach off Unix here; its own table expires the row.
+    #[cfg(not(unix))]
+    pub(crate) fn session_request(&self, _method: &str, _session: &str) -> std::io::Result<Value> {
+        Ok(Value::Null)
+    }
+
     /// State for status (never starts the worker; no secret).
     pub(crate) fn status(&self) -> Value {
         let (state, pid, reason) = match &*lock(&self.inner.phase) {
@@ -373,6 +464,7 @@ impl ComputerUseHost {
             "mode": config.as_ref().map(|(c, _)| c.mode.as_str()),
             "config_source": config.as_ref().map(|(_, s)| s.describe()),
             "owner_file_problem": lock(&self.inner.owner_problem).clone(),
+            "activity": self.activity(),
         })
     }
 
@@ -434,6 +526,8 @@ impl ComputerUseHost {
             }
             previous = json!({"pid": pid, "exited": exited, "killed": killed});
         }
+        // `link` was already taken above so `gone()` returns early: clear stale rows here.
+        Inner::clear_activity(&self.inner);
         self.inner.set_phase(Phase::Idle);
         let mut answer = self.endpoint(wait);
         if let Some(fields) = answer.as_object_mut() {
@@ -601,7 +695,8 @@ impl Inner {
                 }
                 "ask" => Self::asked(&inner, link, &message),
                 "replaced" => link.replaced.store(true, Ordering::SeqCst),
-                "approvals" => {
+                "activity" if current => Self::activity_line(&inner, &message),
+                "approvals" | "session" => {
                     if let Some(id) = message.get("id").and_then(Value::as_u64)
                         && let Some(waiting) = lock(&inner.replies).remove(&id)
                     {
@@ -615,6 +710,13 @@ impl Inner {
         reap();
         let Some(inner) = this.upgrade() else { return };
         Self::gone(&inner, link, was_ready, said_unavailable);
+    }
+
+    fn send_activity(this: &Arc<Self>, sessions: Value) {
+        let sink = lock(&this.on_activity).clone();
+        if let Some(sink) = sink {
+            sink(json!({"event": "computer-use-activity", "sessions": sessions}));
+        }
     }
 
     fn asked(this: &Arc<Self>, link: &Arc<Link>, message: &Value) {
@@ -645,6 +747,8 @@ impl Inner {
             *current = None;
         }
         lock(&this.asks).retain(|_, ask| ask.generation != link.generation);
+        // No worker, no agent acts: the menu bar's rows go.
+        Self::clear_activity(this);
         if let Some(reason) = said_unavailable {
             this.set_phase(Phase::Unavailable(reason));
             return;
@@ -704,6 +808,7 @@ impl Inner {
             link.close();
         }
         lock(&this.asks).clear();
+        Self::clear_activity(this);
         this.set_phase(Phase::Idle);
     }
 }
@@ -776,15 +881,23 @@ impl crate::mux::Mux {
         paths: Paths,
         launcher: Arc<dyn Launcher>,
     ) {
-        let host = &self.control_clients.computer_use;
+        let host = &self.computer_use;
         let (policy, source, problem) = current_policy(self);
         host.set_owner_problem(problem);
         let machine = hostname();
         host.configure(paths, launcher, machine, policy, source);
+        // The worker's agent sessions: the app's menu bar, and while one acts, its live preview.
+        let weak = Arc::downgrade(self);
+        // Only sessions whose owner lives reach the app (computer_use_reaper.rs).
+        host.on_activity(Arc::new(move |payload: Value| {
+            let Some(mux) = weak.upgrade() else { return };
+            mux.relay_computer_use_activity(crate::computer_use_reaper::Source::Own, payload);
+        }));
         let weak = Arc::downgrade(self);
         host.set_router(Arc::new(move |ask: &PendingAsk| {
-            weak.upgrade()
-                .is_some_and(|mux| crate::server::computer_use_command::route_ask(&mux, ask))
+            weak.upgrade().is_some_and(|mux| {
+                (crate::server_hooks::server_hooks().route_computer_use_ask)(&mux, ask)
+            })
         }));
         // The owner file can appear, change or go at any time (an image
         // update, the owner's edit): re-read on every hint.
@@ -802,7 +915,7 @@ impl crate::mux::Mux {
     /// policy the app pushed (`computer-use-config`) stays until the owner
     /// file or the settings change again.
     pub(crate) fn computer_use_policy_changed(self: &Arc<Self>) {
-        let host = &self.control_clients.computer_use;
+        let host = &self.computer_use;
         if !host.configured() {
             return;
         }

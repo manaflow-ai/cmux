@@ -186,6 +186,11 @@ impl Hub {
             // A starting agent ends on the stop count and releases its launch directory.
             crate::agent::copilot_auth::remove_legacy_session(&session.id);
         }
+        // A closed chat's kept credential goes (`kept_credential.rs`); a chat an import replaces
+        // keeps it for the copy that takes its id.
+        if !session.replaced.load(Ordering::SeqCst) {
+            crate::kept_credential::forget(&session.id);
+        }
         {
             let mut credential = session.credential.lock().unwrap_or_else(|e| e.into_inner());
             if credential
@@ -300,6 +305,7 @@ impl Hub {
                 sessions.remove(&session.id);
             }
             self.remove_live_session_index(&session.id);
+            self.keep_reply_to(session);
             // Tell watchers after local resolution can no longer find it, while the sessions lock
             // still prevents a fixed-ID replacement from publishing first.
             let _ = self.events.send(HubEvent {
@@ -422,6 +428,8 @@ impl Hub {
         }
         session.detaching.store(false, Ordering::SeqCst);
         drop(slot);
+        // Its host was told to end (`host_view.rs`).
+        self.hosts_changed(Some(&session.id));
         // Its next start runs the profile as it is now (`profile_respawn.rs`).
         self.settle_profile_respawn(session);
         session.clear_turn();

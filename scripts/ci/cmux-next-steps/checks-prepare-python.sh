@@ -5,12 +5,16 @@
 # ran the inline block.
 set -euo pipefail
 bin="$RUNNER_TEMP/checks-venv/bin"
-# A runner whose python3 ships without ensurepip (Debian/Ubuntu without python3-venv, e.g. ovh-3-6 on 11-29) cannot
+# A runner whose python3 ships without ensurepip (Debian/Ubuntu without python3-venv, e.g. a Linux host on 11-29) cannot
 # seed pip into a venv. Build the venv without pip, over the system site-packages, and install with the system pip.
-if ! python3 -m venv "$RUNNER_TEMP/checks-venv"; then
-  echo "::warning title=checks preflight::${RUNNER_NAME:-this runner}: python3 -m venv could not seed pip (ensurepip); using the system pip"
+# The venv comes from python3's real file, its links resolved: a venv made through a linked python3 looks for the
+# standard library beside the link and dies (scripts/ci/venv-with-packages.sh, tests/test_ci_venv_real_python.py).
+python=$(command -v python3)
+python=$("$python" -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$python")
+if ! "$python" -m venv "$RUNNER_TEMP/checks-venv"; then
+  echo "::warning title=checks preflight::${RUNNER_NAME:-this runner}: $python -m venv could not seed pip (ensurepip); using the system pip"
   rm -rf -- "$RUNNER_TEMP/checks-venv"
-  python3 -m venv --without-pip --system-site-packages "$RUNNER_TEMP/checks-venv"
+  "$python" -m venv --without-pip --system-site-packages "$RUNNER_TEMP/checks-venv"
 fi
 "$bin/python" -m pip install --disable-pip-version-check --no-input PyYAML==6.0.3 Pillow==11.3.0
 # Why: docs/ci/cmux-next-workflow-notes.md#note-533
@@ -25,8 +29,8 @@ if ! command -v timeout >/dev/null; then
   fi
 fi
 # Why: docs/ci/cmux-next-workflow-notes.md#note-503
-command -v node >/dev/null || scripts/ci/ensure-setup-node.sh 24.22.1 \
-  || echo "::warning title=checks preflight::ensure-setup-node.sh could not install node 24.22.1"
+command -v node >/dev/null || scripts/ci/ensure-setup-node.sh "$(tr -d '[:space:]' < .node-version)" \
+  || echo "::warning title=checks preflight::ensure-setup-node.sh could not install node $(tr -d '[:space:]' < .node-version)"
 echo "$bin" >> "$GITHUB_PATH"
 # Why: docs/ci/cmux-next-workflow-notes.md#note-504
 PATH="$(awk '{ line[NR] = $0 } END { for (i = NR; i > 0; i--) printf "%s:", line[i] }' "$GITHUB_PATH")$PATH"

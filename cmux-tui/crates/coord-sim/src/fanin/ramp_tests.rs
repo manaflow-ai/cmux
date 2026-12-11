@@ -52,4 +52,10 @@ fn summary_ratios_against_the_first_ramp() {
     assert_eq!(s["goal_met_at_2000"], true);
     let s = summarize(&cfg, &[t(50, 2.0, 0.1), t(2000, 5.0, 0.1)]);
     assert_eq!(s["goal_met_at_2000"], false);
+    // A lone 2000 ramp is its own base, so it proves nothing.
+    assert_eq!(summarize(&cfg, &[t(2000, 2.2, 0.1)])["goal_met_at_2000"], false);
+    // A host that never linked leaves a gap: not met, however the ratios read.
+    let mut gapped = t(2000, 2.2, 0.1);
+    gapped["gaps"] = json!(["200 of 2000 attaches failed"]);
+    assert_eq!(summarize(&cfg, &[t(50, 2.0, 0.1), gapped])["goal_met_at_2000"], false);
 }

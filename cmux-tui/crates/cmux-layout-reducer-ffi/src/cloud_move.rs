@@ -3,8 +3,8 @@
 //! defaults and the disk, observes its main-actor state, and asks here what each means.
 
 use cmux_cloud_start_core::moves::{
-    asks, autosize, chat_moves, cli, folder, handoff, ledger, machine_update, pin, place, priority,
-    progress, seed, session_transfer, settle, targets, wait,
+    asks, autosize, bridge, chat_moves, cli, failure, folder, handoff, ledger, machine_update, pin,
+    place, priority, progress, promote, seed, session_transfer, settle, sync_back, targets, wait,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -61,6 +61,10 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
         b"cloud_move_progress" => {
             let facts: progress::Facts = read(request)?;
             to_value(progress::line(&facts))?
+        }
+        b"cloud_move_failure" => {
+            let request: failure::Request = read(request)?;
+            to_value(failure::classify(&request))?
         }
         b"cloud_move_restarted_daemon" => {
             let answer: cli::Answer = read(request)?;
@@ -456,6 +460,70 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
                 json!({ "retries": to_value(ledger::retries(request.stored.as_deref()))? })
             }
         }
+        // RFD 0211: whether anything may come back into a folder here (Bring Back Local hides when
+        // not). The files are cmux-tui's (`cmux link project sync-back|read-only`, the policy).
+        b"cloud_move_sync_back" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Request {
+                state_dir: Option<std::path::PathBuf>,
+                folder: std::path::PathBuf,
+            }
+            let request: Request = read(request)?;
+            let state = request.state_dir.as_deref();
+            let text = |name: &str| {
+                state
+                    .and_then(|state| std::fs::read_to_string(state.join(name)).ok())
+                    .unwrap_or_default()
+            };
+            let policy_path = match std::env::var_os(sync_back::POLICY_ENV) {
+                Some(path) if !path.is_empty() => Some(std::path::PathBuf::from(path)),
+                _ => state.map(|state| state.join(sync_back::POLICY_FILE)),
+            };
+            let policy: Option<Value> = policy_path
+                .and_then(|path| std::fs::read(path).ok())
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+            let folder = std::fs::canonicalize(&request.folder).unwrap_or(request.folder);
+            let off = text(sync_back::SYNC_BACK_OFF_LIST);
+            let read_only = text(sync_back::READ_ONLY_LIST);
+            to_value(sync_back::answer(policy.as_ref(), &off, &read_only, &folder))?
+        }
+        // RFD 0206 option 3: a folder's promotion row (its line and action), from what the app read
+        // of the seed record and the machine's partial note; this side checks the disk.
+        b"cloud_move_promote_row" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Request {
+                local: std::path::PathBuf,
+                #[serde(default)]
+                record: bool,
+                #[serde(default)]
+                partial_reason: Option<String>,
+                #[serde(default)]
+                promoted: bool,
+                #[serde(default)]
+                missing: Option<u64>,
+            }
+            let request: Request = read(request)?;
+            let facts = promote::Facts {
+                record: request.record,
+                local_exists: request.local.exists(),
+                partial_reason: request.partial_reason,
+                promoted: request.promoted,
+                partial_file: request.local.join(promote::PARTIAL_FILE).exists(),
+                missing: request.missing,
+            };
+            to_value(promote::row(&facts))?
+        }
+        // Where a promoted folder comes back (a new folder, never over what is there).
+        b"cloud_move_promote_target" => {
+            #[derive(Deserialize)]
+            struct Request {
+                folder: std::path::PathBuf,
+            }
+            let request: Request = read(request)?;
+            json!({ "target": promote::target(&request.folder, |path| path.exists()) })
+        }
         b"cloud_move_moved_chats" => {
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase")]
@@ -628,6 +696,10 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
         b"cloud_move_link_dropped" => {
             let failure: wait::StartFailure = read(request)?;
             json!({ "dropped": wait::link_dropped(&failure) })
+        }
+        b"cloud_move_restart_pauses" => {
+            let failure: wait::StartFailure = read(request)?;
+            json!({ "pausesMs": wait::restart_pauses_ms(&failure) })
         }
         b"cloud_move_link_stale" => {
             let failure: wait::StartFailure = read(request)?;
@@ -876,6 +948,20 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             }
             let request: Request = read(request)?;
             json!({ "toast": to_value(cmux_cloud_start_core::moves::landed::toast(&request.moved, request.landed.as_ref()))? })
+        }
+        // The bridging steps behind a moved chat (`moves/bridge.rs`): `line` is the last line of
+        // `cmux link project sync-status --follow` (none before its first).
+        b"cloud_move_bridge" => {
+            #[derive(Deserialize)]
+            struct Request {
+                #[serde(default)]
+                line: Option<String>,
+                #[serde(default)]
+                names: bridge::Names,
+            }
+            let request: Request = read(request)?;
+            let line = request.line.as_deref().and_then(bridge::read);
+            to_value(bridge::view(line.as_ref(), &request.names))?
         }
         b"cloud_move_place_steps" => {
             let steps: Vec<_> = place::Step::ALL

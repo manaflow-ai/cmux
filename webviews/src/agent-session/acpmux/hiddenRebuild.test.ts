@@ -6,7 +6,7 @@ import { importWithDom } from "../../../test/support/importWithDom";
 
 const { SWAP_HANDOFF_KEY } = await importWithDom(() => import("../../pages/shared/swapHandoff"));
 const { drawnAwayScript } = await importWithDom(() => import("../../../test/support/drawnAwayScript"));
-const { installHiddenRebuild, LAST_REBUILD_KEY, noteWireFrame, resetHiddenRebuild } = await importWithDom(
+const { askHostSight, installHiddenRebuild, LAST_REBUILD_KEY, noteWireFrame, resetHiddenRebuild } = await importWithDom(
   () => import("./hiddenRebuild"),
 );
 
@@ -126,6 +126,45 @@ test("a small page, a shown page, and one that holds an edit keep their document
   stopEdited();
 });
 
+test("a scroller the page puts back itself does not hold it; one it would lose holds it, said once", async () => {
+  // The prompt rail's list scrolls itself to follow the transcript (threadMinimap/ThreadMinimap.tsx): it is marked
+  // kept, so a grown hidden chat with an overflowing rail rebuilds. An unmarked scrolled element still holds it.
+  const { view, hide } = page(
+    `<ol class="rail" data-cmux-swap-scroll="kept" style="height:10px;overflow:auto"></ol><div class="free"></div>`,
+  );
+  const clock = manual();
+  let reloads = 0;
+  const said: string[] = [];
+  const info = console.info;
+  console.info = (line: string) => void said.push(line);
+  try {
+    const free = view.document.querySelector(".free") as HTMLElement;
+    let freeTop = 40;
+    Object.defineProperty(free, "scrollTop", { configurable: true, get: () => freeTop });
+    const rail = view.document.querySelector(".rail") as HTMLElement;
+    Object.defineProperty(rail, "scrollTop", { configurable: true, get: () => 300 });
+    const stop = installHiddenRebuild(view.document, {
+      grownFrames: 1,
+      hiddenMs: 5,
+      recheckMs: 5,
+      reload: () => reloads++,
+      timers: clock.timers,
+    });
+    grow(1);
+    hide(true);
+    await clock.run();
+    await clock.run();
+    expect(reloads).toBe(0);
+    expect(said.filter((line) => line.startsWith("cmux.hiddenRebuildHeld scroll"))).toHaveLength(1);
+    freeTop = 0;
+    await clock.run();
+    expect(reloads).toBe(1);
+    stop();
+  } finally {
+    console.info = info;
+  }
+});
+
 test("a page parked drawn keeps its document until the engine stops drawing it", async () => {
   // The host's own drawn-away script (PageWebView+DrawnAway.swift): the page reads hidden, the engine
   // still draws it, and the pane shows what it draws the moment it takes the tab back.
@@ -228,4 +267,40 @@ test("a page that comes back while the host answers keeps its document", async (
   await clock.run();
   expect(reloads).toBe(0);
   stop();
+});
+
+test("a host without the sight op leaves the page to its own visibility; a failed ask is said once", async () => {
+  // grown x5 at 3a0cba28 (run 46589731116): the dev host (dev-host/host.ts, every browser tab and chat-100k-flat's
+  // pages) answered the sight ask "native.unsupported", which read as a failed ask: 4 grown pages, 0 rebuilds, no hold.
+  const refusing = (code: string) => ({
+    call: () => Promise.reject(Object.assign(new Error(`cmux.page.sight needs the cmux host`), { code })),
+  });
+  expect(await askHostSight(refusing("native.unsupported"))).toBeNull();
+  expect(await askHostSight(refusing("cmux.protocol.unknown_op"))).toBeNull();
+  expect(await askHostSight(null)).toBeNull();
+  await expect(askHostSight(refusing("native.failed"))).rejects.toThrow();
+  expect(await askHostSight({ call: async <R>() => ({ inSight: false }) as R })).toBe(false);
+
+  const { view, hide } = page();
+  const clock = manual();
+  const said: string[] = [];
+  const info = console.info;
+  console.info = (line: string) => void said.push(line);
+  try {
+    const stop = installHiddenRebuild(view.document, {
+      grownFrames: 1,
+      hiddenMs: 5,
+      recheckMs: 5,
+      reload: () => undefined,
+      timers: clock.timers,
+      askHost: () => Promise.reject(new Error("host gone")),
+    });
+    grow(5);
+    hide(true);
+    for (let i = 0; i < 3; i++) await clock.run();
+    stop();
+  } finally {
+    console.info = info;
+  }
+  expect(said.filter((line) => line.startsWith("cmux.hiddenRebuildHeld sight"))).toHaveLength(1);
 });

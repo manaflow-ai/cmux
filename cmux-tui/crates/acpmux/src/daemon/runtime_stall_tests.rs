@@ -303,7 +303,10 @@ fn the_linux_capture_marks_workers_and_names_a_blocked_fd() {
         let mut buf = [0u8; 1];
         let _ = a.read(&mut buf);
     });
-    let reader_tid = rx.recv().unwrap().expect("a reader tid");
+    let reader_tid = rx
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap_or_else(|e| panic!("the reader thread never sent its tid: {e}"))
+        .expect("a reader tid");
     std::thread::sleep(Duration::from_millis(200));
     let dir = tempfile::tempdir().unwrap();
     let file = capture_stacks(dir.path()).expect("a capture file");
@@ -348,6 +351,38 @@ fn the_linux_capture_names_each_thread() {
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.lines().filter(|l| l.starts_with("tid=")).count() >= 1, "{text}");
     assert!(text.contains("state="), "{text}");
+}
+
+/// Linux: the capture takes no lock another home write can hold. It runs when every worker is
+/// blocked, before the wedge exit; written through `home_fs::write` it waited on the
+/// `dead_temps` stripe of its temp name, which a worker stuck inside another home write (a
+/// stuck disk) may hold, and the exit never came (review of #66150). Here the stripe is held
+/// for the whole capture, by another thread as such a worker would.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_linux_capture_waits_on_no_home_write_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("stall-fixed.txt");
+    let tmp = dir.path().join(format!(".stall-fixed.txt.tmp-{}", std::process::id()));
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let (end_tx, end_rx) = std::sync::mpsc::channel::<()>();
+    let holder = std::thread::spawn(move || {
+        let _turn = crate::dead_temps::hold(&tmp);
+        held_tx.send(()).unwrap();
+        // The capture's end, or a bound past the capture's own 10 s wait below.
+        let _ = end_rx.recv_timeout(Duration::from_secs(30));
+    });
+    held_rx.recv_timeout(Duration::from_secs(10)).expect("the holder never took the stripe");
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let target = file.clone();
+    std::thread::spawn(move || {
+        let _ = done_tx.send(write_stacks(&target).map_err(|e| e.to_string()));
+    });
+    let written = done_rx.recv_timeout(Duration::from_secs(10));
+    drop(end_tx);
+    holder.join().unwrap();
+    written.expect("the capture waited on a home write's lock").expect("the capture wrote");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("tid="));
 }
 
 /// cmux16, 2026-11-29: a daemon wedged on one std mutex ran 22 hours, its stall logged and nothing
@@ -425,4 +460,59 @@ fn the_exit_bound_reads_its_override() {
     // A wedge exits well before a person gives up on a chat, and past the waiter's replace.
     #[cfg(unix)]
     assert!(STALL_EXIT > crate::daemon::hung_holder::SERVING_STALL * 2);
+}
+
+/// 2026-12-04: a 17 s freeze whose stripped capture named nothing. The stall's first line names
+/// the polls a thread is stuck inside, longest first, and leaves the short ones out.
+#[test]
+fn a_stall_names_the_polls_threads_are_stuck_inside() {
+    let poll = |name: &str, ms: u64| cmux_scope::polling::Polled {
+        thread: "tokio-rt-worker".into(),
+        name: std::sync::Arc::from(name),
+        for_: Duration::from_millis(ms),
+    };
+    assert_eq!(stuck_polls(&[]), "none named");
+    assert_eq!(stuck_polls(&[poll("rpc session/list", 100)]), "none named");
+    let named = stuck_polls(&[poll("rpc session/list", 12_300), poll("auto-activate-follow", 600)]);
+    assert_eq!(
+        named,
+        "rpc session/list on tokio-rt-worker for 12.3s; auto-activate-follow on tokio-rt-worker for 0.6s"
+    );
+    let many: Vec<_> = (0..20).map(|i| poll("t", 1_000 + i)).collect();
+    assert_eq!(stuck_polls(&many).matches("; ").count(), STUCK_NAMED - 1);
+}
+
+/// The page-in count reads on the platforms the daemon runs on, and only grows.
+#[cfg(unix)]
+#[test]
+fn page_ins_read_and_grow() {
+    let first = page_ins().expect("getrusage");
+    let second = page_ins().expect("getrusage");
+    assert!(second >= first);
+}
+
+/// A worker that blocks inside a named poll is named by the stall line's reader from the watch's
+/// own thread while it is blocked, as a worker stuck on a page-in or a std lock would be.
+#[test]
+fn a_worker_blocked_in_a_named_poll_is_named_while_blocked() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("tokio-rt-worker")
+        .build()
+        .expect("runtime");
+    let (inside, entered) = std::sync::mpsc::channel();
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let task = runtime.spawn(cmux_scope::polling::named(
+        std::sync::Arc::from("rpc test/blocks"),
+        async move {
+            inside.send(()).expect("send");
+            held.recv_timeout(Duration::from_secs(30)).expect("the test never released the poll");
+        },
+    ));
+    entered.recv_timeout(Duration::from_secs(10)).expect("the blocking poll never started");
+    std::thread::sleep(STUCK_POLL + Duration::from_millis(100));
+    let line = stuck_polls(&cmux_scope::polling::polling_now());
+    release.send(()).expect("release");
+    runtime.block_on(task).expect("joined");
+    assert!(line.contains("rpc test/blocks on tokio-rt-worker for "), "{line}");
 }

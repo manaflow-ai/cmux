@@ -60,12 +60,6 @@
   line-height: var(--text-detail--line-height);
   letter-spacing: var(--text-detail--letter-spacing);
 }
-/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
-   OVER A PICTURE): Raw's chevron read 1.77:1. */
-:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .cv-subsession__toggle {
-  color: var(--ui-picture-ink);
-  background-image: var(--ui-picture-backing);
-}
 .cv-subsession__toggle:hover,
 .cv-subsession__toggle:focus-visible {
   color: var(--cv-text);
@@ -109,6 +103,6 @@
 }
 .cv-subsession__actions > .cv-sent-actions {
   height: auto;
-  margin-inline-start: calc(-1 * (var(--cv-footer-control-slot, 24px) - 16px) / 2);
+  margin-inline-start: calc(-1 * (var(--cv-footer-control-slot, 24px) - var(--ds-space-fixed-4)) / 2);
   opacity: 1;
 }

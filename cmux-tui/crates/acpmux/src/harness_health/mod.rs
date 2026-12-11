@@ -9,7 +9,7 @@
 //! since). Without either it is `unknown`, never a guess from missing
 //! credential files.
 
-mod agent_files;
+pub(crate) mod agent_files;
 pub mod auto;
 pub mod channel;
 mod codex_provider;
@@ -25,6 +25,7 @@ mod update_prepare;
 pub(crate) use update_prepare::UPDATE_PREPARE_FEATURE;
 pub mod latest;
 pub mod probe;
+pub mod verdict;
 
 use channel::{Channel, UpdatePlan};
 use serde::{Deserialize, Serialize};
@@ -166,6 +167,9 @@ pub struct HealthService {
     ran: Mutex<HashMap<String, auto::AutoUpdateResult>>,
     /// One auto-update run at a time.
     updating: tokio::sync::Mutex<()>,
+    /// People waiting behind `checking` or `updating`: a background check or update holding
+    /// the lock stops queueing for background CLI slots while any wait (`background_cli`).
+    person: crate::background_cli::PersonWaits,
     pub(crate) turns: turns::InstallTurns,
 }
 
@@ -195,6 +199,7 @@ pub(crate) fn builtin_login(family: &str) -> Option<&'static str> {
         "unii" => crate::uniichat_endpoint::LOGIN,
         "hermes" => "hermes model",
         "openclaw" => "openclaw onboard",
+        "kiro" => "kiro-cli login",
         // oh-my-pi's terminal counterpart of `/login` (can1357/oh-my-pi
         // `docs/cli-reference.md`, `commands/login.ts`).
         "omp" => "omp login",
@@ -250,10 +255,26 @@ fn builtin_auth(s: &Subject, cwd: Option<&Path>) -> Option<(Auth, Option<String>
                 }
                 codex_provider::ProviderAuth::OpenAiLogin => {}
             }
+            // A wrapper that routes Codex (sr2) works with no ChatGPT login (cmux#79890).
+            if let Some(detail) = codex_wrapper_route(&s.program) {
+                return Some((Auth::SignedIn, Some(detail)));
+            }
             if !codex_login_in_file(&env) {
                 return None;
             }
-            match probe::codex_login_status(&s.env)? {
+            // A harness whose program is `codex` itself is asked; an adapter (codex-acp) runs the
+            // `codex` on its PATH, so that one is. A bare `codex` for the harness itself asked
+            // another install's sign-in: a signed-out npm Codex beside python3 in /usr/local/bin
+            // read a working Codex as signed out (the agent pane on Freestyle runners, 2026-11-24).
+            let status = if program == "codex" {
+                probe::codex_login_status_argv(
+                    &[s.program.clone(), "login".into(), "status".into()],
+                    &s.env,
+                )
+            } else {
+                probe::codex_login_status(&s.env)
+            };
+            match status? {
                 true => Some((Auth::SignedIn, Some("`codex login status` passed".into()))),
                 false => {
                     Some((Auth::SignedOut, Some("`codex login status`: not logged in".into())))
@@ -318,6 +339,41 @@ fn builtin_auth(s: &Subject, cwd: Option<&Path>) -> Option<(Auth, Option<String>
             agent_files::file_auth(family, &program, &env)
         }
     }
+}
+
+/// A working Codex route other than the ChatGPT sign-in, for a harness that runs `program` with
+/// `profile_env` (cmux#79890): a selected `model_provider` with its credential
+/// (`codex_provider::provider_auth`), else a wrapper or gateway that routes Codex
+/// ([`codex_wrapper_route`]). None: Codex signs in with `codex login`, or its provider lacks
+/// what it names. The one rule the harness check (picker, chat start) and
+/// `_acpmux/account/readiness` (first run, Chief) share. Reads files only; runs nothing.
+pub(crate) fn codex_route(program: &str, profile_env: &BTreeMap<String, String>) -> Option<String> {
+    let env = crate::login_env::effective_for(Some("codex"), profile_env);
+    match codex_provider::provider_auth(&env) {
+        codex_provider::ProviderAuth::Configured(detail) => Some(detail),
+        codex_provider::ProviderAuth::Missing(_) => None,
+        codex_provider::ProviderAuth::OpenAiLogin => codex_wrapper_route(program),
+    }
+}
+
+/// `codex_provider::wrapper_route` for the harness's own `program`, else (an adapter such as
+/// codex-acp runs the `codex` on its PATH) for that `codex`.
+fn codex_wrapper_route(program: &str) -> Option<String> {
+    let own = Path::new(program).file_name().and_then(|n| n.to_str()) == Some("codex");
+    let found = |bin: &str| {
+        crate::config::which(bin).is_some()
+            || dirs::home_dir().is_some_and(|home| home.join(".local/bin").join(bin).is_file())
+    };
+    std::iter::once(program)
+        .chain((!own).then_some("codex"))
+        .filter_map(|bin| {
+            if Path::new(bin).is_absolute() {
+                Path::new(bin).is_file().then(|| bin.to_owned())
+            } else {
+                crate::config::which(bin)
+            }
+        })
+        .find_map(|path| codex_provider::wrapper_route(Path::new(&path), found))
 }
 
 /// Whether a Codex launch can inherit a project configuration from `cwd` or
@@ -576,7 +632,11 @@ impl HealthService {
     /// The first check: callers that ask before any check ended share one (the
     /// daemon's own, or the first caller's) instead of each running a full check.
     pub async fn first_check(&self, subjects: Vec<Subject>) -> Vec<HarnessHealth> {
-        drop(self.checking.lock().await);
+        {
+            // Someone waits on the check that may be running (the daemon's background one).
+            let _waiting = self.person.wait();
+            drop(self.checking.lock().await);
+        }
         let rows = self.rows_for_subjects(&subjects);
         if rows.is_empty() { self.check(subjects, false).await } else { rows }
     }
@@ -593,26 +653,48 @@ impl HealthService {
 
     /// Checks every subject on this machine, and asks each channel for its
     /// newest version unless a fresh answer is kept (always with `check_latest`).
+    /// For someone who waits on it: a background check holding the lock stops queueing for
+    /// background CLI slots meanwhile, and this one takes none.
     pub async fn check(&self, subjects: Vec<Subject>, check_latest: bool) -> Vec<HarnessHealth> {
+        self.check_as(subjects, check_latest, crate::background_cli::Asker::Person).await
+    }
+
+    /// `check` that nobody waits on (the daemon's periodic one, the one after an auto-update):
+    /// each CLI it starts takes one of the daemon's background CLI slots and runs at background
+    /// priority (`background_cli`).
+    pub async fn check_in_background(&self, subjects: Vec<Subject>) -> Vec<HarnessHealth> {
+        self.check_as(subjects, false, crate::background_cli::Asker::Background).await
+    }
+
+    async fn check_as(
+        &self,
+        subjects: Vec<Subject>,
+        check_latest: bool,
+        asker: crate::background_cli::Asker,
+    ) -> Vec<HarnessHealth> {
+        let waiting = (asker == crate::background_cli::Asker::Person).then(|| self.person.wait());
         let _one = self.checking.lock().await;
+        drop(waiting);
         let settings = self.settings.lock().unwrap_or_else(PoisonError::into_inner).clone();
         if settings.fixture.is_some() {
             return self.rows();
         }
         let previous = self.rows();
         // Each subject starts its CLI (`--version`, `auth.check`): a few at a time
-        // (`local_check_slots`), and one `--version` per program however many profiles run it.
+        // (`local_check_slots`), in the background through the daemon's background CLI slots,
+        // and one `--version` per program however many profiles run it.
         let versions = std::sync::Arc::new(Versions::default());
         let probes = subjects.into_iter().map(|s| {
             let home = settings.home.clone();
             let versions = versions.clone();
             move || local_with(s, &home, &versions)
         });
-        let mut rows: Vec<HarnessHealth> = run_bounded(probes, local_check_slots())
-            .await
-            .into_iter()
-            .filter_map(Result::ok)
-            .collect();
+        let mut rows: Vec<HarnessHealth> =
+            run_bounded(probes, local_check_slots(), asker, &self.person)
+                .await
+                .into_iter()
+                .filter_map(Result::ok)
+                .collect();
         let now = now_ms();
         let mut asked: HashMap<String, Option<String>> = HashMap::new();
         for row in &mut rows {
@@ -731,24 +813,32 @@ fn local_check_slots() -> usize {
 }
 
 /// Runs `jobs` on the blocking pool, at most `slots` at once, and answers in their order. A
-/// job holds its slot until it returns, even when the caller stopped waiting.
+/// job holds its slot until it returns, even when the caller stopped waiting. A `Background`
+/// job also holds one of the daemon's background CLI slots (`background_cli::GATE`), unless a
+/// person comes to wait (`person`) before it got one, and starts its CLIs at background priority.
 async fn run_bounded<T, J>(
     jobs: impl IntoIterator<Item = J>,
     slots: usize,
+    asker: crate::background_cli::Asker,
+    person: &crate::background_cli::PersonWaits,
 ) -> Vec<Result<T, tokio::task::JoinError>>
 where
     T: Send + 'static,
     J: FnOnce() -> T + Send + 'static,
 {
+    use crate::background_cli::{Asker, GATE, on_this_thread};
     let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(slots.max(1)));
     let runs = jobs.into_iter().map(|job| {
         let gate = gate.clone();
         async move {
             // The gate is never closed; if it ever were, the job still runs, without a slot.
             let slot = gate.acquire_owned().await.ok();
+            let background = GATE.slot_unless(asker, person).await;
+            // Promoted (a person now waits): it runs as theirs.
+            let class = if background.is_some() { Asker::Background } else { Asker::Person };
             tokio::task::spawn_blocking(move || {
-                let _slot = slot;
-                job()
+                let _slots = (slot, background);
+                on_this_thread(class, job)
             })
             .await
         }
@@ -882,6 +972,6 @@ fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "tests.rs"]
 mod tests;

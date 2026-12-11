@@ -36,6 +36,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -81,12 +82,17 @@ DOCS_ONLY_PATHS: tuple[str, ...] = (
     "docs/privacy.md",  # tests/test_outbound_hosts.py
     "docs/network-requirements.md",  # tests/test_network_allowlist.py
     "docs/ci/cmux-next-workflow-notes.md",  # tests/test_cmux_next_checks_workflow.py (note-553)
+    "docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md",  # tests/test_nightly_next_pkg_in_one.py
+    # tests/test_nightly_next_republish_off_signer.py
+    "docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md",
     "docs/benches/coverage-map.md",  # tests/test_bench_coverage_map.py
     "README.md",  # tests/test_ci_linux_guard_routing.py
     "README.ja.md",  # tests/test_ci_linux_guard_routing.py
     "**/notices/**",  # third-party notice inputs (hand-written.md, REVIEW.md) that the bundle and release tests read
     "vendor/stack-auth-swift-sdk-prerelease/README.cmux.md",  # tests/test_supplychain_security.py
     "cmux-tui/README.md",  # the Testbox tour named its public fallback here
+    "cmux-next-ios/FlowSuite/README.md",  # tests/test_ci_ios_verify_detach.py (FlowSuite/select_flows.py)
+    "cmux-next-ios/verify/public-beta.md",  # tests/test_ios_beta_testflight.py
     # Read by the cmux-tui spec checks (scripts/ci/spec_checks.py INPUTS; tests/test_ci_spec_checks.py lists any new
     # one): an event heading removed from spec/events.md alone is a spec inventory red (#56203's class).
     "cmux-tui/spec/**",
@@ -110,8 +116,8 @@ DOCS_ONLY_PATHS: tuple[str, ...] = (
 # never starts stays "Expected" and blocks the merge (main: CLA Assistant, CLA policy guard, backend migrations
 # applied; feat-cmux-next: cmux-tui-spec's clippy, React Doctor).
 WORKFLOWS: tuple[str, ...] = (
+    ".github/workflows/changed-tests.yml",
     ".github/workflows/ci.yml",
-    ".github/workflows/cmux-next-guards.yml",
     ".github/workflows/cmux-next-pr-autofix.yml",
     ".github/workflows/pr-checks.yml",
     ".github/workflows/rust-workspaces.yml",
@@ -241,7 +247,8 @@ def gate_condition() -> str:
     of one over the 300-file limit; any other label event skips with no runner."""
     labels = json.dumps(list(LABEL_OPT_INS), separators=(",", ":"))
     over = f"github.event.pull_request.changed_files > {PATHS_FILTER_LIMIT}"
-    return ("${{ ((github.event.action != 'labeled' && github.event.action != 'unlabeled') || "
+    return ("${{ (((github.event.action != 'labeled' && github.event.action != 'unlabeled') && "
+            f"(vars.CI_CONTROLLER_DOCS_FALLBACK_GATE != '1' || {over})) || "
             f"(contains(fromJSON('{labels}'), github.event.label.name) && (github.event.action == 'labeled' || "
             + over + "))) && " + label_guard() + " }}")
 
@@ -250,6 +257,11 @@ def gate_condition() -> str:
 CALL_GRANT_NOTES = {
     (".github/workflows/ci.yml", "statuses"): "ci.yml's changes job: head_tier.py's land carry rule reads cmux/land-tier.",
 }
+
+
+# The gh-call log every workflow loads (#67351, tests/test_ci_api_call_log_bootstrap.py):
+# --sync writes it as the workflow-level env, so a sync keeps it.
+API_CALL_LOG_ENV = 'env:\n  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job\'s own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).\n  BASH_ENV: \'$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)\'\n\n'
 
 
 def render_fallback(root: Path) -> str:
@@ -288,13 +300,20 @@ concurrency:
   group: docs-only-fallback-${{{{ github.event.pull_request.number }}}}${{{{ !contains(fromJSON('{json.dumps(list(PUSH_ACTIONS), separators=(",", ":"))}'), github.event.action) && format('-{{0}}-{{1}}', github.event.action, github.run_id) || '' }}}}${{{{ {label_guard()[2:-1]} && format('-label-{{0}}', github.run_id) || '' }}}}
   cancel-in-progress: true
 
-jobs:
+{API_CALL_LOG_ENV}jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: docs-only-fallback
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{{{ secrets.CI_INFRA_DEPLOY_KEY }}}}
+
   gate:
     name: docs-only fallback gate
     # Into feat-cmux-next a label event for any other label skips with no runner
     # (tests/test_ci_label_events_skip_full_ci.py).
     if: {gate_condition()}
-    runs-on: ${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}}}
+    runs-on: ${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}}}
     timeout-minutes: 5
     permissions:
       actions: read
@@ -302,6 +321,7 @@ jobs:
       pull-requests: read
     outputs:
       missing: ${{{{ steps.plan.outputs.missing }}}}
+    needs: ci-infra-overlay
     steps:
       - name: Checkout the planner
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -318,7 +338,14 @@ jobs:
             scripts/ci/deadline_http.py
             scripts/ci/check_reusable_workflow_permissions.py
             .gitmodules
+            scripts/ci/github_refusal.py
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: List the workflows that should have started and did not
         id: plan
         env:
@@ -448,7 +475,11 @@ def _api(path: str) -> object:
     })
     import deadline_http  # noqa: PLC0415 - the gate's sparse checkout has it; --sync never calls this
 
-    _status, body, _headers = deadline_http.request(request, 30, raise_errors=True)
+    try:
+        _status, body, _headers = deadline_http.request(request, 30, raise_errors=True)
+    except urllib.error.HTTPError as error:
+        from github_refusal import describe  # noqa: PLC0415 - only a refusal needs it
+        raise RuntimeError(f"GET {path}: {describe(error)}") from error
     return json.loads(body)
 
 

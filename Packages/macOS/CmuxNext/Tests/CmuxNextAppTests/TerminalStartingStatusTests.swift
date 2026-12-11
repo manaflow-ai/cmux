@@ -229,4 +229,33 @@ struct TerminalStartingAttachTests {
         input.deliver(window: "A", to: { typed.append($0) })
         #expect(typed == Data("ac".utf8), "got \(String(decoding: typed, as: UTF8.self))")
     }
+
+    @Test func loadingSpinnerIsCenteredAndTextBannerSitsAtBottom() async throws {
+        let clock = ManualClock()
+        let host = TerminalHostView(clock: clock)
+        host.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
+        host.showStatus(.starting)
+        try await clock.waitForSleeper()
+        clock.advance(by: .seconds(TerminalStatusBanner.startingRevealDelay))
+        for _ in 0..<20 { await Task.yield() }
+        host.layoutSubtreeIfNeeded()
+        let banner = try #require(TerminalStatusBannerLazyTests.banners(in: host).first)
+        #expect(banner.showsMark)
+        #expect(abs(banner.frame.midY - host.bounds.midY) <= 1, "spinner should be centered vertically, got \(banner.frame)")
+
+        clock.advance(by: .seconds(TerminalStatusBanner.startingOverdueDelay - TerminalStatusBanner.startingRevealDelay))
+        for _ in 0..<20 { await Task.yield() }
+        host.layoutSubtreeIfNeeded()
+        #expect(!banner.showsMark)
+        #expect(abs(banner.frame.minY - 12) <= 1, "text banner should sit 12pt above bottom, got \(banner.frame)")
+    }
+
+    @Test func predictionTracksDECSCUSRCursorStyle() {
+        #expect(TerminalEchoPrediction.parseDECSCUSR(Data("\u{1b}[5 q".utf8)) == 5)
+        #expect(TerminalEchoPrediction.parseDECSCUSR(Data("prompt\u{1b}[6 q".utf8)) == 6)
+        #expect(TerminalEchoPrediction.parseDECSCUSR(Data("\u{1b}[5 q\u{1b}[3 q".utf8)) == 3)
+        #expect(TerminalEchoPrediction.parseDECSCUSR(Data("\u{1b}[ q".utf8)) == 0)
+        #expect(TerminalEchoPrediction.parseDECSCUSR(Data("\u{1b}[0 q".utf8)) == 0)
+        #expect(TerminalEchoPrediction.parseDECSCUSR(Data("plain text".utf8)) == nil)
+    }
 }

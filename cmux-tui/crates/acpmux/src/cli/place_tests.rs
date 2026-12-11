@@ -90,7 +90,11 @@ fn an_automatic_start_tries_the_next_machine_after_a_chain_refusal() {
     let placed = |h: &str| matches!(new_target(Some(h), false, false, false), Target::Place(_));
     assert!(try_next(placed("auto"), Some("vm"), 1, &refused));
     assert!(!try_next(placed("vm"), Some("vm"), 1, &refused));
-    assert_eq!(next_line("vm"), "vm refused the start (its remote chain): trying the next machine");
+    assert_eq!(
+        next_line("vm", &refused),
+        "vm refused the start (its remote chain): trying the next machine"
+    );
+    assert!(worktree_left_line("vm").contains("`acpmux worktree clean` on vm"));
 }
 
 #[test]
