@@ -108,6 +108,11 @@ class CacheSeedMatchesRestores(unittest.TestCase):
             self.assertIn("${{ needs.key.outputs.key }}", group["group"], job)
             self.assertIn(f"-{job}-", group["group"], job)
             self.assertFalse(group["cancel-in-progress"], job)
+        # The seed-due check coalesces per ref on a push (a superseded push's check is pending, then replaced).
+        due = jobs["seed-due"]["concurrency"]
+        self.assertIn("github.ref", due["group"])
+        self.assertIn("github.run_id", due["group"])
+        self.assertFalse(due["cancel-in-progress"])
         recheck = jobs["fleet"]["steps"][0]
         self.assertEqual(recheck.get("id"), "recheck")
         self.assertTrue(recheck["with"]["lookup-only"])

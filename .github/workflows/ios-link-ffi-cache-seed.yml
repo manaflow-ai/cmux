@@ -357,6 +357,14 @@ jobs:
     needs: [key, r2]
     if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && (github.event_name == 'workflow_dispatch' || needs.key.outputs.key != '') }}
     name: Is an iOS fast verdict seed due
+    # One check per ref at a time on a push: the answer is the newest seed's age and the head's package graph, so a
+    # check queued for a commit a newer push superseded only repeats the newer one. A started check finishes; a newer
+    # push replaces only the pending one (its seed then skips, the newer run's seed decides). A dispatch keeps its own.
+    # Why: 2026-12-11 00:52Z, 40 of 1235 queued cmux-linux jobs were this check, one per superseded feat-cmux-next
+    # push (42 pushes in 110 min), each waiting up to 2 h for a runner to answer "not due".
+    concurrency:
+      group: ios-fast-verdict-seed-due-${{ github.event_name == 'push' && github.ref || format('run-{0}', github.run_id) }}
+      cancel-in-progress: false
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 35 || 5 }}
     permissions:
