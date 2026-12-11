@@ -738,7 +738,7 @@ final class PerfDashboardCore: Sendable {
             }
             sample["stalls"] = stalls
         }
-        // Trial build only: which arm this second ran in (how many chat-zero fixes were on).
+        // Trial build only: which arm this second ran in (the chat-zero fixes that were on, a bit each).
         var gauges = window.gauges.mapValues(round2)
         gauges["zero.fixes"] = Double(ZeroTrial.fixesOn())
         sample["gauges"] = gauges

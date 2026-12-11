@@ -4,22 +4,27 @@ import os
 /// Trial build only (`ios-next/zero-all`, never a PR). The `zero.fixes` switch sets each chat-zero
 /// fix's own switch to the value that turns it on, and takes those back when it returns to `today`:
 /// one flip tries the same build both ways. A fix's switch somebody picked by hand is left alone
-/// while the trial is on. Each perf sample says how many fixes were on (`fixesOn`), so the phone's
+/// while the trial is on. Each perf sample says which fixes were on (`fixesOn`), so the phone's
 /// own numbers split by arm.
 public enum ZeroTrial {
     /// Each fix's switch and the value that turns it on. A lane's fix is one line here.
+    /// The order is each fix's bit in the samples' `zero.fixes` gauge: add at the end only.
     public static let fixes: [(name: String, value: String)] = [
         ("tabs.stillsOnOpen", "settled"),
+        ("chat.rowText", "picture"),
     ]
 
     static let appliedKey = "cmuxMobile.zeroTrial.applied"
     private static let last = OSAllocatedUnfairLock<String?>(initialState: nil)
 
-    /// How many fixes are on now (their switch at its fix value). 0 is today's behavior.
+    /// Which fixes are on now (their switch at its fix value), one bit a fix in `fixes`' order
+    /// (1 = the first). 0 is today's behavior. A fix picked by hand counts too.
     public static func fixesOn(in defaults: UserDefaults = .standard) -> Int {
-        var count = 0
-        for fix in fixes where defaults.string(forKey: DevSwitches.key(fix.name)) == fix.value { count += 1 }
-        return count
+        var bits = 0
+        for (index, fix) in fixes.enumerated() where defaults.string(forKey: DevSwitches.key(fix.name)) == fix.value {
+            bits |= 1 << index
+        }
+        return bits
     }
 
     /// Once at a DEBUG launch: applies the pick (a build that gained a fix turns it on too), then
