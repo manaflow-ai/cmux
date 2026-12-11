@@ -214,8 +214,8 @@ pub(crate) async fn run_from(asker: Asker, params: &Value) -> Result<Value, RpcE
     run_asking(&config(), &action, inner, owner, || {
         crate::machine_record::require_joined_consent("control")
             .map_err(|_| HandError::new("consent_required", "local control consent is required"))?;
-        let consent = crate::cli::cloud_join::consent_status_for(&json!({}));
-        let account = crate::cli::cloud_join::machine_user_id();
+        let consent = crate::cloud_join::consent_status_for(&json!({}));
+        let account = crate::cloud_join::machine_user_id();
         crate::machine_call_service::decide(&consent, account.as_deref())
             .map_err(|(refusal, _)| HandError::new(&refusal.reason, refusal.message))
     })
@@ -249,7 +249,7 @@ pub(crate) fn with_store<T>(
         crate::home_fs::create_dir_all(&root, 0o700)
             .map_err(|e| format!("cannot make {}: {e}", root.display()))?;
     }
-    let _lock = crate::cli::consent_grant::lock_waiting(&authority)
+    let _lock = crate::consent_grant::lock_waiting(&authority)
         .map_err(|e| format!("another change is in progress: {e}"))?;
     let path = root.join("read-grants.json");
     let mut store = crate::machine_read_grant::load_store(&path);

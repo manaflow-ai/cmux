@@ -4,7 +4,12 @@
 # Drag Arc, cmux at (165, 214), Applications at (495, 214)).
 #
 # Usage:
-#   scripts/ci/package-styled-dmg.sh <path-to-.app> <output.dmg> [volume-name]
+#   scripts/package-styled-dmg.sh <path-to-.app> <output.dmg> [volume-name]
+#
+# The image mounts at its own folder with -nobrowse, so it never appears as a removable volume. The Finder icon
+# layout (window bounds, icon positions, background picture) is an Apple event to Finder, which asks "wants access
+# to control Finder" on a machine nobody watches: it runs only with CMUX_DMG_FINDER_LAYOUT=1, from a logged-in
+# session that can answer it. Without it the image still carries the background, the app and the Applications link.
 set -euo pipefail
 
 if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
@@ -31,6 +36,7 @@ fi
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cmux-styled-dmg.XXXXXX")"
 STAGE_DIR="$WORK_DIR/stage"
 RW_DMG="$WORK_DIR/rw.dmg"
+MNT="$WORK_DIR/mnt"
 DEV=""
 
 cleanup() {
@@ -60,12 +66,13 @@ hdiutil create \
   -size "${SIZE_MB}m" \
   "$RW_DMG" >/dev/null
 
-DEV="$(hdiutil attach -readwrite -noverify -noautoopen "$RW_DMG" | awk '/\/Volumes\// {print $1; exit}')"
-MOUNT_VOL="/Volumes/$VOL_NAME"
+mkdir -p "$MNT"
+DEV="$(hdiutil attach -readwrite -noverify -noautoopen -nobrowse -mountpoint "$MNT" "$RW_DMG" | awk 'NR == 1 {print $1}')"
 
+if [[ "${CMUX_DMG_FINDER_LAYOUT:-0}" == 1 ]]; then
 osascript <<APPLESCRIPT
 tell application "Finder"
-  tell disk "$VOL_NAME"
+  tell folder (POSIX file "$MNT" as alias)
     open
     set current view of container window to icon view
     set toolbar visible of container window to false
@@ -88,6 +95,9 @@ tell application "Finder"
   end tell
 end tell
 APPLESCRIPT
+else
+  echo "package-styled-dmg: no Finder icon layout (set CMUX_DMG_FINDER_LAYOUT=1 from a session that can answer Finder's prompt)" >&2
+fi
 
 sync
 hdiutil detach "$DEV" >/dev/null

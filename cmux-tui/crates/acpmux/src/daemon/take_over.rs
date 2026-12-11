@@ -52,7 +52,7 @@ pub(super) fn managed_by_acpmux_unit() -> bool {
 fn launchd_job(xpc_service_name: Option<&str>) -> bool {
     cfg!(target_os = "macos")
         && xpc_service_name.is_some_and(|label| {
-            label == crate::cli::daemon_service::LAUNCHD_LABEL
+            label == crate::daemon_service::LAUNCHD_LABEL
                 || label
                     .strip_prefix(login_placement::LABEL_PREFIX)
                     .is_some_and(|hash| !hash.is_empty())

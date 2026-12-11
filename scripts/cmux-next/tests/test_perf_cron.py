@@ -5,6 +5,15 @@ network, no git). Run: python3 -I scripts/cmux-next/tests/test_perf_cron.py (not
 since lifted)."""
 import argparse, contextlib, datetime, hashlib, importlib.util, io, json, os, re, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
 from unittest import mock
+
+
+def _gh_expressions():
+    """scripts/ci/gh_expressions.py, loaded by path: `python3 -I` puts no script folder on sys.path."""
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "scripts", "ci"))
+    import gh_expressions
+    return gh_expressions
+
 # tests/git_fixture_env.py, loaded by path (`python3 -I` puts no script folder on sys.path): it drops inherited
 # GIT_DIR / GIT_INDEX_FILE / GIT_CONFIG redirects and turns off git's background maintenance in temp repos.
 import importlib.util as _git_fixture_importlib  # noqa: E402
@@ -2592,6 +2601,49 @@ class IncompleteTests(OneRunRule):
         part = {"stress": {"state": "failed"}, "motion": {"state": "done"}}
         self.assertEqual(self.finish(state, "c" * 40, part, {"t.e2e": row(5.0)}, 2), "recovered")
         self.assertEqual(state["last"]["sha"], "b" * 40)
+
+
+class DeathStageTests(OneRunRule):
+    """death_stage: the one stage an incomplete measurement died in, from its parts' reasons (idea w49-08; the 17
+    incomplete tips behind the 2026-11-29 perf-cron red, replayed: 0 of 17 named one, 17 of 17 after)."""
+
+    def test_a_build_failure_names_the_build_and_its_own_reason(self):
+        e = {"failed_parts": ["build", "chat-anim", "motion", "web-ui"],
+             "failed_why": {"build": "step exited 65", "chat-anim": "build_failed", "motion": "build_failed",
+                            "web-ui": "chat: exit 1"}}
+        self.assertEqual(cron.death_stage(e), {"stage": "build", "parts": 3, "of": 4, "why": "step exited 65"})
+
+    def test_parts_skipped_for_a_missing_tree_die_at_the_tree(self):
+        tree = "no published cmux-tui tree of abc for 2 h"
+        e = {"failed_parts": ["build", "motion", "switch"],
+             "failed_why": {"build": tree, "motion": "build_failed", "switch": tree}}
+        self.assertEqual(cron.death_stage(e)["stage"], "tree")
+
+    def test_the_stage_holding_most_parts_wins_and_a_tie_names_the_earlier_stage(self):
+        e = {"failed_parts": ["a", "b", "c"], "failed_why": {
+            "a": "no measure host took a Mac part for 2 h", "b": f"x {cron.PRODUCT_FIX_MARK} at y", "c": "z: exit 1"}}
+        self.assertEqual(cron.death_stage(e)["stage"], "host")
+        e["failed_parts"].append("d")
+        e["failed_why"]["d"] = f"w {cron.PRODUCT_FIX_MARK} at y"
+        self.assertEqual(cron.death_stage(e)["stage"], "gave-way")
+
+    def test_no_failed_part_is_no_death(self):
+        self.assertIsNone(cron.death_stage({"failed_parts": []}))
+
+    def test_finish_records_it_on_the_history_row_and_the_stale_issue_names_it(self):
+        state = cron.empty_state(T0)
+        state["current"] = cron.new_measurement("a" * 40, "tip", [], at(0))
+        state["current"]["parts"] = {"build": {"state": "failed", "why": "step exited 1"},
+                                     "stress": {"state": "build_failed"}, "diff-viewer": {"state": "done"}}
+        cron.finish_measurement(state, {"diff.stream.p95": row(20.0)}, 8.33, "bench", "r", at(0), budgets_mod)
+        self.assertEqual(state["history"][-1]["died_at"]["stage"], "build")
+        self.assertIn("build 1 (newest: build: step exited 1)", cron.streak_deaths(state["history"][-1:]))
+
+    def test_the_streak_counts_stages_and_reads_entries_stored_before_died_at(self):
+        old = {"failed_parts": ["a"], "failed_why": {"a": "no measure host took a Mac part for 2 h"}}
+        new = {"died_at": {"stage": "tree", "parts": 3, "of": 4, "why": "no published cmux-tui tree of b for 2 h"}}
+        self.assertEqual(cron.streak_deaths([old, new, new]),
+                         "tree 2, host 1 (newest: tree: no published cmux-tui tree of b for 2 h)")
 
 
 class MissingResultTests(unittest.TestCase):
@@ -7504,6 +7556,104 @@ class PartOutcomes(unittest.TestCase):
         cron.note_part_outcomes(state, cur, "build", {"state": "failed", "why": "BUILD FAILED"}, None, "m1", T0)
         self.assertEqual(state["part_outcomes"]["hot-swap"]["state"], "build_failed")
         self.assertEqual(state["part_outcomes"]["hot-swap"]["why"], "the app did not build at this tip")
+
+
+def timed(p95, speed):
+    """A time row with the host-speed canary's ms beside it (webviews/bench/hostLoad.ts)."""
+    return {**row(p95), "speed": speed}
+
+
+class SpeedTests(OneRunRule):
+    """cmux#24569: the shared Linux runner's hosts run the same code 1.2x to 2.6x apart while the contention probe
+    reads 1. A time row from a runner faster or slower than its baseline's (the canary) is measured, not judged."""
+
+    measured, bisected, rng = FinishTests.measured, FinishTests.bisected, FinishTests.rng
+
+    def test_a_row_from_a_slower_runner_opens_nothing_and_stays_out_of_the_baseline(self):
+        state = cron.empty_state(T0)
+        self.measured(state, "a" * 40, {"t.e2e": timed(5.0, 20.0)}, 0)
+        self.assertEqual(self.measured(state, "b" * 40, {"t.e2e": timed(9.0, 45.0)}, 1), "good")
+        self.assertEqual(state["regressions"], [])
+        self.assertEqual([e["p95"] for e in state["row_history"]["t.e2e"]], [5.0], "not a baseline value")
+        self.assertEqual(state["last_good"]["rows"]["t.e2e"]["p95"], 5.0)
+        self.assertEqual(state["last"]["speed_skipped"], ["t.e2e"])
+        self.assertIn("Not compared: 1 time row(s) ran on a runner", cron.issue_body(state, "o/r", at(1)))
+        self.assertEqual(self.measured(state, "c" * 40, {"t.e2e": timed(9.0, 20.8)}, 2), "regressed",
+                         "on a runner as fast as the baseline's it compares again")
+        self.assertEqual(self.rng(state, "t.e2e"), ("a" * 40, "c" * 40), "the off-speed run is no good commit")
+
+    def test_a_faster_runner_does_not_close_a_regression(self):
+        state = cron.empty_state(T0)
+        self.measured(state, "a" * 40, {"t.e2e": timed(5.0, 20.0)}, 0)
+        self.measured(state, "b" * 40, {"t.e2e": timed(9.0, 20.0)}, 1)
+        self.assertEqual(self.measured(state, "c" * 40, {"t.e2e": timed(5.1, 9.0)}, 2), "still")
+        self.assertEqual([r["name"] for r in state["regressions"]], ["t.e2e"])
+
+    def test_a_row_or_a_baseline_without_the_canary_is_judged_as_before(self):
+        self.assertEqual(cron.speed_skipped({"a": timed(9.0, 31.0), "b": row(9.0), "c": {**row(3, "count"), "speed": 31.0}},
+                                            {"a": row(5.0), "b": timed(5.0, 20.0), "c": {**row(1, "count"), "speed": 20.0}}), [])
+        self.assertIsNone(cron.baseline_speed([{"p95": 5.0}, {"p95": 5.0}, {"p95": 5.0, "speed": 31.0}]),
+                          "one value's speed is not the baseline's")
+        self.assertEqual(cron.baseline_speed([{"p95": 5.0}, {"p95": 5.0, "speed": 20.0}, {"p95": 5.0, "speed": 22.0}]), 21.0)
+
+    def test_a_bisect_step_on_another_speed_is_measured_again_then_skipped_never_a_verdict(self):
+        state = cron.empty_state(T0)
+        self.measured(state, "a" * 40, {"t.e2e": timed(5.0, 20.0)}, 0)
+        self.measured(state, "e" * 40, {"t.e2e": timed(9.0, 20.0)}, 1)
+        self.assertEqual(self.bisected(state, "c" * 40, {"t.e2e": timed(9.2, 45.0)}, 2), "skipped", "slow, not bad")
+        self.assertEqual(state["history"][-1]["status"], "retry")
+        self.assertEqual(self.rng(state, "t.e2e"), ("a" * 40, "e" * 40))
+        self.assertEqual(state["regressions"][0]["range"]["skip"], [], "the next step measures the commit again")
+        self.assertEqual(self.bisected(state, "c" * 40, {"t.e2e": timed(5.0, 9.0)}, 3), "skipped", "fast, not good")
+        self.assertEqual(state["regressions"][0]["range"]["skip"], ["c" * 40], "the second time it is skipped")
+        for i in range(cron.BISECT_RUNS - 1):
+            self.assertEqual(self.bisected(state, "d" * 40, {"t.e2e": timed(9.2, 20.5)}, 4 + i * 0.1), "skipped")
+        self.assertEqual(self.bisected(state, "d" * 40, {"t.e2e": timed(9.2, 20.5)}, 4.5), "narrowed")
+        self.assertEqual(self.rng(state, "t.e2e"), ("a" * 40, "d" * 40))
+
+    def test_a_fleet_that_changed_speed_rebases_the_row(self):
+        state = cron.empty_state(T0)
+        self.measured(state, "a" * 40, {"t.e2e": timed(5.0, 20.0)}, 0)
+        for n in range(1, cron.REF_RUNS):
+            self.assertEqual(self.measured(state, format(n, "x") * 40, {"t.e2e": timed(8.0, 45.0)}, n), "good")
+            self.assertEqual(len(state["row_history"]["t.e2e"]), 1)
+        self.measured(state, "b" * 40, {"t.e2e": timed(8.0, 46.0)}, 6)
+        self.assertEqual([e["p95"] for e in state["row_history"]["t.e2e"]], [8.0] * cron.REF_RUNS)
+        self.assertIn("runner speed", state["rebases"][-1]["why"])
+        self.assertEqual(self.measured(state, "c" * 40, {"t.e2e": timed(12.0, 45.0)}, 7), "regressed",
+                         "judged against the new speed's values")
+
+    def test_an_open_regression_is_rebased_on_runner_speed_only_after_many_more_runs(self):
+        state = cron.empty_state(T0)
+        self.measured(state, "a" * 40, {"t.e2e": timed(5.0, 20.0)}, 0)
+        self.measured(state, "b" * 40, {"t.e2e": timed(9.0, 20.0)}, 1)
+        for n in range(1, cron.OPEN_SPEED_RUNS):
+            self.assertEqual(self.measured(state, f"{n:02d}" * 20, {"t.e2e": timed(6.0, 45.0)}, 1 + n), "still")
+        self.assertEqual([r["name"] for r in state["regressions"]], ["t.e2e"], "two kinds of host, not a fix")
+        self.assertEqual([e["p95"] for e in state["row_history"]["t.e2e"]], [5.0])
+        self.assertIn("on a runner of another speed: t.e2e", state["history"][-1]["note"])
+        self.measured(state, "c" * 40, {"t.e2e": timed(6.0, 45.0)}, 1 + cron.OPEN_SPEED_RUNS)
+        self.assertEqual(state["regressions"], [], "the fleet changed for good: not held open for ever")
+        self.assertEqual([e["p95"] for e in state["row_history"]["t.e2e"]], [6.0] * cron.REF_RUNS)
+        self.assertEqual(state["rebases"][-1]["closed"], ["t.e2e"])
+        self.assertIn("runner speed change", state["history"][-1]["rebased_note"])
+
+    def test_a_rebase_ends_the_off_speed_streak(self):
+        state = cron.empty_state(T0)
+        self.measured(state, "a" * 40, {"t.e2e": timed(5.0, 20.0)}, 0)
+        for n in range(1, cron.REF_RUNS - 1):
+            self.measured(state, format(n, "x") * 40, {"t.e2e": timed(8.0, 45.0)}, n)
+        self.measured(state, "b" * 40, {"t.e2e": {**timed(50.0, 20.0), "measure_version": 7}}, 5)
+        self.assertNotIn("t.e2e", state.get("off_speed") or {}, "values of the old version are no baseline")
+        self.measured(state, "c" * 40, {"t.e2e": {**timed(80.0, 45.0), "measure_version": 7}}, 6)
+        self.assertEqual([e["p95"] for e in state["off_speed"]["t.e2e"]], [80.0])
+        self.assertEqual([e["p95"] for e in state["row_history"]["t.e2e"]], [50.0])
+
+    def test_a_web_ui_row_keeps_the_canary_of_its_bench(self):
+        rows = cron.webui_rows([{"name": "chat_open.latest", "p95": 400, "speed": 21.5}, {"name": "chat_open.other", "p95": 4}])
+        self.assertEqual(rows["webui.chat_open.latest"]["speed"], 21.5)
+        self.assertNotIn("speed", rows["webui.chat_open.other"])
+
 
 if __name__ == "__main__":
     unittest.main()

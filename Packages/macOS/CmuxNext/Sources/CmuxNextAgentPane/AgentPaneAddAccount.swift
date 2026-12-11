@@ -4,7 +4,9 @@ import Foundation
 /// Rust owns route kinds, credential-reference validation and defaults; replacement is never offered.
 /// A Claude setup token (`kind: claude-token`, cmux#59852) is the one exception: the page sends the
 /// token itself, which is checked here, put in the Keychain and handed to acpmux by reference only
-/// (`_acpmux/connections/claude_token.add`), as Settings > Models adds one.
+/// (`_acpmux/connections/claude_token.add`), as Settings > Models adds one. An API key comes as the
+/// key itself too: it goes into the Keychain the same way and the route gets its reference. A value
+/// that already is a reference (`keychain:`, `env:`, `file:`) goes through as written.
 public nonisolated struct AgentPaneAddAccount: Equatable, Sendable {
     /// The kind of a Claude setup token's account (acpmux `RouteKind::ClaudeToken`).
     static let claudeTokenKind = "claude-token"
@@ -47,20 +49,58 @@ public nonisolated struct AgentPaneAddAccount: Equatable, Sendable {
         guard model.transport.gestures.consume() else { return AgentPaneModel.transportFailure(.gestureRequired) }
         guard let socket = model.transport.acpmuxSocket else { return AgentPaneModel.transportFailure(.noConnection) }
         if kind == Self.claudeTokenKind { return await addClaudeToken(socket: socket, keys: keys) }
+        var fields = fields
+        var storedKey: String?
+        let provider = kind == Self.apiKeyKind ? Self.keyProviders[family] : nil
+        if kind == Self.apiKeyKind, let key = fields["secret"].map(ClaudeSetupToken.withoutWhitespace), !key.isEmpty,
+           !Self.isReference(key) {
+            do {
+                // Named for the provider, so removing the account takes its Keychain item too.
+                let reference = try await keys.storeKey(key, family: provider ?? family, socket: socket)
+                fields["secret"] = reference
+                storedKey = reference
+            } catch {
+                return AgentPaneReply.failure(code: "account.failed", message: "The API key could not be stored in the Keychain.")
+            }
+        }
         do {
             var params: [String: any Sendable] = ["families": [family]]
             for (key, value) in fields where key != "family" { params[key] = value }
             if shadow { params["shadow"] = true }
+            if kind == Self.apiKeyKind {
+                // The key's own provider (a Google or xAI key is not OpenAI's), and off Cloud until the
+                // person turns it on in Settings, as a key added there is.
+                if let provider { params["provider"] = provider }
+                params["servesCloud"] = false
+            }
             let value = try await AcpmuxStatusClient.call(socketPath: socket, method: "_acpmux/route/add",
                                                           params: params, deadline: .seconds(20), detailed: true)
             return AgentPaneReply.success(value)
         } catch let error as AcpmuxRPCError {
+            if let storedKey { await keys.delete(storedKey, socket: socket) }
             return AgentPaneReply.failure(code: "account.failed", message: error.message)
         } catch AcpmuxStatusClient.Failure.rpc(let message) {
+            if let storedKey { await keys.delete(storedKey, socket: socket) }
             return AgentPaneReply.failure(code: "account.failed", message: message)
         } catch {
+            // No answer (a timeout, a dropped socket): acpmux may still write the route, so the key
+            // stays. Only a refusal takes it back out.
             return AgentPaneModel.transportFailure(.noConnection)
         }
+    }
+
+    /// The kind of an API key's account (acpmux `RouteKind::DirectApiKey`).
+    static let apiKeyKind = "direct-api-key"
+
+    /// The provider a family's API key pays (acpmux `routes::PROVIDERS`); a family not listed lets
+    /// acpmux infer it.
+    static let keyProviders: [String: String] = [
+        "claude": "anthropic", "codex": "openai", "antigravity": "google", "gemini": "google", "grok": "xai",
+    ]
+
+    /// Whether `value` names where a secret is (acpmux's credential references), not the secret.
+    static func isReference(_ value: String) -> Bool {
+        ["keychain:", "env:", "file:"].contains { value.hasPrefix($0) }
     }
 
     /// The token with all whitespace out (a terminal's wrap, padding, a zero-width space a copy added),
