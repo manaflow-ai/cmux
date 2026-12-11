@@ -7158,12 +7158,6 @@ jobs:
           persist-credentials: false
           # live-from walks at most 400 first parents, including a merge's parents.
           fetch-depth: 402
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
 
       # try-upload, `payload --machine-path` and the try-file keep in cmux-machine-channel-point.sh live in
       # cmux-infra's copy (cmux-infra#5193), not in this tree: without this lay the step ran the in-tree copy and
