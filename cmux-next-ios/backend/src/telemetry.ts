@@ -9,6 +9,7 @@ import launch from "../../contract/telemetry/launch.json"
 import linkEvent from "../../contract/telemetry/link_event.json"
 import metrickitDaily from "../../contract/telemetry/metrickit_daily.json"
 import resourceWindow from "../../contract/telemetry/resource_window.json"
+import timelineEvent from "../../contract/telemetry/timeline_event.json"
 import usageWindow from "../../contract/telemetry/usage_window.json"
 
 /**
@@ -55,7 +56,7 @@ export const compileCatalog = (raw: unknown): Catalog => {
 
 /** One import per catalog file; test/telemetry.test.ts fails when `contract/telemetry/` has a file that is not listed here. */
 export const CATALOGS: ReadonlyMap<string, Catalog> = new Map(
-  [appExit, connectionWindow, latencyWindow, launch, linkEvent, metrickitDaily, resourceWindow, usageWindow].map((raw) => {
+  [appExit, connectionWindow, latencyWindow, launch, linkEvent, metrickitDaily, resourceWindow, timelineEvent, usageWindow].map((raw) => {
     const c = compileCatalog(raw)
     return [c.kind, c] as const
   })
@@ -94,7 +95,7 @@ export interface ClientBlock {
 }
 
 /** Why a record was refused: coarse on purpose, never the value. */
-export type RejectReason = "bad_record" | "bad_id" | "duplicate_id" | "unknown_kind" | "bad_time" | "bad_window" | "bad_fields" | "unknown_field" | "bad_field_type" | "bad_code" | "out_of_range" | "bad_histogram"
+export type RejectReason = "bad_record" | "bad_id" | "duplicate_id" | "unknown_kind" | "bad_time" | "bad_window" | "bad_fields" | "unknown_field" | "bad_field_type" | "bad_code" | "out_of_range" | "bad_histogram" | "not_allowed"
 
 export type Field = { type: "code"; value: string } | { type: "number"; value: number } | { type: "flag"; value: boolean } | { type: "histogram"; counts: ReadonlyArray<number>; max: number }
 export interface ValidRecord {
@@ -272,6 +273,66 @@ export const audienceFor = async (env: Env, caller: Caller, client: ClientBlock)
 }
 
 // MARK: Axiom
+
+// MARK: The verbose session timeline (docs/OBSERVABILITY.md "Session timeline")
+
+/** The record kind of the verbose session timeline: accepted from ``timelineGrant`` accounts only. */
+export const TIMELINE_KIND = "timeline_event"
+/** The one email domain whose accounts may send a timeline (exactly this domain: no subdomain, no other team domain). */
+export const TIMELINE_DOMAIN = "manaflow.ai"
+
+export interface TimelineGrant {
+  readonly granted: boolean
+  /** Why not, as one word (never the email). */
+  readonly why?: "disabled" | "unverified" | "not_manaflow" | "agent_account"
+}
+
+/**
+ * `TIMELINE_ENABLED`: the timeline's own switch, apart from `TELEMETRY_ENABLED`. Unset, it is on everywhere but
+ * production, where it stays off until the var says `true` (turning it on there is a decision, not a default).
+ */
+export const timelineEnabled = (env: Pick<Env, "TIMELINE_ENABLED" | "ENVIRONMENT" | "TELEMETRY_ENABLED">): boolean => {
+  if (!telemetrySwitch({ TELEMETRY_ENABLED: env.TELEMETRY_ENABLED, TELEMETRY_SAMPLE_EVERY: undefined }).enabled) return false
+  const value = (env.TIMELINE_ENABLED ?? "").trim().toLowerCase()
+  if (value === "") return env.ENVIRONMENT !== "prod"
+  return ["true", "1", "on", "yes"].includes(value)
+}
+
+const grantCache = new Map<string, { at: number; grant: TimelineGrant }>()
+
+/**
+ * Whether this account may send (and so should record) a verbose session timeline: its primary email, as Stack
+ * reports it for the verified bearer, is verified and at manaflow.ai, and it is a person's account (the agent and
+ * service accounts of the connectivity alerts are refused). Nothing the request body says is read. Cached per
+ * isolate for ten minutes; throws when Stack cannot answer, so a caller never guesses.
+ */
+export const timelineGrant = async (env: Env, caller: Caller): Promise<TimelineGrant> => {
+  if (!timelineEnabled(env)) return { granted: false, why: "disabled" }
+  const key = `${caller.projectId}\u0000${caller.userId}`
+  const hit = grantCache.get(key)
+  if (hit && Date.now() - hit.at < AUDIENCE_TTL_MS) return hit.grant
+  const { email, verified } = await userEmail(env, caller)
+  let grant: TimelineGrant
+  const at = email ? email.lastIndexOf("@") : -1
+  if (!email || at <= 0 || email.slice(at + 1).trim().toLowerCase() !== TIMELINE_DOMAIN) grant = { granted: false, why: "not_manaflow" }
+  else if (!verified) grant = { granted: false, why: "unverified" }
+  else if (audienceOf(email, verified, { simulator: false, config: "AppStore" }, env.CONNECTIVITY_ALERT_EXCLUDED_EMAILS).route !== "team") grant = { granted: false, why: "agent_account" }
+  else grant = { granted: true }
+  if (grantCache.size > 1000) grantCache.clear()
+  grantCache.set(key, { at: Date.now(), grant })
+  return grant
+}
+
+/** `GET /v1/diagnostics/timeline`: what the phone and the Mac's phone host ask before recording anything. */
+export const handleTimelineGrant = async (env: Env, caller: Caller): Promise<TelemetryResult> => {
+  try {
+    const grant = await timelineGrant(env, caller)
+    return { status: 200, body: { granted: grant.granted, ...(grant.why ? { why: grant.why } : {}) } }
+  } catch (e) {
+    console.log(JSON.stringify({ msg: "timeline: user lookup failed", error: (e as Error)?.name ?? "error" }))
+    throw new TelemetryError(502, "user_unavailable", "could not look up the account")
+  }
+}
 
 /** Axiom's dataset for this Worker: `AXIOM_DATASET` when set, else by backend environment (not the app's channel). */
 export const datasetFor = (env: Pick<Env, "ENVIRONMENT" | "AXIOM_DATASET">): string => {
@@ -452,6 +513,26 @@ export const handleTelemetry = async (
     } catch (e) {
       console.log(JSON.stringify({ msg: "telemetry: user lookup failed", error: (e as Error)?.name ?? "error" }))
       throw new TelemetryError(502, "user_unavailable", "could not look up the account")
+    }
+  }
+
+  // The verbose timeline is for verified manaflow.ai accounts only, whatever the phone believes: its records from
+  // anyone else (or from no one) are refused here, before the dedupe store and the export, and never retried.
+  if (batch.records.some((r) => r.kind === TIMELINE_KIND)) {
+    let allowed = false
+    if (who) {
+      try {
+        allowed = (await timelineGrant(env, who.caller)).granted
+      } catch (e) {
+        console.log(JSON.stringify({ msg: "telemetry: user lookup failed", error: (e as Error)?.name ?? "error" }))
+        throw new TelemetryError(502, "user_unavailable", "could not look up the account")
+      }
+    }
+    if (!allowed) {
+      const kept: Array<ValidRecord> = []
+      batch.records.forEach((r, index) => (r.kind === TIMELINE_KIND ? void batch.rejected.push({ id: r.id, index, reason: "not_allowed" }) : void kept.push(r)))
+      batch.records.length = 0
+      batch.records.push(...kept)
     }
   }
 
