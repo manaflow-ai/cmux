@@ -87,5 +87,49 @@ class RcDmgDownloadBudget(unittest.TestCase):
                         self.assertEqual((job_minutes, step_minutes), (30, 5))
 
 
+class RcPreparationRecovery(unittest.TestCase):
+    def test_required_rc_primary_success_skips_noop_fallback_jobs(self) -> None:
+        workflow = yaml.safe_load((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())
+        fallback = workflow["jobs"]["prepare-nightly-variant"]
+        signer = workflow["jobs"]["build-sign-notarize-nightly"]
+        self.assertIn("prepare-nightly-variant-primary", signer["needs"])
+        cases = (
+            # track, optional variants, primary result, fallback result, dry run, cancelled, fallback runs, signer runs
+            ("rc", "", "success", "skipped", False, False, False, True),
+            ("rc", "", "failure", "success", False, False, True, True),
+            ("rc", "", "failure", "failure", False, False, True, False),
+            ("rc", "", "failure", "skipped", False, False, True, False),
+            ("rc", "", "cancelled", "skipped", False, True, False, False),
+            ("rc", "", "skipped", "skipped", False, False, False, False),
+            ("rc", "", "success", "skipped", True, False, False, False),
+            ("rc", "", "failure", "success", True, False, True, False),
+            ("rc", "x86_64", "success", "skipped", False, False, True, False),
+            ("nightly-next", "x86_64", "success", "success", False, False, True, True),
+            ("nightly-next", "x86_64", "success", "skipped", False, False, True, False),
+            ("classic", "", "success", "success", False, False, True, True),
+        )
+        for track, optional, primary, retry, dry, cancelled, expected_retry, expected_signer in cases:
+            with self.subTest(track=track, primary=primary, retry=retry, dry=dry, optional=optional):
+                ctx = {
+                    "github": {"event_name": "push", "event": {}},
+                    "needs": {
+                        "decide": {"result": "success", "outputs": {
+                            "track": track, "optional_variants": optional,
+                            "should_build": "true", "build_only": "false", "continue_only": "false",
+                            "rc_dry_run": "true" if dry else "false",
+                        }},
+                        "build-nightly-app": {"result": "success"},
+                        "resolve-nightly-cmux-tui-client": {"result": "success", "outputs": {
+                            "already_published": "false", "superseded": "false",
+                        }},
+                        "prepare-nightly-variant-primary": {"result": primary},
+                        "prepare-nightly-variant": {"result": retry},
+                    },
+                }
+                ev = expr.Evaluator(ctx, {"cancelled": lambda: cancelled})
+                self.assertEqual(expr.truthy(ev.eval(fallback["if"])), expected_retry)
+                self.assertEqual(expr.truthy(ev.eval(signer["if"])), expected_signer)
+
+
 if __name__ == "__main__":
     unittest.main()
