@@ -110,10 +110,13 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
     /// A row's cell, drawing the row as it is now, took another height than the row had (a seed that
     /// was off, an image that loaded): whoever keeps the row's height for later takes the cell's.
     var cellResized: ((String, CGFloat) -> Void)?
-    /// A relayout holds the reader inside this row (it spans the top edge and no row starts under it
-    /// on screen), `depth` of its height above the edge: resized by its own cell, it keeps that part
-    /// of itself at the edge (`ChatTranscriptList.keepingReader`).
-    var heldDepth: () -> (id: String, depth: CGFloat)? = { nil }
+    /// The row a relayout holds for the reader (`ChatTranscriptList.keepingReader`). While it does,
+    /// a row above it that its own cell resizes grows or shrinks upward and a row under it downward,
+    /// by their order in the list: the rule below reads `tops`, which a pass that resizes several
+    /// rows leaves as they were before the first (`markDirty`), against an offset already moved for
+    /// it. With a `depth` the reader is inside the row (it fills the screen): it keeps that part of
+    /// itself at the top edge.
+    var heldRow: () -> (id: String, depth: CGFloat?)? = { nil }
     /// The reader follows the newest row: a row above that changes height does not move
     /// what they see (the controller keeps the bottom in place instead).
     var followsBottom: () -> Bool = { true }
@@ -522,6 +525,10 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         let row = preferred.indexPath.item
         guard row < items.count, let collectionView else { return context }
         let delta = preferred.size.height - heights[row]
+        #if DEBUG
+        // Rows above this one were resized since `tops` was last made.
+        let staleTops = dirtyFrom.map { $0 < row } ?? false
+        #endif
         heights[row] = preferred.size.height
         markDirty(row)
         if let cellResized, let shown = (preferred as? ChatRowAttributes)?.shown, shown.revision == items[row].revision,
@@ -533,14 +540,11 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         // So does a row that starts above the top edge (the one coming in under the header as the
         // reader scrolls up): it grows or shrinks upward, out of sight, and every row below it on
         // screen stays where it is. Sized downward, it pushed the whole screen by its error.
-        if !followsBottom(), row < tops.count, tops[row] < visibleTop - 0.5 {
-            var adjust = delta
-            // A relayout holds the reader inside this row: it keeps that part of itself at the top edge.
-            if let held = heldDepth(), held.id == items[row].id,
-               abs(visibleTop - tops[row] - held.depth * (preferred.size.height - delta)) <= 1 {
-                adjust = delta * held.depth
-            }
-            context.contentOffsetAdjustment = CGPoint(x: 0, y: adjust)
+        if !followsBottom(), let held = heldRow(), let heldAt = index[held.id] {
+            let adjust = row < heldAt ? delta : row == heldAt ? delta * (held.depth ?? 0) : 0
+            if adjust != 0 { context.contentOffsetAdjustment = CGPoint(x: 0, y: adjust) }
+        } else if !followsBottom(), row < tops.count, tops[row] < visibleTop - 0.5 {
+            context.contentOffsetAdjustment = CGPoint(x: 0, y: delta)
         }
         // A row resized after it was put in: what the steady list is built to keep at zero.
         ChatPerfSignal.count("chat.resizedRows")
@@ -557,8 +561,9 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         #if DEBUG
         ChatMotionLog.note(String(format: "agent selfsize row=%d delta=%.1f adjust=%.1f inh=%.3f", row, delta,
                                   context.contentOffsetAdjustment.y, UIView.inheritedAnimationDuration))
-        ChatShiftRecorder.cause(String(format: "size %@%+.0f adj%.0f", String(items[row].id.prefix(2)), Double(delta),
-                                       Double(context.contentOffsetAdjustment.y)))
+        ChatShiftRecorder.cause(String(format: "size %@%+.0f adj%.0f y%.0f%@", String(items[row].id.suffix(6)), Double(delta),
+                                       Double(context.contentOffsetAdjustment.y), row < tops.count ? Double(tops[row] - visibleTop) : 0,
+                                       staleTops ? " stale" : ""))
         #endif
         return context
     }
@@ -1255,10 +1260,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // keeps it on its own once the list goes (`AgentChatStore.boundsMemoryOffScreen`).
         if source.pagesHistory { store.shown(by: self) }
         layout.givesShiftOnce = keepsReaderThroughPage
-        layout.heldDepth = { [weak self] in
-            guard let place = self?.relayoutReader, let depth = place.depth else { return nil }
-            return (place.id, depth)
-        }
+        layout.heldRow = { [weak self] in self?.relayoutReader.map { ($0.id, $0.depth) } }
         if landsWhole {
             store.stager = self
             warmHostedSizing()
@@ -1634,6 +1636,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         // A finger scrolls the list itself: a place the indicator asked for is dropped.
         if !placeSeeks { wantedPlace = nil }
+        // So is the place a relayout holds: the reader moves from it.
+        relayoutReader = nil
         scrollDelegate?.scrollViewWillBeginDragging?(scrollView)
     }
 
