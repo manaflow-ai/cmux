@@ -460,17 +460,41 @@ impl AgentTool {
                 );
                 required.push("target");
             }
-            Verb::ChatSetModel | Verb::ChatSetMode | Verb::ChatSetEffort => {
+            Verb::ChatSetModel => {
                 properties.insert(
                     "target".into(),
                     id_schema("The chat: its acpmux session id, name or unique prefix."),
                 );
-                let (name, description) = match self.verb {
-                    Verb::ChatSetModel => ("model", "The model id, as the harness names it."),
-                    Verb::ChatSetMode => ("mode", "The mode id, as the harness exposes it."),
-                    Verb::ChatSetEffort => ("effort", "The thinking effort value."),
-                    _ => unreachable!(),
-                };
+                let name = "model";
+                let description = "The model id, as the harness names it.";
+                properties.insert(
+                    name.into(),
+                    json!({"type": "string", "minLength": 1, "pattern": "^[^-]",
+                           "description": description}),
+                );
+                required.extend(["target", name]);
+            }
+            Verb::ChatSetMode => {
+                properties.insert(
+                    "target".into(),
+                    id_schema("The chat: its acpmux session id, name or unique prefix."),
+                );
+                let name = "mode";
+                let description = "The mode id, as the harness exposes it.";
+                properties.insert(
+                    name.into(),
+                    json!({"type": "string", "minLength": 1, "pattern": "^[^-]",
+                           "description": description}),
+                );
+                required.extend(["target", name]);
+            }
+            Verb::ChatSetEffort => {
+                properties.insert(
+                    "target".into(),
+                    id_schema("The chat: its acpmux session id, name or unique prefix."),
+                );
+                let name = "effort";
+                let description = "The thinking effort value.";
                 properties.insert(
                     name.into(),
                     json!({"type": "string", "minLength": 1, "pattern": "^[^-]",
