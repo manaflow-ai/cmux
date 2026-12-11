@@ -7724,7 +7724,17 @@ jobs:
       - *x4
       - *pb3
       - *x5
-      - *one-product
+      - &one-product-no-handoff
+        name: Take the prebuilt app
+        if: ${{ !env.LEFT_SLOT }}
+        id: nightly-product
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-handoff-reads-go-out-on-the-ci-pool-l7039.md
+          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          # Producer and hedge jobs do not call prebuild-take.sh's take path, so they have no producer needs to read.
+          NIGHTLY_NEXT_PREBUILD: ${{ vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && 'on' || vars.NIGHTLY_NEXT_PREBUILD }}
+        run: bash scripts/ci/nightly-steps/prebuild-take.sh
       - *x14
       - *x15
       - *x16
@@ -7949,7 +7959,7 @@ jobs:
       - *one-helper-build
       - *x4
       - *x5
-      - *one-product
+      - *one-product-no-handoff
       - *x14
       - *x15
       - *x16
