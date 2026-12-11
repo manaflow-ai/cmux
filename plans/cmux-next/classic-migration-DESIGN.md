@@ -5,7 +5,7 @@ dedupe, resume, merge after downgrade). The update-feed switch is planned here a
 published. Requested 2026-10-19.
 
 User goal: people on classic cmux (stable and nightly) update and land in cmux-next with
-everything there: windows, workspaces, groups, splits, tabs, folders, browser tabs, agent chats,
+everything there: windows, workspaces, groups, splits, tabs, folders, browser tabs, agent sessions,
 settings and shortcuts. Session restore keeps working on the first launch. Upgrade, downgrade and
 upgrade again never duplicate or lose anything.
 
@@ -59,7 +59,7 @@ upgrade again never duplicate or lose anything.
 | Pane `panelIds` | Pane tabs in order | Selected tab is not kept (known gap). |
 | Terminal panel | Terminal tab in its folder; local scrollback replayed once | Running commands do not restart. |
 | Browser panel | Browser tab on its URL | Back/forward history, zoom, profile do not come over. |
-| Claude/Codex session | Agent chat resuming it (acpmux adopt) | Local only; SSH ones stay terminals. |
+| Claude/Codex session | Its own terminal, with the session's resume line typed (`claude --resume <id>`, `codex resume <id>`), as classic did; never a chat pane in its place (person, 2026-12-11: imported agents came back as chats that could not resume) | Local only; SSH ones stay plain terminals. |
 | SSH workspace | Workspace on the SSH host's daemon | 20 s connect limit per host. |
 | Cloud VM workspace | Not migrated | Recorded as skipped; toast says so. |
 | Markdown / file preview / canvas | Dropped / tabs in one pane | Toast names dropped tabs. |

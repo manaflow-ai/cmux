@@ -99,26 +99,31 @@ struct ClassicImportTests {
         #expect(shapes.contains { $0.hasSuffix("|browser:https://example.com/docs,browser:https://example.org/)") }, "\(shapes)")
     }
 
-    /// A terminal that ran a Claude Code session comes over as an agent chat
-    /// resuming that session (acpmux adopt), where the terminal was.
-    @Test func anAgentSessionComesOverAsItsChat() async throws {
-        let shapes = try await importClassic(Self.everything).shapes["full"] ?? []
-        #expect(shapes.contains { $0.hasPrefix("right(down(app|chat:claude)|") }, "\(shapes)")
+    /// A terminal that ran a Claude Code session stays that terminal, in its place and folder, with the session's
+    /// resume line typed into it as classic did (never a chat pane in its place, which could not always adopt it).
+    @Test func anAgentSessionResumesInItsOwnTerminal() async throws {
+        let imported = try await importClassic(Self.everything, probe: true)
+        #expect((imported.shapes["full"] ?? []).contains { $0.hasPrefix("right(down(app|claude)|") }, "\(imported.shapes)")
+        #expect(imported.probes["full/claude"]?.contains(Self.claudeResume) == true, "\(imported.probes)")
     }
 
     /// Once the agent exits, classic drops `terminal.agent` and keeps only the
-    /// session's `resumeBinding`; that session still comes over as its chat.
-    @Test func anEndedAgentSessionComesOverAsItsChat() async throws {
-        let shapes = try await importClassic(Self.everything) { Self.endingTheAgent($0, source: "agent-hook") }.shapes["full"] ?? []
-        #expect(shapes.contains { $0.hasPrefix("right(down(app|chat:claude)|") }, "\(shapes)")
+    /// session's `resumeBinding`; that session still resumes in its terminal.
+    @Test func anEndedAgentSessionResumesInItsOwnTerminal() async throws {
+        let imported = try await importClassic(Self.everything, probe: true) { Self.endingTheAgent($0, source: "agent-hook") }
+        #expect((imported.shapes["full"] ?? []).contains { $0.hasPrefix("right(down(app|claude)|") }, "\(imported.shapes)")
+        #expect(imported.probes["full/claude"]?.contains(Self.claudeResume) == true, "\(imported.probes)")
     }
+
+    private static let claudeResume = "claude --resume 7f3c2a10-5b4e-4c8d-9a61-2e0f8b9d4c37"
 
     /// A binding classic did not get from the agent's own hook (here a session
     /// import's, which classic keeps for manual use only) names no session to
-    /// resume: its terminal stays a terminal.
+    /// resume: its terminal stays a plain shell, nothing typed.
     @Test func aBindingNotFromTheAgentsHookStaysATerminal() async throws {
-        let shapes = try await importClassic(Self.everything) { Self.endingTheAgent($0, source: "session-import") }.shapes["full"] ?? []
-        #expect(shapes.contains { $0.hasPrefix("right(down(app|claude)|") }, "\(shapes)")
+        let imported = try await importClassic(Self.everything, probe: true) { Self.endingTheAgent($0, source: "session-import") }
+        #expect((imported.shapes["full"] ?? []).contains { $0.hasPrefix("right(down(app|claude)|") }, "\(imported.shapes)")
+        #expect(imported.probes["full/claude"]?.contains("--resume") == false, "\(imported.probes)")
     }
 
     /// The fixture's Claude Code terminal as classic saves it after the agent
@@ -137,7 +142,7 @@ struct ClassicImportTests {
             #expect(session.contains("/Users/cmux/p4rt-full/proj/app"), "the fixture's folders changed")
             return session.replacingOccurrences(of: "/Users/cmux/p4rt-full/proj/app", with: "/Users/cmux/p4rt-full/gone/app")
         }.shapes["full"] ?? []
-        #expect(shapes.contains { $0.hasPrefix("right(down(app|chat:claude)|") }, "\(shapes)")
+        #expect(shapes.contains { $0.hasPrefix("right(down(app|claude)|") }, "\(shapes)")
     }
 
     /// An SSH workspace opens on its host (classic: `cmux ssh cmux@127.0.0.1
@@ -211,15 +216,6 @@ struct ClassicImportTests {
         }
     }
 
-    /// A session acpmux cannot resume as a chat (its plan is the harness's
-    /// own terminal) stays a terminal in its folder, never a broken chat.
-    @Test func anAgentSessionAcpmuxCannotResumeStaysATerminal() async throws {
-        let shapes = try await importClassic(Self.everything, plan: { _, cwd in
-            ["kind": "terminal", "terminal": ["argv": ["claude", "--resume", "7f3c2a10-5b4e-4c8d-9a61-2e0f8b9d4c37"]], "cwd": cwd ?? ""]
-        }).shapes["full"] ?? []
-        #expect(shapes.contains { $0.hasPrefix("right(down(app|claude)|") }, "\(shapes)")
-    }
-
     /// The import's preview is a real gate: before the answer no saved
     /// workspace opens, and Cancel leaves every active restore path untouched.
     @Test func classicImportPreviewCancelRestoresNothing() async throws {
@@ -229,18 +225,11 @@ struct ClassicImportTests {
         #expect(imported.sshDestinations.isEmpty, "\(imported.sshDestinations)")
     }
 
-    /// acpmux's answer for a session it can adopt.
-    private nonisolated static func adoptPlan(_ adopt: AgentPaneAdopt, _ cwd: String?) -> [String: Any] {
-        ["kind": "adopt", "adopt": ["harness": adopt.harness, "agentSessionId": adopt.agentSessionId],
-         "sessionNew": [String: Any](), "cwd": cwd ?? ""]
-    }
-
     /// Runs the action on `fixture` (after `edit`), with SSH workspaces
-    /// reaching this test's daemon and acpmux answering `plan`, and returns
+    /// reaching this test's daemon, and returns
     /// what it opened.
     private func importClassic(_ fixture: URL, probe: Bool = false, confirm: Bool = true,
-                               _ edit: (String) -> String = { $0 },
-                               plan: @escaping (AgentPaneAdopt, String?) -> [String: Any] = ClassicImportTests.adoptPlan) async throws -> Imported {
+                               _ edit: (String) -> String = { $0 }) async throws -> Imported {
         let binary = try #require(SameTreeDaemonBinary.url)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("cn-classic-\(UUID().uuidString.prefix(8))")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -276,7 +265,6 @@ struct ClassicImportTests {
             destinations.append(destination)
             return services.daemon
         }
-        services.onboarding.classicChatPlan = { adopt, cwd in AcpmuxChatOpenPlan(result: plan(adopt, cwd)) }
         services.daemon.start {
             DaemonConnection(configuration: DaemonConnection.Configuration(terminalEnvironment: nil, clientHello: .init(installKey: key)),
                              endpointProvider: launcher.endpointProvider)

@@ -64,9 +64,6 @@ final class OnboardingService {
     /// the daemon for that destination. Nil connects through `SSHService`
     /// (tests stand in a daemon).
     var classicSSH: (@MainActor (String) throws -> DaemonService)?
-    /// What acpmux would do with a classic agent session (`_acpmux/chat_open`):
-    /// only `adopt` opens a chat. Nil asks this Mac's acpmux (tests answer).
-    var classicChatPlan: (@MainActor (AgentPaneAdopt, String?) async throws -> AcpmuxChatOpenPlan?)?
     /// The toast `workspace.importClassic` or the launch migration showed last.
     var classicImportNotice: String?
     var classicSessionsDirectory: URL?  // Where a failed launch import looks for classic's saved session; nil: this build's.
