@@ -218,7 +218,7 @@ fn window(id: &str, used: Option<f64>, resets: Option<&Value>, mins: u64) -> Opt
     Some(out)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 mod tests {
     use super::*;
 
