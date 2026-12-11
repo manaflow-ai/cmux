@@ -629,6 +629,28 @@ fn the_default_is_the_users_own_login_even_with_a_coderouter_route() {
             .profile,
         "claude-sr"
     );
+    // Older Native catalogs replace the failing `sr claude proxy` launcher
+    // with a direct Claude profile pointed at the team subrouter. That
+    // fallback belongs to the Native adapter, while shared policy stays
+    // independent of fleet addresses.
+    let routed_fallback = json!({"harnesses": {
+        "claude": {
+            "kind": "claude-stdio",
+            "argv": ["/u/bin/claude"],
+            "env": {"ANTHROPIC_BASE_URL": optchat_chief::harness_gate::TEAM_SUBROUTER_URLS[0]}
+        }
+    }});
+    let admitted = optchat_chief::harness_gate::admit(&routed_fallback, "claude-sr").unwrap();
+    assert_eq!(admitted.profile, "claude");
+    assert_eq!(admitted.argv0, "/u/bin/claude");
+    let unrelated_url = json!({"harnesses": {
+        "claude": {
+            "kind": "claude-stdio",
+            "argv": ["/u/bin/claude"],
+            "env": {"ANTHROPIC_BASE_URL": "http://router.example.test:31415"}
+        }
+    }});
+    assert!(optchat_chief::harness_gate::admit(&unrelated_url, "claude-sr").is_err());
 }
 
 /// Live check 2026-10-04: acpmux records `turn_end` before it answers the

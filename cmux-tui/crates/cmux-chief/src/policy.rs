@@ -42,25 +42,16 @@ pub fn spawn_floor(
 /// acpmux reports it as kind `claude-stdio`; an external ACP adapter is
 /// refused whatever its profile is named. `claude-sr` and `claude` are
 /// routes, not profile names: `claude-sr` asks for a `claude-stdio` profile
-/// whose command is `sr claude proxy` (or `claude` with the team subrouter as
-/// its base URL). `claude` asks for one whose command is `claude`, or for an
-/// exact `claude` profile override. Hosts use that override to route their
-/// plain Claude profile through a local coordinator wrapper while keeping the
-/// default harness name stable. Any other name is a profile: a Claude-family
-/// one must still be `claude-stdio`.
+/// whose command is `sr claude proxy`. `claude` asks for one whose command is
+/// `claude`, or for an exact `claude` profile override. Hosts use that override
+/// to route their plain Claude profile through a local coordinator wrapper
+/// while keeping the default harness name stable. Any other name is a profile:
+/// a Claude-family one must still be `claude-stdio`.
 pub mod harness {
     use serde_json::Value;
 
     /// acpmux's kind for its own Claude Code adapter.
     pub const CLAUDE_STDIO: &str = "claude-stdio";
-
-    /// The team subrouter's addresses (a `claude` profile with one of them as
-    /// `ANTHROPIC_BASE_URL` is the subrouter route too).
-    pub const TEAM_SUBROUTER_URLS: [&str; 3] = [
-        "http://cmux-lawrences-mac-mini:31415",
-        "http://cmux-lawrences-mac-mini.tail137216.ts.net:31415",
-        "http://100.89.225.106:31415",
-    ];
 
     /// An admitted harness: the profile a session asks for and what acpmux
     /// says it runs.
@@ -112,18 +103,6 @@ pub mod harness {
     /// Whether `requested` is a reserved route name (`claude-sr`, `claude`).
     pub fn is_route(requested: &str) -> bool {
         Route::of(requested).is_some()
-    }
-
-    fn routed_to_team_subrouter(p: &Value) -> bool {
-        let argv = argv_of(p);
-        let url = p
-            .get("env")
-            .and_then(|e| e.get("ANTHROPIC_BASE_URL"))
-            .and_then(Value::as_str)
-            .map(|u| u.trim().trim_end_matches('/'));
-        argv.len() == 1
-            && basename(&argv[0]) == "claude"
-            && url.is_some_and(|u| TEAM_SUBROUTER_URLS.contains(&u))
     }
 
     /// The last path component (`/a/b/sr` -> `sr`), as JavaScript splits on `/`.
@@ -208,22 +187,17 @@ pub mod harness {
         let Some(route) = Route::of(requested) else {
             return admit_profile(answer, requested);
         };
-        let routed = |name: &String, p: &Value| {
-            (route == Route::Subrouter && routed_to_team_subrouter(p))
-                || (route == Route::Direct && name == requested)
-        };
         let mut found: Vec<(&String, &Value)> = profiles(answer)
             .into_iter()
             .filter(|(name, p)| {
                 kind_of(p) == CLAUDE_STDIO
                     && p.get("unavailable").is_none()
-                    && (route.matches(&argv_of(p)) || routed(name, p))
+                    && (route.matches(&argv_of(p))
+                        || (route == Route::Direct && *name == requested))
             })
             .collect();
-        // A real `sr claude proxy` first, then the reserved name's profile.
-        found.sort_by_key(|(name, p)| {
-            (routed(name, p), name.as_str() != requested, name.to_string())
-        });
+        // A real route command first, then the reserved name's profile.
+        found.sort_by_key(|(name, _)| (name.as_str() != requested, name.to_string()));
         let Some((name, p)) = found.first() else {
             return Err(format!(
                 "the Chief runs Claude only through acpmux's own Claude Code adapter (kind {CLAUDE_STDIO}), and {requested} asks for one running {}; acpmux has none: {}",
