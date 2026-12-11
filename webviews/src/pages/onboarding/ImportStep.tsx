@@ -11,6 +11,7 @@ import { OPS, type ImportDataKind, type ImportRow, type ImportState } from "./op
 import { useOnboarding } from "./parts";
 import {
   browserWithProfiles,
+  checkedBrowsers,
   importHasWarnings,
   importProfileLabel,
   importRowDetail,
@@ -60,24 +61,12 @@ export function ProgressBar({ value }: { value: number | null }) {
   return <ImportProgressBar value={value} />;
 }
 
-function listOf(names: string[], language: string): string {
+export function listOf(names: string[], language: string): string {
   try {
     return intl.ListFormat(language, { type: "conjunction" }).format(names);
   } catch {
     return intl.ListFormat("en", { type: "conjunction" }).format(names);
   }
-}
-
-/** The checked browsers in list order, each with how many of its profiles are checked. */
-function checkedBrowsers(importer: ImportState): { name: string; count: number }[] {
-  const browsers = new Map<string, { name: string; count: number }>();
-  for (const row of importer.rows) {
-    if (row.kind !== "profile" || !row.checked || row.needsFullDiskAccess) continue;
-    const browser = browsers.get(row.browserName);
-    if (browser) browser.count += 1;
-    else browsers.set(row.browserName, { name: row.browserName, count: 1 });
-  }
-  return [...browsers.values()];
 }
 
 export function ImportStep({

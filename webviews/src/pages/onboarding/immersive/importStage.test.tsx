@@ -42,7 +42,6 @@ test("first run keeps Chrome profile names through selection and a partial impor
     isCurrentBeatGated: false,
     nudgeToken: 0,
     isMuted: true,
-    showDevBar: false,
     safeInsets: { top: 0, bottom: 0, left: 0, right: 0 },
     showcaseRect: { x: 0, y: 0, width: 0, height: 0 },
     memberName: "Test",

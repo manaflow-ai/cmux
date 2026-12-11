@@ -62,8 +62,8 @@ test("ready renders the fanned browser icons, checked-browser subtitle, and inte
 test("Chrome profiles share a browser count and have individually named choices", async () => {
   const { root } = await mount("chromeProfiles");
   expect(root.querySelector(".bi-sub")?.textContent).toContain("Google Chrome (4 profiles)");
-  const labels = [...root.querySelectorAll(".bi-profile-row input[type=checkbox]")].map((input) =>
-    input.getAttribute("aria-label"),
+  const labels = [...root.querySelectorAll(".bi-profile-row input[type=checkbox]")].map(
+    (input) => input.getAttribute("aria-label") ?? "",
   );
   expect(labels).toEqual([
     "Google Chrome · Personal",
@@ -71,7 +71,9 @@ test("Chrome profiles share a browser count and have individually named choices"
     "Google Chrome · Work (Profile 2)",
     "Google Chrome · School",
   ]);
-  expect([...root.querySelectorAll(".bi-profile-row .bi-row-title")].map((title) => title.textContent)).toEqual(labels);
+  expect([...root.querySelectorAll(".bi-profile-row .bi-row-title")].map((title) => title.textContent ?? "")).toEqual(
+    labels,
+  );
 });
 
 test("a partial import tells you what came over and which data couldn't be read", async () => {

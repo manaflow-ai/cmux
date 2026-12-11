@@ -63,6 +63,20 @@ export function countsLine(strings: Strings, counts: ImportCounts | null | undef
   return parts.join(" · ");
 }
 
+/** The checked browsers in list order, each with how many of its profiles are checked. */
+export function checkedBrowsers(importer: {
+  rows: readonly { kind: string; browserName: string; checked?: boolean; needsFullDiskAccess?: boolean }[];
+}): { name: string; count: number }[] {
+  const browsers = new Map<string, { name: string; count: number }>();
+  for (const row of importer.rows) {
+    if (row.kind !== "profile" || !row.checked || row.needsFullDiskAccess) continue;
+    const browser = browsers.get(row.browserName);
+    if (browser) browser.count += 1;
+    else browsers.set(row.browserName, { name: row.browserName, count: 1 });
+  }
+  return [...browsers.values()];
+}
+
 export function importProfileLabel(row: { browserName: string; profileName?: string | null }): string {
   return row.profileName ? `${row.browserName} · ${row.profileName}` : row.browserName;
 }
