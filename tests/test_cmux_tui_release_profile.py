@@ -203,7 +203,7 @@ class ChannelOnlyThinTest(unittest.TestCase):
         self.assertIn("build-aarch64", both["needs"])
         for job, pattern in ((early, "machine-channel-cmux-tui-x86_64-unknown-linux-musl"),
                              (both, "machine-channel-cmux-tui-*-unknown-linux-musl")):
-            downloads = [step["with"]["pattern"] for step in job["steps"]
+            downloads = [step["with"]["pattern"] for step in without_ci_infra_overlay(job["steps"])
                          if "download-artifact" in str(step.get("uses", ""))]
             self.assertEqual(downloads, [pattern])
             run = "\n".join(str(step.get("run", "")) for step in job["steps"])
