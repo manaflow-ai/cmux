@@ -680,12 +680,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// pass that height is the old one: a layout pass of this controller in between cut a reader
     /// within that height of the newest row back to the old end (the scroll bench, 2026-12-11: a
     /// disclosure tapped as a chat's older rows went in, 2,506 pt).
-    static var clampsToLiveHeight: Bool {
-        #if DEBUG
-        if let bench = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_READER_CLAMP"] { return bench == "live" }
-        #endif
-        return UserDefaults.standard.string(forKey: DevSwitches.key("chat.readerClamp")) == "live"
-    }
+    static var clampsToLiveHeight: Bool { ChatTranscriptList.clampsReaderToLiveHeight }
 
     /// The content height a reader's offset is kept inside (`clampsToLiveHeight`).
     private var rangeHeight: CGFloat {

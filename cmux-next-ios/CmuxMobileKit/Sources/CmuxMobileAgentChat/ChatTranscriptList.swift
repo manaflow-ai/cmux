@@ -1851,6 +1851,14 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         return UserDefaults.standard.string(forKey: DevSwitches.key("chat.relayoutHold")) == "reader"
     }
 
+    /// `devswitch.chat.readerClamp` at `live` (`ChatTranscriptController.clampsToLiveHeight`).
+    static var clampsReaderToLiveHeight: Bool {
+        #if DEBUG
+        if let bench = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_READER_CLAMP"] { return bench == "live" }
+        #endif
+        return UserDefaults.standard.string(forKey: DevSwitches.key("chat.readerClamp")) == "live"
+    }
+
     /// The reader's first row and where it is on screen, while `keepingReader` lays the rows out again.
     private var heldReader: (id: String, y: CGFloat)?
 
