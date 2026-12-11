@@ -1,10 +1,7 @@
-cmux-tui-artifacts.yml: 2026-12-10-runtocompletion-a-featcmuxnext-pushs-build-has
+cmux-tui-artifacts.yml: 2026-12-10-one-group-per-run-cx73f2-with
 
 Moved from the workflow to keep it under GitHub's file size limit.
 
-RUN_TO_COMPLETION: a feat-cmux-next push's build has a group of its own (it shared feat-push, where a newer
-push replaced the pending build, a cancelled build). One build runs at a time through the queue (coalesce,
-until_done) instead, and next-feat-build builds the head after it.
 One group per run (cx-73f2). With one group per tree key (7eb3671d1832)
 GitHub kept one running and one pending build per key and replaced the
 pending one with each newer same-key build: on 2026-10-11 the pending
