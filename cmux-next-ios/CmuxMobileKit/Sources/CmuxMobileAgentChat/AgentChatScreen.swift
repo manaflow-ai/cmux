@@ -913,6 +913,14 @@ public struct AgentChatBottomStack: View {
         self.bottomPadding = bottomPadding
     }
 
+    /// How many commands the draft's "/" lists, for the stack's own animation (`chat.composerRide`);
+    /// 0 with the switch off, so nothing here rides it.
+    private var slashRows: Int {
+        guard ChatComposer.ridesTogether, surface.text.hasPrefix("/") else { return 0 }
+        let cmux = CmuxSlashCommand.allCases.filter { $0 != .fork || surface.tabActions != nil }
+        return ChatComposer.slashMatches(text: surface.text, commands: ChatComposer.commands(cmux: cmux, agent: store.availableCommands)).count
+    }
+
     public var body: some View {
         let _ = ChatOpenTrace.count("body.stack")
         VStack(spacing: 12) {
@@ -1010,6 +1018,13 @@ public struct AgentChatBottomStack: View {
         // History (the chat opening, a reattach) brings its open ask and queue in place.
         .animation(store.lastChangeWasReplay ? nil : Animation.cmuxMobileSmooth.unlessReduceMotion, value: store.pendingPermission?.request.id)
         .animation(store.lastChangeWasReplay ? nil : Animation.cmuxMobileSmooth.unlessReduceMotion, value: store.queue)
+        // `chat.composerRide` at `together`. The composer animates its slash list and its attachment
+        // strip itself, inside (`ChatComposer`), and whoever holds this stack places its top at once:
+        // the card was drawn up by the list's height in one frame and slid back down over the spring
+        // (309 pt for a full list, 74 pt for the strip), and on the way out the list dropped onto the
+        // card. Animated here too, the stack's place and what is in it move on one curve.
+        .animation(Animation.cmuxMobileSmooth.unlessReduceMotion, value: slashRows)
+        .animation(Animation.cmuxMobileSmooth.unlessReduceMotion, value: ChatComposer.ridesTogether && !surface.attachments.isEmpty)
         .onChange(of: store.pendingPermission?.request.id) { _, new in
             surface.replyInsteadOfPermission = false
             // Never pull the composer out from under someone typing.

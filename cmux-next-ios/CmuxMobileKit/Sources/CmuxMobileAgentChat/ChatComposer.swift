@@ -94,7 +94,8 @@ struct ChatComposer: View {
         ComposerSuggestionsLayout(spacing: 8) {
             if !slashMatches.isEmpty {
                 slashSuggestions
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    // Riding the stack's own top (`chat.composerRide`), the list needs no move of its own.
+                    .transition(Self.ridesTogether ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
             }
             card
         }
@@ -104,9 +105,8 @@ struct ChatComposer: View {
         // was drawn whole at once over the rows, which then rose to it over the spring (I36's
         // accessory row on a 16e, 2026-12-04).
         .animation(.cmuxMobileSmooth.unlessReduceMotion, value: slashMatches.count)
-        .animation(.cmuxMobileSnappy.unlessReduceMotion, value: attachments)
-        // The strip coming or going moves the card's top at once, like a typed line.
-        .onChange(of: attachments.isEmpty) { ridesTogether() }
+        // On the stack's spring when the stack's top rides the strip (`chat.composerRide`): one curve for both.
+        .animation((Self.ridesTogether ? Animation.cmuxMobileSmooth : Animation.cmuxMobileSnappy).unlessReduceMotion, value: attachments)
         .filePreview($preview)
         // Photos and videos, as the Mac's composer takes both (a video goes with its frames).
         .lazyPhotosPicker(isPresented: $showPhotos, selection: $photoItems, maxSelectionCount: 10, matching: .any(of: [.images, .videos]))
@@ -272,10 +272,16 @@ struct ChatComposer: View {
         return (files, refused)
     }
 
-    /// `chat.composerRide` at `together`: the stack's next height is not one the composer animates,
-    /// so the transcript takes it in the frame the card does, not over the composer's spring.
-    private func ridesTogether() {
-        if DevSwitch.chatComposerRide.current() == "together" { store.placeBottomStackInstantly = true }
+    /// `devswitch.chat.composerRide` = `together`, read once a launch: the rows and the stack's top move
+    /// with the composer's card. A typed or cleared line is drawn at once, so the rows take it at once
+    /// (`rowsTakeHeightAtOnce`); the slash list and the attachment strip are animated, so the stack
+    /// that holds the composer animates its own place on them too (`AgentChatBottomStack`).
+    static let ridesTogether = DevSwitch.chatComposerRide.current() == "together"
+
+    /// The stack's next height is not one the composer animates (a line typed, deleted or cleared):
+    /// the transcript takes it in the frame the card does, not over the composer's spring.
+    private func rowsTakeHeightAtOnce() {
+        if Self.ridesTogether { store.placeBottomStackInstantly = true }
     }
 
     private var card: some View {
@@ -287,7 +293,7 @@ struct ChatComposer: View {
                 // Return starts a new line, the send button sends; a hardware
                 // keyboard's Return sends, Shift-Return starts a new line.
                 ChatComposerField(text: $text, placeholder: placeholder, isFocused: focus, onSend: sendFromKeyboard,
-                                  onPasteAttachments: pasteAttachments, onHeightChange: ridesTogether)
+                                  onPasteAttachments: pasteAttachments, onHeightChange: rowsTakeHeightAtOnce)
                     // ChatGPT's draft line: its first baseline 34 pt under the card's top, the
                     // text 16 pt in (ChatComposerMetrics).
                     .padding(.horizontal, ChatComposerMetrics.textInset)
@@ -827,16 +833,21 @@ struct ChatComposer: View {
 
     /// The cmux commands first, then the agent's, an agent command named as a cmux one left
     /// out (the Mac's `mergedCommands`: cmux's runs).
-    private var commands: [ACPAvailableCommand] {
-        let own = cmuxCommands.map { ACPAvailableCommand(name: $0.name, description: $0.summary, hint: $0.hint) }
-        let names = Set(cmuxCommands.map(\.name))
-        return own + store.availableCommands.filter { !names.contains($0.name.lowercased()) }
+    private var commands: [ACPAvailableCommand] { Self.commands(cmux: cmuxCommands, agent: store.availableCommands) }
+
+    static func commands(cmux: [CmuxSlashCommand], agent: [ACPAvailableCommand]) -> [ACPAvailableCommand] {
+        let own = cmux.map { ACPAvailableCommand(name: $0.name, description: $0.summary, hint: $0.hint) }
+        let names = Set(cmux.map(\.name))
+        return own + agent.filter { !names.contains($0.name.lowercased()) }
     }
 
-    private var slashMatches: [ACPAvailableCommand] {
+    private var slashMatches: [ACPAvailableCommand] { Self.slashMatches(text: text, commands: commands) }
+
+    /// The commands a draft's "/" lists: for the composer, and for the stack that rides their count.
+    static func slashMatches(text: String, commands: @autoclosure () -> [ACPAvailableCommand]) -> [ACPAvailableCommand] {
         guard text.hasPrefix("/"), !text.contains(" ") else { return [] }
         let query = text.dropFirst().lowercased()
-        let commands = commands
+        let commands = commands()
         let prefix = commands.filter { $0.name.lowercased().hasPrefix(query) }
         return prefix.isEmpty ? commands.filter { $0.name.lowercased().contains(query) } : prefix
     }

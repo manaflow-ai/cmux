@@ -1,14 +1,18 @@
 import Foundation
 
 extension DevSwitch {
-    /// How the transcript rides a composer whose height changes without an animation of its own: a
-    /// typed or deleted line, the draft cleared by a send, an attachment's strip coming or going.
-    /// `spring` (today): the stack's new top is drawn at once and the rows reach it over the
-    /// composer's spring, so for about 0.4 s the card covers the newest row (or stands apart from
-    /// it) by the change: 22 pt a line, 74 pt for the strip. `together`: the rows move in the frame
-    /// the card does. Changes the composer animates itself (collapsing, the slash list) ride its
-    /// spring either way.
-    public static let chatComposerRide = DevSwitch("chat.composerRide", title: "Chat Rides Composer Lines", default: "spring", [
-        "spring": "Rows reach a typed line over the spring", "together": "Rows move with the card",
+    /// How the transcript and the composer's stack ride a change of the composer's height.
+    ///
+    /// `spring` (today). A typed or deleted line, or the draft cleared by a send, is drawn by the card
+    /// at once and reached by the rows over the composer's spring: for about 0.4 s the card covers the
+    /// newest row, or stands apart from it, by the change (22 pt a line). The slash list and the
+    /// attachment strip are animated inside the composer only, while the stack's top is placed at once:
+    /// the card is drawn up by the list's height for a frame and slides back down (309 pt for a full
+    /// list), and a closing list drops onto the card.
+    ///
+    /// `together`, read once a launch: the rows take an unanimated height in the frame the card does,
+    /// and the stack animates its own place on the list's rows and the strip, on the composer's spring.
+    public static let chatComposerRide = DevSwitch("chat.composerRide", title: "Chat Rides Composer Height", default: "spring", [
+        "spring": "Rows reach the card over the spring", "together": "Rows and stack move with the card",
     ])
 }
