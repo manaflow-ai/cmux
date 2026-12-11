@@ -15,8 +15,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_acpmux_test_targets.py"
-lane = "manual"
-reason = "Red at feat-cmux-next b0b057e4 (cmux-tui-spec.yml names --test ffi and --test v2_client, which acpmux has no test target for); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_acpmux_test_targets.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_acpmux_tests_full_ci_own_paths.py"
@@ -425,8 +424,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_fork_runner_routing.py"
-lane = "manual"
-reason = "Red at feat-cmux-next 5c861acf (ci-infra-overlay.yml:42 runs-on is not a GitHub-hosted fork label); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_fork_runner_routing.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_frame_pacing_app_rpc.py"
@@ -939,8 +937,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_overflow_holds_no_secret.py"
-lane = "manual"
-reason = "Red at feat-cmux-next 5c861acf (cmux-next-batch.yml debounce holds a secret on an overflow label); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_overflow_holds_no_secret.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_overflow_mac_xcode_pin.py"
@@ -969,8 +966,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_owned_linux_spill.py"
-lane = "manual"
-reason = "Red at feat-cmux-next 5c861acf (ci-pr-superseded-cancel.yml cancel has no owned Linux spill); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_owned_linux_spill.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_owned_mac_jobs_no_sudo.py"
@@ -1408,8 +1404,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_routers_ratchet.py"
-lane = "manual"
-reason = "Red at feat-cmux-next 5c861acf (detect_ci_change_areas.py is 2710 lines, past the 2615 ratchet); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_routers_ratchet.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_run_guards.py"

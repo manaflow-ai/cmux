@@ -2386,12 +2386,14 @@ jobs:
           python3 tests/test_app_token_admin_mints.py
           python3 tests/test_base_coalesce_failed_lookup.py
           python3 tests/test_base_coalesce_until_done.py
+          python3 tests/test_ci_acpmux_test_targets.py
           python3 tests/test_ci_alarm_reaps_its_group.py
           python3 tests/test_ci_changed_tests_lay_copied_tests.py
           python3 tests/test_ci_changes_runner.py
           python3 tests/test_ci_contents_api_reads_have_contents_scope.py
           python3 tests/test_ci_copy_guard_runs_on_every_pr.py
           python3 tests/test_ci_fork_reachable_owned_labels.py
+          python3 tests/test_ci_fork_runner_routing.py
           python3 tests/test_ci_hot_verify_paths_cover_visual.py
           python3 tests/test_ci_hot_verify_record_post_token.py
           python3 tests/test_ci_infra_overlay_fetch_environment.py
@@ -2408,6 +2410,7 @@ jobs:
           python3 tests/test_ci_overflow_holds_no_secret.py
           python3 tests/test_ci_overflow_mac_xcode_pin.py
           python3 tests/test_ci_overmac_shell.py
+          python3 tests/test_ci_owned_linux_spill.py
           python3 tests/test_ci_pool_checkout_keyed_by_sparse.py
           python3 tests/test_ci_post_merge_tooling_gap.py
           python3 tests/test_ci_pr_context_shadow.py
@@ -2417,6 +2420,7 @@ jobs:
           python3 tests/test_ci_push_workflows_have_pr_path.py
           python3 tests/test_ci_ref_writes_are_checked.py
           python3 tests/test_ci_reusable_fanout_off_one_job_labels.py
+          python3 tests/test_ci_routers_ratchet.py
           python3 tests/test_ci_runs_on_label_sets.py
           python3 tests/test_ci_rust_cache_never_saves_a_linked_target.py
           python3 tests/test_ci_rust_workspaces_reads_past_post_merge.py
@@ -2474,6 +2478,7 @@ jobs:
           python3 tests/test_rc_no_same_sha_owner.py
           python3 tests/test_real_app_proof.py
           python3 tests/test_release_resolve_cmux_tui_client.py
+          python3 tests/test_runner_routing_table.py
           python3 tests/test_screen_share_budget_gate.py
           python3 tests/test_screen_stream_eval_host_class.py
           python3 tests/test_secret_jobs_owned_only.py

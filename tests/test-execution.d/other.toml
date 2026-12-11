@@ -1319,8 +1319,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_runner_routing_table.py"
-lane = "manual"
-reason = "Red at feat-cmux-next 5c861acf (ci.yml macos-admission-gate and other rows differ from the routing table); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_runner_routing_table.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_runs_on_labels.py"
