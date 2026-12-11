@@ -196,6 +196,26 @@ def sh(cmd, **kw):
     return subprocess.run(cmd, check=True, **kw)
 
 
+def populate_submodules(root: Path, tree: Path):
+    """A worktree has empty submodules (ghostty-next feeds ghostty-vt-sys). Clone each populated submodule of the
+    job's checkout into the tree (--shared: no copy of objects) at the commit the tree's own gitlink pins."""
+    out = subprocess.run(["git", "-C", str(root), "config", "-f", ".gitmodules", "--get-regexp", r"\.path$"],
+                         capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        sub = line.split()[1]
+        src = root / sub
+        if not (src / ".git").exists():
+            continue
+        pin = subprocess.run(["git", "-C", str(tree), "ls-tree", "HEAD", sub], capture_output=True, text=True).stdout.split()
+        dst = tree / sub
+        shutil.rmtree(dst, ignore_errors=True)
+        sh(["git", "clone", "-q", "--shared", "--no-checkout", str(src), str(dst)])
+        want = pin[2] if len(pin) >= 3 else "HEAD"
+        if subprocess.run(["git", "-C", str(dst), "checkout", "-q", "--detach", want]).returncode != 0:
+            print(f"BKD-NOTE submodule {sub}: {want} not in the job checkout; using its HEAD", flush=True)
+            sh(["git", "-C", str(dst), "checkout", "-q", "--detach", "HEAD"])
+
+
 def run(opts):
     root = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
     head = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
@@ -224,6 +244,7 @@ def run(opts):
         if tree.exists():
             shutil.rmtree(tree)
         sh(["git", "-C", str(root), "worktree", "add", "--detach", str(tree), commit])
+        populate_submodules(root, tree)
         if v == "edit":
             with open(tree / edit, "a") as f:
                 f.write("\n// build-key-determinism one-file edit\n")
