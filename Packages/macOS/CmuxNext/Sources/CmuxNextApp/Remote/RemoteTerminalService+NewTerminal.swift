@@ -80,7 +80,8 @@ extension RemoteTerminalService {
     /// Page `key`, opened beside `source`, chose a terminal or a chat: either opens on `source`'s computer and the page
     /// closes once it exists (a refusal keeps it). False for any other choice or source.
     func openFromPage(_ key: String, request: AgentPaneOpenTab, besides source: TabModel?, in pane: PaneController) -> Bool {
-        if request.kind == .browser { // another computer's browser tab, or refused (D3); its pane's own, a pairing link, a profile to make or not known: `replace` (it refuses)
+        if request.kind == .browser { // another computer's browser tab, or refused (D3); its pane's own, a pairing link, a profile not known: `replace` (it refuses)
+            if case .new(let name)? = request.profile, MacScreenPages.pairingLinkRefusal(for: request.text) == nil, case .machine = origin(of: source, home: pane.daemon) { services.browserProfiles.makeProfile(name: name, refusingThrough: services.registry) { [weak self, weak pane] id in var made = request; made.profile = .existing(id); if let pane { _ = self?.openFromPage(key, request: made, besides: source, in: pane) } }; return true } // Open in New Profile: made, then opened there
             let url = NewTabPage.browserURL(request, services: services), profile = request.profile?.existingID
             guard MacScreenPages.pairingLinkRefusal(for: request.text) == nil, (request.profile == nil || profile.map(services.browserProfiles.isKnown) == true) else { return false }
             return openBrowser(url, engine: BrowserEngineTag.engine(for: url), besides: source, in: pane, profile: profile) { [weak pane] _ in pane?.close([StripTabID(key)]) }
@@ -93,8 +94,7 @@ extension RemoteTerminalService {
             return true
         }
         guard request.kind == .terminal, request.cloudTerminal == nil, case .machine = origin(of: source, home: pane.daemon) else { return false }
-        // Run: one line with its newline (a line break refuses, as on this Mac); `!`: typed as is.
-        guard let text = request.run ? NewTabPage.command(request.text) : .some(request.text.isEmpty ? nil : request.text) else { return true }
+        guard let text = request.run ? NewTabPage.command(request.text) : .some(request.text.isEmpty ? nil : request.text) else { return true } // Run: one line with its newline (a line break refuses, as on this Mac); `!`: typed as is
         return openTerminal(besides: source, in: pane.pane, home: pane.daemon, cwd: nil, typing: text) { [weak pane] surface in
             if surface != nil { pane?.close([StripTabID(key)]) }
         }
