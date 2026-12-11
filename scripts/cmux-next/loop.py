@@ -84,11 +84,13 @@ SCRIPT = Path(__file__).resolve()
 # (ssh calls and the keep-warm launchd agent alike) reads them before the disk bounds below are set; an explicit
 # environment variable still wins. A lean slot is for a Mac with a small disk: it shares the fleet mirror's objects,
 # caps the CAS and cargo target small, keeps no DerivedData snapshot, and lets keep-warm build down to a 20 GiB floor.
+# It is set up on the live code seat (the one a Swift edit switches a Debug slot to) and drops the other seat at once:
+# a lean slot's first edit built a second 15 GB DerivedData beside setup's and took a 228 GB Mac from 23 to 9 GB free.
 HOST_ENV = Path.home() / ".config/cmux-loop/env"
 SIZES = {
     "full": {},
     "lean": {"LOOP_DISK_FLOOR_GB": "20", "LOOP_CAS_CAP_GB": "6", "LOOP_CARGO_CAP_GB": "12", "LOOP_PROFILE_CAP_GB": "6",
-             "LOOP_DERIVED_SNAPSHOT_CAP_GB": "0", "LOOP_CLONE": "shared"},
+             "LOOP_DERIVED_SNAPSHOT_CAP_GB": "0", "LOOP_CLONE": "shared", "LOOP_INACTIVE_DERIVED_KEEP_H": "0"},
 }
 
 
@@ -1719,6 +1721,8 @@ def remote_setup(args) -> int:
         os.environ.update(SIZES[args.size])
         apply_size_bounds()
         state["size"] = args.size
+        if args.size == "lean":
+            args.build = "live"  # one DerivedData seat: the one Swift edits patch
     state.update(slot=args.slot, cores=args.cores, ram_gb=args.ram_gb, placement=args.placement,
                  checkout=str(p["checkout"]), user=os.environ.get("USER"), build=args.build,
                  track=getattr(args, "track", None) or state.get("track") or "latest-ish")
@@ -2078,12 +2082,13 @@ ALARM_LOG = Path.home() / "Library/Caches/cmux-warm/disk-alarm.jsonl"
 
 def apply_size_bounds() -> None:
     """Re-read the disk bounds after setup --size changed the environment in this same run."""
-    global DISK_FLOOR_GB, CARGO_CAP_GB, CAS_CAP_GB, SNAPSHOT_CAP_GB, PROFILE_CAP_GB
+    global DISK_FLOOR_GB, CARGO_CAP_GB, CAS_CAP_GB, SNAPSHOT_CAP_GB, PROFILE_CAP_GB, INACTIVE_SEAT_KEEP_H
     DISK_FLOOR_GB = float(os.environ.get("LOOP_DISK_FLOOR_GB", "60"))
     CARGO_CAP_GB = float(os.environ.get("LOOP_CARGO_CAP_GB", "40"))
     CAS_CAP_GB = float(os.environ.get("LOOP_CAS_CAP_GB", "20"))
     SNAPSHOT_CAP_GB = float(os.environ.get("LOOP_DERIVED_SNAPSHOT_CAP_GB", "16"))
     PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "12"))
+    INACTIVE_SEAT_KEEP_H = float(os.environ.get("LOOP_INACTIVE_DERIVED_KEEP_H", "24"))
 
 
 def free_gb(path: Path | None = None) -> float:
