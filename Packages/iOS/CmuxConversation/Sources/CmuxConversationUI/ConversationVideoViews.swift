@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import AVKit
 import CmuxConversationCore
+import CmuxSpinner
 import UIKit
 
 enum ConversationVideoStrings {
@@ -101,7 +102,7 @@ final class ComposerVideoBadge: UIView {
 final class ComposerVideoProgress: UIView {
     private let track = CAShapeLayer()
     private let ring = CAShapeLayer()
-    private let spinner = UIActivityIndicatorView(style: .medium)
+    private let spinner = CmuxSpinnerView(side: 20)
 
     /// 0...1; negative while unknown (the spinner shows).
     var fraction: Double = -1 {
@@ -162,7 +163,7 @@ final class ComposerVideoProgress: UIView {
 final class ConversationVideoOverlay: UIView {
     private let disc = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
     private let play = UIImageView(image: UIImage(systemName: "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)))
-    private let spinner = UIActivityIndicatorView(style: .medium)
+    private let spinner = CmuxSpinnerView(side: 20)
     private let badge = ComposerVideoBadge()
 
     /// A received video is being read before it plays: the disc spins instead of the triangle.
