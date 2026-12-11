@@ -249,7 +249,7 @@ extension AgentChatDestinations {
     init(services: AppServices) {
         let (host, machines) = (services.agentTabs.host, services.agentTabs.cloudMachines)
         self.init(localTitle: WorkspaceVerbStrings.thisMac, peers: { try await host.chatPeers() }, cloud: {
-            await machines.list?() ?? .init(signedIn: false, loaded: false, machines: [])
+            AgentPaneCloudEnvironmentsFlag.cloudReleased ? await machines.list?() ?? .init(signedIn: false, loaded: false, machines: []) : .init(signedIn: false, loaded: false, machines: []) // none while Cloud's release gate is closed
         })
     }
 }

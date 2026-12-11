@@ -30,7 +30,7 @@ tag="${CMUX_NEXT_DEV_TAG:-cmux-next-dev}"
 archive_name="${CMUX_NEXT_DEV_ARCHIVE:-cmux-NEXT-DEV.zip}"
 bundle_id="com.cmuxterm.app.debug.next"
 # Developer ID team that signs every cmux app (AppSignatureVerifier.developerTeamIdentifier).
-team="${CMUX_NEXT_DEV_TEAM:-7WLXT3NR37}"
+team="7WLXT3NR37"
 app_name="cmux NEXT DEV.app"
 process_name="cmux NEXT DEV"
 app_path="${1:-$HOME/Applications/$app_name}"

@@ -90,6 +90,13 @@ actor TelemetryEngine {
         signedIn = value
     }
 
+    /// One kind is no longer wanted (the session timeline turned off): what waits of it goes, on disk too.
+    func drop(kind: TelemetryRecord.Kind) async {
+        await ready()
+        outbox.remove(kind: kind)
+        persist()
+    }
+
     /// The policy or the kill switch turned telemetry off: the outbox and its file go.
     func closed() async {
         await ready()
