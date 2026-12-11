@@ -86,7 +86,7 @@ CMUX_LINUX_JOBS = (
     # macOS matrix control decisions and retry routing are portable Linux controls;
     # only the matrix VM legs consume the selected macOS host.
     'macos-matrix-due', 'macos-matrix-nightly', 'macos-matrix-retry-route',
-    'build-nightly-remote-daemon', 'nightly-handoff-gate', 'shadow-release-publisher',
+    'build-nightly-remote-daemon', 'nightly-handoff-gate',
 )
 # The secret-free advisory jobs whose one rustc outgrows a cmux-linux elastic slot's 8 GiB (acpmux's lib: 12.9 GiB,
 # cmux run 47004098296) take the nightly's reserved Linux label on every attempt, which no elastic slot serves

@@ -7527,7 +7527,7 @@ jobs:
     environment:
       name: ${{ needs.decide.outputs.environment }}
       deployment: false
-    runs-on: *nightly-control-runner
+    runs-on: ${{ 'cmux-need-secret-nightly' }}
     timeout-minutes: 15
     continue-on-error: true
     permissions:

@@ -36,7 +36,7 @@ from test_nightly_never_blacksmith import JOBS, evaluate, parse_expression, samp
 from test_nightly_owned_minis_only import (HOSTED_DISPATCH_JOBS, HOSTED_LOOP_JOBS, HOSTED_PREFLIGHT_JOBS,  # noqa: E402
                                            HOSTED_RESTORE_JOBS, HOSTED_TAIL_JOBS,
                                            CMUX_LINUX_JOBS, JIT_LABEL, NIGHTLY_LINUX, NIGHTLY_NEXT_ONLY_OWNED,
-                                           NIGHTLY_PINNED_JOBS,
+                                           NIGHTLY_PINNED_JOBS, MATRIX_CONTROL_JOBS,
                                            RESERVED_MEMORY_JOBS, hosted_route)
 import workflow_jobs  # noqa: E402
 
@@ -45,7 +45,7 @@ MODE = {"vars.CI_NIGHTLY_MINI": MINI, "vars.CI_NIGHTLY_MINI_BUILDER": BUILDER, "
 # glaeda scripts/glaeda-cmux-runner-hook SIGNING_JOBS, nightly.yml entries: the jobs that take the whole Mac.
 SIGNING = {"promote-nightly-next", "build-sign-notarize-nightly", "recover-nightly-next-notarization",
            "publish-nightly", "sign-nightly-identity-legacy", "generate-nightly-deltas",
-           "promote-nightly-next-acked", "republish-nightly-deltas", "nightly-next-one",
+           "promote-nightly-next-acked", "nightly-next-one",
            "sign-live-code-variant",
            # RFD 0134 cut 2 (#54859): the .pkg build and sign, on the signer label with the rest.
            "nightly-next-pkg",
@@ -91,8 +91,10 @@ def want(name: str, ref: str = "refs/heads/nightly-next", attempt: object = 2, f
         return JIT_LABEL  # #62726: a manual note restore takes the literal one-job JIT VM in this mode too
     if name == "build-nightly-app":
         return BUILDER
-    if name in NIGHTLY_PINNED_JOBS and first:
+    if (name in NIGHTLY_PINNED_JOBS or name in MATRIX_CONTROL_JOBS) and first:
         return PINNED_LINUX
+    if name in MATRIX_CONTROL_JOBS:
+        return NIGHTLY_LINUX
     if name in RESERVED_MEMORY_JOBS:
         return PINNED_LINUX  # its rustc outgrows an elastic cmux-linux slot: the reserved label on every attempt
     if name in LINUX_POOL_JOBS:
