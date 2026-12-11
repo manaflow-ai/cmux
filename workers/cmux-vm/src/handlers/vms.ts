@@ -36,7 +36,7 @@ import { VmImageList } from "../api/images.ts";
 import { visibleVmImages, vmImageAllowed, vmImageEvidenceOf, type VmImageAllowed } from "../proofs/vm-image.ts";
 import { CmuxVmApi, CreatedVm, Vm, VmList, type CreateVmRequest, type ForkVmRequest, type VmState } from "../api.ts";
 import { OwnershipStore, ownershipConflictOf } from "../db/stores.ts";
-import { StoreError } from "../db/sql.ts";
+import { afterResponse, StoreError } from "../db/sql.ts";
 import { MeshStore, type MeshMemberRow } from "../db/mesh.ts";
 import { MeshConfig } from "../mesh/config.ts";
 import { UpstreamMesh } from "../upstream/mesh.ts";
@@ -783,6 +783,13 @@ const admissionOf = Effect.map(FiberRef.get(UpstreamTime), (tally) => tally?.adm
  * this puts the VM back on that network, at the recorded address when it is still free (a fresh one otherwise, which
  * the member row then records). A no-op unless CMUX_VM_ADDRESS_RELEASE turns re-attach on, for a VM in no mesh, or for
  * one already attached. A failed re-attach fails the start: a VM that boots off its mesh is unreachable to its peers.
+ *
+ * The member row's network_held (migration 0020) skips the provider read: a start that found or put the VM on its
+ * network sets it after the answer, and the release sweep clears it before it takes an address
+ * (upstream/address-release.ts beforeRelease). The read was a provider round trip in series before every member VM's
+ * start and resume, while only a VM paused past the release threshold can be off its network. A VM a start finds held
+ * but released anyway (a release racing that start) wakes off its network, and the sweep's heal puts it back, as for
+ * a VM the provider woke for a request.
  */
 const reattachMeshAddress = <C, V>(caller: Named<C, Principal>, vm: Named<V, VmId>,
   proofs: { readonly owns: TenantOwnsResource<C, V>; readonly scope: KeyHasScope<C, "vm:write"> }, member0: MemberRead) =>
@@ -790,9 +797,9 @@ const reattachMeshAddress = <C, V>(caller: Named<C, Principal>, vm: Named<V, VmI
     if (!(yield* MeshConfig).reattachAddresses) return;
     const tenant = caller.value.tenantId, store = yield* MeshStore;
     // The member row withStartSlot read beside the ownership read, when it read this VM's for this tenant; else read now.
-    const read = member0 !== undefined && member0.vmId === vm.value && member0.tenantId === tenant ? member0.read : store.memberOf(tenant, vm.value);
-    const member = yield* read.pipe(Effect.catchAll(dependencyDown("mesh.memberOf")));
-    if (Option.isNone(member)) return;
+    const read = member0 !== undefined && member0.vmId === vm.value && member0.tenantId === tenant ? member0.read : store.memberForStart(tenant, vm.value);
+    const member = yield* read.pipe(Effect.catchAll(dependencyDown("mesh.memberForStart")));
+    if (Option.isNone(member) || member.value.networkHeld) return;
     const parsed = parseMeshId(member.value.meshId);
     if (Option.isNone(parsed)) return;
     yield* name(parsed.value, (mesh) => Effect.gen(function* () {
@@ -805,6 +812,8 @@ const reattachMeshAddress = <C, V>(caller: Named<C, Principal>, vm: Named<V, VmI
       if (ipv4 !== member.value.ipv4) {
         yield* store.updateMemberAddress(tenant, member.value, ipv4).pipe(Effect.catchAll(dependencyDown("mesh.updateMemberAddress")));
       }
+      // Off the answer's path; a failed write only means the next start reads the provider again.
+      yield* afterResponse(store.markNetworkHeld(tenant, member.value).pipe(Effect.ignore));
     }));
   });
 
@@ -845,7 +854,7 @@ const withStartSlot = <A, E, R>(
   });
 
 /** The caller's member row for the VM a start names, read or being read (reattachMeshAddress). */
-type MemberRead = { readonly tenantId: TenantId; readonly vmId: VmId; readonly read: Effect.Effect<Option.Option<MeshMemberRow>, StoreError> } | undefined;
+type MemberRead = { readonly tenantId: TenantId; readonly vmId: VmId; readonly read: Effect.Effect<Option.Option<MeshMemberRow & { readonly networkHeld: boolean }>, StoreError> } | undefined;
 
 /**
  * Reads the start's mesh member row beside the ownership read (withOwnedVm's `read`), once the rate spend passes, for
@@ -860,8 +869,8 @@ const memberPrefetch = (tenantId: TenantId, rawVmId: string) =>
     const vmId = parseVmId(rawVmId);
     if (Option.isNone(vmId)) return undefined;
     const store = yield* MeshStore;
-    const query = store.memberOf(tenantId, vmId.value);
-    let fiber: Fiber.RuntimeFiber<Option.Option<MeshMemberRow>, StoreError> | undefined;
+    const query = store.memberForStart(tenantId, vmId.value);
+    let fiber: Fiber.RuntimeFiber<Option.Option<MeshMemberRow & { readonly networkHeld: boolean }>, StoreError> | undefined;
     return {
       start: Effect.flatMap(Effect.forkDaemon(query), (forked) => Effect.sync(() => { fiber = forked; })),
       stop: Effect.suspend(() => fiber === undefined ? Effect.void : Effect.asVoid(Fiber.interrupt(fiber))),
