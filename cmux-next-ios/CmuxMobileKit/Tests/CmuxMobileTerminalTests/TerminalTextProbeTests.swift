@@ -35,7 +35,7 @@ import UIKit
     @Test func withoutTheFlagThereIsNoProbeAndNoElement() {
         let host = UIView()
         let source = Source()
-        let probe = TerminalTextProbe.make(host: host, arguments: ["app", "-cmux-mobile-demo", "live-terminal"]) { source.read() }
+        let probe = TerminalTextProbe.make(host: host, arguments: ["app", "-cmux-mobile-demo", "live-terminal"], read: { source.read() })
         #expect(probe == nil)
         #expect(host.subviews.isEmpty)
         #expect(source.asked == 0)
@@ -44,9 +44,9 @@ import UIKit
     @Test func theElementCarriesTheRowsARealSurfaceShows() async throws {
         let rig = Rig()
         try #require(rig.surface.surface != nil)
-        let probe = try #require(TerminalTextProbe.make(host: rig.window, arguments: ["app", TerminalTextProbe.flag]) { [surface = rig.surface] in
-            surface.activeAreaText()
-        })
+        let surface = rig.surface
+        let made = TerminalTextProbe.make(host: rig.window, arguments: ["app", TerminalTextProbe.flag], read: { surface.activeAreaText() })
+        let probe = try #require(made)
         #expect(probe.element.accessibilityIdentifier == "debug.terminal.screenText")
         #expect(probe.element.isAccessibilityElement)
         await rig.feed("\u{1B}c$ echo e2e-42\r\ne2e-42\r\n$ seq 1 3\r\n1\r\n2\r\n3\r\n$ ")
@@ -67,7 +67,8 @@ import UIKit
         let host = UIView()
         let source = Source()
         source.text = "first"
-        let probe = try #require(TerminalTextProbe.make(host: host, arguments: [TerminalTextProbe.flag]) { source.read() })
+        let made = TerminalTextProbe.make(host: host, arguments: [TerminalTextProbe.flag], read: { source.read() })
+        let probe = try #require(made)
         for _ in 0..<500 { probe.drawn() }
         #expect(probe.reads == 0, "a frame never reads the surface itself")
         #expect(source.asked == 0)
