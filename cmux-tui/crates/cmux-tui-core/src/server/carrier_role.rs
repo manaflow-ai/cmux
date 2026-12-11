@@ -12,6 +12,7 @@
 use serde_json::Map;
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 /// The stamp's reply, or `None` for any other line.
 pub(super) fn try_handle(

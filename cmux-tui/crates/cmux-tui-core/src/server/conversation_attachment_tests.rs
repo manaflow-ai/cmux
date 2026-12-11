@@ -8,6 +8,7 @@ use base64::Engine;
 use sha2::{Digest, Sha256};
 
 use super::super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 fn writer() -> MessageWriter {
     MessageWriter::new(QueuedSink { outbound: Arc::new(BoundedOutbound::default()), control: None })

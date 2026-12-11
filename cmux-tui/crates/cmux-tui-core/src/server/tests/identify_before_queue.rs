@@ -6,6 +6,7 @@
 //! the connection changes, so they are answered before the queue.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// A connection whose dispatcher is busy: it claims to have started and never takes the next

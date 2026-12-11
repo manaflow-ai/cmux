@@ -2,6 +2,7 @@
 //! (`cmd_*` modules). Moved out of server.rs unchanged (cx-6so.3).
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 pub(super) fn handle_command_with_cancellation(
     mux: &Arc<Mux>,

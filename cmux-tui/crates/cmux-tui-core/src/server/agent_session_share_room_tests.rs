@@ -3,6 +3,7 @@
 //! order, redeem, kicks resent until acknowledged, revoke's `end` and `DELETE`, and reconnects.
 use super::super::{MAX_SHARES, ShareTerms, digest, hex};
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::agent_session_attach_tests::{
     Client, FakeAcpmux, Fixture, SESSION, WAIT, agent_tab, assert_code, mux_with,
 };

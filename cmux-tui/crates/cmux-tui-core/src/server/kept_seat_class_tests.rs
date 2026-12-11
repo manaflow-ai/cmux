@@ -7,6 +7,7 @@ use std::sync::{Mutex, PoisonError};
 use crate::diagnostics::{ConnectionStats, HostSeating, KeptHost, KeptHostSeat, TerminalSeat};
 use crate::process_resources::ProcessStart;
 use crate::request_origin::LocalPeer;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::*;
 use crate::terminal_host_runtime::{TerminalHostLiveness, record_fixture};
 

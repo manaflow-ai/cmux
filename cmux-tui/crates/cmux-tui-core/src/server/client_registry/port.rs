@@ -10,10 +10,16 @@ use crate::clients_port::ClientsPort;
 use crate::mux::{ClientSizeUpdate, ClientSizingIdentity};
 use crate::sizing_policy::TerminalSizingState;
 
-impl crate::Mux {
+/// `server`'s methods on [`Mux`] (RFD 0174 step 5c: another crate may not add inherent methods to
+/// `Mux`, so they are a trait `server` implements).
+pub(crate) trait MuxClientRegistryExt {
     /// The connection table itself, for `server` (statically dispatched). Code outside `server` calls
     /// `Mux::clients`, the port.
-    pub(crate) fn control_clients(&self) -> &ClientRegistry {
+    fn control_clients(&self) -> &ClientRegistry;
+}
+
+impl MuxClientRegistryExt for crate::Mux {
+    fn control_clients(&self) -> &ClientRegistry {
         if let Some(registry) = self.clients.as_any().downcast_ref::<ClientRegistry>() {
             return registry;
         }

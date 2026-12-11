@@ -25,6 +25,7 @@ use crate::Mux;
 use crate::PaneId;
 use crate::SurfaceId;
 use crate::platform;
+use crate::server::MuxClientRegistryExt as _;
 use crate::stream_interrupt::StreamInterrupt;
 use crate::workspace_registry::TerminalLifecycle;
 use ghostty_vt::KeyEncoder;

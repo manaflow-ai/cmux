@@ -24,6 +24,7 @@ use crate::Mux;
 use crate::panic_free::RecoverPoison;
 use crate::request_origin::HelloRole;
 use crate::resource::ResourceOperation;
+use crate::server::MuxClientRegistryExt as _;
 
 /// Ephemeral workspace public id -> the peer key of the app process that
 /// created it.

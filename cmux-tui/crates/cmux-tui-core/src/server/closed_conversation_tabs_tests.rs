@@ -1,5 +1,6 @@
 //! Closed conversation kinds opt in independently of live conversation support.
 use super::super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 fn writer_with_outbound() -> (MessageWriter, Arc<BoundedOutbound>) {
     let outbound = Arc::new(BoundedOutbound::default());

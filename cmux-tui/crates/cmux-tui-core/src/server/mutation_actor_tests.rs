@@ -3,6 +3,7 @@
 //! can never set or change it.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::server::remote_relay::revocation::MuxRevocationExt;
 

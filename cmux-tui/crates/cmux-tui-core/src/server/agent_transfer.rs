@@ -133,6 +133,9 @@ pub mod chat_folders;
 mod history_later;
 pub(super) mod landed;
 mod reply;
+use crate::server::MuxClientRegistryExt as _;
+use askable::AskableReceiveExt as _;
+use history_later::HistoryLaterExt as _;
 use reply::reply;
 pub(super) mod state_file;
 
@@ -228,7 +231,17 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-impl AgentTransfers {
+/// `server`'s methods on [`AgentTransfers`] (RFD 0174 step 5c: another crate may not add inherent methods to
+/// `AgentTransfers`, so they are a trait `server` implements).
+pub(crate) trait AgentTransfersReceiveExt {
+    fn host(&self) -> Option<AgentTransferHost>;
+    fn receive_cwd(&self, receive_id: &str) -> Option<String>;
+    fn receive_epoch(&self, receive_id: &str) -> Option<u64>;
+    /// Marks the receive's finish as running (or done, `false`).
+    fn set_finishing(&self, receive_id: &str, finishing: bool);
+}
+
+impl AgentTransfersReceiveExt for AgentTransfers {
     fn host(&self) -> Option<AgentTransferHost> {
         self.host.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -247,7 +260,6 @@ impl AgentTransfers {
         Some(receive.epoch)
     }
 
-    /// Marks the receive's finish as running (or done, `false`).
     fn set_finishing(&self, receive_id: &str, finishing: bool) {
         if let Some(receive) = lock(&self.receives).get_mut(receive_id) {
             receive.finishing = finishing;
@@ -276,9 +288,30 @@ impl Drop for Finishing<'_> {
     }
 }
 
-impl AgentTransfers {
+/// `server`'s methods on [`AgentTransfers`] (RFD 0174 step 5c: another crate may not add inherent methods to
+/// `AgentTransfers`, so they are a trait `server` implements).
+pub(crate) trait AgentTransfersMoveExt {
     /// The scrubbed bytes of `path` (or none: read it from acpmux) when
     /// this daemon began the move and its manifest lists `path`.
+    fn listed(&self, transfer_id: &str, path: &str) -> Result<Option<Arc<Vec<u8>>>, Refusal>;
+    /// The epoch the move's begin carried, or None for a move this daemon does not hold.
+    fn move_epoch(&self, transfer_id: &str) -> Result<Option<u64>, Refusal>;
+    /// Ends the receive `receive_id`, keeping what a receive-abort asks.
+    fn settle(&self, receive_id: &str);
+    /// What a receive-abort does: forget a live receive's move (the receive
+    /// taken out, so no write or finish reaches it) or a settled one's (kept,
+    /// so the question can be asked again), or answer "cannot say yet" while
+    /// the receive's finish runs.
+    fn take_for_abort(&self, receive_id: &str) -> Option<Prepared>;
+    /// Puts back a live receive whose forget did not happen, so it can be
+    /// asked again (a settled one was never taken out).
+    fn restore(&self, receive_id: String, live: Option<Receive>);
+    fn full<T>(map: &mut HashMap<String, T>, cap: usize, touched: impl Fn(&T) -> Instant) -> bool;
+    fn source_operation(&self, session: &str) -> Arc<Mutex<()>>;
+    fn moving_session(&self, session: &str) -> bool;
+}
+
+impl AgentTransfersMoveExt for AgentTransfers {
     fn listed(&self, transfer_id: &str, path: &str) -> Result<Option<Arc<Vec<u8>>>, Refusal> {
         let mut moves = lock(&self.moves);
         let entry = moves.get_mut(transfer_id).ok_or(Refusal::UnknownTransfer)?;
@@ -286,7 +319,6 @@ impl AgentTransfers {
         entry.files.get(path).cloned().ok_or(Refusal::BadRequest)
     }
 
-    /// The epoch the move's begin carried, or None for a move this daemon does not hold.
     fn move_epoch(&self, transfer_id: &str) -> Result<Option<u64>, Refusal> {
         let mut moves = lock(&self.moves);
         let Some(entry) = moves.get_mut(transfer_id) else {
@@ -301,7 +333,6 @@ impl AgentTransfers {
         Ok(Some(entry.epoch))
     }
 
-    /// Ends the receive `receive_id`, keeping what a receive-abort asks.
     fn settle(&self, receive_id: &str) {
         let Some(receive) = lock(&self.receives).remove(receive_id) else { return };
         let mut settled = lock(&self.settled);
@@ -317,10 +348,6 @@ impl AgentTransfers {
         );
     }
 
-    /// What a receive-abort does: forget a live receive's move (the receive
-    /// taken out, so no write or finish reaches it) or a settled one's (kept,
-    /// so the question can be asked again), or answer "cannot say yet" while
-    /// the receive's finish runs.
     fn take_for_abort(&self, receive_id: &str) -> Option<Prepared> {
         {
             let mut receives = lock(&self.receives);
@@ -340,8 +367,6 @@ impl AgentTransfers {
         Some(Prepared::Forget { receive_id: receive_id.to_owned(), moved, live: None })
     }
 
-    /// Puts back a live receive whose forget did not happen, so it can be
-    /// asked again (a settled one was never taken out).
     fn restore(&self, receive_id: String, live: Option<Receive>) {
         if let Some(receive) = live {
             lock(&self.receives).insert(receive_id, receive);
@@ -353,7 +378,7 @@ impl AgentTransfers {
         map.len() >= cap
     }
 
-    pub(crate) fn source_operation(&self, session: &str) -> Arc<Mutex<()>> {
+    fn source_operation(&self, session: &str) -> Arc<Mutex<()>> {
         let mut operations = lock(&self.source_operations);
         operations.retain(|_, operation| operation.strong_count() > 0);
         if let Some(operation) = operations.get(session).and_then(Weak::upgrade) {
@@ -364,7 +389,7 @@ impl AgentTransfers {
         operation
     }
 
-    pub(crate) fn moving_session(&self, session: &str) -> bool {
+    fn moving_session(&self, session: &str) -> bool {
         lock(&self.moves).values().any(|entry| {
             entry.moving_session.as_deref() == Some(session) && entry.touched.elapsed() < STALE
         })

@@ -1,6 +1,7 @@
 //! View attachment leases and attach failure cleanup.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 #[test]
 fn attachment_leases_fence_independent_same_connection_views() {

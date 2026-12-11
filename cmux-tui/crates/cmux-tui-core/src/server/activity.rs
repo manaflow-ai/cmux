@@ -16,6 +16,7 @@ use crate::AgentState;
 use crate::activity_stream::{ActivitySubscriber, PERSON_KINDS};
 use crate::request_origin::RequestOrigin;
 use crate::resource::ResourceOperation;
+use crate::server::MuxClientRegistryExt as _;
 
 /// `terminal.input` for extensions (`crate::activity_stream::input_signal`), below `server` with the stream.
 pub(crate) use crate::activity_stream::input_signal;

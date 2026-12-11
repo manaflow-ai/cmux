@@ -4,6 +4,7 @@
 //! on a page relay connection are `origin.forbidden` and create nothing.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 struct Connection {
     mux: Arc<Mux>,

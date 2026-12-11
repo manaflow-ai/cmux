@@ -2,6 +2,7 @@
 //! permission to start acpmux, read health, or run an updater elsewhere.
 
 use crate::mux::Mux;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::agent_inventory_tests::Owner;
 use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 use crate::server::agent_session_attach_tests::{Client, assert_code, run};

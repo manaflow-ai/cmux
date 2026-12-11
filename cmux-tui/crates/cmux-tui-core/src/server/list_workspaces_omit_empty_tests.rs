@@ -6,6 +6,7 @@
 use super::super::tests::captured_writer;
 use super::*;
 use crate::SurfaceOptions;
+use crate::server::MuxClientRegistryExt as _;
 
 fn session(name: &str) -> Arc<Mux> {
     let mux = Mux::new_for_test(name, SurfaceOptions::default());

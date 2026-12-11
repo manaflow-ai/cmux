@@ -4,6 +4,7 @@
 //! working. Such a send is refused, retryably, until the replay is done.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 fn hook(mux: &Arc<Mux>, terminal_id: &str, event: &str) {
     let ingress = crate::agent_hook_journal_ingress(

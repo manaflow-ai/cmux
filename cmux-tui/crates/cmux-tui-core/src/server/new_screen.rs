@@ -4,6 +4,7 @@
 //! terminal (`env`, `terminal_id`, `shell_args`, as on `new-pane`).
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 #[derive(Deserialize)]
 pub(super) struct NewScreenParams {

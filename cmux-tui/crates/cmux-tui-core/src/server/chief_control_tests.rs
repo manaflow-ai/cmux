@@ -8,6 +8,7 @@ use std::sync::Mutex as StdMutex;
 
 use super::super::*;
 use super::{ask, handle_with, require_owner, result, tool_line};
+use crate::server::MuxClientRegistryExt as _;
 
 fn writer() -> MessageWriter {
     MessageWriter::new(QueuedSink { outbound: Arc::new(BoundedOutbound::default()), control: None })

@@ -13,6 +13,7 @@ use crate::resource::RequestId as ResourceRequestId;
 use crate::resource::ResourceError;
 use crate::resource::ResourceOperation;
 use crate::resource::WireDecimal;
+use crate::server::MuxClientRegistryExt as _;
 use serde_json::Value;
 use serde_json::json;
 use std::sync::Arc;

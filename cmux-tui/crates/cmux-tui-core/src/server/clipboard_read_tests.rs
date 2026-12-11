@@ -16,6 +16,7 @@ use super::super::{
     disconnect_client, handle_command,
 };
 use super::{CAPABILITY, HostRead, HostSignal};
+use crate::server::MuxClientRegistryExt as _;
 use crate::terminal_host_protocol::{
     Frame, MAX_FRAME_PAYLOAD, MessageKind, read_frame, write_frame,
 };

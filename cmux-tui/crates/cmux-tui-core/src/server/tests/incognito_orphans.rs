@@ -7,6 +7,7 @@
 //! their processes have exited.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 /// An app connection: role main, its socket peer `peer_key`.
 fn app(mux: &Arc<Mux>, peer_key: &str) -> (u64, MessageWriter, Arc<BoundedOutbound>) {

@@ -3,6 +3,7 @@
 //! admission before anything parses or dispatches it.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 pub(super) fn handle_connection_with_permit(
     mux: Arc<Mux>,

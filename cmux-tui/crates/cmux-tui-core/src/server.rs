@@ -3065,8 +3065,14 @@ use bounded_outbound::{
 };
 
 mod client_registry;
+/// `server`'s methods on core types are traits, so `server` can leave core's crate (RFD 0174 step 5c).
+#[cfg(unix)]
+pub(crate) use agent_session_attach::agent_session_link::{
+    MuxAcpPromptExt, MuxSessionWorkspaceExt, chat_marks::MuxChatMarksExt,
+};
 pub(crate) use client_registry::ClientRegistry;
 pub(crate) use client_registry::ClientSizeUpdate;
+pub(crate) use client_registry::MuxClientRegistryExt;
 use client_registry::{
     ClientAnnouncement, ClientRecord, ClientTransport, DaemonHandoffReservation, DetachedSurface,
     RETIRED_VIEW_LEASE_CAPACITY, ResourceClientRecord, ResourceStreamInstallError,

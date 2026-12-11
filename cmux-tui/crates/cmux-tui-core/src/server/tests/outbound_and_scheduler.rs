@@ -1,6 +1,7 @@
 //! Bounded outbound queues, the message writer, WebSocket framing, and the per-connection surface scheduler.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 #[test]

@@ -13,6 +13,7 @@ use super::super::tests::captured_writer;
 use super::super::*;
 use crate::cloud_conversations::testing::{FakeBackend, wait_until};
 use crate::cloud_conversations::{CloudConversations, ServiceOptions};
+use crate::server::MuxClientRegistryExt as _;
 
 const CONV: &str = "conv_0123456789ABCDEFGHJKMNPQRS";
 const ORIGIN: &str = "http://mini.tail1234.ts.net:7320";

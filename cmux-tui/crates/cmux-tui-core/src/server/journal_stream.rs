@@ -27,6 +27,7 @@ use crate::resource::ResourceOperation;
 use crate::resource::SessionPublicId;
 use crate::resource::StreamPublicId;
 use crate::resource::WireDecimal;
+use crate::server::MuxClientRegistryExt as _;
 use crate::stream_interrupt::StreamInterrupt;
 use serde_json::Value;
 use serde_json::json;

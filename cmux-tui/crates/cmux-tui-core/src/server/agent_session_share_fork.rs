@@ -21,7 +21,7 @@
 use std::io::Read as _;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock, OnceLock};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use cmux_json::JsonSet as _;
@@ -34,6 +34,7 @@ use tokio::sync::mpsc;
 use super::super::{GuestState, Role, ShareState, role_of};
 use super::{call, change, relay, shares};
 use crate::mux::Mux;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::{RenderService, claim_connection, handle_connection_with_permit, transport};
 
 /// The bundle's format.
@@ -46,22 +47,14 @@ const MAX_FORKS: usize = 2;
 const READ: Duration = Duration::from_secs(60);
 const UPLOAD: Duration = Duration::from_secs(120);
 
-static MASK: OnceLock<fn(&str) -> String> = OnceLock::new();
 static FORKS: AtomicUsize = AtomicUsize::new(0);
 /// The owner of the forks being built: a fork is work of this daemon, not of the socket that
 /// asked (its refusal goes to whichever socket is open then).
 static WORK: LazyLock<Scope> = LazyLock::new(|| Scope::new("share-fork"));
 
-impl Mux {
-    /// Installs the secret masker a fork's bundle goes through (the cmux-tui binary installs
-    /// acpmux's `secret_scan::mask`). With none, every fork is refused.
-    pub fn set_share_fork_masker(&self, mask: fn(&str) -> String) {
-        let _ = MASK.set(mask);
-    }
-}
-
+/// The masker `Mux::set_share_fork_masker` installed (`crate::share_fork_mask`).
 fn masker() -> Option<fn(&str) -> String> {
-    MASK.get().copied()
+    crate::share_fork_mask::masker()
 }
 
 /// The frame that refuses `fork_id`.

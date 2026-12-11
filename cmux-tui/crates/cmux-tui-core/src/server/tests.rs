@@ -3,6 +3,7 @@
 //! `tests/<family>.rs`.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::remote_relay::MuxRemoteRelayTestExt;
 use crate::{
     BrowserFrame, BrowserStatus, JournalProducer, JournalReplayPolicy, JournalSubject,

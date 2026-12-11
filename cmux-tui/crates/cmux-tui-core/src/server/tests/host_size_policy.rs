@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::mux::settings::SettingsPaths;
+use crate::server::MuxClientRegistryExt as _;
 
 struct Rig {
     mux: Arc<Mux>,

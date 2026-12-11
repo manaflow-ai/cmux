@@ -3,6 +3,7 @@
 //! of the given kind, plus the spawn fields every terminal placement shares.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 /// `move-tab-to-split` `respawn`: a pane's only tab dropped on its own
 /// pane's edge splits the pane and leaves a fresh tab of the given kind.

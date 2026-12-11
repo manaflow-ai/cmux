@@ -11,6 +11,7 @@ use super::{NO_PRINCIPAL, Principal};
 use crate::remote_relay_state::{
     BindRefused, LinkPeer, PairingRecords, RelayLock, RelayStateError, RevocationClock,
 };
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::server::remote_relay::participants::MuxParticipantsExt;
 use crate::server::remote_relay::revocation::MuxRevocationExt;

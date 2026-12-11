@@ -20,6 +20,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::Mux;
+use crate::server::MuxClientRegistryExt as _;
 
 pub const PAGE_CREDENTIAL_CAPABILITY: &str = "page-credential-v1";
 /// `page-credential {page}`: a credential bound to one page.

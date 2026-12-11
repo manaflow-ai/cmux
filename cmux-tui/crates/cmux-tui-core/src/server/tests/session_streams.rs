@@ -1,6 +1,7 @@
 //! Session event streams and session journal streams: replay, cursors, filters and remote redaction.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 #[test]
 fn session_event_stream_acknowledges_before_snapshot_and_cancel_ends_before_response() {

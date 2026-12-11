@@ -18,6 +18,7 @@
 #![cfg(unix)]
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::{ColumnDock, DockEdge, DockMode, DockRole};
 
 const CATALOG: &str = include_str!("../../../../../spec/resource-operations-v2.json");

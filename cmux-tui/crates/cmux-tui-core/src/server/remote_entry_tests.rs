@@ -6,6 +6,7 @@ use std::os::unix::net::UnixStream;
 
 use super::super::*;
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 const STAMP: &str = r#"{"link_peer":{"install":"inst_1","user":"42","team":"team_a"}}"#;
 

@@ -10,6 +10,7 @@ pub(in crate::server) use state::Watches;
 use crate::mux::Mux;
 use crate::resource::MachinePublicId;
 use crate::server::MessageWriter;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::agent_inventory::{self, CALL_TIMEOUT, Failure};
 use crate::server::agent_session_attach::agent_session_link::{AcpmuxLink, Inbound, LinkError};
 use serde_json::{Value, json};

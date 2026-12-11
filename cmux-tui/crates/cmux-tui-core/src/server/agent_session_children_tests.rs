@@ -1,3 +1,4 @@
+use crate::server::MuxClientRegistryExt as _;
 // `agent-session-children-v1` (agent_session_children.rs): an attached tab
 // lists the chats its session started on this machine, follows their
 // changes, and a listed child opens in a `registry:` tab of this store. The

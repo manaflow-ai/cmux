@@ -17,6 +17,7 @@ use super::*;
 // Keep the fake-room proof and staging flow on the exact same statistics and bound code.
 #[path = "share_latency_report.rs"]
 mod share_latency_report;
+use crate::server::MuxClientRegistryExt as _;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::mpsc::RecvTimeoutError;

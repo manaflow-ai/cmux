@@ -1,6 +1,7 @@
 //! Client detach, relay sub-views, agent reports and browser pointer/capability wire shapes.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 #[test]

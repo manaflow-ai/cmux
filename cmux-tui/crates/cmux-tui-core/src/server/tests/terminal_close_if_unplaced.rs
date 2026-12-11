@@ -4,6 +4,7 @@
 //! unplaced, unkept, unattached one ends.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 /// Whether the session snapshot lists `terminal` as running.
 fn running(mux: &Arc<Mux>, terminal: &str) -> bool {

@@ -5,6 +5,7 @@
 //! snapshot at the replay's end the subscriber would stay on "working".
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use std::time::Instant;
 
 fn hook(mux: &Arc<Mux>, terminal_id: &str, event: &str) {

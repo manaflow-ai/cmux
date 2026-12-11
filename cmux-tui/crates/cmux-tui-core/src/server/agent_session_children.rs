@@ -40,6 +40,7 @@ use serde_json::{Value, json};
 use super::agent_session_link::list_source::{self, INFO_ROWS, Opened};
 use super::agent_session_link::{AcpmuxLink, LinkError};
 use super::{Attachment, CALL_TIMEOUT, MAX_PAGE_BYTES, Refusal};
+use crate::server::MuxClientRegistryExt as _;
 
 pub const AGENT_SESSION_CHILDREN_CAPABILITY: &str = "agent-session-children-v1";
 /// Descendants one answer lists, and one attachment follows, at most.

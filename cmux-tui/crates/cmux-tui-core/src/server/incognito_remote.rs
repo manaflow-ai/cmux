@@ -41,6 +41,7 @@ use serde_json::json;
 use crate::Mux;
 use crate::panic_free::RecoverPoison;
 use crate::resource::ResourceOperation;
+use crate::server::MuxClientRegistryExt as _;
 
 /// Commands that never act on the Mac's current workspace when they name no
 /// target: reads of the whole session, the connection's own settings, and

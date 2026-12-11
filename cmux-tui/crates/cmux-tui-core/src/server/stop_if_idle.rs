@@ -13,6 +13,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use crate::Mux;
+use crate::server::MuxClientRegistryExt as _;
 use crate::workspace_registry::TerminalLifecycle;
 
 pub(super) const DAEMON_BUSY_CODE: &str = "daemon_busy";

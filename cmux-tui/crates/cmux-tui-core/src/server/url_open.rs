@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use super::{Command, MessageWriter, Mux, Response, send_response};
 use crate::resource::TerminalPublicId;
+use crate::server::MuxClientRegistryExt as _;
 
 const DEADLINE: Duration = Duration::from_secs(5);
 /// The longest terminal list one subscribe carries (input validation of one request).

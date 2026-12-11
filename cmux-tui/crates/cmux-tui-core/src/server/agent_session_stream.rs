@@ -3,6 +3,7 @@ use super::agent_session_link::list_gate::SessionListFilter;
 use super::agent_session_link::{lane_refusal, list_source};
 use super::*;
 use crate::panic_free::JsonFields;
+use crate::server::MuxClientRegistryExt as _;
 use cmux_json::JsonSet as _;
 use std::sync::atomic::AtomicU64;
 

@@ -3,6 +3,7 @@
 
 use super::super::agent_session_attach_tests::{Client, FakeAcpmux, mux_with, run, terminal_pane};
 use super::super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 fn phone(label: &str) -> (FakeAcpmux, Arc<Mux>, Client) {
     let fake = FakeAcpmux::start(label);

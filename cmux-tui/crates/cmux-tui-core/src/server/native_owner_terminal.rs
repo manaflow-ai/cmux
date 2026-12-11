@@ -3,6 +3,7 @@
 use super::*;
 use crate::SurfaceKind;
 use crate::resource::TerminalPublicId;
+use crate::server::MuxClientRegistryExt as _;
 use crate::sizing_policy::TerminalSizingMode;
 
 fn pty(mux: &Mux, surface: SurfaceId) -> bool {

@@ -5,6 +5,7 @@
 //! {remote: true}`; the Mac app's own connection does not.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 pub(super) type Conn = (u64, MessageWriter, Arc<BoundedOutbound>, Arc<ConnectionSurfaceScheduler>);
 

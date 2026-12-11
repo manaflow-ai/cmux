@@ -4,6 +4,7 @@
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::*;
 use crate::workspace_registry::TerminalLifecycle;
 

@@ -9,6 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::Mux;
+use crate::server::MuxClientRegistryExt as _;
 
 /// `history-search`, advertised while the binary has installed the index.
 pub const HISTORY_SEARCH_CAPABILITY: &str = "history-search-v1";

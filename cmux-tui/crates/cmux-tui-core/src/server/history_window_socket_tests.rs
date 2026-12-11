@@ -4,6 +4,7 @@
 //! resize. Plus the 100k-line bench (CMUX_VIEWPORT_WINDOW_BENCH).
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 /// An attached bytes viewer: its client, writer and queue.
 struct Viewer {

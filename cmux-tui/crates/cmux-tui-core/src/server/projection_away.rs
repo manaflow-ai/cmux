@@ -15,6 +15,8 @@ use serde_json::json;
 use super::agent_session_attach::agent_session_link::list_source::{self, Opened};
 use crate::mux::Mux;
 use crate::mux::agent_message_pump::Handover;
+use crate::server::MuxAcpPromptExt as _;
+use crate::server::MuxClientRegistryExt as _;
 
 /// How long finding the folder's chats may take.
 const LIST_WITHIN: Duration = Duration::from_secs(5);

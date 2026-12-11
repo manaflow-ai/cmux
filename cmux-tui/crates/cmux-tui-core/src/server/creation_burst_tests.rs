@@ -6,6 +6,7 @@
 
 use super::tests::{captured_writer, test_mux};
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use std::sync::mpsc;
 
 /// Waits, bounded and with no sleep, until `ready` holds; false at the

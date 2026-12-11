@@ -15,6 +15,7 @@ use super::Mux;
 use crate::conversation_store::attachments::{
     DerivedDeclaration, MAX_CHUNK_BYTES, Piece, UploadDeclaration,
 };
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::remote_relay::MuxRemoteRelayExt;
 
 /// Attachment uploads, reads and download links on an authenticated

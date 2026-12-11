@@ -19,6 +19,7 @@ use crate::remote_relay_state::{
 };
 
 use super::super::{ClientTransport, Mux, disconnect_client};
+use crate::server::MuxClientRegistryExt as _;
 
 /// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
 pub trait MuxRevocationExt {

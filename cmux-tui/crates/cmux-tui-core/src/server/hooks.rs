@@ -7,11 +7,14 @@ use std::sync::Arc;
 use super::ClientRegistry;
 use crate::clients_port::ClientsPort;
 use crate::mux::Mux;
+use crate::server::MuxClientRegistryExt as _;
 #[cfg(unix)]
 use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 use crate::server::cmd_sizing::MuxCmdSizingExt;
 use crate::server::feed_client_ops::MuxFeedClientOpsExt;
 use crate::server::remote_relay::MuxRemoteRelayExt;
+#[cfg(unix)]
+use crate::server::{MuxAcpPromptExt, MuxChatMarksExt, MuxSessionWorkspaceExt};
 use crate::server_hooks::ServerHooks;
 
 pub(crate) fn hooks() -> ServerHooks {

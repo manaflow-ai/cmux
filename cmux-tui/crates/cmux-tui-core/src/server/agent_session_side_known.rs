@@ -14,6 +14,7 @@ use std::sync::Mutex;
 use serde_json::{Value, json};
 
 use super::{AcpmuxLink, CALL_TIMEOUT, Mux};
+use crate::server::MuxClientRegistryExt as _;
 
 /// Side chat ids the daemon remembers (the oldest goes first).
 const MAX_KNOWN: usize = 1024;

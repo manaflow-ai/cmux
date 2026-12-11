@@ -2,6 +2,7 @@
 //! hooks that share that parse answer as their own parse did.
 use super::super::*;
 use super::{LineValue, parses_for_test};
+use crate::server::MuxClientRegistryExt as _;
 
 fn writer() -> (MessageWriter, Arc<BoundedOutbound>) {
     let outbound = Arc::new(BoundedOutbound::default());

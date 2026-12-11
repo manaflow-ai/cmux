@@ -1,6 +1,7 @@
 //! Browser provider sharing and resource-protocol waits: coalescing, cancellation, exit resolution and worker capacity.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 /// One past the old per-connection cap of detached waits (8); no count bounds them now.
 const WAITS_PAST_OLD_CAP: usize = 9;

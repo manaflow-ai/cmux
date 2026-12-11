@@ -14,6 +14,7 @@
 //! in the daemon's PTY and read the daemon's terminal, scrollback first.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 /// The program, in sh. Its picture is `$1` numbered rows, two status rows
 /// and the blank row its last line feed moves to. The cursor waits three

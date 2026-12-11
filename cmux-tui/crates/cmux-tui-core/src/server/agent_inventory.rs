@@ -19,6 +19,7 @@ use super::agent_session_attach::agent_session_link::{AcpmuxLink, LinkError};
 use super::responses::send_response;
 use super::{MessageWriter, Response};
 use crate::mux::Mux;
+use crate::server::MuxClientRegistryExt as _;
 
 pub(super) const CAPABILITY: &str = "agent-inventory-v1";
 pub(super) const OWNER_CAPABILITY: &str = "agent-inventory-owner-v1";

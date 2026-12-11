@@ -8,6 +8,7 @@
 //! without typing anything twice.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 #[test]
 fn a_request_after_the_shutdown_began_is_refused_as_not_executed() {

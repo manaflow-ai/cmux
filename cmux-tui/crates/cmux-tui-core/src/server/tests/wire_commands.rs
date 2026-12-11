@@ -1,6 +1,7 @@
 //! cmux-next workspace, metadata, tab drag and close-tabs commands over the wire, and terminal idle close.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 #[test]

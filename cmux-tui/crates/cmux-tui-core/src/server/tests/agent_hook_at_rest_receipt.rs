@@ -4,6 +4,7 @@
 //! journal row that holds the session's durable facts, and no new journal row.
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 /// The `session.journal.append` request of a Claude hook `event` of harness
 /// session `w-receipt-session` on `terminal`, as the hook helper sends it.

@@ -30,6 +30,7 @@ use crate::Actor;
 use crate::Mux;
 use crate::NotificationSource;
 use crate::SurfaceId;
+use crate::server::MuxClientRegistryExt as _;
 use serde_json::Value;
 use serde_json::json;
 use std::sync::Arc;

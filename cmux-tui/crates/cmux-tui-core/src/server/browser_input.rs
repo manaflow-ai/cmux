@@ -2,6 +2,7 @@
 //! activity owner can observe a person's browser input without growing server.rs).
 
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 
 pub(super) fn handle(mux: &Mux, client: u64, cmd: Command) -> anyhow::Result<Value> {
     let result = dispatch(mux, client, cmd);

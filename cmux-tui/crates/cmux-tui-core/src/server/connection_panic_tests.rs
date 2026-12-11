@@ -10,6 +10,7 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::tests::Client;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::connection_scheduler::panic_seam::{self, Site};
 use crate::server::*;
 

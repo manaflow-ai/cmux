@@ -1,4 +1,5 @@
 use super::*;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::agent_session_attach_tests::{
     Client, FakeAcpmux, Fixture, SESSION, agent_tab, assert_code, mux_with,
 };

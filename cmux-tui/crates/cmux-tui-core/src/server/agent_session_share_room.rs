@@ -32,6 +32,7 @@ use zeroize::Zeroizing;
 
 use super::{AccessAsk, GuestState, LinkShare, LinkShares, Redeem, ShareState, find, op_of};
 use crate::mux::Mux;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::RenderService;
 
 #[path = "agent_session_share_relay.rs"]

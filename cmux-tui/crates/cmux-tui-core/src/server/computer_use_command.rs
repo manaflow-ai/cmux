@@ -29,6 +29,7 @@ use serde_json::{Value, json};
 
 use super::{ClientTransport, Mux};
 use crate::request_origin::{HelloRole, RequestOrigin};
+use crate::server::MuxClientRegistryExt as _;
 
 const ORIGIN_FORBIDDEN: &str = "origin.forbidden";
 const UNAVAILABLE: &str = "computer_use_unavailable";

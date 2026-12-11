@@ -26,6 +26,7 @@ use super::{
     tab_session, valid_id,
 };
 use crate::mux::Mux;
+use crate::server::MuxClientRegistryExt as _;
 use crate::server::agent_session_attach::agent_session_link::{
     AcpmuxSocket, NotMac, device_on_in_the_store,
 };
