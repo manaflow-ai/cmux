@@ -60,7 +60,16 @@ const message = (
   author = "agent_chief",
   clientId = `client_${seq}`,
   id = `msg_${seq}`,
-) => ({
+): {
+  id: string;
+  conversation: string;
+  seq: number;
+  author: string;
+  client_msg_id: string;
+  parts: { type: string; text: string }[];
+  created_at: string;
+  retracted_at?: string;
+} => ({
   id,
   conversation: identity.mainConversationId,
   seq,
