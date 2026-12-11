@@ -841,7 +841,7 @@ def build_env(p, state) -> dict:
     # The slot's seat is already budgeted (RFD 0106: the -jobs cap above), so its build never queues behind the
     # host's CI builds on reload.sh's per-user xcodebuild lock. CI callers count RELOAD_CI_LOCK_SLOTS lock slots
     # (machine_build_slots), a slot build counted machine_build_slots' 2 of that same pool: two fleet-worker
-    # build-ahead jobs holding slots 1 and 2 held the PR 79237 lease's compile for about 15 min on aws-m4pro-8
+    # build-ahead jobs holding slots 1 and 2 held the PR 79237 lease's compile for about 15 min on a warm Mac
     # (2026-12-10, "==> queued: this machine runs 2 tagged build(s) at once"). Past CI's slots, one per warm slot.
     env.setdefault("CMUX_XCODEBUILD_LOCK_CONCURRENCY", str(RELOAD_CI_LOCK_SLOTS + slot_count()))
     return env
@@ -1102,7 +1102,7 @@ class CargoJob:
     """The daemons' cargo build running beside the app's xcodebuild instead of before it. A slot that tracks the
     tip has no published cmux-tui for a fresh tip (the artifacts run lags it by 20 or more commits), so every tip move
     with Rust in it built cmux-tui and acpmux here first, and only then the app: the daemons phase was 537-632 s ahead
-    of a 488-554 s build on aws-m4pro-8 (2026-12-10, 6 keep-warm refreshes), the biggest cost of a clean refresh.
+    of a 488-554 s build on a warm Mac (2026-12-10, 6 keep-warm refreshes), the biggest cost of a clean refresh.
     The app build needs only the finished binary, in its Bundle cmux-tui phase near the end, and
     bundle-cmux-tui.sh waits for CMUX_NEXT_TUI_BIN_READY (this job's marker: "ok" or the error) before it copies
     CMUX_NEXT_TUI_BIN. LOOP_CARGO_OVERLAP=0 builds the daemons first, as before."""
@@ -1210,7 +1210,7 @@ def touch_live_units(prof: Path, stdout: str) -> int:
     """Mark every unit the last cargo build used as just written, fresh ones included, so budget_profile's
     least-recently-written order drops stale units (an old PR's crates), never the dependency crates every build
     reuses: cargo writes a unit only when it compiles it, so a third-party crate built once read as the oldest
-    entry and went first, and the next build recompiled the whole dependency tree (aws-m4pro-8 2026-12-10:
+    entry and went first, and the next build recompiled the whole dependency tree (a warm Mac, 2026-12-10:
     'cargo try over 12 GiB: 28917 least recently written entries', 13.8 GiB dropped; daemons phases of
     239-1085 s a push). Returns the entries touched."""
     hashes: set[str] = set()
@@ -2667,7 +2667,7 @@ def onto_base(p, state, sha: str, out: dict) -> str:
     """A PR head merged onto the slot's built feat-cmux-next commit, as a commit object (git merge-tree, no
     checkout), when it merges cleanly: the slot then compiles the PR's own files. Built at the bare head, a PR whose
     base is hours behind the slot's tip recompiled every Swift module and Rust crate those hours touched, and
-    keep-warm compiled them all again to go back (aws-m4pro-8 2026-12-10: PR 79237, 1319 s of build, 679 s of
+    keep-warm compiled them all again to go back (a warm Mac, 2026-12-10: PR 79237, 1319 s of build, 679 s of
     cargo). The head itself when the slot is not on feat-cmux-next, the PR already contains its base, the merge
     conflicts, or LOOP_PR_ONTO_BASE=0."""
     base = str(state.get("built_sha") or "")
