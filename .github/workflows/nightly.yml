@@ -343,9 +343,13 @@ jobs:
           }
           # Why: docs/ci/nightly-workflow-notes/2026-12-11-ci-infra-overlay-bound-and-cache.md
           cache="${RUNNER_TOOL_CACHE:-${HOME:-/nonexistent}/.cache}/cmux-ci-infra" want=
-          if [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then want=$ref
+          m=${CI_INFRA_HOST_MIRROR-/Users/Shared/cmux-build-fleet/git/cmux.git} w=
+          [ -f "$m/glaeda-verified" ] && [ ! -e "$m/glaeda-repair-pending" ] && [ -n "$(find "$m/FETCH_HEAD" -mmin -20)" ] && w=$(git -c safe.directory="$m" --git-dir="$m" rev-parse --verify "$ref^{commit}" 2>/dev/null) || w=
+          bound() { perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' "$@"; }
+          if [ -n "$w" ]; then want=$w
+          elif [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then want=$ref
           else
-            want=$(perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 20 git -c http.extraheader= ls-remote \
+            want=$(bound 20 git -c http.extraheader= ls-remote \
               https://github.com/manaflow-ai/cmux.git "$ref" 2>/dev/null | awk 'NR == 1 { print $1 }') || want=
           fi
           got= try=0
@@ -353,9 +357,13 @@ jobs:
             t="$cache/$want" got=cache
             touch "$t/.complete" 2>/dev/null || true
           fi
+          if [ -z "$got" ] && [ -n "$w" ]; then
+            echo "$m/objects" > "$t/.git/objects/info/alternates"
+            g checkout -q --detach "$w" && got=mirror || rm -f "$t/.git/objects/info/alternates"
+          fi
           while [ -z "$got" ] && [ "$try" -lt 2 ]; do
             try=$((try + 1))
-            if perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 50 git -C "$t" -c http.extraheader= fetch -q --no-tags --depth=1 \
+            if bound 50 git -C "$t" -c http.extraheader= fetch -q --no-tags --depth=1 \
               --filter=blob:none origin "$ref" 2> "$work/fetch.err" && g checkout -q --detach FETCH_HEAD; then
               got=git; break
             fi
@@ -381,7 +389,7 @@ jobs:
               || fail "codeload's tarball of $what did not unpack"
             got=codeload
           fi
-          if [ "$got" = git ] && [[ "$want" =~ ^[0-9a-f]{40}$ ]] && [ "$(g rev-parse HEAD 2>/dev/null)" = "$want" ] \
+          if [[ $got =~ ^(git|mirror)$ ]] && [[ "$want" =~ ^[0-9a-f]{40}$ ]] && [ "$(g rev-parse HEAD 2>/dev/null)" = "$want" ] \
             && [ -d "$t/scripts/ci" ] && mkdir -p "$cache" && part=$(mktemp -d "$cache/.part.XXXXXXXX"); then
             if cp -R "$t/scripts" "$t/.cmux-infra-sha" "$part/" && touch "$part/.complete" \
               && rm -rf "${cache:?}/$want" && mv "$part" "$cache/$want"; then
@@ -423,8 +431,7 @@ jobs:
     permissions:
       contents: read
     runs-on: *nightly-control-runner
-    # Runner setup plus the sparse checkout took 1m46s on an rc/* push (run 48768275204), so a 2-minute job limit
-    # cancelled the whole run before the gate's own check started.
+    # Why: docs/ci/nightly-workflow-notes/2026-12-11-ci-infra-overlay-bound-and-cache.md (handoff gate)
     timeout-minutes: 10
     steps:
       - *github-token-for-git
