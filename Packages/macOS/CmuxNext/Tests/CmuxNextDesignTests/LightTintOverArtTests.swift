@@ -15,7 +15,8 @@ import CmuxNextDesignTokens
         return ThemeTokens.derive(from: input)
     }()
     static let dark = ThemeTokens.derive(from: .ghosttyDefault)
-    static let picture = BackdropSelection.art(.vanGoghStarryNight)
+    /// A picture no test decodes, so the fixed veil applies (the automatic one waits for a decoded picture's stats).
+    static let picture = BackdropSelection.file(path: "/nonexistent/light-tint-fixed-veil.png")
 
     @Test func aLightThemeVeilsThePictureMore() {
         #expect(!Self.claudeLight.isDark)
@@ -66,6 +67,37 @@ import CmuxNextDesignTokens
         #expect(WindowBackdrop(Self.claudeLight, selection: Self.picture).cardLift(Self.claudeLight) >= WindowBackdrop.lightCardLift)
         #expect(WindowBackdrop(Self.claudeLight).cardLift(Self.claudeLight) == 0)
         #expect(WindowBackdrop(Self.dark, selection: Self.picture).cardLift(Self.dark) == 0)
+    }
+
+    /// Leo, 2026-12-11: "find the best option for everything. maybe we can ave an tuomatic thing". With a picture's
+    /// stats read, a light theme's wash is the lightest that keeps its text readable over that picture: light over a
+    /// bright calm one, never heavier than the theme's fixed wash over a dark busy one; card text holds over the
+    /// darkest color; a person's own Opacity and a dark theme keep what they had.
+    @Test func theAutomaticVeilFollowsThePicture() {
+        let bright = BackdropSelection.file(path: "/nonexistent/light-tint-auto-bright.png")
+        let dark = BackdropSelection.file(path: "/nonexistent/light-tint-auto-dark.png")
+        let brightStats = PictureLegibility(reference: ThemeRGB(hex: 0xF0C828), darkest: ThemeRGB(hex: 0xE0B820), busyness: 0)
+        let darkStats = PictureLegibility(reference: ThemeRGB(hex: 0x101020), darkest: ThemeRGB(hex: 0x000000), busyness: 0.6)
+        let tokens = Self.claudeLight
+        let onBright = WindowBackdrop(tokens, selection: bright, legibility: brightStats)
+        let onDark = WindowBackdrop(tokens, selection: dark, legibility: darkStats)
+        #expect(onBright.tintOpacity < 0.5)
+        #expect(onDark.tintOpacity <= tokens.wallpaperTintOpacity + 1e-9)
+        #expect(onBright.tintOpacity < onDark.tintOpacity)
+        for (backdrop, stats) in [(onBright, brightStats), (onDark, darkStats)] {
+            let lift = backdrop.cardLift(tokens)
+            #expect(backdrop.automaticCardLift == lift)
+            let window = tokens.surfaceBackground.withAlpha(backdrop.tintOpacity).composited(over: stats.darkest)
+            let card = tokens.surfaceBackground.withAlpha(lift).composited(over: window)
+            #expect(tokens.textSecondary.contrast(with: card) >= 4.5)
+            #expect(tokens.textTertiary.contrast(with: card) >= 3.0)
+            let reference = tokens.surfaceBackground.withAlpha(backdrop.tintOpacity).composited(over: stats.reference)
+            #expect(tokens.textPrimary.contrast(with: reference) >= 4.5)
+        }
+        #expect(abs(WindowBackdrop(tokens, selection: bright, tintOpacity: 0.5, legibility: brightStats).tintOpacity - 0.5) < 1e-9)
+        #expect(WindowBackdrop(Self.dark, selection: bright, legibility: brightStats).tintOpacity == Self.dark.wallpaperTintOpacity)
+        #expect(WindowBackdrop(Self.dark, selection: bright, legibility: brightStats).automaticCardLift == nil)
+        #expect(WindowBackdrop(tokens, legibility: brightStats).automaticCardLift == nil)
     }
 
     @Test func otherCardsKeepTheirFilm() {

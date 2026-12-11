@@ -67,6 +67,11 @@ public final class ThemeStore {
     /// Bumped when any theme scope's shown picture or tuning changes (``ThemeScope/shownWindowOpacity``
     /// readers observe it).
     @ObservationIgnored package let backdropRevision = BackdropRevision()
+    /// What each decoded picture asks of a light theme's veil (``PictureLegibility``), by its resolved selection's id:
+    /// ``ThemeScope/backdropLegibility`` reads it. At most ``pictureLegibilityLimit`` pictures (a rotation through a
+    /// folder keeps only its recent ones).
+    @ObservationIgnored private var pictureLegibility: [String: PictureLegibility] = [:]
+    private static let pictureLegibilityLimit = 64
     /// The Ghostty config's colors reached the windows once: later changes are color changes that
     /// animate (`ColorTransition.current` is instant until then, so launch never fades in).
     @ObservationIgnored public private(set) var hasAppliedConfig = false
@@ -280,6 +285,19 @@ public final class ThemeStore {
         for responder in responders.allObjects {
             (responder as? any ThemeResponsive)?.themeDidChange()
         }
+    }
+
+    /// The legibility of the picture with resolved id `id`; nil before it decoded (the fixed veil then).
+    func pictureLegibility(for id: String) -> PictureLegibility? { pictureLegibility[id] }
+
+    /// Keeps a decoded picture's legibility; when it changes what a backdrop would read, every window repaints, so a
+    /// light theme's wash and card lift follow the picture that just loaded or rotated in.
+    func recordPictureLegibility(_ legibility: PictureLegibility?, for id: String) {
+        guard let legibility, pictureLegibility[id] != legibility else { return }
+        if pictureLegibility.count >= Self.pictureLegibilityLimit { pictureLegibility.removeAll(keepingCapacity: true) }
+        pictureLegibility[id] = legibility
+        backdropRevision.bump()
+        repaintAll(crossfade: true)
     }
 
     /// Calls `responder.themeDidChange()` after every change while it lives.

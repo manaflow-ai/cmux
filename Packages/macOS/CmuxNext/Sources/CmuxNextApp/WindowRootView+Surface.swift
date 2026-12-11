@@ -10,7 +10,7 @@ extension WindowRootView {
     var backdrop: WindowBackdrop {
         WindowBackdrop(themeTokens, reduceTransparency: reduceTransparency(), art: themeScope.backdropArt,
                        selection: themeScope.backdropSelection, tuning: themeScope.appearanceTuning,
-                       tintOpacity: themeScope.backdropTintOpacity)
+                       tintOpacity: themeScope.backdropTintOpacity, legibility: themeScope.backdropLegibility)
     }
 
     /// An opaque window paints the solid background on this layer. Over a

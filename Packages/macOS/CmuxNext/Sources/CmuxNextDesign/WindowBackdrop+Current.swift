@@ -7,7 +7,7 @@ public extension WindowBackdrop {
     @MainActor static func current(_ tokens: ThemeTokens, reduceTransparency: Bool = false) -> WindowBackdrop {
         let scope = ThemeContext.activeScope ?? ThemeScope.app
         return WindowBackdrop(tokens, reduceTransparency: reduceTransparency, selection: ThemeContext.activeBackdropSelection,
-                              tintOpacity: scope.backdropTintOpacity)
+                              tintOpacity: scope.backdropTintOpacity, legibility: scope.backdropLegibility)
     }
 
     /// The tint the active scope's window shows under its surfaces (``tintOpacity``, the picture's
@@ -26,7 +26,8 @@ public extension ThemeScope {
         _ = store.backdropRevision.value // Observed: re-read when the picture changes.
         guard backdropSelection != nil else { return input.backgroundOpacity }
         let backdrop = WindowBackdrop(tokens, art: backdropArt, selection: backdropSelection,
-                                      tuning: appearanceTuning, tintOpacity: backdropTintOpacity)
+                                      tuning: appearanceTuning, tintOpacity: backdropTintOpacity,
+                                      legibility: backdropLegibility)
         return backdrop.isOpaque ? input.backgroundOpacity : backdrop.tintOpacity
     }
 }

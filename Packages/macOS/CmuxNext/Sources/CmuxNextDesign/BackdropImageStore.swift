@@ -73,6 +73,8 @@ public final class BackdropImageStore {
         let rendered: Bool
         /// Its light field (``WallpaperLightField``), read once here off the main actor.
         let light: WallpaperLightField?
+        /// What it asks of the veil over it (``PictureLegibility``), read once here off the main actor.
+        let legibility: PictureLegibility?
     }
 
     /// The longest side of a snapshot preview: enough under the window's tint for the frames
@@ -220,6 +222,9 @@ public final class BackdropImageStore {
         let image = NSImage(cgImage: decoded.image, size: NSSize(width: decoded.image.width, height: decoded.image.height))
         images[key] = image
         lightFields[key] = decoded.light
+        // A light theme's veil follows the picture (``PictureLegibility``): the app's scopes repaint their backdrop
+        // when a newly read picture changes what it would be.
+        if self === Self.shared { ThemeScope.app.store.recordPictureLegibility(decoded.legibility, for: selection.id) }
         return image
     }
 
@@ -238,14 +243,15 @@ public final class BackdropImageStore {
     private nonisolated static func load(_ source: URL?, snapshot: URL?, maxPixelSize: Int,
                                          texture: BackdropTexture, dark: Bool, frame: Int? = nil) -> Decoded? {
         if let snapshot, let image = decode(snapshot, maxPixelSize: maxPixelSize) {
-            return Decoded(image: image, rendered: false, light: WallpaperLightField.read(image))
+            return Decoded(image: image, rendered: false, light: WallpaperLightField.read(image), legibility: PictureLegibility.read(image))
         }
         guard let source, let image = decode(source, maxPixelSize: maxPixelSize, dark: dark, frame: frame) else { return nil }
         let textured = BackdropTextureRenderer(context: CIContext(options: [.cacheIntermediates: false]))
             .render(image, texture: texture)
         let result = textured ?? image
         if let snapshot { write(result, to: snapshot) }
-        return Decoded(image: result, rendered: textured != nil, light: WallpaperLightField.read(result))
+        return Decoded(image: result, rendered: textured != nil, light: WallpaperLightField.read(result),
+                       legibility: PictureLegibility.read(result))
     }
 
     /// The file decoded now (not when it first draws), its longest side at most `maxPixelSize`;

@@ -17,7 +17,7 @@ enum SettingsStyle {
     static var card: Color {
         let scope = SettingsTheme.shared.scope
         let backdrop = WindowBackdrop(tokens, art: scope.backdropArt, selection: scope.backdropSelection,
-                                      tintOpacity: scope.backdropTintOpacity)
+                                      tintOpacity: scope.backdropTintOpacity, legibility: scope.backdropLegibility)
         return color(backdrop.cardFill(tokens))
     }
     static var selection: Color { color(tokens.selectionFill) }

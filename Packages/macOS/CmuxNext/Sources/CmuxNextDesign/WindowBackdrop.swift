@@ -32,6 +32,9 @@ public nonisolated struct WindowBackdrop: Equatable, Sendable {
     /// 0 otherwise. The window's own frost blurs only the desktop behind it, which opaque art
     /// hides, so over art the material blurs the picture instead.
     public var artBlurRadius: Int = 0
+    /// The card lift the automatic veil chose for this picture and theme (``PictureLegibility/Veil``); nil when the
+    /// veil is fixed (a dark theme, a picture not read yet, an Opacity of the person's own).
+    public var automaticCardLift: Double? = nil
     /// The art's own opacity: 1, or ``windowGlassArtOpacity`` under Window Glass (the Clear Glass
     /// material over art, cx-t2x.6), so the desktop and the windows behind read through it a little.
     public var artOpacity: Double = 1
@@ -77,7 +80,7 @@ public nonisolated struct WindowBackdrop: Equatable, Sendable {
     /// cards lift with the native ones.
     public func cardLift(_ tokens: ThemeTokens) -> Double {
         guard selection != nil, !isOpaque, !tokens.isDark else { return 0 }
-        return Self.lightCardLift(tokens, tint: tintOpacity)
+        return automaticCardLift ?? Self.lightCardLift(tokens, tint: tintOpacity)
     }
 
     /// The lift a light theme's card needs over a picture under a tint of alpha `tint`: the least in
@@ -175,16 +178,23 @@ public nonisolated struct WindowBackdrop: Equatable, Sendable {
     /// - Parameter tintOpacity: The tint over art the user chose (`ThemeScope.backdropTintOpacity`:
     ///   a workspace's own, else the window Opacity); at most ``maximumWorkspaceTint``. Unset,
     ///   over art the theme's own ``ThemeTokens/wallpaperTintOpacity``.
+    /// - Parameter legibility: The picture's legibility (``ThemeScope/backdropLegibility``): a light theme's wash and
+    ///   card lift then follow the picture (``PictureLegibility/veil(_:)``) unless the person set an Opacity.
     public init(_ tokens: ThemeTokens, reduceTransparency: Bool = false, art: BackdropArt? = nil,
                 selection: BackdropSelection? = nil, tuning: AppearanceTuning = .identity,
-                texture: BackdropTexture = .default, tintOpacity workspaceTint: Double? = nil) {
+                texture: BackdropTexture = .default, tintOpacity workspaceTint: Double? = nil,
+                legibility: PictureLegibility? = nil) {
         let resolvedSelection = selection ?? art.map(BackdropSelection.art)
+        // A light theme over a picture whose stats are read, with no Opacity of the person's own: the automatic veil
+        // (``PictureLegibility``), the lightest wash that keeps the theme's text readable over this picture.
+        let automatic = resolvedSelection != nil && workspaceTint == nil && tokens.backgroundOpacity >= 1
+            ? legibility?.veil(tokens) : nil
         let opacity = if resolvedSelection != nil, let workspaceTint {
             min(max(workspaceTint, 0), Self.maximumWorkspaceTint)
         } else if resolvedSelection == nil || tokens.backgroundOpacity < 1 {
             tokens.backgroundOpacity
         } else {
-            tokens.wallpaperTintOpacity
+            automatic?.wash ?? tokens.wallpaperTintOpacity
         }
         self.init(backgroundOpacity: opacity, backgroundBlur: tokens.backgroundBlur,
                   reduceTransparency: reduceTransparency)
@@ -195,6 +205,7 @@ public nonisolated struct WindowBackdrop: Equatable, Sendable {
         if resolvedSelection != nil, material == .frosted { artBlurRadius = windowBlurRadius }
         self.art = art
         self.selection = resolvedSelection
+        automaticCardLift = automatic?.cardLift
         self.tuning = tuning
         self.texture = texture
     }
