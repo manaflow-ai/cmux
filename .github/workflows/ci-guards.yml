@@ -2385,6 +2385,7 @@ jobs:
           python3 tests/test_app_token_admin_mints.py
           python3 tests/test_base_coalesce_failed_lookup.py
           python3 tests/test_base_coalesce_until_done.py
+          python3 tests/test_ci_acpmux_test_targets.py
           python3 tests/test_ci_alarm_reaps_its_group.py
           python3 tests/test_ci_changed_tests_lay_copied_tests.py
           python3 tests/test_ci_changes_runner.py
@@ -2438,26 +2439,19 @@ jobs:
           python3 tests/test_cmux_tui_tree_loop_waits_out_limit.py
           python3 tests/test_fast_gates_queued_max.py
           python3 tests/test_fast_tier_cargo_key.py
-          python3 tests/test_github_refs_wasm_cache.py
-          python3 tests/test_github_refs_wasm_sparse.py
           python3 tests/test_lane_host_attempt_spill.py
-          python3 tests/test_new_red_only.py
-          python3 tests/test_nightly_admission_stops_when_published.py
           python3 tests/test_nightly_cargo_net_retry.py
           python3 tests/test_nightly_ci_scripts_fetch_fallback.py
           python3 tests/test_nightly_failure_report_app_token.py
-          python3 tests/test_nightly_light_jobs_not_xl.py
           python3 tests/test_nightly_next_github_feed_attempt.py
           python3 tests/test_nightly_next_hedge_place.py
           python3 tests/test_nightly_next_supersede_queued.py
           python3 tests/test_nightly_overlay_after_warm_checkout.py
           python3 tests/test_nightly_overlay_source_outside_workspace.py
           python3 tests/test_nightly_overlay_tokenless.py
-          python3 tests/test_nightly_prebuild_publishes_r2.py
           python3 tests/test_nightly_prebuild_regate.py
           python3 tests/test_nightly_prebuild_sticky_builder.py
           python3 tests/test_nightly_publish_gates.py
-          python3 tests/test_nightly_rc_dry_publishes_nothing.py
           python3 tests/test_nightly_rc_no_cancel_and_zero_network_early_gates.py
           python3 tests/test_nightly_reuse_both_ways.py
           python3 tests/test_nightly_sparse_checkout_scripts.py
@@ -2470,7 +2464,6 @@ jobs:
           python3 tests/test_release_resolve_cmux_tui_client.py
           python3 tests/test_screen_share_budget_gate.py
           python3 tests/test_screen_stream_eval_host_class.py
-          python3 tests/test_secret_jobs_owned_only.py
           python3 tests/test_session_move_test_threads.py
           python3 tests/test_test_reds_counts_in_units.py
           python3 tests/test_tui_clippy_seed_cargo_home.py

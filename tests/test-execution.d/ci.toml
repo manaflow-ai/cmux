@@ -14,11 +14,6 @@ path = "tests/test_ci_acpmux_test_shards.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_acpmux_test_targets.py"
-lane = "manual"
-reason = "Red at feat-cmux-next b0b057e4 (cmux-tui-spec.yml names --test ffi and --test v2_client, which acpmux has no test target for); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_acpmux_test_targets.py"
-
-[[test]]
 path = "tests/test_ci_acpmux_tests_full_ci_own_paths.py"
 lane = "linux-guard"
 
@@ -82,6 +77,10 @@ reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). A workflow g
 
 [[test]]
 path = "tests/test_ci_apt_skips_baked_packages.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_auth_coordinator_model.py"
 lane = "linux-guard"
 
 [[test]]
@@ -213,6 +212,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_checkout_widens_sparse.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_sparse_checkout_cone_paths.py"
 lane = "linux-guard"
 
 [[test]]
@@ -422,12 +425,12 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_fork_reachable_owned_labels.py"
 lane = "manual"
-reason = "Red at feat-cmux-next 5c861acf (cmux-next-ui-shells.yml gallery-shots job reaches a fork-reachable owned label); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_fork_reachable_owned_labels.py"
+reason = "Red at feat-cmux-next b8a52340 (fork-reachable owned labels (pr-router.yml cmux-next-ui-shells -> mac-gateway)); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_fork_reachable_owned_labels.py"
 
 [[test]]
 path = "tests/test_ci_fork_runner_routing.py"
 lane = "manual"
-reason = "Red at feat-cmux-next 5c861acf (ci-infra-overlay.yml:42 runs-on is not a GitHub-hosted fork label); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_fork_runner_routing.py"
+reason = "Red at feat-cmux-next b8a52340 (fork runner routing assertion); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_fork_runner_routing.py"
 
 [[test]]
 path = "tests/test_ci_frame_pacing_app_rpc.py"
@@ -755,6 +758,11 @@ path = "tests/test_ci_linux_runs_on_no_variable.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_dict_literals_no_repeated_keys.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_dict_literals_no_repeated_keys.py"
+
+[[test]]
 path = "tests/test_ci_linux_single_size.py"
 lane = "linux-guard"
 
@@ -836,10 +844,6 @@ lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23, lifted 2026-11-18). A workflow guard no workflow runs (tests/test_ci_workflow_guards_are_wired.py UNWIRED gives what it checks); run python3 tests/test_ci_needs_skip_propagation.py yourself after changing the workflow or script it reads."
 
 [[test]]
-path = "tests/test_ci_netem_route_owned.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_next_macos_cascade.py"
 lane = "linux-guard"
 
@@ -855,7 +859,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_nightly_jobs_own_label.py"
 lane = "manual"
-reason = "Red at feat-cmux-next 5c861acf (cmux-tui-artifacts.yml queued-leg-watch runs on cmux-linux); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_nightly_jobs_own_label.py"
+reason = "Red at feat-cmux-next b8a52340 (nightly jobs' runner label assertion); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_nightly_jobs_own_label.py"
 
 [[test]]
 path = "tests/test_ci_nightly_labels_reserved.py"
@@ -916,10 +920,6 @@ path = "tests/test_ci_no_repo_script_before_checkout.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_no_retired_gcp_labels.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_no_run_scoped_cache_keys.py"
 lane = "linux-guard"
 
@@ -945,8 +945,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_overflow_holds_no_secret.py"
-lane = "manual"
-reason = "Red at feat-cmux-next 5c861acf (cmux-next-batch.yml debounce holds a secret on an overflow label); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_overflow_holds_no_secret.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_overflow_mac_xcode_pin.py"
@@ -959,8 +958,7 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). #30878 regis
 
 [[test]]
 path = "tests/test_ci_overmac_shell.py"
-lane = "manual"
-reason = "Red at feat-cmux-next 5c861acf (its shell harness exits 127, not 4); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_overmac_shell.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_owned_build_state.py"
@@ -977,7 +975,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_owned_linux_spill.py"
 lane = "manual"
-reason = "Red at feat-cmux-next 5c861acf (ci-pr-superseded-cancel.yml cancel has no owned Linux spill); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_owned_linux_spill.py"
+reason = "Red at feat-cmux-next b8a52340 (owned Linux spill assertion); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_owned_linux_spill.py"
 
 [[test]]
 path = "tests/test_ci_owned_mac_jobs_no_sudo.py"
@@ -1247,7 +1245,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_push_workflows_have_pr_path.py"
 lane = "manual"
-reason = "Red at feat-cmux-next b0b057e4 (cmux-tui-tree-loop.yml is push-only with no pull request path and no listed reason); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_push_workflows_have_pr_path.py"
+reason = "Red at feat-cmux-next 2026-12-11 (push workflow without a PR path: cloud-vm-image-qcow2.yml); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_push_workflows_have_pr_path.py"
 
 [[test]]
 path = "tests/test_ci_quota_hold_gate.py"
@@ -1255,10 +1253,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_r2_artifact.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_r2_artifact_download_outage.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1421,7 +1415,7 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_routers_ratchet.py"
 lane = "manual"
-reason = "Red at feat-cmux-next 5c861acf (detect_ci_change_areas.py is 2710 lines, past the 2615 ratchet); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_routers_ratchet.py"
+reason = "Red at feat-cmux-next b8a52340 (detect_ci_change_areas.py is 2635 lines, past the 2615 ratchet); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_ci_routers_ratchet.py"
 
 [[test]]
 path = "tests/test_ci_run_guards.py"
@@ -1590,8 +1584,9 @@ path = "tests/test_ci_sparse_cargo_path_deps.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_sparse_checkout_cone_paths.py"
-lane = "linux-guard"
+path = "tests/test_github_refs_wasm_sparse.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_github_refs_wasm_sparse.py"
 
 [[test]]
 path = "tests/test_ci_sparse_checkout_imports.py"
@@ -1923,13 +1918,4 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_next_safe_storage_keys.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_dict_literals_no_repeated_keys.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_dict_literals_no_repeated_keys.py"
-
-[[test]]
-path = "tests/test_github_refs_wasm_sparse.py"
 lane = "linux-guard"

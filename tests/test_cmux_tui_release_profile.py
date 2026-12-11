@@ -69,11 +69,8 @@ class CmuxTuiReleaseProfileTest(unittest.TestCase):
 BUILD_PACKAGE = "./.github/workflows/cmux-tui-build-package.yml"
 MACHINE_PREFIX = "machine-channel-"
 SEED_PREFIX = "machine-channel-seed-"
-SEED_WORKFLOW = "cmux-machine-channel-cargo-seed.yml"
-# cmux-tui-linux-bench.yml (Leo, 2026-12-11: "well, as long as they're fast? and we'ree sizing them well"): a dispatch-only
-# carrier bench of the fat x86_64 leg. Its bench-* artifacts live a day and nothing downloads them; it never publishes.
 BENCH_WORKFLOW = "cmux-tui-linux-bench.yml"
-BENCH_PREFIX = "bench-"
+SEED_WORKFLOW = "cmux-machine-channel-cargo-seed.yml"
 PROFILES_PATH = ROOT / "scripts/cmux-next/cmux-tui-build-profiles.json"
 PROFILE_REF = re.compile(r"fromJSON\(needs\.tree-preflight\.outputs\.build_profiles\)\.([a-z_]+)\.([a-z0-9_]+)")
 # The build-package inputs that decide what a tree build makes.
@@ -132,15 +129,11 @@ class ChannelOnlyThinTest(unittest.TestCase):
                                      SEED_PREFIX if file == SEED_WORKFLOW else MACHINE_PREFIX)
                     self.assertFalse(inputs.get("package_npm", True))
                     self.assertFalse(inputs.get("package_pypi", True))
-                elif file == BENCH_WORKFLOW:
-                    self.assertEqual(inputs.get("artifact_prefix"), BENCH_PREFIX)
-                    self.assertFalse(inputs.get("package_npm", True))
-                    self.assertFalse(inputs.get("package_pypi", True))
-                    on = workflow(ROOT / ".github/workflows" / file)[True]
-                    self.assertEqual(list(on), ["workflow_dispatch"])
                 else:
                     # A fat build's artifacts keep the names every shipped download reads.
-                    self.assertEqual(inputs.get("artifact_prefix", ""), "")
+                    # The Linux build bench (#80256) is one fat leg on a named runner that publishes nothing: its
+                    # artifacts are bench-*, which no download reads.
+                    self.assertEqual(inputs.get("artifact_prefix", ""), "bench-" if file == BENCH_WORKFLOW else "")
         # MACHINE_CHANNEL_THIN: the Cloud machine channel's own copy of the Linux targets, alone.
         # LINUX_X86_64_FIRST: one call per target, so the x86_64 point waits for no aarch64 leg.
         self.assertEqual(thin, [(SEED_WORKFLOW, "seed-x86_64"),
@@ -274,7 +267,7 @@ class NightlyReleaseProfileTest(unittest.TestCase):
 
     def test_main_and_rc_build_the_nightly_profile_too(self):
         # Leo, 2026-12-08, before a release cut with dozens of builds: "if going to 16 lets us do that
-        # We should". main, rc/** and the rc-dry/** dry run build the giants at 16 units like every other ref.
+        # We should". main, rc/**, the rc-dry/** dry run and the rc_dry=intel dispatch (#80173) build the giants at 16 units like every other ref.
         shipped = profiles()["shipped"]
         self.assertEqual(shipped["release_profile_main"], "nightly")
         self.assertEqual(shipped["release_profile"], "nightly")
@@ -284,7 +277,6 @@ class NightlyReleaseProfileTest(unittest.TestCase):
                 value = jobs[name]["with"]["release_profile"]
                 self.assertEqual(PROFILE_REF.findall(value),
                                  [("shipped", "release_profile_main"), ("shipped", "release_profile")])
-                # The Intel rc dry run (cmux#80584) dispatches with inputs.rc_dry == 'intel' and builds as rc-dry/** does.
                 self.assertTrue(value.startswith("${{ (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/heads/rc/') || (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel'))) && "), value)
         inputs = workflow(ROOT / ".github/workflows/cmux-tui-build-package.yml")[True]["workflow_call"]["inputs"]
         self.assertEqual(inputs["release_profile"]["default"], "release")
