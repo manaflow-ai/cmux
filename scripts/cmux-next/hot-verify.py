@@ -95,6 +95,7 @@ keeps the code a run swapped in: the branch cmux-try/NAME at the commit it ran a
 from __future__ import annotations
 
 import ast
+import base64
 import argparse
 import concurrent.futures
 import contextlib
@@ -124,6 +125,7 @@ import look_flow  # noqa: E402
 import look_page_log  # noqa: E402
 import ui_routes  # noqa: E402
 import control_settings  # noqa: E402
+from bench_launch import control_socket_for_pid  # noqa: E402
 ROOT = HERE.parents[1]
 BASE_BRANCH = "feat-cmux-next"
 NO_APP = "/nonexistent/hot-verify-no-app"
@@ -165,7 +167,9 @@ RULES_SPARSE = ["/scripts/ci/", "/scripts/cmux-next/", "/cmux-tui/Cargo.toml", "
 RULES_KEEP = 2
 # A head's webviews checkout for a dev server: everything but the large folders no bundle imports (as
 # hot-apply.py's web key), then the inputs web-bundle-key.py names outside them.
-WEB_SPARSE = ["/*", "!/cmux-next-ios/", "!/web/", "!/cmux-tui/crates/", "!/ghostty/", "!/ghostty-next/"]
+# Of cmux-tui/crates/, the crate bun install builds to wasm (gen-github-refs-wasm.mjs; seed_github_refs_wasm).
+WEB_SPARSE = ["/*", "!/cmux-next-ios/", "!/web/", "!/cmux-tui/crates/", "/cmux-tui/crates/cmux-github-refs/",
+              "!/ghostty/", "!/ghostty-next/"]
 # Bounds, in seconds.
 GIT_SECONDS = 600
 LAUNCH_SECONDS = 120
@@ -1236,23 +1240,8 @@ def process_runs(pid: int, name: str) -> bool:
 
 
 def control_socket(pid: int, named: str | None = None) -> str | None:
-    """The copy's control socket: the one side-instance.sh named (NAMED) when it answers system.identify with
-    PID; else, for a copy made before it named one, each cmux socket is asked and the one that answers with PID
-    is it (scripts/measure/hot-apply-nightly.py)."""
-    if named and os.path.exists(named):
-        return named if rpc(named, "system.identify", timeout=5).get("pid") == pid else None
-    # No socket at the named path: an app older than CMUX_NEXT_SOCKET_PATH puts it by its key hash, so scan.
-    import glob
-    import pwd
-    homes = dict.fromkeys([os.path.expanduser("~"), pwd.getpwuid(os.getuid()).pw_dir])
-    found = set(glob.glob("/tmp/cmux-*.sock"))
-    for home in homes:
-        found.update(glob.glob(os.path.join(home, ".local/state/cmux/*.sock")))
-    for path in sorted(found):
-        reply = rpc(path, "system.identify", timeout=5)
-        if reply.get("pid") == pid:
-            return path
-    return None
+    """Find the side copy's socket and validate its app PID."""
+    return control_socket_for_pid(pid, named, named_authoritative=True)
 
 
 def rpc(path: str, method: str, params: dict | None = None, timeout: float = STEP_SECONDS) -> dict:
@@ -1390,10 +1379,17 @@ def window_id(pid: int) -> int | None:
 
 class Shooter:
     """The copy's main window into a PNG: the kit's window shot (screencapture, else CuaDriver) when there is a
-    kit, else screencapture of the window by its id. Never the display."""
+    kit, else screencapture of the window by its id. Never the display.
+
+    A fleet Mac whose step user has no Screen Recording grant fails every `screencapture -l` ("could not create
+    image from window"): cmux#78469's look (2026-12-10) recorded its drag frames in-app but took no still, so its
+    proof had no after/light.png. A copy whose socket is known (`sockets`, filled by the look's copy_of) is then
+    asked for its own window image, `debug.window_snapshot`, which a bench or DEV build serves without the grant; a
+    release build has no such method and the shot fails with both reasons."""
 
     def __init__(self, kit_steps=None):
         self.kit_steps = kit_steps
+        self.sockets: dict[int, str] = {}
 
     def __call__(self, pid: int, path: Path) -> str:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1404,9 +1400,18 @@ class Shooter:
             raise LookError("the copy has no on-screen window")
         done = subprocess.run(["screencapture", "-x", "-o", f"-l{wid}", str(path)], capture_output=True, text=True,
                               timeout=30)
-        if done.returncode != 0 or not path.is_file() or path.stat().st_size == 0:
-            raise LookError(f"screencapture -l{wid}: {why_failed(done.stderr or done.stdout, 200)}")
-        return "screencapture"
+        if done.returncode == 0 and path.is_file() and path.stat().st_size > 0:
+            return "screencapture"
+        why = f"screencapture -l{wid}: {why_failed(done.stderr or done.stdout, 200)}"
+        sock = self.sockets.get(pid)
+        if sock:
+            # A stale file (the repaint watch's scratch shot) must never pass for this shot.
+            path.unlink(missing_ok=True)
+            answer = rpc(sock, "debug.window_snapshot", {"path": str(path)}, timeout=40)
+            if "error" not in answer and path.is_file() and path.stat().st_size > 0:
+                return "debug.window_snapshot"
+            why += f"; debug.window_snapshot: {str(answer.get('error') or 'wrote no file')[:200]}"
+        raise LookError(why)
 
 
 # The clip name the look's own recording takes in the kit's Recorder: an underscore, which a steps file's clip name
@@ -2086,6 +2091,92 @@ def inputs_script(tree: Path) -> Path:
     return mine if mine.is_file() else tree / "scripts/cmux-next/web-bundle-key.py"
 
 
+# What gen-github-refs-wasm.mjs hashes into its `source` key besides the files (its PROFILE, as JSON.stringify writes it).
+GITHUB_REFS_PROFILE = {"CARGO_PROFILE_RELEASE_STRIP": "true", "CARGO_PROFILE_RELEASE_OPT_LEVEL": "3"}
+# A generator that builds through the cmux-tui workspace, which a look's sparse tree cannot load (cmux#79487 fixed it).
+WORKSPACE_BUILD = re.compile(r"""["']--manifest-path["']\s*,\s*join\(\s*tui\s*,\s*["']Cargo\.toml["']\s*\)""")
+
+
+def github_refs_key(tui: Path) -> str:
+    """gen-github-refs-wasm.mjs's sources(): the key its postinstall compares with the file's `source` line."""
+    crate = tui / "crates/cmux-github-refs"
+    files = [crate / "Cargo.toml", tui / "rust-toolchain.toml"]
+
+    def walk(folder: Path) -> None:
+        for entry in sorted(folder.iterdir(), key=lambda e: (e.name.lower(), e.name)):
+            if entry.is_dir():
+                walk(entry)
+            elif entry.name.endswith(".rs"):
+                files.append(entry)
+
+    walk(crate / "src")
+    digest = hashlib.sha256(json.dumps(GITHUB_REFS_PROFILE, separators=(",", ":")).encode())
+    for path in files:
+        digest.update(("/" + path.relative_to(tui).as_posix()).encode() + b"\0")
+        digest.update(path.read_bytes() + b"\0")
+    return digest.hexdigest()[:16]
+
+
+def seed_github_refs_wasm(tree: Path, run=subprocess.run) -> None:
+    """githubRefs.wasm.ts (gitignored, generated) for a head whose generator builds through the cmux-tui workspace:
+    in a look's sparse tree cargo cannot load the ~240 member manifests, the --best-effort postinstall only warns, and
+    Vite fails on githubRefsStore.ts's import, so the look shot the launch screen (cmux#77990, 2026-12-10). The crate
+    has no dependencies: it builds alone from a standalone manifest, and the file gets the key the head's generator
+    checks, so its postinstall skips. Best effort: a failure logs and leaves the head's own generator to try."""
+    gen = tree / "webviews/scripts/gen-github-refs-wasm.mjs"
+    out = tree / "webviews/src/githubRefs.wasm.ts"
+    tui = tree / "cmux-tui"
+    crate = tui / "crates/cmux-github-refs"
+    scratch = None
+    try:
+        if not gen.is_file() or not WORKSPACE_BUILD.search(gen.read_text()):
+            return
+        if not (crate / "Cargo.toml").is_file() or not (crate / "src").is_dir():
+            return
+        key = github_refs_key(tui)
+        if out.is_file() and out.read_text().split("\n")[1:2] == [f"// source {key}"]:
+            return
+        # A regex, not tomllib: a fleet Mac's python3 may predate 3.11.
+        root = (tui / "Cargo.toml").read_text() if (tui / "Cargo.toml").is_file() else ""
+        edition = (re.search(r'(?m)^edition\s*=\s*"([^"]+)"', root) or [None, "2024"])[1]
+        rust = (re.search(r'(?m)^rust-version\s*=\s*"([^"]+)"', root) or [None, "1.91"])[1]
+        # Its own folder per look: two looks at once must not wipe or overwrite each other's.
+        cache_dir().mkdir(parents=True, exist_ok=True)
+        scratch = Path(tempfile.mkdtemp(prefix="github-refs-", dir=cache_dir()))
+        shutil.copytree(crate / "src", scratch / "src")
+        if (tui / "rust-toolchain.toml").is_file():
+            shutil.copy2(tui / "rust-toolchain.toml", scratch / "rust-toolchain.toml")
+        (scratch / "Cargo.toml").write_text(
+            f'[package]\nname = "cmux-github-refs"\nversion = "0.1.0"\nedition = "{edition}"\n'
+            f'rust-version = "{rust}"\npublish = false\n\n[lib]\ncrate-type = ["rlib", "cdylib"]\n\n[workspace]\n')
+        # Its own target as well: in a shared one, another look's build of another head could replace the wasm
+        # between this build and its read (a no-dependency crate: a fresh build takes seconds).
+        target = scratch / "target"
+        env = {**os.environ, **GITHUB_REFS_PROFILE, "CARGO_TARGET_DIR": str(target)}
+        triple = "wasm32-unknown-unknown"
+        if shutil.which("rustup"):
+            run(["rustup", "target", "add", triple], cwd=scratch, env=env, capture_output=True, text=True,
+                timeout=APPLY_SECONDS)
+        done = run(["cargo", "build", "--manifest-path", str(scratch / "Cargo.toml"), "--release", "--target", triple],
+                   cwd=scratch, env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
+        if done.returncode != 0:
+            log(f"cmux-github-refs on its own: {why_exited(done)}; the head's generator tries its own build")
+            return
+        wasm = (target / triple / "release/cmux_github_refs.wasm").read_bytes()
+        text = ("// Generated by webviews/scripts/gen-github-refs-wasm.mjs from cmux-tui crate cmux-github-refs: "
+                "do not edit.\n" + f"// source {key}\n" +
+                f'export const GITHUB_REFS_WASM =\n  "{base64.b64encode(wasm).decode()}";\n')
+        out.parent.mkdir(parents=True, exist_ok=True)
+        (out.parent / f"{out.name}.tmp").write_text(text)
+        (out.parent / f"{out.name}.tmp").replace(out)
+        log(f"built cmux-github-refs on its own for {out.relative_to(tree)}")
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        log(f"cmux-github-refs on its own: {error}; the head's generator tries its own build")
+    finally:
+        if scratch is not None:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+
 def web_checkout(repo: Path, head: str, scratch: Path, pool: Path | None = None, state: dict | None = None) -> Path:
     """A sparse checkout of HEAD with its webviews and every input its bundles import. POOL (a side's): the tree
     there, moved to HEAD, unless STATE (the side's) says its dev server still serves from it (a run's kept one, a
@@ -2130,6 +2221,7 @@ def web_checkout(repo: Path, head: str, scratch: Path, pool: Path | None = None,
     # Every time, extra or not: a moved tree takes today's patterns, not the ones it was made or last moved under.
     git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE, *extra)
     missing_inputs(tree, named)
+    seed_github_refs_wasm(tree)
     return tree
 
 
@@ -3153,6 +3245,8 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         pid = int(found.group(1))
         named = side.socket()
         sock = copy_socket(side, pid, named)
+        if isinstance(getattr(shoot, "sockets", None), dict):  # a test's stand-in shooter keeps no sockets
+            shoot.sockets[pid] = sock
         until("the copy's window", WINDOW_SECONDS, lambda: window_id(pid) if kit is None else True)
         repaint = Repaint(shoot, pid, scratch)
         repaint.wait("launch", REPAINT_LAUNCH)
