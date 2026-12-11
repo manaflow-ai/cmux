@@ -4212,6 +4212,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// Where the list's layout has row `id` (a row off screen has no cell).
     func benchTop(of id: String) -> CGFloat? { layout.top(of: id) }
     func benchHeight(of id: String) -> CGFloat? { layout.height(of: id) }
+    var benchLandsWhole: Bool { landsWhole }
 
     /// The first row in the list whose id starts with `prefix` (the bench names a row by what its lines print).
     func benchRowID(prefix: String) -> String? { rows.keys.filter { $0.hasPrefix(prefix) && layout.row(of: $0) != nil }.min() }
