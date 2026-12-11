@@ -17,6 +17,7 @@ extension TerminalController {
             ?? agent.workingDirectory
             ?? launchCommand?.workingDirectory
         let permissionMode = binding?.permissionMode ?? agent.permissionMode
+        let modelName = binding?.modelName ?? agent.modelName
         let mode: AgentRestoreRequestMode = agent.kind.restoreMode == .relaunchCommand
             ? .relaunchAgent
             : .resumeAgent
@@ -24,7 +25,8 @@ extension TerminalController {
             ? agent.preparedResumeArguments(
                 launchCommand: launchCommand,
                 workingDirectory: workingDirectory,
-                observedPermissionMode: permissionMode
+                observedPermissionMode: permissionMode,
+                observedModelName: modelName
             )
             : nil
         let forkArguments = agent.preparedForkArguments(
@@ -55,7 +57,8 @@ extension TerminalController {
             forkArgumentsWorkingDirectory: forkArguments == nil ? nil : workingDirectory,
             legacyForkCommand: agent.forkCommand(
                 restoringWorkingDirectory: workingDirectory
-            )
+            ),
+            modelName: modelName
         )
     }
 

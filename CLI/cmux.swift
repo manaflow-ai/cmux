@@ -245,6 +245,10 @@ struct ClaudeHookSessionRecord: Codable {
     var launchCommand: AgentHookLaunchCommandRecord?
     /// Last hook-observed `permission_mode`, re-applied on user-owned restore (#8066).
     var lastPermissionMode: String?
+    /// Last hook-observed Antigravity `modelName`, re-applied as `--model` on
+    /// user-owned restore (#69923). Antigravity stores its model globally, not
+    /// per conversation, so this is the only per-session record of it.
+    var lastModelName: String? = nil
     var isRestorable: Bool?
     var agentLifecycle: AgentHibernationLifecycleState?
     /// True after a top-level prompt has ended and remains set through later
@@ -1030,6 +1034,22 @@ final class ClaudeHookSessionStore {
             guard var record = state.sessions[normalized],
                   record.lastPermissionMode != mode else { return }
             record.lastPermissionMode = mode
+            state.sessions[normalized] = record
+        }
+    }
+
+    /// Records the hook-observed Antigravity model name on an existing session
+    /// record (#69923). Mirrors ``updateLastPermissionMode(sessionId:permissionMode:)``:
+    /// the same in-lock freshness check, and unknown sessions are left alone
+    /// (the session-start upsert owns record creation).
+    func updateLastModelName(sessionId: String, modelName: String) throws {
+        let normalized = normalizeSessionId(sessionId)
+        let name = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty, !name.isEmpty else { return }
+        try withLockedState { state in
+            guard var record = state.sessions[normalized],
+                  record.lastModelName != name else { return }
+            record.lastModelName = name
             state.sessions[normalized] = record
         }
     }
@@ -35848,6 +35868,7 @@ struct CMUXCLI {
         launchCommand: AgentHookLaunchCommandRecord?,
         transcriptPath: String? = nil,
         observedPermissionMode: String? = nil,
+        observedModelName: String? = nil,
         responseTimeout: TimeInterval? = nil,
         deadline: Date? = nil,
         telemetry: CLISocketSentryTelemetry? = nil
@@ -36013,7 +36034,8 @@ struct CMUXCLI {
             launchCommand: launchCommand,
             workingDirectory: resumeWorkingDirectory,
             environment: resumeEnvironment,
-            observedPermissionMode: observedPermissionMode
+            observedPermissionMode: observedPermissionMode,
+            observedModelName: observedModelName
         ) else {
             if kind == "codex" {
                 logCodexResumeBindingRejection(
@@ -36055,6 +36077,9 @@ struct CMUXCLI {
         }
         if let observedPermissionMode {
             params["permission_mode"] = observedPermissionMode
+        }
+        if let observedModelName {
+            params["model_name"] = observedModelName
         }
         if let codexEvidenceProvenance {
             // The app performs the no-downgrade comparison atomically with its
@@ -36102,6 +36127,7 @@ struct CMUXCLI {
         workingDirectory: String?,
         environment: [String: String]?,
         observedPermissionMode: String? = nil,
+        observedModelName: String? = nil,
         launcherConfigurationDirectory: String? = nil
     ) -> String? {
         let normalizedSessionId = normalizedHookValue(sessionId)
@@ -36129,7 +36155,8 @@ struct CMUXCLI {
                 sessionId: normalizedSessionId,
                 executablePath: launchCommand?.executablePath,
                 arguments: launchCommand?.arguments ?? [],
-                observedPermissionMode: observedPermissionMode
+                observedPermissionMode: observedPermissionMode,
+                observedModelName: observedModelName
             )
         }
 
@@ -38939,6 +38966,20 @@ export default {
             relayOrigin ? nil : (hookTranscriptPath ?? mapped?.transcriptPath)
         }
         let sessionId = resolvedAgentHookSessionId(def: def, input: input, env: env, cwd: hookCwd)
+        // Record the hook-observed Antigravity model name: Antigravity keeps the
+        // model in one global setting, not per conversation, so the resume
+        // binding re-applies the last-reported value as `--model`. Read from
+        // rawObject so both hook casings (`modelName` / `model_name`) are
+        // handled, and payloads without either keep today's behavior.
+        // https://github.com/manaflow-ai/cmux/issues/69923
+        let observedHookModelName = (input.rawObject?["modelName"] as? String)
+            ?? (input.rawObject?["model_name"] as? String)
+        if let observedHookModelName, !sessionId.isEmpty {
+            try? store.updateLastModelName(
+                sessionId: sessionId,
+                modelName: observedHookModelName
+            )
+        }
         let codexLifecycle = def.name == "codex"
             ? CodexTurnLifecycleCoordinator(environment: env, cli: self)
             : nil

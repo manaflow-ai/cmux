@@ -9,6 +9,7 @@ extension SessionRestorableAgentSnapshot {
         case launchCommand
         case registration
         case permissionMode
+        case modelName
         case hadActivePromptTurn
     }
 
@@ -40,6 +41,8 @@ extension SessionRestorableAgentSnapshot {
             registration: registration,
             // Optional so snapshots persisted before the field decode unchanged.
             permissionMode: try container.decodeIfPresent(String.self, forKey: .permissionMode),
+            // Optional so snapshots persisted before the field decode unchanged (#69923).
+            modelName: try container.decodeIfPresent(String.self, forKey: .modelName),
             hadActivePromptTurn: try container.decodeIfPresent(Bool.self, forKey: .hadActivePromptTurn)
         )
     }
@@ -120,7 +123,8 @@ extension SessionRestorableAgentSnapshot {
             discardRecordedCwdOptions: workingDirectorySelection.discardsRecordedCwdOptions,
             registrationOverride: registration,
             includeWorkingDirectoryPrefix: includeWorkingDirectoryPrefix,
-            observedPermissionMode: permissionMode
+            observedPermissionMode: permissionMode,
+            observedModelName: modelName
         )
     }
 

@@ -392,7 +392,8 @@ enum AgentResumeCommandBuilder {
         workingDirectory: String?,
         registrationOverride: CmuxVaultAgentRegistration? = nil,
         includeWorkingDirectoryPrefix: Bool = true,
-        observedPermissionMode: String? = nil
+        observedPermissionMode: String? = nil,
+        observedModelName: String? = nil
     ) -> String? {
         resumeShellCommand(
             kind: kind,
@@ -402,7 +403,8 @@ enum AgentResumeCommandBuilder {
             discardRecordedCwdOptions: false,
             registrationOverride: registrationOverride,
             includeWorkingDirectoryPrefix: includeWorkingDirectoryPrefix,
-            observedPermissionMode: observedPermissionMode
+            observedPermissionMode: observedPermissionMode,
+            observedModelName: observedModelName
         )
     }
 
@@ -415,7 +417,8 @@ enum AgentResumeCommandBuilder {
         discardRecordedCwdOptions: Bool,
         registrationOverride: CmuxVaultAgentRegistration? = nil,
         includeWorkingDirectoryPrefix: Bool = true,
-        observedPermissionMode: String? = nil
+        observedPermissionMode: String? = nil,
+        observedModelName: String? = nil
     ) -> String? {
         let customRegistration = registrationOverride
         guard !sessionId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -425,7 +428,8 @@ enum AgentResumeCommandBuilder {
                   launchCommand: launchCommand,
                   workingDirectory: resolvedWorkingDirectory,
                   customRegistration: customRegistration,
-                  observedPermissionMode: observedPermissionMode
+                  observedPermissionMode: observedPermissionMode,
+                  observedModelName: observedModelName
               ),
               !argv.isEmpty else {
             return nil
@@ -728,7 +732,8 @@ enum AgentResumeCommandBuilder {
         launchCommand: AgentLaunchCommandSnapshot?,
         workingDirectory: String?,
         customRegistration: CmuxVaultAgentRegistration?,
-        observedPermissionMode: String? = nil
+        observedPermissionMode: String? = nil,
+        observedModelName: String? = nil
     ) -> [String]? {
         agentResumeArguments(
             kind: kind,
@@ -736,7 +741,8 @@ enum AgentResumeCommandBuilder {
             launchCommand: launchCommand,
             workingDirectory: workingDirectory,
             customRegistration: customRegistration,
-            observedPermissionMode: observedPermissionMode
+            observedPermissionMode: observedPermissionMode,
+            observedModelName: observedModelName
         )
     }
 
@@ -773,7 +779,8 @@ enum AgentResumeCommandBuilder {
         launchCommand: AgentLaunchCommandSnapshot?,
         workingDirectory: String?,
         customRegistration: CmuxVaultAgentRegistration?,
-        observedPermissionMode: String? = nil
+        observedPermissionMode: String? = nil,
+        observedModelName: String? = nil
     ) -> [String]? {
         let resumeArgv = AgentResumeArgv()
         switch resumeArgv.launcherResolution(
@@ -813,7 +820,8 @@ enum AgentResumeCommandBuilder {
             sessionId: sessionId,
             executablePath: launchCommand?.executablePath,
             arguments: launchCommand?.arguments ?? [],
-            observedPermissionMode: observedPermissionMode
+            observedPermissionMode: observedPermissionMode,
+            observedModelName: observedModelName
         )
     }
     static func forkArguments(
@@ -938,12 +946,17 @@ struct SessionRestorableAgentSnapshot: Codable, Sendable {
     var registration: CmuxVaultAgentRegistration? = nil
     /// Last hook-observed permission mode; re-applied as `--permission-mode` on
     /// user-owned claude resume/fork when no explicit launch flag covers it.
-    var permissionMode: String? = nil; var hadActivePromptTurn: Bool? = nil
+    var permissionMode: String? = nil
+    /// Last hook-observed Antigravity model, re-applied as `--model` on
+    /// user-owned antigravity resume (#69923).
+    var modelName: String? = nil
+    var hadActivePromptTurn: Bool? = nil
 
     func preparedResumeArguments(
         launchCommand: AgentLaunchCommandSnapshot?,
         workingDirectory: String?,
-        observedPermissionMode: String?
+        observedPermissionMode: String?,
+        observedModelName: String? = nil
     ) -> [String]? {
         AgentResumeCommandBuilder.resumeArguments(
             kind: kind,
@@ -951,7 +964,8 @@ struct SessionRestorableAgentSnapshot: Codable, Sendable {
             launchCommand: launchCommand,
             workingDirectory: workingDirectory ?? launchCommand?.workingDirectory,
             customRegistration: registration,
-            observedPermissionMode: observedPermissionMode
+            observedPermissionMode: observedPermissionMode,
+            observedModelName: observedModelName
         )
     }
 
@@ -2281,6 +2295,7 @@ struct RestorableAgentSessionIndex: Sendable {
                     launchCommand: effectiveRecord.launchCommand,
                     registration: registration,
                     permissionMode: effectiveRecord.lastPermissionMode,
+                    modelName: effectiveRecord.lastModelName,
                     hadActivePromptTurn: max(effectiveRecord.activePromptDepth ?? 0, effectiveRecord.activePromptTurnIds?.count ?? 0) > 0
                 )
                 let key = panelKey; let sessionKey = SessionKey(kind: kind, sessionId: normalizedSessionId)
