@@ -134,6 +134,17 @@ class RetryPolicyTests(unittest.TestCase):
         self.assertEqual(retry.decide(run(run_attempt=2), tree_jobs(linux, job(7, "failure")), {5: [], 7: []}).action,
                          "skip")
 
+    def test_a_rerun_build_leg_its_vm_had_no_disk_for_is_retried(self):
+        # Run 48855745452 (2026-12-11): pool-disk-need.sh --r2 ends a leg whose VM has no room for its R2 restore;
+        # that says nothing of the commit, so the leg reruns on another VM past attempt 1, up to the cap.
+        leg = {"id": 5, "name": "build-linux / build x86_64-unknown-linux-musl", "conclusion": "failure"}
+        short = {5: [{"title": "pool-disk-short", "annotation_level": "failure",
+                      "message": 'its restore would die "No space left on device"'}]}
+        self.assertEqual(retry.decide(run(run_attempt=2), tree_jobs(leg), short).action, "rerun-failed-jobs")
+        self.assertEqual(retry.decide(run(run_attempt=3), tree_jobs(leg), short).action, "skip")
+        other = {"id": 6, "name": "build / build aarch64-apple-darwin", "conclusion": "failure"}
+        self.assertEqual(retry.decide(run(run_attempt=2), tree_jobs(leg, other), {**short, 6: []}).action, "skip")
+
     def test_a_rerun_build_leg_that_timed_out_and_other_rerun_reds_are_still_retried(self):
         # #42380: a timed-out build leg is retried, or a nightly waits for a tree nobody builds.
         for conclusion in ("cancelled", "timed_out"):
