@@ -43,6 +43,7 @@ pub const OPS: &[&str] = &[
     "chief_sidebar_link_plan",
     // HostsSidebar.swift
     "hosts_sidebar_plan",
+    "hosts_sidebar_title",
     "chief_tab_open",
     "chief_tab_key_step",
     "chief_action_plan",
@@ -357,6 +358,12 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         "chief_sidebar_home_dot" => {
             let req: HomeDotReq = ops::parse(request)?;
             ops::reply(&chief_sidebar::home_unread_dot(req.home_unread))
+        }
+        "hosts_sidebar_title" => {
+            let req: hosts_sidebar::TitleRequest = ops::parse(request)?;
+            let shown =
+                hosts_sidebar::title(&req.name, req.hostname.as_deref(), req.local_host.as_deref());
+            ops::reply(&serde_json::json!({"title": shown.title, "tooltip": shown.tooltip}))
         }
         "hosts_sidebar_plan" => {
             let req: hosts_sidebar::HostsRequest = ops::parse(request)?;
