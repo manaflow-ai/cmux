@@ -58,6 +58,8 @@ public final class RemoteLayerHelper {
     private let stage: RemoteLayerContentView
     /// The screen the canvas was sized for and its size: the same while the pane resizes on that screen.
     private var canvasFit: (screen: NSRect?, size: NSSize)?
+    /// cmux places a canvas larger than the pane (`hello.canvas`); else the window is the pane's size.
+    private var canvasPlaced = false
     private var liveResizeGeneration = 0
     private let input: RemoteLayerInput
     private let accessibility: RemoteLayerAccessibility
@@ -160,7 +162,7 @@ public final class RemoteLayerHelper {
         fenceInbox = Self.peerPID(of: fd).flatMap {
             RemoteLayerFenceInbox(sender: $0) { fence in wire.send(.fenceReleased(.init(fence: fence))) }
         }
-        channel.send(.ready(.init(pid: getpid(), name: name, fenceService: fenceInbox?.name)))
+        channel.send(.ready(.init(pid: getpid(), name: name, fenceInbox: fenceInbox?.name)))
         onConnection?(true)
     }
 
@@ -250,6 +252,8 @@ public final class RemoteLayerHelper {
         case .hello(let hello):
             window.hostActive = hello.active
             window.hostFocused = hello.focused
+            canvasPlaced = hello.canvas == true
+            canvasFit = nil
             apply(hello.geometry, live: false)
             input.hover.refreshTrackingAreas(all: true)
             apply(hello.appearance)
@@ -382,8 +386,10 @@ public final class RemoteLayerHelper {
         let place = NSRect(x: 0, y: canvasSize.height - size.height, width: size.width, height: size.height)
         let resized = stage.frame.size != size
         let redraw = resized || stage.frame != place || window.frame.size != frame.size
-        if resized {
-            if live { liveResizeStep() }
+        // Only a resize's draws tell the inbox how long a draw takes; the first layout is no measure of them.
+        let timed = resized && live
+        if timed {
+            liveResizeStep()
             fenceInbox?.drawStarted()
         }
         if redraw {
@@ -419,13 +425,13 @@ public final class RemoteLayerHelper {
             CATransaction.flush()
         }
         let committed = DispatchTime.now().uptimeNanoseconds
-        if resized { fenceInbox?.drawEnded() }
+        if timed { fenceInbox?.drawEnded() }
         // After the commit: cmux's frames held on these (older sizes, drawn over by this one) show together with it.
         fences.forEach { RemoteLayerFenceInbox.release($0.port) }
         // The fence this commit carried, not the one asked for: one let go is answered by the inbox (`fenceReleased`).
         // Before the context, so cmux places a new context on the canvas.
-        send(.resized(.init(width: size.width, height: size.height, fence: carried, canvasWidth: canvasSize.width,
-                            canvasHeight: canvasSize.height, committed: committed)))
+        send(.resized(.init(width: size.width, height: size.height, fence: carried, canvasWidth: canvasPlaced ? canvasSize.width : nil,
+                            canvasHeight: canvasPlaced ? canvasSize.height : nil, committed: committed)))
         publishContext()
     }
 
@@ -434,6 +440,7 @@ public final class RemoteLayerHelper {
     /// that would reach over a screen of another scale (AppKit gives a window the scale of the screen it covers most),
     /// only the part of the pane's screen right of and below the pane, at least the pane.
     private func canvasSize(for size: NSSize, at top: NSPoint) -> NSSize {
+        guard canvasPlaced else { return size }
         let screens = NSScreen.screens
         let home = screens.first { $0.frame.minX <= top.x && top.x < $0.frame.maxX && $0.frame.minY < top.y && top.y <= $0.frame.maxY }
         if let canvasFit, canvasFit.screen == home?.frame, canvasFit.size.width >= size.width, canvasFit.size.height >= size.height {

@@ -129,20 +129,58 @@ struct RemoteLayerFenceTests {
         let releases = Releases()
         let inbox = try #require(RemoteLayerFenceInbox(sender: getpid()) { releases.record($0) })
         let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name))
-        // A draw takes 200 ms, and another one just started.
+        // Draws take 100 ms (three in a row: the estimate rises halfway each time, to 87.5 ms), and another one just
+        // started.
+        for _ in 0..<3 {
+            inbox.drawStarted()
+            try await Task.sleep(for: .milliseconds(100))
+            inbox.drawEnded()
+        }
         inbox.drawStarted()
-        try await Task.sleep(for: .milliseconds(200))
-        inbox.drawEnded()
-        inbox.drawStarted()
-        // The size this fence names can be drawn only after the draw under way: 400 ms from now, past its deadline.
+        // The size this fence names can be drawn only after the draw under way: about 175 ms from now, past its
+        // 150 ms deadline.
         let port = Self.fencePort()
         let sent = DispatchTime.now().uptimeNanoseconds
-        let deadline = Self.deadline(in: 300)
+        let deadline = Self.deadline(in: 150)
         #expect(outbox.send(port, number: 1, deadline: deadline))
         let at = try #require(try await releases.wait(for: 1))
-        #expect(at - sent < 200_000_000)  // at once, well before the deadline
+        #expect(at - sent < 100_000_000)  // at once, well before the deadline
         #expect(Self.sendRights(port) == 0)
         inbox.drawEnded()
+    }
+
+    @Test("one slow draw does not let the next fences go: the estimate rises halfway")
+    func oneSlowDraw() async throws {
+        let releases = Releases()
+        let inbox = try #require(RemoteLayerFenceInbox(sender: getpid()) { releases.record($0) })
+        let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name))
+        inbox.drawStarted()
+        try await Task.sleep(for: .milliseconds(100))
+        inbox.drawEnded()
+        // Estimate 50 ms; the main thread is idle: a fence 80 ms out is kept for it.
+        #expect(outbox.send(Self.fencePort(), number: 1, deadline: Self.deadline(in: 80)))
+        try await Task.sleep(for: .milliseconds(20))
+        let taken = inbox.take(through: 1)
+        #expect(taken.map(\.number) == [1])
+        taken.forEach { RemoteLayerFenceInbox.release($0.port) }
+        #expect(releases.fences.isEmpty)
+    }
+
+    @Test("a fence with less than a commit's time left is let go when the main thread takes it, not handed over")
+    func tooLateToCommit() throws {
+        let releases = Releases()
+        let inbox = try #require(RemoteLayerFenceInbox(sender: getpid()) { releases.record($0) })
+        let outbox = try #require(RemoteLayerFenceOutbox(service: inbox.name))
+        let late = Self.fencePort()
+        #expect(outbox.send(late, number: 1, deadline: Self.deadline(in: 0) + 500_000))  // 0.5 ms left
+        let early = Self.fencePort()
+        #expect(outbox.send(early, number: 2, deadline: Self.deadline(in: 500)))
+        let taken = inbox.take(through: 2)
+        #expect(taken.map(\.number) == [2])
+        taken.forEach { RemoteLayerFenceInbox.release($0.port) }
+        #expect(releases.fences == [1])
+        #expect(Self.sendRights(late) == 0)
+        #expect(Self.sendRights(early) == 0)
     }
 
     @Test("after a fence lapses, new ones go at once until the main thread takes again")

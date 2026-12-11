@@ -143,6 +143,12 @@ public final class RemoteLayerPaneView: NSView {
         CATransaction.commit()
     }
 
+    /// The helper let fence `fence` go (it could not draw it in time), or a new size went without a fence (nil): the
+    /// pictures it draws come without one, and are placed as they come.
+    func fenceReleased(_ fence: UInt64?) {
+        if let awaitedFence, awaitedFence <= fence ?? .max { self.awaitedFence = nil }
+    }
+
     /// Fenced resize `fence`: the helper's picture of this size shows in the same frame as the pane's, so it is placed
     /// for it now.
     func expectPicture(width: Double, height: Double, fence: UInt64) {
@@ -174,7 +180,8 @@ public final class RemoteLayerPaneView: NSView {
         lastAppearance = appearance
         let active = isActive
         lastActive = active
-        return .init(geometry: geometry, appearance: appearance, focused: window?.firstResponder === self, active: active)
+        // `canvas`: the picture is placed by `resized.canvasHeight` (``placePicture()``).
+        return .init(geometry: geometry, appearance: appearance, focused: window?.firstResponder === self, active: active, canvas: true)
     }
 
     private func currentGeometry() -> RemoteLayerMessage.Geometry? {

@@ -67,7 +67,7 @@ cmux checks the same thing from its side: after connecting, it refuses a helper 
 
 | `t` | Fields | Meaning |
 | --- | --- | --- |
-| `hello` | `version`, `geometry` (object), `appearance` (object), `focused`, `active` | The first message cmux sends, once the pane has a window and a size. `geometry` and `appearance` have the fields of the messages below, without `t`. |
+| `hello` | `version`, `geometry` (object), `appearance` (object), `focused`, `active`, `canvas` (optional) | The first message cmux sends, once the pane has a window and a size. `geometry` and `appearance` have the fields of the messages below, without `t`. `canvas: true`: cmux places a root layer larger than the pane by its top-left corner (see [The context](#the-context)); without it, keep your root layer the pane's size. |
 | `geometry` | `width`, `height`, `screenX`, `screenY`, `scale`, `fence` (optional) | The pane's size in points, its bottom-left corner in AppKit screen coordinates, and its screen's backing scale. Size your view to `width` x `height` and draw at `scale`. With `fence`, put the new size on screen in the commit that carries fence `fence` (see [Resizing in step](#resizing-in-step)), then answer `resized`. |
 | `appearance` | `dark`, `background`, `foreground`, `accent` | Light or dark, and the theme's colors as `#rrggbb`, so the helper can match the pane around it. |
 | `focus` | `focused` | The pane got or lost cmux's keyboard. |
@@ -88,9 +88,9 @@ cmux checks the same thing from its side: after connecting, it refuses a helper 
 
 | `t` | Fields | Meaning |
 | --- | --- | --- |
-| `ready` | `version`, `pid`, `name`, `fenceService` (optional) | The helper is up. Send it first. `name` names the tab until a `title` arrives. `fenceService` is the bootstrap name where you take resize fences; without it, cmux resizes the pane without waiting for you. |
+| `ready` | `version`, `pid`, `name`, `fenceInbox` (optional) | The helper is up. Send it first. `name` names the tab until a `title` arrives. `fenceInbox` is the bootstrap name where you take resize fences; without it, cmux resizes the pane without waiting for you. |
 | `resized` | `width`, `height`, `fence`, `canvasWidth`, `canvasHeight`, `committed` (all but the size optional) | You drew a `geometry`: your view is `width` x `height` points in a commit already sent at `committed` (`DispatchTime` uptime nanoseconds). `fence` is the fence that commit carried (or that you released because nothing changed); leave it out when you took none. `canvasWidth` x `canvasHeight` is your root layer's size when it is larger than the view (see [The context](#the-context)). Send it for every `geometry`, before a new `context`. |
-| `fenceReleased` | `fence` | You let fences up to `fence` go without drawing them: you could not draw them in time (see [Resizing in step](#resizing-in-step)). |
+| `fenceReleased` | `fence` | You let fence `fence` go without drawing it: you could not draw it in time (see [Resizing in step](#resizing-in-step)). One message per fence; it may come before older fences you still hold are answered. |
 | `context` | `id` | The Core Animation context cmux should show (see [The context](#the-context)). `0` shows nothing. Send it again whenever the id changes. |
 | `ack` | `seq` | Input up to and including `seq` has been handled. |
 | `cursor` | `name`, `png` (optional), `hotX`, `hotY` | The pointer's look over the pane. `name` is one of `arrow`, `iBeam`, `pointingHand`, `openHand`, `closedHand`, `crosshair`, `resizeLeftRight`, `resizeUpDown`, `operationNotAllowed`, `dragCopy`, `dragLink`, `contextualMenu`, `iBeamVertical`, `disappearingItem`, or `custom` with a base64 PNG in `png` and its hot spot in points. Unknown names show the arrow. |
@@ -114,12 +114,16 @@ What this means for a helper:
 - The window is never seen. Its alpha is 0, it ignores mouse events, it never becomes key or main. Its top-left corner
   sits at the pane's on screen, so it draws at that screen's scale and menus open where the person sees the view.
 - cmux puts the hosted layer's top-left corner at the pane's top-left corner and clips it to the pane. The root layer
-  can be the pane's `width` x `height` in points, or a canvas larger than the pane (`resized.canvasWidth`,
-  `canvasHeight`) with your view at its top left. The SDK's canvas is the size of the pane's screen and keeps that size
+  can be the pane's `width` x `height` in points, or, when `hello.canvas` is true, a canvas larger than the pane
+  (`resized.canvasWidth`, `canvasHeight`) with your view at its top left. An older cmux puts the root layer's
+  bottom-left corner at the pane's, so it would show a canvas's bottom instead of your view. The SDK's canvas is the size of the pane's screen and keeps that size
   while the pane resizes, so a resize never resizes the window (a round trip to the window server each frame), and the
   part of the pane your view has not reached yet shows the canvas's background. Either way, while a picture of an
   older size is on screen (you have not drawn the new one yet), its top-left corner stays put, so your content does
   not move; cmux knows your picture's size from `resized`.
+- cmux learns your canvas's size from `resized`, after the commit that changed it is on screen: when the canvas
+  changes size (the pane moved to a screen of another size), your picture can show for a frame where the old canvas's
+  top was.
 - If the id changes (the window was recreated, for example), send `context` again. cmux swaps the picture without
   an animation.
 
@@ -131,14 +135,14 @@ cut off or with a gap, and your content jumps as you catch up. cmux and the help
 Animation fence:
 
 1. The helper checks a Mach receive port in with the bootstrap server under a name of its own
-   (`com.cmuxterm.remote-layer.fence.<pid>.<random>`) and sends the name as `ready.fenceService`. It takes fences
+   (`com.cmuxterm.remote-layer.fence.<pid>.<random>`) and sends the name as `ready.fenceInbox`. It takes fences
    only from the process on the other end of its socket (the sender's audit token).
 2. For each new size, cmux makes a fence for its window's next commit (`-[CAContext createFencePort]`), sends the
    port to that name with a number, and then sends the `geometry` with that number in `fence`. The window server
    holds cmux's commit until a commit that carries the fence arrives.
-3. The helper takes the port, and in one transaction attaches it to its own context (`-[CAContext setFencePort:]`),
-   resizes, lays out and draws its view, commits and flushes. Then it releases its right to the port and answers
-   `resized` with the number. Both commits show in the same frame.
+3. The helper resizes, lays out and draws its view, then takes the port, attaches it to its own context
+   (`-[CAContext setFencePort:]`), releases its right to it, commits and flushes, and answers `resized` with the
+   number. Both commits show in the same frame.
 
 Steps 2 and 3 carry a deadline: a fence may hold cmux's frame only until the screen's next vsync that frame can make,
 less an eighth of a frame (at least 2 ms) for the window server to composite it. cmux never waits for the helper, and a
@@ -148,10 +152,11 @@ fence never makes cmux's frame late:
   on a thread of their own (the SDK's inbox does), not the main thread: let a fence go (release your right to it) when
   its deadline passes before you commit it, and at once when you cannot draw its size in time (you are still drawing
   an older size and a draw takes longer than what is left, or you let the last fence lapse and have not caught up).
-  Answer the fences you let go with `fenceReleased`, from that thread.
+  Answer each fence you let go with its own `fenceReleased`, from that thread.
 - Draw before you attach the fence, then attach, commit and flush: drawing inside the commit with the fence attached
   holds cmux's frame for the whole draw. Release your right to the fence right after attaching it; the commit holds its
-  own until the window server has it.
+  own until the window server has it. Attach a fence only with at least 1 ms left before its deadline (the commit and
+  flush take that long); let a closer one go instead.
 - A helper that gets several sizes before it draws again draws only the newest, with the newest fence still in time,
   and releases the older fences after that commit, so cmux's frames held on them show together with it.
 - A `geometry` without `fence` that comes in the same burst as fenced ones keeps the burst's newest fence.
@@ -163,7 +168,7 @@ fence never makes cmux's frame late:
   deadline): a fence without an answer 50 ms after the deadline that covers it starts (at most 100 ms after it was
   sent) is released (`-[CAContext invalidateFences]`), which shows every frame cmux holds (other panes' in that window
   too). cmux then sends no fence until the helper has answered it and the pane's size has held still for 300 ms.
-- A helper without `fenceService`, or one that cannot check a name in (a sandboxed app), gets no fences. cmux then
+- A helper without `fenceInbox`, or one that cannot check a name in (a sandboxed app), gets no fences. cmux then
   keeps its picture's top-left corner in place while it catches up.
 
 While cmux resizes the pane, the SDK puts the helper's window in AppKit's live resize: every view gets

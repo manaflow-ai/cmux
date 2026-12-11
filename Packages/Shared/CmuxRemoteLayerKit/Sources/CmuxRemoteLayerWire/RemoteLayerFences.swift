@@ -59,9 +59,10 @@ struct RemoteLayerFenceReceipt {
 /// helper's) when its deadline passes before the main thread takes it, and at once, without holding cmux at all, when
 /// the helper cannot draw in time: the main thread is still drawing an older size and the time a draw takes
 /// (``drawStarted()``, ``drawEnded()``) would end past the deadline, or the main thread let the last fence lapse and
-/// has not taken one since. `onReleased` gets the newest fence let go that way, on the inbox's thread.
+/// has not taken one since. `onReleased` gets each fence let go that way, on the inbox's thread (or the main thread's,
+/// for one that lapsed just before it took it).
 public final class RemoteLayerFenceInbox: Sendable {
-    /// The bootstrap name, for `ready.fenceService`.
+    /// The bootstrap name, for `ready.fenceInbox`.
     public let name: String
     private let core: Core
     private let source: any DispatchSourceMachReceive
@@ -164,16 +165,19 @@ public final class RemoteLayerFenceInbox: Sendable {
 
         static var now: UInt64 { DispatchTime.now().uptimeNanoseconds }
 
+        /// The least time a fence must have left to be handed to the main thread: its commit and flush come after.
+        static let commitAllowance: UInt64 = 1_000_000
+
         /// Fences came (the inbox's thread).
         func received() {
-            let newest: UInt64? = state.withLock { state in
+            let released: [UInt64] = state.withLock { state in
                 let now = Self.now
-                var released: UInt64?
+                var released: [UInt64] = []
                 for fence in drain(&state) {
                     // The size this fence names is drawn after the draw under way, if any, ends.
                     let start = state.drawingSince.map { max(now, $0 + state.drawTime) } ?? now
                     if state.behind || (fence.deadline != 0 && start + state.drawTime > fence.deadline) {
-                        Self.release(fence.port, as: fence.number, in: &state, newest: &released)
+                        Self.release(fence.port, as: fence.number, in: &state, into: &released)
                     } else if let old = state.held.updateValue(Held(port: fence.port, deadline: fence.deadline), forKey: fence.number) {
                         mach_port_deallocate(mach_task_self_, old.port)
                     }
@@ -181,35 +185,36 @@ public final class RemoteLayerFenceInbox: Sendable {
                 arm(state)
                 return released
             }
-            if let newest { onReleased(newest) }
+            released.forEach(onReleased)
         }
 
         /// The earliest deadline came (the inbox's thread): every fence past its deadline goes.
         func expire() {
-            let newest: UInt64? = state.withLock { state in
-                let newest = lapse(&state, at: Self.now)
-                if newest != nil { state.behind = true }
+            let released: [UInt64] = state.withLock { state in
+                let released = lapse(&state, before: Self.now)
+                if !released.isEmpty { state.behind = true }
                 arm(state)
-                return newest
+                return released
             }
-            if let newest { onReleased(newest) }
+            released.forEach(onReleased)
         }
 
         func take(through number: UInt64) -> [(number: UInt64, port: mach_port_t)] {
-            let (taken, lapsed): ([(number: UInt64, port: mach_port_t)], UInt64?) = state.withLock { state in
+            let (taken, lapsed): ([(number: UInt64, port: mach_port_t)], [UInt64]) = state.withLock { state in
                 for fence in drain(&state) {
                     if let old = state.held.updateValue(Held(port: fence.port, deadline: fence.deadline), forKey: fence.number) {
                         mach_port_deallocate(mach_task_self_, old.port)
                     }
                 }
                 state.behind = false
-                let lapsed = lapse(&state, at: Self.now)
+                // A fence with less than the commit's own time left would hold cmux past its deadline: it goes now.
+                let lapsed = lapse(&state, before: Self.now + Self.commitAllowance)
                 let numbers = state.held.keys.filter { $0 <= number }.sorted(by: >)
                 let taken = numbers.compactMap { fence in state.held.removeValue(forKey: fence).map { (fence, $0.port) } }
                 arm(state)
                 return (taken, lapsed)
             }
-            if let lapsed { onReleased(lapsed) }
+            lapsed.forEach(onReleased)
             return taken
         }
 
@@ -242,20 +247,20 @@ public final class RemoteLayerFenceInbox: Sendable {
             }
         }
 
-        /// Lets every fence whose deadline is past go; the newest of them.
-        private func lapse(_ state: inout State, at now: UInt64) -> UInt64? {
-            var newest: UInt64?
-            for (number, fence) in state.held where fence.deadline != 0 && fence.deadline <= now {
+        /// Lets every fence whose deadline is before `time` go; their numbers, oldest first.
+        private func lapse(_ state: inout State, before time: UInt64) -> [UInt64] {
+            var released: [UInt64] = []
+            for (number, fence) in state.held.sorted(by: { $0.key < $1.key }) where fence.deadline != 0 && fence.deadline <= time {
                 state.held[number] = nil
-                Self.release(fence.port, as: number, in: &state, newest: &newest)
+                Self.release(fence.port, as: number, in: &state, into: &released)
             }
-            return newest
+            return released
         }
 
-        private static func release(_ port: mach_port_t, as number: UInt64, in state: inout State, newest: inout UInt64?) {
+        private static func release(_ port: mach_port_t, as number: UInt64, in state: inout State, into released: inout [UInt64]) {
             mach_port_deallocate(mach_task_self_, port)
             state.released += 1
-            newest = max(newest ?? 0, number)
+            released.append(number)
         }
 
         /// The timer, at the earliest deadline still held.

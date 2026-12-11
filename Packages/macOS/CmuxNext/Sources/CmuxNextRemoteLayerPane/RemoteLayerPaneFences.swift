@@ -5,10 +5,16 @@ import Dispatch
 import os
 
 /// The fences a helper has answered, as the pane's channel reads them, off the main thread: a deadline that runs while
-/// the channel's message for an answer still waits for the main thread sees the answer. A fence is answered by the
-/// commit that carried it (`resized`) or by the helper letting it go (`fenceReleased`: it could not draw it in time).
+/// the channel's message for an answer still waits for the main thread sees the answer. A commit that carried a fence
+/// (`resized`) answers it and every older one (the helper releases those with that commit); the helper letting a fence
+/// go (`fenceReleased`: it could not draw it in time) answers that one only, which may come before older ones it still
+/// holds.
 nonisolated final class RemoteLayerFenceAnswers: Sendable {
     private struct Answers {
+        /// Every fence through this one is answered.
+        var through: UInt64 = 0
+        /// Fences after `through` the helper let go.
+        var above: Set<UInt64> = []
         var newest: UInt64 = 0
         var released = 0
     }
@@ -20,11 +26,22 @@ nonisolated final class RemoteLayerFenceAnswers: Sendable {
     /// How many answers were the helper letting fences go.
     var released: Int { answers.withLock { $0.released } }
 
-    /// The channel read an answer to fence `number`.
+    func isAnswered(_ number: UInt64) -> Bool {
+        answers.withLock { number <= $0.through || $0.above.contains(number) }
+    }
+
+    /// The channel read an answer to fence `number`: a commit that carried it, or the helper letting it go (`released`).
     func answered(_ number: UInt64, released: Bool = false) {
-        answers.withLock {
-            $0.newest = max($0.newest, number)
-            if released { $0.released += 1 }
+        answers.withLock { answers in
+            answers.newest = max(answers.newest, number)
+            if released {
+                answers.released += 1
+                if number > answers.through { answers.above.insert(number) }
+            } else {
+                answers.through = max(answers.through, number)
+            }
+            while answers.above.remove(answers.through + 1) != nil { answers.through += 1 }
+            answers.above = answers.above.filter { $0 > answers.through }
         }
     }
 
@@ -78,7 +95,7 @@ extension RemoteLayerFenceOutbox: RemoteLayerFenceSink {}
 /// A helper that keeps a fence anyway (a stopped process, a helper without the SDK's fence thread) must not hold cmux's
 /// window (a fence holds the whole window, not only the pane), so cmux has its own backstop:
 /// - Each fence is answered within ``limit`` of the deadline that covers it (the oldest unanswered fence's, then, once
-///   that one is answered, the newest's), at most twice ``limit`` after it was sent.
+///   that one is answered, the oldest one still unanswered), at most twice ``limit`` after it was sent.
 /// - A fence still unanswered then is invalidated, which shows every frame cmux holds, and no fence is sent until the
 ///   helper answered it and the pane's size held still for ``settle`` (the resize ended): a helper slower than the limit
 ///   holds cmux's window once per resize, never again and again while it catches up. The pane meanwhile resizes without
@@ -108,7 +125,7 @@ final class RemoteLayerPaneFences {
     private var timed: UInt64?
     /// The context the fences were made from, to release them when the helper misses one.
     private var source: (any RemoteLayerFenceSource)?
-    /// When each fence still unanswered was sent (uptime nanoseconds).
+    /// When each fence still unanswered, and each of the newest few, was sent (uptime nanoseconds).
     private var sentAt: [UInt64: UInt64] = [:]
     /// For the newest fences the helper's commits carried: how long after cmux sent each one the helper's commit went
     /// out (nanoseconds). cmux's own commit follows its send by the rest of its frame, so this bounds the hold.
@@ -128,14 +145,14 @@ final class RemoteLayerPaneFences {
     /// Nil when this size goes without one (the helper missed one, or the window has no context).
     func fence(from source: any RemoteLayerFenceSource, deadline: UInt64) -> UInt64? {
         if let missed {
-            guard settled, answers.latest >= missed else {
+            guard settled, answers.isAnswered(missed) else {
                 waitForQuiet()
                 return nil
             }
             self.missed = nil
         }
         // The pane moved to another window with a fence out: the old window's frame held on it shows now.
-        if let old = self.source, old.identity != source.identity, sent > answers.latest { old.invalidateFences() }
+        if let old = self.source, old.identity != source.identity, hasPending { old.invalidateFences() }
         let port = source.createFencePort()
         guard port != 0 else { return nil }
         let number = sent + 1
@@ -143,6 +160,8 @@ final class RemoteLayerPaneFences {
         // The sink releases the port when it cannot send it, so the window's commit is not held for nothing.
         guard sink.send(port, number: number, deadline: deadline) else { return nil }
         sent = number
+        // Answered ones go, but the newest few stay for ``resized(_:)``'s timing of the one a commit carried.
+        if sentAt.count > 64 { sentAt = sentAt.filter { !answers.isAnswered($0.key) || $0.key + 8 > number } }
         sentAt[number] = now
         self.source = source
         if timed == nil { time(number) }
@@ -155,16 +174,19 @@ final class RemoteLayerPaneFences {
     }
 
     /// The deadline for fence `number` came. Unanswered: every frame cmux holds is shown and fences stop until the helper
-    /// answers it. Answered, with newer fences out: the newest gets its own deadline.
+    /// answers it. Answered, with newer fences out: the oldest of them still unanswered gets its own deadline.
     private func check(_ number: UInt64) {
         timed = nil
         guard missed == nil else { return }
-        if answers.latest < number {
+        if !answers.isAnswered(number) {
             miss(number)
-        } else if sent > answers.latest {
-            time(sent)
+        } else if let next = sentAt.keys.filter({ $0 > number && !answers.isAnswered($0) }).min() {
+            time(next)
         }
     }
+
+    /// A fence sent and not answered yet.
+    private var hasPending: Bool { sentAt.keys.contains { !answers.isAnswered($0) } }
 
     private func miss(_ number: UInt64) {
         missed = number
@@ -218,7 +240,7 @@ final class RemoteLayerPaneFences {
         deadline.cancel()
         quiet.cancel()
         timed = nil
-        if sent > answers.latest { source?.invalidateFences() }
+        if hasPending { source?.invalidateFences() }
         source = nil
     }
 }
@@ -246,9 +268,9 @@ final class RemoteLayerPaneResizing {
     }
 
     /// The helper is up and named its fence service, or none.
-    func ready(fenceService: String?) {
+    func ready(fenceInbox: String?) {
         fences?.end()
-        fences = fenceService.flatMap(RemoteLayerFenceOutbox.init(service:)).map {
+        fences = fenceInbox.flatMap(RemoteLayerFenceOutbox.init(service:)).map {
             RemoteLayerPaneFences(sink: $0, answers: answers, clock: clock)
         }
     }

@@ -92,6 +92,48 @@ struct RemoteLayerPaneFencesTests {
         _ = inbox
     }
 
+    @Test func aNewerFenceLetGoBeforeAnOlderOneIsHeldStillLeavesTheOlderOneCovered() async throws {
+        let (inbox, outbox) = try Self.helperEnd()
+        let clock = ManualClock()
+        let answers = RemoteLayerFenceAnswers()
+        let fences = RemoteLayerPaneFences(sink: outbox, answers: answers, clock: clock)
+        let context = StandInContext()
+        #expect(fences.fence(from: context, deadline: Self.deadline()) == 1)
+        #expect(fences.fence(from: context, deadline: Self.deadline()) == 2)
+        // The helper's fence thread let fence 2 go while its main thread still holds fence 1 (then stops).
+        answers.answered(2, released: true)
+        #expect(answers.isAnswered(2))
+        #expect(!answers.isAnswered(1))
+        try await clock.waitForSleeper()
+        clock.advance(by: RemoteLayerPaneFences.limit)
+        try await RemoteLayerPaneSessionTests.until { context.invalidations == 1 }
+        #expect(fences.missed == 1)
+        // A commit that carried fence 1 answers it; fence 2 was answered already: every fence through 2 is.
+        answers.answered(1)
+        #expect(answers.isAnswered(1) && answers.isAnswered(2) && !answers.isAnswered(3))
+        inbox.take(through: 2).forEach { RemoteLayerFenceInbox.release($0.port) }
+    }
+
+    @Test func aFenceAnsweredInTimeHandsTheDeadlineToTheOldestStillOut() async throws {
+        let (inbox, outbox) = try Self.helperEnd()
+        let clock = ManualClock()
+        let answers = RemoteLayerFenceAnswers()
+        let fences = RemoteLayerPaneFences(sink: outbox, answers: answers, clock: clock)
+        let context = StandInContext()
+        for number in 1...3 { #expect(fences.fence(from: context, deadline: Self.deadline()) == UInt64(number)) }
+        // Fence 1 committed, fence 3 let go; fence 2 is still out when fence 1's deadline comes.
+        answers.answered(1)
+        answers.answered(3, released: true)
+        try await clock.waitForSleeper()
+        clock.advance(by: RemoteLayerPaneFences.limit)
+        // Fence 2 gets its own deadline, and misses it.
+        try await clock.waitForSleeper()
+        clock.advance(by: RemoteLayerPaneFences.limit)
+        try await RemoteLayerPaneSessionTests.until { context.invalidations == 1 }
+        #expect(fences.missed == 2)
+        inbox.take(through: 3).forEach { RemoteLayerFenceInbox.release($0.port) }
+    }
+
     @Test func aHelperStillBehindWhenTheResizeEndsGetsNoFence() async throws {
         let (inbox, outbox) = try Self.helperEnd()
         let clock = ManualClock()
@@ -201,7 +243,7 @@ struct RemoteLayerPaneFencesTests {
         let helper = try #require(launcher.helpers.first)
         try await RemoteLayerPaneSessionTests.until { helper.messages.contains { $0.type == "hello" } }
         let inbox = try #require(RemoteLayerFenceInbox(sender: getpid()))
-        helper.send(.ready(.init(pid: 42, name: "Stand In", fenceService: inbox.name)))
+        helper.send(.ready(.init(pid: 42, name: "Stand In", fenceInbox: inbox.name)))
         helper.send(.context(.init(id: 77)))
         try await RemoteLayerPaneSessionTests.until { session.phase == .running }
         let context = StandInContext()
@@ -317,6 +359,13 @@ struct RemoteLayerPaneFencesTests {
         #expect(view.picturePosition == CGPoint(x: 0, y: 20))
         view.pictureResized(width: view.bounds.width, height: height - 20, fence: 3, canvasHeight: nil)
         #expect(view.picturePosition == CGPoint(x: 0, y: 20))
+        // A fence the helper let go (or a size sent without one): its picture of that size comes without a fence, and
+        // is placed.
+        view.expectPicture(width: view.bounds.width, height: height - 30, fence: 4)
+        #expect(view.picturePosition == CGPoint(x: 0, y: 30))
+        helper.send(.fenceReleased(.init(fence: 4)))
+        helper.send(.resized(.init(width: view.bounds.width, height: height - 40, fence: nil)))
+        try await RemoteLayerPaneSessionTests.until { view.picturePosition == CGPoint(x: 0, y: 40) }
         // The comparison switch puts it back at the pane's bottom, as before.
         view.pinsPictureTop = false
         #expect(view.picturePosition == .zero)
@@ -327,12 +376,21 @@ struct RemoteLayerPaneFencesTests {
         let launcher = RemoteLayerPaneSessionTests.StandInLauncher()
         let (session, helper, window) = try await RemoteLayerPaneSessionTests.running(launcher)
         let context = StandInContext()
-        var bigger = try #require(session.view.hello()).geometry
+        let view = session.view
+        // cmux places a helper's canvas by its top left: the hello says so, and a helper without a canvas ignores it.
+        #expect(view.hello()?.canvas == true)
+        // A picture awaited for an earlier fenced size (from a helper run that had fences) ...
+        let height = view.bounds.height
+        view.expectPicture(width: view.bounds.width, height: height - 20, fence: 3)
+        var bigger = try #require(view.hello()).geometry
         bigger.height += 30
         session.sendGeometry(bigger, sizeChanged: true, fenceSource: context)
         try await RemoteLayerPaneSessionTests.until { helper.messages.contains { if case .geometry = $0 { true } else { false } } }
         #expect(context.made.isEmpty)
         #expect(session.report["fences"] as? Bool == false)
+        // ... is not awaited after a size sent without a fence: the plain picture that follows is placed.
+        helper.send(.resized(.init(width: view.bounds.width, height: height - 40, fence: nil)))
+        try await RemoteLayerPaneSessionTests.until { view.picturePosition == CGPoint(x: 0, y: 40) }
         window.close()
     }
 }

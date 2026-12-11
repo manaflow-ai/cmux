@@ -239,7 +239,7 @@ public final class RemoteLayerPaneSession {
         if sizeChanged, phase == .running, contextID != 0, let fence = resizing.fence(from: fenceSource(), deadline: deadline ?? DispatchTime.now().uptimeNanoseconds + 16_000_000) {
             geometry.fence = fence
             view.expectPicture(width: geometry.width, height: geometry.height, fence: fence)
-        }
+        } else if sizeChanged { view.fenceReleased(nil) }
         channel.send(.geometry(geometry))
     }
 
@@ -271,7 +271,7 @@ public final class RemoteLayerPaneSession {
                 return
             }
             if !ready.name.isEmpty { name = ready.name }
-            resizing.ready(fenceService: ready.fenceService)
+            resizing.ready(fenceInbox: ready.fenceInbox)
             onTitle?(tabTitle)
             view.showPhase(phase, name: name)
         case .context(let context):
@@ -286,12 +286,10 @@ public final class RemoteLayerPaneSession {
         case .resized(let resized):
             resizing.resized(resized)
             view.pictureResized(width: resized.width, height: resized.height, fence: resized.fence, canvasHeight: resized.canvasHeight)
-        case .cursor(let cursor):
-            view.applyCursor(cursor)
-        case .textState(let state):
-            view.textState = state
-        case .dragReply(let reply):
-            view.dragReply(reply)
+        case .fenceReleased(let released): view.fenceReleased(released.fence)
+        case .cursor(let cursor): view.applyCursor(cursor)
+        case .textState(let state): view.textState = state
+        case .dragReply(let reply): view.dragReply(reply)
         case .accessibilityTree(let tree):
             view.accessibility.update(tree.nodes, in: view)
         case .title(let title):
