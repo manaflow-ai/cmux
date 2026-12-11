@@ -4146,7 +4146,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             }
             shownTurns[turnID] = turn
         }
-        lateOut = late.count
+        // A tail reload looks at the last turn alone: what the rest of the list still waits for stands.
+        if !tail { lateOut = late.count }
         #if DEBUG
         benchLate = Set(late)
         #endif
