@@ -10,18 +10,29 @@ import Foundation
 /// - `close`: the tab `add` or `add-first` opened last closes.
 /// - `move`: the third pane's tabs reverse.
 /// - `many`: eight more panes of five tabs each (a 49 tab workspace).
+/// - `link-up`, `link-not-connected`, `link-reconnecting`, `link-offline`, `link-loading`,
+///   `link-signed-out`: the mock Mac's link as (+) sees it (`MockWorkspaceCreationBackend.blocked`);
+///   `CMUX_MOBILE_MOCK_LINK=<state>` sets it at launch.
 @MainActor
 public enum MockStripMac {
     public nonisolated static let prefix = "com.cmux.mock.strip."
-    public nonisolated static let actions = ["add", "add-first", "close", "move", "many"]
+    public nonisolated static let linkStates: [String: NewTabBlock] = [
+        "not-connected": .notConnected, "reconnecting": .reconnecting, "offline": .offline,
+        "loading": .loading, "signed-out": .signedOut,
+    ]
+    public nonisolated static let actions = ["add", "add-first", "close", "move", "many", "link-up"]
+        + linkStates.keys.sorted().map { "link-" + $0 }
     private static weak var store: AppStore?
+    private static weak var creation: MockWorkspaceCreationBackend?
     private static var opened: [String] = []
     private static var count = 0
 
     /// Listens for the test's notifications (once, with the mock strip on).
-    public static func start(_ store: AppStore) {
+    public static func start(_ store: AppStore, creation: MockWorkspaceCreationBackend? = nil) {
         guard self.store == nil, ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_STRIP"] == "1" else { return }
         self.store = store
+        self.creation = creation
+        if let state = ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_LINK"] { creation?.blocked = linkStates[state] }
         let center = CFNotificationCenterGetDarwinNotifyCenter()
         for action in actions {
             CFNotificationCenterAddObserver(center, nil, { _, _, name, _, _ in
@@ -34,6 +45,10 @@ public enum MockStripMac {
 
     /// Changes `ws-strip` as the Mac would, and publishes it as the Mac's list.
     public static func run(_ action: String) {
+        if action.hasPrefix("link-") {
+            creation?.blocked = linkStates[String(action.dropFirst("link-".count))]
+            return
+        }
         guard let store, var workspace = store.workspace(id: "ws-strip"), var layout = workspace.layout,
               !layout.screens.isEmpty else { return }
         var panes = layout.screens[0].panes

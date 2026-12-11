@@ -76,7 +76,7 @@ extension TerminalChatHandler {
     /// Whether this Mac's acpmux can end the agent terminal `tab` runs: the terminal is this Mac's own (acpmux
     /// signals only a process here) and the app runs an acpmux.
     static func endsAgent(of tab: TabModel, services: AppServices) -> Bool {
-        services.machines.daemons.contains { $0.isLocal && $0.store.tab(idOrResource: tab.id) === tab } && QuitAgents.environment(services) != nil
+        services.machines.daemons.contains { $0.isLocal && $0.store.tab(idOrResource: tab.id) === tab } && QuitAgents.known(services) != .some(nil) // a fact: no signature check (hang 40be171618)
     }
 
     /// Switch to Chat on a terminal whose chat cannot follow it. The chat takes the conversation: acpmux ends the

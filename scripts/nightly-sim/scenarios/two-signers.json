@@ -1,0 +1,56 @@
+{
+ "description": "Two signer Macs at once (NIGHTLY_NEXT_SLOTS=3): an older push builds on signer-a for 40 min, a newer push on signer-b for 20 min. The newer publishes first; the older one's final gate refuses to put an older build over it. Both publish jobs run under the publish lease, so there is no race and the feed never moves backwards.",
+ "runs": [
+  {
+   "id": "older",
+   "event": "push",
+   "sha": "2222222222222222222222222222222222222222",
+   "at": 0,
+   "jobs": {
+    "nightly-next-one": {
+     "duration": 40
+    }
+   }
+  },
+  {
+   "id": "newer",
+   "event": "push",
+   "sha": "3333333333333333333333333333333333333333",
+   "at": 2,
+   "jobs": {
+    "pick-nightly-next-signer": {
+     "result": "success",
+     "outputs": {
+      "host": "signer-b",
+      "pin": "[\"glaeda-trusted-next-signing\",\"signer-b\"]",
+      "attempt": "{run_attempt}",
+      "hedge_pin": ""
+     }
+    },
+    "nightly-next-one": {
+     "duration": 20
+    }
+   }
+  }
+ ],
+ "refs_timeline": [
+  {
+   "at": 2,
+   "ref": "heads/nightly-next",
+   "sha": "3333333333333333333333333333333333333333"
+  }
+ ],
+ "expect": {
+  "runs": {
+   "newer": {
+    "published": true
+   },
+   "older": {
+    "published": false,
+    "why_contains": [
+     "modelled gate"
+    ]
+   }
+  }
+ }
+}

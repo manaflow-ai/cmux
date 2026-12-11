@@ -22,11 +22,20 @@ extension LayoutModel {
     /// empties leaves the column). The screen's last pane leaves with
     /// the daemon's tree.
     ///
-    /// - Parameter pane: The pane whose last tab (or which) closes.
+    /// - Parameters:
+    ///   - pane: The pane whose last tab (or which) closes.
+    ///   - sizedByDaemon: The command that removes the pane carries `close_sizing`, so an atomic-close
+    ///     daemon equalizes its chain in the same commit. False for a pane a tab move empties
+    ///     (`move-tab`, `move-tab-to-workspace`): the daemon drops it without sizing, and the client
+    ///     sends the even sizes when it lands (#77094).
     /// - Returns: The pending close, for ``settlePaneClose(_:)`` or ``cancelPaneClose(_:)``; nil when
     ///   the pane is not shown, is zoomed, or nothing stays to take its space.
-    public func showPaneClose(_ pane: PaneID) -> PendingPaneClose? {
-        if let existing = paneCloses[pane], existing.handedOff { return LayoutSizingBatch.handOffClose(pane, existing: existing, in: self) }
+    public func showPaneClose(_ pane: PaneID, sizedByDaemon: Bool = true) -> PendingPaneClose? {
+        if let existing = paneCloses[pane], existing.handedOff {
+            let close = LayoutSizingBatch.handOffClose(pane, existing: existing, in: self)
+            paneCloses[pane]?.sizedByDaemon = sizedByDaemon
+            return close
+        }
         struct Request: Encodable { var pane: PaneID, layout: ScreenLayout, sizing: PaneCloseReply.Sizing }
         guard let screen = closableScreen(pane),
               let shown = PaneCloseReply.call("pane_close_show", Request(pane: pane, layout: screen.layout, sizing: closeSizing))?.shown
@@ -34,7 +43,8 @@ extension LayoutModel {
         let close = PendingPaneClose(pane: pane, successor: shown.successor, transaction: .make())
         paneCloseSequence += 1
         let affectedSplits = Set(shown.splits), affectedColumns = Set(shown.columns)
-        paneCloses[pane] = PaneCloseHold(transaction: close.transaction, sequence: paneCloseSequence, splits: affectedSplits, columns: affectedColumns)
+        paneCloses[pane] = PaneCloseHold(transaction: close.transaction, sequence: paneCloseSequence, sizedByDaemon: sizedByDaemon,
+                                         splits: affectedSplits, columns: affectedColumns)
         // The sizes this close leaves supersede sent sizes the daemon has not acknowledged yet for the
         // same splits and columns (an earlier close's flush): those apply after the closes in `overlaid`
         // and would hold the chain at the older sizes until their reply. Rust names them under the sizing.
@@ -192,6 +202,9 @@ struct PaneCloseHold {
     var settled = false
     /// Handed off by `TabCloseGuard` to the proceeding `showPaneClose(_:)` call without restoring the pane.
     var handedOff = false
+    /// The removing command carries `close_sizing` (an atomic-close daemon sizes the chain itself); false for
+    /// a pane a tab move empties, whose landing the client sizes as it does an un-shown close.
+    var sizedByDaemon = true
     /// Splits and columns affected by this close, preserved across handoff so superseded overrides still drop.
     var splits: Set<SplitID> = []
     var columns: Set<ColumnID> = []

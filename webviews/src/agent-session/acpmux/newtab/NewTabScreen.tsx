@@ -1,7 +1,10 @@
-import { SignInContext, useSignIn } from "../signIn";
+import { SignInContext, isHarnessUnsigned, shortUnsignedBrand, useSignIn } from "../signIn";
+import { openAccountsSwitcher, openAddAccount } from "../pickerOpeners";
+import { openModelSettings } from "../links";
+import { UnsignedTopStrip } from "../UnsignedTopStrip";
 import { runResumed, submitResumed } from "../composer/resumedSend";
 import type { ExtraFolderControl } from "../extraFolders";
-import { authBlocksSend, authText, useSessionAuth, authLoginText, authParty } from "../sessionAuth";
+import { authBlocksSend, authText, canSessionLogin, useSessionAuth, authLoginText, authParty } from "../sessionAuth";
 import { useWebSwapHold } from "../../../pages/shared/useWebSwapHold";
 import { WEB_SWAP_KEPT_TEXT } from "../../../pages/shared/webSwap";
 import { agentKey } from "../../shared/agentKey";
@@ -21,6 +24,7 @@ import { useScrollEdges } from "../../../ui/scrollEdges";
 import { MODIFIER_KEYS, useKeyStyleSettings, useListKeys } from "../../../ui/useListKeys";
 import type { ConnectKind } from "../environments";
 import { githubFolder, githubFolderRepo, isCloneFolder } from "../githubRepos";
+import { LocalCloneStart, type HeldCloneDraft } from "../localCloneStart";
 import { useSendAfterCheckout } from "../sendAfterCheckout";
 import { cloudRepositoryPick, cloudV2ChipFolder } from "../sourcePickerModel";
 import type { CloudMachine } from "../cloudMachines";
@@ -145,7 +149,6 @@ import { useComposerChrome } from "../composerChromeModel";
 import { useComposerSettings } from "../composerSettings";
 import { MarkdownField, type MarkdownFieldHandle } from "../MarkdownField";
 import { useInlineAttachments } from "../composer/inlineAttachments";
-import { SplitSurfaceDock, type SplitSurfaceId } from "./SplitSurfaceDock";
 import { ComposerFoot } from "../ComposerFoot";
 import { useRowFit } from "../composerRowFit";
 import { useMenuPressGuard } from "../menuPressGuard";
@@ -181,16 +184,18 @@ import { useHarnessesListed } from "../catalog";
 import { agentName } from "../agents";
 import { type NewTabStartFailure, StartFailure } from "./StartFailure";
 import { openHarnessesPage } from "../harnesses/harnessesPage";
+import { openAppLink, settingsLink } from "../links";
 import type { SuggestionOrder } from "./suggestionOrder";
 import { newTabComposerTrailingGapArm } from "./composerGap.experiment";
 import { newTabIconColumnArm } from "./iconColumn.experiment";
 import { elementBox, reportToastAvoidance } from "../toastAvoidance";
-import { githubIssueLink } from "../../../githubReferences";
 import { reportInputReadyWhenFocused } from "./inputReady";
+import { useSteadyRows } from "./useSteadyRows";
 import { rememberNewChatPlace } from "../lastNewChatPlace";
 import { KeyHint } from "../../../ui/KeyHint";
 import type { EvacuateState } from "../place/placeModel";
 import type { ComputerUsePlace } from "../computerUse/computerUseState";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
 
 /// A prompt stays in the page (the tab becomes the chat).
 /// Browser picks navigate the page's own tab by default; `beside` opens a new tab where links go
@@ -213,9 +218,6 @@ export type NewTabScreenActions = NewTabCommandActions & {
     attachments?: ComposerAttachment[],
     saved?: { peer?: string; cloudEnvironment?: string },
   ): unknown;
-  /// A lone GitHub issue URL starts the fix-from-link flow in a new worktree. `cwd` is the page's
-  /// picked project; it wins over the tab's inherited folder for checkout discovery.
-  onFixFromLink?(url: string, cwd?: string, harness?: string, model?: string): void | Promise<void>;
   /// An address the field or a row opens. Without `how` it navigates this page's own tab (Return, as in a
   /// browser's new tab: Lawrence 2026-11-11); `how.beside` (Option-Return, Option- or Cmd-click) opens a new tab.
   onOpen(url: string, how?: NewTabOpenHow): void;
@@ -283,10 +285,6 @@ export type NewTabScreenActions = NewTabCommandActions & {
   savedEnvironments?: SavedEnvironmentHost;
   /// New terminal / New browser tab (cx-ag5.7): the host replaces this tab with a blank one.
   onCreate?(kind: "terminal" | "browser"): void;
-  /// Open a split surface (File Viewer, Diff Viewer, History, Bookmarks, Tasks) in place.
-  onOpenSurface?(surface: SplitSurfaceId): void;
-  /// True when opened in a split pane (`NewTabPage.split`), which shows surface pills under the composer.
-  isSplit?: boolean;
   /// Now Playing player controls (`nowPlaying.command`); without it no player.
   onNowPlaying?(command: NowPlayingCommand): void;
   /// With `environments`, Run as (Persistent or Sandboxed, hq#3367); in Sandboxed, Enter hands the
@@ -356,6 +354,8 @@ type Props = NewTabScreenActions & {
   /// to the host on that click so Cloud can copy it (cloud.startChat copies only the pane's own folders,
   /// AgentPaneHandOff); the sending Return keeps its own gesture.
   onProjectPicked?(cwd: string): void;
+  /// The project the page shows now (none: no folder): the Cloud options are remembered per project.
+  onProjectShown?(project: string | undefined): void;
   onCloudMachinePicked?(machine: CloudMachine | undefined, peer?: string | null): void;
   /// The machine acpmux lists that the person last picked for a new chat (lastNewChatPlace.ts, cmux#46019):
   /// the page starts there until a place is picked.
@@ -416,8 +416,6 @@ type Props = NewTabScreenActions & {
   localPaths?(kind: DroppedKind, files: File[], gestureAt?: number): Promise<KnownPaths | undefined>;
   /// Saves files from the plus menu when the session has no chat upload yet.
   upload?(files: File[]): Promise<UploadResult>;
-  /// A fix-from-link request failed while the New Tab stays mounted.
-  fixError?: string;
   /// A start failed after the page became the chat (queued harness start, screenActions.ts): the page
   /// returns and shows the failure with Retry, as for a start failing while shown (App.tsx `startLeftNewTab`).
   startFailure?: Omit<NewTabStartFailure, "retry">;
@@ -529,10 +527,6 @@ export function NewTabScreen(props: Props) {
   const [picked, setPicked] = useState(false);
   // No folder (Leo 2026-10-18): no project or start folder until a folder pick.
   const [none, setNone] = useState(false);
-  const [fixing, setFixing] = useState(false);
-  useEffect(() => {
-    if (props.fixError) setFixing(false);
-  }, [props.fixError]);
   // Another machine acpmux lists, picked in the location row: the chat starts there (screenActions
   // onAsk `peer`), in a folder on it once picked.
   const [machine, setMachine] = useState<{ peer: string; folder?: string }>();
@@ -545,6 +539,20 @@ export function NewTabScreen(props: Props) {
   // choice drops it.
   const deferredGitHub = useRef<{ repo: string; candidates: string[] }>(undefined);
   const heldAsk = useRef<{ choice: number; ask: (folder: string) => void }>(undefined);
+  /// The held ask's prompt, shown with the clone as its first step while it waits (LocalCloneStart, cmux#76281): it
+  /// left the composer on Return. A checkout that does not land puts it back (`giveBackClone`).
+  const [heldClone, setHeldClone] = useState<HeldCloneDraft>();
+  const heldCloneRef = useRef<HeldCloneDraft | undefined>(undefined);
+  const showHeldClone = (draft: HeldCloneDraft | undefined) => {
+    heldCloneRef.current = draft;
+    setHeldClone(draft);
+  };
+  const giveBackClone = () => {
+    const held = heldCloneRef.current;
+    if (!held) return;
+    showHeldClone(undefined);
+    if (!(field.current?.value() ?? "").trim()) field.current?.type(held.text);
+  };
   // Latest askChat, so the held ask runs with the page as it is after the checkout lands.
   const askChatRef = useRef<(agent: string, prompt: string, cwd?: string, model?: string) => boolean | void>(
     () => undefined,
@@ -619,6 +627,10 @@ export function NewTabScreen(props: Props) {
   }, [pending]);
   const projectPending = pending && !reserveOver;
   const project = none ? undefined : (recent ?? seeded);
+  const reportProject = useEffectEvent((shown: string | undefined) => props.onProjectShown?.(shown));
+  useEffect(() => {
+    reportProject(project);
+  }, [project]);
   const field = useRef<MarkdownFieldHandle | null>(null);
   const shellEntryDraft = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
@@ -686,6 +698,7 @@ export function NewTabScreen(props: Props) {
     allowImages: snapshot.summary?.promptCapabilities?.image !== false,
     dropZone: () => fieldElement()?.closest(".acpmux-main") ?? null,
     dropTarget: () => fieldElement()?.closest(".nt-box") ?? null,
+    dropField: () => field.current,
     locked: () => props.cloudStarting === true,
     // Shell mode is a terminal and takes no attachment: the paste stays text.
     pasteTarget: (target) => (!shell && fieldElement()?.contains(target) ? { uploads: false } : undefined),
@@ -815,7 +828,7 @@ export function NewTabScreen(props: Props) {
   const openSetup = useCallback((empty = false) => {
     if (onSetup.current)
       onSetup.current((agent) => resumeSend(() => continueAfterSetup.current(agent, undefined, empty === true)));
-    else openHarnessesPage();
+    else if (!openHarnessesPage()) openAppLink(settingsLink("models"));
   }, []);
   const wholeSelection = useRef(false);
   const composing = useRef(false);
@@ -834,7 +847,9 @@ export function NewTabScreen(props: Props) {
     [snapshot.catalog],
   );
   // A saved environment picked names where the chat starts (askInEnvironment).
-  const saved = useSavedEnvironments(props.environments ? props.savedEnvironments : undefined);
+  // Saved Environments are cmux Cloud's: none while it is off by release flag.
+  const cloudOn = useReleaseFlag("cloudRelease");
+  const saved = useSavedEnvironments(props.environments && cloudOn ? props.savedEnvironments : undefined);
   const environment = saved.picked;
   // `/customize` changes this machine's cmux: refused when the chat starts elsewhere. Read when a
   // command runs, so the ref is written in an effect, never in render.
@@ -935,11 +950,6 @@ export function NewTabScreen(props: Props) {
   // in home, which the pane refuses ("This folder is outside the folders this pane may use",
   // cmux#40938). No folder sends none; the host uses its own start folder.
   const chatFolder = environment ? (environment.kind === "local" ? environment.folder : undefined) : askFolder;
-  // Issue fixes never take the tab's home or private agent-home as a checkout pick. No folder lets
-  // the host search only its approved local checkout roots.
-  const fixFolder = [project, askFolder].find(
-    (folder) => folder && !homeOrAbove(folder) && !isAgentHome(folder) && !isCloneFolder(folder),
-  );
   // The environment card checks the chip's folder, else the tab's own project (never home ~ or an
   // inherited private agent-home).
   const envFolder = none
@@ -1167,8 +1177,9 @@ export function NewTabScreen(props: Props) {
     // 2026-10-30: "I should be always able to satrt new
     // CHATS"): it has no deadline and can take many seconds on a busy daemon; the turn reports a
     // missing sign-in itself.
-    if (authBlocksSend(targetAuth)) {
+    if (authBlocksSend(targetAuth) || healthUnsignedForSend) {
       setSignInAsked(true);
+      openAddAccount();
       return false;
     }
     if (command.intercept(prompt, agent, attachments.length)) return false;
@@ -1182,8 +1193,14 @@ export function NewTabScreen(props: Props) {
       const github =
         deferredGitHub.current?.repo === checkoutRepo ? deferredGitHub.current : { repo: checkoutRepo, candidates: [] };
       const choice = newWorktreeHere(localAskFolder, github);
-      if (choice !== undefined)
+      if (choice !== undefined) {
         heldAsk.current = { choice, ask: (folder) => void askChatRef.current(agent, prompt, folder, model) };
+        // The prompt shows as sent, with the clone as its step; files stay in the composer, so the prompt does too.
+        if (prompt.trim() && attachments.length === 0 && reading.length === 0) {
+          showHeldClone({ text: prompt, attachments: [], repo: checkoutRepo });
+          field.current?.type("");
+        }
+      }
       return false;
     }
     if (cloudMode && !machine && props.onCloud) {
@@ -1310,6 +1327,7 @@ export function NewTabScreen(props: Props) {
   const {
     auth: targetAuth,
     drawn: drawnAuth,
+    pending: targetAuthPending,
     recheck: recheckTarget,
   } = useSessionAuth(
     authQuery,
@@ -1318,6 +1336,34 @@ export function NewTabScreen(props: Props) {
     parentSignIn?.authRefresh,
     parentSignIn?.authObservation,
   );
+  const localHarnessFamily =
+    snapshot.catalog.find((entry) => entry.id === localHarness)?.family ??
+    chipPick.family ??
+    (localHarness ? agentKey(localHarness) : undefined);
+  const hasActiveFamilyRoute = Boolean(
+    (localHarnessFamily && parentSignIn?.activeFamilyRoutes?.has(localHarnessFamily)) ||
+    (localHarness && parentSignIn?.activeFamilyRoutes?.has(localHarness)),
+  );
+  const healthUnsignedForSend =
+    !offMachine &&
+    !remoteTarget &&
+    Boolean(localHarness) &&
+    isHarnessUnsigned(localHarness, targetAuth, parentSignIn?.harnessAuth, {
+      ...(localHarnessFamily ? { accountFamily: localHarnessFamily } : {}),
+      pending: targetAuthPending,
+      hasActiveRoute: hasActiveFamilyRoute,
+      local: true,
+    });
+  const healthUnsignedDrawn =
+    !offMachine &&
+    !remoteTarget &&
+    Boolean(localHarness) &&
+    isHarnessUnsigned(localHarness, drawnAuth, parentSignIn?.harnessAuth, {
+      ...(localHarnessFamily ? { accountFamily: localHarnessFamily } : {}),
+      pending: targetAuthPending,
+      hasActiveRoute: hasActiveFamilyRoute,
+      local: true,
+    });
 
   // The Ask row names the agent Return asks and, once the catalog lists it, the chip's model —
   // following Cloud's own picker when Cloud or Auto is active so it always matches the model chip.
@@ -1498,17 +1544,6 @@ export function NewTabScreen(props: Props) {
   /// acts on the text as typed, as the chat composer sends it (`agentText`).
   /// Parsed once per value change, not per render.
   const typed = useMemo(() => (readyField ? readyField.agentText(text) : text), [text, readyField]);
-  const fixFromLink = useMemo(
-    () =>
-      !shell &&
-      !machine &&
-      !environment &&
-      (props.runMode?.mode ?? "persistent") === "persistent" &&
-      attachments.length === 0
-        ? githubIssueLink(typed)
-        : undefined,
-    [typed, shell, machine, environment, props.runMode?.mode, attachments.length],
-  );
   const profiles = props.onOpenInProfile && props.onOpenInNewProfile ? omnibar.profiles : undefined;
   // The omnibar's agent sources (launchRows.ts): folders and agents it starts. A typed path's folder
   // listing answers later (omnibarReads.ts), never in the keystroke's turn.
@@ -1561,7 +1596,7 @@ export function NewTabScreen(props: Props) {
   // An address (a path, a URL) is never a prompt: its rows stay whatever the text names.
   // Staged or still-reading files go to an agent: only Ask rows stay (screenModel attachedRows).
   // So does a blue skill or command (`/emil-color`, `use /emil-color now`): screenModel commandRows.
-  const offered = profilePick
+  const offeredNow = profilePick
     ? suggested
     : attachments.length > 0 || reading.length > 0
       ? attachedRows(suggested)
@@ -1570,6 +1605,26 @@ export function NewTabScreen(props: Props) {
         : toolMentionsIn(text).length > 0 && !isAddress(typed.trim(), home, commandNames.leading)
           ? suggested.filter((row) => row.type === "ask" || row === exactRow)
           : suggested;
+  // The rows hold still while the text is the same (steadyRows.ts; Leo 2026-12-08: "the composer
+  // search area seems to sometimes have these errant suggestions flicker in and out of suggestion"):
+  // a row whose source drops it stays a second, and a new one comes in under the highlighted row.
+  const steadyQuery = [
+    typed,
+    profilePick?.url ?? "",
+    touched,
+    shell,
+    commandTyping,
+    usingCommand,
+    attachments.length,
+    reading.length,
+  ].join("\u0000");
+  // The row the person highlighted, else the row Return takes among the rows shown.
+  const offered = useSteadyRows(
+    offeredNow,
+    steadyQuery,
+    rowKey,
+    selected !== undefined && selected !== NO_ROW ? selected : steadyHighlight,
+  );
   const rows = text !== dismissed ? offered : NO_ROWS;
   // New host tabs or pages can shorten the rows under a highlight.
   // A highlighted row that went away (tab closed) hands Return back to the top row.
@@ -1599,7 +1654,31 @@ export function NewTabScreen(props: Props) {
   // What the page draws: while the start folder's check runs, the last verdict for this harness (sessionAuth.ts
   // `drawn`), so an adopted spare's first frame has its sign-in line. Only `targetAuth` holds a send.
   const targetAuthText = authText(drawnAuth, t);
-  const signedOut = authBlocksSend(drawnAuth);
+  const signedOut = authBlocksSend(drawnAuth) || healthUnsignedDrawn;
+  useEffect(() => {
+    setSignInAsked(false);
+  }, [localHarness, signedOut]);
+  useEffect(() => {
+    if (!signedOut) return;
+    let last = 0;
+    const onReturn = () => {
+      if (document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (now - last < 1000) return;
+      last = now;
+      if (parentSignIn?.recheckAuth) parentSignIn.recheckAuth();
+      else {
+        recheckTarget();
+        parentSignIn?.recheckHealth?.();
+      }
+    };
+    window.addEventListener("focus", onReturn);
+    document.addEventListener("visibilitychange", onReturn);
+    return () => {
+      window.removeEventListener("focus", onReturn);
+      document.removeEventListener("visibilitychange", onReturn);
+    };
+  }, [signedOut, parentSignIn, recheckTarget]);
   /// Signed-out fix: the agent's own login in a terminal tab on this Mac (same as the model chip's Sign In),
   /// else the host's account sign-in; none for a chat elsewhere.
   const signedOutAgent = drawnAuth?.harness ?? localHarness;
@@ -2072,7 +2151,7 @@ export function NewTabScreen(props: Props) {
     if (created.current) return;
     created.current = true;
     // An empty chat in that folder, never via askChat, whose staged files and picked place belong to the prompt. Files stay in the field.
-    if (authBlocksSend(targetAuth)) {
+    if (authBlocksSend(targetAuth) || healthUnsignedForSend) {
       created.current = false;
       setSignInAsked(true);
       return;
@@ -2106,6 +2185,7 @@ export function NewTabScreen(props: Props) {
     const held = heldAsk.current;
     setHeldReady(undefined);
     heldAsk.current = undefined;
+    showHeldClone(undefined);
     if (folder) held?.ask(folder);
   });
   /// A Cloud start is out (`cloudStarting`): dictation writes nothing, as typing doesn't.
@@ -2437,6 +2517,10 @@ export function NewTabScreen(props: Props) {
     // so the chip read the folder and the Cloud chat started in none.
     const cwd = typedCwd === undefined ? undefined : pickedFolderPath(typedCwd, home);
     placePicked.current = true;
+    if (!repository && heldAsk.current) {
+      heldAsk.current = undefined;
+      giveBackClone();
+    }
     setLocalGitHubPick(cwd && repository ? { cwd, name: repository } : undefined);
     // A folder here moves the chat off another machine onto This Mac, for the next new chat too.
     if (machine) rememberNewChatPlace({ kind: "local" });
@@ -2467,6 +2551,10 @@ export function NewTabScreen(props: Props) {
   // after a folder pick (the picker returns no focus itself).
   const pickMachine = (next?: { peer: string; folder?: string }) => {
     placePicked.current = true;
+    if (heldAsk.current) {
+      heldAsk.current = undefined;
+      giveBackClone();
+    }
     setLocalGitHubPick(undefined);
     // The next new chat, here or in a new workspace, starts on this machine too (cmux#46019).
     rememberNewChatPlace(next ? { kind: "machine", peer: next.peer } : { kind: "local" });
@@ -2582,8 +2670,10 @@ export function NewTabScreen(props: Props) {
     if (github) setLocalGitHubPick({ name: github.repo });
     // A later choice replaced this checkout: drop its pick still awaiting a folder, so Send never
     // stays held behind an unwanted checkout (e.g. a saved environment chosen meanwhile).
-    const dropReplaced = () =>
+    const dropReplaced = () => {
+      if (held()) giveBackClone();
       setLocalGitHubPick((pick) => (pick && !pick.cwd && pick.name === github?.repo ? undefined : pick));
+    };
     // The ask Return held for this checkout, if still the held one.
     const held = () => heldAsk.current?.choice === choice;
     void onNewWorktree(cwd, github).then(
@@ -2593,14 +2683,20 @@ export function NewTabScreen(props: Props) {
           pickProject(folder, github?.repo);
           if (held()) setHeldReady(folder);
         } else {
-          if (held()) heldAsk.current = undefined;
+          if (held()) {
+            heldAsk.current = undefined;
+            giveBackClone();
+          }
           setLocalGitHubPick(undefined);
         }
       },
       (error: unknown) => {
         console.warn("agent pane: New Worktree failed", error);
         if (choice !== projectChoice.current) return dropReplaced();
-        if (held()) heldAsk.current = undefined;
+        if (held()) {
+          heldAsk.current = undefined;
+          giveBackClone();
+        }
         setLocalGitHubPick(undefined);
         // retry-prompt-ok: New Worktree makes a git worktree and branch on disk; the person chooses to again.
         setWorktreeError({ retry: () => void newWorktreeHere(cwd, github) });
@@ -2865,32 +2961,49 @@ export function NewTabScreen(props: Props) {
           {/* Send: a click does what Return does (a prompt, a row, or a shell command). Cards draws
               none, as Aside's New Tab: Return sends. Its glyph is Return's: the arrow for a prompt,
               the row's own glyph for a command, an address or a switch. */}
-          {!pill && (
-            <button
-              type="button"
-              className={
-                text.trim() || attachments.length || reading.length
-                  ? "acpmux-send acpmux-send-ready nt-send"
-                  : "acpmux-send nt-send"
-              }
-              aria-label={returnAction ? returnLabel(nt, returnAction) : t("composer.send")}
-              title={returnAction ? `${returnLabel(nt, returnAction)} (↩)` : t("composer.sendTooltip")}
-              data-returns={returnAction?.type}
-              // While dictating, Send ends the session and sends what it heard.
-              disabled={!listening && !text.trim() && attachments.length === 0 && reading.length === 0}
-              data-starting={starting !== undefined ? "" : undefined}
-              onClick={send}
-            >
-              {/* While the chat starts (`starting`), in Send's own box: nothing else moves. */}
-              {starting !== undefined ? (
-                <Spinner size={14} loading />
-              ) : returnAction ? (
-                <Icon name={rowGlyphName(returnAction)} size={14} />
-              ) : (
-                <ArrowUpIcon />
-              )}
-            </button>
-          )}
+          {!pill &&
+            (() => {
+              const sendAuthBlocked = signedOut && !returnAction && !shell;
+              const hasContent = Boolean(text.trim() || attachments.length || reading.length);
+              return (
+                <button
+                  type="button"
+                  className={
+                    !sendAuthBlocked && hasContent ? "acpmux-send acpmux-send-ready nt-send" : "acpmux-send nt-send"
+                  }
+                  aria-label={returnAction ? returnLabel(nt, returnAction) : t("composer.send")}
+                  title={
+                    sendAuthBlocked
+                      ? (targetAuthText ?? t("composer.sendTooltip"))
+                      : returnAction
+                        ? `${returnLabel(nt, returnAction)} (↩)`
+                        : t("composer.sendTooltip")
+                  }
+                  data-returns={returnAction?.type}
+                  aria-disabled={sendAuthBlocked || undefined}
+                  // While dictating, Send ends the session and sends what it heard.
+                  disabled={!sendAuthBlocked && !listening && !hasContent}
+                  data-starting={starting !== undefined ? "" : undefined}
+                  onClick={() => {
+                    if (sendAuthBlocked) {
+                      setSignInAsked(true);
+                      if (!openAddAccount()) signInNow?.();
+                      return;
+                    }
+                    send();
+                  }}
+                >
+                  {/* While the chat starts (`starting`), in Send's own box: nothing else moves. */}
+                  {starting !== undefined ? (
+                    <Spinner size={14} loading />
+                  ) : returnAction ? (
+                    <Icon name={rowGlyphName(returnAction)} size={14} />
+                  ) : (
+                    <ArrowUpIcon />
+                  )}
+                </button>
+              );
+            })()}
         </span>
       </div>
     </ChromeArea>
@@ -2955,41 +3068,20 @@ export function NewTabScreen(props: Props) {
         ref={setComposer}
         className="nt-composer"
         data-focused={boxFocused ? "" : undefined}
+        data-unsigned-strip={signedOut ? "" : undefined}
         data-cloud-starting={props.cloudStarting === true ? "true" : undefined}
         data-trailing-gap={trailingGap}
         data-icon-column={iconColumn}
         data-attachment-view={attachmentView}
       >
-        {signedOut ? (
-          // Signed out: say so before sending, say what to do first after a try, and offer the two fixes
-          // in place (first-run findings row 5).
-          <div className="acpmux-composer-remote-note nt-signed-out" role="alert">
-            <span className="nt-signed-out-text">
-              {signInAsked && signInFirst ? <strong>{signInFirst}</strong> : null}
-              {signInAsked && signInFirst ? " " : null}
-              {targetAuthText}
-            </span>
-            <span className="nt-signed-out-actions">
-              {signInNow && (
-                <button type="button" className="acpmux-trust-ask-action" onClick={signInNow}>
-                  {authLoginText(drawnAuth, t)}
-                </button>
-              )}
-              <button type="button" className="acpmux-trust-ask-action" onClick={() => openSetup()}>
-                {t("auth.useAnotherAgent")}
-              </button>
-            </span>
-          </div>
-        ) : (
-          starting !== undefined && (
-            // Read out, not drawn: a visible line pushed the card while the chat started (Leo, 2026-11-01:
-            // "then the stupid bad layout shift"). Send's spinner shows the start.
-            <output className="acpmux-hidden-label">
-              {t("switch.starting", {
-                agent: snapshot.catalog.find((entry) => entry.id === starting)?.name ?? starting,
-              })}
-            </output>
-          )
+        {!signedOut && starting !== undefined && (
+          // Read out, not drawn: a visible line pushed the card while the chat started (Leo, 2026-11-01:
+          // "then the stupid bad layout shift"). Send's spinner shows the start.
+          <output className="acpmux-hidden-label">
+            {t("switch.starting", {
+              agent: snapshot.catalog.find((entry) => entry.id === starting)?.name ?? starting,
+            })}
+          </output>
         )}
         {props.startNotice}
 
@@ -3042,6 +3134,7 @@ export function NewTabScreen(props: Props) {
         {props.cloudHint && props.runMode && props.runMode.mode !== "cloud" && (
           <CloudChatHint onUse={() => pickRunMode("cloud")} onClose={props.cloudHint.onClose} />
         )}
+        {heldClone && <LocalCloneStart draft={heldClone} />}
         {!pill && <div className="nt-above">{folderStrip}</div>}
         <div
           ref={setBox}
@@ -3051,8 +3144,51 @@ export function NewTabScreen(props: Props) {
           // so nothing scrolls under it to blur.
           data-host-glass="popover"
           data-focused={boxFocused ? "" : undefined}
+          data-unsigned-strip={signedOut ? "" : undefined}
           inert={props.cloudStarting === true}
         >
+          {signedOut &&
+            (() => {
+              const party = authBlocksSend(drawnAuth) && drawnAuth ? authParty(drawnAuth, t) : undefined;
+              const isPlainLocalLogin =
+                !authBlocksSend(drawnAuth) || (drawnAuth?.state === "signedOut" && party?.kind === "login");
+              const isRouteAuthNeeded = drawnAuth?.state === "routeAuthNeeded" || party?.kind === "route";
+              const routeCanTerminalLogin = isRouteAuthNeeded && canSessionLogin(drawnAuth);
+              const brand = shortUnsignedBrand(signedOutAgent, party?.kind === "login" ? party.agent : undefined);
+              const preferFallback = party?.kind === "cmux" || party?.kind === "apiKey" || isRouteAuthNeeded;
+              const actionLabel =
+                isRouteAuthNeeded && !routeCanTerminalLogin
+                  ? "Switch account"
+                  : preferFallback
+                    ? authLoginText(drawnAuth, t)
+                    : t("picker.addAccount");
+              const onFallbackAction =
+                isRouteAuthNeeded && !routeCanTerminalLogin
+                  ? () => {
+                      if (!openAccountsSwitcher() && !openAddAccount()) openModelSettings();
+                    }
+                  : signInNow;
+              const lead =
+                signInAsked && signInFirst
+                  ? signInFirst
+                  : isPlainLocalLogin && brand
+                    ? `No ${brand} account connected.`
+                    : undefined;
+              const detail =
+                isPlainLocalLogin && brand
+                  ? "Add an account to send messages."
+                  : (targetAuthText ?? "Add an account to send messages.");
+              return (
+                <UnsignedTopStrip
+                  className="nt-signed-out"
+                  {...(lead ? { lead } : {})}
+                  detail={detail}
+                  actionLabel={actionLabel}
+                  preferFallback={preferFallback}
+                  {...(onFallbackAction ? { onFallbackAction } : {})}
+                />
+              );
+            })()}
           {/* Drawn out of the card's glass, above it, as the chat composer's (backdropLayer.tsx). */}
           {(commandsOpen || emoji.menu) && (
             <ComposerListAnchor box={box} inert={props.cloudStarting === true}>
@@ -3236,33 +3372,6 @@ export function NewTabScreen(props: Props) {
             )}
             {split && pickers}
           </div>
-          {fixFromLink && props.onFixFromLink && (
-            <div className="nt-fix-actions">
-              <button
-                type="button"
-                className="nt-fix-chip"
-                disabled={fixing}
-                onMouseDown={(event) => event.stopPropagation()}
-                onClick={() => {
-                  if (fixing) return;
-                  setFixing(true);
-                  void Promise.resolve()
-                    .then(() => props.onFixFromLink?.(fixFromLink.url, fixFolder, harness, chipModel))
-                    .then(
-                      () => setFixing(false),
-                      () => setFixing(false),
-                    );
-                }}
-              >
-                {t("worktree.fixFromLink")}
-              </button>
-              {props.fixError && (
-                <p className="nt-fix-error" role="alert">
-                  {props.fixError}
-                </p>
-              )}
-            </div>
-          )}
           {dropHost && (
             <DropOverlay state={drop} onLanded={dropLanded} container={dropHost} landingTarget={dropLandingTarget} />
           )}
@@ -3328,9 +3437,6 @@ export function NewTabScreen(props: Props) {
           </div>
           {props.above !== undefined && <div className="nt-above-room">{props.above}</div>}
           {composerCard}
-          {props.isSplit && !props.history ? (
-            <SplitSurfaceDock onOpenSurface={props.onOpenSurface} onCreate={props.onCreate} />
-          ) : null}
           {props.notice}
           {environmentPanel}
         </>
@@ -3345,9 +3451,6 @@ export function NewTabScreen(props: Props) {
             minimal && <div className="nt-composer-room" />
           )}
           {composerCard}
-          {props.isSplit && !props.history ? (
-            <SplitSurfaceDock onOpenSurface={props.onOpenSurface} onCreate={props.onCreate} />
-          ) : null}
           {props.notice}
           {environmentPanel}
           {widgetGrid}
@@ -3468,6 +3571,7 @@ export function NewTabScreen(props: Props) {
           ...parentSignIn,
           signedOut: offMachine || remoteTarget ? {} : parentSignIn.signedOut,
           sessionAuth: drawnAuth,
+          authPending: targetAuthPending,
           recheckSession: recheckTarget,
           loginSession: () => parentSignIn.loginSession?.(drawnAuth),
         }
@@ -3515,6 +3619,13 @@ function ownsKeys(element: Element): boolean {
 
 /// The rows of closed suggestions: one list, so what reads `rows` sees no change.
 const NO_ROWS: ScreenRow[] = [];
+
+/// The row Return takes among the rows shown (`defaultSelection`), as a key: what the steady rows
+/// keep still when no row is highlighted by hand.
+function steadyHighlight(shown: readonly ScreenRow[]): string | undefined {
+  const row = shown[defaultSelection(shown as ScreenRow[])];
+  return row ? rowKey(row) : undefined;
+}
 
 /// A selection that matches no row's key.
 const NO_ROW = "";

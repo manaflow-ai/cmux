@@ -8,9 +8,17 @@ cloud-journey's --model stub setup, for a chat that moves: no real model and no 
     last_refresh, so Codex never refreshes it against OpenAI;
   - config.toml pointed at the stub by codex_stub_config.py, the program cloud-journey runs (CODEX_STUB_CONFIG).
 
+  codex-stub-home.py pick-home HOME WORK  print the folder the stub's Codex goes in: HOME/.codex, unless that holds a
+                                         real login or config (then WORK/codex-home)
   codex-stub-home.py local HOME LOGDIR   start the stub on this Mac and fill HOME (a CODEX_HOME); prints "port PORT pid PID"
+  codex-stub-home.py claude-remote       the same for Claude Code: the stub, and ~/.claude/settings.json pointing at it
+                                         (ANTHROPIC_BASE_URL on the machine's own port, an apiKeyHelper that prints a made-up key)
   codex-stub-home.py remote              print a sh program that does the same on a Cloud machine, in /home/cmux/.codex
                                          (run it with `cmux vm exec MACHINE -- sh -c PROGRAM`; it prints "@@port PORT")
+  codex-stub-home.py cloud-login APP     the same made-up sign-in, imported as a Cloud-serving `chatgpt-plan` connection
+                                         into the acpmux home in ACPMUX_HOME (routes beside CMUX_NEXT_CONFIG_FILE), before
+                                         the app starts; prints "cloud-login ok {...}" or "cloud-login refused CODE: WHY"
+  codex-stub-home.py bridge-login        emit the synthetic Codex credential for the standalone Cloud bridge command
 """
 import base64
 import json
@@ -33,13 +41,40 @@ def auth_json(seed: str = "") -> str:
     seed = seed or secrets.token_hex(16)
     now = datetime.now(timezone.utc)
     b64 = lambda o: base64.urlsafe_b64encode(json.dumps(o, separators=(",", ":")).encode()).decode().rstrip("=")
-    claims = {"email": "journey-stub@cmux.invalid", "exp": int((now + timedelta(days=30)).timestamp()),
+    # aud: the Codex CLI client id, which acpmux's chatgpt.import requires of an id_token (chatgpt/import.rs).
+    # sub: acpmux's id_token reader refuses a token with none (chatgpt/jwt.rs NoSubject; cloud-move-matrix run 48451245315).
+    claims = {"sub": f"journeystub|{seed[:8]}", "email": "journey-stub@cmux.invalid", "aud": ["app_EMoamEEZ73f0CkXaXp7hrann"], "exp": int((now + timedelta(days=30)).timestamp()),
               "https://api.openai.com/auth": {"chatgpt_plan_type": "pro", "chatgpt_account_id": "acct_journeystub",
                                               "chatgpt_user_id": f"user_{seed[:8]}"}}
     jwt = lambda extra: f"{b64({'alg': 'none', 'typ': 'JWT'})}.{b64({**claims, **extra})}.journeystub"
     return json.dumps({"OPENAI_API_KEY": None, "tokens": {"id_token": jwt({}), "access_token": jwt({"jti": f"journeystub-{seed}"}),
                        "refresh_token": f"journeystub-refresh-{seed}", "account_id": "acct_journeystub"},
                        "last_refresh": now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z"})
+
+
+def is_stub_auth(path: Path) -> bool:
+    """An auth.json this file wrote: its made-up account (auth_json), never a person's sign-in."""
+    try:
+        tokens = json.loads(path.read_text()).get("tokens") or {}
+    except (OSError, ValueError, AttributeError):
+        return False
+    return isinstance(tokens, dict) and tokens.get("account_id") == "acct_journeystub"
+
+
+def pick_home(home: Path, work: Path) -> Path:
+    """A move reads the Codex transcript under $HOME/.codex/sessions (cloud-ts move-git.ts findTranscript), not under
+    a profile's CODEX_HOME, so the stub's Codex goes in $HOME/.codex. A folder holding a real login or config (a
+    person's Mac) is never touched: the stub gets WORK/codex-home and its moves fail "no codex transcript". The
+    stub's own sign-in from an earlier run is not a real one: a display user's home persists across runs
+    (cmuxci-gui-01, runs 48453062037 and 48533421420 wrote it), and calling it real sent every later run there to
+    the scratch folder (run 48553792792: "no codex transcript for session ... under /Users/cmuxci-gui-01")."""
+    codex = home / ".codex"
+    auth, config = codex / "auth.json", codex / "config.toml"
+    if not auth.exists() and not config.exists():
+        return codex
+    if auth.exists() and is_stub_auth(auth):
+        return codex
+    return work / "codex-home"
 
 
 def local(home: Path, logdir: Path) -> int:
@@ -100,11 +135,103 @@ def remote() -> str:
     return "\n".join(lines) + "\n"
 
 
+def claude_remote() -> str:
+    """A sh program for a Cloud machine: the stub (as `remote`), then Claude Code's settings pointing at it. A Claude
+    that moved there answers from the stub (Anthropic Messages, tests/fixtures/model-stub), with no real key or model."""
+    d = "/home/cmux/.cmux"
+    lines = remote().splitlines()
+    cut = next(i for i, line in enumerate(lines) if line.startswith("python3 ") and "codex-stub-config" in line)
+    lines = [l for l in lines[:cut] if "auth.json" not in l and "/.codex" not in l or l.startswith("mkdir")]
+    lines += [
+        "mkdir -p /home/cmux/.claude",
+        # The machine's own settings are kept once, before the first stubbed run writes over them.
+        "[ -f /home/cmux/.claude/settings.json ] && [ ! -e /home/cmux/.claude/settings.json.cmm-orig ] && "
+        "cp /home/cmux/.claude/settings.json /home/cmux/.claude/settings.json.cmm-orig || true",
+        "printf '{\"apiKeyHelper\":\"echo cmm-stub-key\",\"env\":{\"ANTHROPIC_BASE_URL\":\"http://127.0.0.1:%s\","
+        "\"ANTHROPIC_MODEL\":\"stub-sonnet\"}}\n' \"$port\" > /home/cmux/.claude/settings.json",
+        f"echo claude-stub-ready >> {d}/cmm-model-stub.out",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def cloud_login(app: Path) -> int:
+    """The stub sign-in as the copy's Cloud Codex login. Without it every Codex move to Cloud was refused before any
+    machine (run 48257106572: 9 of 10 Local to Cloud moves "team unreachable ... not signed in", model_login 0 ms): the
+    bridge's model login asks the daemon for a Cloud-serving codex connection and the copy had none, since a Codex CLI
+    login never serves Cloud. acpmux's CI-only `_acpmux/connections/chatgpt.import` makes one from a Codex auth.json
+    (scripts/cmux-next/codex_chatgpt_import.py, the start matrix's route); here the auth.json is the stub's own, so no
+    real account reaches CI. The import daemon runs on the copy's acpmux home with its own short socket, and stops
+    before the app starts its own daemon there, which then lists the stored connection."""
+    sys.path.insert(0, str(ROOT / "scripts/cmux-next"))
+    import tempfile
+    import codex_chatgpt_import as cci
+    acp_home = Path(os.environ.get("ACPMUX_HOME", ""))
+    config = os.environ.get("CMUX_NEXT_CONFIG_FILE") or None
+    if not acp_home.is_absolute():
+        print("cloud-login refused codex.import_input: no ACPMUX_HOME (eval the copy's cli-env first)")
+        return 1
+    acp_home.mkdir(parents=True, exist_ok=True)
+    exe = cci.bundled_acpmux(app)
+    if not os.access(exe, os.X_OK):
+        print(f"cloud-login refused codex.import_input: no executable acpmux at {exe}")
+        return 1
+    tmp = Path(tempfile.mkdtemp(prefix="cmm-imp-", dir="/tmp"))
+    os.chmod(tmp, 0o700)
+    secret, sock, log_path = tmp / "auth.json", tmp / "i.sock", tmp / "import-daemon.log"
+    fd = os.open(secret, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(auth_json())
+    proc = None
+    imp = cci.Import()
+    try:
+        with log_path.open("wb") as log:
+            proc = subprocess.Popen([str(exe), "daemon", "run"],
+                                    env=cci.daemon_env(acp_home, sock, Path.home(), Path(config) if config else None),
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log, start_new_session=True)
+        deadline = time.monotonic() + cci.SOCKET_WAIT_S
+        while not sock.exists():
+            if proc.poll() is not None or time.monotonic() >= deadline:
+                said = [l for l in log_path.read_text(errors="replace").splitlines() if l.strip()]
+                print(f"cloud-login refused codex.import_daemon: acpmux made no socket (exit {proc.poll()}): "
+                      f"{(said[-1] if said else '(empty log)')[-300:]}")
+                return 1
+            time.sleep(0.3)
+        conn, why = cci.judge(cci.rpc(sock, cci.METHOD, {"secret_file": str(secret)}))
+        if conn is None:
+            print(f"cloud-login refused codex.import: {why}")
+            return 1
+        print(f"cloud-login ok {json.dumps(conn)}")
+        return 0
+    except OSError as err:
+        print(f"cloud-login refused codex.import_daemon: {err}")
+        return 1
+    finally:
+        secret.unlink(missing_ok=True)
+        if proc is not None:
+            imp._stop(proc)
+        sock.unlink(missing_ok=True)
+
+
 def main(argv: list) -> int:
+    if len(argv) == 3 and argv[0] == "pick-home":
+        print(pick_home(Path(argv[1]), Path(argv[2])))
+        return 0
     if len(argv) == 3 and argv[0] == "local":
         return local(Path(argv[1]), Path(argv[2]))
+    if len(argv) == 2 and argv[0] == "cloud-login":
+        return cloud_login(Path(argv[1]))
+    if argv == ["bridge-login"]:
+        if os.environ.get("CMUX_CLOUD_V2_AGENT") != "codex":
+            return 1
+        tokens = json.loads(auth_json())["tokens"]
+        print(json.dumps({"env": {"CMUX_CHATGPT_ACCESS_TOKEN": tokens["access_token"],
+                                  "CMUX_CHATGPT_ACCOUNT_ID": tokens["account_id"]}}))
+        return 0
     if argv == ["remote"]:
         sys.stdout.write(remote())
+        return 0
+    if argv == ["claude-remote"]:
+        sys.stdout.write(claude_remote())
         return 0
     print(__doc__, file=sys.stderr)
     return 2

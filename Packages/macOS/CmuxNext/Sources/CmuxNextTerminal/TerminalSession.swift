@@ -67,14 +67,13 @@ public final class TerminalSession {
 
     /// Why a dead terminal's host was lost (nil: its process ended, or it runs).
     public var hostLoss: TerminalHostLoss? {
-        didSet { if hostLoss != oldValue { view.showHostLoss(hostLoss, cause: hostLossCause) } }
+        didSet { if !suppressHostLossSync, hostLoss != oldValue { view.showHostLoss(hostLoss, cause: hostLossCause); TerminalLaunchErrorMessage.sync(in: self) } }
     }
-
-    /// What the lost host left as evidence (who signalled it, whether it had
-    /// panicked), shown after the reason. Set it before `hostLoss`.
-    public var hostLossCause: TerminalHostLossCause? {
-        didSet { if hostLossCause != oldValue { view.showHostLoss(hostLoss, cause: hostLossCause) } }
-    }
+    /// Raw daemon `end.detail` for a launch failure; set via `TerminalLaunchErrorMessage.applyHostLoss`.
+    public var hostLossDetail: String?
+    /// Evidence the lost host left; set before `hostLoss` or via `TerminalLaunchErrorMessage.applyHostLoss`.
+    public var hostLossCause: TerminalHostLossCause? { didSet { if !suppressHostLossSync, hostLossCause != oldValue { view.showHostLoss(hostLoss, cause: hostLossCause) } } }
+    var suppressHostLossSync = false
 
     /// The daemon reports the shell's host link down (tab `terminal_state`):
     /// the banner names it instead of leaving a silent last screen.
@@ -160,9 +159,10 @@ public final class TerminalSession {
     var canonicalGrid: TerminalGridSize?
     /// Who sizes the grid, from the current link: the dimensions chip and Connected Devices.
     public let sizing = TerminalLinkSizing()
-    /// True once the current surface received a replay or output; a later
-    /// replay then needs a fresh surface.
+    /// True once the current surface received a replay or output; a later replay then needs a fresh surface.
     private(set) var surfaceHasContent = false
+    /// In-terminal launch-failure payload rendered on the current surface (cleared on surface swap).
+    var renderedLaunchErrorPayload: Data?
     let frameHold = TerminalFrameHold()
     /// READY snapshots restored in place, and surfaces swapped in for a
     /// later VT replay (diagnostics: a snapshot attach never swaps).
@@ -526,24 +526,20 @@ public final class TerminalSession {
         #endif
         switch event {
         case .replay(let data):
-            if surfaceHasContent { swapSurface() }
+            if surfaceHasContent || renderedLaunchErrorPayload != nil { swapSurface() }
             surfaceView.lane?.processOutput(data, replacesScreen: true)
             surfaceHasContent = true
             frameHold.contentQueued()
             TerminalTimings.contentApplied()
         case .kittyReplay(let replay):
-            // GhosttyNextKit restores Kitty graphics through GHOSTSNP snapshots
-            // (terminal-snapshot-v1), not the desktop fork's kitty replay. Until
-            // this view attaches in snapshot mode (S2b), the VT part is
-            // replayed and on-screen Kitty images come back only when the
-            // program draws them again.
-            if surfaceHasContent { swapSurface() }
+            // GhosttyNextKit restores Kitty graphics via GHOSTSNP snapshots; replay VT here.
+            if surfaceHasContent || renderedLaunchErrorPayload != nil { swapSurface() }
             surfaceView.lane?.processOutput(replay.vt, replacesScreen: true)
             surfaceHasContent = true
             frameHold.contentQueued()
             TerminalTimings.contentApplied()
         case .snapshot(let data, let phase):
-            // The same surface takes the owner's state: no swap.
+            if phase.isReady, renderedLaunchErrorPayload != nil { swapSurface() }
             let restored = await restoreSnapshot(data, phase: phase)
             guard restored, phase.isReady else { return }
             restoredSnapshots += 1
@@ -554,6 +550,7 @@ public final class TerminalSession {
             TypingLatencyProbe.shared.mark(.outputReceived, source: io.typingProbeSource,
                                            next: surfaceView.lane.map { .object(ObjectIdentifier($0)) })
             ExpectedActivity.shared.note(.terminalOutput)
+            if renderedLaunchErrorPayload != nil { swapSurface() }
             guard let lane = surfaceView.lane else { return }
             await lane.waitForCapacity()
             // The surface may have been swapped while waiting (a replay).
@@ -570,7 +567,7 @@ public final class TerminalSession {
         case .status(let status):
             model.connection = status
             model.hasExited = status == .exited
-            if status == .exited { frameHold.end() }
+            if status == .exited { frameHold.end(); TerminalLaunchErrorMessage.sync(in: self) }
             surfaceView.updateReflowPreview()
             view.showStatus(status)
             view.showSizedFor(sizing.linkChanged(connected: status == .connected))
@@ -620,6 +617,7 @@ public final class TerminalSession {
         if let canonicalGrid { fresh.applyAnnouncedGrid(canonicalGrid) }
         if wasFirstResponder { FocusRoute(.system, "a terminal surface swapped").moveKeyboard(in: fresh.window, to: fresh) }
         surfaceHasContent = false
+        renderedLaunchErrorPayload = nil
         find.surfaceReplaced()
     }
 
@@ -660,6 +658,7 @@ public final class TerminalSession {
 
     /// The surface reports its grid to the PTY owner (``TerminalIO/resizeOnMain(cols:rows:window:)``).
     func surfaceDidReport(grid: TerminalGridSize, pixelWidth: Int, pixelHeight: Int) {
+        TerminalLaunchErrorMessage.reflow(in: self)
         guard ownsGeometry else { return }
         // An IO with a main-actor path takes every grid there, so a final grid never overtakes, or
         // is overtaken by, an older grid still in the ordered input stream.
