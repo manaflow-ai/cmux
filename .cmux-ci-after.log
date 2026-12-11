@@ -15,3 +15,11 @@ cmux-ci: job 0a36addf0b7889f9861a6a65 running on cmux-linux-pool-1211-065446-dc6
 cmux-ci: job 0a36addf0b7889f9861a6a65 running on cmux-linux-pool-1211-065446-dc6f301b after 2m00s; still waiting (deadline 2026-12-11T07:26Z)
 cmux-ci: job 0a36addf0b7889f9861a6a65 running on cmux-linux-pool-1211-065446-dc6f301b after 3m00s; still waiting (deadline 2026-12-11T07:26Z)
 cmux-ci: job 0a36addf0b7889f9861a6a65 running on cmux-linux-pool-1211-065446-dc6f301b after 4m00s; still waiting (deadline 2026-12-11T07:26Z)
+cmux-ci: job 0a36addf0b7889f9861a6a65 deadline 2026-12-11T07:45Z: its placement SLO 2026-12-11T07:30:42Z + its class p90 run time 8m48s
+0a36addf0b7889f9861a6a65 state=queued worker=unassigned total_seconds=291.14 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+0a36addf0b7889f9861a6a65 state=leased worker=cmux-linux-pool-1211-064206-afddb3a0 total_seconds=297.25 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+cmux-ci: job 0a36addf0b7889f9861a6a65 leased on cmux-linux-pool-1211-064206-afddb3a0 after 5m01s; still waiting (deadline 2026-12-11T07:45Z)
+cmux-ci: job 0a36addf0b7889f9861a6a65 deadline 2026-12-11T07:30Z: started 2026-12-11T07:05Z + its declared timeout 15m00s + 10m00s
+0a36addf0b7889f9861a6a65 state=running worker=cmux-linux-pool-1211-064206-afddb3a0 total_seconds=303.84 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+cmux-ci: job 0a36addf0b7889f9861a6a65 running on cmux-linux-pool-1211-064206-afddb3a0 after 6m09s; still waiting (deadline 2026-12-11T07:30Z)
+cmux-ci: job 0a36addf0b7889f9861a6a65 running on cmux-linux-pool-1211-064206-afddb3a0 after 7m10s; still waiting (deadline 2026-12-11T07:30Z)
