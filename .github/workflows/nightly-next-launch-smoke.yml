@@ -8,7 +8,10 @@ name: nightly-next launch smoke
 #
 #   pass        nothing happens.
 #   cannot-run  nothing happens (no Mac, no GUI session, a download, harness or
-#               infrastructure error before the app launched); a notice says so.
+#               infrastructure error before the app launched, or the launch step
+#               ran out of time); an infra-fault warning says so and the check
+#               stays green: a host fault is not a product failure.
+#   crash       also fails the check (after the verdict output the rollback reads).
 #   crash       the app exited, wrote a crash report, or never rendered Home, on
 #               both attempts. The feed rolls back through nightly-next-rollback.yml
 #               (bad_build = this build), which serves the earlier Nightly build the
@@ -195,7 +198,8 @@ jobs:
     # 9, hq#49042: a console carrier with a granted CuaDriver, one display job per GUI user session, never a whole
     # Mac), then MACOS_RUNNER_26 or Blacksmith macOS 26. Never a GitHub-hosted Mac.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || github.event_name == 'schedule' && startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, 'glaeda-nightly-') && vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || github.event_name == 'schedule' && (vars.CI_BLACKSMITH_MACOS != 'on' && (github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]') && vars.CI_SIDE_LANE_RUNNER || 'blacksmith-6vcpu-macos-26') || vars.CI_PR_POOL_OWNED == '1' && github.run_attempt == 1 && 'mac-gui' || vars.CI_BLACKSMITH_MACOS != 'on' && (github.run_attempt <= 2 || github.triggering_actor != 'github-actions[bot]') && vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || 'blacksmith-6vcpu-macos-26' }}
-    timeout-minutes: 20
+    # Checkout 3 + download 10 + launch 16 + verdict and evidence.
+    timeout-minutes: 32
     permissions:
       contents: read
     outputs:
@@ -266,11 +270,16 @@ jobs:
           [ "$actual" = "$DMG_LENGTH" ] || { echo "downloaded $actual bytes, the feed says $DMG_LENGTH" >&2; exit 1; }
 
       # Two attempts: one flaky launch never rolls a build back. Exit 0 passes,
-      # 1 is a crash, anything else could not run (and ends the check).
+      # 1 is a crash, anything else could not run (and ends the loop). One attempt
+      # takes up to ~6 min (copy ~2.5 min, Home wait 90 s, stay-up 30 s; run
+      # 48786933999 was cut by the old 8-min bound inside attempt 2), so the step has
+      # room for two. Its own failure or timeout never fails the job: the verdict
+      # step reads the attempts and decides (a cut attempt is cannot-run).
       - name: Launch the app from a fresh home
         id: launch
         if: steps.dmg.outcome == 'success'
-        timeout-minutes: 8
+        continue-on-error: true
+        timeout-minutes: 16
         run: |
           set -uo pipefail
           source scripts/ci/lib/signing-runtime-guard.sh
@@ -291,6 +300,8 @@ jobs:
       - name: Record the verdict
         id: verdict
         if: always()
+        env:
+          LAUNCH_OUTCOME: ${{ steps.launch.outcome || 'skipped' }}
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/launch-smoke"
@@ -320,8 +331,8 @@ jobs:
             cat "$dir/evidence.md"
           } >> "$GITHUB_STEP_SUMMARY"
           case "$verdict" in
-            crash) echo "::error title=nightly-next launch smoke::build $BUILD crashed at launch on every attempt" ;;
-            cannot-run) echo "::notice title=nightly-next launch smoke::build $BUILD could not be smoked here; nothing is rolled back" ;;
+            crash) echo "::error title=nightly-next launch smoke::build $BUILD crashed at launch on every attempt"; exit 1 ;;
+            cannot-run) echo "::warning title=nightly-next launch smoke: infra fault::build $BUILD could not be smoked on this host (launch step: $LAUNCH_OUTCOME); not a product failure, nothing is rolled back" ;;
           esac
 
       - name: Upload the evidence

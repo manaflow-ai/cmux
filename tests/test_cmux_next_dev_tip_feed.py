@@ -438,6 +438,82 @@ for line in lines:
     body.append(line)
 publish_script = textwrap.dedent("\n".join(body))
 
+# Exercise the real archive guards without a Mac or a release token.
+def run_publication_archive_guard(mode):
+    import hashlib
+    import os
+
+    with tempfile.TemporaryDirectory() as directory:
+        tmp = Path(directory)
+        name = "cmux-NEXT-DEV.zip"
+        staged = tmp / "signed-handoff"
+        staged.mkdir()
+        direct = tmp / "direct"
+        direct.mkdir()
+        temp = tmp / "runner"
+        temp.mkdir()
+        sha = hashlib.sha256(b"archive").hexdigest()
+        data = b"changed" if mode == "modified" else b"archive"
+        if mode != "missing-archive":
+            (staged / name).write_bytes(data)
+            (direct / name).write_bytes(data)
+        before = (direct / name).stat().st_ino if mode != "missing-archive" else None
+        env = dict(os.environ, APP_ARCHIVE_NAME=name, PUBLISH_ARCHIVE_DIR=str(direct),
+                   RUNNER_TEMP=str(temp), VERIFIED_SHA256="" if mode == "missing-digest" else sha,
+                   SOURCE_SHA="bad" if mode == "invalid-source" else "a" * 40)
+        guard = next(s["run"] for s in jobs["publish"]["steps"] if s.get("name") == "Require the signed archive")
+        result = subprocess.run(["bash", "-e", "-c", guard], cwd=tmp, env=env,
+                                capture_output=True, text=True, timeout=15)
+        if mode != "matching":
+            return result.returncode != 0, result.stderr
+        receipt = direct / (name + ".sha256")
+        return (result.returncode == 0 and receipt.is_file()
+                and receipt.read_text() == f"{sha}  {name}\n"
+                and (direct / name).stat().st_ino == before
+                and not (temp / name).exists()), result.stderr
+
+
+def run_verification_archive_guard(mode):
+    import hashlib
+    import os
+
+    with tempfile.TemporaryDirectory() as directory:
+        tmp = Path(directory)
+        staged = tmp / "signed-handoff"
+        staged.mkdir()
+        name = "cmux-NEXT-DEV.zip"
+        sha = hashlib.sha256(b"archive").hexdigest()
+        (staged / name).write_bytes(b"changed" if mode == "modified" else b"archive")
+        (staged / "other.zip").write_bytes(b"archive")
+        line = f"{sha}  {name}\n"
+        if mode == "wrong-filename":
+            line = f"{sha}  other.zip\n"
+        elif mode == "extra-line":
+            line += line
+        if mode != "missing":
+            (staged / (name + ".sha256")).write_text(line)
+        verify_step = next(s["run"] for s in jobs["verify"]["steps"] if s.get("id") == "check")
+        guard = verify_step.split("mkdir -p signed", 1)[0]
+        env = dict(os.environ, VERIFY_DIR=str(tmp), APP_ARCHIVE_NAME=name)
+        result = subprocess.run(["bash", "-e", "-c", guard], cwd=tmp, env=env,
+                                capture_output=True, text=True, timeout=15)
+        return (result.returncode == 0) == (mode == "matching"), result.stderr
+
+
+for mode in ("matching", "modified", "missing-digest", "missing-archive", "invalid-source"):
+    ok, detail = run_publication_archive_guard(mode)
+    check(ok, f"publication uses the verified archive without copying ({mode}): {detail}")
+for mode in ("matching", "modified", "wrong-filename", "missing", "extra-line"):
+    ok, detail = run_verification_archive_guard(mode)
+    check(ok, f"verify accepts only the exact archive receipt ({mode}): {detail}")
+pub_job = jobs["publish"]
+check(jobs["verify"]["outputs"].get("archive_sha256") == "${{ steps.check.outputs.archive_sha256 }}"
+      and pub_job["env"].get("VERIFIED_SHA256") == "${{ needs.verify.outputs.archive_sha256 }}"
+      and next(s for s in pub_job["steps"] if s.get("name") == "Download the signed app")["with"]["path"]
+      == "${{ env.PUBLISH_ARCHIVE_DIR }}",
+      "publication downloads directly to its private directory and binds the verified digest")
+
+
 STUB_GH = r"""#!/bin/bash
 echo "gh $*" >> "$STUB_LOG"
 case "$1 $2" in
@@ -483,7 +559,7 @@ def run_publish(source, *, notes="", record="", holds="yes", cmp=None, gone=""):
         (tmp / "zip.sha256").write_text("x  zip\n")
         env = {
             "PATH": f"{tmp / 'bin'}:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", "STUB_LOG": str(tmp / "log"),
-            "RUNNER_TEMP": str(tmp), "APP_ARCHIVE_NAME": "zip", "RELEASE_TAG": "cmux-next-dev", "GH_REPO": "o/r",
+            "RUNNER_TEMP": str(tmp), "PUBLISH_ARCHIVE_DIR": str(tmp), "APP_ARCHIVE_NAME": "zip", "RELEASE_TAG": "cmux-next-dev", "GH_REPO": "o/r",
             "SOURCE_SHA": source, "GITHUB_SHA": "f" * 40, "LEASE_KEY": "lease", "RECORD_KEY": "record",
             "LEASE_OWNER": "run-1", "NOTES_SHA": notes, "RECORD_SHA": record, "HOLDS": holds, "GONE": gone,
         }
