@@ -699,6 +699,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_checkout_widens_sparse.py
 
+      - name: Validate cone-mode sparse checkouts list directories, not patterns
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_sparse_checkout_cone_paths.py
+
       - name: Validate workflow read mints take a CI pool token first
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_pool_token_pick.py
@@ -2377,6 +2381,7 @@ jobs:
       - name: Validate the workflow guards no step ran
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
+          python3 tests/test_base_coalesce_failed_lookup.py
           python3 tests/test_base_coalesce_until_done.py
           python3 tests/test_ci_hot_verify_paths_cover_visual.py
           python3 tests/test_ci_hot_verify_record_post_token.py
@@ -3565,6 +3570,10 @@ jobs:
       - name: Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_ci_signing_owned_mac.py
+
+      - name: Validate Sparkle delta signing uses a trusted signer
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_generate_stays_on_signer.py
 
       # PR-time twin of glaeda's runner-hook admission (Leo: "if it stops the nightly it should've stoped the merge"):
       # a job routed to the signer Macs that glaeda main would refuse at Set up runner fails here (cmux#63757's hedge).
