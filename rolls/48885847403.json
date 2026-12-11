@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48885847403",
+  "recorded_at": "2026-12-11T22:20:42Z",
+  "reason": "cmux-tui b7870083c050 changes the image's cmux-tui (pinned 6fb687d7b2b4)",
+  "dry_run": false,
+  "cmux_tui": "b7870083c0508f17b6124bd3407d1251907cd94d",
+  "fixes": [
+    {
+      "sha": "67cbfab733e68287c3fe67161b116465f5c2eaa7",
+      "mergedAt": "2026-12-11T21:45:05Z",
+      "subject": "ci: recover pruned Cargo sources from verified local archives (#80533)"
+    },
+    {
+      "sha": "421f219e076c1228b6ae259505ddfd79029c4262",
+      "mergedAt": "2026-12-11T21:44:09Z",
+      "subject": "protocol: tolerate additive guest link fields (#80045)"
+    },
+    {
+      "sha": "62decc6054f7709e137e711961b8f18ce9775f9d",
+      "mergedAt": "2026-12-11T21:34:21Z",
+      "subject": "fix(computer-use): instructions back under 900 bytes (#73582 base red) (#80933)"
+    },
+    {
+      "sha": "a1dd6bc760588d94d12ec18d4dba8c68ec7b150f",
+      "mergedAt": "2026-12-11T21:34:14Z",
+      "subject": "ghostty-vt-sys: never restore or store a cache entry with no static archive (#80930)"
+    },
+    {
+      "sha": "584e73819f2a05ac9a31d9fd2a856db101980007",
+      "mergedAt": "2026-12-11T21:31:28Z",
+      "subject": "acpmux tests: scripted peer answers the newest-turn ask (durable_watch_lifecycle remote replay) (#80551)"
+    },
+    {
+      "sha": "2397ee18530a27cbc94e112dbd9be18adc264dd9",
+      "mergedAt": "2026-12-11T21:07:48Z",
+      "subject": "acpmux: an agent's question is answered with the send tool, never the turn's text (#78491)"
+    },
+    {
+      "sha": "c26c831a7c46d9508adf5ad21a980f9d11b2e7cb",
+      "mergedAt": "2026-12-11T21:05:45Z",
+      "subject": "acpmux: a filled segment's turn index comes from its appends, not a second read (#80632)"
+    },
+    {
+      "sha": "41f22eddaecb19b0375acb6d12bb4bd6e63fa3ac",
+      "mergedAt": "2026-12-11T20:57:17Z",
+      "subject": "fix(acpmux): bg_run outcome test uses an echo that still warns at the end (#77816 base red) (#80850)"
+    },
+    {
+      "sha": "3484be9d58c20ce7b3aa2bd7b8bb7df547eb623b",
+      "mergedAt": "2026-12-11T20:53:10Z",
+      "subject": "cmux-sdk: tolerate future resource changes (#80880)"
+    },
+    {
+      "sha": "1337ca02da6661c5f1c27561f41901ff6f4f963c",
+      "mergedAt": "2026-12-11T12:52:18-08:00",
+      "subject": "sidebar mirror: the kept view's projection carries each band section's order (#80898)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T22:20:42Z",
+    "snapshot_id": "sh-0b09cb7cec524248bccac2ded6026baa",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48885847403): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "fd16ba9c2bdbfe29c1bc340f4640411dc9f0c86c",
+    "image": "cloud-native-auto-b7870083-48885847403-1",
+    "revision": "ci-48885847403-1",
+    "at": "2026-12-11T22:20:42Z"
+  },
+  "rolled_back": false
+}
