@@ -164,8 +164,10 @@ def test_the_manifest_verifier_leaves_out_linux_only_for_a_darwin_only_variant()
 
 
 def test_publish_tree_checks_the_variant_key_not_the_full_key() -> None:
-    assert "cmux_tui_tree_key.py --version" in WORKFLOW and "--variant darwin-only} HEAD)\" == \"$KEY\"" in WORKFLOW
-    assert 'pin-cmux-tui.sh key --version "$version")" == "$KEY"' not in WORKFLOW
+    # The variant checks its own key; a full tree keeps pin-cmux-tui.sh's (the republish test stubs that one).
+    assert 'local_key="$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 --variant darwin-only HEAD)"' in WORKFLOW
+    assert 'local_key="$(scripts/cmux-next/pin-cmux-tui.sh key --version "$version")"' in WORKFLOW
+    assert '[[ "$local_key" == "$KEY" ]]' in WORKFLOW
 
 
 class DarwinOnlyVariantTests(unittest.TestCase):
