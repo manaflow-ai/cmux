@@ -455,7 +455,7 @@ class NightlyTrustedRouting(unittest.TestCase):
                            'vars.LINUX_RUNNER': configured}
                 self.assertEqual(evaluate(parse_expression(route), context), NIGHTLY_ONLY)
                 self.assertEqual(evaluate(parse_expression(route), {**context, 'github.ref': 'refs/heads/nightly-next'}),
-                                 RESERVED_LINUX)
+                                 NIGHTLY_ONLY)
                 self.assertEqual(evaluate(parse_expression(route), {**context, 'github.repository_owner': 'fork'}),
                                  'ubuntu-24.04')
         self.assertEqual(workflow_jobs.resolve(DOC['jobs']['decide']).environment,
