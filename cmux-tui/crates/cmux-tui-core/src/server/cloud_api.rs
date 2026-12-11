@@ -4,7 +4,8 @@
 //! operation's wire name is `cloud.` and one name of `cmux_cloud_api::CALLS`.
 //!
 //! Fields (spec/resource-operations-v2.json): `api` (the API's base URL), `auth`
-//! (`stack|owner|worker`), `access_token`, and optionally `refresh_token`, `team`, `app_version`,
+//! (`stack|owner|worker`), `access_token` (empty only for `cloud.owner.flags`, which the app
+//! reads signed out), and optionally `refresh_token`, `team`, `app_version`,
 //! `local_only`, `args` (the call's object) and `key_base64` (`cloud.owner.acpmux_keyed_start`'s
 //! person key, decoded into a buffer the request body owns and wipes). The daemon keeps no
 //! credential and grants none: the call runs with the request's own. Only a local socket client
@@ -74,6 +75,7 @@ pub(super) const fn handles(operation: ResourceOperation) -> bool {
             | Op::CloudOwnerSlack
             | Op::CloudOwnerSlackAwake
             | Op::CloudOwnerAccount
+            | Op::CloudOwnerFlags
             | Op::CloudOwnerTurnCheckpoint
             | Op::CloudOwnerTurnRewind
             | Op::CloudOwnerTurns
@@ -314,9 +316,11 @@ mod calls {
             .and_then(|auth| serde_json::from_value(auth).ok())
             .ok_or_else(|| invalid("auth", "auth is stack, owner or worker"))?;
         let api = text(fields, "api").ok_or_else(|| invalid("api", "api is the API's base URL"))?;
+        // Every call takes a credential but the feature flags', which the app reads signed out
+        // (first-launch onboarding is gated by them): an empty one sends no Authorization.
         let credential = text(fields, "access_token")
             .map(|token| token.trim().to_owned())
-            .filter(|token| !token.is_empty())
+            .filter(|token| !token.is_empty() || operation == Op::CloudOwnerFlags)
             .ok_or_else(|| invalid("access_token", "access_token is required"))?;
         let args = match fields.get("args") {
             None | Some(Value::Null) => Map::new(),

@@ -88,6 +88,7 @@ const CLOUD_API_CALLS = [
   "cloud.owner.slack",
   "cloud.owner.slack_awake",
   "cloud.owner.account",
+  "cloud.owner.flags",
   "cloud.owner.op",
   "cloud.owner.turn_checkpoint",
   "cloud.owner.turn_rewind",
