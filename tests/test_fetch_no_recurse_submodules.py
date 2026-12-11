@@ -40,8 +40,6 @@ ALLOWED: dict[str, str] = {
 ARGV_FETCH = re.compile(r"""["']fetch["']\s*[,\]]""")
 # Argv fetches without --no-recurse-submodules, per file, as of this ratchet; lower a count when you fix one.
 PROGRAM_FETCH_BASELINE: dict[str, int] = {
-    "cmux-tui/crates/acpmux/src/auto_session/import/folder.rs": 3,
-    "cmux-tui/crates/acpmux/src/auto_session/import/mirror.rs": 1,
     "cmux-tui/crates/acpmux/src/collate.rs": 1,
     "cmux-tui/crates/acpmux/src/placement/fork_merge.rs": 1,
     "cmux-tui/crates/cmux-git-cache/src/mirror.rs": 1,

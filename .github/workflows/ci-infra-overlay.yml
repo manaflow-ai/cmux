@@ -57,7 +57,7 @@ jobs:
           git init -q && git remote add origin https://github.com/manaflow-ai/cmux.git
           git sparse-checkout set --no-cone /scripts/ci/ /tests/ /.cmux-infra-sha
           for try in 1 2 3; do
-            if timeout 50 git fetch -q --depth 1 --filter=blob:none origin "$ref" && timeout 50 git checkout -q FETCH_HEAD; then
+            if timeout 50 git fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$ref" && timeout 50 git checkout -q FETCH_HEAD; then
               echo "ref=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
               echo "ci-infra/stable $(git rev-parse --short=12 FETCH_HEAD) (cmux-infra $(cat .cmux-infra-sha 2>/dev/null | head -c 12)) scripts/ci: $(find scripts/ci -type f | wc -l) files"
               exit 0
@@ -133,7 +133,7 @@ jobs:
           # Port 443 (ssh.github.com): runners that block 22 still reach it.
           git init -q && git remote add origin ssh://git@ssh.github.com:443/manaflow-ai/cmux-infra.git \
             && git sparse-checkout set --no-cone /cmux/scripts/ci/ /cmux/tests/ /cmux/infra-only.txt || soft "could not set up the cmux-infra tree"
-          if timeout 120 git fetch -q --depth 1 --filter=blob:none origin "$ref" && timeout 60 git checkout -q FETCH_HEAD; then
+          if timeout 120 git fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$ref" && timeout 60 git checkout -q FETCH_HEAD; then
             echo "ref=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
             echo "cmux-infra $(git rev-parse --short=12 FETCH_HEAD) ($ref) cmux/scripts/ci: $(find cmux/scripts/ci -type f | wc -l) files"
             # The copied guard tests ride the same ref (design step 1): files cmux never gets (infra-only.txt) stay out.
