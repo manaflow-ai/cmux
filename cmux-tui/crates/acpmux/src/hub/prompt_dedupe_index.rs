@@ -69,11 +69,7 @@ impl PromptDedupeIndex {
         }
         self.records.insert(
             seq,
-            IndexedRecord {
-                seq,
-                kind: record.kind.clone(),
-                msg: compact_message(record),
-            },
+            IndexedRecord { seq, kind: record.kind.clone(), msg: compact_message(record) },
         );
         for key in ["promptId", "digestPromptId"] {
             if let Some(id) = record.msg.get(key).and_then(Value::as_str) {
@@ -162,16 +158,18 @@ fn add_record(selected: &mut HashSet<u64>, inspect: &mut VecDeque<u64>, seq: u64
 
 fn compact_message(record: &EventRecord) -> Value {
     let keys = match record.kind.as_str() {
-        "turn_result" =>
-            &["turnId", "status", "stopReason", super::open_delivery::RERUN_ON_RESEND][..],
+        "turn_result" => {
+            &["turnId", "status", "stopReason", super::open_delivery::RERUN_ON_RESEND][..]
+        }
         "inbox" => &["promptId", "surgeHeld", "threadId"][..],
         "inbox_answered" => &["promptIds", "noticePromptId", "answer", "error"][..],
         "inbox_noticed" => &["promptIds"][..],
         "queue_declined" | "queue_removed" => &["turnId", "reason"][..],
         "turn_stop_requested" => &["promptId", "turnId"][..],
         "dequeued" => &["promptId", "turnId", "joinedTurnId", "digestPromptId"][..],
-        "queued" | "user_message" | "turn_started" =>
-            &["promptId", "turnId", "requeued", "steer"][..],
+        "queued" | "user_message" | "turn_started" => {
+            &["promptId", "turnId", "requeued", "steer"][..]
+        }
         "prompt_refused" => &["promptId", "turnId"][..],
         "inbox_removed" => &["promptId"][..],
         _ => &[][..],
