@@ -10,6 +10,7 @@ bench="${CARGO_TARGET_DIR:-target}/release/examples/link_files_bench"
 [ -x "$bench" ] || { echo "no bench binary"; exit 1; }
 jobs="${JOBS:-4}"
 big=$(( ${BIG_MB:-100} * 1000000 ))
+running=0
 
 profile() { # name -> flags
   case "$1" in
@@ -27,7 +28,9 @@ cell() { # name policies -- flags
   for prof in wifi cellular relay measured-bad; do
     [[ "$prof" =~ ^(${PROFILES:-.*})$ ]] || continue
     for policy in $policies; do
-      while [ "$(jobs -rp | wc -l)" -ge "$jobs" ]; do wait -n; done
+      # (bash 3.2 has no `wait -n`: runs go in batches of $jobs.)
+      if [ "$running" -ge "$jobs" ]; then wait; running=0; fi
+      running=$((running + 1))
       # shellcheck disable=SC2046
       ( out="$("$bench" $(profile "$prof") --policy "$policy" "$@" 2>/dev/null | tail -1)"
         echo "CELL $prof $name $policy ${out:-FAILED}" ) &
