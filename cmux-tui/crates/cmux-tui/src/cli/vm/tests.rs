@@ -826,14 +826,17 @@ fn legacy_cloud_open_port_alias_uses_open_browser() {
 fn legacy_cloud_open_port_alias_keeps_vm_alias_and_current_syntax() {
     let vm = args(&["vm", "open", "brave-otter:port/49374"]);
     let cloud = cloud_alias(&vm).expect("vm open is a Cloud action");
-    assert_eq!(cloud_open_alias(&cloud), Some(args(&[
-        "cloud",
-        "open-browser",
-        "--target",
-        "machine:brave-otter",
-        "--port",
-        "49374",
-    ])));
+    assert_eq!(
+        cloud_open_alias(&cloud),
+        Some(args(&[
+            "cloud",
+            "open-browser",
+            "--target",
+            "machine:brave-otter",
+            "--port",
+            "49374",
+        ]))
+    );
     assert_eq!(
         cloud_open_alias(&args(&[
             "cloud",
