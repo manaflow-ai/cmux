@@ -26,9 +26,12 @@ The sets:
   tools/fleet-reconcilers/test_sparse_checkout_imports.py checks hq's own sparse sets.
 
 Fix a miss at the cause: make the script carry what it needs (fake_agent.py carries GUIDANCE_SOURCES
-inline), or widen the consumer's list and this file's set to exactly what it runs.
+inline), or widen the consumer's list and this file's set to exactly what it runs. For this repository's
+workflows, `--fix` writes every static miss into its sparse list in place (a script under scripts/ci that
+gains an import reaches every sparse list that runs it at once, so the lists are generated, not hand kept).
 
 Run: python3 tests/test_ci_standalone_files.py
+Fix: python3 tests/test_ci_standalone_files.py --fix
 """
 
 from __future__ import annotations
@@ -67,6 +70,11 @@ _spec = importlib.util.spec_from_file_location(
     "sparse_imports", Path(__file__).resolve().parent / "test_ci_sparse_checkout_imports.py")
 sparse_imports = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(sparse_imports)
+_sim_spec = importlib.util.spec_from_file_location(
+    "nightly_sim", ROOT / "scripts" / "nightly-sim" / "sim.py")
+nightly_sim = importlib.util.module_from_spec(_sim_spec)
+sys.modules["nightly_sim"] = nightly_sim
+_sim_spec.loader.exec_module(nightly_sim)
 
 # The harness: the script's own folder first on sys.path, as `python3 FILE` puts it; argv[0] is the
 # script; run_name is not "__main__", so a guarded main() never runs.
@@ -126,15 +134,119 @@ def jobs_with_a_full_checkout(root: Path = ROOT) -> set[tuple[str, str]]:
     return found
 
 
+OVERLAY_DIR = "scripts/ci"
+
+
+def jobs_with_the_overlay(root: Path = ROOT) -> set[tuple[str, str]]:
+    """(workflow, job) for each job that lays the ci-infra overlay over scripts/ci (RFD 0284): there
+    scripts/ci holds cmux-infra's ci-stable copy, whose files can import a module this repository no
+    longer tracks (#80529: ci-stable pr_router.py and self_edit_sweep.py import pr_merge_diff.py)."""
+    found = set()
+    for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
+        doc = sparse_imports._load_workflow(path)
+        jobs = doc.get("jobs") if isinstance(doc, dict) else None
+        for job_id, job in (jobs or {}).items():
+            for step in (job or {}).get("steps") or []:
+                options = (step.get("with") or {}) if isinstance(step, dict) else {}
+                if (str(options.get("pattern") or "").startswith("ci-infra-overlay")
+                        # the checkout path's scripts/ci: `scripts/ci` or `.ci-sparse/JOB/scripts/ci`
+                        and ("/" + str(options.get("path") or "").strip("/")).endswith("/" + OVERLAY_DIR)):
+                    found.add((path.name, str(job_id)))
+    return found
+
+
+def overlay_supplied(run: list[str], root: Path = ROOT) -> frozenset[str]:
+    """The files under scripts/ci the run scripts reach, as they sit on disk: the overlay ships them."""
+    return frozenset(dep for script in run if (root / script).is_file()
+                     for dep in static_refs(script, root)
+                     if dep.startswith(OVERLAY_DIR + "/") and (root / dep).is_file())
+
+
+def _working_directory(job: dict, step: dict) -> str | None:
+    """A literal run working directory, relative to the checkout root; None means it is dynamic."""
+    defaults = ((job.get("defaults") or {}).get("run") or {}).get("working-directory")
+    value = step.get("working-directory") or defaults or "."
+    value = str(value).strip()
+    for prefix in ("${{ github.workspace }}", "$GITHUB_WORKSPACE"):
+        if value.startswith(prefix):
+            value = value[len(prefix):].lstrip("/")
+            break
+    if not value:
+        return "."
+    if "${{" in value or "$" in value or value.startswith("/"):
+        return None
+    value = posixpath.normpath(value)
+    return None if value == ".." or value.startswith("../") else value
+
+
+def _run_script_path(path: str, working_directory: str, root: Path) -> str | None:
+    """Resolve a script_invoked path against the step's checkout working directory."""
+    path = str(path).strip("\"'")
+    for prefix in ("$GITHUB_WORKSPACE/", "${GITHUB_WORKSPACE}/"):
+        if path.startswith(prefix):
+            rel = path[len(prefix):]
+            break
+    else:
+        if path.startswith(("/", "$", ".publish-tooling/", ".nightly-signing-control/")):
+            return None
+        rel = posixpath.join(working_directory, path)
+    rel = posixpath.normpath(rel)
+    if rel == ".." or rel.startswith("../") or not rel:
+        return None
+    return rel if (root / rel).is_file() else None
+
+
+def _checkout_run_scripts(workflow: str, job_name: str, checkout_name: str, root: Path = ROOT,
+                         overlay: bool = False) -> list[str]:
+    """Scripts started after one sparse root checkout and before the next root checkout."""
+    doc = sparse_imports._load_workflow(root / ".github" / "workflows" / workflow)
+    job = (doc.get("jobs") or {}).get(job_name) or {}
+    steps = [step for step in job.get("steps") or [] if isinstance(step, dict)]
+    start = next((i for i, step in enumerate(steps)
+                  if str(step.get("name") or f"step {i}") == checkout_name
+                  and str(step.get("uses") or "").startswith("actions/checkout@")), None)
+    if start is None:
+        return []
+    found: list[str] = []
+    for step in steps[start + 1:]:
+        uses = str(step.get("uses") or "")
+        if uses.startswith("actions/checkout@") and not (step.get("with") or {}).get("path"):
+            break
+        run = step.get("run")
+        if not run:
+            continue
+        cwd = _working_directory(job, step)
+        if cwd is None:
+            continue
+        for path, _code, _guarded in nightly_sim.scripts_invoked(str(run)):
+            rel = _run_script_path(path, cwd, root)
+            if rel is None and overlay:
+                raw = str(path).strip("\"'")
+                if not raw.startswith(("/", "$", ".publish-tooling/", ".nightly-signing-control/")):
+                    candidate = posixpath.normpath(posixpath.join(cwd, raw))
+                    if candidate.startswith(OVERLAY_DIR + "/"):
+                        rel = candidate
+            if rel and (root / rel).is_file() or (rel and overlay and rel.startswith(OVERLAY_DIR + "/")):
+                if rel not in found:
+                    found.append(rel)
+    return found
+
+
 def workflow_sets(root: Path = ROOT):
-    """(label, files, run) for each non-cone sparse checkout in this repo's workflows."""
+    """(label, files, run) for each non-cone sparse checkout and the scripts its later run steps start."""
     full = jobs_with_a_full_checkout(root)
+    overlay = jobs_with_the_overlay(root)
     for workflow, job, step, entries in sparse_imports.non_cone_sparse_steps(root):
         if (workflow, job) in full:
             continue
         files = materialized(tuple(entries), False, root)
         run = [e.lstrip("/") for e in entries
                if not e.startswith("!") and e.lstrip("/") in files and e.endswith(RUN_SUFFIXES)]
+        run += [script for script in _checkout_run_scripts(workflow, job, step, root, (workflow, job) in overlay)
+                if script not in run]
+        if (workflow, job) in overlay:
+            files = files | frozenset(script for script in run if script.startswith(OVERLAY_DIR + "/"))
+            files = files | overlay_supplied(run, root)
         yield f"{workflow} {job} {step}", files, run
 
 
@@ -239,10 +351,13 @@ def find_misses(sets, root: Path = ROOT) -> list[str]:
         home = Path(tmp) / "home"
         home.mkdir()
         for label, files, run in sets:
-            run = [s for s in run if s in files and (root / s).is_file()]
-            if not run:
-                continue
             for script in run:
+                if script not in files:
+                    if (root / script).is_file():
+                        misses.append(f"{label}: {script} runs but is not in its set")
+                    continue
+                if not (root / script).is_file():
+                    continue  # an overlay-provided script is not tracked in this repository
                 for dep, importer in sorted(static_refs(script, root).items()):
                     if dep not in files:
                         via = "" if importer == script else f" (via {importer})"
@@ -267,6 +382,99 @@ def find_misses(sets, root: Path = ROOT) -> list[str]:
     return misses
 
 
+# --- fix: write each workflow's static misses into its sparse list ---------------------------
+
+
+def _node_get(mapping, key: str):
+    """The value node of KEY in a composed YAML mapping node, or None."""
+    for k, v in getattr(mapping, "value", None) or []:
+        if getattr(k, "value", None) == key:
+            return v
+    return None
+
+
+def sparse_list_nodes(path: Path):
+    """(job, scalar node, step name) for each actions/checkout step in workflow PATH with a non-cone block-literal
+    sparse list. The node's marks give the lines to edit, so a fix keeps the file's comments and layout."""
+    yaml = sparse_imports.yaml
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    doc = yaml.compose(path.read_text(encoding="utf-8"), Loader=loader)
+    for job_key, job in (_node_get(doc, "jobs").value if _node_get(doc, "jobs") is not None else []):
+        steps = _node_get(job, "steps")
+        for index, step in enumerate(steps.value if steps is not None and isinstance(steps.value, list) else []):
+            uses = _node_get(step, "uses")
+            options = _node_get(step, "with")
+            if uses is None or not str(uses.value).startswith("actions/checkout@") or options is None:
+                continue
+            raw = _node_get(options, "sparse-checkout")
+            cone = _node_get(options, "sparse-checkout-cone-mode")
+            if raw is None or cone is None or str(cone.value).strip().lower() != "false":
+                continue
+            if getattr(raw, "style", None) == "|":
+                name = _node_get(step, "name")
+                yield str(job_key.value), raw, str(name.value if name is not None else f"step {index}")
+
+
+def missing_deps(entries: list[str], root: Path = ROOT, run: list[str] | None = None,
+                 overlay: bool = False) -> list[str]:
+    """The repository files a sparse checkout's run scripts need, including the scripts themselves."""
+    files = materialized(tuple(entries), False, root)
+    if run is None:
+        run = [e.lstrip("/") for e in entries
+               if not e.startswith("!") and e.lstrip("/") in files and e.endswith(RUN_SUFFIXES)]
+    deps = set()
+    for script in run:
+        supplied = overlay and script.startswith(OVERLAY_DIR + "/")
+        if script not in files and not supplied and script in tracked_files(root):
+            deps.add(script)
+        if (root / script).is_file():
+            # Only a tracked file can join a sparse list; an untracked one on disk came from the overlay.
+            deps.update(dep for dep in static_refs(script, root)
+                        if dep not in files and dep in tracked_files(root)
+                        and not (overlay and dep.startswith(OVERLAY_DIR + "/")))
+    return sorted(deps)
+
+
+def fix_workflow_sets(root: Path = ROOT) -> list[str]:
+    """Add each run script's missing static imports to its workflow's sparse list, in place; returns one
+    line per file added. The load check still runs in the test: a file read at import is not an import."""
+    added = []
+    full = jobs_with_a_full_checkout(root)
+    for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        edits = []
+        for job, node, step in sparse_list_nodes(path):
+            if (path.name, job) in full:
+                continue
+            entries = sparse_imports.sparse_entries(node.value)
+            is_overlay = (path.name, job) in jobs_with_the_overlay(root)
+            run = _checkout_run_scripts(path.name, job, step, root, is_overlay)
+            deps = missing_deps(entries, root, run, is_overlay)
+            if not deps:
+                continue
+            key_line = node.start_mark.line
+            key_indent = len(lines[key_line]) - len(lines[key_line].lstrip())
+            last, indent = None, None
+            for i in range(key_line + 1, len(lines)):
+                body = lines[i].strip()
+                if body and len(lines[i]) - len(lines[i].lstrip()) <= key_indent:
+                    break
+                if body:
+                    last = i
+                    indent = indent if indent is not None else len(lines[i]) - len(lines[i].lstrip())
+            if last is None:
+                continue
+            edits.append((last, [" " * indent + dep + "\n" for dep in deps]))
+            added += [f"{path.name} {job}: {dep}" for dep in deps]
+        for last, new in sorted(edits, reverse=True):
+            lines[last + 1:last + 1] = new
+        if edits:
+            path.write_text("".join(lines), encoding="utf-8")
+    materialized.cache_clear()
+    sparse_imports._load_workflow.cache_clear()  # the workflows changed on disk
+    return added
+
+
 # --- tests ------------------------------------------------------------------------------------
 
 
@@ -277,7 +485,8 @@ class StandaloneFilesTests(unittest.TestCase):
 
     def test_every_workflow_sparse_set_runs_alone(self) -> None:
         misses = find_misses(workflow_sets())
-        self.assertEqual(misses, [], "\n" + "\n".join(misses))
+        self.assertEqual(misses, [], "\n" + "\n".join(misses)
+                         + "\n(python3 tests/test_ci_standalone_files.py --fix lists the imports for you)")
 
     def test_manifest_names_only_tracked_files(self) -> None:
         doc = json.loads((ROOT / MANIFEST).read_text(encoding="utf-8"))
@@ -358,5 +567,106 @@ class DetectorSelfTests(unittest.TestCase):
                          ["job: s/plan.js imports s/lib.js, not in its set"])
 
 
+class FixTests(unittest.TestCase):
+    """--fix writes a workflow's missing imports into its sparse list and keeps the rest of the file."""
+
+    WORKFLOW = ("on: push\njobs:\n  job:\n    runs-on: x\n    steps:\n"
+                "      - uses: actions/checkout@v6\n        with:\n"
+                "          # the runner and nothing else\n"
+                "          sparse-checkout: |\n            scripts/run.py\n\n          sparse-checkout-cone-mode: false\n"
+                "      - run: python3 scripts/run.py\n")
+
+    def _repo(self) -> Path:
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        files = {".github/workflows/w.yml": self.WORKFLOW,
+                 "scripts/run.py": "import helper\nif __name__ == '__main__':\n    pass\n",
+                 "scripts/helper.py": "def f():\n    import deep\n", "scripts/deep.py": ""}
+        for rel, text in files.items():
+            (tmp / rel).parent.mkdir(parents=True, exist_ok=True)
+            (tmp / rel).write_text(text)
+        _git("init", "-q", root=tmp)
+        _git("add", "-A", root=tmp)
+        tracked_files.cache_clear()
+        materialized.cache_clear()
+        self.addCleanup(tracked_files.cache_clear)
+        self.addCleanup(materialized.cache_clear)
+        return tmp
+
+    def test_fix_adds_the_import_closure_and_the_check_then_passes(self) -> None:
+        root = self._repo()
+        self.assertTrue(find_misses(workflow_sets(root), root))
+        self.assertEqual(fix_workflow_sets(root), ["w.yml job: scripts/deep.py", "w.yml job: scripts/helper.py"])
+        text = (root / ".github/workflows/w.yml").read_text()
+        self.assertIn("          sparse-checkout: |\n            scripts/run.py\n            scripts/deep.py\n"
+                      "            scripts/helper.py\n\n          sparse-checkout-cone-mode: false\n", text)
+        self.assertIn("# the runner and nothing else", text)
+        self.assertEqual(find_misses(workflow_sets(root), root), [])
+        self.assertEqual(fix_workflow_sets(root), [], "a second run changes nothing")
+
+    def test_fix_adds_a_run_only_script(self) -> None:
+        root = self._repo()
+        workflow = (root / ".github/workflows/w.yml").read_text()
+        workflow = workflow.replace("            scripts/run.py\n", "            scripts/helper.py\n", 1)
+        (root / ".github/workflows/w.yml").write_text(workflow)
+        self.assertEqual(fix_workflow_sets(root), ["w.yml job: scripts/deep.py", "w.yml job: scripts/run.py"])
+        self.assertEqual(find_misses(workflow_sets(root), root), [])
+
+    def test_fix_resolves_a_run_script_from_working_directory(self) -> None:
+        root = self._repo()
+        files = {
+            ".github/workflows/w.yml": (
+                "on: push\njobs:\n  job:\n    runs-on: x\n    steps:\n"
+                "      - uses: actions/checkout@v6\n        with:\n"
+                "          sparse-checkout: |\n            cmux-next-ios/rust/lib.sh\n"
+                "          sparse-checkout-cone-mode: false\n"
+                "      - working-directory: cmux-next-ios/rust\n"
+                "        run: ./scripts/run.sh\n"),
+            "cmux-next-ios/rust/scripts/run.sh": 'source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"\n',
+            "cmux-next-ios/rust/scripts/lib.sh": "true\n",
+        }
+        for rel, text in files.items():
+            target = root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+        _git("add", "-A", root=root)
+        tracked_files.cache_clear()
+        materialized.cache_clear()
+        self.assertEqual(fix_workflow_sets(root), [
+            "w.yml job: cmux-next-ios/rust/scripts/lib.sh",
+            "w.yml job: cmux-next-ios/rust/scripts/run.sh",
+        ])
+        self.assertEqual(find_misses(workflow_sets(root), root), [])
+
+    def test_overlay_run_scripts_are_supplied_without_sparse_entries(self) -> None:
+        root = self._repo()
+        workflow = (root / ".github/workflows/w.yml").read_text()
+        workflow = workflow.replace(
+            "            scripts/run.py\n",
+            "",
+            1,
+        ).replace(
+            "      - run: python3 scripts/run.py\n",
+            "      - uses: actions/download-artifact@v7\n        with:\n"
+            "          pattern: ci-infra-overlay-job\n          path: scripts/ci\n"
+            "      - run: python3 scripts/ci/overlay.py\n")
+        (root / ".github/workflows/w.yml").write_text(workflow)
+        for rel, text in {
+            "scripts/ci/overlay.py": "import helper\n",
+            "scripts/ci/helper.py": "VALUE = 1\n",
+        }.items():
+            target = root / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+        _git("add", ".github/workflows/w.yml", root=root)
+        tracked_files.cache_clear()
+        materialized.cache_clear()
+        self.assertEqual(find_misses(workflow_sets(root), root), [])
+        self.assertEqual(fix_workflow_sets(root), [])
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if sys.argv[1:] == ["--fix"]:
+        print("\n".join(fix_workflow_sets()) or "nothing to add")
+    else:
+        unittest.main()
