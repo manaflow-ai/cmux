@@ -356,6 +356,32 @@ class ProfileBudget(unittest.TestCase):
         self.assertTrue(dep.exists())
         self.assertTrue(own.exists())
 
+    def test_alternating_trees_keep_each_others_units(self):
+        # keep-warm builds the tip, a push builds a PR on an older base, keep-warm builds the tip again: with one
+        # mark the push's budget dropped the tip's units and the next tip build recompiled 202 crates.
+        stale = self.put("deps/libstale-aaaaaaaaaaaaaaaa.rlib", 4, 30)
+        tip = self.put("deps/libaws_lc_sys-bbbbbbbbbbbbbbbb.rlib", 4, 20)
+        pr = self.put("deps/libaws_lc_sys-cccccccccccccccc.rlib", 4, 10)
+        old = loop.time.time() - 600
+        loop.touch_live_units(self.prof, '{"filenames":["%s"]}' % tip)
+        os.utime(tip, (old, old))  # the tip build ten minutes ago
+        (self.prof / loop.LIVE_STAMP).write_text(f"{old}\n")
+        loop.touch_live_units(self.prof, '{"filenames":["%s"]}' % pr)  # then the push
+        self.assertEqual(loop.live_marks(self.prof)[0], old)
+        loop.budget_profile(self.p, [], cap_gb=4 / 1024)  # 4 MiB budget, 12 MiB present
+        self.assertFalse(stale.exists())
+        self.assertTrue(tip.exists())
+        self.assertTrue(pr.exists())
+
+    def test_marks_keep_the_last_builds_only(self):
+        self.prof.mkdir(parents=True)
+        f = self.put("deps/libx-dddddddddddddddd.rlib", 1, 0)
+        for _ in range(loop.LIVE_BUILDS + 2):
+            loop.touch_live_units(self.prof, '{"filenames":["%s"]}' % f)
+        self.assertEqual(len(loop.live_marks(self.prof)), loop.LIVE_BUILDS)
+        (self.prof / loop.LIVE_STAMP).write_text("1796940000.5\n")  # a stamp from before LIVE_BUILDS
+        self.assertEqual(loop.live_since(self.prof), 1796940000.5)
+
 
 class CasCounts(unittest.TestCase):
     def test_xcode_27_2_remarks_count(self):
@@ -393,6 +419,56 @@ class RunMarked(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with self.assertRaises(subprocess.TimeoutExpired):
                 loop.run_marked(["sleep", "5"], loop.Path(d) / "build.out", timeout=0.5)
+
+
+class SyncSubmodules(unittest.TestCase):
+    """A fleet mirror that lacks the pinned commit is refreshed from upstream; a submodule left off its pin fails
+    loudly (2026-12-10: a stale ghostty-next mirror made every push fail with error[E0425])."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = os.path.realpath(self.tmp.name)
+        env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        patcher = mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        g = lambda *a: subprocess.run(["git", *a], check=True, capture_output=True, text=True).stdout.strip()
+        self.g = g
+        self.upstream = os.path.join(root, "upstream")
+        g("init", "-q", "-b", "main", self.upstream)
+        g("-C", self.upstream, "config", "uploadpack.allowAnySHA1InWant", "true")
+        g("-C", self.upstream, "commit", "-q", "--allow-empty", "-m", "old")
+        self.fleet = os.path.join(root, "fleet")
+        os.makedirs(self.fleet)
+        self.mirror = os.path.join(self.fleet, "ghostty-next.git")
+        g("clone", "-q", "--mirror", self.upstream, self.mirror)  # the mirror stops at "old"
+        g("-C", self.upstream, "commit", "-q", "--allow-empty", "-m", "new")
+        self.pin = g("-C", self.upstream, "rev-parse", "HEAD")
+        self.co = os.path.join(root, "slot")
+        g("init", "-q", "-b", "main", self.co)
+        g("-C", self.co, "-c", "protocol.file.allow=always", "submodule", "add", "-q", self.upstream, "ghostty-next")
+        g("-C", self.co, "commit", "-q", "-m", "pin new")
+        g("-C", self.co, "submodule", "deinit", "-q", "-f", "ghostty-next")
+        loop.shutil.rmtree(os.path.join(self.co, ".git", "modules", "ghostty-next"))  # the slot clones it anew
+        self.p = {"checkout": loop.Path(self.co)}
+        patch = mock.patch.object(loop, "FLEET_SUBMODULES", self.fleet)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_stale_mirror_is_refreshed_and_the_pin_checked_out(self):
+        self.assertEqual(loop.stale_submodules(self.p), ["ghostty-next"])
+        loop.sync_submodules(self.p)
+        self.assertEqual(self.g("-C", os.path.join(self.co, "ghostty-next"), "rev-parse", "HEAD"), self.pin)
+        self.assertTrue(loop.has_commit(loop.Path(self.mirror), self.pin))
+        self.assertEqual(loop.stale_submodules(self.p), [])
+
+    def test_unreachable_pin_fails_naming_the_submodule(self):
+        self.g("-C", self.co, "config", "-f", ".gitmodules", "submodule.ghostty-next.url", os.path.join(self.fleet, "gone"))
+        loop.shutil.rmtree(self.mirror)
+        with self.assertRaisesRegex(RuntimeError, "ghostty-next"):
+            loop.sync_submodules(self.p)
 
 
 if __name__ == "__main__":

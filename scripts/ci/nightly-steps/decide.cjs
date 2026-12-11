@@ -104,7 +104,17 @@ const requestedRef = context.ref.startsWith('refs/heads/')
 const isMainRef = requestedRef === 'main';
 // `rc/<version>` branches publish the RC channel. Any other
 // non-main ref is a branch dogfood run that publishes nothing.
-const isRcRef = requestedRef.startsWith('rc/');
+// `rc-dry/<name>` is the RC build outside rc/** (rc/** is admin-only by ruleset, and only it, main and v* reach the
+// release environment): the RC track and variants, never signed, notarized or published. `rc/dry/<name>` stays
+// a publish-nothing RC too.
+const isRcDryRun = requestedRef.startsWith('rc-dry/') || requestedRef.startsWith('rc/dry/');
+const isRcRef = requestedRef.startsWith('rc/') || isRcDryRun;
+// `rc/dry/<name>` is the RC build that publishes nothing: the same RC identity, variants (universal + thin arm64
+// + thin x86_64), signing and notarization as `rc/<version>`, then the branch-dogfood publish path (workflow
+// artifacts only): no tag, release, feed or appcast. Leo, 2026-12-10: "make sure it's only for the release
+// candiddate and its workflow an making it good without actually releasing ... make sure we can compile aon
+// intel mac and the stuff is repeatable".
+core.setOutput('rc_dry_run', isRcDryRun ? 'true' : 'false');
 // `nightly-next` publishes the cmux-next track (see the header).
 const isNextRef = requestedRef === 'nightly-next';
 const isTrackRef = isMainRef || isNextRef;
@@ -118,21 +128,27 @@ const track = isRcRef ? 'rc' : isNextRef ? 'nightly-next' : 'nightly';
 // A manually dispatched fast build is a branch-dogfood artifact only.
 // It deliberately produces one Apple silicon DMG and never publishes
 // to the shared NIGHTLY release or feed.
-// nightly-next ships arm64 only (Leo, 2026-10-07): one DMG notarization per
-// build instead of three, after Apple's queue held all three past the wait in
-// runs 37648507383 and 37667249069. Its x86_64, universal and legacy feeds keep
-// their last build, so an Intel Mac is never offered an arm64-only app.
-// The main-track NIGHTLY and nightly-next tracks are arm64 only (Leo, 2026-11-25: "i thought we were already
-// skipping intel"; 2026-11-12: "Why do we keep building intel macs all the time").
+// nightly-next ships thin arm64 and x86_64 DMGs. Intel is optional there, so a
+// slow or failed Intel leg never holds the arm64 publication. Main NIGHTLY
+// remains arm64-only, while RC keeps its universal and thin architecture set.
 // RC (`rc/*`) builds universal + thin arm64 + thin x86_64 so both Apple silicon and Intel Macs can test RCs
 // before stable release.yml ships universal.
-const variants = track === 'rc' && !fastBuild ? ['universal', 'arm64', 'x86_64'] : ['arm64'];
+const variants = fastBuild
+  ? ['arm64']
+  : track === 'nightly-next'
+    ? ['arm64', 'x86_64']
+    : track === 'rc'
+      ? ['universal', 'arm64', 'x86_64']
+      : ['arm64'];
+const optionalVariants = !fastBuild && track === 'nightly-next' ? ['x86_64'] : [];
 // Compile only the slices these variants consume.
-const compileArchs = variants.includes('universal') ? ['arm64', 'x86_64'] : variants;
-const feeds = track === 'rc' && !fastBuild ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml'] : ['appcast-arm64.xml'];
-core.setOutput('variants', JSON.stringify(variants));
-core.setOutput('compile_archs', compileArchs.join(' '));
-core.setOutput('feeds', feeds.join(' '));
+const compileArchs = variants.includes('x86_64') || variants.includes('universal') ? ['arm64', 'x86_64'] : variants;
+const feeds = track === 'nightly-next'
+  ? ['appcast-arm64.xml', 'appcast-x86_64.xml']
+  : track === 'rc' && !fastBuild
+    ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml']
+    : ['appcast-arm64.xml'];
+// variants, optional_variants, compile_archs and feeds are set once oneJob is known (below).
 core.setOutput('legacy_variant', 'universal');
 const channelIdentity = {
   nightly: {
@@ -211,7 +227,8 @@ core.setOutput('sign_channel', nightlyProbe ? 'nightly' : notaryProbe ? 'stable'
 core.setOutput('profile_channel', nightlyProbe ? 'NIGHTLY' : notaryProbe ? 'RELEASE' : track === 'nightly-next' ? 'NIGHTLY' : channel.toUpperCase());
 core.setOutput('channel', channel);
 core.setOutput('track', track);
-core.setOutput('environment', isNextRef ? 'release-next' : 'release');
+// An RC dry run names no environment: no job of it may hold the signing or publishing secrets.
+core.setOutput('environment', isNextRef ? 'release-next' : isRcDryRun ? '' : 'release');
 core.setOutput('channel_upper', channel.toUpperCase());
 core.setOutput('bundle_id', channelIdentity.bundleId);
 core.setOutput('app_name', channelIdentity.appName);
@@ -282,6 +299,34 @@ if (canReadReleaseMarker) {
   }
 }
 
+// The nightly-next feed is written before the release tail moves the tag and
+// rewrites the release body. Read its source marker here so a tail failure
+// cannot leave decide two months behind the build users actually receive.
+// A feed read failure keeps the release marker fallback, while a valid feed
+// marker always wins because it is the publication itself.
+if (isNextRef && channelIdentity.feedBase && feeds.length &&
+    typeof exec !== 'undefined' && typeof exec.getExecOutput === 'function') {
+  const feedUrl = `${channelIdentity.feedBase.replace(/\/$/, '')}/${feeds[0]}`;
+  try {
+    const feedSource = await exec.getExecOutput(
+      'python3',
+      ['scripts/ci/nightly_version.py', 'published-source', '--feed', feedUrl],
+      { silent: true },
+    );
+    const source = feedSource.exitCode === 0 ? feedSource.stdout.trim() : '';
+    if (/^[0-9a-f]{40}$/.test(source)) {
+      if (publishedSha && publishedSha !== source) {
+        core.notice(`The live nightly-next feed serves ${source}; using it instead of the release marker ${publishedSha}`);
+      }
+      publishedSha = source;
+    } else if (feedSource.exitCode !== 0) {
+      core.warning(`Could not read the published nightly-next source from ${feedUrl}; using the release marker`);
+    }
+  } catch (error) {
+    core.warning(`Could not read the published nightly-next source from ${feedUrl}; using the release marker: ${error.message}`);
+  }
+}
+
 // A nightly-next continuation run builds nothing of its own; it
 // only publishes an earlier build Apple has since accepted. A
 // republish builds and submits nothing either: continue_only skips
@@ -291,7 +336,7 @@ if (process.env.CONTINUE_ONLY === 'true' && !continueOnly) {
   core.setFailed('nightly_next_continue_only runs only on nightly-next');
 }
 core.setOutput('continue_only', continueOnly ? 'true' : 'false');
-const alreadyPublished = !continueOnly && !buildOnly && !forceBuild && (isTrackRef || isRcRef) && publishedSha === headSha;
+const alreadyPublished = !continueOnly && !buildOnly && !forceBuild && (isTrackRef || (isRcRef && !isRcDryRun)) && publishedSha === headSha;
 let shouldBuild = !seedOnly && !alreadyPublished && (buildOnly || !isTrackRef || forceBuild || nightlySha !== headSha);
 if (resumeOutsideLoop) shouldBuild = false;
 // The six-hour schedule only warms caches downstream, and keeps
@@ -457,7 +502,10 @@ if (resumeOutsideLoop) {
 }
 core.notice(decisionReason);
 
-const shouldPublish = !seedOnly && (isTrackRef || isRcRef) && !buildOnly && !fastBuild;
+const shouldPublish = !seedOnly && (isTrackRef || (isRcRef && !isRcDryRun)) && !buildOnly && !fastBuild;
+if (isRcDryRun) {
+  core.notice(`RC dry run (${requestedRef}): builds, signs and notarizes the RC variants and publishes nothing.`);
+}
 const appBuildSelected = shouldBuild && !pushThrottled && !scheduledCacheOnly;
 // NIGHTLY_NEXT_WRITER governs publication: a nightly-next run that
 // publishes builds only while the Mac is the writer. Runs that never
@@ -546,9 +594,22 @@ core.setOutput('notary_test', notaryTest ? 'true' : 'false');
 // Kept name: the browser-data absence proof runs for this output.
 core.setOutput('notary_test_browser_data', browserDataOut ? 'true' : 'false');
 core.setOutput('no_publish', notaryPaused || notaryTest ? 'true' : 'false');
-// NIGHTLY_NEXT_ONE_JOB=on: nightly-next-one builds, signs, notarizes and publishes in one job on one Mac (Leo, 2026-11-12).
-const oneJob = isNextRef && (context.eventName === 'push' || Boolean(process.env.LOOP_RETRY)) && track === 'nightly-next' && shouldPublish && !notaryPaused && !notaryTest && !continueOnly && !unsignedResume && !republish && !fastBuild && process.env.NIGHTLY_NEXT_ONE_JOB === 'on';
+// NIGHTLY_NEXT_ONE_JOB defaults to on: nightly-next-one builds, signs, notarizes and publishes in one job on one Mac.
+// Set the repository variable to off to use the split build/sign path (Leo, 2026-11-12).
+// A plain manual dispatch of nightly-next takes the one-Mac path too, once the workflow's gates read one_job
+// (always, no switch): no source, signed app, DMG or daemon goes between Macs through GitHub (Leo, 2026-12-10).
+const oneJobDispatch = context.eventName === 'workflow_dispatch';
+const oneJob = isNextRef && (context.eventName === 'push' || Boolean(process.env.LOOP_RETRY) || oneJobDispatch) && track === 'nightly-next' && shouldPublish && !notaryPaused && !notaryTest && !continueOnly && !unsignedResume && !republish && !fastBuild && process.env.NIGHTLY_NEXT_ONE_JOB === 'on';
 core.setOutput('one_job', oneJob ? 'true' : 'false');
+// nightly-next-one builds one thin arm64 variant on one Mac (one-job.sh paths refuses a list) and publishes the
+// feeds it is given: until that job carries an Intel leg, the one-Mac path stays arm64 only, and the Intel build
+// ships from the per-variant matrix path (run 48661490056 failed "not [\"arm64\",\"x86_64\"]" there).
+const oneJobArm64 = oneJob && variants.includes('x86_64');
+if (oneJobArm64) core.notice('nightly-next-one builds arm64 only: the Intel nightly-next ships from the per-variant path.');
+core.setOutput('variants', JSON.stringify(oneJobArm64 ? ['arm64'] : variants));
+core.setOutput('optional_variants', oneJobArm64 ? '' : optionalVariants.join(' '));
+core.setOutput('compile_archs', oneJobArm64 ? 'arm64' : compileArchs.join(' '));
+core.setOutput('feeds', oneJobArm64 ? 'appcast-arm64.xml' : feeds.join(' '));
 if (notaryTest) {
   core.notice(`cx-f58x notary test (${notaryProbe ? 'production-identity probe, ' : ''}import ${importVariant}): one app notary submission, nothing published.`);
 } else if (browserDataOut) {
