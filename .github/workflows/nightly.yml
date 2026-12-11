@@ -4171,7 +4171,7 @@ jobs:
           name: cmux-nightly-signed-verified-${{ matrix.variant }}
           path: signed-verified/signed-verified-${{ matrix.variant }}
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
 
 
@@ -4270,7 +4270,7 @@ jobs:
           name: macos-matrix-dmg-${{ github.run_attempt }}
           path: final-dmg/${{ env.CHANNEL_DMG_PREFIX }}-arm64.dmg
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           compression-level: 0
           overwrite: true
       - name: Hand the final DMG to the macOS matrix job (retry)
@@ -4541,7 +4541,7 @@ jobs:
           name: macos-matrix-dmg-recovered-${{ github.run_attempt }}
           path: recovered/${{ env.CHANNEL_DMG_PREFIX }}-arm64.dmg
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           compression-level: 0
           overwrite: true
       - name: Hand the final DMG to the macOS matrix job (retry)
@@ -5116,7 +5116,7 @@ jobs:
           name: macos-matrix-${{ github.run_attempt }}-${{ matrix.major }}-${{ matrix.leg }}
           path: ${{ runner.temp }}/macos-matrix
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 3  # retention-class: report
       - name: Upload the leg's verdict
         if: always()
         continue-on-error: true
@@ -5125,7 +5125,7 @@ jobs:
           name: macos-matrix-leg-${{ github.run_attempt }}-${{ matrix.major }}-${{ matrix.leg }}
           path: ${{ runner.temp }}/macos-matrix/leg.json
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 1  # retention-class: handoff
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-dmg-wait-on-a-shared-runner-the-vm-l-l5033.md
   macos-matrix-dmg:
@@ -7374,7 +7374,7 @@ jobs:
           name: macos-matrix-dmg-${{ github.run_attempt }}
           path: final-dmg/${{ env.CHANNEL_DMG_PREFIX }}-arm64.dmg
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           compression-level: 0
           overwrite: true
       - name: Hand the final DMG to the macOS matrix job (retry)
