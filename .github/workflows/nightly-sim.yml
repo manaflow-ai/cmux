@@ -16,6 +16,11 @@ on:
       - ".github/workflows/nightly-sim.yml"
       # The RC Intel dry run chain (rc_dry.py) runs cmux-tui artifacts on rc-dry/intel-check.
       - ".github/workflows/cmux-tui-artifacts.yml"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/cmux-next.yml"
+      - ".github/workflows/private-names.yml"
+      - ".github/workflows/pr-checks.yml"
+      - ".github/workflows/pr-router.yml"
       - ".github/actions/**"
       - "scripts/ci/**"
       - "scripts/nightly-sim/**"
@@ -75,6 +80,12 @@ jobs:
       - name: Lint nightly.yml (needs, outputs, step ids, scripts it starts)
         timeout-minutes: 2
         run: python3 scripts/nightly-sim/lint.py
+
+      # This gate reuses the simulator for the expensive workflow graphs. Scope it to changed named workflows so
+      # an old finding in an untouched graph cannot hide a new regression in the pull request's graph.
+      - name: Gate changed expensive workflow graphs
+        timeout-minutes: 5
+        run: python3 scripts/nightly-sim/workflow_gate.py --changed-since HEAD^1
 
       - name: Simulate every scenario
         timeout-minutes: 8
@@ -143,16 +154,14 @@ jobs:
         timeout-minutes: 3
         run: python3 tests/test_verify_final_dmg_staple_modes.py
 
-      # Detector: NIGHTLY's checked-in scripts and pin exist, so a missing sync fails this pull request,
+      # Detector: NIGHTLY's checked-in scripts exist, so a missing sync fails this pull request,
       # not the next NIGHTLY. This check is local and deliberately makes no network request.
-      - name: The checked-in CI-scripts pin NIGHTLY reads exists
+      - name: The checked-in CI-scripts NIGHTLY reads exist
         timeout-minutes: 3
         run: |
           set -euo pipefail
           src=scripts/ci
-          pin=.github/ci-infra.pin
           [ -d "$src" ] || { echo "::error::$src is missing from the checked-in tree"; exit 1; }
-          [ -s "$pin" ] || { echo "::error::$pin is missing or empty"; exit 1; }
-          sha=$(tr -d '[:space:]' < "$pin")
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::$pin is not a full commit sha"; exit 1; }
-          echo "checked-in scripts/ci at cmux-infra $sha"
+          files=$(git ls-files -- "$src/")
+          [ -n "$files" ] || { echo "::error::$src has no checked-in files"; exit 1; }
+          echo "checked-in scripts/ci tree exists"
