@@ -1927,6 +1927,7 @@ public final class AgentChatStore {
         let shown = Set(turns.map(\.id))
         let back = page.filter { !shown.contains($0.id) }
         if !back.isEmpty {
+            Self.perfCount("chat.pagesNewer", 1)
             turns.insert(contentsOf: back, at: min(edge, turns.count))
             for turn in back {
                 replayedIDs.insert(turn.id)
