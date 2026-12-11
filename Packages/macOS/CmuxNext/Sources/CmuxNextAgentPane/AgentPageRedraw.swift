@@ -22,6 +22,12 @@ public final class AgentPageRedraw {
     /// real frame and snapshot paths; neither override changes capture ownership or visibility.
     var nextFrameOverride: (@MainActor (@escaping () -> Void) -> Void)?
     var snapshotOverride: (@MainActor () async -> NSImage?)?
+    /// It drew, then its Chromium page left its window, which drops the frame: back in a window it shows nothing until it
+    /// draws there, at any size (an Undo's reopened chat, let go out of its window, showed with its body blank).
+    private(set) var lostItsFrame = false
+
+    /// The pane left its window with a Chromium page that drew (``lostItsFrame``).
+    func leftWindow() { if drawnSize != nil { lostItsFrame = true } }
 
     init(webView: WKWebView) {
         self.webView = webView
@@ -61,7 +67,7 @@ public final class AgentPageRedraw {
     /// is the area under the strip. Shown again at the size it drew at, it shows at once (perf-tabs).
     public func awaits(_ pane: NSView) -> Bool {
         guard let drawnSize else { return false }
-        if pane.window == nil { return true }
+        if pane.window == nil || lostItsFrame { return true }
         guard pane.isHidden, let host = pane.superview else { return false }
         return pane.frame.size != drawnSize || host.superview?.needsLayout == true || host.needsLayout
     }
@@ -79,13 +85,13 @@ public final class AgentPageRedraw {
         // A hidden page follows the pane's size but draws nothing: its drawn size stays.
         guard pane.window != nil, !pane.bounds.isEmpty, !pane.isHiddenOrHasHiddenAncestor else { return }
         let size = pane.bounds.size
-        guard size != drawnSize else {
+        guard size != drawnSize || lostItsFrame && !probing else {
             // Drawn at this size, or the frame that draws it is on the way.
             if !probing { finish() }
             return
         }
         drawnSize = size
-        guard !waiters.isEmpty, page != nil || webView != nil else { return finish() }
+        guard !waiters.isEmpty || lostItsFrame, page != nil || webView != nil else { lostItsFrame = false; return finish() }
         probing = true
         generation &+= 1
         let generation = generation
@@ -93,6 +99,7 @@ public final class AgentPageRedraw {
         probeFrame(at: page?.frame.size) { [weak self] in
             guard let self, self.generation == generation else { return }
             self.probing = false
+            self.lostItsFrame = false
             self.finish()
         }
     }
