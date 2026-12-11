@@ -55,4 +55,16 @@ import Testing
         #expect(TimelineVocabulary.word("waited", link.codes["waited"]?.value ?? "") == "unknown")
         #expect(link.codes["radio"] == nil)
     }
+
+    @Test func oneLaneWithAnEmptyQueueGetsNoStepOfItsOwn() {
+        var quiet = window()
+        quiet.verdict = "app_limited"
+        quiet.waited = nil
+        quiet.behind = nil
+        quiet.lanes = [.init(lane: "bulk", ownStream: true, bytesOut: 9_000, bytesIn: 0, queuedBytesMax: 0, queueAgeMaxMs: 0, blockedMs: 0)]
+        let steps = quiet.steps(codes: [:], path: "direct", network: .init())
+        #expect(steps.map(\.name.value) == ["link_window"])
+        #expect(steps[0].volume == .high)
+        #expect(window().steps(codes: [:], path: "direct", network: .init())[0].volume == .normal)
+    }
 }

@@ -47,6 +47,8 @@ struct LinkBandwidthWindow: Sendable, Equatable {
 
     /// One step of the session timeline, before it is recorded.
     struct Step: Equatable {
+        /// A window in which the link had room goes first when the day's budget runs low.
+        var volume: SessionTimeline.Volume = .normal
         var name: TimelineWord
         var codes: [String: TimelineWord]
         var numbers: [String: Double]
@@ -78,9 +80,13 @@ struct LinkBandwidthWindow: Sendable, Equatable {
             ("gaps", gaps > 0 ? Double(gaps) : nil),
         ]
         for (key, value) in optional { if let value { numbers[key] = value } }
-        var all = [Step(name: "link_window", codes: link, numbers: numbers,
+        var all = [Step(volume: verdict == "app_limited" ? .high : .normal, name: "link_window", codes: link, numbers: numbers,
                         flags: ["vpn": network.vpn, "expensive": network.expensive, "constrained": network.constrained])]
-        for lane in lanes {
+        // A lane gets a step of its own when it queued or held something, and every lane does when more
+        // than one moved bytes (`Window::told_lanes`, the Mac's rule): one lane with an empty queue says
+        // nothing the link's own bytes do not.
+        let moved = lanes.count { $0.bytesOut + $0.bytesIn > 0 }
+        for lane in lanes where moved > 1 || lane.queuedBytesMax > 0 || lane.blockedMs > 0 {
             var words = base
             words["lane"] = .id(lane.lane)
             all.append(Step(name: "lane_window", codes: words, numbers: [
@@ -94,7 +100,8 @@ struct LinkBandwidthWindow: Sendable, Equatable {
 
     func record(codes: [String: TimelineWord], path: String) {
         for step in steps(codes: codes, path: path, network: LinkNetworkWords.shared.words) {
-            SessionTimeline.shared.emit(.bandwidth, step.name, codes: step.codes, numbers: step.numbers, flags: step.flags)
+            SessionTimeline.shared.emit(.bandwidth, step.name, codes: step.codes, numbers: step.numbers, flags: step.flags,
+                                        volume: step.volume)
         }
     }
 }

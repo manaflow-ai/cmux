@@ -81,7 +81,7 @@ pub fn events(window: &Window, tags: &Tags, route: &str) -> Vec<Event> {
         }
     }
     let mut all = vec![link];
-    for lane in &window.lanes {
+    for lane in window.told_lanes() {
         all.push(
             base("lane_window")
                 .code("lane", lane.lane)
@@ -252,6 +252,10 @@ mod tests {
         }
         let text = ring.iter().map(ToString::to_string).collect::<String>();
         assert!(!text.contains("phone-1") && !text.contains("session-1"), "ids are hashed");
+        // What a window costs to send, per end: the bytes the day's 4 MB budget is charged.
+        let sizes: Vec<usize> = ring.iter().take(3).map(|record| record.to_string().len() + 2).collect();
+        println!("BANDWIDTH_BYTES link_window={} lane_window={} {}", sizes[0], sizes[1], sizes[2]);
+        assert!(sizes[0] < 1_200 && sizes[1] < 700, "{sizes:?}");
         let link = &ring[0]["fields"];
         assert_eq!(link.pointer("/verdict/code").and_then(Value::as_str), Some("queue_limited"));
         assert_eq!(link.pointer("/waited/code").and_then(Value::as_str), Some("input"));

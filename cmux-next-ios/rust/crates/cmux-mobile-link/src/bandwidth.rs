@@ -196,6 +196,16 @@ pub struct LaneWindow {
     pub blocked_ms: u64,
 }
 
+impl Window {
+    /// The lanes worth a record of their own: every lane that queued or held something, and
+    /// all of them when more than one moved bytes. One lane with an empty queue says nothing
+    /// the window's own bytes do not.
+    pub fn told_lanes(&self) -> impl Iterator<Item = &LaneWindow> {
+        let moved = self.lanes.iter().filter(|lane| lane.bytes_out + lane.bytes_in > 0).count();
+        self.lanes.iter().filter(move |lane| moved > 1 || lane.queued_bytes_max > 0 || lane.blocked_ms > 0)
+    }
+}
+
 /// One closed window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Window {
@@ -695,6 +705,63 @@ mod tests {
         let window = &windows[0];
         assert_eq!((window.tx_samples, window.tx_kbps_p50, window.tx_kbps_peak), (5, Some(1000), Some(1000)));
         assert_eq!(window.tx_kbps, Some(420));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_lane_with_an_empty_queue_gets_no_record_of_its_own() {
+        let alone = run(10, |second, reading| {
+            reading.frame_bytes_out = second * 9_000;
+            reading.lanes[0].bytes_out = second * 9_000;
+        });
+        assert_eq!((alone[0].lanes.len(), alone[0].told_lanes().count()), (1, 0));
+        let queued = run(10, |second, reading| {
+            reading.frame_bytes_out = second * 9_000;
+            reading.lanes[0].bytes_out = second * 9_000;
+            reading.lanes[0].queued_bytes = 4_000;
+            reading.lanes[0].oldest_queued_ms = Some(40);
+        });
+        assert_eq!(queued[0].told_lanes().count(), 1);
+        let two = run(10, |second, reading| {
+            reading.lanes[0].bytes_out = second * 9_000;
+            reading.lanes[1].bytes_in = second * 200;
+            reading.frame_bytes_out = second * 9_000;
+        });
+        assert_eq!(two[0].told_lanes().count(), 2);
+    }
+
+    /// What the meters cost, printed (`cargo test -p cmux-mobile-link --release --lib bandwidth_cost -- --ignored --nocapture`).
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn bandwidth_cost() {
+        let wire = WireCounters::default();
+        let began = std::time::Instant::now();
+        for _ in 0..10_000_000u32 {
+            wire.on_write(std::hint::black_box(16_384), Duration::from_micros(50));
+        }
+        let per_write = began.elapsed().as_secs_f64() * 1e9 / 1e7;
+        let runtime =
+            tokio::runtime::Builder::new_current_thread().enable_time().start_paused(true).build().unwrap();
+        let per_tick = runtime.block_on(async {
+            let origin = Instant::now();
+            let mut windows = Windows::new();
+            let mut closed = 0u32;
+            let began = std::time::Instant::now();
+            for second in 0..1_000_000u64 {
+                let mut reading = at(origin, second);
+                reading.frame_bytes_out = second * 50_000;
+                reading.wire.bytes = second * 50_000;
+                reading.wire.busy = Duration::from_millis(second * 700);
+                reading.wire.rtt_samples = vec![40];
+                reading.lanes[0].bytes_out = second * 50_000;
+                reading.lanes[1].bytes_in = second * 300;
+                closed += u32::from(windows.tick(reading).is_some());
+            }
+            assert_eq!(closed, 99_999);
+            began.elapsed().as_secs_f64() * 1e9 / 1e6
+        });
+        println!(
+            "BANDWIDTH_COST on_write_ns={per_write:.1} tick_ns={per_tick:.0} (the tick includes building the reading)"
+        );
     }
 
     #[test]
