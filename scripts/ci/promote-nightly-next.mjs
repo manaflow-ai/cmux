@@ -1213,13 +1213,46 @@ export async function decideNewest({ github, core, owner, repo, sha, runId, ...r
     core?.warning?.(`Could not order the other nightly-next promotion requests (${error.status || error.message}); deciding ${sha} without them.`);
     return { decision: await decide({ github, core, owner, repo, sha, ...rest }), requested: sha, scanFailed: true };
   }
+  // A successful decision can still be a fallback to an older SHA (e.g.
+  // a red golden compile). Keep that already-admitted decision as a floor,
+  // but give newer requests a chance before returning it. A no-op covers
+  // the current target, not merely the older SHA that led to the no-op.
+  let fallback = null;
+  const result = (decision) => ({ decision, requested: sha, scanFailed: false });
+  const covered = (decision) => decision.action === 'skip' && decision.current ? decision.current : decision.sha;
+  const advances = async (candidate) => {
+    const previous = covered(fallback);
+    if (!candidate || candidate === previous) return false;
+    try {
+      return (await github.rest.repos.compareCommitsWithBasehead({ owner, repo, basehead: `${previous}...${candidate}` })).data.status === 'ahead';
+    } catch (error) {
+      core?.warning?.(`Could not compare admitted fallback ${previous} with ${candidate} (${error.status || error.message}); keeping the admitted fallback.`);
+      return false;
+    }
+  };
   for (const target of candidates.containing) {
+    if (fallback && !(await advances(target))) return result(fallback);
     core?.notice?.(`An evicted request targets ${target}, which contains ${sha}; deciding ${target}.`);
     const attempt = await decide({ github, core, owner, repo, sha: target, ...rest });
-    if (attempt.action !== 'refuse') return { decision: attempt, requested: sha, scanFailed: false };
+    if (attempt.action !== 'refuse') {
+      // An exact decision, or a global debounce, retains its existing priority.
+      if (!attempt.sha || attempt.sha === target || (attempt.action === 'skip' && !attempt.current)) return result(attempt);
+      if (!fallback || await advances(covered(attempt))) fallback = attempt;
+      core?.notice?.(`${target} fell back to ${attempt.sha}; checking whether a later candidate can advance beyond ${covered(fallback)}.`);
+      continue;
+    }
     core?.notice?.(`${target} is refused (${attempt.reason}); trying the next commit.`);
   }
+  if (fallback && !(await advances(sha))) return result(fallback);
   const decision = await decide({ github, core, owner, repo, sha, ...rest });
+  if (fallback) {
+    if (decision.action === 'refuse') {
+      core?.notice?.(`${sha} is refused (${decision.reason}); keeping the admitted fallback ${fallback.sha}.`);
+      return result(fallback);
+    }
+    if (decision.sha === sha || (decision.action === 'skip' && !decision.current) || await advances(covered(decision))) return result(decision);
+    return result(fallback);
+  }
   if (decision.action === 'refuse') {
     for (const target of candidates.diverged) {
       core?.notice?.(`${sha} is refused; an evicted request targets ${target}, which diverges from it; deciding ${target}.`);
