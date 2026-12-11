@@ -320,7 +320,7 @@ fn a_folder_is_made_on_this_machine_for_a_move_here() {
 fn folder_failure_keeps_a_clear_reason_when_stderr_is_empty() {
     let error = folder_failure(
         "gcp-agent-lane-3",
-        &crate::cli::hosts::RemoteOut { ok: false, stdout: String::new(), stderr: String::new() },
+        &crate::hosts::RemoteOut { ok: false, stdout: String::new(), stderr: String::new() },
     );
     let text = error.to_string();
     assert!(text.contains("making the folder on gcp-agent-lane-3 failed"));
@@ -332,7 +332,7 @@ fn folder_failure_keeps_a_clear_reason_when_stderr_is_empty() {
 fn folder_failure_uses_stdout_when_stderr_is_empty() {
     let error = folder_failure(
         "gcp-agent-lane-3",
-        &crate::cli::hosts::RemoteOut {
+        &crate::hosts::RemoteOut {
             ok: false,
             stdout: "wt: worktree already exists\n".into(),
             stderr: String::new(),
@@ -1088,6 +1088,12 @@ async fn a_move_to_an_offline_peer_does_not_wait_out_the_arrival_bound() {
         link_gone(&json!({"peers": [{"name": "x", "link": "authFailed"}]}), "x").as_deref(),
         Some("peer authFailed")
     );
+    // An idle link (nothing used it) is not dialed by the wait's lists: a Mac-to-Mac move to
+    // one waited the whole 5 s, every time (scripts/measure/mac-move-matrix.sh).
+    assert_eq!(
+        link_gone(&json!({"peers": [{"name": "x", "link": "idle"}]}), "x").as_deref(),
+        Some("peer idle")
+    );
     assert_eq!(link_gone(&json!({"peers": [{"name": "x", "link": "connecting"}]}), "x"), None);
     assert_eq!(link_gone(&json!({"peers": []}), "x"), None);
 }
@@ -1187,7 +1193,9 @@ fn a_repo_with_no_remote_moves_as_a_bundle_with_its_changes_and_no_remote() {
 
     let (commit, bundle) = read_bundle(None, &c.top).unwrap();
     assert_eq!(commit, head);
-    let read = carry::snapshot(&|script, input| run_here(script, input), &c.top, true).unwrap();
+    let read =
+        carry::snapshot_excluding(&|script, input| run_here(script, input), &c.top, true, &[])
+            .unwrap();
     carry::check_base(&read, &commit).unwrap();
     let there = unbundle_folder("", top, branch, subdir, &commit, &bundle).unwrap();
     assert_eq!(Path::new(&there), target_home.join("scratch/demo/sub"));

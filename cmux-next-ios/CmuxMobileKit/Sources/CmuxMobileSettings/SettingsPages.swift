@@ -19,6 +19,9 @@ extension View {
             .background(theme.colors.bgGrouped.color.ignoresSafeArea())
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
+            #if DEBUG
+            .background { SettingsScrollProbe.Attach() }
+            #endif
     }
 }
 

@@ -95,6 +95,24 @@ const SPELLINGS: &[(&str, &str)] = &[
     ("--folder", "--cwd"),
 ];
 
+/// `cmux chat move --help`.
+const CHAT_MOVE_HELP: &str = "\
+usage: cmux chat move [SESSION] --on local|cloud [--wait] [--json]
+
+Moves the chat SESSION (with none, the chat this runs in) to where it should run, and answers
+once the app shows it there (up to 20 minutes): it is `cmux move SESSION --to cloud|here`.
+
+  cloud   your cmux Cloud machine (the app's Move to Cloud)
+  local   this Mac (the app's Bring Back Local)
+
+--wait is accepted: the move always waits for the chat to land. --reason TEXT is accepted.
+Anyone may move any chat, from the person's terminal or an agent's shell.
+
+  cmux chat move --on cloud          # from an agent: its own chat
+  cmux chat move s-1 --on cloud --wait
+  cmux chat move s-1 --on local --json
+";
+
 fn help(verb: Verb) -> String {
     let lead = match verb {
         Verb::Move => {
@@ -141,8 +159,8 @@ OPTIONS
   --carry-changes         Take a checkout's uncommitted changes along
   --cwd PATH              Run the sessions in this folder there; no worktree is made
   --dry-run               Say where each session would go and change nothing
-  --via handoff|app       For --to cloud|here: the store handoff (`cmux chat move`), or
-                          the app's move; default: the setting cloud.moveViaHandoff
+  --via handoff|app       For --to cloud|here: the store handoff, or the app's move;
+                          default: the setting cloud.moveViaHandoff
   --timings               Add how long each step took to the answer
   --json                  Print one JSON result
 
@@ -155,6 +173,7 @@ EXAMPLES
   cmux evacuate
   cmux evacuate --to build-box --dry-run
   cmux move my-chat --from build-box --to here
+  cmux chat move my-chat --on cloud --wait   (the same move: --on, local = here)
 "
     )
 }
@@ -174,15 +193,65 @@ fn verb_of(command: &[String]) -> Option<(Verb, usize)> {
     match command {
         [first, ..] if Verb::from_word(first).is_some() => Some((Verb::from_word(first)?, 1)),
         [scope, second, ..] if scope == "agent" => Some((Verb::from_word(second)?, 2)),
+        [scope, second, ..] if scope == "chat" && second == "move" => Some((Verb::Move, 2)),
         _ => None,
     }
+}
+
+/// `cmux chat move [SESSION] --on local|cloud [--wait] [--reason TEXT]` as this verb's words:
+/// `--on` is `--to` (`local` is `here`), no SESSION is the chat this runs in
+/// (`ACPMUX_SESSION_ID`), and `--wait` and `--reason` are dropped. `--wait` is what the move
+/// always does: it answers once the app shows the chat where it went, never at "moving" (Leo,
+/// 2026-12-08: `cmux chat move … --on cloud --wait` answered "moving to cloud" in 1.5 s).
+fn chat_move_words(words: &[String], own: Option<String>) -> Vec<String> {
+    let mut out = Vec::with_capacity(words.len() + 1);
+    let mut named = false;
+    let mut words = words.iter();
+    while let Some(word) = words.next() {
+        let (flag, inline) = match word.split_once('=') {
+            Some((flag, value)) if flag.starts_with("--") => (flag, Some(value)),
+            _ => (word.as_str(), None),
+        };
+        match flag {
+            "--wait" if inline.is_none() => {}
+            "--reason" => {
+                if inline.is_none() {
+                    words.next();
+                }
+            }
+            "--on" => {
+                out.push("--to".to_owned());
+                match inline {
+                    Some(value) => out.push(value.to_owned()),
+                    None => out.extend(words.next().cloned()),
+                }
+            }
+            _ => {
+                named |= !word.starts_with('-') || word == "-";
+                out.push(word.clone());
+            }
+        }
+    }
+    if !named && let Some(own) = own.filter(|own| !own.trim().is_empty()) {
+        out.insert(0, own);
+    }
+    out
 }
 
 /// Handles the verb before the noun-first parser sees it.
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let (global, command) = super::parse_globals(args).ok()?;
     let (verb, skip) = verb_of(&command)?;
-    let words = command.get(skip..).unwrap_or_default();
+    let chat_move;
+    let mut words = command.get(skip..).unwrap_or_default();
+    if command.first().is_some_and(|scope| scope == "chat") {
+        if words.iter().any(|word| word == "--help" || word == "-h" || word == "help") {
+            print!("{CHAT_MOVE_HELP}");
+            return Some(0);
+        }
+        chat_move = chat_move_words(words, std::env::var("ACPMUX_SESSION_ID").ok());
+        words = &chat_move;
+    }
     if words.iter().any(|word| word == "--help" || word == "-h" || word == "help") {
         print!("{}", help(verb));
         return Some(0);
@@ -202,6 +271,10 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         timings: request.options.iter().any(|option| option == "--timings"),
         yes: request.options.iter().any(|option| option == "--yes"),
     };
+    // Cloud v2 first: the app verbs agent_move_cloud routes `--to cloud|here` through went with Cloud v1 (#76577).
+    if let Some(code) = super::agent_move_v2::run_if_routed(&global, &ask) {
+        return Some(code);
+    }
     if let Some(code) = super::agent_move_cloud::run_if_routed(&global, &ask) {
         return Some(code);
     }

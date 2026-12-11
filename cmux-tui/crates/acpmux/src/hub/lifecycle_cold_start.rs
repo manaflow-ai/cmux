@@ -144,6 +144,16 @@ impl Hub {
         let mut existing_sid = session.read_meta(|m| m.agent_session_id.clone());
         // Cleared only once the fork has started; a failed start retries it.
         let fork_from = session.fork_from.lock().unwrap().clone();
+        // A transcript past its bound continues on a fresh one before anything resumes it
+        // (`transcript_rollover.rs`); a turn cut by a move goes on from its own file.
+        if is_claude
+            && fork_from.is_none()
+            && !session.resume_cut_ask.load(Ordering::SeqCst)
+            && let Some(sid) = existing_sid.clone()
+            && let Some(to) = self.rollover_at_start(session, &sid).await
+        {
+            existing_sid = Some(to);
+        }
         // Resume a Claude conversation only from a store that has it: one
         // that never finished a turn may not be stored at all, one that
         // another profile ran lives in that profile's store (a failover onto

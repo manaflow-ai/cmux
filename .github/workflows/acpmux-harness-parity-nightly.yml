@@ -61,6 +61,7 @@ jobs:
             /.gitmodules
             /.github/actions/fleet-client/
             /scripts/ci/fleet_client_fetch.py
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client
@@ -100,7 +101,12 @@ jobs:
           # a budget failure (runs 47607217990 and 47705879364 had nothing measured).
           for attempt in 1 2 3; do
             status=0
+            # n=12 builds acpmux and keeps a raw/acpmux pair for every harness. The red runs peaked near 28 GB
+            # while the default exclusive worker booking was 8 GB, so memory pressure distorted the latency table
+            # and killed the step. Keep this measurement on the fleet's 48 GB workers instead of treating an OOM as
+            # a parity regression.
             "$client" run --class exclusive --measurement \
+              --label ram48 \
               --no-supersede \
               --urgent --reason "acpmux harness parity: the daily base gate (${GITHUB_EVENT_NAME:-?} by $GITHUB_ACTOR)" \
               --deadline 150m \
