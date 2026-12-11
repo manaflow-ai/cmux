@@ -16,7 +16,7 @@ extension AcpmuxHub {
     func catchUpChats() -> [(sessionID: String, lastSeq: Int)] {
         var seen = Set<String>()
         return liveSources.compactMap { source in
-            seen.insert(source.sessionID).inserted ? (source.sessionID, source.heldSeq) : nil
+            seen.insert(source.sessionID).inserted ? (source.sessionID, source.catchUpLastSeq) : nil
         }
     }
 
@@ -37,7 +37,7 @@ extension AcpmuxHub {
         if let chatList, !isReady { applyCatchUpList(chatList) }
         var applied: Set<String> = []
         for page in pages {
-            for source in liveSources(of: page.sessionID) where await source.applyCatchUpPage(page.result) {
+            for source in liveSources.filter({ $0.sessionID == page.sessionID }) where await source.applyCatchUpPage(page.result) {
                 applied.insert(page.sessionID)
             }
         }
@@ -56,7 +56,7 @@ extension AcpmuxHub {
             guard list["sessions"]?.arrayValue != nil else { return }
             let cursor: String?
             do { cursor = try AcpmuxConnection.nextCursor(list) } catch { return }
-            if applyFirstPage(rows, whole: cursor == nil).changed {
+            if !applyFirstPage(rows, whole: cursor == nil).isEmpty {
                 onWatchEvent?(.sessionsLoaded(Array(sessions.values)))
             }
             return

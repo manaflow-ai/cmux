@@ -753,6 +753,7 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     var hasReaders: Bool { readers > 0 }
     fileprivate var replay = AcpmuxReplay<AgentSessionEvent>(limit: AcpmuxSessionSource.replayEventLimit)
     private var lastSeq = 0
+    var catchUpLastSeq: Int { lastSeq }
     /// The chat keeps the name its chat showed (acpmux titles.rs `KEPT`, a fork's title): its agent's own
     /// title events never rename it here, as acpmux never takes them for it.
     private var keepsName = false
