@@ -110,6 +110,7 @@ jobs:
             scripts/perf-bench
             scripts/bench
             .gitmodules
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client

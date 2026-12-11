@@ -31,6 +31,7 @@ self-hosted-runner:
     - cmux-linux-8vcpu
     - cmux-linux-16vcpu
     - cmux-linux-32vcpu
+    - cmux-linux-nightly
     - blacksmith-4vcpu-ubuntu-2404
     - blacksmith-4vcpu-ubuntu-2404-arm
     - blacksmith-8vcpu-ubuntu-2404

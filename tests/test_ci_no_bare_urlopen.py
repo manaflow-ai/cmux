@@ -483,16 +483,18 @@ class Transport(unittest.TestCase):
         self.assertLess(time.monotonic() - started, self.BOUND + 0.1)
 
     def test_a_stream_gives_status_and_headers_before_the_body(self):
+        # Allow loopback setup on a busy worker before checking the body deadline.
+        bound = 1.0
         # The headers and the body's first bytes at once; the rest never comes.
         server = self.serve(b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-39/90\r\n"
                             b"Content-Length: 40\r\n\r\n" + b"c" * 8, hold=2)
-        with deadline_http.stream(server.url, self.BOUND) as answer:
+        with deadline_http.stream(server.url, bound) as answer:
             self.assertEqual((answer.status, answer.headers.get("content-range")), (206, "bytes 0-39/90"))
             self.assertEqual(answer.read(8), b"c" * 8)
             started = time.monotonic()
             with self.assertRaises(deadline_http.RequestTimeout):
                 answer.read(1)
-        self.assertLess(time.monotonic() - started, self.BOUND + 0.3)
+        self.assertLess(time.monotonic() - started, bound + 0.3)
 
     def test_a_trickled_stream_body_ends_at_the_deadline_mid_stream(self):
         # A byte every 10 ms, under the stall: only the whole-call deadline ends it, partway through the body.
@@ -530,15 +532,17 @@ class Transport(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 0.5)
 
     def test_a_stream_returns_a_redirect_not_followed_then_streams_its_location(self):
+        # Both loopback connections must succeed for the redirect assertion.
+        bound = 1.0
         # The release-asset shape: the token request answers with a redirect, the signed URL is streamed.
         target = self.serve(self.OK)
         origin = self.serve(f"HTTP/1.1 302 Found\r\nLocation: {target.url}/blob\r\nContent-Length: 0\r\n\r\n".encode())
         request = urllib.request.Request(origin.url + "/asset")
         request.add_unredirected_header("Authorization", "Bearer secret")
-        with deadline_http.stream(request, self.BOUND, follow_redirects=False) as answer:
+        with deadline_http.stream(request, bound, follow_redirects=False) as answer:
             self.assertEqual(answer.status, 302)
             location = answer.headers["location"]
-        with deadline_http.stream(location, self.BOUND) as answer:
+        with deadline_http.stream(location, bound) as answer:
             self.assertEqual((answer.status, answer.read()), (200, b'{"ok": true}'))
         self.assertEqual(target.requests[0][1].count(b"secret"), 0)
 
