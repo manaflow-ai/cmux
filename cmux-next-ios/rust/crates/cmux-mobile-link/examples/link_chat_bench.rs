@@ -864,6 +864,8 @@ async fn main() {
 
     // Keys on a terminal channel, each timed to its echo.
     let echoes: Arc<Mutex<Vec<u64>>> = Arc::default();
+    // Each echo's round trip by when its key was sent (seconds into the run), for `echo_by_5s`.
+    let echo_at: Arc<Mutex<Vec<(u64, u64)>>> = Arc::default();
     let keys_sent = Arc::new(AtomicU64::new(0));
     if args.keys_ms > 0 {
         let channel = link.open_on("term", serde_json::json!({}), Lane::Input).await.expect("open term");
@@ -880,11 +882,14 @@ async fn main() {
                 at += every;
             }
         });
-        let echoes = Arc::clone(&echoes);
+        let (echoes, echo_at) = (Arc::clone(&echoes), Arc::clone(&echo_at));
+        let began_us = now_us();
         tokio::spawn(async move {
             while let Some(ChannelEvent::Data(key)) = receiver.recv().await {
                 let sent_us = be_u64(&key, 1);
-                lock(&echoes).push(now_us().saturating_sub(sent_us) / 1000);
+                let took = now_us().saturating_sub(sent_us) / 1000;
+                lock(&echoes).push(took);
+                lock(&echo_at).push((sent_us.saturating_sub(began_us) / 1_000_000, took));
             }
         });
     }
@@ -942,6 +947,20 @@ async fn main() {
     let ran_ms = u64::try_from(began.elapsed().as_millis()).unwrap_or(u64::MAX);
     let mut echo = lock(&echoes).clone();
     echo.sort_unstable();
+    // The median echo of the keys sent in each 5 s of the run: where in time the late ones are.
+    let echo_by_5s = {
+        let at = lock(&echo_at).clone();
+        let bins = at.iter().map(|(second, _)| second / 5).max().map_or(0, |last| last + 1);
+        (0..bins)
+            .map(|bin| {
+                let mut took: Vec<u64> =
+                    at.iter().filter(|(second, _)| second / 5 == bin).map(|(_, took)| *took).collect();
+                took.sort_unstable();
+                optional(percentile(&took, 0.5))
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    };
     let (late, gap) = {
         let mut words = words.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         words.late_ms.sort_unstable();
@@ -959,7 +978,7 @@ async fn main() {
          \"gap_max_ms\":{},\"image_ms\":{},\"image_bytes\":{},\"video_ms\":{},\"video_bytes\":{},\
          \"list_ms\":{},\"list_bytes\":{},\"bg_kb\":{},\"upload_mb\":{},\"prompt_up_ms\":{},\"stop_up_ms\":{},\
          \"upload_ms\":{},\"upload_kb\":{},\"loss\":{},\"outage_every_s\":{},\"outage_ms\":{},\
-         \"keys\":{},\"echoes\":{},\"echo_p50_ms\":{},\"echo_p95_ms\":{},\"echo_max_ms\":{},\"reopen_ms\":{},\"ran_ms\":{}}}",
+         \"keys\":{},\"echoes\":{},\"echo_p50_ms\":{},\"echo_p95_ms\":{},\"echo_max_ms\":{},\"echo_by_5s\":[{}],\"reopen_ms\":{},\"ran_ms\":{}}}",
         args.row,
         args.policy,
         path,
@@ -1006,6 +1025,7 @@ async fn main() {
         optional(percentile(&echo, 0.5)),
         optional(percentile(&echo, 0.95)),
         optional(echo.last().copied()),
+        echo_by_5s,
         optional(reopen_ms),
         ran_ms,
     );

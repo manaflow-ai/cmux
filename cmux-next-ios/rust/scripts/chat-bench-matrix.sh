@@ -31,7 +31,8 @@ link=(--row turn-tls --relay-rtt 300 --mbit 1.5)
 policies=(before after after-main)
 # POLICIES="after after-main": only those builds (a job that must stay short).
 if [[ -n "${POLICIES:-}" ]]; then read -r -a policies <<<"$POLICIES"; fi
-ranks=on
+# RANKS_DEFAULT=off: every group but sched with the tunnel's ranks off (the streams stay).
+ranks="${RANKS_DEFAULT:-on}"
 trap 'echo "EXIT $? group=$group"' EXIT
 run() {
   local cell="$1"; shift
