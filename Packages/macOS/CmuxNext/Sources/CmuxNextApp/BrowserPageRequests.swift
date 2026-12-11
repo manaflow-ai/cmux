@@ -155,9 +155,12 @@ final class BrowserPageRequests: BrowserTabDelegate {
             if case .close = intent, undo.pageHides.pageClosed(key) { undo.pageClosing.end(key); return }
             if case .activate = intent { undo.pageHides.restore(key) }
         }
-        if case .close = intent, let services, services.cache.key(of: page) == nil {
-            // Not installed yet: its daemon tab is still being created.
-            return pageClosedBeforeAdoption(page)
+        if let services, services.cache.key(of: page) == nil {
+            if case .close = intent {
+                // Not installed yet: its daemon tab is still being created.
+                return pageClosedBeforeAdoption(page)
+            }
+            if case .rerouteStore(let url) = intent { (page as? CEFTab)?.rememberPendingReroute(url); return }
         }
         if runMenuRow(intent, of: page) { return }
         guard let services, let key = services.cache.key(of: page) ?? services.popups.openerKey(of: page),
@@ -256,11 +259,9 @@ final class BrowserPageRequests: BrowserTabDelegate {
             services.verificationAutofill.pageWaiting(page)
         case .designMode(let message):
             services.designMode.receive(message, from: page)
-        case .devTools, .goToHistoryEntry:
-            break // run above (`runMenuRow`)
         case .protectedMediaUnavailable(let media):
             drm.failed(page, media)
-        case .unhandledEscape, .resizePopup:
+        case .devTools, .goToHistoryEntry, .unhandledEscape, .resizePopup:
             break
         case .takeFocus:
             services.focusAddressBarAfterPage(key)
