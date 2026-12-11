@@ -285,6 +285,7 @@ final class ChatScrollBench: NSObject {
     private var truthFrames = 0.0, truthPt = 0.0, truthWorst = 0.0
     private var truthInFrames = 0.0, truthInWorst = 0.0
     private var truthEvents: [String] = []
+    private var openTraces: [String] = []
     private var letGoAt: CFTimeInterval?
     /// The list's seed, sizing and shift counters over the whole run, the open and the quiet steps too.
     private var runCounts: [String: Double] = [:]
@@ -393,6 +394,17 @@ final class ChatScrollBench: NSObject {
             runMissKinds["r " + detail, default: 0] += 1
         }
         // How the opening rows' hold ended (`chat.openLand`): by the stack's height, or by the frames.
+        // What the chat did as it opened is printed as it comes: a chat that stays empty runs no phase, and a
+        // chat opened again while the bench rests is not the bench's own.
+        if name == "chat.openTrace" {
+            openTraces.append(detail)
+            emit("{\"openTrace\":\"" + detail + "\"}")
+        }
+        if name == "chat.openHold" { emit("{\"openHold\":\"" + detail + "\"}") }
+        if name == "chat.shift" {
+            let step = stepIndex >= 0 && stepIndex < steps.count ? steps[stepIndex].name : ""
+            emit("{\"shift\":\"" + detail + "\",\"step\":\"" + step + "\"}")
+        }
         if name == "chat.openHold", runMissKinds.count < 60 {
             runMissKinds["open " + detail, default: 0] += 1
         }
@@ -492,6 +504,18 @@ final class ChatScrollBench: NSObject {
                 // And one let go with the page standing still in the room.
                 steps.append(Step(pass: name, name: "flingUpToRowsTop", drive: .flingToRows, seconds: edgeSeconds, quiet: true))
                 steps.append(Step(pass: name, name: "pullPastRowsAndRest", drive: .flick(velocity: -5000, rests: true), seconds: 1.5))
+                continue
+            }
+            if name == "open" {
+                // What the chat did as it opened (`chat.openTrace`, the recorder's events before the first phase):
+                // one short rest, so a run is a launch and little more.
+                steps.append(Step(pass: name, name: "restAfterOpen", drive: .rest, seconds: 2))
+                continue
+            }
+            if name == "linger" {
+                // The bench rests while whoever drives the simulator leaves the chat and opens it again: the page
+                // that opens then says what it did (`chat.openTrace`, `chat.shift`).
+                steps.append(Step(pass: name, name: "leaveAndComeBack", drive: .rest, seconds: 40))
                 continue
             }
             if name == "reopen" {
@@ -1039,7 +1063,7 @@ final class ChatScrollBench: NSObject {
             "contentHeight": num(Double(scrollView.contentSize.height), 0),
             "list": ChatListEngine.isSteady ? "steady" : "classic", "indicator": list.length != nil ? "length" : "pages",
             "reduceMotion": ChatStreamPace.reducesMotion, "memMB": num(Self.footprintMB(), 0),
-            "roomEdge": ChatListLength.glidesBack ? "glide" : "snap", "cellFit": ChatListEngine.fitsCell ? "cell" : "content", "openLand": ChatListEngine.landsOpenTogether ? "together" : "apart",
+            "roomEdge": ChatListLength.glidesBack ? "glide" : "snap", "cellFit": ChatListEngine.fitsCell ? "cell" : "content", "openLand": ChatListEngine.opensResting ? "resting" : ChatListEngine.landsOpenTogether ? "together" : "apart",
             "steer": Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_STEER"] ?? "") ?? 0,
             "truth": ChatShiftRecorder.isWanted,
         ]
@@ -1377,6 +1401,7 @@ final class ChatScrollBench: NSObject {
                             "inFrames": Int(truthInFrames), "inWorstPt": num(truthInWorst, 1), "events": truthEvents] as [String: Any]
         summary["counts"] = runCounts.mapValues { num($0, 1) }
         summary["seedMissKinds"] = runMissKinds
+        summary["openTrace"] = openTraces
         summary["seedMissRows"] = seedMissRows
         results.append(summary)
         emit(Self.line(summary))

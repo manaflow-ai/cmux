@@ -51,6 +51,19 @@ enum ChatListEngine {
         return false
         #endif
     }()
+
+    /// `chat.openLand` at `resting`: while a chat's history is on its way the composer is drawn as it will rest
+    /// once the turns are in (collapsed), so the first rows are placed on the height the stack keeps
+    /// (`AgentChatBottomStack`). Developer builds only, read once a launch; `CMUX_MOBILE_CHAT_OPEN_LAND` says it
+    /// for one launch.
+    static let opensResting: Bool = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_OPEN_LAND"] { return asked == "resting" }
+        return DevSwitch.chatOpenLand.current() == "resting"
+        #else
+        return false
+        #endif
+    }()
 }
 
 /// Numbers the transcript reports for whoever listens (the developer performance dashboard reads
