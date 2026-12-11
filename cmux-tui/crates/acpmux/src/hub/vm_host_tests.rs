@@ -80,7 +80,7 @@ async fn automatic_restart_late_route_preserves_an_unreported_descendant() {
     }
     let helpers = Helpers(tempfile::tempdir().unwrap());
     let helper_file = helpers.0.path().join("helper");
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake], "env": {
             "FAKE_SETSID_CHILD": helper_file,
