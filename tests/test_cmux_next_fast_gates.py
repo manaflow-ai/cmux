@@ -164,7 +164,7 @@ class WorkflowShape(unittest.TestCase):
         doc = workflow()
         self.assertEqual(doc["name"], "cmux-next fast gates")
         self.assertEqual(list(doc["jobs"]), ["resolve", "fast-gates", "compile-route", "static-checks", "compile-swift",
-                                           "compile-swift-tests", "compile-rust", "compile-ios-rust", "cargo-locks",
+                                           "compile-swift-tests", "settings-schema", "compile-rust", "compile-ios-rust", "cargo-locks",
                                            "compile-ts", "panic-ratchet", "post", "fast-gates-fail-fast",
                                            "compile-swift-fail-fast", "compile-swift-tests-fail-fast",
                                            "compile-rust-fail-fast", "cargo-locks-fail-fast", "compile-ts-fail-fast", "merged-past-red",
@@ -224,7 +224,7 @@ class WorkflowShape(unittest.TestCase):
                 # 2026-12-06: the job also waits up to 15 min for the controller's Rust verdict and up to 30 min for
                 # its seed steps on a cold runner; at 70 a cold run was cancelled 38 min into a 60 min clippy (#75859).
                 limit = {"panic-ratchet": 40, "fast-gates": 25, "compile-swift": 25, "compile-swift-tests": 30,
-                         "compile-rust": 110, "compile-ios-rust": 30,
+                         "settings-schema": 30, "compile-rust": 110, "compile-ios-rust": 30,
                          # compile-ts installs and typechecks up to 15 workspaces, 4 at a time, each bounded at 10 min
                          # (TS_TIMEOUT_S; webviews 15, TS_TIMEOUTS), and again on the base for a red.
                          "compile-ts": 40}.get(key, 15)
