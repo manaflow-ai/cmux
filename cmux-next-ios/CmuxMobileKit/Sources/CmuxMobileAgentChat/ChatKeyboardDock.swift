@@ -225,6 +225,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// `chat.openArrival` `rise`: a turn began under rows already drawn while the chat lands at once
     /// (`landsAtOnceUntil`): the chat rises to it, until that rise ends.
     private var risesInOpen = false
+    /// `chat.relayoutLand` `atOnce`: every row is being laid out again under a reader who follows.
+    /// The follow lands at once until the list says each row has its height (`relayoutEnded`): by
+    /// what the list still owes, not by a time, so a busy main thread does not end it early.
+    private var relayoutLands = false
     private var lastBoundsSize = CGSize.zero
     /// The last chase frame's motion (`chatPinMotion`).
     private var lastChaseMotion: ChatFollowMotion = .none
@@ -285,13 +289,16 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // screen take their new heights in that reload and the passes that land the rest, and the
         // follow took the growth for rows that came in under the stack: it rose to it on its chase,
         // the newest row under the composer by up to 101 pt for 21 frames (the scroll bench's
-        // `textsize` pass). For the open's half second the follow lands at once instead, as it does
-        // while a chat's rows are measured into place as it opens.
+        // `textsize` pass). Until every row has its height again (the list's `relayoutEnded`, and the
+        // open's half second at least) the follow lands at once instead, as it does while a chat's
+        // rows are measured into place as it opens.
         list.relayoutBegan = { [weak self] in
             guard let self, ChatTranscriptList.landsRelayout, self.positionedInitially, self.surface.following else { return }
             self.stopChase()
+            self.relayoutLands = true
             self.landAtOnceForAWhile()
         }
+        list.relayoutEnded = { [weak self] in self?.relayoutLands = false }
         // A tapped disclosure in a row holds its line while it opens or closes (DisclosureReveal).
         list.context.foldHold = TranscriptFoldHold(
             begin: { [weak self] in self?.holdForDisclosure() },
@@ -871,7 +878,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         let target = bottomOffset.y
         // While the chat opens, its rows are measured into place: it is drawn where it rests (I36), not
         // risen to. So too with Reduce Motion, and for a page not on screen (another tab).
-        let landsAtOnce = reducesMotion() || view.window == nil || (CACurrentMediaTime() < landsAtOnceUntil && !risesInOpen)
+        let landsAtOnce = reducesMotion() || view.window == nil || (CACurrentMediaTime() < landsAtOnceUntil && !risesInOpen) || relayoutLands
             // Mounted beside the tab on screen, or just back from there with two seconds of the
             // stream to take in: nobody watched those rows come.
             || surface.pageOffScreen || CACurrentMediaTime() - surface.pageShownAt < 0.25

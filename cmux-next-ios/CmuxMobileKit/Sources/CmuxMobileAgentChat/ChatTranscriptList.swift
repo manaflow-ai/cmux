@@ -997,6 +997,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// Every row is about to be laid out again under a reader who follows the newest row
     /// (`environmentChanged`; `devswitch.chat.relayoutLand`).
     var relayoutBegan: (() -> Void)?
+    /// Every row laid out again has its height (or `relayoutLandMost` seconds passed): the follow rises again.
+    var relayoutEnded: (() -> Void)?
+    private var relayoutSince: CFTimeInterval?
+    static let relayoutLandMost: Double = 6
     /// `devswitch.chat.seenRows`: the rows the last commit left in the list at estimated heights (`measureSeen`).
     private var lateInList: Set<String> = []
     private var measuringSeen = false
@@ -2191,7 +2195,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // Native rows are laid out again for the new environment. Chosen before it is installed
         // (at an accessibility size no row is native any more), and with the rows whose cell type
         // the new environment changes (native to SwiftUI and back), which `reload` reloads.
-        if surface.following { relayoutBegan?() }
+        if surface.following {
+            relayoutSince = Self.landsRelayout ? CACurrentMediaTime() : nil
+            relayoutBegan?()
+        }
         keepingReader {
             let wereNative = shownIDs.filter { lookup.isNativeCandidate($0) }
             lookup.layouts.environment = environment
@@ -3400,6 +3407,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         benchLate = Set(late)
         #endif
         if Self.measuresSeen { lateInList.formUnion(late) }
+        // `chat.relayoutLand`: no row of the relayout waits for its height any more.
+        if let since = relayoutSince, late.isEmpty || CACurrentMediaTime() - since > Self.relayoutLandMost {
+            relayoutSince = nil
+            relayoutEnded?()
+        }
         if !late.isEmpty { ChatPerfSignal.count("chat.lateRows", Double(late.count)) }
         if opens { ChatPerfSignal.count("chat.opens") }
         // The rest are measured ahead, nearest the list first: native rows off the main thread,
