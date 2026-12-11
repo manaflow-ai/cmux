@@ -4341,11 +4341,17 @@ function steeredLiveTurn(
         !(sentSteer(steer) && row.id === turnHeaderId(steer.id)),
     ),
   ];
-  const liveBefore = liveTurn(user, before, clockOffset, trayAgents, turnStartedAtMs, false, foldOpen).filter(
+  const liveBefore = shapeLiveTurn(user, before, clockOffset, trayAgents, turnStartedAtMs, false, foldOpen).filter(
     (row) => row.id !== LIVE_THINKING,
   );
   const liveById = new Map(liveBefore.map((row) => [row.id, row]));
-  ended = ended.map((row) => liveById.get(row.id) ?? row);
+  ended = ended.map((row) => {
+    const replacement = liveById.get(row.id);
+    if (!replacement) return row;
+    if (row.kind === "activity" && replacement.kind === "activity" && row.items?.length !== replacement.items?.length)
+      return { ...replacement, items: row.items, joined: row.joined, version: mixVersion(replacement.version, row.version) };
+    return replacement;
+  });
   if (afterSend.length === 0 && rows.slice(resumes).length === 0)
     going = going.filter((row) => row.id !== turnHeaderId(steer.id));
   // The wrap-up card draws as the ended turn draws it: under the answer, keyed by its stretch. An answer
