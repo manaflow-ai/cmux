@@ -3695,6 +3695,7 @@ jobs:
 
 
       - name: Start the signed-app checks (they run during notarization)
+        id: start-signed-app-checks
         env:
           CHECK_MINOS: ${{ env.TRACK == 'nightly-next' || env.TRACK == 'rc' }}
           PACKAGE_HANDOFF: ${{ needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true' }}
@@ -3749,7 +3750,7 @@ jobs:
       - &x68
         name: Finish the signed-app checks
         id: signed-app-checks
-        if: always() && !env.LEFT_SLOT
+        if: always() && steps.start-signed-app-checks.outcome == 'success' && !env.LEFT_SLOT
         timeout-minutes: 15
         run: s=scripts/ci/nightly-steps/sign-finish-signed-app-checks.sh; [ -f "$s" ] || s=".nightly-signing-control/$s"; bash "$s"
 
@@ -7287,6 +7288,7 @@ jobs:
       - *x64
       - *x66
       - name: Start the signed-app checks (they run during notarization)
+        id: start-signed-app-checks
         if: ${{ !env.LEFT_SLOT }}
         env:
           CHECK_MINOS: ${{ env.TRACK == 'nightly-next' }}
