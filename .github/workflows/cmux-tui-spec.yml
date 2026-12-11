@@ -2374,9 +2374,13 @@ jobs:
       # absolute source path, so the seed's restore skips any other home. This job never switched to it (fast gates
       # does): on a runner whose job sets CARGO_HOME=/opt/cargo the seed was skipped ("CARGO_HOME /opt/cargo is not the
       # seed's ...") and clippy built the workspace cold into the 40-minute cap (job 146698528924, 2026-12-07). Before
-      # the R2 key, so the registry lands in that home. Pull requests only: the seed is read, never written, here.
+      # the R2 key, so the registry lands in that home. Every event, the base's included: the R2 key below hashes
+      # CARGO_HOME (#77571), and while only pull requests moved here the base saved its build under /opt/cargo's
+      # prefix and every pull request read the seed home's, which no run ever saved: "r2-cache: no entry for
+      # cmux-tui-spec-clippy-cargo-v2-641812fe-..." and clippy built cold into its 40-minute budget (cmux#80229,
+      # job 149806967401, 2026-12-11). tests/test_tui_clippy_seed_cargo_home.py holds this step to every event.
       - name: Build under the clippy seed's CARGO_HOME
-        if: ${{ github.event_name == 'pull_request' && github.repository == 'manaflow-ai/cmux' && steps.warm.outputs.linked != 'true' && steps.pool-warm.outputs.hit != 'true' }}
+        if: ${{ github.repository == 'manaflow-ai/cmux' && steps.warm.outputs.linked != 'true' && steps.pool-warm.outputs.hit != 'true' }}
         timeout-minutes: 1
         continue-on-error: true
         run: |
