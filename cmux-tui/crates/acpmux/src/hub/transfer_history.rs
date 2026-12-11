@@ -660,20 +660,6 @@ impl Hub {
         Ok((last, digest))
     }
 
-    /// [`Self::emit_lines`] that stops after the line that takes `out` to `cap` bytes.
-    #[cfg(test)]
-    fn emit_lines_capped<W: std::io::Write>(
-        &self,
-        session: &Session,
-        after: u64,
-        through: u64,
-        out: &mut Counted<W>,
-        cap: u64,
-    ) -> anyhow::Result<(u64, String, bool)> {
-        let stamp = self.store.log_stamp(&session.id)?;
-        self.emit_lines_capped_at_stamp(session, after, through, out, cap, stamp)
-    }
-
     /// Emits capped pieces while every piece reads the same log stamp. A whole pack
     /// reuses sealed prefixes across pieces, so a stamp change must refuse the whole pack rather
     /// than join a prefix read before the rewrite to a suffix read after it.
