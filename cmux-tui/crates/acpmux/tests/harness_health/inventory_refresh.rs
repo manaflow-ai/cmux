@@ -43,11 +43,7 @@ impl Fixture {
         std::fs::write(&cache, rows.to_string()).unwrap();
         let preference = root.join("auto-update.json");
         std::fs::write(&preference, "[\"claude\"]").unwrap();
-        let answers = if registry {
-            claude_native_latest(json!("2.0.9"))
-        } else {
-            vec![]
-        };
+        let answers = if registry { claude_native_latest(json!("2.0.9")) } else { vec![] };
         let (port, asked) = latest_server(answers);
         let hub = hub_for(&root, &user, &home);
         hub.health.attach(Settings {
