@@ -68,6 +68,13 @@ final class KeyboardPinTrace: NSObject {
     /// it (`ScrollIndicatorEdges`, ComposerScrollIndicatorUITests), since that scroll view showed.
     private var indicatorMeter = ScrollIndicatorEdgeMeter()
     private var meteredScroll: ObjectIdentifier?
+    /// The chat's own shift recorder and its controller's one-step placements, summed since launch
+    /// (`chat.shift*`, `chat.place.*`, `chat.fitMiss`; they post only while the recorder runs,
+    /// `CMUX_MOBILE_CHAT_SHIFTS=1`), and the last shift events: ChatInsetShiftUITests reads them
+    /// per step beside the pin meter.
+    private var chatCounts: [String: Double] = [:]
+    private var shiftEvents = 0
+    private var shiftLog: [String] = []
     /// `-cmux-mobile-scroll-indicator-probe`: the indicator flashes on each frame where its track or
     /// the content moved, so UIKit lays the thumb out at the new place (a faded thumb keeps that
     /// frame) and recordings show it. Never on a still screen: a thumb flashed every frame kept the
@@ -106,9 +113,43 @@ final class KeyboardPinTrace: NSObject {
             guard let self else { return }
             self.write(String(format: "t=%.4f ev=chat ", CACurrentMediaTime() - self.start) + line)
         }
+        for (name, isEvent) in [("cmux.perf.count", false), ("cmux.perf.event", true)] {
+            center.addObserver(forName: Notification.Name(name), object: nil, queue: nil) { [weak self] note in
+                guard let key = note.userInfo?["name"] as? String,
+                      key.hasPrefix("chat.shift") || key.hasPrefix("chat.place") || key == "chat.fitMiss" else { return }
+                let by = note.userInfo?["by"] as? Double ?? 1
+                let detail = note.userInfo?["detail"] as? String ?? ""
+                guard Thread.isMainThread else { return }
+                MainActor.assumeIsolated { self?.chatSignal(key, by: by, detail: detail, isEvent: isEvent) }
+            }
+        }
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
+    }
+
+    private func chatSignal(_ name: String, by: Double, detail: String, isEvent: Bool) {
+        guard isEvent else {
+            chatCounts[name, default: 0] += by
+            return
+        }
+        shiftEvents += 1
+        write(String(format: "t=%.4f ev=%@ ", CACurrentMediaTime() - start, name) + detail)
+        shiftLog.append(name + ":" + detail.replacingOccurrences(of: " ", with: ";"))
+        if shiftLog.count > 6 { shiftLog.removeFirst(shiftLog.count - 6) }
+    }
+
+    /// `sh=<shift frames>,<pt> shin=<frames rows were pushed apart in>,<pt> shan=<pt drawn as an
+    /// animation> she=<events> pl=<land>,<pt>,<landRoom>,<pt>,<clamp>,<pt>,<rest>,<pt>,<landHidden> plw=<offset writes>`.
+    private var chatSummary: String {
+        func n(_ key: String) -> Double { chatCounts[key] ?? 0 }
+        return String(format: "sh=%.0f,%.0f shin=%.0f,%.0f shan=%.0f shck=%.0f she=%d pl=%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f,%.0f plw=%.0f fit=%.0f",
+                      n("chat.shift.frames"), n("chat.shift.pt"), n("chat.shift.inFrames"), n("chat.shift.inPt"),
+                      n("chat.shift.animPt"), n("chat.shift.checked"), shiftEvents,
+                      n("chat.place.land"), n("chat.place.landPt"), n("chat.place.landRoom"), n("chat.place.landRoomPt"),
+                      n("chat.place.clamp"), n("chat.place.clampPt"), n("chat.place.rest"), n("chat.place.restPt"),
+                      n("chat.place.landHidden"), n("chat.place.writes"), n("chat.fitMiss"))
+            + " shlog=" + (shiftLog.isEmpty ? "-" : shiftLog.joined(separator: "|"))
     }
 
     /// A failed write (a full disk) drops the line: `write(_:)` of `FileHandle` raises an
@@ -258,6 +299,7 @@ final class KeyboardPinTrace: NSObject {
                                 transcript.contentInset.bottom, stillFlag))
             parts.append("anim=" + Self.animationKeys(transcript: transcript, page: found.page, cell: reading?.cell))
             parts.append("fm=\(motion.rawValue)")
+            parts.append("rr=" + (ChatMotionLog.reader?() ?? "-"))
         } else if shownTranscript != nil {
             shownTranscript = nil
             opening.close()
@@ -299,6 +341,7 @@ final class KeyboardPinTrace: NSObject {
             restingParts.joined(separator: " "),
             followParts.joined(separator: " "),
             indicatorMeter.summary,
+            chatSummary,
             "demo=\(demo)",
             "file=" + filePath,
             "fjlog=" + jumpLog,

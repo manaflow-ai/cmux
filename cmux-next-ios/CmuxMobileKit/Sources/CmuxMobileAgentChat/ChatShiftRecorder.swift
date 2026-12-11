@@ -2,6 +2,7 @@
 #if DEBUG && os(iOS)
 import CmuxMobileDesign
 import CmuxMobileModel
+import CmuxMobileSupport
 import QuartzCore
 import UIKit
 
@@ -206,6 +207,21 @@ final class ChatShiftRecorder {
         running = true
         Self.current = self
         port.scrollView?.laidOut = { [weak self] in self?.laidOut() }
+        ChatMotionLog.reader = { [weak self] in self?.readerLine() }
+    }
+
+    /// The reader's row now (the first that starts under the header) and how far under it: `<id>@<y>`.
+    private func readerLine() -> String? {
+        guard running, let scroll = port.scrollView, let list = port.list, scroll.window != nil else { return nil }
+        let bandTop = port.headerBottom() - scroll.frame.minY
+        var best: (id: String, y: CGFloat)?
+        for id in list.visibleRowIDs {
+            guard let cell = list.cell(for: id), !cell.isHidden else { continue }
+            let y = cell.frame.minY - scroll.contentOffset.y
+            guard y >= bandTop - 0.5, y < (best?.y ?? .infinity) else { continue }
+            best = (id, y)
+        }
+        return best.map { String(format: "%@@%.1f", $0.id.replacingOccurrences(of: " ", with: "_"), Double($0.y - bandTop)) }
     }
 
     func stop() {
@@ -215,7 +231,10 @@ final class ChatShiftRecorder {
         unsubscribe()
         flush()
         postChecked()
-        if Self.current === self { Self.current = nil }
+        if Self.current === self {
+            Self.current = nil
+            ChatMotionLog.reader = nil
+        }
     }
 
     private func note(_ text: String, readerAsked: Bool) {

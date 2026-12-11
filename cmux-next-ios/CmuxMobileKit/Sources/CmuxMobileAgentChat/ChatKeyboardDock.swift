@@ -745,7 +745,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         }
         #if DEBUG
         let offsetBefore = scrollView.contentOffset.y
-        defer { if scrollView.contentOffset.y != offsetBefore { noteMotion("offset", detail: String(format: "%.2f->%.2f", offsetBefore, scrollView.contentOffset.y)) } }
+        defer {
+            if scrollView.contentOffset.y != offsetBefore {
+                noteMotion("offset", detail: String(format: "%.2f->%.2f", offsetBefore, scrollView.contentOffset.y))
+                ChatPerfSignal.count("chat.place.writes")
+            }
+        }
         #endif
         var y = scrollView.contentOffset.y
         if let placedY, abs(placedY - y) <= 0.5 / max(1, view.traitCollection.displayScale) + 0.001 { y = placedY }
@@ -779,7 +784,11 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             let bouncing = bottomDelta == 0 && (scrollView.isDecelerating || scrollView.isDragging)
                 && (y < -top - 0.5 || y > max(-top, bottomOffset.y) + 0.5)
             if !bouncing {
-                y = ChatBottomPin.offset(y, insetDelta: bottomDelta, minOffset: -top, maxOffset: bottomOffset.y)
+                let pinned = ChatBottomPin.offset(y, insetDelta: bottomDelta, minOffset: -top, maxOffset: bottomOffset.y)
+                #if DEBUG
+                notePlace("clamp", by: pinned - (y + bottomDelta))
+                #endif
+                y = pinned
             }
         }
         place(y, headerBottom: headerBottom, overFinger: keyboardAnimates)
@@ -802,6 +811,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             || surface.pageOffScreen || CACurrentMediaTime() - surface.pageShownAt < 0.25
         if landsAtOnce, chase?.mode != .jump {
             stopChase()
+            #if DEBUG
+            notePlace(view.window == nil || surface.pageOffScreen ? "landHidden" : "land", by: target - y)
+            #endif
             return target
         }
         switch ChatFollowStep(y: y, target: target) {
@@ -820,6 +832,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // Landing at once there moves nothing the reader sees.
             if room > view.bounds.height * ChatFollowChase.maxHoldShare, chase?.mode != .jump {
                 stopChase()
+                #if DEBUG
+                notePlace("landRoom", by: target - y)
+                #endif
                 return target
             }
             if chase?.mode == .rise { stopChase() }
@@ -1216,6 +1231,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             if externalRest != rest {
                 #if DEBUG
                 noteMotion("rest", detail: String(format: "%.1f->%.1f", externalRest ?? -1, rest))
+                if positionedInitially, let externalRest { notePlace("rest", by: rest - externalRest) }
                 #endif
                 externalRest = rest
                 externalRestBottom?.constant = rest
@@ -1261,6 +1277,17 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     #if DEBUG
     private var lastLaidOutSize = CGSize.zero
+
+    /// A5 (lane S1): this controller moved the transcript in one step that no finger, keyboard or
+    /// composer asked for: a following chat landed at once (`land`, `landHidden` off screen,
+    /// `landRoom`), a reader's offset was clamped into range (`clamp`), or the stack's resting
+    /// place was measured again (`rest`). Counted with its size (`chat.place.<what>`, `...Pt`).
+    private func notePlace(_ what: String, by delta: CGFloat) {
+        guard abs(delta) > 0.5 else { return }
+        ChatPerfSignal.count("chat.place." + what)
+        ChatPerfSignal.count("chat.place." + what + "Pt", Double(abs(delta)))
+        ChatShiftRecorder.cause(String(format: "place %@ %+.0f", what, Double(delta)))
+    }
 
     /// `ChatMotionLog`: what moved the transcript, with the animation it ran in (`inh`, the
     /// inherited duration; 0 outside one) and the state the next frame is drawn from.

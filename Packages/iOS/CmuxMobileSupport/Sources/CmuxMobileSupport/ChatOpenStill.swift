@@ -99,6 +99,10 @@ private extension CGFloat {
 @MainActor
 public enum ChatMotionLog {
     public static var sink: (@MainActor (String) -> Void)?
+    /// The reader's row in the transcript on screen and where it is under the header (`<id>@<y>`),
+    /// from the chat's shift recorder while it runs: the pin trace's probe carries it (`rr=`), so a
+    /// UI test can say whether a reader is where they were after a tab, the grid or the background.
+    public static var reader: (@MainActor () -> String?)?
 
     public static func note(_ line: @autoclosure () -> String) {
         guard let sink else { return }
