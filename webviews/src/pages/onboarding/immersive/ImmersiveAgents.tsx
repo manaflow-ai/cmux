@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef } from "react";
 import type { Strings } from "../../shared/i18n";
 import type { PageClient } from "../../shared/pageClient";
 import { AgentsStep } from "../AgentsStep";
-import type { AgentsState, OnboardingState } from "../ops";
+import type { AgentAuth, AgentsState, OnboardingState } from "../ops";
 import { OnboardingContext } from "../parts";
 import { useOnboardingReadiness } from "../signInReadiness";
 import { OnboardingStore } from "../store";
@@ -21,7 +21,9 @@ type LegacyAgent = {
   signedIn?: unknown;
 };
 
-function normalizeAgents(input: unknown): AgentsState | null {
+export type ImmersiveAgentsInput = AgentsState | LegacyAgent[] | null | undefined;
+
+function normalizeAgents(input: ImmersiveAgentsInput): AgentsState | null {
   if (!Array.isArray(input)) return (input as AgentsState | null) ?? null;
   const rows = input
     .filter((item): item is LegacyAgent => item != null && typeof item === "object")
@@ -30,10 +32,11 @@ function normalizeAgents(input: unknown): AgentsState | null {
       const id = typeof item.id === "string" && item.id.length > 0 ? item.id : `agent-${index}`;
       const installed = item.installed === true;
       const signedIn = item.signedIn === true;
+      const auth: AgentAuth = signedIn ? "signedIn" : "signedOut";
       return {
         id,
         name: id === "claude" ? "Claude Code" : typeof item.name === "string" ? item.name : id,
-        auth: signedIn ? "signedIn" : "signedOut",
+        auth,
         offersSignIn: !signedIn,
         icon: null,
         ...(installed ? {} : { install: { state: "idle" as const } }),
@@ -44,7 +47,7 @@ function normalizeAgents(input: unknown): AgentsState | null {
 
 /** The part of the immersive state the list reads: the card's own keys. */
 export interface ImmersiveAgentsState {
-  agents: AgentsState | null;
+  agents: ImmersiveAgentsInput;
   signInAccounts?: OnboardingState["signInAccounts"];
   signInReadiness?: OnboardingState["signInReadiness"];
 }
