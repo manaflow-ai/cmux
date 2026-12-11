@@ -102,7 +102,7 @@ NIGHTLY_PINNED_JOBS = NIGHTLY_TREE_JOBS + NIGHTLY_CONTROL_JOBS + NIGHTLY_TAIL_JO
 # Rerun-only repair of a non-required check uses the shared pool.
 SHARED_POOL_DIAGNOSTICS = {"clear-linux-cross"}
 # #75673: the nightly path's pin is the nightly label itself on every attempt (the workflow reads no override).
-NIGHTLY_ARM = "(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-xl' || "
+NIGHTLY_ARM = "(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || "
 # #75561: a compound cmux-linux route reads the Linux overflow switch ahead of its one label.
 OVERFLOW_READ = "vars.CI_OVERFLOW_LINUX || "
 # Runner variables these routes read that the repository leaves unset: the overrides (#75617) and the overflow
@@ -112,7 +112,7 @@ UNSET_ROUTE_VARIABLES = {"CMUX_TUI_NIGHTLY_RUNNER": [""], "CMUX_TUI_PUBLISH_RUNN
 # target follows the overflow switch to where pr-pipeline.yml's linux job restores it (scripts/ci/cmux-tui-test-target.sh).
 # #66718: the nightly path takes the nightly's one-job JIT VM on every attempt (a cmux-linux slot's 14 GiB OOMs it).
 NIGHTLY_JIT_ARM = ("(github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' "
-                   "|| github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-secret-nightly' || ")
+                   "|| github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || ")
 OVERFLOW_RECORD = '{"probe":"blacksmith-4vcpu-ubuntu-2404"}'
 # The short jobs that sat queued on 2026-10-30; each must stay in the set.
 SHORT_JOBS = (

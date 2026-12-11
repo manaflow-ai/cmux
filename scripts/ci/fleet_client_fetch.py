@@ -29,6 +29,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import deadline_http  # noqa: E402
+
 NO_ROUTE = 7
 # A tailnet runner that got no answer: the controller is down or restarting. The action rides that out in the fetch's
 # retries instead of failing fast (cmux run 46589283933, 12-01 06:20Z, went red in 11 s on a controller blip).
@@ -68,8 +71,7 @@ def runner_on_tailnet(controller: str) -> bool:
 
 def _get(url: str, timeout: float) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": "cmux-fleet-client-fetch/1"})
-    with urllib.request.urlopen(request, timeout=timeout) as resp:
-        return resp.read()
+    return deadline_http.request(request, timeout, raise_errors=True)[1]
 
 
 def fetch_once(root: Path, controller: str, timeout: float) -> None:
