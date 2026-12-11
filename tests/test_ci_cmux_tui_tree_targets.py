@@ -101,6 +101,16 @@ class RcDarwinRetryTests(unittest.TestCase):
         self.assertEqual(self.doc["build-darwin-fallback-intel"]["name"], "build-darwin-fallback")
         self.assertEqual(self.doc["darwin-fallback-plan-intel"]["steps"], self.doc["darwin-fallback-plan"]["steps"])
 
+    def test_shared_fallback_steps_use_the_calling_jobs_build_result(self):
+        # The shared steps must not override the job-level BUILD_RESULT with
+        # needs.build.result: Intel has no dependency on the ARM job.
+        for planner, producer in (("darwin-fallback-plan", "build"),
+                                  ("darwin-fallback-plan-intel", "build-intel")):
+            job = self.doc[planner]
+            self.assertEqual(job["env"]["BUILD_RESULT"], f"${{{{ needs.{producer}.result }}}}")
+            for step in job["steps"]:
+                self.assertNotIn("BUILD_RESULT", step.get("env", {}))
+
     def test_split_intel_preserves_the_rc_reserved_planner_route(self):
         for lane in ("build-intel", "build-darwin-fallback-intel"):
             self.assertIn("startsWith(github.ref, 'refs/heads/rc/')", self.doc[lane]["with"]["nightly_runner"])
