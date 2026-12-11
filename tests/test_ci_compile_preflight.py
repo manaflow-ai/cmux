@@ -454,9 +454,10 @@ class NeverWebCheck(unittest.TestCase):
     def test_an_ignored_web_input_is_named(self) -> None:
         ignored = cp.router_ignores(ROOT)
         self.assertTrue(ignored("cmuxd/src/main.rs"))
-        problems = cp.never_web_problems(ROOT, ["scripts/ci/compile_preflight.py", "webviews"],
+        # scripts/ci/language_boundaries.py: the one file cmux tracks under scripts/ci (RFD 0284 step 3).
+        problems = cp.never_web_problems(ROOT, ["scripts/ci/language_boundaries.py", "webviews"],
                                          lambda path: path.endswith((".py", ".rs")))
-        self.assertIn("scripts/ci/compile_preflight.py", problems)
+        self.assertIn("scripts/ci/language_boundaries.py", problems)
         self.assertIn("webviews/probe.rs", problems)
 
 
