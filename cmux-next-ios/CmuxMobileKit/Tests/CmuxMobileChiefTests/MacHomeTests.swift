@@ -366,6 +366,24 @@ final class FakeHomeOwner: @unchecked Sendable {
         #expect(try await feed.session(for: route) !== first)
     }
 
+    /// A row that names its agent opens without the owner's whole list: the list's channel read
+    /// it once, and the conversation's own channel asks for nothing before the conversation.
+    @Test func aRowThatNamesItsAgentOpensWithoutTheList() async throws {
+        let owner = FakeHomeOwner()
+        let link = PushLink { request in owner.respond(request) }
+        let feed = MacHomeFeed()
+        await feed.connect(link: link, macID: "mac-1")
+        #expect(await until { feed.rows?.count == 4 })
+        let lists = owner.sent("conversation-list").count
+        let named = try await feed.session(for: MacConversationRoute(conversationID: "conv_ops", chief: "agent_codex", title: "Ops"))
+        #expect(named.identity.chiefID == "agent_codex")
+        #expect(owner.sent("conversation-list").count == lists)
+        // A row without one still learns it from the list.
+        let bare = try await feed.session(for: MacConversationRoute(conversationID: "conv_old", chief: nil, title: "Old"))
+        #expect(bare.identity.chiefID == "agent_codex")
+        #expect(owner.sent("conversation-list").count == lists + 1)
+    }
+
     /// Another Mac chosen: its own list, never the last Mac's rows.
     @Test func anotherMacStartsFromItsOwnList() async throws {
         let owner = FakeHomeOwner()

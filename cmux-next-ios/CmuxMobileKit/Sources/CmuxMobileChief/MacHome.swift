@@ -392,8 +392,8 @@ public final class MacHomeFeed {
         await old?.close()
         var opened: DaemonClient?
         do {
-            let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: [:])
-            let client = DaemonClient(channel: channel)
+            let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: ChiefDaemonBackend.channelArgs)
+            let client = ChiefDaemonBackend.client(on: channel)
             opened = client
             guard mine == generation else {
                 await client.close()
@@ -435,25 +435,31 @@ public final class MacHomeFeed {
         if let session = sessions[route.conversationID] { return session }
         guard let link else { throw LinkError(code: "offline", message: String(localized: "Your Mac isn't connected.")) }
         let mine = generation
-        let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: [:])
-        let client = DaemonClient(channel: channel)
+        let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: ChiefDaemonBackend.channelArgs)
+        let client = ChiefDaemonBackend.client(on: channel)
         do {
-            // The channel's scope comes from the owner's list; the conversation's agent from its summary.
-            let list = try await Self.call(client, "conversation-list", [:])
-            guard mine == generation else { throw LinkError(code: "offline", message: String(localized: "The Mac's link changed.")) }
-            if let session = sessions[route.conversationID] {
-                await client.close()
-                return session
+            // The row names the conversation's agent, so opening it asks the owner for nothing but the
+            // conversation (``ChiefDaemonBackend`` reads the list itself for a Mac that still wants it
+            // first). Only a row without one reads the owner's whole list for its summary.
+            var agent = route.chief
+            if agent == nil {
+                let list = try await Self.call(client, "conversation-list", [:])
+                guard mine == generation else { throw LinkError(code: "offline", message: String(localized: "The Mac's link changed.")) }
+                if let session = sessions[route.conversationID] {
+                    await client.close()
+                    return session
+                }
+                let summary = (list["conversations"] as? [[String: Any]] ?? []).first { $0["id"] as? String == route.conversationID }
+                agent = (summary?["participants"] as? [[String: Any]] ?? [])
+                    .first { $0["kind"] as? String == "agent" }?["id"] as? String
             }
-            let summary = (list["conversations"] as? [[String: Any]] ?? []).first { $0["id"] as? String == route.conversationID }
-            let agent = route.chief ?? (summary?["participants"] as? [[String: Any]] ?? [])
-                .first { $0["kind"] as? String == "agent" }?["id"] as? String
             let identity = ChiefIdentity(chiefID: agent ?? "agent_unknown", title: route.title,
                                          avatar: homeInitials(route.title))
             // An agent's recording on a line of its own plays as a video bubble, read from this Mac (ChiefLocalVideo).
             let files = LinkFileArtifactSource(macName: String(localized: "your Mac"), baseDirectory: nil) { link }
+            // Its photo and file bytes go over a channel of their own, as the Mac Chief's do.
             let backend = ChiefDaemonBackend(client: client, identity: identity, conversationID: route.conversationID,
-                                             movies: .over(files))
+                                             movies: .over(files), bytesChannel: ChiefDaemonBackend.bytesChannel(on: link))
             let session: ChiefSession
             if let kept = keptSessions.removeValue(forKey: route.conversationID) {
                 // The screen already shows this session's kept messages: it goes live in place.
