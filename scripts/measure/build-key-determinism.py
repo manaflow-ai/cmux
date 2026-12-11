@@ -86,7 +86,10 @@ def digest_env(name, value, rs):
     if value is None:
         return None
     if name in PATH_ENV_NAMES or name.endswith(("_DIR", "_PATH", "_LINKER")):
-        value = norm_path(value, rs)
+        if name.endswith("_PATH") and os.pathsep in value:
+            value = os.pathsep.join(norm_path(part, rs) for part in value.split(os.pathsep))
+        else:
+            value = norm_path(value, rs)
     return sha(value.encode())
 
 
@@ -154,10 +157,26 @@ def valid_toolchain_receipt(receipt):
             continue
         if not isinstance(value, dict) or not fields.issubset(value):
             return False
+    identity = receipt["compiler"]["identity"]
+    if not isinstance(identity, dict) or not {"path", "sha"}.issubset(identity):
+        return False
+    for section, fields in (("sysroot", ("path", "path_sha")), ("sdk", ("path", "path_sha")), ("wrapper", ("path", "sha"))):
+        if any(not isinstance(receipt[section].get(field), (str, type(None))) for field in fields):
+            return False
+    if not isinstance(receipt["linker"].get("env"), dict) or any(
+        not isinstance(key, str) or not isinstance(value, str) for key, value in receipt["linker"]["env"].items()
+    ):
+        return False
+    if not isinstance(receipt["cache"], dict) or any(
+        not isinstance(key, str) or not isinstance(value, (str, type(None))) for key, value in receipt["cache"].items()
+    ):
+        return False
     return (
-        isinstance(receipt["compiler"].get("identity"), dict)
-        and isinstance(receipt["wrapper"].get("path"), (str, type(None)))
-        and isinstance(receipt["linker"].get("env"), dict)
+        all(isinstance(identity.get(field), (str, type(None))) for field in ("path", "sha"))
+        and all(isinstance(receipt["compiler"].get(field), (str, type(None))) for field in ("version", "version_sha"))
+        and isinstance(receipt["toolchain"].get("rustup_toolchain"), (str, type(None)))
+        and all(isinstance(receipt["sdk"].get(field), (str, type(None))) for field in ("version",))
+        and all(isinstance(receipt["linker"].get(field), (str, type(None))) for field in ("value", "sha"))
     )
 
 

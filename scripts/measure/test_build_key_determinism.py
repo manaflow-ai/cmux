@@ -96,6 +96,9 @@ class BuildKeyDeterminismTests(unittest.TestCase):
             rows_b = [record(unit="library"), record(unit="binary")]
             rows_a[1]["parts"]["toolchain"]["linker"] = {"value": "$SYSROOT/bin/cc", "sha": "cc", "env": {}}
             rows_b[1]["parts"]["toolchain"]["linker"] = {"value": "$SYSROOT/bin/cc", "sha": "cc", "env": {}}
+            for row in (rows_a[1], rows_b[1]):
+                row["comp"] = {name: BKD.sha(json.dumps(value, sort_keys=True).encode()) for name, value in row["parts"].items()}
+                row["key"] = row["bkey"] = BKD.sha(json.dumps(row["parts"], sort_keys=True).encode())
             a.write_text("\n".join(json.dumps(row) for row in rows_a) + "\n")
             b.write_text("\n".join(json.dumps(row) for row in rows_b) + "\n")
             row = BKD.compare(BKD.load(a), BKD.load(b))
