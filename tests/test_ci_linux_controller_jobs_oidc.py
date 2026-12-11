@@ -34,6 +34,25 @@ WORKFLOWS = ROOT / ".github/workflows"
 SUBMIT = re.compile(r'ci-client\.py"?\s+run\b')
 PACKED_SLOT = "cmux-ctl-linux-x64"
 
+# These packed-slot jobs are control-plane checks. They run repository-local
+# validation on the controller pool and do not submit work to the fleet. Keep
+# them out of the OIDC requirement while requiring the grant for every packed
+# job that actually invokes a fleet client.
+PACKED_CONTROL_JOBS = frozenset({
+    "ci.yml#fast-guards",
+    "ci.yml#linux-preflight",
+    "ci.yml#static-preflight",
+    "cmux-next-guards.yml#ios-placeholder-bounds",
+    "cmux-next-guards.yml#spec-checks",
+    "cmux-next-guards.yml#workflow-start-lint",
+    "gallery-health.yml#plan",
+    "ios-reliability-matrix.yml#scope",
+    "swift-acpmux-protocol.yml#check",
+    "swift-acpmux-protocol.yml#ratchet",
+    "web-validation.yml#changes",
+    "workflow-file-lint.yml#lint",
+})
+
 
 def problems(path: Path) -> list[str]:
     document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
@@ -46,6 +65,8 @@ def problems(path: Path) -> list[str]:
             continue
         runs_on = str(job.get("runs-on", ""))
         packed = PACKED_SLOT in runs_on
+        if packed and f"{path.name}#{name}" in PACKED_CONTROL_JOBS:
+            continue
         if not packed and "cmux-linux" not in runs_on:
             continue
         runs = "\n".join(str(s.get("run", "")) for s in job.get("steps") or [] if isinstance(s, dict))

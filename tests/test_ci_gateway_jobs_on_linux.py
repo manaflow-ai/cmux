@@ -89,10 +89,24 @@ GATEWAY_CLIENTS = frozenset({
     "stable-next.yml#perf-budgets-fleet",
 })
 
-# The stalled-gate watchdog is a control-plane job. It invokes GitHub's API to redispatch
-# queued gates and intentionally stays on the raw gateway Mac so a dead Linux label cannot
-# also stop the watchdog (#80189).
+# Control-plane jobs run repository-local checks or redispatch queued gates on a
+# packed controller slot. They are not thin fleet clients, so they are excluded
+# from the gateway-client inventory and hook-name checks.
 GATEWAY_CONTROL_JOBS = frozenset({
+    "ci.yml#fast-guards",
+    "ci.yml#linux-preflight",
+    "ci.yml#static-preflight",
+    "cmux-next-guards.yml#ios-placeholder-bounds",
+    "cmux-next-guards.yml#spec-checks",
+    "cmux-next-guards.yml#workflow-start-lint",
+    "gallery-health.yml#plan",
+    "ios-reliability-matrix.yml#scope",
+    "swift-acpmux-protocol.yml#check",
+    "swift-acpmux-protocol.yml#ratchet",
+    "web-validation.yml#changes",
+    "workflow-file-lint.yml#lint",
+    # The stalled-gate watchdog invokes GitHub's API to redispatch queued gates
+    # and intentionally stays on the raw gateway Mac (#80189).
     "cmux-next-stalled-gate-redispatch.yml#stalled-gate-fleet",
 })
 
@@ -146,7 +160,9 @@ HOOK_UNNAMED_KNOWN = frozenset({
 
 
 def gateway_jobs_the_hook_refuses() -> list[str]:
-    return sorted(key for key, job in jobs() if on_gateway(job) and not key.endswith("-fleet") and key not in HOOK_NAMED)
+    return sorted(key for key, job in jobs()
+                  if on_gateway(job) and key not in GATEWAY_CONTROL_JOBS
+                  and not key.endswith("-fleet") and key not in HOOK_NAMED)
 
 
 def reusable(document: dict) -> bool:
