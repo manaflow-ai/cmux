@@ -71,7 +71,7 @@ test("Phase 1 parity rows render on General, Updates, and Appearance", async () 
   expect(page.container.querySelector('[data-row-key="updates.changelog"]')).not.toBeNull();
   expect(page.container.querySelector('[data-phase1-action="changelog"]')?.textContent).toBe("View changelog");
 
-  // Appearance: unified Text and Density card (Crafted Rows stepped rail + segmented density), inline accent swatches, Transparency thumbnails, Open theme file button, and visual Background shelf + expandable library
+  // Appearance: unified Text and Density card (Crafted Rows stepped rail + segmented density), inline accent swatches, Open theme file button, and visual Background shelf + expandable library
   page.unmount();
   page = await renderPage({ path: "/settings/appearance" });
   const textDensityGroup = page.container.querySelector('[data-group="appearance.text-density"]')!;
@@ -83,7 +83,8 @@ test("Phase 1 parity rows render on General, Updates, and Appearance", async () 
   expect(page.container.querySelector("[data-mode-select] .swatch-mini")).not.toBeNull();
   expect(page.container.querySelector("[data-accent-swatches]")).not.toBeNull();
   expect(page.container.querySelector('[data-accent-option="art"]')).toBeNull();
-  expect(page.container.querySelector("[data-transparency-picker]")).not.toBeNull();
+  // Liquid Glass is cut from the Phase 1 layout, so its legacy thumbnail editor is not rendered.
+  expect(page.container.querySelector("[data-transparency-picker]")).toBeNull();
   expect(page.container.querySelector("[data-theme-file-open]")?.textContent).toBe("Open Ghostty config");
   const bgGroup = page.container.querySelector('[data-group="appearance.wallpaper"]')!;
   expect(bgGroup.querySelector('[data-card="backgroundShelf"]')).not.toBeNull();
