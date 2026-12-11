@@ -1,5 +1,6 @@
 // DEBUG and Demo builds only (compiled out of Release): the agent chat transcript's scroll bench.
 #if DEBUG && os(iOS)
+import CmuxMobileModel
 import Darwin
 import Foundation
 import QuartzCore
@@ -444,6 +445,12 @@ final class ChatScrollBench: NSObject {
     private var primaryChanges = 0
     private var stepStart: CFTimeInterval = 0
     private var stepFrames = 0
+    private static let busy = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_BUSY"] == "1"
+    private static let plant: (step: String, points: CGFloat)? = {
+        guard let parts = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_PLANT"]?.split(separator: ":"),
+              parts.count == 2, let points = Double(parts[1]) else { return nil }
+        return (String(parts[0]), CGFloat(points))
+    }()
     private var pass = "idle"
     private var lastTimestamp: CFTimeInterval = 0
     private var startedAt: CFTimeInterval = 0
@@ -697,6 +704,8 @@ final class ChatScrollBench: NSObject {
         for (index, name) in passes.enumerated() {
             func quiet(_ label: String, _ drive: Drive, _ seconds: Double) -> Step { Step(pass: name, name: label, drive: drive, seconds: seconds, quiet: true) }
             let toNewest = [quiet("toBottom", .jump(toTop: false), 8), quiet("settle", .rest, 1)]
+            // CMUX_MOBILE_CHAT_BENCH_BUSY=1: every pass runs beside a turn that streams (a busy main thread).
+            if Self.busy, name != "stream" { steps.append(quiet("busyStreamOn", .stream(on: true), 20)) }
             if name == "laterows" {
                 // The rows a reload leaves at estimated heights (past the list's measure bound), where a
                 // reader can see them: as the chat opens, a few screens above, at the chat's first turns
@@ -1865,6 +1874,13 @@ final class ChatScrollBench: NSObject {
         }
         lastOffset = offset
 
+        // Lane V2's plant (`CMUX_MOBILE_CHAT_BENCH_PLANT=STEP:POINTS`): one move nobody asked for, in the named
+        // step's 30th frame, not told to the shift recorder. A run with it must report the shift: it shows
+        // that a run reporting none could have seen one.
+        if let plant = Self.plant, plant.step == step.name, stepFrames == 30 {
+            UIView.performWithoutAnimation { scrollView.contentOffset.y += plant.points }
+        }
+
         var applied: CGFloat = 0
         if velocity != 0 {
             let target = min(max(offset + velocity * dt, minOffset), maxOffset)
@@ -2041,7 +2057,7 @@ final class ChatScrollBench: NSObject {
         lastHeight = scrollView.contentSize.height
         lastCounts = [store.turns.count, store.turnsOnDisk, store.newerOnDisk, list.layout.items.count]
         let screen = scrollView.window?.windowScene?.screen
-        let start: [String: Any] = [
+        var start: [String: Any] = [
             "start": true, "speed": num(Double(speed), 0), "edgeS": num(edgeSeconds, 0), "passes": passes,
             "screen": "\(Int(scrollView.bounds.width))x\(Int(scrollView.bounds.height))",
             "fps": screen?.maximumFramesPerSecond ?? 0,
@@ -2058,6 +2074,21 @@ final class ChatScrollBench: NSObject {
             "systemReduceMotion": UIAccessibility.isReduceMotionEnabled,
             "truth": ChatShiftRecorder.isWanted,
         ]
+        // Lane V2 (verify): which arm this launch really ran in. The trial's fixes that are on as the samples'
+        // `zero.fixes` gauge says it, every stored switch, and what each fix read in this module reads now.
+        start["zeroFixes"] = ZeroTrial.fixesOn()
+        var stored: [String: String] = [:]
+        for key in DevSwitches.storedKeys(in: .standard) { stored[key] = UserDefaults.standard.string(forKey: key) ?? "?" }
+        start["stored"] = stored
+        start["nativeKinds"] = ChatListEngine.nativeKinds.rawValue
+        start["rowTextMode"] = ChatRowText.mode.rawValue
+        start["editedCard"] = ChatTranscriptBuilder.reservesEditedCard ? "reserved" : "late"
+        start["openArrival"] = ChatListEngine.risesToOpenArrival ? "rise" : "today"
+        start["openEmpty"] = ChatListEngine.knowsEmptyAtOpen ? "known" : "today"
+        start["streamTail"] = ChatTranscriptList.tailsAhead ? "ahead" : "now"
+        start["streamEnd"] = ChatTranscriptList.streamEndsAhead ? "ahead" : "now"
+        if let plant = Self.plant { start["plant"] = "\(plant.step):\(Int(plant.points))" }
+        start["busy"] = Self.busy
         results.append(start)
         emit(Self.line(start))
         stepIndex = 0
