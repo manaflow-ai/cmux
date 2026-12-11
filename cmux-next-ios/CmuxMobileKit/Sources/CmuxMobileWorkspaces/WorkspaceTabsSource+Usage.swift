@@ -7,7 +7,7 @@ extension WorkspaceTabsSource {
     /// of a terminal tab as chat, Screen Sharing and a phone tab as gui. Nothing while the grid of
     /// cards shows or the screen is not up. Counters only (docs/OBSERVABILITY.md, `usage_window`).
     var usageFeature: FeatureUsage.Feature? {
-        guard usageOnScreen, !gridShown, let workspace = workspaceSnapshot else { return nil }
+        guard usageOnScreen, !isWarmUp, !gridShown, let workspace = workspaceSnapshot else { return nil }
         // The tab in front, as `activeTabID` reads it, from the last listing.
         let listed = Set(workspace.tabs.map(\.id))
         var id = openingTabID

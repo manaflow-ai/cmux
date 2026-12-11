@@ -177,6 +177,7 @@ struct TabBarVisibilityEnforcer: UIViewControllerRepresentable {
                     return
                 }
                 tabBarLog.info("tab bar \(self.hidden ? "hidden" : "shown", privacy: .public) by the shell")
+                ChatOpenTrace.note("bar \(self.hidden ? "hide" : "show") was\(tabs.isTabBarHidden ? "Hidden" : "Shown")")
                 if tabs.isTabBarHidden != hidden { tabs.setTabBarHidden(hidden, animated: animated && view.window != nil) }
                 bar.accessibilityElementsHidden = hidden
                 bar.isUserInteractionEnabled = !hidden

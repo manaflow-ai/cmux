@@ -105,9 +105,13 @@ public struct WorkspaceScreen: View {
     public init(store: AppStore, workspaceID: String, terminal: any TerminalTabContent = PlaceholderTerminalTabContent(),
                 creator: WorkspaceCreator? = nil, startsInGrid: Bool = false,
                 openWorkspace: (@MainActor (Workspace) -> Void)? = nil, screenSharing: ScreenSharingService? = nil,
-                splitDetail: WorkspaceSplitDetail? = nil) {
+                splitDetail: WorkspaceSplitDetail? = nil, warmUp: Bool = false) {
         makeSource = {
-            let source = WorkspaceTabsSource(store: store, workspaceID: workspaceID, terminal: terminal, creator: creator)
+            // `warmUp` (`WorkspaceOpenWarm.screen`, built off screen and never shown): chats of
+            // its own, in no shared directory, and no usage counted for it.
+            let source = WorkspaceTabsSource(store: store, workspaceID: workspaceID, terminal: terminal,
+                                             sessions: warmUp ? AgentSessionDirectory() : .shared, creator: creator)
+            source.isWarmUp = warmUp
             source.offersScreenSharing = screenSharing != nil
             source.screenSharing = screenSharing
             return source
@@ -644,10 +648,9 @@ extension WorkspaceTabsSource {
     var titledWorkspace: Workspace? { Self.readsListed ? listedWorkspace : workspace }
 }
 
-#if DEBUG
-/// The rest bench hears the tabs screen's body passes through the list probe's counts.
 /// `devswitch.tabs.pageInsets` `placed`: tells the tabs kit the root tab bar under it is on its way out
 /// (`cmuxRootTabBarHidden`, false unless the switch is on), so its pages rest on the window's own bottom.
+/// Outside `#if DEBUG`: the screen's body uses it in every configuration.
 private struct RestingBottomBar: ViewModifier {
     @Environment(\.cmuxRootTabBarHidden) private var hidden
 
@@ -656,6 +659,8 @@ private struct RestingBottomBar: ViewModifier {
     }
 }
 
+#if DEBUG
+/// The rest bench hears the tabs screen's body passes through the list probe's counts.
 public enum WorkspacePageProbe {
     @MainActor public static func install() {
         TabsKitBodyProbe.onBody = { note("tabs.body.\($0)") }
