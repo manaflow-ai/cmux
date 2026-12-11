@@ -87,6 +87,50 @@ class RcDmgDownloadBudget(unittest.TestCase):
                         self.assertEqual((job_minutes, step_minutes), (30, 5))
 
 
+class RcPreparationRecovery(unittest.TestCase):
+    def test_required_rc_primary_success_skips_noop_fallback_jobs(self) -> None:
+        workflow = yaml.safe_load((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())
+        fallback = workflow["jobs"]["prepare-nightly-variant"]
+        signer = workflow["jobs"]["build-sign-notarize-nightly"]
+        self.assertIn("prepare-nightly-variant-primary", signer["needs"])
+        cases = (
+            # track, optional variants, primary result, fallback result, dry run, cancelled, fallback runs, signer runs
+            ("rc", "", "success", "skipped", False, False, False, True),
+            ("rc", "", "failure", "success", False, False, True, True),
+            ("rc", "", "failure", "failure", False, False, True, False),
+            ("rc", "", "failure", "skipped", False, False, True, False),
+            ("rc", "", "cancelled", "skipped", False, True, False, False),
+            ("rc", "", "skipped", "skipped", False, False, False, False),
+            ("rc", "", "success", "skipped", True, False, False, False),
+            ("rc", "", "failure", "success", True, False, True, False),
+            ("rc", "x86_64", "success", "skipped", False, False, True, False),
+            ("nightly-next", "x86_64", "success", "success", False, False, True, True),
+            ("nightly-next", "x86_64", "success", "skipped", False, False, True, False),
+            ("classic", "", "success", "success", False, False, True, True),
+        )
+        for track, optional, primary, retry, dry, cancelled, expected_retry, expected_signer in cases:
+            with self.subTest(track=track, primary=primary, retry=retry, dry=dry, optional=optional):
+                ctx = {
+                    "github": {"event_name": "push", "event": {}},
+                    "needs": {
+                        "decide": {"result": "success", "outputs": {
+                            "track": track, "optional_variants": optional,
+                            "should_build": "true", "build_only": "false", "continue_only": "false",
+                            "rc_dry_run": "true" if dry else "false",
+                        }},
+                        "build-nightly-app": {"result": "success"},
+                        "resolve-nightly-cmux-tui-client": {"result": "success", "outputs": {
+                            "already_published": "false", "superseded": "false",
+                        }},
+                        "prepare-nightly-variant-primary": {"result": primary},
+                        "prepare-nightly-variant": {"result": retry},
+                    },
+                }
+                ev = expr.Evaluator(ctx, {"cancelled": lambda: cancelled})
+                self.assertEqual(expr.truthy(ev.eval(fallback["if"])), expected_retry)
+                self.assertEqual(expr.truthy(ev.eval(signer["if"])), expected_signer)
+
+
 class RcInputsLocalSource(unittest.TestCase):
     def test_exact_local_rc_input_source_avoids_pack_transfer(self) -> None:
         workflow = yaml.safe_load((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())
@@ -103,6 +147,11 @@ class RcInputsLocalSource(unittest.TestCase):
         verify = next(s for s in steps if s.get("name") == "Confirm the exact RC input source")
         self.assertIn("rev-parse --verify HEAD", verify["run"])
         self.assertIn('[ "$actual" = "$EXPECTED_SHA" ]', verify["run"])
+        self.assertIn('"$GITHUB_OUTPUT"', verify["run"])
+        self.assertEqual(verify["id"], "rc-inputs-exact")
+        self.assertEqual([name for name, job in workflow["jobs"].items()
+                          if any(s.get("id") == "rc-inputs-exact" for s in job.get("steps", []))],
+                         ["build-nightly-inputs"])
         sha = "a" * 40
         for job, local_sha, pack, unpacked, expected_download, expected_checkout in (
             ("build-nightly-inputs", sha, "source-a", "", False, False),
@@ -115,11 +164,12 @@ class RcInputsLocalSource(unittest.TestCase):
             with self.subTest(job=job, local_sha=local_sha, pack=pack, unpacked=unpacked):
                 ctx = {
                     "github": {"job": job},
-                    "env": {"CMUX_RC_INPUTS_LOCAL_SHA": local_sha},
                     "needs": {"resolve-nightly-cmux-tui-client": {"outputs": {
                         "build_sha": sha, "source_artifact": pack,
                     }}},
-                    "steps": {"nightly-source": {"outputs": {"ok": unpacked}}},
+                    "steps": {"nightly-source": {"outputs": {"ok": unpacked}},
+                              **({"rc-inputs-exact": {"outputs": {"ok": "true" if local_sha == sha else ""}}}
+                                 if job == "build-nightly-inputs" else {})},
                 }
                 ev = expr.Evaluator(ctx, {})
                 self.assertEqual(expr.check_condition(by_id["nightly-source-get-first"]["if"], ev),
