@@ -205,10 +205,50 @@ def _declared_outputs(job: dict, root: Path, cache: dict[str, set[str]]) -> set[
     return outputs
 
 
-def missing_scripts(step: dict, i: int, root: Path, missing: set[str] = frozenset()):
-    """Find literal script invocations that fail because the repository file is absent."""
+def _checkout_dirs(job: dict | None) -> set[str]:
+    """Workspace directories a job checks this repository out into (`actions/checkout` with `path:`)."""
+    out = set()
+    for st in (job or {}).get("steps") or []:
+        if isinstance(st, dict) and "checkout" in str(st.get("uses") or ""):
+            w = st.get("with") or {}
+            if w.get("path") and not w.get("repository"):
+                out.add(str(w["path"]).removeprefix("./").strip("/"))
+    return out
+
+
+def _working_dir(step: dict, job: dict | None, root: Path) -> str | None:
+    """The repo-relative directory a run: step's relative paths resolve from ('' for the repo root), or None when
+    it cannot be told here (an expression, an absolute path, a directory the repo does not have)."""
+    wd = step.get("working-directory")
+    if wd is None and job is not None:
+        wd = ((job.get("defaults") or {}).get("run") or {}).get("working-directory")
+    wd = str(wd or "").strip()
+    if "${{" in wd or wd.startswith(("/", "~", "$")):
+        return None
+    wd = wd.removeprefix("./").strip("/")
+    if wd in ("", "."):
+        return ""
+    for co in sorted(_checkout_dirs(job), key=len, reverse=True):
+        if wd == co:
+            return ""  # the step runs at the root of a checkout of this repo
+        if wd.startswith(co + "/"):
+            wd = wd[len(co) + 1:]
+            break
+    return wd if (root / wd).is_dir() else None
+
+
+def missing_scripts(step: dict, i: int, root: Path, missing: set[str] = frozenset(), job: dict | None = None):
+    """Find literal script invocations that fail because the repository file is absent.
+
+    A relative path resolves from the step's working-directory (step or job defaults.run), as the shell does:
+    `./scripts/run-tests.sh` under `working-directory: web` is web/scripts/run-tests.sh."""
+    wd = _working_dir(step, job, root)
     for path, code, guarded in sim.scripts_invoked(step.get("run") or ""):
         rel = sim.repo_path(path)
+        if rel and wd and not path.startswith(("$", "/")):
+            rel = f"{wd}/{rel}"
+        elif rel and wd is None and not path.startswith(("$", "/")):
+            continue  # an expression directory: not judged here
         if rel and not guarded and (rel in missing or not (root / rel).exists()):
             yield f"step {step.get('name') or i!r} runs {path}, not in the tree: exit {code} at run time"
 
@@ -258,7 +298,7 @@ def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = froze
                         later = m.group(1) in step_ids
                         add("step-undefined", name, f"{where}: steps.{m.group(1)} is "
                                                     f"{'a later step' if later else 'no step id of ' + name}: null here")
-            for msg in missing_scripts(step, i, root, missing):
+            for msg in missing_scripts(step, i, root, missing, job):
                 add("script-missing", name, msg)
             if step.get("id"):
                 seen.append(step["id"])
