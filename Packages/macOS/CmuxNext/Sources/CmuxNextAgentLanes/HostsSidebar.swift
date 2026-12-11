@@ -93,6 +93,7 @@ public final class HostsSidebar {
     private static let headerID = LayoutItemID(prefix + "header")
     private static let addID = LayoutItemID(prefix + "add")
     private static let rowPrefix = prefix + "row:"
+    private static let offlineBuildsID = LayoutItemID(prefix + "offline-builds")
 
     @ObservationIgnored private var host: Host?
     @ObservationIgnored private var initialRefresh: Task<Void, Never>?
@@ -100,6 +101,8 @@ public final class HostsSidebar {
     @ObservationIgnored private var visible: @MainActor () -> Bool = { true }
     @ObservationIgnored private var running = false
     public private(set) var expanded = true
+    /// The person unfolded the offline DEV-build rows (``HostsPlan``): folded at each launch.
+    public private(set) var showsOfflineBuilds = false
     public init(host: Host? = nil, visible: @escaping @MainActor () -> Bool = { true }) {
         self.host = host
         self.visible = visible
@@ -182,7 +185,7 @@ public final class HostsSidebar {
             return []
         }
         if initialRefresh == nil { start(host, visible: visible) }
-        return Self.rows(machines: host.rows(), expanded: expanded)
+        return Self.rows(machines: host.rows(), expanded: expanded, showsOfflineBuilds: showsOfflineBuilds)
     }
 
     /// A connect nobody asked for in this row (a launch connect, a redial) draws nothing: the row keeps its name,
@@ -211,14 +214,72 @@ public final class HostsSidebar {
             host.add()
             return true
         }
+        if raw == Self.offlineBuildsID.rawValue {
+            showsOfflineBuilds.toggle()
+            return true
+        }
         guard let machineID = raw.hasPrefix(Self.rowPrefix) ? String(raw.dropFirst(Self.rowPrefix.count)) : nil,
               let machine = host.rows().first(where: { $0.id == machineID }) else { return false }
         host.open(machine)
         return true
     }
 
+    /// The plan the rows follow (cmux-home-rules `dock.hosts_sidebar_plan`): every tagged DEV build that signs
+    /// in joins the hub as its own machine, `<host name>-<build tag>`, and its row stays after the build is gone,
+    /// so one Mac that ran many builds listed dozens of offline `<host>-<tag>` rows (Leo, 2026-12-11, about such a
+    /// sidebar: "what is this thing on lucas's sidebar? ... i dont think we want to show this potentially").
+    /// Offline build rows fold into one row, a build row is titled by its tag with the full name in its tooltip,
+    /// and the header counts the live machines. This Mac and machines added by hand are always listed.
+    nonisolated struct HostsPlan: Decodable, Equatable {
+        nonisolated struct Shown: Decodable, Equatable {
+            var id: String
+            var title: String
+            var tooltip: String?
+        }
+        var live: Int
+        var rows: [Shown]
+        var offlineBuilds: Int
+    }
+
+    nonisolated struct HostsRequest: Encodable {
+        nonisolated struct Row: Encodable {
+            var id: String
+            var name: String
+            var isLocal: Bool
+            var meshOnly: Bool
+            var live: Bool
+            var hostname: String?
+        }
+        var rows: [Row]
+        var localHost: String?
+        var showOfflineBuilds: Bool
+    }
+
+    /// `name`'s sidebar title and tooltip (`dock.hosts_sidebar_title`): a `<this Mac's host name>-<tag>` name, a DEV
+    /// build of this Mac, is titled by its tag with the full name in the tooltip; any other name is its own title.
+    nonisolated static func title(_ name: String, localHost: String? = MachineSectionRow.localHostName) -> (title: String, tooltip: String?) {
+        nonisolated struct Request: Encodable { var name: String; var localHost: String? }
+        nonisolated struct Reply: Decodable { var title: String; var tooltip: String? }
+        let reply = SidebarRules.call("hosts_sidebar_title", Request(name: name, localHost: localHost), fallback: Reply(title: name, tooltip: nil))
+        return (reply.title, reply.tooltip)
+    }
+
+    nonisolated static func plan(machines: [MachineSectionRow], showsOfflineBuilds: Bool,
+                                 localHost: String? = MachineSectionRow.localHostName) -> HostsPlan {
+        let request = HostsRequest(rows: machines.map { machine in
+            let meshOnly = machine.joined.map { machine.id == JoinedMachine.healthID($0.id) } ?? false
+            return HostsRequest.Row(id: machine.id, name: machine.name, isLocal: machine.isLocal, meshOnly: meshOnly,
+                                    live: machine.isConnected || (machine.isConnecting && !machine.failed),
+                                    hostname: machine.joined?.hostname)
+        }, localHost: localHost, showOfflineBuilds: showsOfflineBuilds)
+        let fallback = HostsPlan(live: machines.count(where: { $0.isConnected }),
+                                 rows: machines.map { .init(id: $0.id, title: $0.name, tooltip: nil) }, offlineBuilds: 0)
+        return SidebarRules.call("hosts_sidebar_plan", request, fallback: fallback)
+    }
+
     @MainActor
-    static func rows(machines: [MachineSectionRow], expanded: Bool) -> [SidebarTransientItem] {
+    static func rows(machines: [MachineSectionRow], expanded: Bool, showsOfflineBuilds: Bool = false,
+                     localHost: String? = MachineSectionRow.localHostName) -> [SidebarTransientItem] {
         var items: [SidebarTransientItem] = []
         var previous: [LayoutItemRef] = [.app("cmux/app-store"), SidebarTransientItem.channels.item.ref,
                                           SidebarLayoutDocument.homeRef, .builtIn(.home)]
@@ -227,7 +288,8 @@ public final class HostsSidebar {
             previous = [LayoutItemRef(kind: "client", value: id.rawValue)]
         }
 
-        var header = SidebarItemInfo(title: "Hosts", symbol: "server.rack", badge: machines.isEmpty ? nil : machines.count)
+        let plan = plan(machines: machines, showsOfflineBuilds: showsOfflineBuilds, localHost: localHost)
+        var header = SidebarItemInfo(title: "Hosts", symbol: "server.rack", badge: plan.live == 0 ? nil : plan.live)
         header.activity = machines.contains(where: { $0.isConnecting && !$0.failed && !holdsConnect($0) }) ? .working : .idle
         add(Self.headerID, header)
         guard expanded else { return items }
@@ -236,16 +298,27 @@ public final class HostsSidebar {
         addHost.caption = "Add Host…"
         addHost.indent = 1
         add(Self.addID, addHost)
-        for machine in machines {
-            var info = SidebarItemInfo(title: machine.name, symbol: symbol(for: machine))
+        let byID = Dictionary(machines.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for shown in plan.rows {
+            guard let machine = byID[shown.id] else { continue }
+            var info = SidebarItemInfo(title: shown.title, symbol: symbol(for: machine))
             let quiet = holdsConnect(machine)
             // A connect says nothing about the link: no caption (the tile shows the name), no spinner.
             info.caption = quiet ? nil : caption(for: machine)
-            info.tooltip = machine.failure
+            let tooltip = [shown.tooltip, machine.failure].compactMap { $0 }.joined(separator: "\n")
+            info.tooltip = tooltip.isEmpty ? nil : tooltip
             info.indent = 1
             // Never greyed: an offline machine says "Offline" in its caption, at full strength.
             info.activity = machine.isConnecting && !machine.failed && !quiet ? .working : .idle
             add(LayoutItemID(Self.rowPrefix + machine.id), info)
+        }
+        if plan.offlineBuilds > 0 {
+            let count = plan.offlineBuilds
+            let title = showsOfflineBuilds ? "Hide Offline Builds" : (count == 1 ? "1 Offline Build" : "\(count) Offline Builds")
+            var fold = SidebarItemInfo(title: title, symbol: showsOfflineBuilds ? "chevron.up" : "ellipsis")
+            fold.tooltip = "Earlier DEV builds of a Mac that signed in, now offline"
+            fold.indent = 1
+            add(Self.offlineBuildsID, fold)
         }
         return items
     }

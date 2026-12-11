@@ -54,7 +54,7 @@ struct HostsSidebarTests {
 
         let expanded = hosts.rows()
         #expect(expanded.map { $0.item.id.rawValue } == ["client.hosts:header", "client.hosts:add", "client.hosts:row:local", "client.hosts:row:cloud"])
-        #expect(expanded[0].info.title == "Hosts" && expanded[0].info.badge == 2)
+        #expect(expanded[0].info.title == "Hosts" && expanded[0].info.badge == 1)
         #expect(expanded[1].info.title == "Add Host…" && expanded[1].info.indent == 1)
         #expect(expanded[2].info.caption == "Connected" && expanded[3].info.caption == "Paused")
         #expect(expanded.dropFirst().allSatisfy { $0.after.last?.value == "client.hosts:header" || $0.info.indent == 1 })
@@ -239,5 +239,28 @@ struct HostsSidebarTests {
         #expect(refreshes == 0)
         #expect(agingStarts == 1 && agingStops == 1)
         #expect(hosts.rows().isEmpty)
+    }
+
+    /// Leo, 2026-12-11, about a teammate's sidebar listing 98 `<host>-<tag>` rows: "what is this thing on lucas's sidebar?".
+    /// Each signed-in DEV build joins as its own machine; the offline ones fold into one row, a build is titled by its tag
+    /// with the full name in its tooltip, and the header counts the live machines.
+    @Test func offlineDevBuildJoinsFoldAndShowTheirTag() throws {
+        let local = Self.machine("local", "This Mac", kind: .local)
+        let ssh = Self.machine("ssh", "linux-box", connected: false)
+        let builds = MachineSectionRow.devBuildFixtures(shown: true, host: "Lucass-MacBook-Pro.local")
+        let machines = [local, ssh] + builds
+        let hosts = HostsSidebar()
+        hosts.bind(host: .init(rows: { machines }, add: {}, openConnected: { _ in }, openJoined: { _ in }))
+
+        let folded = hosts.rows()
+        #expect(folded[0].info.badge == 3)
+        #expect(folded.map(\.info.title) == ["Hosts", "Add Host…", "This Mac", "linux-box", "nat", "onboarding", "98 Offline Builds"])
+        #expect(folded[4].info.tooltip == "lucass-macbook-pro-nat")
+        let fold = try #require(folded.last)
+        #expect(hosts.activate(fold.item.id))
+        let shown = hosts.rows()
+        #expect(shown.count == 2 + 2 + 100 + 1)
+        #expect(shown.last?.info.title == "Hide Offline Builds")
+        #expect(shown.contains { $0.info.title == "sum" && $0.info.tooltip == "lucass-macbook-pro-sum" })
     }
 }

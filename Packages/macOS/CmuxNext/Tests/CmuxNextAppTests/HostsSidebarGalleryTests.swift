@@ -45,6 +45,9 @@ import Testing
             machine("broken", "Broken SSH", connected: false, failed: true, failure: "No route"),
             machine("paused", "Paused VM", connected: false, state: .paused, kind: .cloud),
         ], labsEnabled: true),
+        // 100 signed-in DEV builds of one Mac, two online: the offline 98 fold into one row.
+        Fixture(name: "dev-builds", rows: [machine("local", "This Mac", kind: .local)]
+                    + MachineSectionRow.devBuildFixtures(shown: true, host: "lucass-macbook-pro"), labsEnabled: true),
         Fixture(name: "labs-off", rows: [
             machine("local", "This Mac", kind: .local),
             machine("build", "Build VM", kind: .cloud),

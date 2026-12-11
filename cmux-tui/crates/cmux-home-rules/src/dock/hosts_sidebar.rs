@@ -74,6 +74,26 @@ fn build_tag<'a>(name: &'a str, labels: &[String]) -> Option<&'a str> {
     })
 }
 
+/// `name`'s title and tooltip: a `<host>-<tag>` name of this Mac's (`local_host`) or of its own
+/// `hostname` is titled by its tag, the full name in the tooltip; any other name is its own title.
+pub fn title(name: &str, hostname: Option<&str>, local_host: Option<&str>) -> ShownHost {
+    let labels: Vec<String> = hostname.into_iter().chain(local_host).map(host_label).collect();
+    match build_tag(name, &labels) {
+        Some(tag) => {
+            ShownHost { id: String::new(), title: tag.to_owned(), tooltip: Some(name.to_owned()) }
+        }
+        None => ShownHost { id: String::new(), title: name.to_owned(), tooltip: None },
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TitleRequest {
+    pub name: String,
+    pub hostname: Option<String>,
+    pub local_host: Option<String>,
+}
+
 /// The plan for `request`'s rows, in their order.
 pub fn plan(request: &HostsRequest) -> HostsPlan {
     let local = request.local_host.as_deref().map(host_label);
@@ -178,6 +198,17 @@ mod tests {
         let plan = plan(&request);
         assert_eq!(plan.offline_builds, 1);
         assert!(plan.rows.is_empty());
+    }
+
+    #[test]
+    fn a_peer_title_is_its_tag() {
+        let shown = title("lucass-macbook-pro-nat", None, Some("Lucass-MacBook-Pro.local"));
+        assert_eq!(
+            (shown.title.as_str(), shown.tooltip.as_deref()),
+            ("nat", Some("lucass-macbook-pro-nat"))
+        );
+        let other = title("huge-blue", None, Some("Lucass-MacBook-Pro.local"));
+        assert_eq!((other.title.as_str(), other.tooltip), ("huge-blue", None));
     }
 
     #[test]

@@ -70,6 +70,7 @@ pub const OPS: &[Op] = &[
     op("chief_dm_missing", Derived),
     // HostsSidebar.swift
     op("hosts_sidebar_plan", Derived),
+    op("hosts_sidebar_title", Derived),
 ];
 
 #[derive(Deserialize)]
@@ -359,6 +360,12 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         "chief_sidebar_home_dot" => {
             let req: HomeDotReq = ops::parse(request)?;
             ops::reply(&chief_sidebar::home_unread_dot(req.home_unread))
+        }
+        "hosts_sidebar_title" => {
+            let req: hosts_sidebar::TitleRequest = ops::parse(request)?;
+            let shown =
+                hosts_sidebar::title(&req.name, req.hostname.as_deref(), req.local_host.as_deref());
+            ops::reply(&serde_json::json!({"title": shown.title, "tooltip": shown.tooltip}))
         }
         "hosts_sidebar_plan" => {
             let req: hosts_sidebar::HostsRequest = ops::parse(request)?;
