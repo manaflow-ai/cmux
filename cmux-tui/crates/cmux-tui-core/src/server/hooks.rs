@@ -45,6 +45,10 @@ pub(crate) fn hooks() -> ServerHooks {
         feed_github_push_live,
         shutdown_feed_client: Mux::shutdown_feed_client,
         clipboard_read,
+        listener_handed: super::listener_handed::listener_handed,
+        listener_handover_cancelled: super::listener_handed::listener_handover_cancelled,
+        open_app_terminal_attach:
+            super::resource_attach::app_terminal_attach::open_app_terminal_attach,
         #[cfg(test)]
         static_capabilities: super::static_capabilities,
         #[cfg(all(test, unix))]

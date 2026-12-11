@@ -220,7 +220,7 @@ impl Mux {
         let surfaces =
             unique_surface_runtimes(&self.state.lock().unwrap_or_else(PoisonError::into_inner));
         let terminal_reader_deadline = Instant::now() + TERMINAL_READER_SHUTDOWN_TIMEOUT;
-        let for_successor = crate::server::listener_handed::listener_handed(self);
+        let for_successor = (crate::server_hooks::server_hooks().listener_handed)(self);
         let mut terminal_gaps = surfaces
             .iter()
             .filter_map(|surface| {
@@ -399,7 +399,7 @@ impl Mux {
     /// called with the workspace registry locked.
     pub fn cancel_daemon_handoff(&self, requesting_client: u64) {
         if self.clients.cancel_daemon_handoff(requesting_client) {
-            crate::server::listener_handed::listener_handover_cancelled(self);
+            (crate::server_hooks::server_hooks().listener_handover_cancelled)(self);
             self.settle_idle_stop_fence();
         }
     }
