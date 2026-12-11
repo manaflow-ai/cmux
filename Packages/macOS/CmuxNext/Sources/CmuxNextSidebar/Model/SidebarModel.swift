@@ -483,6 +483,10 @@ public final class SidebarModel {
 
     /// Emits an intent to `onIntent`, or applies it locally when unset.
     public func send(_ intent: SidebarIntent) {
+        // Sidebar controls are user-originated before they reach the App bridge. Mark the request
+        // here so the daemon's later structural reply can still animate the change. Action-registry
+        // paths mark the same window in `ActionRouting.installUserIntentObservers`.
+        noteUserIntent()
         guard let onIntent else { return apply(intent) }
         // A remote group (`SidebarSection.wrappedAsHostGroup`) is no document group: its daemon takes the machine's.
         let end = { [sections] (machine: MachineID) in sections.first { $0.id == .machine(machine) }?.documentNodeCount ?? 0 }
