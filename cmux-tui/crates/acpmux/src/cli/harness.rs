@@ -1277,7 +1277,7 @@ async fn acp_steps(
                     libc::killpg(pid as libc::pid_t, libc::SIGKILL);
                 }
             }
-            let _ = child.wait().await;
+            let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
             drain.abort();
             return;
         }
