@@ -31,6 +31,14 @@ struct AgentPaneAppLinkTests {
         #expect(system.isEmpty, "an app link went to the system")
     }
 
+    @Test func anAppLinkWithoutAnOverrideUsesThePaneOpener() {
+        let gestures = AgentPaneUserGestures()
+        var opened: [URL] = []
+        gestures.record(click: true)
+        #expect(AgentPaneNavigation.openOutside(workspace, gestures: gestures, open: { opened.append($0) }))
+        #expect(opened == [workspace])
+    }
+
     @Test func onlyCmuxSchemesWithAKnownHostAreAppLinks() {
         #expect(AgentPaneNavigation.isCmuxAppLink(workspace))
         #expect(AgentPaneNavigation.isCmuxAppLink(URL(string: "cmux-dev-tag://session/abc")!))
