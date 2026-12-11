@@ -525,6 +525,45 @@
       ]
     },
     {
+      "id": "browser-toolbar-buttons",
+      "title": "A browser tab with every Toolbar Buttons switch on (Settings > Browser > Toolbar Buttons)",
+      "steps": [
+        {
+          "cmux": [
+            "settings",
+            "set",
+            "browser.toolbarButtons",
+            "[\"media\",\"favorites\",\"downloads\",\"devTools\",\"profile\"]"
+          ],
+          "wait": 1
+        },
+        {
+          "cmux": [
+            "workspace",
+            "new",
+            "--focus",
+            "--name",
+            "Browser"
+          ],
+          "wait": 1.5
+        },
+        {
+          "cmux": [
+            "tab",
+            "new-browser",
+            "--url",
+            "https://example.com"
+          ],
+          "wait": 4
+        }
+      ],
+      "paths": [
+        "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/BrowserToolbarButton.swift",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/BrowserToolbarButtonsView.swift",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/BrowserToolbarButtonsSetting.swift"
+      ]
+    },
+    {
       "id": "palette",
       "title": "Command palette over a terminal workspace",
       "steps": [
