@@ -1657,7 +1657,12 @@ jobs:
         shell: bash
         env:
           SHA: ${{ github.sha }}
-        run: bash scripts/ci/nightly-steps/inline-04-bring-the-mirror-checkout-acti.sh
+        run: |
+          set -eo pipefail
+          cd "$GITHUB_WORKSPACE"
+          c="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
+          mkdir -p .github/actions/mirror-checkout
+          git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x && echo "ready=true" >> "$GITHUB_OUTPUT"
       - *ci-infra-scripts
       - &pub-tooling-from-mirror
         name: Checkout publication tooling at the workflow commit (host git mirror)
@@ -4988,7 +4993,7 @@ jobs:
           HOST: ${{ matrix.host }}
           LEG: ${{ matrix.leg }}
           MAJOR: ${{ matrix.major }}
-        run: bash scripts/ci/nightly-steps/inline-18-report-where-the-leg-stood.sh
+        run: bash .publish-tooling/scripts/ci/nightly-steps/inline-18-report-where-the-leg-stood.sh
       - name: Upload macOS matrix evidence
         if: always()
         continue-on-error: true
@@ -6204,7 +6209,7 @@ jobs:
       - name: Build the deltas without the key
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/ci/nightly-steps/inline-20-build-the-deltas-without-the-k.sh
+        run: bash .publish-tooling/scripts/ci/nightly-steps/inline-20-build-the-deltas-without-the-k.sh
       - name: Upload the prebuilt deltas
         id: upload-the-prebuilt-deltas
         continue-on-error: true
@@ -7905,10 +7910,10 @@ jobs:
         run: ./scripts/select-ci-xcode.sh
       - *select-xcode-sdk
       - name: Point the deltas job at the keyless prebuild
-        run: bash scripts/ci/nightly-steps/inline-29-point-the-deltas-job-at-the-ke.sh
+        run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/nightly-steps/inline-29-point-the-deltas-job-at-the-ke.sh
       - name: Isolate the downloaded artifact
         id: delta-input
-        run: bash scripts/ci/nightly-steps/inline-30-isolate-the-downloaded-artifac.sh
+        run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/nightly-steps/inline-30-isolate-the-downloaded-artifac.sh
       # RFD 0265 (GitHub Zero) cut (b): the published DMG from R2 by its tested digest; the artifact is the fallback.
       - name: Read the build's DMG from R2
         id: r2-dmg
@@ -8582,7 +8587,7 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           PROVENANCE: ${{ inputs.nightly_next_restore_notes }}
-        run: bash scripts/ci/nightly-steps/inline-35-restore-and-verify-the-public.sh
+        run: bash .publish-tooling/scripts/ci/nightly-steps/inline-35-restore-and-verify-the-public.sh
       - *release-the-nightly-next-publi
 
   publish-release-notes:
