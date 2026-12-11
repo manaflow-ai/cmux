@@ -58,6 +58,8 @@ jobs:
             scripts/cas
             scripts/release
             scripts/upload-sentry-dsyms.sh
+            scripts/*.sh
+            scripts/*.py
             tests
           sparse-checkout-cone-mode: false
 
