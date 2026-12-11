@@ -41,7 +41,7 @@ class OverlayTokenless(unittest.TestCase):
     def test_no_nightly_step_reads_the_infra_token(self) -> None:
         self.assertNotIn("CI_INFRA_READ_TOKEN }}", WF.read_text(encoding="utf-8"))
 
-    def test_next_decision_checkout_keeps_overlay_pin_and_node_helper(self) -> None:
+    def test_next_decision_checkout_keeps_the_node_helper(self) -> None:
         doc = yaml.load(WF.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
         checkout = next(
             step
@@ -49,7 +49,8 @@ class OverlayTokenless(unittest.TestCase):
             if step.get("name") == "Check out the NEXT decision helper"
         )
         patterns = str(checkout["with"]["sparse-checkout"]).split()
-        self.assertIn("/.github/ci-infra.pin", patterns)
+        # RFD 0284 step 3 deleted the pin file; the overlay reads ci-stable (vars.CI_INFRA_PIN freezes it).
+        self.assertFalse(any(p.endswith(".pin") for p in patterns), patterns)
         self.assertIn("/scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh", patterns)
 
     def test_overlay_step_holds_no_secret_and_reads_the_public_branch(self) -> None:

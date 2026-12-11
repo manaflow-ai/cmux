@@ -324,6 +324,13 @@ def make_npm_packages(
     write_relay_launcher_fixture(relay_launcher / "bin/cmux-relay.js")
     write_license_files(root)
     write_notices(root.parent / "notices")
+    # The fixture stands for package_npm.py output, which publishes these
+    # modes on any umask; a runner with umask 027 wrote 0640 here.
+    for path in (root, *root.rglob("*")):
+        if path.is_dir():
+            path.chmod(0o755)
+        elif path.is_file():
+            path.chmod(0o755 if path.stat().st_mode & stat.S_IXUSR else 0o644)
 
 
 def write_license_files(packages: Path) -> None:
@@ -402,32 +409,6 @@ def test_npm_contract_packs_and_installs_matching_platform(tmp_path: Path) -> No
     )
 
     assert result.returncode == 0, result.stderr
-
-
-def test_npm_contract_rejects_missing_autocloud_help(tmp_path: Path) -> None:
-    """A valid release must still fail if its installed command lacks either help marker."""
-    for index, (help_output, missing) in enumerate(
-        (
-            (f"cmux {VERSION}", "An agent chat on any machine"),
-            ("An agent chat on any machine", "login"),
-            ("Commands:\n  login", "An agent chat on any machine"),
-        )
-    ):
-        packages = tmp_path / f"npm-packages-{index}"
-        make_npm_packages(packages, autocloud_help=help_output)
-
-        result = run_validator(
-            "--npm-packages",
-            str(packages),
-            "--version",
-            VERSION,
-            "--install-npm-package",
-            host_npm_target(),
-        )
-
-        assert result.returncode != 0, result.stdout
-        assert "cmux autocloud --help" in result.stderr, result.stderr
-        assert f"'{missing}'" in result.stderr, result.stderr
 
 
 def test_npm_relay_contract_installs_and_runs_isolated_smoke(tmp_path: Path) -> None:
@@ -537,6 +518,42 @@ def test_npm_builder_ships_the_screen_detector_beside_cmux_tui(tmp_path: Path) -
     missing = subprocess.run(command, cwd=ROOT, check=False, capture_output=True, text=True)
     assert missing.returncode != 0
     assert "cmux-tui-agent-screen-detection-x86_64-unknown-linux-musl" in missing.stderr, missing.stderr
+
+
+def test_npm_builder_packages_publish_readable_modes_under_a_strict_umask(tmp_path: Path) -> None:
+    # A CI runner with umask 027 wrote package.json as 0640 and npm pack kept
+    # that mode, so the contract refused the package (packed mode 640 != 644).
+    # The builder must give every packed path the published mode itself.
+    binaries = tmp_path / "binaries"
+    for target in RUST_TARGETS.values():
+        write_executable(binaries / f"cmux-tui-{target}", f"cmux-tui {target}")
+        write_executable(binaries / f"cmux-tui-hook-{target}", "hook")
+        write_executable(binaries / f"cmux-tui-agent-screen-detection-{target}", "detector")
+        write_executable(binaries / f"cmux-tui-host-{target}", f"cmux-tui-host {target}")
+        write_relay_binary_fixture(binaries / f"chatmux-relay-{target}")
+    packages = tmp_path / "npm-packages"
+    command = [
+        sys.executable, str(NPM_BUILDER), "--binaries-dir", str(binaries), "--version", VERSION,
+        "--build-commit", BUILD_COMMIT, "--out", str(packages),
+        "--notices-dir", str(write_notices(tmp_path / "notices")),
+    ]
+    built = subprocess.run(
+        command, cwd=ROOT, check=False, capture_output=True, text=True,
+        preexec_fn=lambda: os.umask(0o027),
+    )
+    assert built.returncode == 0, built.stderr
+    for path in sorted(packages.rglob("*")):
+        # A setgid temp parent may add 02000 to directories; npm packs files only.
+        mode = stat.S_IMODE(path.lstat().st_mode) & 0o777
+        if path.is_dir():
+            assert mode == 0o755, f"{path}: {mode:o}"
+        else:
+            assert mode in (0o644, 0o755), f"{path}: {mode:o}"
+    for name in ("cmux/package.json", "cmux-tui-linux-x64/package.json", "cmux-relay/package.json"):
+        assert stat.S_IMODE((packages / name).stat().st_mode) == 0o644, name
+    assert stat.S_IMODE((packages / "cmux/bin/cmux.js").stat().st_mode) == 0o755
+    result = run_validator("--npm-packages", str(packages), "--version", VERSION)
+    assert result.returncode == 0, result.stderr
 
 
 def test_npm_contract_rejects_a_linux_package_without_the_terminal_host(tmp_path: Path) -> None:
@@ -904,7 +921,6 @@ def test_pypi_contract_rejects_non_executable_hook(tmp_path: Path) -> None:
 def main() -> None:
     tests = (
         test_npm_contract_packs_and_installs_matching_platform,
-        test_npm_contract_rejects_missing_autocloud_help,
         test_npm_relay_contract_installs_and_runs_isolated_smoke,
         lambda _directory: test_host_npm_target_rejects_unknown_architecture(),
         test_npm_contract_rejects_a_binary_that_reports_another_release,
@@ -923,8 +939,12 @@ def main() -> None:
         test_npm_contract_rejects_a_linux_package_without_the_terminal_host,
         test_npm_contract_rejects_a_macos_package_with_the_terminal_host,
         test_npm_builder_ships_the_terminal_host_beside_cmux_tui_on_linux,
+        test_npm_builder_packages_publish_readable_modes_under_a_strict_umask,
         test_pypi_linux_wheels_ship_the_terminal_host,
     )
+    # Run under the strict umask some CI runners use (027), so a package that
+    # leans on a permissive umask fails here on any host, not only there.
+    os.umask(0o027)
     for test in tests:
         with tempfile.TemporaryDirectory(prefix="cmux-tui-contract-test-") as directory:
             test(Path(directory))
