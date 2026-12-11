@@ -1094,6 +1094,14 @@ final class ChatScrollBench: NSObject {
                         step("seekToMiddle", .knob(place: 0.5), 20), step("restAtMiddle", .rest, 10),
                         step("memoryWarning", .act(.memoryWarning), 1), step("restAfterWarning", .rest, 4),
                     ] + toNewest + [step("restEnd", .rest, 10)]
+                case "top":
+                    // A memory warning under a reader at the chat's first turns, with every page the jump to
+                    // the top read still in memory.
+                    steps += [
+                        step("restAfterOpen", .rest, 2),
+                        step("jumpToTop", .jump(toTop: true), 30), step("restAtTop", .rest, 12),
+                        step("memoryWarningAtTop", .act(.memoryWarning), 1), step("restAfterWarningAtTop", .rest, 6),
+                    ] + toNewest + [step("restEnd", .rest, 10)]
                 case "seek":
                     // The indicator's seek alone (run with `CMUX_MOBILE_CHAT_INDICATOR=length`: the default
                     // indicator has no place outside the turns the list holds).
