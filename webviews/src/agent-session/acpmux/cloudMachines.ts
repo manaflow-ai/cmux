@@ -11,6 +11,7 @@ import { postNative } from "./native";
 import { activeTeamFromReply, type ActiveTeamTag } from "./teamTagModel";
 import { cloudPlanFromReply, type CloudPlanView } from "./cloudPlans";
 import { cloudDefaultSizeFromReply, publishHostDefaultSize } from "./cloudOptions/defaultSize";
+import { releaseFlagOn } from "../../experiments/releaseFlags";
 
 /// One machine of the account: its id, name and `CloudMachineStage` name (`ready`, `paused`,
 /// `requesting`, `creating`, `booting`, `connecting`, `failed`). `evictAt` (epoch ms) is when a
@@ -71,6 +72,8 @@ const MAX_ROWS = 200;
 
 /// The rows of a `cloudMachine.list` reply; none unless the app holds the signed-in account's list.
 export function cloudMachinesFromReply(reply: unknown): CloudMachine[] {
+  // cmux Cloud off by release flag: no Cloud machine is listed anywhere a chat could start or move to.
+  if (!releaseFlagOn("cloudRelease")) return [];
   const value = reply as { signedIn?: unknown; loaded?: unknown; machines?: unknown } | null | undefined;
   if (value?.signedIn !== true || value.loaded !== true || !Array.isArray(value.machines)) return [];
   const machines: CloudMachine[] = [];

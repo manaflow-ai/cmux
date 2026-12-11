@@ -29,7 +29,7 @@ def tearDownModule() -> None:
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-
+import gh_expressions  # noqa: E402
 import head_tier  # noqa: E402
 import pr_router  # noqa: E402
 
@@ -359,7 +359,9 @@ class LandTierTests(unittest.TestCase):
 
     def test_the_route_job_runs_on_full_ci_added_and_skips_other_labels(self) -> None:
         text = (ROOT / ".github" / "workflows" / "pr-router.yml").read_text()
-        cond = re.search(r"^    if: \$\{\{ (.*) \}\}$", text.split("  route:", 1)[1], re.M).group(1)
+        route = text.split("  route:", 1)[1]
+        cond_line = next(line for line in route.splitlines() if line.startswith("    if: "))
+        cond = gh_expressions.STRIPPED.fullmatch(cond_line.split(":", 1)[1].strip()).group(1)
         group = re.search(r"^  group: (.*)$", text, re.M).group(1)
 
         def ev(expr: str, action: str, label: str) -> object:
@@ -392,7 +394,7 @@ class LandTierTests(unittest.TestCase):
             with self.subTest(action=action, label=label):
                 self.assertEqual(bool(ev(cond, action, label)), routes)
                 # A routed label shares the head's group (it supersedes the cheap run); another gets its own.
-                parts = re.findall(r"\$\{\{ (.*?) \}\}", group)
+                parts = [match.group(1) for match in gh_expressions.STRIPPED.finditer(group)]
                 own = any(isinstance(ev(p, action, label), str) and "-label-" in ev(p, action, label) for p in parts)
                 self.assertEqual(own, action in ("labeled", "unlabeled") and not routes)
 
