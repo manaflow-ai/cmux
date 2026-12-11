@@ -1,0 +1,3 @@
+cmux-gh land: an agent's foreground wait ends by 150s (asked 480s); the land stays queued and your session is told on its merge or stop. End the turn, or run one background `cmux-gh wait pr manaflow-ai/cmux#80123 --until merged --timeout 1800`
+cmux-gh land: trying manaflow-ai/cmux#80123 now (land_judge, then the pinned merge; up to 900 s); a stop or a timeout queues it instead
+manaflow-ai/cmux#80123  forwarded  pin 94a6331fcf93  last hand_off 0s ago  handed to datapacket-1 2.6 h ago, held judging there; taken back 1.6 h ago (06:06Z)  held at datapacket-1: land_tier_cycle (step wait_pr)  for cosmic-gray/interim-coord-2
