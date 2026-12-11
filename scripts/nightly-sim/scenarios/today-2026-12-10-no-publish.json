@@ -82,11 +82,11 @@
    "run_id": 48472353513,
    "steps": {
     "nightly-next-one": {
-     "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
+     "Run cmux-infra's CI scripts from the checked-in pin": {
       "outcome": "failure",
       "exit": 1,
       "all": true,
-      "message": "fatal: could not read Username for 'https://github.com': No such device or address; could not resolve cmux-infra refs/heads/ci-stable"
+      "message": "fatal: checked-in scripts/ci overlay was unavailable"
      }
     }
    }
@@ -102,11 +102,11 @@
    },
    "steps": {
     "resolve-nightly-cmux-tui-client": {
-     "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
+     "Run cmux-infra's CI scripts from the checked-in pin": {
       "outcome": "failure",
       "exit": 1,
       "all": true,
-      "message": "fatal: could not read Username for 'https://github.com': No such device or address; could not resolve cmux-infra refs/heads/ci-stable"
+      "message": "fatal: checked-in scripts/ci overlay was unavailable"
      }
     }
    }
