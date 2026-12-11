@@ -3971,6 +3971,8 @@ function shapeLiveTurn(
   workOpen = false,
 ): AcpmuxRow[] {
   // Keep the shaped prefix by the live turn row object, whose identity survives each streamed append.
+  // Reuse it until a retained row or the open tail changes.
+  // Reuse it until a retained row or the open tail changes.
   const previous = liveTurnCaches.get(user);
   const cache = previous ?? {
     turn: [],
