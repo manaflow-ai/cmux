@@ -1111,7 +1111,9 @@ _INVOKE = re.compile(
 
 
 def scripts_invoked(text: str):
-    """(path, exit code when missing, guarded) for each script a run: block starts."""
+    """(path, exit code when missing, guarded) for each script a run: block starts. A shell comment line
+    starts nothing (a `# ... scripts/x.sh makes one` note is prose)."""
+    text = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
     for m in _INVOKE.finditer(text):
         interp, path = m.group(1), m.group(2).strip('"')
         if not interp and not path.startswith("./") and not path.startswith("$"):
