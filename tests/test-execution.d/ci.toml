@@ -171,6 +171,10 @@ path = "tests/test_ci_changed_tests_full_tree.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_changed_tests_lay_copied_tests.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_check_huge_files.py"
 lane = "linux-guard"
 
@@ -471,6 +475,10 @@ reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Fails on any
 
 [[test]]
 path = "tests/test_ci_guards_skip_when_checkout_failed.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_head_compile_workflow.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1364,10 +1372,6 @@ path = "tests/test_ci_rust_workspaces_test_stall.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_cmux_next_safe_storage_keys.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_same_head_compile_wait.py"
 lane = "linux-guard"
 
@@ -1770,6 +1774,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_xcodebuild_noninteractive_helper.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_next_safe_storage_keys.py"
 lane = "linux-guard"
 
 [[test]]

@@ -42,7 +42,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 
-use crate::cli::cloud_join::{CONSENT_REQUIRED, SIGNED_IN_MACHINES};
+use crate::cloud_join::{CONSENT_REQUIRED, SIGNED_IN_MACHINES};
 use crate::hub::Hub;
 use crate::hub_carrier::{CircuitService, HubStream, MachineCallGate, ServiceRefusal};
 use crate::rpc::RpcError;
@@ -227,8 +227,8 @@ pub async fn request(
 /// Whether the person here grants calls from their other machines now, recording no ask.
 async fn control_granted() -> Result<(), ServiceRefusal> {
     tokio::task::spawn_blocking(|| {
-        let consent = crate::cli::cloud_join::consent_status_for(&json!({}));
-        let account = crate::cli::cloud_join::machine_user_id();
+        let consent = crate::cloud_join::consent_status_for(&json!({}));
+        let account = crate::cloud_join::machine_user_id();
         decide(&consent, account.as_deref()).map_err(|(refusal, _)| refusal)
     })
     .await
@@ -239,12 +239,12 @@ async fn control_granted() -> Result<(), ServiceRefusal> {
 /// consent record; a first refusal records the machine's one ask, naming `asking`.
 async fn granted(asking: String) -> Result<(), ServiceRefusal> {
     tokio::task::spawn_blocking(move || {
-        let consent = crate::cli::cloud_join::consent_status_for(&json!({}));
-        let account = crate::cli::cloud_join::machine_user_id();
+        let consent = crate::cloud_join::consent_status_for(&json!({}));
+        let account = crate::cloud_join::machine_user_id();
         decide(&consent, account.as_deref()).map_err(|(refusal, ask)| {
             if ask {
                 // The app on this machine shows its one ask (`lastRefusal`).
-                let _ = crate::cli::cloud_join::record_consent_refusal_from(
+                let _ = crate::cloud_join::record_consent_refusal_from(
                     SIGNED_IN_MACHINES,
                     Some(asking.as_str()),
                 );
