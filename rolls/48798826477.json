@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48798826477",
+  "recorded_at": "2026-12-11T14:24:02Z",
+  "reason": "cmux-tui 8d4b80699cc0 changes the image's cmux-tui (pinned 0da85e900b7a)",
+  "dry_run": false,
+  "cmux_tui": "8d4b80699cc08aab9ee155afd73e3110f3426956",
+  "fixes": [
+    {
+      "sha": "d09d6e8a379a51aa1f60be0a68e337eea9c8391e",
+      "mergedAt": "2026-12-11T13:22:41Z",
+      "subject": "fix rust auth FFI wire expectation (#80440)"
+    },
+    {
+      "sha": "47b231fae40e8971f7543b5858fb804edec45bca",
+      "mergedAt": "2026-12-11T13:18:12Z",
+      "subject": "cloud auth: include absent session in decision wire (#80371)"
+    },
+    {
+      "sha": "089f6bf58f03e2ed26d882b2d43de97229da4dd8",
+      "mergedAt": "2026-12-11T13:01:15Z",
+      "subject": "Revert \"Projected folders: a copy stopped by a sleeping Mac goes on when the Mac wakes (#72190)\" (#72251)"
+    },
+    {
+      "sha": "cecb81fc82376f8ddee498ea49af3d17bde321e9",
+      "mergedAt": "2026-12-11T12:38:41Z",
+      "subject": "acpmux tests: drop 123 unused crate::daemon_env imports (base clippy red since #77270) (#80335)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T14:24:02Z",
+    "snapshot_id": "sh-560990fbdbdd4d2bb24df55a200424d5",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48798826477): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "0cd5c3e5f140437c6b1a7d53525e819ba8d89a8e",
+    "image": "cloud-native-auto-8d4b8069-48798826477-1",
+    "revision": "ci-48798826477-1",
+    "at": "2026-12-11T14:24:02Z"
+  },
+  "rolled_back": false
+}
