@@ -375,7 +375,7 @@ fn updater_reads_atomic_pause_records_with_bounded_rename_latency() {
     let writer = thread::Builder::new()
         .name("cmux-host-pause-watch".to_owned())
         .spawn(move || {
-            crate::agent::BEFORE_RENAME.with(|hook| {
+            BEFORE_RENAME.with(|hook| {
                 *hook.borrow_mut() = Some(Box::new(move || {
                     part_ready_tx.send(()).unwrap();
                     while !writer_allow.load(Ordering::Acquire) {
