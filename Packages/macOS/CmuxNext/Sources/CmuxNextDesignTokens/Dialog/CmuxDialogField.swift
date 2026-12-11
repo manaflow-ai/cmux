@@ -95,12 +95,16 @@ public nonisolated struct CmuxDialogStep: Equatable, Sendable {
     public var detail: String
     /// A sentence for the person; never a command cmux runs for them.
     public var fix: String?
+    /// An SF Symbol drawn in place of the state's glyph: a list of what something brings (the classic import's
+    /// workspaces, terminals, pages), where each row is a kind of thing, not a step with a state.
+    public var symbol: String?
 
-    public init(title: String, state: State, detail: String = "", fix: String? = nil) {
+    public init(title: String, state: State, detail: String = "", fix: String? = nil, symbol: String? = nil) {
         self.title = title
         self.state = state
         self.detail = detail
         self.fix = fix
+        self.symbol = symbol
     }
 }
 

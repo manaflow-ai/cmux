@@ -67,20 +67,13 @@ extension CmuxDialogView {
         }
     }
 
-    /// One step: its state's glyph (the shapes the sidebar draws: idle, spinning, done, waiting, error), its name, then
-    /// what it found and its fix in the caption size.
+    /// One step: its state's glyph (the shapes the sidebar draws: idle, spinning, done, waiting, error), else its
+    /// ``CmuxDialogStep/symbol``, its name, then what it found and its fix in the caption size.
     private func stepRow(_ step: CmuxDialogStep, width: CGFloat) -> NSView {
-        let glyph = StatusIndicatorView(frame: .zero)
+        let side = step.symbol == nil ? Typography.cardMessage.pointSize : Typography.cardMessage.pointSize * 1.5
+        let glyph: NSView = step.symbol.map { symbolGlyph($0, side: side) } ?? stateGlyph(step.state)
         glyph.translatesAutoresizingMaskIntoConstraints = false
-        let side = Typography.cardMessage.pointSize
         NSLayoutConstraint.activate([glyph.widthAnchor.constraint(equalToConstant: side), glyph.heightAnchor.constraint(equalToConstant: side)])
-        switch step.state {
-        case .pending, .skipped: glyph.configure(.idle)
-        case .running: glyph.configure(.busy)
-        case .done: glyph.configure(.success)
-        case .warning: glyph.configure(.waiting(kind: nil))
-        case .failed: glyph.configure(.error)
-        }
         let textWidth = width - side - Metrics.space2
         let text = NSStackView(views: [label(step.title, font: Typography.cardMessage, role: step.state == .pending || step.state == .skipped ? .secondary : .primary,
                                              width: textWidth)])
@@ -96,6 +89,29 @@ extension CmuxDialogView {
         row.setAccessibilityElement(true)
         row.setAccessibilityLabel(([step.title, step.detail, step.fix ?? ""]).filter { !$0.isEmpty }.joined(separator: ". "))
         return row
+    }
+
+    private func stateGlyph(_ state: CmuxDialogStep.State) -> NSView {
+        let glyph = StatusIndicatorView(frame: .zero)
+        switch state {
+        case .pending, .skipped: glyph.configure(.idle)
+        case .running: glyph.configure(.busy)
+        case .done: glyph.configure(.success)
+        case .warning: glyph.configure(.waiting(kind: nil))
+        case .failed: glyph.configure(.error)
+        }
+        return glyph
+    }
+
+    /// A row's SF Symbol in the card's secondary ink, centered in a `side` square (decorative: the row's words say it).
+    private func symbolGlyph(_ name: String, side: CGFloat) -> NSView {
+        let config = NSImage.SymbolConfiguration(pointSize: Typography.cardMessage.pointSize, weight: .regular)
+        let view = ThemedImageView(image: NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config) ?? NSImage())
+        let ink: (ThemeInk) -> NSColor = overApps ? Palette.promptText : Palette.sheetText
+        view.themeTint = { ink(.secondary) }
+        view.imageScaling = .scaleNone
+        view.setAccessibilityElement(false)
+        return view
     }
 
     /// A small button inside a field (Copy): pressed by click or by Space once Tab reaches it; it answers nothing.
