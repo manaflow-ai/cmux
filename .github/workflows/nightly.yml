@@ -5870,7 +5870,7 @@ jobs:
             { [ -e "$m/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$m/glaeda-verified" ] && [ ! -e "$m/glaeda-repair-pending" ]; } || continue
             git --git-dir="$m" cat-file -e "${GITHUB_SHA:-}^{commit}" 2>/dev/null || continue
             d="$GITHUB_WORKSPACE/${SCRIPTS_DIR:-}" && mkdir -p "$d"
-            git --git-dir="$m" archive "$GITHUB_SHA" scripts/ci scripts/prune_nightly_release_assets.py | tar -x -C "$d"
+            git --git-dir="$m" archive "$GITHUB_SHA" scripts/ci scripts/prune_nightly_release_assets.py .github/scripts/nightly | tar -x -C "$d"
             echo "github.com git fetches this job: 0 (scripts/ci from the host's git mirror)"; echo "ok=true" >> "$GITHUB_OUTPUT"
             exit 0
           done
