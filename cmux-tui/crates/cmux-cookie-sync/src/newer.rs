@@ -50,7 +50,7 @@ pub fn held_newer(target: &Path, candidates: &[Candidate]) -> Result<Vec<bool>, 
         .iter()
         .map(|candidate| {
             held.get(&(candidate.host.as_str(), candidate.name.as_str(), candidate.path.as_str()))
-                .is_some_and(|&_created| false)
+                .is_some_and(|&created| created > candidate.created)
         })
         .collect())
 }

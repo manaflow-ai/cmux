@@ -81,6 +81,8 @@ final class OnboardingService {
 
     /// Keep in Sync's watches (imported cookies' too); `start` also seeds each profile's omnibar with its imported pages.
     private(set) lazy var historySync = BrowserFolderAccess().historySync(store: importStore, reader: services.browserDataReader, cookies: ChromiumCookieDestination { [cef = services.cache.cef] in try await cef.importCookies($0, into: $1) },
+        cmuxCookies: { CEFProfileStorage.forApplication(bundleIdentifier: Bundle.main.bundleIdentifier)
+            .cachePath(for: BrowserProfileRecord.engineProfile(for: $0) ?? .default).appending(path: "Cookies") },
         stopped: { [weak services] name in if let services { BrowserFileImport.toast(services, id: "cookie-sync-stopped", BrowserImportOfferStrings.syncStopped(name)) } },
         deliver: SavingImportDestination.omnibar(services.cache))
 
