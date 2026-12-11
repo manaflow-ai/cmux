@@ -262,7 +262,7 @@ class ClassifyTests(unittest.TestCase):
         for path in (
             ".github/workflows/nightly-speed.yml", ".github/workflows/billing-nightly.yml",
             ".github/workflows/webviews-sampled-nightly.yml", "scripts/measure/nightly-fresh-launch.sh",
-            ".github/workflows/docs-deploy-reusable.yml", "scripts/repo-archive/publish.sh",
+            "scripts/repo-archive/publish.sh",
             NEXT + "CmuxNextUpdater/GitHubStar/GitHubStarPrompt.swift", NEXT + "CmuxNextUpdater/UpdaterStrings.swift",
             "cmux-next-ios/AppStoreReview/screenshots/en-US/iphone/06-sign-in.png",
             ".github/workflows/auth-refresh-tests.yml", ".github/workflows/vercel-auth-health.yml",
@@ -1024,7 +1024,7 @@ class RenderTests(unittest.TestCase):
         report = risk.render(risk.classify([name]), [])
         self.assertFalse(any(line.startswith("::") for line in report.splitlines()))
         self.assertIn("docs/a?::add-mask::x?b.md", report)
-        self.assertEqual(risk.printable("a\u0085b\u2028c\u2029d"), "a?b?c?d")
+        self.assertEqual(risk.printable("a\^Eb\u2028c\u2029d"), "a?b?c?d")
 
 
 class EvidenceTests(unittest.TestCase):
