@@ -144,6 +144,13 @@ def fetch_findings(text: str) -> list[str]:
 
 
 class OverlaySteps(unittest.TestCase):
+    def test_public_fetch_stays_on_the_hosted_fast_path(self) -> None:
+        doc = yaml.safe_load((WORKFLOWS / REUSABLE).read_text())
+        public = doc["jobs"]["fetch-public"]
+        self.assertEqual(public["runs-on"], "ubuntu-24.04")
+        self.assertNotIn("CI_GATE_LINUX", public["runs-on"])
+        self.assertNotIn("cmux-linux", public["runs-on"])
+
     def test_every_job_reading_scripts_ci_lays_ci_stable_first(self) -> None:
         reads, bad = readers(), fetch_findings((WORKFLOWS / REUSABLE).read_text())
         for p in sorted(WORKFLOWS.glob("*.y*ml")):

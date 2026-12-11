@@ -42,7 +42,9 @@ jobs:
     # same cmux-infra sha as ci-stable) on the Linux pool, so no push, dispatch or schedule run waits on cmux-need-secret
     # for a one-minute fetch. 04:11Z: 205 jobs queued there, 190 of them this fetch, holding NIGHTLY and RC runs.
     if: ${{ inputs.enabled && (github.event_name == 'pull_request' || vars.CI_INFRA_PUBLIC_FETCH == '1') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # This job holds no secret and runs once for every caller when the public route is enabled. Keep it on the
+    # hosted runner directly so a reusable-workflow fan-out cannot consume the owned gate or Linux queue.
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:
