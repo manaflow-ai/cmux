@@ -67,5 +67,6 @@ extension DevSwitches {
         .clockTick,
         .chiefTapbackRender,
         .workspacesPageReads,
+        .resourcesDiskRead,
     ]
 }

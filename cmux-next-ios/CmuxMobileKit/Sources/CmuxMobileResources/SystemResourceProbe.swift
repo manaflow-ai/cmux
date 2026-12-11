@@ -45,11 +45,37 @@ public final class SystemResourceProbe {
     private func diskFree(at uptime: Double) -> Double? {
         if let lastDiskRead, uptime - lastDiskRead < Self.diskInterval { return diskFreeMB }
         lastDiskRead = uptime
+        if Self.readsDiskAway {
+            // Read away from the main thread; this sample carries the reading before it (none the
+            // first time), the next one this.
+            Task.detached(priority: .utility) { [weak self] in
+                let read = Self.readDiskFreeMB()
+                await MainActor.run { self?.diskFreeMB = read }
+            }
+            return diskFreeMB
+        }
+        diskFreeMB = Self.readDiskFreeMB()
+        return diskFreeMB
+    }
+
+    /// `devswitch.resources.diskRead` at `away` (read once a launch; a DEBUG launch forces it with
+    /// `CMUX_MOBILE_REST_FIX=disk` or `all`): the free-space reading is taken away from the main
+    /// thread. It is file-system work (the volume's capacity for important usage asks the system's
+    /// cache-delete service), and it ran on the main thread each time the app came to the front and
+    /// every five minutes after: two holds of 40 and 49 ms on an iPhone 16 Plus (2026-12-11).
+    static let readsDiskAway: Bool = {
+        #if DEBUG
+        let forced = (ProcessInfo.processInfo.environment["CMUX_MOBILE_REST_FIX"] ?? "").split(separator: ",")
+        if forced.contains("disk") || forced.contains("all") { return true }
+        #endif
+        return UserDefaults.standard.string(forKey: "devswitch.resources.diskRead") == "away"
+    }()
+
+    private nonisolated static func readDiskFreeMB() -> Double? {
         let home = URL(fileURLWithPath: NSHomeDirectory())
         let bytes = try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
             .volumeAvailableCapacityForImportantUsage
-        diskFreeMB = bytes.map { Double($0) / Self.mebibyte }
-        return diskFreeMB
+        return bytes.map { Double($0) / 1_048_576.0 }
     }
 
     private static func seconds(_ duration: Duration) -> Double {

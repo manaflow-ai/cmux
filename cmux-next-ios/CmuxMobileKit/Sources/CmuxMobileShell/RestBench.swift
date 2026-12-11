@@ -14,8 +14,9 @@ import Foundation
 ///   (`ws-tick`) and rows of it changing (`ws-touch-other`).
 /// - `chat`: the first stress workspace's agent chat, still. Then what a Mac does to a page at rest, each
 ///   as a few touches 1.5 s apart: `chat-touch-other` (another workspace's row changes), `chat-touch-row`
-///   (the open workspace's own row), `chat-touch-mac` (the Mac is seen again), `chat-tick` (the minute
-///   clock). Then `chat-busy` (the stress Macs change `CMUX_MOBILE_REST_BUSY_RATE` rows a second, 4) and
+///   (the open workspace's own row), `chat-touch-mac` (the Mac is seen again), `chat-touch-link` (its link
+///   line changes), `chat-touch-title` and `chat-touch-status` (a tab of the open workspace is retitled, or
+///   its agent starts or stops working), `chat-tick` (the minute clock). Then `chat-busy` (the stress Macs change `CMUX_MOBILE_REST_BUSY_RATE` rows a second, 4) and
 ///   `chat-stream` (a turn streams in the chat).
 /// - `leave`: back to the list; the 3 s after.
 ///
@@ -103,6 +104,24 @@ enum RestBench {
             guard let team = store.teams.firstIndex(where: { $0.id == store.activeTeamID }), !store.teams[team].macs.isEmpty else { return }
             store.teams[team].macs[0].lastSeenAt = Date()
         }
+        /// The open workspace's last tab (another one than the chat's when it has two) changes as a Mac
+        /// changes it: its title (a terminal's program retitles it), or its agent's status.
+        func touchTab(title: Bool) {
+            let openID = shell.workspacesPath.first?.id
+            guard var row = seeded().first(where: { $0.id == openID }), !row.tabs.isEmpty else { return }
+            let last = row.tabs.count - 1
+            if title {
+                row.tabs[last].title = row.tabs[last].title.hasSuffix(" ·") ? String(row.tabs[last].title.dropLast(2)) : row.tabs[last].title + " ·"
+            } else {
+                row.tabs[last].agentStatus = row.tabs[last].agentStatus == .working ? nil : .working
+            }
+            store.updateWorkspaces(macID: row.macID, rows: [row])
+        }
+        /// The Mac's link line changes (its round trip time, measured again).
+        func touchLink() {
+            guard let mac = store.activeTeam?.macs.first else { return }
+            store.macLinkStatus[mac.id] = "Connected · \(Int.random(in: 20...60)) ms"
+        }
         func stream(_ on: Bool) {
             NotificationCenter.default.post(name: StressCodexMac.streamNotification, object: nil, userInfo: ["on": on])
         }
@@ -110,13 +129,21 @@ enum RestBench {
             ListApplyProbe.shared.tallying = true
             var chat: (workspace: Workspace, tabID: String)?
             for _ in 0..<200 {
-                if StressCodexLink.isReady, let workspace = seeded().first, let tab = workspace.tabs.first(where: \.isAgent) {
+                if StressCodexLink.isReady, var workspace = seeded().first, let tab = workspace.tabs.first(where: \.isAgent) {
+                    // `CMUX_MOBILE_REST_TABS=2`: the workspace gets a second agent tab, so its page has
+                    // the strip of tabs a real workspace's has.
+                    if environment["CMUX_MOBILE_REST_TABS"] == "2", workspace.tabs.count == 1 {
+                        var second = WorkspaceTab(id: tab.id + "-b", kind: .agent, title: "second", harness: tab.harness)
+                        second.agentStatus = nil
+                        workspace.tabs.append(second)
+                        store.updateWorkspaces(macID: workspace.macID, rows: [workspace])
+                    }
                     chat = (workspace, tab.id)
                     break
                 }
                 try? await Task.sleep(for: .milliseconds(50))
             }
-            func openChat() {
+            @MainActor func openChat() {
                 guard let chat else { return }
                 store.requestOpen(tabID: chat.tabID, in: chat.workspace.id)
                 shell.tab = .workspaces
@@ -153,6 +180,9 @@ enum RestBench {
             await touches("chat-touch-other") { touchRow(open: false) }
             await touches("chat-touch-row") { touchRow(open: true) }
             await touches("chat-touch-mac") { touchMac() }
+            await touches("chat-touch-link") { touchLink() }
+            await touches("chat-touch-title") { touchTab(title: true) }
+            await touches("chat-touch-status", times: 6) { touchTab(title: false) }
             await touches("chat-tick", times: 3) { MinuteClock.shared.tickForBench() }
             StressMockFleet.shared.setRate(busyRate)
             await rest(1)
