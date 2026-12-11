@@ -710,6 +710,7 @@ jobs:
             scripts/ci/nightly-steps/inline-02-wipe-this-job-s-credentials-an.sh
             .gitmodules
             /scripts/ci/
+            /.github/scripts/nightly/
           sparse-checkout-cone-mode: false
       - *ci-infra-scripts
 
@@ -721,7 +722,7 @@ jobs:
           DEBOUNCE: ${{ inputs.promote_nightly_next_debounce && 'true' || 'false' }}
           MIN_INTERVAL_HOURS: ${{ vars.NIGHTLY_NEXT_MIN_INTERVAL_HOURS || '2' }}
         with:
-          script: return await require('./scripts/ci/nightly-steps/promote-decide.cjs')({require, github, context, core, getOctokit, process})
+          script: return await require('./.github/scripts/nightly/promote-decide.cjs')({require, github, context, core, getOctokit, process})
 
       - &claim-root-checkout-mac
         name: Claim the whole Mac for the release App key
@@ -747,7 +748,7 @@ jobs:
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
           DECISION: ${{ steps.decide.outputs.decision }}
         with:
-          script: return await require('./scripts/ci/nightly-steps/promote-move.cjs')({require, github, context, core, getOctokit, process})
+          script: return await require('./.github/scripts/nightly/promote-move.cjs')({require, github, context, core, getOctokit, process})
 
       - &wipe-owned-credentials
         name: Wipe this job's credentials and files from the owned Mac
@@ -806,7 +807,7 @@ jobs:
           REQUESTED_SHA: ${{ needs.promote-nightly-next.outputs.sha }}
           EXPECTED_CURRENT: ${{ needs.promote-nightly-next.outputs.current }}
         with:
-          script: return await require('./scripts/ci/nightly-steps/promote-ack.cjs')({require, github, context, core, getOctokit, process})
+          script: return await require('./.github/scripts/nightly/promote-ack.cjs')({require, github, context, core, getOctokit, process})
 
       - *claim-root-checkout-mac
 
@@ -829,7 +830,7 @@ jobs:
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
           DECISION: ${{ steps.ack.outputs.decision }}
         with:
-          script: return await require('./scripts/ci/nightly-steps/promote-move.cjs')({require, github, context, core, getOctokit, process})
+          script: return await require('./.github/scripts/nightly/promote-move.cjs')({require, github, context, core, getOctokit, process})
 
       - *wipe-owned-credentials
 
@@ -1717,7 +1718,7 @@ jobs:
         id: release-derived-data
         if: *same-if-3
         env:
-          IMPORT_VARIANT: ${{ needs.decide.outputs.import_variant }}
+          IMPORT_VARIANT: &import-variant ${{ needs.decide.outputs.import_variant }}
           SWIFT_IMPORT_FLAGS: &same-swift-import-flags-19 ${{ needs.decide.outputs.swift_import_flags }}
           EMPTY_BROWSER_SOURCES: &same-empty-browser-sources-28 ${{ needs.decide.outputs.empty_browser_sources }}
           DECIDE_TRACK: &same-decide-track-4 ${{ needs.decide.outputs.track }}
@@ -1742,7 +1743,7 @@ jobs:
           NIGHTLY_PRODUCT_ICON_NAME: ${{ needs.decide.outputs.icon_name }}
           NIGHTLY_PRODUCT_VARIANTS: ${{ needs.decide.outputs.variants }}
           NIGHTLY_PRODUCT_COMPILE_ARCHS: *same-nightly-compile-archs-14
-          NIGHTLY_PRODUCT_IMPORT_VARIANT: ${{ needs.decide.outputs.import_variant }}
+          NIGHTLY_PRODUCT_IMPORT_VARIANT: *import-variant
           NIGHTLY_PRODUCT_SWIFT_IMPORT_FLAGS: *same-swift-import-flags-19
           NIGHTLY_PRODUCT_EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
           NIGHTLY_PRODUCT_PASSWORD_READERS_OUT: ${{ needs.decide.outputs.password_readers_out }}
@@ -2027,7 +2028,7 @@ jobs:
       - name: Build nightly app (Release)
         if: *same-if-1
         env:
-          IMPORT_VARIANT: ${{ needs.decide.outputs.import_variant }}
+          IMPORT_VARIANT: *import-variant
           SWIFT_IMPORT_FLAGS: *same-swift-import-flags-19
           EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
           BUILD_TRACK: *same-decide-track-4
@@ -2149,7 +2150,7 @@ jobs:
         env:
           RESOLVED_DAEMON_BUILD: ${{ needs.resolve-nightly-cmux-tui-client.outputs.daemon_build }}
           DAEMON_DECIDE_TRACK: *same-decide-track-4
-          DECIDE_SHOULD_PUBLISH: ${{ needs.decide.outputs.should_publish }}
+          DECIDE_SHOULD_PUBLISH: &should-publish ${{ needs.decide.outputs.should_publish }}
         run: bash scripts/ci/nightly-steps/app-resolve-daemon-metadata.sh
 
       - &x45
@@ -2638,7 +2639,7 @@ jobs:
           BEHIND_HOURS: ${{ steps.resolve.outputs.behind_hours }}
           TREE_FROM: ${{ steps.resolve.outputs.tree_from }}
           PUBLISHED_SHA: &same-published-sha-57 ${{ needs.decide.outputs.published_sha }}
-          SHOULD_PUBLISH: ${{ needs.decide.outputs.should_publish }}
+          SHOULD_PUBLISH: *should-publish
           FORCE_BUILD: ${{ needs.decide.outputs.force }}
           NIGHTLY_FEEDS: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || inputs.nightly_next_loop_retry != '') && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.one_job == 'true' && needs.decide.outputs.feeds || '' }}
           GH_TOKEN: ${{ steps.choose-read-token.outputs.token || github.token }}  # compare: is the build commit an ancestor of the published source
@@ -3124,7 +3125,7 @@ jobs:
         if: *prepare-here-if
         env:
           PREPARED_APP_ARTIFACT: *prepared-app-artifact
-          NIGHTLY_SHOULD_PUBLISH: ${{ needs.decide.outputs.should_publish }}
+          NIGHTLY_SHOULD_PUBLISH: *should-publish
         run: bash scripts/ci/nightly-steps/prepare-record-app-digest.sh
 
       - &finish-the-browser-data-import
@@ -3190,7 +3191,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PRIMARY_RESULT: ${{ needs.prepare-nightly-variant-primary.result }}
           ARTIFACT: *prepared-app-artifact
-          NIGHTLY_SHOULD_PUBLISH: ${{ needs.decide.outputs.should_publish }}
+          NIGHTLY_SHOULD_PUBLISH: *should-publish
         run: |
           set -euo pipefail
           # Why: docs/ci/nightly-workflow-notes/2026-12-10-every-primary-leg-uploaded-its-prepared-l3214.md
@@ -3852,7 +3853,7 @@ jobs:
         if: needs.decide.outputs.fast_build == 'true'
         uses: *a-upload
         with:
-          name: cmux-nightly-fast-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
+          name: &fast-artifact cmux-nightly-fast-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
           overwrite: true
           path: &arm64-dmg-files |
             ${{ needs.decide.outputs.dmg_prefix }}-arm64.dmg
@@ -3865,7 +3866,7 @@ jobs:
         if: "!cancelled() && steps.upload-fast-arm64-dogfood-artifact.outcome == 'failure' && (needs.decide.outputs.fast_build == 'true')"
         uses: *a-upload
         with:
-          name: cmux-nightly-fast-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
+          name: *fast-artifact
           path: *arm64-dmg-files
           if-no-files-found: error
           retention-days: 3  # retention-class: report
@@ -3876,7 +3877,7 @@ jobs:
         id: notary-receipt
         if: always() && needs.decide.outputs.notary_test == 'true' && steps.notarize-nightly.outcome != 'skipped'
         env:
-          IMPORT_VARIANT: ${{ needs.decide.outputs.import_variant }}
+          IMPORT_VARIANT: *import-variant
           SWIFT_IMPORT_FLAGS: *same-swift-import-flags-19
           EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
           NOTARY_PROBE: ${{ needs.decide.outputs.notary_probe }}
@@ -4608,7 +4609,7 @@ jobs:
       CMUX_GHOSTTYKIT_PREPROVISIONED: "1"
       CMUX_MEDIA_TOUR_SLOTS: ${{ vars.CMUX_MEDIA_TOUR_SLOTS || '2' }}
       BUILD_SHA: *build-sha
-      GATE_MODE: ${{ needs.route-visual-gate-nightly.outputs.mode }}
+      GATE_MODE: &visual-gate-mode ${{ needs.route-visual-gate-nightly.outputs.mode }}
       GATE_WHY: ${{ needs.route-visual-gate-nightly.outputs.why }}
     steps:
       - name: Clear stale git locks (self-hosted reused workspace)
@@ -4694,7 +4695,7 @@ jobs:
         if: always()
         uses: *a-upload
         with:
-          name: nightly-next-visual-gate-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
+          name: &visual-gate-artifact nightly-next-visual-gate-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
           path: ${{ runner.temp }}/visual-gate
           if-no-files-found: ignore
           retention-days: 3  # retention-class: report
@@ -4703,7 +4704,7 @@ jobs:
         if: "!cancelled() && steps.upload-keep-the-stills-and-the-report.outcome == 'failure' && (always())"
         uses: *a-upload
         with:
-          name: nightly-next-visual-gate-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
+          name: *visual-gate-artifact
           path: ${{ runner.temp }}/visual-gate
           if-no-files-found: ignore
           retention-days: 3  # retention-class: report
@@ -4750,7 +4751,7 @@ jobs:
         id: await
         env:
           GH_TOKEN: ${{ github.token }}
-          GATE_MODE: ${{ needs.route-visual-gate-nightly.outputs.mode }}
+          GATE_MODE: *visual-gate-mode
         run: bash scripts/ci/nightly-steps/visual-gate-await.sh
 
       - name: Record failed advisory verdict
@@ -4771,7 +4772,7 @@ jobs:
         uses: *a-github-script
         env:
           SHA: *build-sha
-          MODE: ${{ needs.route-visual-gate-nightly.outputs.mode }}
+          MODE: *visual-gate-mode
           VERDICT: ${{ needs.visual-gate-nightly.outputs.verdict }}
         with:
           script: |
@@ -5280,7 +5281,36 @@ jobs:
           OPTIONAL_VARIANTS: ${{ needs.decide.outputs.optional_variants }}
           NIGHTLY_FEEDS: ${{ needs.decide.outputs.feeds }}
           SOURCE: ${{ steps.source.outputs.source }}
-        run: bash .publish-tooling/scripts/ci/nightly-steps/publish-choose-variants.sh
+        run: |
+          set -euo pipefail
+          read -ra variants <<< "$(python3 -c 'import json,sys; print(" ".join(json.loads(sys.argv[1])))' "$VARIANTS")"
+          publish=() feeds=" $NIGHTLY_FEEDS "
+          for variant in "${variants[@]}"; do
+            if [[ " $OPTIONAL_VARIANTS " != *" $variant "* ]]; then
+              publish+=("$variant")
+              continue
+            fi
+            if [ "$SOURCE" = own ] \
+              && [ -f "tested/tested-${variant}.sha256" ] \
+              && [ "$(cat "signed-verified/signed-verified-${variant}" 2>/dev/null)" = "$NIGHTLY_BUILD" ] \
+              && [ -f "nightly-out/${CHANNEL_DMG_PREFIX}-${variant}-${NIGHTLY_BUILD}.dmg" ] \
+              && [ -f "nightly-out/appcast-${variant}.xml" ]; then
+              publish+=("$variant")
+              continue
+            fi
+            echo "::warning title=Optional variant not published::${variant} did not pass every leg of build $NIGHTLY_BUILD; its downloads and feed keep their last build"
+            rm -f "nightly-out/${CHANNEL_DMG_PREFIX}-${variant}"-*.dmg "nightly-out/${CHANNEL_DMG_PREFIX}-${variant}.dmg" \
+              "nightly-out/${CHANNEL_DMG_PREFIX}-${variant}"-*.delta "nightly-out/appcast-${variant}.xml"
+            feeds="${feeds// appcast-${variant}.xml / }"
+          done
+          read -ra feeds <<< "$feeds"
+          echo "Publishing variants: ${publish[*]}; feeds: ${feeds[*]}"
+          {
+            echo "NIGHTLY_PUBLISH_VARIANTS=${publish[*]}"
+            echo "NIGHTLY_PUBLISH_FEEDS=${feeds[*]}"
+            echo "NIGHTLY_FEEDS=${feeds[*]}"
+          } >> "$GITHUB_ENV"
+          echo "variants=${publish[*]}" >> "$GITHUB_OUTPUT"
 
       - &x80
         name: Require every DMG to match a tested digest
@@ -6337,7 +6367,7 @@ jobs:
       actions: read
     env:
       CHANNEL_RELEASE_TAG: *published-release-tag
-      CHANNEL_FEED_BASE: ${{ needs.published-build.outputs.feed_base }}
+      CHANNEL_FEED_BASE: &published-feed-base ${{ needs.published-build.outputs.feed_base }}
       NIGHTLY_BUILD: *same-nightly-build-16
       CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-30
     steps:
@@ -7004,7 +7034,7 @@ jobs:
         timeout-minutes: 60
         env:
           GH_TOKEN: ${{ github.token }}
-          IMPORT_VARIANT: ${{ needs.decide.outputs.import_variant }}
+          IMPORT_VARIANT: *import-variant
           SWIFT_IMPORT_FLAGS: *same-swift-import-flags-19
           EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
           BUILD_TRACK: *same-decide-track-4
@@ -7148,7 +7178,7 @@ jobs:
       - name: Start the nearest bases and the notes fetch (no key, no token)
         if: &same-if-36 needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.decide.outputs.notary_test != 'true' && !env.LEFT_SLOT
         env: &bases-start-env
-          SHOULD_PUBLISH: ${{ needs.decide.outputs.should_publish }}
+          SHOULD_PUBLISH: *should-publish
           NOTES_HEAD: *build-sha
           PUBLISHED_SHA: *same-published-sha-57
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" bases-start
@@ -8320,7 +8350,7 @@ jobs:
       - name: Read the feed back before saying published
         id: readback
         env:
-          FEED_BASE: ${{ needs.published-build.outputs.feed_base }}
+          FEED_BASE: *published-feed-base
           FEEDS: ${{ needs.published-build.outputs.feeds }}
           BUILD: *published-build
           REFUSED: ${{ needs.published-build.outputs.publish_refused }}
@@ -8370,7 +8400,7 @@ jobs:
       pull-requests: write
     env:
       NIGHTLY_BUILD: *published-build
-      FEED_BASE: ${{ needs.published-build.outputs.feed_base }}
+      FEED_BASE: *published-feed-base
       HEAD_SHA: *published-resolve-sha
       PUBLISHED_SHA: ${{ needs.published-build.outputs.published_sha }}
     steps:
@@ -8654,7 +8684,7 @@ jobs:
           RELEASE_TAG: *published-release-tag
           EXPECTED_SHA: *published-resolve-sha
           EXPECTED_BUILD: *published-build
-          FEED_BASE: ${{ needs.published-build.outputs.feed_base }}
+          FEED_BASE: *published-feed-base
         run: bash .publish-tooling/scripts/ci/nightly-steps/release-notes-recheck-publication-head.sh
       - name: Upload the signed release notes to R2
         if: steps.current.outputs.current == 'true'

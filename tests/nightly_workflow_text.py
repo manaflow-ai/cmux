@@ -32,7 +32,7 @@ STEP_CALL = re.compile(
 
 
 SCRIPT_CALL = re.compile(
-    r"^(?P<indent> *)script: return await require\('\./(?P<path>scripts/ci/nightly-steps/[A-Za-z0-9_.-]+\.cjs)'\)\(\{[^}]*\}\)[ \t]*$",
+    r"^(?P<indent> *)script: return await require\('\./(?P<path>(?:scripts/ci/nightly-steps|\.github/scripts/nightly)/[A-Za-z0-9_.-]+\.cjs)'\)\(\{[^}]*\}\)[ \t]*$",
     re.MULTILINE,
 )
 
