@@ -8,7 +8,8 @@ public import CmuxNextSettings
 /// Debug Settings > Hangs: the toggle for the main-thread watchdog's hang files
 /// (``HangEpisodeRecorder``) and the list of recent ones on the Debug Settings page. English
 /// developer text, as every Debug Settings section (plans/cmux-next/debug-settings.md).
-public enum HangFileTunables {
+public struct HangFileTunables {
+    public init() {}
     public nonisolated static let section = TunableSection(id: "hangs", title: "Hangs", symbol: "exclamationmark.triangle", order: 100)
 
     /// On (the default): a main thread blocked for 2 s writes its stack to

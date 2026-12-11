@@ -4,7 +4,8 @@ public import CmuxNextSettings
 /// `debug.dev_knobs`: `{"preset": "high-load"}`, `{"set": {"net.offline": true, "daemon.delayMs": null}}`,
 /// `{"hud": true}`, `{"reload": true}` (read `dev-knobs.json` again), or `{}` to read. Every change runs
 /// before the answer; the first refused one answers `{error}` with the state.
-public enum DevKnobsControl {
+public struct DevKnobsControl {
+    public init() {}
     @MainActor
     public static func handle(_ params: [String: JSONValue], knobs: DevKnobsService) -> JSONValue {
         var refusal: String?
