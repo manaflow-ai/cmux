@@ -2937,3 +2937,4 @@ Commits logged without a trailer (the card above):
   favicon's size (`SidebarStyle.rowFaviconOptics`), rasterized at the favicon's box so it stays sharp: it is that
   page's favicon. The icon column, the row height and the title's x do not change (the favicon already fills that
   slot). The site globe placeholder keeps its tab's glyph size.
+- 2026-12-11 (#74942, lane/public-infra-leaks-2): d10b1485bfa changes only doc comments in 12 sidebar files (machine names in examples made generic); no visual change. Logged here because the commit reached the branch without a Sidebar-Look trailer.
