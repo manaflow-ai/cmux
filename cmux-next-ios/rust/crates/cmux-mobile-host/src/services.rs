@@ -765,7 +765,8 @@ async fn splice(
     let daemon_exposure = exposure.clone();
     let request_exposure = daemon_exposure.clone();
     let answers = Arc::clone(&pending);
-    let mut from_daemon = tokio::spawn(async move {
+    let (held_tx, mut held_rx) = crate::lane_buffer::buffer(crate::lane_buffer::LANE_BUFFER_BYTES);
+    let daemon_socket = tokio::spawn(async move {
         let mut reader = daemon_reader;
         loop {
             let mut line = Vec::new();
@@ -779,10 +780,21 @@ async fn splice(
                     let line = completed.answer(line);
                     let Some(line) = reply_policy.reply(line) else { continue };
                     let Some(line) = exposed_daemon_line(line, daemon_exposure.as_ref()) else { continue };
-                    if daemon_lines.send(line).await.is_err() {
+                    // Held for the link, not sent at its speed: the daemon's socket is read
+                    // while a slow link drains (lane_buffer.rs).
+                    if held_tx.send(line).await.is_err() {
                         return;
                     }
                 }
+            }
+        }
+    });
+    // The held lines, to the link in order. Ends when the daemon's reader has ended and every
+    // line it read is handed on, so the daemon closing still means "nothing more to send".
+    let mut from_daemon = tokio::spawn(async move {
+        while let Some(held) = held_rx.recv().await {
+            if daemon_lines.send(held.line).await.is_err() {
+                return;
             }
         }
     });
@@ -1079,6 +1091,7 @@ async fn splice(
     side_workers.abort_all();
     to_daemon.abort();
     from_daemon.abort();
+    daemon_socket.abort();
     Ok(())
 }
 
