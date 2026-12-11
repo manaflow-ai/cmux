@@ -2710,6 +2710,13 @@ def remote_refresh(args) -> int:
         # The released lane's dev server goes; the base's app serves its own bundled web UI again.
         web_off(p, state)
         save_state(p, state)
+        # Back to the base is keep-warm's work, the lowest class: on a busy Mac it waits for keep-warm's next idle
+        # tick (remote_keep_warm) instead of building beside CI, NIGHTLY or another slot's push.
+        cpu = host_capacity()["cpu"]
+        if not cpu["startable"]:
+            print(json.dumps({"ok": True, "slot": args.slot, "skipped": f"host busy: load {cpu['load'][0]:.1f} on "
+                              f"{cpu['cores']} cores; keep-warm moves it to the base when the Mac is idle"}))
+            return 0
     out = refresh_slot(p, state, exact_tip=args.exact_tip or state.get("track") == "tip",
                        owner=getattr(args, "owner", None) or "refresh")
     print(json.dumps(out))
