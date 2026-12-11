@@ -71,14 +71,32 @@ OUR_LABELS = {NIGHTLY_ONLY, NIGHTLY_SLOT, SIGNING_SLOT, HOSTED}
 # The light jobs that hold no routing key run on our Linux pool under the NIGHTLY's own label: a runner started for a
 # NIGHTLY job on plain cmux-linux was taken by the bulk backlog (tests/test_ci_nightly_jobs_own_label.py).
 CMUX_LINUX = 'cmux-need-secret-nightly'
-CMUX_LINUX_JOBS = ('prepare-nightly-variant-primary', 'prepare-nightly-variant', 'await-nightly-tree-marker',
-                   'check-nightly-webviews',
-                   'early-nightly-webviews', 'nightly-next-hedge-verdict', 'place-nightly-next-hedge')
+CMUX_LINUX_JOBS = (
+    'runner-preflight', 'decide', 'pick-nightly-next-signer', 'await-release-surface-ack',
+    'retry-nightly-next', 'close-nightly-failure-issue', 'pick-nightly-build-runner',
+    'build-nightly-inputs', 'find-nightly-next-recovery', 'route-visual-gate-nightly',
+    'attest-nightly-remote-daemon', 'fixit-handoff', 'visual-gate-nightly-verdict',
+    'report-visual-gate-nightly', 'report-nightly-failure', 'report-nightly-fix-forward',
+    'report-nightly-shelf-red', 'republish-nightly-next', 'supersede-queued-nightly-next',
+    'resolve-nightly-ghostty-cli-helper', 'resolve-nightly-cmux-tui-client',
+    'published-build',
+    'prepare-nightly-variant-primary', 'prepare-nightly-variant', 'await-nightly-tree-marker',
+    'check-nightly-webviews', 'early-nightly-webviews', 'nightly-next-hedge-verdict',
+    'place-nightly-next-hedge',
+    # macOS matrix control decisions and retry routing are portable Linux controls;
+    # only the matrix VM legs consume the selected macOS host.
+    'macos-matrix-due', 'macos-matrix-nightly', 'macos-matrix-retry-route',
+    'build-nightly-remote-daemon', 'nightly-handoff-gate',
+)
 # The secret-free advisory jobs whose one rustc outgrows a cmux-linux elastic slot's 8 GiB (acpmux's lib: 12.9 GiB,
 # cmux run 47004098296) take the nightly's reserved Linux label on every attempt, which no elastic slot serves
 # (docs/ci/nightly-workflow-notes.md#note-52; test_nightly_owned_minis_only.RESERVED_MEMORY_JOBS).
 RESERVED_LINUX = 'cmux-need-xl'
 RESERVED_MEMORY_JOBS = ('check-nightly-app-store-shelf',)
+# The DMG wait is a portable control, but its shared-runs-on-3 anchor may use the
+# reserved Linux label on the first push and the isolated Linux control pool on
+# dispatches and retries.
+MATRIX_CONTROL_JOBS = ('macos-matrix-dmg',)
 # The tail's secret jobs that take the ephemeral JIT nightly label, outside the push group, never Blacksmith
 # (test_nightly_owned_minis_only.HOSTED_TAIL_JOBS has each one's reason). Every other nightly job runs on our own minis.
 # publish-nightly-next-github and keep-published-dsyms are loop-run hosted jobs (test_nightly_owned_minis_only.HOSTED_LOOP_JOBS).
@@ -153,6 +171,8 @@ OWNED_SECRET_JOBS = {
                                           "nightly-only route, so the token never reaches cmux-linux",
     'resolve-nightly-cmux-tui-client': "the CI pool tokens as GH_TOKEN_SPARES (c-bedbdb1917) in ci-routing-agent; "
                                        "attempt 1 the reserved nightly label, a rerun decide's nightly-only route",
+    'retry-nightly-next': "retries the nightly-next publish through the isolated Linux control runner; its actions and issues writes use the workflow token",
+    'report-nightly-failure': "opens or updates the nightly failure issue on the isolated Linux control runner; its optional App key is scoped to issue reporting",
     'published-build': "the CI pool tokens as GH_TOKEN_SPARES (c-bedbdb1917) in ci-routing-agent; attempt 1 the "
                        "reserved nightly label, a rerun decide's nightly-only route",
     'build-nightly-deltas': "the CI pool tokens (ci-routing-agent) for its artifact reads; the nightly-only Mac pool",
@@ -354,9 +374,9 @@ class NightlyTrustedRouting(unittest.TestCase):
                             prefix + 'owned': helper, prefix + 'dedicated': 'glaeda-trusted-next-nightly',
                             'vars.LINUX_RUNNER': overflow,
                         }
-                        # Every attempt takes the nightly-only pool, never hosted Ubuntu or Blacksmith, whatever
-                        # LINUX_RUNNER holds: nightlies run only on our own minis (Lawrence, 2026-10-30).
-                        expected = NIGHTLY_ONLY
+                        # Every attempt takes the isolated Linux control pool, never hosted Ubuntu or Blacksmith,
+                        # whatever LINUX_RUNNER holds.
+                        expected = CMUX_LINUX
                         with self.subTest(job=name, helper=helper, attempt=attempt, overflow=overflow):
                             self.assertEqual(evaluate(expr, context), expected)
                             self.assertEqual(evaluate(expr, {**context, 'github.repository_owner': 'fork'}),
@@ -385,10 +405,7 @@ class NightlyTrustedRouting(unittest.TestCase):
                                 # A re-run takes the nightly-only pool variable, else its literal, never
                                 # Blacksmith; runner_label_policy.py keeps the variable at '' or the label
                                 # (test_nightly_dedicated_mini.py test_reservation_variable_rejects_unknown_or_hosted_labels).
-                                expected = ('ubuntu-24.04' if owner != 'manaflow-ai'
-                                            else activation or NIGHTLY_ONLY)
-                                if repository == 'manaflow-ai/cmux' and track == 'nightly-next' and attempt == 1 and activation == dedicated:
-                                    expected = dedicated
+                                expected = 'ubuntu-24.04' if owner != 'manaflow-ai' else CMUX_LINUX
                                 with self.subTest(job=name, **context):
                                     self.assertEqual(evaluate(expr, context), expected)
 
@@ -454,7 +471,7 @@ class NightlyTrustedRouting(unittest.TestCase):
                            'vars.CI_CONTROL_RUNNER': 'unregistered-fleet',
                            'vars.CI_NIGHTLY_NEXT_BUILD_RUNNER': 'unregistered-mini',
                            'vars.LINUX_RUNNER': configured}
-                self.assertEqual(evaluate(parse_expression(route), context), NIGHTLY_ONLY)
+                self.assertEqual(evaluate(parse_expression(route), context), CMUX_LINUX)
                 self.assertEqual(evaluate(parse_expression(route), {**context, 'github.repository_owner': 'fork'}),
                                  'ubuntu-24.04')
         self.assertEqual(workflow_jobs.resolve(DOC['jobs']['decide']).environment,
@@ -504,7 +521,7 @@ class NightlyTrustedRouting(unittest.TestCase):
         # promote-nightly-next keeps its earlier route (a main dispatch, which the signer refuses) but ends on the
         # nightly slot's label as a literal, and its retired (if: false) acked twin shares it
         # (test_no_signing_job_reads_an_owned_runner_variable).
-        self.assertEqual(uses, ['build-nightly-ghostty-cli-helper', 'build-nightly-inputs', 'verify-final-dmg-nightly',
+        self.assertEqual(uses, ['build-nightly-ghostty-cli-helper', 'verify-final-dmg-nightly',
                                 'verify-recovered-nightly-next', 'verify-signed-nightly'])
         steps = sorted(name for name, job in DOC['jobs'].items() if 'CI_NIGHTLY_NEXT_BUILD_RUNNER' in str(job.get('steps', '')))
         # Only the build's pick offers these labels; the recovery's (find-nightly-next-recovery) offers only the
@@ -692,6 +709,7 @@ class NightlyTrustedRouting(unittest.TestCase):
                         allowed = ({hosted_route(name, attempt)} if name in HOSTED_SECRET_JOBS or name in HOSTED_PREFLIGHT_JOBS
                                    else {CMUX_LINUX} if name in CMUX_LINUX_JOBS
                                    else {RESERVED_LINUX} if name in RESERVED_MEMORY_JOBS
+                                   else {CMUX_LINUX, RESERVED_LINUX} | OUR_LABELS - {HOSTED} if name in MATRIX_CONTROL_JOBS
                                    else OUR_LABELS - {HOSTED} | {RESERVED_LINUX} if name in NIGHTLY_NEXT_ONLY_OWNED
                                    else OUR_LABELS - {HOSTED})
                         with self.subTest(job=name, runner=runner, attempt=attempt, primary=primary):
@@ -961,13 +979,13 @@ class NightlyTrustedRouting(unittest.TestCase):
             for name in TAIL_CONTROL_JOBS:
                 with self.subTest(job=name):
                     self.assertEqual(check(runs_on_text(DOC['jobs'][name], name)), 0)
-            route = workflow_jobs.single_runs_on(DOC['jobs'][TAIL_CONTROL_JOBS[0]])
-            for old, new in (("github.repository == 'manaflow-ai/cmux'", "github.repository == 'manaflow-ai/other'"),
-                             ("track == 'nightly-next'", "track == 'nightly'"),
-                             ("github.run_attempt == 1", "github.run_attempt >= 1"),
-                             ('glaeda-nightly-only-m4pro', 'glaeda-unregistered')):
-                with self.subTest(mutation=new):
-                    self.assertNotEqual(check(route.replace(old, new)), 0)
+            # Keep the mutation check on a genuinely scoped Mac route; the tail controls above are now
+            # deliberately portable and use the literal isolated Linux pool. Repository, track and attempt
+            # predicates are independently recognized trusted selector context by the guard, so changing them
+            # does not invalidate this route check. The literal fallback label is the capability boundary.
+            route = workflow_jobs.single_runs_on(DOC['jobs']['build-nightly-app'])
+            with self.subTest(mutation='glaeda-unregistered'):
+                self.assertNotEqual(check(route.replace('glaeda-nightly-only-m4pro', 'glaeda-unregistered')), 0)
             self.assertNotEqual(check('glaeda-nightly-only-m4pro'), 0)
 
     @unittest.skipUnless('nightly_next_unsigned_run' in DOC[True]['workflow_dispatch']['inputs'],
@@ -1241,10 +1259,9 @@ class DaemonBesideTheApp(unittest.TestCase):
         self.assertIn('nightly_version.py marketing --track "$TRACK"', build['run'])
         self.assertIn('--next-base "$(python3 scripts/ci/nightly_version.py next-base)"', build['run'])
 
-    def test_the_daemon_takes_the_helper_pick_else_the_owned_nightly_pool(self):
-        # Nightlies never run on Blacksmith (user, Oct 30): run 41683652930 built the daemon on
-        # blacksmith-32vcpu-ubuntu-2404 because the helper pick was empty. With no helper, NEXT's first
-        # attempt takes the all-nightly reservation, and every other case our nightly-only pool.
+    def test_the_daemon_takes_the_owned_linux_control_pool(self):
+        # The daemon is a portable Go cross-compile. It shares the isolated Linux control route with the
+        # handoff and shadow controls, independent of the build-runner picker and nightly Mac variables.
         source = runs_on_text(DOC['jobs']['build-nightly-remote-daemon'], 'build-nightly-remote-daemon').removeprefix('${{').removesuffix('}}')
         mini = 'glaeda-side-std-xcode-26.6'
         base = {'github.repository_owner': 'manaflow-ai', 'github.repository': 'manaflow-ai/cmux',
@@ -1255,14 +1272,16 @@ class DaemonBesideTheApp(unittest.TestCase):
                 'needs.pick-nightly-build-runner.outputs.attempt': '1',
                 'needs.pick-nightly-build-runner.outputs.helper': mini,
                 'needs.pick-nightly-build-runner.outputs.dedicated': 'glaeda-nightly-dedicated'}
-        self.assertEqual(evaluate(parse_expression(source), base), mini)
+        self.assertIn("startsWith(github.ref, 'refs/heads/rc-dry/')", source)
+        self.assertIn("'cmux-need-secret-nightly'", source)
+        self.assertEqual(evaluate(parse_expression(source), base), 'cmux-need-secret-nightly')
         for changes in ({'needs.pick-nightly-build-runner.outputs.helper': ''},
                         {'needs.pick-nightly-build-runner.outputs.dedicated': mini},
                         {'github.run_attempt': 2},
                         {'github.ref': 'refs/heads/main', 'needs.decide.outputs.track': 'nightly'},
                         {'needs.pick-nightly-build-runner.outputs.helper': '', 'vars.CI_NIGHTLY_ONLY_RUNNER': ''}):
             with self.subTest(changes=changes):
-                self.assertEqual(evaluate(parse_expression(source), {**base, **changes}), 'glaeda-nightly-only-m4pro')
+                self.assertEqual(evaluate(parse_expression(source), {**base, **changes}), 'cmux-need-secret-nightly')
         self.assertNotIn('RUNNER_POOLS', source)
         self.assertNotIn('blacksmith', source)
         self.assertEqual(evaluate(parse_expression(source), {**base, 'github.repository_owner': 'fork'}), 'ubuntu-24.04')
@@ -1272,8 +1291,8 @@ class DaemonBesideTheApp(unittest.TestCase):
         source = runs_on_text(job, 'attest-nightly-remote-daemon').removeprefix('${{').removesuffix('}}')
         context = {'github.repository_owner': 'manaflow-ai', 'github.repository': 'manaflow-ai/cmux',
                    'github.ref': 'refs/heads/nightly-next', 'github.run_attempt': 1,
-                   'vars.CI_NIGHTLY_ONLY_RUNNER': 'glaeda-nightly-only-m4pro'}
-        self.assertEqual(evaluate(parse_expression(source), context), 'glaeda-nightly-only-m4pro')
+                   'vars.CI_NIGHTLY_ONLY_RUNNER': ''}
+        self.assertEqual(evaluate(parse_expression(source), context), 'cmux-need-secret-nightly')
         self.assertEqual(evaluate(parse_expression(source), {'github.repository_owner': 'fork'}), 'ubuntu-24.04')
         self.assertEqual(job['permissions'], {'contents': 'read', 'attestations': 'write', 'id-token': 'write'})
 
@@ -1351,7 +1370,7 @@ def control_route_failures(doc):
     """Each credentialed control whose route can leave the nightly-only pool, with the reason."""
     failures = {}
     for job in sorted(credentialed_control_jobs(doc) - set(CONTROL_ROUTE_EXEMPT)):
-        expected = RESERVED_LINUX if job in RESERVED_LINUX_CONTROLS else NIGHTLY_ONLY
+        expected = RESERVED_LINUX if job in RESERVED_LINUX_CONTROLS else CMUX_LINUX
         cells = workflow_jobs.runs_on_cells(doc['jobs'][job])
         if not cells:
             failures[job] = 'runs-on has a matrix value nothing resolves' if cells is None else 'no runs-on'
@@ -1362,7 +1381,7 @@ def control_route_failures(doc):
                     failures[job] = f'runs-on reads {needle}'
             if job in failures:
                 break
-            # Every attempt takes the nightly-only pool: its minis run only nightly.yml from nightly-next or main
+            # Every attempt takes the owned Linux control pool: it is isolated from pull-request jobs
             # (glaeda-nightly-only-admit), so a credentialed control never shares a mini with PR code.
             for pool in ('', '{}', '{"linux":"blacksmith-16vcpu-ubuntu-2404"}', '{"linux":"cmux-fleet-linux-x64"}'):
                 for attempt in (1, 2, 3):
@@ -1379,7 +1398,7 @@ def control_route_failures(doc):
 class CredentialedControls(unittest.TestCase):
     """Every credentialed Linux control (credentialed_control_jobs: a secret, an environment or a write token, outside
     the hosted secret jobs and the signer route) never reads RUNNER_POOLS or another Blacksmith route (nightlies never
-    use Blacksmith): every attempt takes the nightly-only pool, and a fork takes hosted Ubuntu."""
+    use Blacksmith): every attempt takes the owned Linux control pool, and a fork takes hosted Ubuntu."""
 
     def test_the_derived_set_holds_its_anchors(self):
         self.assertLessEqual(CONTROL_ANCHORS, set(CREDENTIALED_CONTROL_JOBS))

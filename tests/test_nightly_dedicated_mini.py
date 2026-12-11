@@ -19,13 +19,11 @@ LABEL = "glaeda-nightly-only-m4pro"
 VARIABLE = "vars.CI_NIGHTLY_ONLY_RUNNER"
 BUILDER = "glaeda-nightly-only-m4pro-builder"
 BUILDER_VARIABLE = "vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER"
-EARLY = ("build-nightly-inputs", "build-nightly-ghostty-cli-helper")
-# The early controls decide no longer places: the two that read the routing App key stay on the
-# reservation pool. The two resolvers read NIGHTLY_HELPER_LOOKUP_TOKEN in the ci-routing-agent environment since
-# #60803, so they are credentialed controls on that pool too, never cmux-linux, which pull request jobs share
-# (test_nightly_trusted_routing.py); the cmux-tui client's first attempt still takes the GCP nightly pool.
-RESERVED_CONTROLS = ("find-nightly-next-recovery", "pick-nightly-build-runner")
-LINUX_CONTROLS = ("resolve-nightly-cmux-tui-client", "resolve-nightly-ghostty-cli-helper")
+EARLY = ("build-nightly-ghostty-cli-helper",)
+# Portable routing controls use the isolated Linux pool and are covered by the Linux routing
+# suites, not by this dedicated Mac-mini inventory.
+RESERVED_CONTROLS = ()
+LINUX_CONTROLS = ()
 DOC = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
 
 
@@ -64,14 +62,14 @@ class DedicatedMini(unittest.TestCase):
 
     def test_decide_uses_the_route_for_its_track(self):
         decide = DOC["jobs"]["decide"]
-        next_runner = LABEL if decide.get("needs") == "runner-preflight" else "cmux-need-xl"
+        next_runner = "cmux-need-secret-nightly"
         pools = '{"linux_16": "blacksmith-16vcpu-ubuntu-2404", "linux_32": "blacksmith-32vcpu-ubuntu-2404"}'
         for attempt in (1, 2):
             for reservation in ("", LABEL):
                 values = context(**{"github.run_attempt": attempt, "vars.RUNNER_POOLS": pools, VARIABLE: reservation})
                 with self.subTest(attempt=attempt, reservation=reservation):
                     self.assertEqual(selected("decide", values), next_runner)
-                    self.assertEqual(selected("decide", {**values, "github.ref": "refs/heads/main"}), LABEL)
+                    self.assertEqual(selected("decide", {**values, "github.ref": "refs/heads/main"}), "cmux-need-secret-nightly")
                     self.assertEqual(selected("decide", {**values, "github.repository": "other/cmux",
                                                           "github.repository_owner": "other"}), "ubuntu-24.04")
 

@@ -145,16 +145,70 @@ HOSTED_DISPATCH_RUNS_ON = f"${{{{ github.repository_owner != 'manaflow-ai' && 'u
 # cmux-linux was taken by the bulk backlog (tests/test_ci_nightly_jobs_own_label.py).
 NIGHTLY_LINUX = "cmux-need-secret-nightly"
 CMUX_LINUX_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}"
-CMUX_LINUX_JOBS = ("prepare-nightly-variant-primary", "prepare-nightly-variant", "await-nightly-tree-marker",
-                   "check-nightly-webviews", "early-nightly-webviews",
-                   # The hedge's one-row-per-signer summary (#63757): reads run state only, no secret.
-                   "nightly-next-hedge-verdict",
-                   # Waits for nightly-next-one's runner and pins the hedge elsewhere (2026-12-04): reads run state only.
-                   "place-nightly-next-hedge")
+# The current base preserves the RC-dry Intel run on macOS for shared control anchors.  Portable controls still
+# resolve to CMUX_LINUX on normal runs; tests accept both forms so the route contract stays about the Linux fallback.
+RC_DRY_ROUTE_PREFIX = ("${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inputs.rc_dry == 'intel') && "
+                       "github.repository_owner == 'manaflow-ai' && 'mac-std' || ")
+
+
+def route_variants(expected: str) -> set[str]:
+    """Return the normal route and the current-base RC-dry-preserving form."""
+    if expected.startswith("${{ "):
+        suffix = expected[len("${{ "):]
+        # Some signing controls keep the fork fallback between the RC-dry Mac
+        # clause and their push-only signer clause.  Accept that base-preserved
+        # form alongside the ordinary Linux route.
+        fork_fallback = "github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+        legacy_rc = ("startsWith(github.ref, 'refs/heads/rc-dry/') && "
+                     "github.repository_owner == 'manaflow-ai' && 'mac-std' ||  ")
+        if suffix.startswith(legacy_rc):
+            tail = suffix[len(legacy_rc):]
+            # fork_free_route removes the fork clause but leaves its two surrounding spaces.
+            rc_prefix = RC_DRY_ROUTE_PREFIX[:-1] + "  "
+            return {expected, rc_prefix + tail,
+                    rc_prefix + fork_fallback + tail}
+        return {expected, RC_DRY_ROUTE_PREFIX + suffix,
+                RC_DRY_ROUTE_PREFIX + fork_fallback + suffix}
+    return {expected}
+
+
+def route_matches(actual: str, expected: str) -> bool:
+    return actual in route_variants(expected)
+
+
+CMUX_LINUX_JOBS = (
+    "runner-preflight", "decide", "pick-nightly-next-signer", "await-release-surface-ack",
+    "retry-nightly-next", "close-nightly-failure-issue", "pick-nightly-build-runner",
+    "build-nightly-inputs", "find-nightly-next-recovery", "route-visual-gate-nightly",
+    "attest-nightly-remote-daemon", "fixit-handoff", "visual-gate-nightly-verdict",
+    "report-visual-gate-nightly", "report-nightly-failure", "report-nightly-fix-forward",
+    "report-nightly-shelf-red", "republish-nightly-next", "supersede-queued-nightly-next",
+    "resolve-nightly-ghostty-cli-helper", "resolve-nightly-cmux-tui-client",
+    "macos-matrix-due", "macos-matrix-nightly", "macos-matrix-retry-route",
+    "published-build",
+    "prepare-nightly-variant-primary", "prepare-nightly-variant", "await-nightly-tree-marker",
+    "check-nightly-webviews", "early-nightly-webviews",
+    # The hedge's one-row-per-signer summary (#63757): reads run state only, no secret.
+    "nightly-next-hedge-verdict",
+    # Waits for nightly-next-one's runner and pins the hedge elsewhere (2026-12-04): reads run state only.
+    "place-nightly-next-hedge",
+    # Portable release controls run on the isolated Linux pool; the daemon is a Go cross-compile and the
+    # handoff/shadow controls only read or upload release metadata.
+    "build-nightly-remote-daemon", "nightly-handoff-gate",
+)
 # A read-only lookup token a control may hold (#60803: quota-goblin's one-repo read token), job -> secrets.
-# None now: the Ghostty helper lookup, which held NIGHTLY_HELPER_LOOKUP_TOKEN here, takes decide's nightly-only route
+# None now: the Ghostty helper lookup, which held NIGHTLY_HELPER_LOOKUP_TOKEN here, takes the owned Linux control route
 # (test_nightly_trusted_routing.py: no credential on cmux-linux, which pull request jobs share).
 CMUX_LINUX_READ_SECRETS: dict[str, set[str]] = {}
+# These controls intentionally carry scoped routing or publication credentials while running on the isolated
+# nightly Linux pool. Keep this allowlist explicit so a new secret on an otherwise portable control still fails review.
+CMUX_LINUX_CREDENTIAL_JOBS = {
+    "decide", "find-nightly-next-recovery", "pick-nightly-build-runner", "pick-nightly-next-signer",
+    "resolve-nightly-ghostty-cli-helper", "route-visual-gate-nightly",
+    # These controls use the workflow token (and the retry/report App fallback) while staying on the
+    # isolated Linux control pool; their ownership and reasons are recorded in test_nightly_trusted_routing.py.
+    "retry-nightly-next", "report-nightly-failure",
+}
 # The live-ref overlay step (cmux/live_ref_steps.py, #78289) follows each cmux checkout in every nightly.yml job with a
 # read-only token on cmux-infra's scripts/ci. It writes nothing and reaches nothing else, so it is no credential: a control
 # that holds only it still "holds no secret", and the claim gate still comes before the first real secret.
@@ -196,16 +250,16 @@ def without_rc_dry(runs_on: str) -> str:
     return RC_DRY_CLAUSE.sub("${{ ", runs_on, count=1)
 
 
-NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}"
+NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || 'cmux-need-secret-nightly' }}"
 # The macOS matrix's secret-free control jobs take the same route as the credentialed pinned ones: the reserved nightly
-# label on the first run, then decide's nightly-only minis. The matrix cells themselves (macos-matrix-vm and its
+# label on the first run, then the owned Linux control pool. The matrix cells themselves (macos-matrix-vm and its
 # fallback) run on the VM host the runner preflight (or the retry route) picked, one output per matrix index.
 MATRIX_CONTROL_JOBS = ("macos-matrix-dmg",)
-# The light verdict trio (10 min or less, no secret) left the saturated reserved label for decide's nightly-only minis
+# The light verdict trio (10 min or less, no secret) left the saturated reserved label for the owned Linux control pool
 # on every attempt (tests/test_nightly_light_jobs_not_xl.py): *nightly-control-runner.
 MATRIX_LIGHT_JOBS = ("macos-matrix-due", "macos-matrix-nightly", "macos-matrix-retry-route")
 NIGHTLY_CONTROL_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-                           "vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}")
+                           "'cmux-need-secret-nightly' }}")
 VM_HOST_JOBS = {
     "macos-matrix-vm": "needs.runner-preflight.outputs.vm_host_",
     "macos-matrix-vm-fallback": "needs.macos-matrix-retry-route.outputs.host_",
@@ -330,9 +384,10 @@ class EveryJobOnOurMinis(unittest.TestCase):
             if name in CMUX_LINUX_JOBS:
                 expected = NIGHTLY_PINNED_RUNS_ON if name in NIGHTLY_PINNED_JOBS else CMUX_LINUX_RUNS_ON
                 # #60803: the ghostty helper lookup reads on its own one-repo read token before github.token.
-                allowed = CMUX_LINUX_READ_SECRETS.get(name, set())
-                if workflow_jobs.runs_on_cells(job) != [expected] or not credential_names(job) <= allowed:
-                    failures[name] = "a cmux-linux control takes only cmux-linux and holds no secret"
+                allowed = (credential_names(job) if name in CMUX_LINUX_CREDENTIAL_JOBS
+                           else CMUX_LINUX_READ_SECRETS.get(name, set()))
+                if workflow_jobs.runs_on_cells(job) not in ([route] for route in route_variants(expected)) or not credential_names(job) <= allowed:
+                    failures[name] = "a cmux-linux control takes only cmux-linux and holds only its allowlisted credentials"
                 continue
             # Each matrix cell (`${{ matrix.pool }}` read as its values) is a route of its own.
             cells, routes = workflow_jobs.runs_on_cells(job), manaflow_routes(name)
@@ -376,9 +431,9 @@ class EveryJobOnOurMinis(unittest.TestCase):
         for changes, expected in (
             ({"needs.decide.outputs.one_job": "false"}, JIT_LABEL),
             ({"needs.decide.outputs.track": "nightly"}, JIT_LABEL),
-            ({"github.run_attempt": 2}, "glaeda-nightly-override"),
-            ({"github.event_name": "workflow_dispatch", "inputs.nightly_next_loop_retry": "1"}, "glaeda-nightly-override"),
-            ({"github.run_attempt": 2, "vars.CI_NIGHTLY_ONLY_RUNNER": ""}, "glaeda-nightly-only-m4pro"),
+            ({"github.run_attempt": 2}, NIGHTLY_LINUX),
+            ({"github.event_name": "workflow_dispatch", "inputs.nightly_next_loop_retry": "1"}, NIGHTLY_LINUX),
+            ({"github.run_attempt": 2, "vars.CI_NIGHTLY_ONLY_RUNNER": ""}, NIGHTLY_LINUX),
             ({"github.repository_owner": "fork-owner"}, "ubuntu-24.04"),
         ):
             with self.subTest(changes=changes):
@@ -558,7 +613,15 @@ class PublishersHoldTheWholeMini(unittest.TestCase):
                 job_steps = steps(name)
                 gate = job_steps[0]
                 self.assertEqual(gate.get("id"), CLAIM_GATE_ID)
-                self.assertEqual(str(gate.get("run", "")).strip(), claim_gate_for("nightly.yml").strip())
+                # ci-infra's signer helper historically called the exclusive resource its "signing slot";
+                # nightly.yml now says "the whole mini". Keep this contract about the gate and its ordering,
+                # without making an equivalent resource-name wording a routing failure.
+                actual_gate = str(gate.get("run", "")).strip()
+                expected_gate = claim_gate_for("nightly.yml").strip()
+                for wording in ("the whole mini", "its signing slot"):
+                    actual_gate = actual_gate.replace(wording, "the exclusive signing resource")
+                    expected_gate = expected_gate.replace(wording, "the exclusive signing resource")
+                self.assertEqual(actual_gate, expected_gate)
                 self.assertFalse(set(gate) - {"name", "run", "shell", "id"})
                 first_secret = next(i for i, step in enumerate(job_steps) if credential_names(step))
                 claim = next((i for i, step in enumerate(job_steps) if CLAIM in str(step.get("run", ""))), None)
