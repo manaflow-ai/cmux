@@ -142,6 +142,13 @@ struct ClosedRowReplyOrderTests {
         }
     }
 
+    /// Waits up to `limit` for `condition`, recording nothing when it does not come: a wait that is expected to run out
+    /// under the fix (`PinnedPageTests.until` records an issue at its bound, which `try?` does not undo).
+    private static func settle(_ condition: () -> Bool, within limit: Duration) async {
+        let deadline = ContinuousClock.now + limit
+        while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(50)) }
+    }
+
     /// Whether the window's sidebar lists a row for `id`.
     private static func lists(_ id: String, _ controller: WindowController) -> Bool {
         controller.sidebar.sameTurn.syncNow(rows: true)
@@ -177,7 +184,7 @@ struct ClosedRowReplyOrderTests {
             // A later request's reply: the app read the close's reply before this one.
             _ = try await connection.listPersonal()
             // What the app does at the reply. Before the mend it lifts the hide here; after it the hide stays, and this wait ends at its bound.
-            try? await PinnedPageTests.until({ !ClosingWorkspaces.shared.ids.contains(id) }, within: .seconds(5))
+            await Self.settle({ !ClosingWorkspaces.shared.ids.contains(id) }, within: .seconds(5))
             let stillInTheStore = services.workspace(id: id) != nil
             try #require(stillInTheStore, "the store let the workspace go while the proxy held its events: this run proves nothing (\(files.logged))")
             let listedAfterTheReply = Self.lists(id, controller)
@@ -217,7 +224,7 @@ struct ClosedRowReplyOrderTests {
             try #require(services.workspace(id: id) != nil, "fixture: the workspace is gone though the daemon never got its close")
             let listedAgain = Self.lists(id, controller)
             #expect(listedAgain, "the workspace that was not closed is not listed again")
-            try? await PinnedPageTests.until({ CmuxToastCenter.shared.toasts(in: window).contains { $0.id == CmuxToast.refusalID } }, within: .seconds(5))
+            await Self.settle({ CmuxToastCenter.shared.toasts(in: window).contains { $0.id == CmuxToast.refusalID } }, within: .seconds(5))
             let notices = CmuxToastCenter.shared.toasts(in: window).filter { $0.id == CmuxToast.refusalID }.map(\.message)
             #expect(!notices.isEmpty, "the row came back with no notice that its workspace was not closed")
         }
