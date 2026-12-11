@@ -281,11 +281,13 @@ screenshot shows what arrived. It has a text field (input methods work), a butto
 menu, a gesture canvas, a drop zone, a hover zone, a scrolling text view, and the event log. It sets the tab title
 from the text field.
 
-It can also misbehave on purpose, for the pane's states:
+It can also misbehave on purpose, for the pane's states. The three buttons sit alone in a row at the bottom, away from
+the other controls:
 
 - `--start-delay SECONDS` waits before connecting, to show the starting state.
 - "Crash Helper" raises SIGSEGV, to show the crashed state.
 - "Hang Helper" blocks the main thread forever, to show the not-responding state.
+- "Quit Helper" exits with status 0, to show the quit state.
 
 Development builds of cmux carry it inside the app and open it with `remoteLayer.open {"sample": true}`.
 

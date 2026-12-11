@@ -25,7 +25,8 @@ lists every event it got in its log, and the screenshots show it.
   resize          the pane split in two: the helper gets the new size
   dark / light    the theme switched: the helper follows cmux's appearance and colors
   not-responding  the helper stopped (SIGSTOP), then input: the dimmed state; SIGCONT recovers it
-  crashed         "Crash Helper": a real SIGSEGV; cmux keeps running; Reopen restarts it
+  crashed         a slider drag from its lower edge keeps the helper running; then "Crash Helper": a real SIGSEGV;
+                  cmux keeps running; Reopen restarts it
   quit            "Quit Helper": exit status 0, the quit state
   empty           an empty pane (no helper chosen)
   paused          a helper tab after cmux relaunches: restored paused, nothing started until Start
@@ -397,6 +398,16 @@ def case(run, name):
         run.record(name + "-recovered", bool(back), "SIGCONT: the acks came, the pane is live again")
     elif name == "crashed":
         crash = run.node("Crash Helper")
+        # 2026-12-10: Crash sat 8 points under the slider, and a person's slider drag that started a little low ended
+        # the helper. A drag from the slider's lower edge, down and across, must move the slider and keep it running.
+        slider = run.node("Sample slider")
+        gap = min(abs(crash["y"] - (slider["y"] + slider["height"])), abs(slider["y"] - (crash["y"] + crash["height"])))
+        sc = run.center(slider)
+        run.input("drag", x=sc["x"], y=slider["y"] + slider["height"] - 2, to_x=sc["x"] + 60, to_y=slider["y"] + slider["height"] + 30)
+        moved = run.logged("slider:")
+        still = run.state().get("phase") == "running"
+        run.record(name + "-slider-safe", bool(moved) and still and gap >= 48,
+                   f"slider drag logged={bool(moved)}, helper {run.state().get('phase')}, Crash Helper {gap:.0f} pt from the slider")
         run.input("click", **run.center(crash))
         ok = wait(lambda: str(run.state().get("phase", "")).startswith("crashed"), 10)
         alive = "error" not in (rpc("debug.focus") or {"error": 1})

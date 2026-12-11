@@ -46,6 +46,7 @@ final class SampleView: NSView, NSTextFieldDelegate {
     private let crash = NSButton(title: "Crash Helper", target: nil, action: nil)
     private let hang = NSButton(title: "Hang Helper", target: nil, action: nil)
     private let quit = NSButton(title: "Quit Helper", target: nil, action: nil)
+    private let statesLabel = NSTextField(labelWithString: "Test pane states:")
     private let logView = NSTextView()
     private let logScroll = NSScrollView()
     private let textScroll = NSScrollView()
@@ -79,6 +80,7 @@ final class SampleView: NSView, NSTextFieldDelegate {
         hang.action = #selector(hangNow)
         quit.target = self
         quit.action = #selector(quitNow)
+        statesLabel.textColor = .secondaryLabelColor
         canvas.log = { [weak self] in self?.log($0) }
         dropZone.log = { [weak self] in self?.log($0) }
         hoverZone.log = { [weak self] in self?.log($0) }
@@ -98,7 +100,7 @@ final class SampleView: NSView, NSTextFieldDelegate {
         logScroll.documentView = logView
         logScroll.hasVerticalScroller = true
         logScroll.borderType = .lineBorder
-        for view in [header, subtitle, field, button, checkbox, slider, popup, canvas, dropZone, hoverZone, crash, hang, quit, textScroll, logScroll] as [NSView] {
+        for view in [header, subtitle, field, button, checkbox, slider, popup, canvas, dropZone, hoverZone, textScroll, logScroll, statesLabel, crash, hang, quit] as [NSView] {
             addSubview(view)
         }
         log("sample helper pid \(getpid())")
@@ -109,8 +111,9 @@ final class SampleView: NSView, NSTextFieldDelegate {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { false }
 
-    /// A plain layout by hand: two columns over the log, with the helper's own buttons in a row of their own, so every
-    /// control stays inside the pane from about 360 x 360 up (a pane split in two included).
+    /// A plain layout by hand: two columns over the log, with Crash, Hang and Quit alone in a row at the bottom, so every
+    /// control stays inside the pane from about 360 x 360 up (a pane split in two included). Those three end the helper:
+    /// they sat 8 points under the slider once, and a slider drag that started a little low crashed it (2026-12-10).
     override func layout() {
         super.layout()
         let w = bounds.width, pad: CGFloat = 16
@@ -125,21 +128,28 @@ final class SampleView: NSView, NSTextFieldDelegate {
         checkbox.frame = NSRect(x: right + buttonWidth + 8, y: 64, width: min(checkbox.fittingSize.width, max(column - buttonWidth - 8, 40)), height: 24)
         slider.frame = NSRect(x: pad, y: 98, width: column, height: 24)
         popup.frame = NSRect(x: right, y: 96, width: min(120, column), height: 28)
-        // Crash, Hang and Quit share the width under the controls.
-        let third = (w - pad * 2 - 16) / 3
-        crash.frame = NSRect(x: pad, y: 130, width: third, height: 28)
-        hang.frame = NSRect(x: pad + third + 8, y: 130, width: third, height: 28)
-        quit.frame = NSRect(x: pad + (third + 8) * 2, y: 130, width: third, height: 28)
-        let top: CGFloat = 166
-        let row = max((bounds.height - top) * 0.42, 60)
+        let top: CGFloat = 136
+        let statesRow: CGFloat = 28, statesGap: CGFloat = 16
+        let row = max((bounds.height - top - statesRow - statesGap) * 0.42, 60)
         canvas.frame = NSRect(x: pad, y: top, width: column, height: row)
         let half = (row - 8) / 2
         dropZone.frame = NSRect(x: right, y: top, width: column, height: half)
         hoverZone.frame = NSRect(x: right, y: top + 8 + half, width: column, height: half)
         let lower = top + 8 + row
-        let rest = max(bounds.height - lower - pad, 60)
+        let rest = max(bounds.height - lower - pad - statesRow - statesGap, 60)
         textScroll.frame = NSRect(x: pad, y: lower, width: column, height: rest)
         logScroll.frame = NSRect(x: right, y: lower, width: column, height: rest)
+        // Crash, Hang and Quit: a labeled row of their own at the bottom, far from the slider and the other controls.
+        let states = lower + rest + statesGap
+        // The label only where the three buttons keep room for their titles.
+        statesLabel.isHidden = w < 560
+        let labelWidth = statesLabel.isHidden ? 0 : statesLabel.fittingSize.width
+        statesLabel.frame = NSRect(x: pad, y: states + 5, width: labelWidth, height: 18)
+        let first = pad + (statesLabel.isHidden ? 0 : labelWidth + 8)
+        let third = (w - first - pad - 16) / 3
+        crash.frame = NSRect(x: first, y: states, width: third, height: statesRow)
+        hang.frame = NSRect(x: first + third + 8, y: states, width: third, height: statesRow)
+        quit.frame = NSRect(x: first + (third + 8) * 2, y: states, width: third, height: statesRow)
     }
 
     func apply(_ theme: RemoteLayerHelper.Theme) {
