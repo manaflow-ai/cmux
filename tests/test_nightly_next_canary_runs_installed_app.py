@@ -42,7 +42,7 @@ class CanaryRunsTheInstalledApp(unittest.TestCase):
     def test_copy_failure_does_not_issue_a_broken_dmg_verdict(self) -> None:
         # Runs 48781698838 and 48784556838: Gatekeeper accepted the app;
         # ditto then hit EPERM copying web resources, yet the DMG was called bad.
-        copy = self.check.split('if ! ditto "$app" "$installed"; then', 1)[1].split("fi", 1)[0]
+        copy = self.check.split('if ! ditto "$app" "$installed"; then', 1)[1].split("\n          fi", 1)[0]
         self.assertIn('echo "copy_failed=true" >> "$GITHUB_OUTPUT"', copy)
         self.assertIn("exit 1", copy)
         broken = step(self.text, "Record a broken DMG")
