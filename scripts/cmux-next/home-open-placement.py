@@ -176,7 +176,12 @@ try:
                 return True
         return False
 
-    poll(lambda: socket_ready() and (rpc("debug.windows") or {}).get("windows"), 240)
+    if not poll(socket_ready, 240):
+        print("no automation socket", flush=True)
+        sys.exit(2)
+    if not poll(lambda: (rpc("debug.windows") or {}).get("windows"), 30):
+        print("automation socket has no windows", flush=True)
+        sys.exit(2)
     poll(lambda: "error" not in run("home.show"), 120)
     check("the docked Home shows its Messages view", poll(lambda: ((rpc("debug.home") or {}).get("dock") or {}).get("mode") == "messages", 60),
           (rpc("debug.home") or {}).get("dock"))
