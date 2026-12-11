@@ -194,11 +194,18 @@ export function PromptText({
   // At the very bottom a close pins the bottom, as every close there does (VirtualTranscript).
   const more = () => body.current?.parentElement?.querySelector<HTMLElement>(":scope > .cv-user__more") ?? null;
   const held = useRef<BlockHold["current"]>(undefined);
+  const placeHeldLine = useRef<(() => void) | undefined>(undefined);
   const showMore = (next: boolean) => {
     const bubble = body.current?.parentElement;
-    if (bubble) holdBlock(bubble, more(), held, next);
+    placeHeldLine.current = bubble ? holdBlock(bubble, more(), held, next) : undefined;
     setOpen(next);
   };
+  useLayoutEffect(() => {
+    // Apply the hold before the virtualizer measures the shorter row and updates its mounted range.
+    const place = placeHeldLine.current;
+    placeHeldLine.current = undefined;
+    place?.();
+  }, [open]);
   // Find's current match in this prompt opens it; one in a typed part past the fold, or in a paste,
   // needs it open to draw.
   const reveal = useContext(FindReveal);

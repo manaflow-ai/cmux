@@ -91,7 +91,12 @@ export type BlockHold = { current: { held: "block" | "control"; at: number } | u
 /// - Closing after the reader scrolled (to a Show less under a long block) holds the block's top if
 ///   it is in the view, else the control where the reader clicked it.
 /// A close at the very bottom still pins the bottom (VirtualTranscript `beginBottomStackFold`).
-export function holdBlock(block: HTMLElement, control: HTMLElement | null, memo: BlockHold, opening: boolean): boolean {
+export function holdBlock(
+  block: HTMLElement,
+  control: HTMLElement | null,
+  memo: BlockHold,
+  opening: boolean,
+): (() => void) | undefined {
   const scroller = block.closest<HTMLElement>(".acpmux-scroll") ?? scrollerOf(block);
   const at = scroller?.scrollTop ?? 0;
   const opened = memo.current;
@@ -104,7 +109,14 @@ export function holdBlock(block: HTMLElement, control: HTMLElement | null, memo:
     held = block.getBoundingClientRect().top >= top - 0.5 ? "block" : "control";
   }
   if (opening) memo.current = { held, at };
-  return holdHeader(held === "block" ? block : control!, opening);
+  const line = held === "block" ? block : control!;
+  if (holdHeader(line, opening) || !scroller) return;
+  const top = line.getBoundingClientRect().top;
+  return () => {
+    if (!line.isConnected) return;
+    const moved = line.getBoundingClientRect().top - top;
+    if (Math.abs(moved) >= 0.5) scrollListBy(scroller, moved);
+  };
 }
 
 /// The nearest ancestor of `node` that scrolls.

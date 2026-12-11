@@ -34,6 +34,7 @@ import { turnOpener } from "../conversation/bareReferences";
 import { cssTimeMs } from "../conversation/fold";
 import { ANCHORED_COLLAPSE_EVENT, atFoldBottom } from "../conversation/foldAnchor";
 import { installGutterSelect } from "../conversation/gutterSelect";
+import { registerListScroll } from "../conversation/motionOwner";
 import { keptPrefix } from "../conversation/prefixFlatMap";
 import { endOffscreenMotion } from "../conversation/offscreenMotion";
 import { stopReadingAloud } from "../conversation/readAloud";
@@ -1143,6 +1144,15 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       readingAnchorRef.current = captureReadingAnchor(el);
     }
   }, [stopListGlide, clearClampRetry, virtualApi, updateFollowing, captureReadingAnchor]);
+
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    return registerListScroll(el, (target) => {
+      const landed = writeProgrammaticScrollTop(el, target, "anchor");
+      virtualApi.syncOffset(landed);
+    });
+  }, [virtualApi, writeProgrammaticScrollTop]);
 
   useLayoutEffect(() => {
     const el = scroller.current;
