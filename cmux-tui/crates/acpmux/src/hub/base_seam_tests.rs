@@ -34,7 +34,7 @@ mod wire_size {
     #[tokio::test]
     async fn daemon_status_reports_large_messages() {
         global().observe(What::Method("_acpmux/size_watch_status_test"), pct(90));
-        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+        let fake = crate::manifest_path("/tests/fake_agent.py");
         let mut cfg: crate::config::Config = serde_json::from_value(json!({
             "harnesses": {"fake": {"argv": ["python3", fake]}},
             "defaultHarness": "fake",

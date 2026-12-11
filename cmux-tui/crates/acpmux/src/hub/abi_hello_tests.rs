@@ -4,7 +4,7 @@ use crate::abi_hello::*;
 use crate::client::Client;
 use crate::config::{Config, StoreMode};
 use crate::rpc::method;
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn memory_hub() -> std::sync::Arc<crate::hub::Hub> {
     let mut cfg = Config::default();
@@ -98,7 +98,7 @@ async fn old_and_new_peers_initialize_and_status_counts_them() {
 /// read, outbox, watchdog and `acpmux-ls-paged` clients were 3708 of 20k hellos, all `pre-hello`.
 #[test]
 fn every_in_tree_hello_carries_the_abi() {
-    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let src = std::path::Path::new(crate::manifest_dir()).join("src");
     let mut missing = Vec::new();
     let mut stack = vec![src];
     while let Some(dir) = stack.pop() {
@@ -130,9 +130,9 @@ fn every_in_tree_hello_carries_the_abi() {
 
 #[test]
 fn meta_reads_as_this_build() {
-    let hello = json!({"clientInfo": {"name": "acpmux-watchdog"}, "_meta": super::meta()});
-    let read = super::read(&hello);
+    let hello = json!({"clientInfo": {"name": "acpmux-watchdog"}, "_meta": crate::abi_hello::meta()});
+    let read = crate::abi_hello::read(&hello);
     assert_eq!(read.abi, Some(crate::protocol::ABI));
     assert_eq!(read.build.as_deref(), Some(crate::hub::build()));
-    assert_eq!(super::skew(read.abi), super::Skew::Same);
+    assert_eq!(crate::abi_hello::skew(read.abi), crate::abi_hello::Skew::Same);
 }
