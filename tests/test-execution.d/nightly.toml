@@ -136,6 +136,10 @@ path = "tests/test_nightly_legacy_publish_linux.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_light_jobs_not_xl.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_lint_fix_forward.py"
 lane = "linux-guard"
 
