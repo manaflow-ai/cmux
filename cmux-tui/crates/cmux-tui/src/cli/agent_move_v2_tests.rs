@@ -46,6 +46,18 @@ fn the_words_carry_force_and_interrupt_only() {
     );
 }
 
+/// The matrix's both-edit bring-back (run 48716557019) asked `cmux move --to here --force` and
+/// the bridge got `--interrupt`: `--force` was folded into `--interrupt` before it, so the
+/// folder conflict never took the backup path.
+#[test]
+fn force_reaches_the_bridge_as_force() {
+    let options = ["--force".to_owned()];
+    assert_eq!(
+        bridge_words("s1", "local", &options),
+        ["move", "--session", "s1", "--on", "local", "--json", "--force"]
+    );
+}
+
 #[test]
 fn moved_and_already_are_placed() {
     let moved = read_answer(Some(0), "cloud", "{\"status\":\"moved\",\"place\":\"cloud\"}\n", "");
@@ -70,22 +82,42 @@ fn a_chat_never_in_cloud_is_already_here() {
 }
 
 #[test]
-fn a_refusal_keeps_its_code_and_message() {
+fn a_server_refusal_keeps_its_details_beside_the_timings() {
     let Answer::Failed(error) = read_answer(
         Some(1),
         "cloud",
-        "{\"error\":{\"code\":\"busy\",\"message\":\"a turn runs\"}}",
+        r#"{"error":{"code":"http_502","message":"Codex is not set up","details":{"reason":"team-unreachable","edge":{"addr":"none","curl":"6"}}},"steps":[],"totalMs":7}"#,
+        "",
+    ) else {
+        panic!("a refusal is a failure");
+    };
+    assert_eq!(error["details"]["reason"], "team-unreachable");
+    assert_eq!(error["details"]["edge"], json!({"addr": "none", "curl": "6"}));
+    assert_eq!(error["details"]["timings"]["bridge_ms"], 7);
+}
+
+#[test]
+fn a_refusal_keeps_its_code_message_and_stage_timings() {
+    let Answer::Failed(error) = read_answer(
+        Some(1),
+        "cloud",
+        r#"{"error":{"code":"busy","message":"a turn runs"},"steps":[{"step":"local_get","ms":3}],"totalMs":5}"#,
         "",
     ) else {
         panic!("a refusal is a failure");
     };
     assert_eq!(error["code"], "busy");
     assert_eq!(error["message"], "a turn runs");
+    assert_eq!(
+        error["details"]["timings"],
+        json!({"steps": [{"step": "local_get", "ms": 3}], "bridge_ms": 5})
+    );
     let Answer::Failed(error) = read_answer(Some(2), "cloud", "", "usage: x\nboom") else {
         panic!()
     };
     assert_eq!(error["code"], "move.cloud_v2_failed");
     assert_eq!(error["message"], "boom");
+    assert_eq!(error["details"], json!({}));
 }
 
 #[test]

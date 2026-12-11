@@ -29,7 +29,9 @@ cd "$root" || exit 4
 [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { echo "cargo-test-macos.sh: ref= must be a 40-hex commit SHA" >&2; exit 2; }
 tree="$root"
 if [[ "$ref" != "$(git rev-parse HEAD)" ]]; then
-  git cat-file -e "$ref^{commit}" 2>/dev/null || git fetch -q --depth=1 origin "$ref" || { echo "CTM ref $ref: fetch failed"; exit 4; }
+  # A warm slot's checkout has no origin remote: measure_fetch_commit tries origin, the fleet mirror, then GitHub.
+  source "$(dirname "${BASH_SOURCE[0]}")/fetch-commit.sh"
+  measure_fetch_commit "$root" "$ref" || { echo "CTM ref $ref: fetch failed"; exit 4; }
   tree="$(mktemp -d "${TMPDIR:-/tmp}/cargo-test-macos.XXXXXX")"
   trap 'git -C "$root" worktree remove --force "$tree" >/dev/null 2>&1' EXIT
   git worktree add -q --detach "$tree" "$ref" || { echo "CTM ref $ref: checkout failed"; exit 4; }

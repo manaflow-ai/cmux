@@ -64,7 +64,6 @@
       "why": "Kept in the maintainers' notes.",
       "members": [
         "cmux-fleet-linux-x64",
-        "cmux-freestyle-linux-x64",
         "blacksmith-4vcpu-ubuntu-2404",
         "cmux-linux-4vcpu",
         "blacksmith-16vcpu-ubuntu-2404",
@@ -75,7 +74,6 @@
       "why": "Kept in the maintainers' notes.",
       "members": [
         "cmux-fleet-linux-x64",
-        "cmux-freestyle-linux-x64",
         "blacksmith-2vcpu-ubuntu-2404",
         "cmux-linux-2vcpu",
         "blacksmith-4vcpu-ubuntu-2404",
@@ -106,7 +104,6 @@
       "why": "Kept in the maintainers' notes.",
       "members": [
         "cmux-fleet-linux-x64",
-        "cmux-freestyle-linux-x64",
         "blacksmith-8vcpu-ubuntu-2404",
         "cmux-linux-8vcpu",
         "blacksmith-4vcpu-ubuntu-2404",
@@ -537,9 +534,6 @@
     "nightly.yml#republish-nightly-next": {
       "class": "portable-checks"
     },
-    "nightly.yml#runner-preflight": {
-      "class": "portable-checks"
-    },
     "nightly.yml#decide": {
       "class": "portable-checks"
     },
@@ -580,7 +574,10 @@
       "class": "apple-signing-release"
     },
     "nightly.yml#build-nightly-deltas": "apple-app-build",
-    "nightly.yml#generate-nightly-deltas": "apple-app-build",
+    "nightly.yml#generate-nightly-deltas": {
+      "class": "apple-signing-release",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
     "nightly.yml#recover-nightly-next-notarization": "apple-signing-release",
     "nightly.yml#promote-nightly-next": {
       "class": "apple-signing-release",
@@ -664,19 +661,7 @@
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "test-feed-reply-providers.yml#full-text": {
-      "class": "apple-swift-tests",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "test-feed-reply-providers.yml#verify": {
-      "class": "apple-gui",
-      "placement_followup": "Kept in the maintainers' notes."
-    },
     "test-ios.yml#ios-simulator-build": "apple-ios",
-    "auto-journey.yml#journey": {
-      "class": "apple-gui",
-      "placement_followup": "Kept in the maintainers' notes."
-    },
     "cmux-next-pr-pipeline-mac-batch.yml#mac": {
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
@@ -758,10 +743,6 @@
     "acpmux-harness-parity-nightly.yml#parity-fleet": {
       "class": "macos-runtime-tests",
       "picker_followup": "Kept in the maintainers' notes."
-    },
-    "auto-journey.yml#nightly-journal-recovery": {
-      "class": "apple-gui",
-      "placement_followup": "Kept in the maintainers' notes."
     },
     "bench-baselines-nightly.yml#record-mac-fleet": {
       "class": "apple-gui",
@@ -871,7 +852,10 @@
     "nightly.yml#nightly-next-hedge": {
       "class": "apple-signing-release"
     },
-    "nightly.yml#nightly-next-deltas": "apple-app-build",
+    "nightly.yml#nightly-next-deltas": {
+      "class": "apple-signing-release",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
     "nightly.yml#published-build": {
       "class": "portable-checks"
     },
@@ -904,6 +888,10 @@
     },
     "cmux-next-ui-shells.yml#build-fleet": {
       "class": "apple-app-build",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
+    "cmux-next-ui-shells.yml#gallery-shots-fleet": {
+      "class": "apple-gui",
       "picker_followup": "Kept in the maintainers' notes."
     },
     "first-run-decisions-check.yml#app-fleet": {

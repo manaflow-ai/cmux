@@ -160,8 +160,10 @@ extension ChiefConversationScreen {
         }
         .sharedBackgroundVisibility(.hidden)
         ToolbarItem(placement: .topBarTrailing) {
+            // The bar puts a custom item on glass 4 pt wider on each side than the item: 36 pt makes
+            // that glass a 44 pt circle, as Teams' (44 pt drew an oval, 52 by 44).
             ChiefBarTrailing(link: link)
-                .frame(width: 44, height: 44)
+                .frame(width: ChiefBarTrailing.width, height: 44)
         }
     }
 }
@@ -172,6 +174,9 @@ extension ChiefConversationScreen {
 /// in as soon as both are in a window.
 struct ChiefBarTrailing: UIViewRepresentable {
     let link: ChiefScreenLink
+
+    /// The item's width: the bar's glass around it is this plus 4 pt a side, a 44 pt circle.
+    static let width: CGFloat = 36
 
     func makeUIView(context: Context) -> Host {
         let host = Host()
@@ -781,6 +786,11 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     /// Covered by a pushed page (Chief's info): its view stays in the window
     /// through the push, and the back swipes belong to the page on top.
     private var isCovered = false
+    #if DEBUG
+    private var barTraceLink: CADisplayLink?
+    private var barTraceFrames: [String] = []
+    private var barTraceCount = 0
+    #endif
 
     public override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
@@ -792,7 +802,75 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         isCovered = false
         restoreCarriedComposer()
         session.unsentTextSink = self
+        #if DEBUG
+        if Self.probesTabBar, root != nil { traceBarOnAppear() }
+        #endif
     }
+
+    #if DEBUG
+    /// UI tests only (`-cmux-mobile-tabbar-probe`): where the bar's "…" and the header's name are on
+    /// each frame for half a second after the root appears (a tab switch to Chief, the launch), with
+    /// the bar's frame and the stack's top safe area, in `chief.root.barTrace`. On the base the
+    /// bar's items came in a bar's height low and rose into place (Aziz, 2026-12-10).
+    private func traceBarOnAppear() {
+        barTraceLink?.invalidate()
+        barTraceFrames = []
+        let link = CADisplayLink(target: BarTraceTarget(self), selector: #selector(BarTraceTarget.tick))
+        link.add(to: .main, forMode: .common)
+        barTraceLink = link
+    }
+
+    fileprivate func sampleBar() {
+        guard let window = view.window else {
+            // Not in the window yet (the frame before a tab's view is put back): a dash.
+            barTraceFrames.append("-")
+            if barTraceFrames.count >= 40 { finishBarTrace() }
+            return
+        }
+        let bar = navigationController?.navigationBar
+        let more = bar.flatMap { Self.firstSubview(of: $0) { $0 is ChiefBarTrailing.Host } }
+        // On screen (presentation layers: an animation's frame now), and the model's "…" for contrast.
+        let windowLayer = window.layer.presentation() ?? window.layer
+        func shown(_ view: UIView?) -> Int {
+            guard let view else { return -1 }
+            let layer = view.layer.presentation() ?? view.layer
+            return Int(layer.convert(layer.bounds, to: windowLayer).minY.rounded())
+        }
+        let modelMore = more.map { Int($0.convert($0.bounds, to: nil).minY.rounded()) } ?? -1
+        let name = Int(conversation.view.convert(CGPoint(x: 0, y: conversation.headerMaxY), to: nil).y.rounded())
+        let navTop = Int(navigationController?.view.safeAreaInsets.top ?? -1)
+        let hidden = bar?.isHidden == true || navigationController?.isNavigationBarHidden == true ? "h" : ""
+        barTraceFrames.append("\(shown(more))/\(shown(bar))/\(modelMore)/\(name)/\(navTop)\(hidden)")
+        if barTraceFrames.count >= 40 { finishBarTrace() }
+    }
+
+    private func finishBarTrace() {
+        barTraceLink?.invalidate()
+        barTraceLink = nil
+        barTraceCount += 1
+        barTraceProbe.accessibilityValue = "#\(barTraceCount) " + barTraceFrames.joined(separator: " ")
+    }
+
+    private static func firstSubview(of view: UIView, where match: (UIView) -> Bool) -> UIView? {
+        for sub in view.subviews {
+            if match(sub) { return sub }
+            if let found = firstSubview(of: sub, where: match) { return found }
+        }
+        return nil
+    }
+
+    /// "moreY/barY/modelMoreY/headerBottom/stackSafeTop[h]" per frame (window points; the first two
+    /// as drawn), h when the bar is hidden.
+    private lazy var barTraceProbe: UIView = {
+        let probe = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        probe.isUserInteractionEnabled = false
+        probe.isAccessibilityElement = true
+        probe.accessibilityIdentifier = "chief.root.barTrace"
+        probe.accessibilityLabel = "Bar trace"
+        view.addSubview(probe)
+        return probe
+    }()
+    #endif
 
     // MARK: Composer across screens and app switches
 
@@ -868,14 +946,20 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     }
 
     /// The navigation bar shows over the header's top row (``ConversationHeaderPresentation/systemBar``):
-    /// its height comes off the conversation's top safe area, so the header and the transcript lay
-    /// out from the status bar as they did with the bar hidden. The conversation's own
-    /// (`additionalSafeAreaInsets` of the child): SwiftUI owns the safe area of the view it hosts.
+    /// the header rises by the bar's height (``ConversationViewController/headerLift``), so the
+    /// avatar and name sit on the bar's row, between its Teams (or Back) and "…", as they sat
+    /// between the header's own circles.
     private func liftOverBar() {
         guard conversation.isViewLoaded, let window = view.window else { return }
-        let base = view.safeAreaInsets.top
-        let lift = -max(0, base - window.safeAreaInsets.top)
-        if abs(conversation.additionalSafeAreaInsets.top - lift) > 0.5 { conversation.additionalSafeAreaInsets.top = lift }
+        conversation.headerLift = Self.barLift(shownTop: view.safeAreaInsets.top, windowTop: window.safeAreaInsets.top)
+    }
+
+    /// The bar's height over the header: this container's top safe area past the window's (the
+    /// status bar's bottom). Taken off the conversation's own safe area with a negative top
+    /// `additionalSafeAreaInsets` before, it never moved: UIKit keeps a child's safe area at least
+    /// its parent's, and the header sat a bar lower, under Teams and "…" (2026-12-10).
+    static func barLift(shownTop: CGFloat, windowTop: CGFloat) -> CGFloat {
+        max(0, shownTop - windowTop)
     }
 
     public override func viewDidLayoutSubviews() {
@@ -921,7 +1005,8 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         tabBarClearanceProbe.accessibilityValue = "inset=\(Int(inset)) barTop=\(barFrame.map { "\(Int($0.minY))" } ?? "-") "
             + "safeBottom=\(Int(base)) height=\(Int(content.bounds.height)) width=\(Int(content.bounds.width)) "
             + "bar=\(barFrame.map { "\(Int($0.minX)),\(Int($0.minY)),\(Int($0.width))x\(Int($0.height))" } ?? "-") "
-            + "safe=\(Int(safe.top)),\(Int(safe.left)),\(Int(safe.bottom)),\(Int(safe.right))"
+            + "safe=\(Int(safe.top)),\(Int(safe.left)),\(Int(safe.bottom)),\(Int(safe.right)) "
+            + "top=\(Int(view.window?.safeAreaInsets.top ?? -1)),\(Int(view.safeAreaInsets.top)),\(Int(conversation.headerLift))"
         #endif
     }
 
@@ -1239,4 +1324,13 @@ extension ChiefConversationContainer: ChiefUnsentTextSink {
         return true
     }
 }
+
+#if DEBUG
+/// The bar trace's display link target, weak to its container (a link holds its target).
+private final class BarTraceTarget: NSObject {
+    weak var container: ChiefConversationContainer?
+    init(_ container: ChiefConversationContainer) { self.container = container }
+    @MainActor @objc func tick() { container?.sampleBar() }
+}
+#endif
 #endif

@@ -14,7 +14,9 @@ import itertools
 import json
 import os
 import plistlib
+import shlex
 import socket
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -182,6 +184,16 @@ class StartChat(unittest.TestCase):
         self.assertLess(install, sh.index('"$side" launch "$name"'))
         self.assertEqual(sh.count('${harness:+--harness "$harness"}'), 2)
 
+    def test_signed_in_wrapper_imports_the_cloud_fixture_before_launch(self):
+        sh = (HERE.parent / "chat-move-nightly-readback.sh").read_text()
+        imported = sh.index('codex-stub-home.py cloud-login "$app"')
+        preflight = sh.index('if [[ -z "$local_only" ]] && ! prepare_cloud_codex; then')
+        launch = sh.index('"$side" launch "$name"')
+        self.assertLess(sh.rindex('eval "$("$side" cli-env "$name")"'), imported)
+        self.assertLess(imported, preflight)
+        self.assertLess(preflight, launch)
+        self.assertIn("archive_report\n  exit 3", sh[preflight:launch])
+
     def test_the_chat_new_answer_names_the_chat(self):
         sid, calls = self.start([CHAT_NEW])
         self.assertEqual(sid, "01a225f2-f95f-7605-9cf9-45762bbfaf8d")
@@ -212,7 +224,7 @@ class StartChat(unittest.TestCase):
 class StartPlace(unittest.TestCase):
     """Run 46523868758: with cloud.autoCloud on the new chat starts on AutoCloud; the start read moved it to local."""
 
-    def run_main(self, reads, start=None):
+    def run_main(self, reads, start=None, seed=(0, {"reply": "ready"}, "ready"), complete=False):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -226,15 +238,29 @@ class StartPlace(unittest.TestCase):
         moves = []
 
         def fake_move(cli, env, sid, frm, to, out, n, agent=False):
-            moves.append((frm, to))
+            by = "agent" if agent else "person"
+            moves.append((frm, to, by))
+            if complete:
+                return {"ok": True, "status": "set" if to == "auto" else "already",
+                        "answer_place": frm, "policy": "auto", "answered_ms": 1,
+                        "read_back": to, "landed_ms": 2, "polls": 1}
             return {"ok": False, "why": "stop here"}
 
+        def fake_call(cli, env, words, **kwargs):
+            if words[:2] == ["chat", "wait"]:
+                self.assertEqual(words, ["chat", "wait", "s1", "--timeout", "120s", "--json"])
+                return seed
+            if words[:2] == ["chat", "send"]:
+                self.assertEqual(words[-1], "Reply with exactly: pong7.")
+                return 0, {"reply": "pong7"}, "pong7"
+            return 0, {}, "cmux 1.0"
+
         argv = ["x", "--app", str(app), "--folder", str(root), "--out", str(out)]
-        with mock.patch.object(cmv, "call", lambda *a, **k: (0, {}, "cmux 1.0")), \
+        with mock.patch.object(cmv, "call", fake_call), \
                 mock.patch.object(cmv, "start_chat", start or (lambda *a: "s1")), \
                 mock.patch.object(cmv, "bridge_of", lambda *a: ("/b", {"CMUX_CLOUD_V2_URL": "u", "ACPMUX_SOCKET": "/s"})), \
                 mock.patch.object(cmv, "read_place", lambda *a: next(answers)), \
-                mock.patch.object(cmv, "move", fake_move), mock.patch.object(cmv, "DIRECTIONS", [("local", "cloud")]), \
+                mock.patch.object(cmv, "move", fake_move), \
                 mock.patch.object(cmv.time, "sleep"), mock.patch("sys.argv", argv), mock.patch("builtins.print"):
             code = cmv.main()
         return code, json.loads((out / "result.json").read_text()), moves
@@ -245,13 +271,33 @@ class StartPlace(unittest.TestCase):
             ("moved", {"status": "moved", "from": "auto", "to": "local"}), ("moving", {}), ("already", local)])
         self.assertEqual(receipt["start_place"], "auto")
         self.assertEqual(receipt["start_read_tries"], 3)
-        self.assertEqual(moves, [("local", "cloud")])
+        self.assertEqual(moves, [("local", "cloud", "person")])
         self.assertEqual(code, 1)  # the faked move stops it
 
     def test_a_chat_that_starts_local_reads_already(self):
         _, receipt, moves = self.run_main([("already", {"status": "already", "from": "local", "to": "local"})])
+        self.assertTrue(receipt["seed_turn"]["ok"])
         self.assertEqual(receipt["start_place"], "local")
-        self.assertEqual(moves, [("local", "cloud")])
+        self.assertEqual(moves, [("local", "cloud", "person")])
+
+    def test_the_full_journey_includes_manual_moves_and_agent_policy_changes(self):
+        code, receipt, moves = self.run_main([("already", {"from": "local"})], complete=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(moves, [
+            ("local", "cloud", "person"), ("cloud", "auto", "person"), ("auto", "local", "person"),
+            ("local", "auto", "person"), ("auto", "cloud", "person"), ("cloud", "local", "person"),
+            ("local", "auto", "agent"), ("auto", "local", "agent"),
+        ])
+        self.assertEqual(len(receipt["steps"]), 9)
+        self.assertEqual(receipt["steps"][-2]["turn"], "local")
+        self.assertTrue(receipt["steps"][-2]["ok"])
+
+    def test_a_seed_turn_that_does_not_finish_stops_before_moving(self):
+        code, receipt, moves = self.run_main([], seed=(3, {}, "the turn is still running"))
+        self.assertEqual(code, 1)
+        self.assertFalse(receipt["seed_turn"]["ok"])
+        self.assertEqual(receipt["seed_turn"]["exit"], 3)
+        self.assertEqual(moves, [])
 
     def test_a_chat_started_on_clouds_own_harness_is_the_rigs(self):
         # Run 48209129703: a runner user with no Claude Code or Codex; the copy's default harness was cloud-v2.
@@ -291,7 +337,7 @@ class PauseResume(unittest.TestCase):
         ok, steps, calls = self.run_it({
             "pause": (0, {"status": "paused", "session_id": "s1", "machine": "m1", "vm": "vm1"}),
             "resume": (0, {"status": "resumed", "session_id": "s1", "machine": "m1", "vm": "vm1"}),
-            "send": (0, {"text": "resumed"})})
+            "send": (0, {"reply": "resumed"})})
         self.assertTrue(ok)
         self.assertEqual([s["step"] for s in steps], ["pause", "resume", "turn after resume"])
         self.assertEqual(calls[0], ["chat", "pause", "s1", "--json"])
@@ -326,7 +372,8 @@ class Bridge(unittest.TestCase):
 
     def bridge(self, answer=None, code=0):
         token = {"access_token": "SECRET", "api_origin": "https://api.example/"}
-        env = {"HOME": "/h", "CMUX_BUNDLE_ID": "com.x.side", "OPENAI_API_KEY": "k", "CMUX_CLOUD_V2_URL": "stale"}
+        env = {"HOME": "/h", "CMUX_BUNDLE_ID": "com.x.side", "OPENAI_API_KEY": "k", "CMUX_CLOUD_V2_URL": "stale",
+               "CMUX_CLOUD_V2_TOKEN_SEED": "SECRET", "CMUX_CLOUD_V2_CREDENTIALS_COMMAND": "inherited"}
         daemon = {"home": "/h/.acpmux/builds/com.x.side", "socket_path": "/h/.acpmux/builds/com.x.side/acpmux.sock"}
         with mock.patch.object(cmv, "app_acpmux", return_value=daemon), \
                 mock.patch.object(cmv, "call", lambda *a, **k: (code, token if answer is None else answer, "SECRET")):
@@ -340,6 +387,18 @@ class Bridge(unittest.TestCase):
         self.assertEqual(env["ACPMUX_SOCKET"], "/h/.acpmux/builds/com.x.side/acpmux.sock")
         self.assertNotIn("OPENAI_API_KEY", env)
         self.assertNotIn("SECRET", json.dumps(env))
+
+    def test_standalone_bridge_gets_a_synthetic_codex_login_only(self):
+        _, env = self.bridge()
+        argv = json.loads(env["CMUX_CLOUD_V2_CREDENTIALS_COMMAND"])
+        self.assertEqual(argv[-2:], [str(HERE.parent / "codex-stub-home.py"), "bridge-login"])
+        codex = subprocess.run(argv, env={"CMUX_CLOUD_V2_AGENT": "codex", "OPENAI_API_KEY": "inherited"},
+                               capture_output=True, text=True, check=True, timeout=5)
+        login = json.loads(codex.stdout)["env"]
+        self.assertEqual(set(login), {"CMUX_CHATGPT_ACCESS_TOKEN", "CMUX_CHATGPT_ACCOUNT_ID"})
+        self.assertTrue(login["CMUX_CHATGPT_ACCESS_TOKEN"].endswith(".journeystub"))
+        claude = subprocess.run(argv, env={"CMUX_CLOUD_V2_AGENT": "claude"}, capture_output=True, timeout=5)
+        self.assertEqual((claude.returncode, claude.stdout), (1, b""))
 
     def test_bridge_uses_the_apps_daemon_even_when_job_home_differs(self):
         # The daemon may use its account home, a short socket alias, or a build-specific override.
@@ -432,6 +491,70 @@ class Bridge(unittest.TestCase):
         line = cmv.bridge_command("s1", "cloud")
         self.assertIn("'/A b/cmux-cloud-v2-bridge' move --session s1 --on cloud --json", line)
         self.assertIn("CMUX_CLOUD_V2_URL=u", line)
+
+    def test_auto_sets_policy_without_relocating_the_chat(self):
+        for frm in ("local", "cloud"):
+            for policy, place, ok in (("auto", frm, True), ("here", frm, False), ("auto", "elsewhere", False)):
+                answer = {"status": "set", "place": place, "policy": policy}
+                with self.subTest(frm=frm, policy=policy, place=place), tempfile.TemporaryDirectory() as tmp, \
+                        mock.patch.object(cmv, "bridge_move", return_value=(0, answer, json.dumps(answer))), \
+                        mock.patch.object(cmv, "read_place") as read:
+                    step = cmv.move("cli", {}, "s1", frm, "auto", Path(tmp), 1)
+                    self.assertEqual(step["ok"], ok)
+                    self.assertEqual((step["answer_place"], step["policy"]), (place, policy))
+                    read.assert_not_called()
+
+    def test_an_explicit_move_from_auto_checks_the_resulting_policy(self):
+        for to, expected in (("local", "here"), ("cloud", "auto")):
+            for policy in (expected, "cloud"):
+                answer = {"status": "moved", "place": to, "policy": policy}
+                with self.subTest(to=to, policy=policy), tempfile.TemporaryDirectory() as tmp, \
+                        mock.patch.object(cmv, "bridge_move", return_value=(0, answer, json.dumps(answer))), \
+                        mock.patch.object(cmv, "read_place", return_value=("already", {"from": to})):
+                    step = cmv.move("cli", {}, "s1", "auto", to, Path(tmp), 1)
+                self.assertEqual(step["ok"], policy == expected)
+
+    def test_agent_shell_reply_and_followup_use_their_own_turns(self):
+        fixture = HERE.parents[2] / "tests/fixtures/model-stub/model_stub.py"
+        spec = importlib.util.spec_from_file_location("model_stub", fixture)
+        model = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(model)
+        stub = model.Stub(model.load_script(str(HERE.parent / "cloud-move-matrix-stub.json")), "cmm", None)
+        cmv.BRIDGE.update(path="/A b/cmux-cloud-v2-bridge", env={"ACPMUX_SOCKET": "/side/s"})
+        history = []
+
+        def user_message(*texts):
+            history.append({"type": "message", "role": "user", "content": [
+                {"type": "input_text", "text": text} for text in texts
+            ]})
+
+        def stub_step():
+            results = model.openai_results({"input": history})
+            _, step, values, _ = stub.step(results, ["exec_command"])
+            return step, values
+
+        def fake_call(cli, env, words, **kwargs):
+            user_message(words[-1])
+            step, values = stub_step()
+            tool = model.openai_tool_call(step, ["exec_command"], "cmm", values)
+            args = shlex.split(json.loads(tool["arguments"])["cmd"])
+            self.assertEqual(args, ["env", "ACPMUX_SOCKET=/side/s", "/A b/cmux-cloud-v2-bridge",
+                                    "move", "--session", "s1", "--on", "auto", "--json"])
+            result = json.dumps({"status": "set", "place": "local", "policy": "auto"})
+            history.append({"type": "function_call_output", "call_id": "move",
+                            "output": f"Process exited with code 0\nOutput:\n{result}"})
+            step, values = stub_step()
+            answer = {"data": {"reply": model.render(step["text"], "cmm", values)}}
+            return 0, answer, json.dumps(answer)
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(cmv, "call", side_effect=fake_call):
+            step = cmv.move("cli", {}, "s1", "local", "auto", Path(tmp), 1, agent=True)
+        self.assertTrue(step["ok"])
+        self.assertEqual(step["by"], "agent")
+
+        user_message("Reply with exactly: pong7.", "<environment_context>the chat is local</environment_context>")
+        reply, values = stub_step()
+        self.assertEqual(model.render(reply["text"], "cmm", values), "pong7")
 
 
 if __name__ == "__main__":

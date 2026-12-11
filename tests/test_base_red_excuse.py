@@ -1324,8 +1324,6 @@ class GlaedaKeptLog(unittest.TestCase):
     # nothing (cmux#41244's replay: about 150 reads, stopped at 51 runs).
     UNCACHED_LOG_READERS = {
         "base_red_checks.py": "runs in the push workflow with the Actions token (urllib), where no glaeda-gh is",
-        "cmux_tui_artifacts_retry.py": "not switched yet (#64998 reads a failed build leg's log before a rerun): "
-                                       "follow-up to the glaeda job-log cache",
         "ci_receipt.py": "verifies a receipt: it reads the log of a passed job, and glaeda-gh keeps the logs of "
                          "failed jobs only; GitHub is the signer, so the log must come from the Actions API itself",
         "cmux_next_tree_notify.py": "not switched yet: follow-up to the glaeda job-log cache",
@@ -18403,11 +18401,16 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "classic-api-guard.yml", "cmux-next-batch.yml", "cmux-next-car-guards.yml",
             "cmux-next-fast-gates.yml", "fleet-artifact-cdn.yml", "pr-checks.yml",
             "release-rails.yml", "repair-nightly-appcast-content-types.yml", "risk-tier-tests.yml",
+            # Simulates the pull request's nightly workflow and checks the CI-scripts ref it names.
+            "nightly-sim.yml",
             # The bundle-size budget (scripts/cmux-next/bundle-size-pr.py): reads the pull request's own diff and body.
             "cmux-next-size-budget.yml",
             # The workflow start lint outside pr-router (scripts/ci/workflow_start_lint.py): red only on a finding the
             # change adds over its base.
-            "workflow-file-lint.yml"),
+            "workflow-file-lint.yml",
+            # Simulates nightly.yml's job graph and lints it (scripts/nightly-sim): reads the pull request's own tree,
+            # no cmux-infra overlay, so a red is the change's own.
+            "nightly-sim.yml"),
     }
 
     @classmethod
