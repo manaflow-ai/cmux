@@ -465,6 +465,14 @@ spare_dir() {
   return 0
 }
 app_inode() { stat -f %i "$1" 2>/dev/null || true; }
+# Wait (up to 120 s) for NAME's spare that the background is making, so `clone` and `spare` never pick the same
+# NAME-fN as it: a clone right after a rebuild takes that spare when it is done, no slower than its own copy and seal.
+spare_wait() {
+  local pid; pid="$(cat "$dir/spare.pid" 2>/dev/null || true)"
+  [[ -n "$pid" && "$pid" != "$$" ]] || return 0
+  local end=$((SECONDS + 120))
+  while kill -0 "$pid" 2>/dev/null && (( SECONDS < end )); do /bin/sleep 0.2; done
+}
 # Start NAME's spare in the background (nice, its own log), unless one is current or spares are off.
 spare_soon() {
   [[ "${CMUX_SIDE_SPARE:-1}" != 0 ]] && grep -qx 'spare=1' "$marker" 2>/dev/null || return 0
@@ -1345,6 +1353,7 @@ print(json.dumps({"name": sys.argv[1], "builds": rows}, indent=2))' "$name"
     src="$(app_of)"
     if grep -qx 'fresh=1' "$marker"; then die "$name is a --fresh copy (its own HOME); clone copies a copy that runs with the account's HOME"; fi
     t0="$(now_s)"
+    spare_wait
     spare="$(spare_dir)" use_spare=""
     if [[ -n "$spare" ]] && ! grep -qx 'state=making' "$spare/.side-instance" \
       && grep -qx "spare_of=$(app_inode "$src")" "$spare/.side-instance" && [[ -z "$new" || "$new" == "$(basename "$spare")" ]]; then
@@ -1376,11 +1385,13 @@ print(json.dumps({"name": sys.argv[1], "builds": rows}, indent=2))' "$name"
     spare_soon
     t_made="$(now_s)"
     if [[ -n "$launch_new" ]]; then "$0" launch "$new" ${launch_args[@]+"${launch_args[@]}"}; fi
+    echo "clone=$new"
     echo "$new: cloned from $name in $(python3 -c "import sys; a, m, e = map(float, sys.argv[1:]); print('%.2f s (copy, identity, seal and data %.2f s; launch %.2f s)' % (e - a, m - a, e - m))" "$t0" "$t_made" "$(now_s)")"
     ;;
   spare)
     app_of >/dev/null
     grep -qx 'fresh=1' "$marker" && die "$name is a --fresh copy: it has no spare"
+    spare_wait
     src="$(app_of)" old="$(spare_dir)"
     if [[ -n "$old" ]]; then
       if grep -qx "spare_of=$(app_inode "$src")" "$old/.side-instance" && ! grep -qx 'state=making' "$old/.side-instance"; then
