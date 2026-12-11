@@ -955,8 +955,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_new_red_only.py"
-lane = "manual"
-reason = "Red on the fleet with the ci-stable overlay (job 470bee103c85394b9021eecc: UnicodeDecodeError in the opt-out reasons check; land-gate base compare lists ci-workflow-policy-regressions/loop-initial-lease/reload-relink-tests); CI's overlaid copy reads the workflows, so wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_new_red_only.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_new_tab_split_acceptance.py"

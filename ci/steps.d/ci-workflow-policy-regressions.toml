@@ -7,6 +7,7 @@ timeout = 90
 title = "Workflow policy regressions"
 about = "nightly shelf cargo reuse, PR slow-check budgets, and cold Darwin build rerouting stay wired"
 inputs = [
+  "scripts/ci/new_red_only.sh",
   ".github/workflows/**",
   ".github/pr-slow-checks.json",
   ".github/post-merge-checks.json",
@@ -18,8 +19,10 @@ inputs = [
   "tests/test_ci_tui_routes_avoid_nightly_label.py",
 ]
 run = '''
-set -e
-python3 tests/test_ci_nightly_shelf_warm_target.py
-python3 tests/test_ci_pr_slow_checks.py
-python3 tests/test_ci_tui_cold_darwin_reroute.py
+scripts/ci/new_red_only.sh ci-workflow-policy-regressions -- bash -c '
+  rc=0
+  python3 tests/test_ci_nightly_shelf_warm_target.py || rc=1
+  python3 tests/test_ci_pr_slow_checks.py || rc=1
+  python3 tests/test_ci_tui_cold_darwin_reroute.py || rc=1
+  exit "$rc"'
 '''

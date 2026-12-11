@@ -2391,6 +2391,7 @@ jobs:
           python3 tests/test_ci_changes_runner.py
           python3 tests/test_ci_contents_api_reads_have_contents_scope.py
           python3 tests/test_ci_copy_guard_runs_on_every_pr.py
+          python3 tests/test_ci_decide_skip_unchanged_app.py
           python3 tests/test_ci_fork_runner_routing.py
           python3 tests/test_ci_hot_verify_paths_cover_visual.py
           python3 tests/test_ci_hot_verify_record_post_token.py
@@ -2443,12 +2444,15 @@ jobs:
           python3 tests/test_fast_gates_queued_max.py
           python3 tests/test_fast_tier_cargo_key.py
           python3 tests/test_lane_host_attempt_spill.py
+          python3 tests/test_new_red_only.py
           python3 tests/test_nightly_cargo_net_retry.py
           python3 tests/test_nightly_ci_scripts_fetch_fallback.py
           python3 tests/test_nightly_failure_report_app_token.py
+          python3 tests/test_nightly_mirror_scripts_cover_job_scripts.py
           python3 tests/test_nightly_next_github_feed_attempt.py
           python3 tests/test_nightly_next_hedge_place.py
           python3 tests/test_nightly_next_supersede_queued.py
+          python3 tests/test_nightly_one_ci_infra_ref.py
           python3 tests/test_nightly_overlay_after_warm_checkout.py
           python3 tests/test_nightly_overlay_source_outside_workspace.py
           python3 tests/test_nightly_overlay_tokenless.py
@@ -2464,6 +2468,7 @@ jobs:
           python3 tests/test_rc_cut_own_commit.py
           python3 tests/test_rc_intel_mac_support.py
           python3 tests/test_rc_no_same_sha_owner.py
+          python3 tests/test_rc_tui_reuse.py
           python3 tests/test_release_resolve_cmux_tui_client.py
           python3 tests/test_runner_routing_table.py
           python3 tests/test_screen_share_budget_gate.py

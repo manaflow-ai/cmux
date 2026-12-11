@@ -1155,7 +1155,9 @@ def _in_comment_or_quotes(line: str, pos: int) -> bool:
 
 
 def scripts_invoked(text: str):
-    """(path, exit code when missing, guarded) for each script a run: block starts."""
+    """(path, exit code when missing, guarded) for each script a run: block starts. A shell comment line
+    starts nothing (a `# ... scripts/x.sh makes one` note is prose)."""
+    text = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
     for m in _INVOKE.finditer(text):
         line_start = text.rfind("\n", 0, m.start(2)) + 1
         line_end = text.find("\n", m.start(2))
