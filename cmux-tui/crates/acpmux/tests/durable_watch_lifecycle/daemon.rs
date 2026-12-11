@@ -310,10 +310,9 @@ impl Wakes {
 }
 
 pub async fn quiet(notes: &mut mpsc::Receiver<Message>) {
-    assert!(
-        tokio::time::timeout(Duration::from_millis(500), next_wake(notes)).await.is_err(),
-        "duplicate wake"
-    );
+    if let Ok(extra) = tokio::time::timeout(Duration::from_millis(500), next_wake(notes)).await {
+        panic!("duplicate wake: {extra}");
+    }
 }
 
 impl Drop for Daemon {
