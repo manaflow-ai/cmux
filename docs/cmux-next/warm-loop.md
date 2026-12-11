@@ -122,6 +122,12 @@ no cargo. `refresh --exact-tip` takes the tip itself (its daemons built in the s
 refuses a leased slot (exit 5). Both build at the slot's normal priority: niced and capped at its cores while the
 Mac is busy, never `taskpolicy -b`.
 
+A Mac under glaeda's host reservation marker (`/Users/Shared/cmux-build-fleet/reservation.json`,
+`glaeda-reservation/v1`, written by `glaeda-mini-fleet reserve` or a fleet lease) starts no build no one waits on:
+keep-warm and the after-release move to the base skip it, and `prebuild` (or `push --owner prebuild`) exits 7. A
+lease and a person's push still build. A marker that cannot be read counts as held, as in the build fleet's reader.
+Keep-warm still frees idle or lapsed leases and quits unused apps there.
+
 Why: on 2026-12-08 the first slot had not reached the tip all day. A lane's Rust push had left it on
 `daemons=local`, which stuck, so every keep-warm built cmux-tui and acpmux from source under `taskpolicy -b` on a
 Mac at load 14 to 28: the daemons phase alone took 307 to 2900 s per run, 5 of the last 12 runs failed, the last
