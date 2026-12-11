@@ -344,7 +344,7 @@ jobs:
           # Why: docs/ci/nightly-workflow-notes/2026-12-11-ci-infra-overlay-bound-and-cache.md
           cache="${RUNNER_TOOL_CACHE:-${HOME:-/nonexistent}/.cache}/cmux-ci-infra" want=
           m=${CI_INFRA_HOST_MIRROR-/Users/Shared/cmux-build-fleet/git/cmux.git} w=
-          [ -f "$m/glaeda-verified" ] && [ ! -e "$m/glaeda-repair-pending" ] && w=$(git -c safe.directory="$m" --git-dir="$m" rev-parse --verify "$ref^{commit}" 2>/dev/null) || w=
+          [ -f "$m/glaeda-verified" ] && [ ! -e "$m/glaeda-repair-pending" ] && [ -n "$(find "$m/FETCH_HEAD" -mmin -20)" ] && w=$(git -c safe.directory="$m" --git-dir="$m" rev-parse --verify "$ref^{commit}" 2>/dev/null) || w=
           bound() { perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' "$@"; }
           if [ -n "$w" ]; then want=$w
           elif [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then want=$ref
@@ -431,8 +431,7 @@ jobs:
     permissions:
       contents: read
     runs-on: *nightly-control-runner
-    # Runner setup plus the sparse checkout took 1m46s on an rc/* push (run 48768275204), so a 2-minute job limit
-    # cancelled the whole run before the gate's own check started.
+    # Why: docs/ci/nightly-workflow-notes/2026-12-11-ci-infra-overlay-bound-and-cache.md (handoff gate)
     timeout-minutes: 10
     steps:
       - *github-token-for-git

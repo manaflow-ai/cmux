@@ -24,7 +24,13 @@ The step now asks a ready host mirror (glaeda-verified, no repair pending) for t
 A hit is the key and checks out with the mirror's objects borrowed (alternates), so the step makes no GitHub
 request. The copy goes into the per-runner cache as before, so the source still stays outside the workspace.
 No mirror, or a mirror without the ref: ls-remote, git fetch and codeload as before.
-The mirror can trail GitHub by one pass (60 s); the next job takes the newer commit.
+The mirror can trail GitHub by one pass (60 s); the next job takes the newer commit. A mirror whose last fetch
+(FETCH_HEAD) is over 20 minutes old is not asked: its passes are failing, and ci-stable moves about every 15 minutes.
 CI_INFRA_HOST_MIRROR names the mirror (tests; empty: none). `w` is the commit the mirror names. `bound` is
 the step's one process-group timeout (perl alarm), used by ls-remote and the fetch: one copy keeps nightly.yml
 under its size budget.
+
+## nightly-handoff-gate's job limit (moved here for the size budget)
+
+Runner setup plus the sparse checkout took 1m46s on an rc/* push (run 48768275204), so a 2-minute job limit
+cancelled the whole run before the gate's own check started.

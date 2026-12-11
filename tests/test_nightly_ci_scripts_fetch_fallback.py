@@ -126,11 +126,28 @@ class CiScriptsFetchFallback(unittest.TestCase):
         mirror = tmp / "cmux.git"
         subprocess.run(["git", "clone", "-q", "--bare", str(up), str(mirror)], check=True, capture_output=True)
         (mirror / "glaeda-verified").write_text("")
+        (mirror / "FETCH_HEAD").write_text("")
         code, out, ws = self.run_step("fatal: stalled", mirrors=str(mirror))
         self.assertEqual(code, 0, out)
         self.assertNotIn("git fetch", self._log)
         self.assertNotIn("curl", self._log)
         self.assertEqual((ws / "a/scripts/ci/tool.py").read_text(), "mirror\n")
+
+    def test_a_stale_mirror_is_not_asked(self):
+        """A mirror whose passes fail (FETCH_HEAD over 20 minutes old) would serve an old ci-stable: GitHub answers."""
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(tmp)])
+        mirror = tmp / "cmux.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "ci-infra/stable", str(mirror)], check=True,
+                       capture_output=True)
+        (mirror / "glaeda-verified").write_text("")
+        (mirror / "FETCH_HEAD").write_text("")
+        old = os.path.getmtime(mirror / "FETCH_HEAD") - 3600
+        os.utime(mirror / "FETCH_HEAD", (old, old))
+        code, out, ws = self.run_step("error: RPC failed; curl 28 Operation too slow.", mirrors=str(mirror))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self._log.count("git fetch"), 2)
+        self.assertEqual((ws / "a/scripts/ci/tool.py").read_text(), "new\n")
 
     def test_a_mirror_without_the_ref_falls_through_to_github(self):
         """A mirror that predates glaeda's ci-infra/* refspec (or a Linux runner, with none) asks GitHub as before."""
