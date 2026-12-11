@@ -13,6 +13,8 @@ public final class FakeChromiumHosting: PageChromiumHosting {
     /// When true, ``makePage(_:)`` never returns until its task is cancelled (CEF never made the
     /// browser), then throws `CancellationError`.
     public var hangs = false
+    /// When set, ``makePage(_:)`` waits for it before it makes the page (a test holds the Chromium start).
+    public var beforeMaking: (@MainActor () async -> Void)?
     /// Every page made, in order.
     public private(set) var made: [FakeChromiumPage] = []
     /// Runs on each page made, before the host gets it (a test sets ``FakeChromiumPage/answer`` here).
@@ -53,6 +55,7 @@ public final class FakeChromiumHosting: PageChromiumHosting {
             withExtendedLifetime(continuation) {}
             throw CancellationError()
         }
+        if let beforeMaking { await beforeMaking() }
         let fake = FakeChromiumPage()
         fake.senderURL = page.url().absoluteString
         made.append(fake)

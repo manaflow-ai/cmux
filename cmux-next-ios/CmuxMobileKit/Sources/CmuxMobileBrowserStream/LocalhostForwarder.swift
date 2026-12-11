@@ -137,6 +137,10 @@ public final class LocalhostForwarder {
     }
 
     /// Cancels a listener and returns once it gave up its address.
+    /// A listener someone else already cancelled (suspend() cancels a bind in flight
+    /// before queueing this) may have reported `.cancelled` to its earlier handler, and
+    /// never reports it again: the state is read again after this handler is set, and on
+    /// the listener's queue, so that close is not waited on forever.
     nonisolated static func closed(_ listener: NWListener) async {
         if case .cancelled = listener.state { return }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -145,6 +149,10 @@ public final class LocalhostForwarder {
                 if case .cancelled = state, once.take() { continuation.resume() }
             }
             listener.cancel()
+            if case .cancelled = listener.state, once.take() { continuation.resume(); return }
+            Self.queue.async {
+                if case .cancelled = listener.state, once.take() { continuation.resume() }
+            }
         }
     }
 

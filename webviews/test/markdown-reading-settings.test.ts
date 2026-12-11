@@ -26,6 +26,13 @@ describe("reading settings to CSS", () => {
     expect(markdownStyleVariables({})["--cmux-md-content-width"]).toBeUndefined();
   });
 
+  test("a custom checked-task fill draws its check in the page color, not the accent's ink", () => {
+    expect(markdownStyleVariables({})["--cmux-md-task-check-color"]).toBeUndefined();
+    const custom = markdownStyleVariables({ colors: { taskChecked: "#f5d90a" } });
+    expect(custom["--cmux-md-task-checked-color"]).toBe("#f5d90a");
+    expect(custom["--cmux-md-task-check-color"]).toBe("var(--cmux-surface-solid, Canvas)");
+  });
+
   test("the font preset picks a stack; an explicit family wins", () => {
     expect(markdownStyleVariables({ font: { preset: "serif" } })["--cmux-md-font-family"]).toContain("serif");
     expect(markdownStyleVariables({ font: { preset: "mono" } })["--cmux-md-font-family"]).toBe(

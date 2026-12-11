@@ -142,6 +142,46 @@ public struct RowSpill<Row: Codable & Sendable>: Sendable {
         }
     }
 
+    /// Moves this spill's newest rows, a page at a time, under `other` (whose rows are all newer),
+    /// until at least `rows` have moved or this spill is empty; returns how many moved. Never more
+    /// than a page in memory. Runs after every push and pop already queued on both (a list whose
+    /// reader went far up its history: the turns between there and the window become newer history).
+    public func moveTop(atLeast rows: Int, toBottomOf other: RowSpill) async -> Int {
+        await withCheckedContinuation { continuation in
+            queue.async(qos: .userInitiated, flags: .enforceQoS) {
+                var moved = 0
+                other.queue.sync {
+                    while moved < rows {
+                        let page = self.read()
+                        guard !page.isEmpty else { break }
+                        other.writeBottom(page)
+                        moved += page.count
+                    }
+                }
+                continuation.resume(returning: moved)
+            }
+        }
+    }
+
+    /// Moves this spill's oldest rows, a page at a time, on top of `other` (whose rows are all
+    /// older), until at least `rows` have moved or this spill is empty; returns how many moved.
+    public func moveBottom(atLeast rows: Int, toTopOf other: RowSpill) async -> Int {
+        await withCheckedContinuation { continuation in
+            queue.async(qos: .userInitiated, flags: .enforceQoS) {
+                var moved = 0
+                other.queue.sync {
+                    while moved < rows {
+                        let page = self.readBottom()
+                        guard !page.isEmpty else { break }
+                        other.write(page)
+                        moved += page.count
+                    }
+                }
+                continuation.resume(returning: moved)
+            }
+        }
+    }
+
     /// Reads up to `count` rows below the newest `skipping`, newest first, and leaves them on disk
     /// (a filtered list looks further back for matches without taking the rows off the stack).
     public func peek(skipping: Int, count: Int) async -> [Row] {
