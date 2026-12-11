@@ -18,29 +18,19 @@
 //! it to the Cloud machine now, and `local` brings a chat the Cloud has home before Auto goes
 //! off. The set's `auto` and `keepInCloud` are the row the chat ends in.
 //!
-//! Who may ask ([`consent`]):
+//! Who may move a chat: anyone on this machine, the person or any agent, any chat, from the
+//! app's pane, the person's terminal or an agent's shell (`cmux chat move ID --on PLACE`). Leo,
+//! 2026-12-05: drop the agent chat-move refusal and the ask; he never asked for them, and agents
+//! should just run the move. Every move is logged with who asked (the person, or the agent's chat)
+//! and its `--reason` (`server/auto_gate.rs`). A remote connection or a peer is never served the
+//! move (`auto_gate::request`), and `labs.autoCloud` still keeps AutoCloud off this Mac for
+//! everyone.
 //!
-//! - The person (the app's pane, a proven connection, their own terminal): any move.
-//! - A chat's own agent, for its own chat only: off the Mac (to `auto` or `cloud`, or between the
-//!   two) only while the person's `cloud.autoCloud` setting is on, since that setting is their
-//!   standing yes to the Cloud running their chats. Back to `local` too ("to and from"): only a
-//!   chat with Auto on is anywhere else, and Auto's own return already brings the Cloud's work
-//!   into the Mac's folder. A move the agent may not make answers `needs_person` with the
-//!   command the person runs, and changes nothing.
-//! - On a Cloud machine, the person's `cloud.autoCloud` setting is theirs to read on the Mac:
-//!   a chat there was sent by the person, which is that yes (`Asker::Agent`'s `auto_cloud`). The
-//!   machine moves a chat it runs home to the laptop that stands by, where it runs as `auto`
-//!   (`cmux chat move --on local` there again makes it this Mac only), or between `cloud` and
-//!   `auto` (the store takes `move` and `keep` from the chat's holder).
-//! - Anyone else's agent, for another chat: refused.
-//!
-//! The agent's half has a kill switch: `CMUX_AGENT_CHAT_MOVE=off` (or `0`, `false`) makes every
-//! agent ask answer `needs_person`. The person's moves stay.
+//! On a Cloud machine the machine moves a chat it runs home to the laptop that stands by, where it
+//! runs as `auto` (`cmux chat move --on local` there again makes it this Mac only), or between
+//! `cloud` and `auto` (the store takes `move` and `keep` from the chat's holder).
 
 use serde_json::{Value, json};
-
-/// The agent's half of moves is on unless this says `off`, `0` or `false`.
-pub const AGENT_KILL_SWITCH: &str = "CMUX_AGENT_CHAT_MOVE";
 
 /// Where a chat runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -101,89 +91,62 @@ impl Place {
     }
 }
 
-/// Who asks for a move.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Asker {
-    /// The person.
-    Person,
-    /// An agent: whether the chat is its own, the person's `cloud.autoCloud` setting, and whether
-    /// the kill switch is off (agent moves on).
-    Agent { own_chat: bool, auto_cloud: bool, enabled: bool },
-}
-
-/// What a move ask comes to.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Consent {
-    /// Already there: nothing to do.
-    Already,
-    /// Move it.
-    Go,
-    /// Only the person may: why, for the answer.
-    NeedsPerson(&'static str),
-    /// Never, for this asker.
-    Refused(&'static str),
-}
-
-/// Whether `asker` may move a chat from `from` to `to` (module docs).
-pub fn consent(from: Place, to: Place, asker: Asker) -> Consent {
-    match asker {
-        Asker::Person => {
-            if from == to {
-                Consent::Already
-            } else {
-                Consent::Go
-            }
-        }
-        Asker::Agent { own_chat: false, .. } => {
-            Consent::Refused("an agent may move only its own chat")
-        }
-        Asker::Agent { own_chat: true, auto_cloud, enabled } => {
-            if from == to {
-                Consent::Already
-            } else if !enabled {
-                Consent::NeedsPerson("agent moves are switched off (CMUX_AGENT_CHAT_MOVE=off)")
-            } else if to == Place::Local {
-                // Home: the chat has Auto on (it is not local), whose return writes the Cloud's
-                // work into the folder anyway.
-                Consent::Go
-            } else if !auto_cloud {
-                Consent::NeedsPerson("AutoCloud is off in the person's settings (cloud.autoCloud)")
-            } else {
-                Consent::Go
-            }
-        }
-    }
-}
-
-/// Whether the agent's half of moves is on: [`AGENT_KILL_SWITCH`] unset or anything but off.
-pub fn agent_moves_enabled() -> bool {
-    agent_moves_enabled_by(std::env::var(AGENT_KILL_SWITCH).ok().as_deref())
-}
-
-pub fn agent_moves_enabled_by(value: Option<&str>) -> bool {
-    !matches!(
-        value.map(|v| v.trim().to_ascii_lowercase()).as_deref(),
-        Some("off" | "0" | "false" | "no")
-    )
-}
-
-/// The command the person runs to make a move themselves.
+/// The command that makes a move (the person or any agent may run it).
 pub fn person_command(session: &str, to: Place) -> String {
     format!("cmux chat move {session} --on {}", to.as_str())
 }
 
-/// The answer for a move that was not made: `already` or `needs_person`.
-pub fn not_moved(session: &str, from: Place, to: Place, consent: &Consent) -> Value {
-    match consent {
-        Consent::NeedsPerson(why) => json!({
-            "status": "needs_person",
-            "from": from.as_str(),
-            "to": to.as_str(),
-            "why": why,
-            "command": person_command(session, to),
-        }),
-        _ => json!({"status": "already", "from": from.as_str(), "to": to.as_str()}),
+/// The answer for a move that is already made.
+pub fn already(from: Place, to: Place) -> Value {
+    json!({"status": "already", "from": from.as_str(), "to": to.as_str()})
+}
+
+/// How long [`move_now`] waits for `cmux move` to land the chat (its own deadline is 20 minutes).
+const MOVE_LIMIT: std::time::Duration = std::time::Duration::from_secs(21 * 60);
+
+/// `cmux move`'s words for moving `session` to `to`: Local is `here`. `None` for Auto, which
+/// left with Cloud v1 (#76577).
+pub fn move_words(session: &str, to: Place) -> Option<[String; 5]> {
+    let to = match to {
+        Place::Local => "here",
+        Place::Cloud => "cloud",
+        Place::Auto => return None,
+    };
+    Some(["move".into(), session.into(), "--to".into(), to.into(), "--json".into()])
+}
+
+/// Moves `session` to `to` with `cmux move` (the app's Move to Cloud and Bring Back Local), and
+/// answers once the app shows the chat there: `{status: "moved", to, move}` or
+/// `{status: "failed", to, error}`, never `moving`. Since #76577 `_acpmux/chat_move` is gone;
+/// `acpmux session place`, `move_chat` and `cmux chat move` all run this one move. Leo,
+/// 2026-12-08: "time cmux chat move … --on cloud --wait … status moving to cloud … 1.535 total …
+/// idk why you guys didnt just run this".
+pub async fn move_now(session: &str, to: Place) -> Value {
+    let failed = |error: String| json!({"status": "failed", "to": to.as_str(), "error": error});
+    let Some(words) = move_words(session, to) else {
+        return failed("AutoCloud is gone with Cloud v1; move to local or cloud".to_owned());
+    };
+    let mut command = tokio::process::Command::new(crate::login_env::cmux_cli());
+    command.args(&words).kill_on_drop(true).stdin(std::process::Stdio::null());
+    let output = match tokio::time::timeout(MOVE_LIMIT, command.output()).await {
+        Err(_) => return failed(format!("`cmux {}` took over 21 minutes", words.join(" "))),
+        Ok(Err(e)) => return failed(format!("could not run cmux: {e}")),
+        Ok(Ok(output)) => output,
+    };
+    let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_owned();
+    let answer: Option<Value> = serde_json::from_slice(&output.stdout).ok();
+    if output.status.success() {
+        return json!({"status": "moved", "to": to.as_str(), "move": answer});
     }
+    let error = answer
+        .as_ref()
+        .and_then(|v| v["error"]["message"].as_str().or(v["message"].as_str()))
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            let err = said(&output.stderr);
+            if err.is_empty() { said(&output.stdout) } else { err }
+        });
+    failed(error)
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

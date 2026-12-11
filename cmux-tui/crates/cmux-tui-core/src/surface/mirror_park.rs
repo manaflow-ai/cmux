@@ -40,6 +40,10 @@ struct ParkedMirror {
     callbacks: Callbacks,
     title_changed: Arc<AtomicBool>,
     look: ParkedLook,
+    /// The OSC 133 phases at the park: the replay carries no marks, and a
+    /// respawn's pre-fill waits on a quiet, unviewed prompt, the very mirror
+    /// that parks (docs/program-resume.md).
+    prompt: ghostty_vt::PromptPhases,
 }
 
 /// What a look at the screen reads, written down at the park: nothing
@@ -209,6 +213,7 @@ impl TerminalMirror {
             callbacks: park.callbacks,
             title_changed: park.title_changed.clone(),
             look,
+            prompt: term.prompt_phases(),
         });
         // The terminal and its page pool are freed here, under the lock.
         *slot = None;
@@ -296,7 +301,7 @@ fn rebuild(mut parked: ParkedMirror) -> ghostty_vt::Result<Terminal> {
 
 /// A terminal with the parked screen and history, reporting to `callbacks`.
 fn build(parked: &ParkedMirror, callbacks: Callbacks) -> ghostty_vt::Result<Terminal> {
-    let ParkedMirror { replay, colors, geometry, scrollback, defaults, .. } = parked;
+    let ParkedMirror { replay, colors, geometry, scrollback, defaults, prompt, .. } = parked;
     let (geometry, defaults) = (*geometry, *defaults);
     let mut term = Terminal::new(geometry.cols, geometry.rows, *scrollback, callbacks)?;
     term.resize(
@@ -314,6 +319,7 @@ fn build(parked: &ParkedMirror, callbacks: Callbacks) -> ghostty_vt::Result<Term
         term.vt_write(&color_delta);
     }
     term.vt_write(&replay.pending_sequence);
+    term.carry_prompt_phases(*prompt);
     Ok(term)
 }
 

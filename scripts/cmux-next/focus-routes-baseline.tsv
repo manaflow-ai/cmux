@@ -47,9 +47,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/AddressBarView+Debug.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/AddressBarView+Drop.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/AddressBarView.swift	3
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/AddressField.swift	1
-Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/BrowserChromeTabState.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/ExtensionsMenu/ExtensionsMenuController.swift	2
-Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/ChiefPetHomes.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudProgressHost.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Dialog/CmuxDialogHost.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Dialog/CmuxDialogView.swift	2
@@ -64,9 +62,8 @@ Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/NativePopupContent+Comman
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/NativePopupContent+Keys.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/NativePopupContent.swift	3
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/NativePopupHost.swift	5
-Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/WindowOverlayHost+Modal.swift	8
+Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/WindowOverlayHost+Modal.swift	6
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/WindowOverlayHost+Mouse.swift	2
-Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/WindowOverlayHost+Present.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Text/ChromeLabel.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/ThemedFieldBox.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/WindowActivation.swift	3
@@ -81,7 +78,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextFilesUI/FilesPaneView+Actions.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextFilesUI/FilesPaneView+More.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextFilesUI/FilesPaneView.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextFilesUI/QuickLookSource.swift	1
-Packages/macOS/CmuxNext/Sources/CmuxNextFloating/ChiefPet/ChiefPetReplyPanel.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextFloating/QuickComposer/QuickComposerPanel.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextFocusUI/PrimaryInputPasteForwarder.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextHome/ChatColors/HomeChatColorsPanel.swift	1
@@ -239,7 +235,6 @@ webviews/src/pages/onboarding/ComputerUseStep.tsx	1
 webviews/src/pages/passwords/PasswordsPage.tsx	2
 webviews/src/pages/server-cards/add-machine/AddMachineCard.tsx	1
 webviews/src/pages/server-cards/server/ServerViews.tsx	2
-webviews/src/pages/settings/components/ChiefPetCard.tsx	1
 webviews/src/pages/settings/components/HostCards.tsx	1
 webviews/src/pages/settings/components/ProviderAccounts.tsx	1
 webviews/src/pages/settings/components/SearchField.tsx	2

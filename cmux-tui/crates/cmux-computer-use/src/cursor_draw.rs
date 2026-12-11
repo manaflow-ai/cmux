@@ -42,6 +42,40 @@ pub fn target(event: &CursorEvent) -> Option<Point> {
     }
 }
 
+/// The point the agent's pointer really acts at: a move, a click, a scroll,
+/// a drag's end. A look, typing, keys, a pause or a refusal names its
+/// window's center only as a place for a caption, not a place the agent
+/// points at: the cursor stays where it is for those, and never first
+/// appears there (#74466: every task's cursor popped up in the middle of
+/// the screen before its first real action).
+pub fn pointer_point(event: &CursorEvent) -> Option<Point> {
+    match event {
+        CursorEvent::Move { at, .. }
+        | CursorEvent::Click { at, .. }
+        | CursorEvent::Scroll { at, .. } => Some(*at),
+        CursorEvent::Drag { to, .. } => Some(*to),
+        CursorEvent::Typing { .. }
+        | CursorEvent::Keys { .. }
+        | CursorEvent::Look { .. }
+        | CursorEvent::Paused { .. }
+        | CursorEvent::Refused { .. }
+        | CursorEvent::Hide { .. } => None,
+    }
+}
+
+/// Where a cursor that is not on screen yet starts for an action at `at`:
+/// at the person's real pointer, from where it glides to `at` (as Codex's
+/// does), so it shows where a pointer really is and in the layer of the
+/// window it acts on, never at a made-up point. With no pointer to read, or
+/// the pointer already there, it appears at `at`. The first tip, and the
+/// glide's end when it glides.
+pub fn first_show(at: Point, pointer: Option<Point>) -> (Point, Option<Point>) {
+    match pointer {
+        Some(from) if from != at => (from, Some(at)),
+        _ => (at, None),
+    }
+}
+
 /// How long the cursor stays up with no event from any session, classic
 /// cmux's cursor feed freshness (`ComputerUseCursorFeed`): long enough to
 /// glide one cursor across the model's thinking between actions, short
@@ -81,7 +115,7 @@ impl Track {
             return Draw::Nothing;
         }
         self.active.insert(event.session().to_string());
-        match target(event) {
+        match pointer_point(event) {
             Some(at) => {
                 self.shown = true;
                 Draw::Glide(at)

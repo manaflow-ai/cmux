@@ -33,7 +33,9 @@ chmod +x "$tmp/bin/curl"
 
 export PATH="$tmp/bin:$PATH" FAKE_BUCKET="$tmp/bucket" FAKE_COUNT="$tmp/count" RUNNER_OS=Linux RUNNER_ARCH=X64
 export CI_CACHE_R2_PUBLIC_URL=https://pub.example CMUX_LAN_CACHE_SOCKET="$tmp/no-socket"
-unset GITHUB_OUTPUT CMUX_HOST_OBJECT_CACHE_MAX_GIB || true
+# A metal runner exports the store on its host (CMUX_HOST_OBJECT_CACHE): case 1 is the unset one, so the test unsets it
+# and sets its own from case 2 (run 47611179695 on #75305: "the store ran without CMUX_HOST_OBJECT_CACHE").
+unset GITHUB_OUTPUT CMUX_HOST_OBJECT_CACHE CMUX_HOST_OBJECT_CACHE_MAX_GIB || true
 
 downloads() { grep -c "/$1" "$FAKE_COUNT" 2>/dev/null || true; }
 fail() { echo "FAIL: $*"; exit 1; }

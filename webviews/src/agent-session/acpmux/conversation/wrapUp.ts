@@ -2,7 +2,7 @@
 // The agent calls it as the last step of a turn with `{recap, ask?, actions?}`. It arrives in the
 // transcript as an ordinary tool call; this reads it back out, so the turn draws it as the
 // next-step card (NextStepCard.tsx) under its answer, and drops the call's own row. Leo,
-// 2026-11-03, watching Claude Code Desktop's next-step box: "yo wtf i want this kind of feature in
+// 2026-11-03, watching Claude Code Desktop's next-step box: "yo i want this kind of feature in
 // cmux-next too". Reference: claude/web/october-recap-card (cmux-design-references).
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { isCmuxExec, readAnswer } from "./cmuxExec";

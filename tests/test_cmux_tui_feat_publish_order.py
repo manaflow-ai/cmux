@@ -546,6 +546,31 @@ def main():
         values.update({f"needs.{name}.result": "success" for name in tree_publishers})
         _check(not runs(all_jobs, "mark-tree-commits", values), f"a {ref} push marks nothing")
 
+    steps = {step.get("name"): step for step in all_jobs["publish-tree"]["steps"]}
+    early_names = [
+        "Publish the complete tree with the trusted helper",
+        "Verify the tree publication",
+        "Mark this commit's tree as ready for nightly-next",
+        "Ask the nightly-next tick to promote this commit",
+        "Publish the compatibility tree",
+        "Fail if the current tree did not verify",
+        "Verify the compatibility tree publication",
+        "Start the cmux-next tree jobs that waited for this tree",
+    ]
+    _check([name for name in steps if name in early_names] == early_names,
+           "the verified current tree can reach Nightly before the legacy copy publishes")
+    primary_upload, primary_verify, mark_step, tick_step, legacy_upload, fail_step, legacy_verify, _ = (
+        steps[name] for name in early_names
+    )
+    _check(primary_upload["run"] == legacy_upload["run"] and primary_verify["run"] == legacy_verify["run"]
+           and primary_upload["env"]["TREE_KEY_VERSION"] == "v2"
+           and legacy_upload["env"]["TREE_KEY_VERSION"] == "v2-legacy",
+           "both tree keys still use the same upload and CDN readback")
+    _check(all("steps.verify-tree-key.outcome == 'success'" in step["if"] for step in (mark_step, tick_step))
+           and primary_verify.get("continue-on-error") is True
+           and fail_step["if"] == "steps.verify-tree-key.outcome == 'failure'",
+           "a failed current-tree readback forbids early promotion and keeps the job red")
+
     # The run that ends unpublished still reports, whichever job would have published.
     notify = all_jobs["notify-unpublished-tree"]
     for name in tree_publishers:

@@ -50,7 +50,7 @@ fn target(cfg: &Config, name: &str, cli: Cli) -> anyhow::Result<Target> {
     let (argv, env) = match cli {
         Cli::Claude => (profile.argv.clone(), profile.env.clone()),
         Cli::Codex if crate::codex_app_server::is_profile_launch(&profile.argv) => {
-            crate::cli::harness_login::catalog_launch(cfg, name, profile)?
+            crate::harness_login::catalog_launch(cfg, name, profile)?
         }
         Cli::Codex => {
             let bin = profile
@@ -111,8 +111,8 @@ impl Hub {
         self.model_lists.live(harness)
     }
 
-    /// A Codex chat of `harness` reported its model choices (`listed`, from the Codex that runs
-    /// it). When they name a model its live list lacks, Codex changed under an unchanged
+    /// A Codex chat of `harness` reported its model choices. When they name a model
+    /// its live list lacks, Codex changed under an unchanged
     /// program: an update behind a launcher or wrapper script (npm's `codex.js`, whose size and
     /// mtime stay the same, or a `cmux-codex` that execs the real binary), which keeps the cache
     /// key, or a new server catalog. The list is probed again in the background, so a stale

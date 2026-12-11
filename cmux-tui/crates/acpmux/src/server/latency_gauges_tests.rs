@@ -18,8 +18,12 @@ fn hub(home: &Path) -> Arc<crate::hub::Hub> {
     cfg.store.mode = StoreMode::Local;
     // The home is the test's own: under a umask that leaves the tempdir group- or world-writable,
     // the store refuses it as a writable ancestor.
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // Windows has no mode bits to tighten (the store's writable-ancestor check is unix's).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
     let store = crate::store::open(&cfg.store, home).unwrap();
     crate::hub::Hub::new(cfg, store)
 }

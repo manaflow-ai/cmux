@@ -90,7 +90,7 @@ fi
 # follow_log FILE: prints FILE's lines as they come, each prefixed "reload-log: ", from a `tail` this script starts
 # (its PID in follow_pid). FILE starts empty, so only this run's lines show.
 follow_log() {
-  : > "$1" 2>/dev/null || true
+  { : > "$1"; } 2>/dev/null || true
   tail -n +1 -F "$1" 2>/dev/null > >(awk '{ print "reload-log: " $0; fflush() }') &
   follow_pid=$!
 }
@@ -101,6 +101,19 @@ unfollow_log() {
     wait "$follow_pid" 2>/dev/null || true
   fi
   follow_pid=""
+}
+# reload_app_path: extracts reload.sh's tagged app path from either its direct summary or the followed log's
+# `reload-log: ` prefix. The latter is what a retained measurement log records when the summary shares the build log.
+reload_app_path() {
+  awk '
+    /^(reload-log:[[:space:]]*)?App path:[[:space:]]*$/ {
+      if (getline <= 0) next
+      sub(/^reload-log:[[:space:]]*/, "")
+      sub(/^[[:space:]]+/, "")
+      path = $0
+    }
+    END { if (path != "") print path }
+  ' "$1"
 }
 # The controller stops a measurement that prints nothing for CMUX_CI_MEASURE_SILENT_MAX (45 min) as a
 # hung one. xcodebuild prints nothing while it compiles, so a slow build and a wedged build look the
@@ -183,7 +196,7 @@ if [[ -z "$app" ]]; then
   CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" ${reload_config[@]+"${reload_config[@]}"} 2>&1 | tee "$out/reload.log"
   unfollow_log
   trap 'heartbeat_stop' EXIT
-  app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/reload.log" | tail -n 1)"
+  app="$(reload_app_path "$out/reload.log")"
   if [[ -z "$app" || ! -d "$app" ]]; then
     echo "split-spring: the tagged reload printed no app path" >&2
     grep -E "error:|BUILD FAILED" "$out/reload.log" | head -n 60 >&2 || true

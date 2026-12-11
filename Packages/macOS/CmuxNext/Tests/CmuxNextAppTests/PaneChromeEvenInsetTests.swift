@@ -76,7 +76,7 @@ import Testing
     @Test(arguments: Density.allCases)
     func theTrailingButtonSitsOnThePanesTrailingControlColumn(density: Density) throws {
         defer { reset() }
-        load(.floating, density: density)
+        load(.shell, density: density)
         let toolbar = PaneToolbarView(frame: NSRect(x: 0, y: 0, width: 120, height: PaneChromeMetrics.current.resolvedStripHeight(scale: 2)))
         toolbar.show([PaneToolbarItem(id: "splitRight", title: "Split Right", symbol: "rectangle.split.2x1", shortcut: nil)])
         toolbar.layoutSubtreeIfNeeded()

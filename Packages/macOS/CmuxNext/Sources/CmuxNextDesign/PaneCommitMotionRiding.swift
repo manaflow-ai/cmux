@@ -1,32 +1,62 @@
 public import AppKit
 
-/// A view that can ride its pane's move at a split, a close or a zoom: it has its final size and place in the frame
-/// that shows the change, and while the pane's clip moves over it for a tenth of a second it shows no cut and no
-/// stretched frame. A terminal's host is one: its surface is drawn at the new size for that frame.
+/// Lifecycle hooks for a view whose picture another process draws (such as a terminal whose program repaints at the new
+/// grid) while its pane rides a split, close, zoom or unzoom move under Core Animation clipping.
 ///
-/// The marker is all a kind states. A kind with no marker does not ride: a change that would move its pane shows in
-/// one frame, as it does with the pane animations off.
+/// Every in-window pane view rides **by default** unless it reports ``PaneContentOwnWindow/drawsInOwnWindow`` `true`
+/// (an unhosted external child window) or has a degenerate area smaller than 1 pt (`< 1 pt` width or height). Views
+/// conform to this protocol only when they need begin/end notifications (``paneCommitMotionDidBegin()``,
+/// ``paneCommitMotionDidEnd()``). Each begin gets one end, in the frame that ends the motion; a second act begins only
+/// the content it moves that had not begun yet.
 @MainActor
-public protocol PaneCommitMotionRiding: NSView {}
+public protocol PaneCommitMotionRiding: NSView {
+    /// The move that begins in this frame is a zoom: the pane takes its whole screen. Called just before that move's
+    /// ``paneCommitMotionDidBegin()``; a split, a close and an unzoom do not call it.
+    func paneCommitMotionWillZoom()
+    /// The pane's move begins in this frame: its new size shows from here, under the moving clip.
+    func paneCommitMotionDidBegin()
+    /// The motion ended (or a change showed in one frame): the pane is at rest.
+    func paneCommitMotionDidEnd()
+}
+
+public extension PaneCommitMotionRiding {
+    func paneCommitMotionWillZoom() {}
+    func paneCommitMotionDidBegin() {}
+    func paneCommitMotionDidEnd() {}
+}
 
 public extension NSView {
-    /// Whether this pane content rides its pane's move now: the top view that shows in its content area and fills it
-    /// is a ``PaneCommitMotionRiding`` view, or the content has no area and is one itself. Views under the top one
-    /// are covered, and a hidden view (a parked tab) shows nothing. An area with another kind on top does not ride,
-    /// whatever its container is: what the area shows is what the moving clip would cut.
-    ///
-    /// An area that shows no view yet and has the ground of a terminal that comes next
-    /// (``PaneContentAreaView/waitingGround``: a split's new pane in its key's frame) rides: a flat ground has
-    /// nothing to cut, and the terminal's host comes into it at its final size.
+    /// The view of this pane content that rides its pane's move and hears its begin and end: the content itself, or the
+    /// top view that shows in its content area and fills it (``paneCommitMotionTop``). Nil: no lifecycle hooks.
     /// O(the area's views), no layout.
+    var paneCommitMotionRider: (any PaneCommitMotionRiding)? {
+        (self as? any PaneCommitMotionRiding) ?? (paneCommitMotionTop as? any PaneCommitMotionRiding)
+    }
+
+    /// Diagnostic reason this pane content opts out of commit-motion riding, or `nil` when it rides.
     ///
-    /// A riding view that shows content drawn in a window of its own (``PaneContentOwnWindow``: itself or a direct
-    /// subview, a cmux page on the Chromium engine) does not ride: the move's clip does not cut that window.
+    /// Riding is default-on for all in-window views with non-degenerate (`>= 1 x 1 pt`) area. Only unhosted own-window
+    /// content (``PaneContentOwnWindow/drawsInOwnWindow``) or degenerate `< 1 pt` areas opt out so silent 1-frame snaps
+    /// cannot sneak in unnoticed. O(the area's views), no layout.
+    var paneCommitMotionOptOutReason: String? {
+        guard let area = paneCommitMotionArea else {
+            guard bounds.width >= 1, bounds.height >= 1 else {
+                return "\(type(of: self)) (degenerate area \(Int(bounds.width))x\(Int(bounds.height)))"
+            }
+            return drawsInOwnWindowNow ? "\(type(of: self)) (draws in own window)" : nil
+        }
+        guard area.bounds.width >= 1, area.bounds.height >= 1 else {
+            return "\(type(of: area)) (degenerate area \(Int(area.bounds.width))x\(Int(area.bounds.height)))"
+        }
+        if let top = paneCommitMotionTop {
+            return top.drawsInOwnWindowNow ? "\(type(of: top)) (draws in own window)" : nil
+        }
+        return area.drawsInOwnWindowNow ? "\(type(of: area)) (draws in own window)" : nil
+    }
+
+    /// Whether this pane content rides its pane's move now (default-on unless ``paneCommitMotionOptOutReason`` is non-nil).
     var paneRidesCommitMotion: Bool {
-        guard let area = paneCommitMotionArea else { return self is any PaneCommitMotionRiding && !drawsInOwnWindowNow }
-        guard area.bounds.width >= 1, area.bounds.height >= 1 else { return false }
-        guard let top = paneCommitMotionTop else { return area.waitingGround != nil }
-        return top is any PaneCommitMotionRiding && !top.drawsInOwnWindowNow
+        paneCommitMotionOptOutReason == nil
     }
 
     /// Whether this view, or a shown direct subview of it, draws in a window of its own now (``PaneContentOwnWindow``).
@@ -37,7 +67,7 @@ public extension NSView {
     }
 
     /// This pane content's area: the view itself, or its first direct subview that is one.
-    private var paneCommitMotionArea: PaneContentAreaView? {
+    internal var paneCommitMotionArea: PaneContentAreaView? {
         if let area = self as? PaneContentAreaView { return area }
         return subviews.lazy.compactMap { $0 as? PaneContentAreaView }.first
     }

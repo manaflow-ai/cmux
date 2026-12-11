@@ -13,7 +13,8 @@
 //! The budget, `ACPMUX_SESSION_STORE_MB` in the daemon's env (0 turns it off), defaults to an
 //! eighth of the session's disk budget (`session_budget::disk_default`) between [`FLOOR`] and
 //! [`CEILING`]: 1 GiB on an 8 GiB-per-lane host, 9x the largest chat measured. Every [`TICK`]
-//! `hub/session_budget_watch.rs` measures each loaded chat's store, bounded ([`MAX_SESSIONS`],
+//! `hub/session_budget_watch.rs` measures each loaded chat's store on macOS and Linux,
+//! bounded ([`MAX_SESSIONS`],
 //! [`MAX_FILES`]); a chat past its budget
 //! - is told once in its chat, and again each time it doubles from there ([`Watch::apply`]);
 //! - has its sealed log segments compressed, losslessly, through the cold segment move
@@ -22,13 +23,16 @@
 //!   that part off). Nothing a person reads is deleted: the transcript stays whole.
 //!
 //! `daemon.log` is capped already (`daemon/log_cap.rs`), and so is a background task's output.
-#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#![cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
+
+/// Platforms where the daemon runs the store watchdog.
+pub(crate) const SUPPORTED: bool = cfg!(any(target_os = "linux", target_os = "macos"));
 
 /// How often the store is measured: a chat's log grows megabytes an hour, not a second.
 pub(crate) const TICK: Duration = Duration::from_secs(300);

@@ -1,0 +1,11 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 24e0707a012de8c026173eca391a81edc034549abf46d878ddfd6ec2bfbfc1a9 # shrinks to steps = [Move { mac: 0, at: 0, to: 0, into_group: false }, Drop { mac: 0 }, Pin { mac: 0, at: 0 }]
+cc d081ade0de1803fbe5324329059adae570f530ad341f872ec2116200917df150 # shrinks to steps = [Move { mac: 0, at: 0, to: 0, into_group: false }, Move { mac: 0, at: 0, to: 0, into_group: false }, MacFold { mac: 0, at: 0, folded: true }]
+cc 1dcb0c93adaedb360c58e89664579017fcc0df0cf470123c7997d1367fbec836 # shrinks to steps = [MacFold { mac: 0, at: 0, folded: true }, Move { mac: 0, at: 0, to: 0, into_group: false }]
+cc 08e3634b94ed15a4e894616092e900eaed12bc82fdf864e2c3bc62a4cf2bf2f3 # shrinks to steps = [Move { mac: 0, at: 0, to: 0, into_group: false }, Shape { mac: 1, at: 28 }, Prepare, Close { mac: 1, at: 38 }, Frame]
+cc 090a8ca7e7084d6212625e9260b61412710d25630553079c0e83ddd19484c1d6 # shrinks to steps = [Close { mac: 1, at: 0 }, Open { mac: 1, adopt: false }, Close { mac: 0, at: 0 }, Prepare, Close { mac: 1, at: 4 }, Frame]

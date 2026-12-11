@@ -51,6 +51,9 @@ pump counters (pump_runs, pump_ms, pump_long, pump_now_req, pump_delayed_req), i
 trk_occl_reads, trk_clip_builds, trk_clip_hits, trk_clip_ms, trk_posts, trk_skips; None on builds without them), of the page's own animation
 frames (page_frames), of `debug.layers` divider catcher panel updates and child window reorders (catcher_updates, reorders), and
 the fork geometry posts per moving frame (posts_per_frame). A layout whose page never runs fails one row and is skipped.
+The report's `in_tree` is the app's page mode (`debug.cef` `in_tree`, in_tree_mode.py), read once the first Chromium
+page runs: `on` (in-tree pages, the default), `off`, or `unsupported_fork: ...` (an engine before fork API 39 keeps
+child-window pages). This script keeps the mode the app was launched with.
 
 Usage: pane-perf-terminal.py --tag <tag> --app PATH [--layouts 1x2,4x2,6x5] [--browser]
        [--browser-engine chromium|webkit]
@@ -108,6 +111,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bench_launch import BenchApp, LaunchError  # noqa: E402  the shared GUI launch (session check, failure report)
 import bench_background  # noqa: E402  background daemon CPU per round (a reader drops a round over its limit)
 from state_wait import wait_stable, wait_until  # noqa: E402
+import in_tree_mode  # noqa: E402  the page mode the report records
 
 
 def _readable(fds, timeout=None):
@@ -1006,6 +1010,8 @@ def main():
             row(f"{name}: the layout was built" if name == "stress" else f"{name}: the Chromium page runs (--browser)", "the STRESS shape" if name == "stress" else "window.__frames counting", problem, False)
             UNMEASURED.append(name)
             continue
+        if opts.browser and opts.browser_engine == "chromium" and "in_tree" not in report:
+            report["in_tree"] = in_tree_mode.read(rpc)  # the page ran, so the engine has said whether pages are in tree
         state = window_state()
         if not state["window_key"]:
             state = activate(APP)  # another app took the front since the last layout

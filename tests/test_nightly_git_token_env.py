@@ -40,6 +40,7 @@ import yaml
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
@@ -130,7 +131,7 @@ class HeaderTest(unittest.TestCase):
         github_env.write_text("")
         result = subprocess.run(["bash", "-e", "-c", the_step()["run"]], cwd=self.temp, capture_output=True, text=True,
                                 env={**self.env, "FETCH_TOKEN": TOKEN, "GITHUB_ENV": str(github_env),
-                                     "GITHUB_SERVER_URL": self.url})
+                                     "GITHUB_SERVER_URL": self.url}, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 0, result.stderr)
         header = base64.b64encode(f"x-access-token:{TOKEN}".encode()).decode()
         self.assertIn(f"::add-mask::{header}", result.stdout)

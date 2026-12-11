@@ -42,8 +42,8 @@ fn git_globals(args: &[String]) -> Option<(Vec<String>, Vec<String>, usize)> {
             | "--literal-pathspecs"
             | "--no-optional-locks"
             | "--no-lazy-fetch" => i += 1,
-            _ if a.starts_with("-c") && a.len() > 2 => {
-                configs.push(a[2..].to_owned());
+            _ if a.strip_prefix("-c").is_some_and(|c| !c.is_empty()) => {
+                configs.push(a.strip_prefix("-c").unwrap_or_default().to_owned());
                 i += 1;
             }
             _ if a.starts_with('-') => return None,
@@ -282,8 +282,10 @@ pub fn history_scan(sub: &str, rest: &[String]) -> bool {
             v.parse().ok()
         } else if let Some(v) = a.strip_prefix("-n").filter(|v| !v.is_empty()) {
             v.parse().ok()
-        } else if a.len() > 1 && a.starts_with('-') && a[1..].bytes().all(|b| b.is_ascii_digit()) {
-            a[1..].parse().ok()
+        } else if let Some(v) =
+            a.strip_prefix('-').filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+        {
+            v.parse().ok()
         } else {
             None
         };

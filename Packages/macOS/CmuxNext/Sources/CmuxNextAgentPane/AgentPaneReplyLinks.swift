@@ -145,6 +145,24 @@ public nonisolated struct AgentPaneReplySite: Equatable, Sendable {
         case .inspectPullRequest(let url, let cached):
             return respondToPullRequest(url, cached: cached)
         case .openIn(let url, let browserId):
+            if browserId == "default" {
+                guard consumeGesture() else { return AgentPaneModel.replyFailure(.gestureRequired) }
+                guard let preferred = browsers.defaultApplication(for: url) else {
+                    return AgentPaneModel.replyFailure(.openFailed)
+                }
+                let preferredID = Bundle(url: preferred)?.bundleIdentifier
+                let ownID = choices.ownBundle.flatMap { Bundle(url: $0)?.bundleIdentifier }
+                let isCmux = preferred.standardizedFileURL == choices.ownBundle?.standardizedFileURL
+                    || (preferredID != nil && preferredID == ownID)
+                if isCmux {
+                    guard let openInCmux, openInCmux(url) else { return AgentPaneModel.replyFailure(.openFailed) }
+                    return AgentPaneReply.success()
+                }
+                guard browsers.openInForeground(url, withApplicationAt: preferred) else {
+                    return AgentPaneModel.replyFailure(.openFailed)
+                }
+                return AgentPaneReply.success()
+            }
             if browserId == "cmux" {
                 guard consumeGesture() else { return AgentPaneModel.replyFailure(.gestureRequired) }
                 guard let openInCmux, openInCmux(url) else { return AgentPaneModel.replyFailure(.openFailed) }
@@ -207,8 +225,10 @@ extension AgentPaneModel {
             var places: [String: Any] = [:]
             for path in paths {
                 let image = AgentPaneReplyPaths.isImagePath(path)
+                // A video is placed as `media.load` reads it: with the image roots (a screen
+                // recording on the Desktop or in /tmp plays inline, as a screenshot there shows).
                 let resolved: AgentPaneReplyPaths.Resolved? = if let resolver {
-                    image ? resolver.resolveImage(path) : resolver.resolve(path)
+                    resolver.resolveShown(path)
                 } else {
                     remoteChat && image ? AgentPaneReplyPaths.Resolved(place: .root, path: path, isFolder: false) : nil
                 }
@@ -241,14 +261,15 @@ extension AgentPaneModel {
                     "outsideRoots": setting.outsideRoots.rawValue, "remoteImages": setting.remoteImages.rawValue,
                     "supportsFileLine": true,
                     "clickFreeImageHosts": AgentPaneSafeFetch.clickFreeImageHosts.sorted(),
+                    "clickFreeMediaSources": AgentPaneSafeFetch.clickFreeMediaSources,
                 ],
             ])
         case .openPath(let path, let line):
             return Self.replyResult(await openReplyPath(path, line: line))
         case .loadImage(let src, let auto):
             return await loadReplyImage(src, auto: auto)
-        case .loadMedia(let src):
-            return await loadReplyMedia(src)
+        case .loadMedia(let src, let auto):
+            return await loadReplyMedia(src, auto: auto)
         case .videoInfo(let src):
             return await videoInfo(src)
         case .videoProbes(let src):
@@ -270,7 +291,7 @@ extension AgentPaneModel {
             return open() ? AgentPaneReply.success() : Self.replyFailure(.openFailed)
         case .listBrowsers, .inspectPullRequest, .openIn:
             // A Cloud chat's sign-in page opens on the Sign in click that started its login.
-            let signInPage: URL? = if case .openIn(let url, "cmux") = request { url } else { nil }
+            let signInPage: URL? = if case .openIn(let url, let browserId) = request, browserId == "cmux" || browserId == "default" { url } else { nil }
             return replyLinks.respond(toCard: request, consumeGesture: {
                 signInPage.map(transport.takeSignInPage) == true || transport.gestures.consume()
             }, openInCmux: onOpenPreview)
@@ -287,7 +308,7 @@ extension AgentPaneModel {
         // `agentPane.links.outsideRoots` says: its path opens on that machine, or not at all.
         guard !chatIsElsewhere else { return await openMachinePath(text) }
         let paths = replyPaths()
-        let resolved = AgentPaneReplyPaths.isImagePath(text) ? paths.resolveImage(text) : paths.resolve(text)
+        let resolved = paths.resolveShown(text)
         guard let resolved else { return .failure(.pathInvalid) }
         switch resolved.place {
         case .denied: return .failure(.pathDenied)
