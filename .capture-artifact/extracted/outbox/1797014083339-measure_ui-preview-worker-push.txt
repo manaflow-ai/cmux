@@ -1,0 +1,3 @@
+UI preview of your push 41f1accfac44 (lane/palette-capture-settle), before faca6488f873 and after, from the resident preview worker on aws-m4pro-8:
+- swift palette-commands (no visible change): before http://preview-worker.invalid:8765/looks/aa76c43e9574c87ee434ba55a0629941/before/swift-palette-commands.png  after http://preview-worker.invalid:8765/looks/aa76c43e9574c87ee434ba55a0629941/after/swift-palette-commands.png
+Read one: d=$(mktemp -d) && curl -s -o "$d/ui-preview-41f1accfac44.png" URL, then open it (tailnet only).

@@ -1,0 +1,79 @@
+{
+ "host": "aws-m4pro-8",
+ "warm": {
+  "tip": "e1775e3c9ac6a4fb82facfaafe9f33a524250335",
+  "stages": {
+   "clone": 11.966,
+   "swift": 177.147,
+   "swift_cmux-ui-home": 57.888,
+   "swift_cmux-ui-agentpane": 17.118,
+   "swift_cmux-ui-screen": 27.742,
+   "swift_cmux-ui-browser": 56.992,
+   "swift_cmux-ui-layout": 15.306,
+   "swift_cmux-ui-settings": 23.136,
+   "swift_cmux-ui-cloud": 20.727,
+   "swift_cmux-ui-actions": 14.674,
+   "swift_cmux-ui-accounts": 68.06,
+   "swift_cmux-ui-palette": 0.0,
+   "swift_cmux-ui-terminal": 0.0
+  },
+  "errors": [
+   "swift cmux-ui-palette: Prototypes/UiLayerHost has no cmux-ui-palette at this commit",
+   "swift cmux-ui-terminal: Prototypes/UiLayerHost has no cmux-ui-terminal at this commit"
+  ],
+  "wall_s": 492.23
+ },
+ "looks": [
+  {
+   "repo": "manaflow-ai/cmux",
+   "head_sha": "41f1accfac44fe24d4d0e1b08a34e76ed13c8a82",
+   "base_sha": "faca6488f873542a9183d14266b1e2898c2a8943",
+   "branch": "lane/palette-capture-settle",
+   "pushed_at": "2026-12-11T18:33:23.553Z",
+   "ui_files": [
+    "Packages/macOS/CmuxNext/Sources/CmuxNextPalette/PaletteUiScene.swift"
+   ],
+   "recipient": "measure/ui-preview-worker-push",
+   "recipient_host": "measure",
+   "posted_at": "2026-12-11T18:34:43.339Z",
+   "scenes": [
+    {
+     "scene": "palette-commands",
+     "kind": "swift",
+     "before": "http://preview-worker.invalid:8765/looks/aa76c43e9574c87ee434ba55a0629941/before/swift-palette-commands.png",
+     "after": "http://preview-worker.invalid:8765/looks/aa76c43e9574c87ee434ba55a0629941/after/swift-palette-commands.png",
+     "changed": false
+    }
+   ],
+   "worker": "aws-m4pro-8",
+   "started_at": "2026-12-11T18:33:23.553Z",
+   "synthetic": true,
+   "plan": {
+    "swift": [
+     "palette-commands"
+    ],
+    "web": false,
+    "needs_build": [],
+    "nothing": []
+   },
+   "before_cached": {
+    "swift": false
+   },
+   "look": "aa76c43e9574c87ee434ba55a0629941",
+   "sent_to": "measure/ui-preview-worker-push",
+   "stages": {
+    "queue": 0.0,
+    "plan": 0.0,
+    "fetch": 1.476,
+    "swift_before": 62.085,
+    "swift_after": 16.223,
+    "swift_wait": 78.307,
+    "publish": 0.001,
+    "send": 0.0
+   },
+   "before_s": 62.085,
+   "push_to_post_s": 79.786,
+   "kind": "swift"
+  }
+ ]
+}
