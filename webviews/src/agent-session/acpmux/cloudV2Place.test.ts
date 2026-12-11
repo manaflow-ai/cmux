@@ -204,5 +204,5 @@ test("a chat its caller knows is the bridge's never reads the app's place", () =
   // The bridge's word of a moved chat rides along.
   expect(
     cloudV2PlaceOf(appPlace, "b1", false, { onBridge: true, moved: { place: "local", policy: "here" } }),
-  ).toMatchObject({ mode: "local", at: "local", modes: ["local", "cloud"] });
+  ).toMatchObject({ mode: "local", at: "local", modes: ["local", "cloud", "auto"] });
 });
