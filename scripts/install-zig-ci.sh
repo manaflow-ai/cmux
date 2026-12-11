@@ -749,19 +749,17 @@ install_zig_with_sudo() {
     echo "zig ${ZIG_REQUIRED} is already installed at ${install_root}; using it"
   else
     local staged="${install_root}.staging.$$"
-    sudo -n rm -rf "$staged"
     # ZIG_DIR is this run's own scratch copy: move it (a rename on one filesystem) rather than copy it file by
     # file (`sudo cp -R` took 5 min on a slow Freestyle disk, 2026-11-25), then make it root's as a copy was.
     if ! sudo -n mv "$ZIG_DIR" "$staged"; then
       sudo -n rm -rf "$staged"
       sudo -n cp -R "$ZIG_DIR" "$staged"
     fi
-    # Owned by whoever sudo runs as (root on a runner), as `sudo cp -R` left it. Every call takes -n: one that
+    # Root's (0:0 on Linux and macOS), as `sudo cp -R` left it. Every call takes -n: one that
     # would ask a password fails at once rather than waiting on a terminal the job has not got.
-    sudo -n chown -R "$(sudo -n id -u):$(sudo -n id -g)" "$staged"
+    sudo -n chown -R 0:0 "$staged"
     if [ -e "$install_root" ] && ! zig_tree_is_complete "$install_root"; then
       local aside="${install_root}.broken.$$"
-      sudo -n rm -rf "$aside"
       if sudo_rename_into_place "$install_root" "$aside"; then
         sudo -n rm -rf "$aside"
       fi
@@ -772,12 +770,8 @@ install_zig_with_sudo() {
     fi
     sudo -n rm -rf "$staged"
   fi
-  if [ -L "${lib_dir}/zig" ] || [ ! -e "${lib_dir}/zig" ]; then
-    sudo -n ln -sfn "${install_root}/lib" "${lib_dir}/zig"
-  else
-    sudo -n rm -rf "${lib_dir}/zig"
-    sudo -n ln -sfn "${install_root}/lib" "${lib_dir}/zig"
-  fi
+  # Always a symlink this script made: replaced in one step (-n: never followed into the old tree).
+  sudo -n ln -sfn "${install_root}/lib" "${lib_dir}/zig"
   # Zig 0.16 on Linux can derive lib_dir from the invoked /usr/local/bin/zig
   # symlink instead of the target executable. A wrapper pins the library root
   # explicitly while keeping the content-addressed install under /usr/local/lib.
