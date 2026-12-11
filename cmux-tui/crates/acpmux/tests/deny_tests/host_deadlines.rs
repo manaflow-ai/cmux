@@ -5,7 +5,6 @@
 //! start has no deadline: `host_start_wave.rs`.
 #![cfg(unix)]
 
-use crate::daemon_env;
 // This process starts no agent.
 
 use acpmux::agent_host::link::{self, Connect};
