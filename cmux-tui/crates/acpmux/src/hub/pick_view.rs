@@ -30,7 +30,7 @@ impl Hub {
         let request: crate::pick_rule::Request = serde_json::from_value(params.clone())
             .map_err(|e| RpcError::invalid_params(format!("pick/next: {e}")))?;
         let key = self as *const Hub as usize;
-        let (outcome, save) = {
+        let outcome = {
             let mut all = MEMORY.lock().unwrap_or_else(|e| e.into_inner());
             let kept = all.entry(key).or_default();
             if !kept.loaded {
@@ -42,12 +42,13 @@ impl Hub {
                 &request.change,
                 &request.offers,
             );
-            let save = kept.file.clone().map(|file| (file, kept.memory.to_saved()));
-            (outcome, save)
+            // Persist in the same order as the memory mutations. Releasing the lock here
+            // would let two RPCs race on the temporary file or publish an older snapshot last.
+            if let Some(file) = &kept.file {
+                save_pick_memory(file, &kept.memory.to_saved());
+            }
+            outcome
         };
-        if let Some((file, saved)) = save {
-            save_pick_memory(&file, &saved);
-        }
         serde_json::to_value(outcome).map_err(|e| RpcError::internal(e.to_string()))
     }
 
