@@ -725,25 +725,32 @@
    "27.0": true
   },
   "NSPopUpButton call:addItem/1": {
-   "27.0.1": true
+   "27.0.1": true,
+   "27.0": true
   },
   "NSPopUpButton call:addItems/1": {
-   "27.0.1": true
+   "27.0.1": true,
+   "27.0": true
   },
   "NSPopUpButton call:insertItem/2:at": {
-   "27.0.1": true
+   "27.0.1": true,
+   "27.0": true
   },
   "NSPopUpButton call:removeAllItems/0": {
-   "27.0.1": true
+   "27.0.1": true,
+   "27.0": true
   },
   "NSPopUpButton call:select/1": {
-   "27.0.1": true
+   "27.0.1": true,
+   "27.0": true
   },
   "NSPopUpButton call:selectItem/1": {
-   "27.0.1": true
+   "27.0.1": true,
+   "27.0": true
   },
   "NSPopUpButton call:synchronizeTitleAndSelectedItem/0": {
-   "27.0.1": true
+   "27.0.1": true,
+   "27.0": true
   },
   "NSPopUpButton call:viewDidChangeEffectiveAppearance/0": {
    "26.5.2": true,
@@ -1863,10 +1870,12 @@
    "26.6": true
   },
   "NSWindow call:miniaturize/1": {
-   "27.2.1": true
+   "27.2.1": true,
+   "27.0": true
   },
   "NSWindow call:performClose/1": {
-   "27.2.1": true
+   "27.2.1": true,
+   "27.0": true
   },
   "NSWindow call:performKeyEquivalent/1": {
    "26.5.2": true,
@@ -1877,10 +1886,12 @@
    "26.6": true
   },
   "NSWindow call:performMiniaturize/1": {
-   "27.2.1": true
+   "27.2.1": true,
+   "27.0": true
   },
   "NSWindow call:performZoom/1": {
-   "27.2.1": true
+   "27.2.1": true,
+   "27.0": true
   },
   "NSWindow call:removeChildWindow/1": {
    "27.0.1": true,
@@ -1932,7 +1943,8 @@
    "26.6": true
   },
   "NSWindow call:toggleFullScreen/1": {
-   "27.2.1": true
+   "27.2.1": true,
+   "27.0": true
   },
   "NSWindow call:zoom/1": {
    "27.0": true,

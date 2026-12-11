@@ -503,8 +503,17 @@ pub(super) fn spawn_watchdog(name: &str) {
     cmd.args(["app", "try", WATCH_VERB, name, "--ttl", &ttl.to_string()])
         .stdin(cmux_process::Stdio::null())
         .stdout(cmux_process::Stdio::null())
-        .stderr(cmux_process::Stdio::null());
-    let _ = cmd.spawn();
+        .stderr(cmux_process::Stdio::null())
+        // Its own session: the `cmux app try` that started it, and the terminal or ssh session
+        // that ran that, end long before the try does; a SIGHUP must not take the watchdog along.
+        .new_session();
+    // Detached: a cmux_process Child that is dropped ends its process, so `let _ = cmd.spawn()`
+    // killed every watchdog at once and no side try was ever ended by its idle TTL or its lane
+    // ending (2026-12-10: a try whose checkout was gone ran 15 h on a display worker, its windows
+    // over every look's app).
+    if let Ok(mut child) = cmd.spawn() {
+        child.detach("the side try's watchdog outlives the `cmux app try` that starts it");
+    }
 }
 
 pub(super) fn run(global: &GlobalArgs, action: &Action) -> i32 {

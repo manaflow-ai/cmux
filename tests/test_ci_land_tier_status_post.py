@@ -352,6 +352,31 @@ class LandTierStatusPost(unittest.TestCase):
         self.assertIn("steps.land-status-token.outputs.token", post["env"]["APP_TOKEN"])
 
 
+class LintRefusedHeadPostsRed(unittest.TestCase):
+    """cmux#79035 (2026-12-11): the workflow start lint failed every router run at 4a1fee466346, the route never ran,
+    and cmux/land-tier stayed the cheap tier's pending while land-judge waited. Before: no step posted on that path."""
+
+    run_post = LandTierStatusPost.run_post
+    STEP = "Post the land tier red when the workflow start lint refuses the head"
+
+    def test_a_lint_refused_head_gets_a_red_land_tier(self) -> None:
+        red = step(self.STEP)
+        self.assertIn("failure()", red["if"])
+        self.assertIn("steps.workflow-start-lint.outcome == 'failure'", red["if"])
+        self.assertEqual(step("A change to a workflow adds no actionlint syntax finding")["id"], "workflow-start-lint")
+        self.assertEqual(red["env"]["STATE"], "failure")
+        self.assertLessEqual(len(red["env"]["DESC"]), 140)
+        self.assertEqual(red["run"], step("Post the land tier status")["run"])
+
+    def test_it_posts_failure_with_the_reason(self) -> None:
+        red = step(self.STEP)
+        code, calls, out = self.run_post("", fail="", state="failure", script=red["run"], desc=red["env"]["DESC"])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(calls), 1, calls)
+        self.assertIn("state=failure", calls[0])
+        self.assertIn("workflow start lint", calls[0])
+
+
 class CompileFreeLandTier(unittest.TestCase):
     """Leo, 2026-12-08: "Ok then we should make things obvious/not have it be needed when it won't need a compile".
     cmux#77413 (two scripts/measure files) waited on the cheap tier's pending with no job left to run."""

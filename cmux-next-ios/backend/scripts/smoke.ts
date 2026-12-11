@@ -161,7 +161,9 @@ p.ws.send(JSON.stringify({ type: "signal", to: phoneId, from: phoneId, sessionId
 check("self-signal refused", (await p.wait((f) => f.type === "error" && f.code === "not_owner"))?.code === "not_owner")
 
 m.ws.close(1000, "smoke done")
-const off = await p.wait((f) => f.type === "presence" && f.mac?.deviceId === macId && f.mac.online === false)
+// The Mac's socket closed without a `going_offline`, so the hub holds the word for OFFLINE_GRACE_MS (8 s by
+// default, team-hub.ts) in case it reconnects: offline is heard after that, not at once.
+const off = await p.wait((f) => f.type === "presence" && f.mac?.deviceId === macId && f.mac.online === false, 14_000)
 check("presence offline", !!off, off?.mac?.lastSeenAt ? "lastSeenAt set" : "")
 check("offline presence preserves model", off?.mac?.kind === "mac-studio")
 for (const path of ["/v1/me/macs", `/v1/teams/${teamId}/macs`]) {

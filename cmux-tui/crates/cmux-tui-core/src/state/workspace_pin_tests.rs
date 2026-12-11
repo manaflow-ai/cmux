@@ -227,3 +227,80 @@ fn a_stored_pin_inside_a_group_is_kept_when_the_daemon_opens_again() {
     assert_eq!(row(&mux, &left)["group_id"], Value::Null);
     mux.shutdown();
 }
+
+/// Every personal row in personal order: the workspace's public id (its key when it has
+/// none) and whether it is in a group.
+fn personal_rows(mux: &Arc<Mux>) -> Vec<(String, bool)> {
+    mux.read_registry_state(|connection| {
+        let mut statement = connection.prepare(
+            "SELECT workspace_key, group_id IS NOT NULL FROM personal_workspaces
+             ORDER BY position, session_id, workspace_key",
+        )?;
+        let rows = statement
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.into_iter()
+            .map(|(key, grouped)| {
+                let id = super::values::workspace_public_id_for_key(connection, &key)?;
+                Ok((id.unwrap_or(key), grouped))
+            })
+            .collect()
+    })
+    .unwrap()
+}
+
+/// Classic import's order (ClassicUpgradeSimulationTests.groupedPinsKeepTheirSavedOrderBeforeUnpinnedMembers):
+/// each workspace is pinned first, then placed right after its group's last member in
+/// the personal order, with loose rows between the members. Pinned members list first;
+/// both the pinned and the unpinned members keep the order they were placed in.
+#[test]
+fn group_members_placed_after_a_pin_keep_their_order() {
+    let session = Session::new("pin-in-group-import-order");
+    let mux = session.open();
+    let group =
+        mutate(&mux, "workspace_group.create", json!({"name": "Work"}), "group")["id"].clone();
+    let saved = [
+        ("member first", true, false),
+        ("loose first", false, false),
+        ("pin first", true, true),
+        ("member second", true, false),
+        ("loose second", false, false),
+        ("pin second", true, true),
+    ];
+    for (name, member, pinned) in saved {
+        let workspace = empty_workspace(&mux, name);
+        if pinned {
+            mutate(
+                &mux,
+                "workspace.update",
+                json!({"workspace": workspace, "pinned": true}),
+                &format!("pin-{name}"),
+            );
+        }
+        let place = if member {
+            // The app's index: right after the group's last member among the other rows
+            // (PersonalStore.index(afterLastMemberOf:)).
+            let others: Vec<(String, bool)> =
+                personal_rows(&mux).into_iter().filter(|(id, _)| *id != workspace).collect();
+            let index = others.iter().rposition(|(_, grouped)| *grouped).map(|at| at + 1);
+            let mut place = json!({"workspace": workspace, "group": group});
+            if let Some(index) = index {
+                place["index"] = json!(index);
+            }
+            place
+        } else {
+            // A loose one leaves the group its create put it in, as the import does (#37161).
+            json!({"workspace": workspace, "group": null})
+        };
+        mutate(&mux, "workspace.place", place, &format!("place-{name}"));
+    }
+    let shown: Vec<String> = read(&mux, "workspace.list", json!({}))
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["group_id"] == group)
+        .map(|row| row["name"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(shown, ["pin first", "pin second", "member first", "member second"]);
+    mux.shutdown();
+}

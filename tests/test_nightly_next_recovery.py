@@ -316,6 +316,12 @@ RECOVERED = dict(
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_one_job_paths_pass_the_single_arm64_variant(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        anchor = text.split("      - &one-paths\n", 1)[1].split("      - *x55\n", 1)[0]
+        self.assertIn("VARIANTS: '[\"arm64\"]'", anchor)
+        self.assertNotIn("VARIANTS: ${{ needs.decide.outputs.variants }}", anchor)
+
     def test_recovery_jobs_run_only_for_published_nightly_next(self):
         jobs = workflow()["jobs"]
         for name in ("find-nightly-next-recovery", "recover-nightly-next-notarization"):
@@ -521,7 +527,7 @@ class FailureIssueTests(unittest.TestCase):
         publish_outputs = {f"publish_{key}": value for key, value in published.items()}
         # The loop run: published-build passes its own jobs through (run_tail false), and the rest of the tail skips.
         push = {name: outcome[name] for name in self.PUSH_JOBS}
-        push["nightly-next-one"] = "skipped"  # NIGHTLY_NEXT_ONE_JOB unset
+        push["nightly-next-one"] = "skipped"  # explicit NIGHTLY_NEXT_ONE_JOB=off
         push["early-nightly-webviews"] = "skipped"  # one-job mode only
         push["admit-nightly-next-source"] = "skipped"  # one-job mode only (decide.one_job == 'true')
         push.update(dict.fromkeys(self.TAIL_JOBS, "skipped"))

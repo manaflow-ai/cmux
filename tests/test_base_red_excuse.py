@@ -1324,8 +1324,6 @@ class GlaedaKeptLog(unittest.TestCase):
     # nothing (cmux#41244's replay: about 150 reads, stopped at 51 runs).
     UNCACHED_LOG_READERS = {
         "base_red_checks.py": "runs in the push workflow with the Actions token (urllib), where no glaeda-gh is",
-        "cmux_tui_artifacts_retry.py": "not switched yet (#64998 reads a failed build leg's log before a rerun): "
-                                       "follow-up to the glaeda job-log cache",
         "ci_receipt.py": "verifies a receipt: it reads the log of a passed job, and glaeda-gh keeps the logs of "
                          "failed jobs only; GitHub is the signer, so the log must come from the Actions API itself",
         "cmux_next_tree_notify.py": "not switched yet: follow-up to the glaeda job-log cache",
@@ -17456,9 +17454,10 @@ SCANNERS = {
                                               excuse.step_owners(f.job, f.flood, **UNKNOWN)),
     "failed_steps_log._live_red": lambda f: excuse._live_red(f.lines, 0, len(f.lines), opened=True),
     # A step header the runner printed with secrets masked (`***`), fitted to the workflow's header: one `***` per
-    # log line, so the walk finds each part once; and the same with a last part that never fits.
+    # log line, so the walk finds each part once. Exercise both no-fit tails used by the base and #76089.
     "failed_steps_log._header_fits": lambda f: (excuse.steps_log._header_fits("***".join(f.raw), f.log, True),
-                                                excuse.steps_log._header_fits("***".join(f.raw) + "~", f.log, True)),
+                                                excuse.steps_log._header_fits("***".join(f.raw) + "~", f.log, True),
+                                                excuse.steps_log._header_fits(f.log + "***", f.log, True)),
     "failed_steps_log._lead": lambda f: excuse.steps_log._lead(f.lines, f.raw, len(f.lines) - 1, 0),
     "failed_steps_log._one_to_one_starts": lambda f: excuse._one_to_one_starts(
         [s for s in f.job["steps"]], f.raw, f.lines, f.windows, excuse.STEP_NAMES_UNKNOWN),
@@ -18409,7 +18408,10 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "cmux-next-size-budget.yml",
             # The workflow start lint outside pr-router (scripts/ci/workflow_start_lint.py): red only on a finding the
             # change adds over its base.
-            "workflow-file-lint.yml"),
+            "workflow-file-lint.yml",
+            # Simulates nightly.yml's job graph and lints it (scripts/nightly-sim): reads the pull request's own tree,
+            # no cmux-infra overlay, so a red is the change's own.
+            "nightly-sim.yml"),
     }
 
     @classmethod
