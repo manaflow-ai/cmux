@@ -140,6 +140,8 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
               out=$(printf 'gh-call\t%s\t%s\t%s\tcore\t%s\tGET /rate_limit [gh-bucket tok=%s]' "$stamp" \
                 "$(clean "${GITHUB_WORKFLOW:-}")" "$(clean "${GITHUB_JOB:-}")" "$b" "$fp")
               printf '%s\n' "$out" >>"$sink" 2>/dev/null || printf '%s\n' "$out" >>"${API_CALL_LOG_DIR:-/nonexistent}/pending.log" 2>/dev/null
+              # The attest reserve (below) starts from this read.
+              printf '%s %s %s\n' "$(date +%s)" "$(printf '%s' "$b" | cut -f2)" "$(printf '%s' "$b" | cut -f3)" >"$API_CALL_LOG_DIR/reserve-$fp" 2>/dev/null
               ;;
           esac
         fi
@@ -225,5 +227,66 @@ if [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "$
   } >/dev/null 2>&1 </dev/null
 fi
 
+# The attest reserve (RFD 0006 one route per token, RFD 0265 the shared hour): NIGHTLY's attest
+# (actions/attest-build-provenance) can only spend the job token, so when routine jobs drained the GITHUB_TOKEN hour
+# its "Pause before attesting again" step slept until the reset (up to 42 min). A routine core call on a token whose
+# hour has fewer than API_CALL_LOG_RESERVE_FLOOR (200) calls left now fails at once with gh's own "API rate limit
+# exceeded" text, as it would a minute later at zero, so a TOKENS loop moves to its next token and the last 200
+# calls stay for the jobs that set API_CALL_LOG_RESERVE=on (nightly.yml). GET /rate_limit costs no quota; it is
+# read at most once per token every 15 s a job, and the job's first-call bucket read (above) seeds it. A read that
+# fails holds nothing back. Local gh commands (auth, config, help, version, an offline attestation verify) are never
+# held. API_CALL_LOG_RESERVE_FLOOR=0 turns it off. One `job-token-reserve:` line per held call.
+held=""
+if [ "${API_CALL_LOG_RESERVE:-}" != on ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ -d "${API_CALL_LOG_DIR:-/nonexistent}" ] &&
+  [ "${meth:-}" != GRAPHQL ] && [ "${ep:-}" != /rate_limit ] && [ -z "${offline:-}" ]; then
+  case ${cmd:-} in
+    "" | "?" | auth | config | help | version | alias | completion | extension | browse) ;;
+    *)
+      case $fp in
+        [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
+          _reserve_left() {
+            floor=${API_CALL_LOG_RESERVE_FLOOR:-200}
+            case $floor in "" | *[!0-9]*) floor=200 ;; esac
+            [ "$floor" -gt 0 ] || return 0
+            rs="$API_CALL_LOG_DIR/reserve-$fp"
+            now=$(date +%s) at=0 left="" reset=0
+            [ -f "$rs" ] && read -r at left reset <"$rs"
+            case "$at$reset" in *[!0-9]* | "") at=0 reset=0 ;; esac
+            case $left in *[!0-9]* | "") left="" ;; esac
+            if [ -z "$left" ] || [ $((now - at)) -ge 15 ] || [ "$now" -ge "$reset" ]; then
+              if command -v timeout >/dev/null 2>&1; then lim="timeout 15"; else lim=""; fi
+              b=$(API_CALL_LOG_GH_PROBE=1 GH_PROMPT_DISABLED=1 $lim "$real" api rate_limit \
+                --jq '.resources.core | "\(.used)\t\(.remaining)\t\(.reset)"' 2>/dev/null | head -n 1)
+              case $b in
+                [0-9]*"$(printf '\t')"[0-9]*"$(printf '\t')"[0-9]*)
+                  left=$(printf '%s' "$b" | cut -f2) reset=$(printf '%s' "$b" | cut -f3)
+                  printf '%s %s %s\n' "$now" "$left" "$reset" >"$rs"
+                  ;;
+                *) left="" ;;
+              esac
+            fi
+            if [ -n "$left" ] && [ "$left" -lt "$floor" ] && [ "$now" -lt "$reset" ]; then
+              printf '%s %s %s %s' "$now" "$left" "$floor" "$reset"
+            fi
+          }
+          held=$(_reserve_left 2>/dev/null </dev/null)
+          unset -f _reserve_left
+          ;;
+      esac
+      ;;
+  esac
+fi
+if [ -n "$held" ]; then
+  set -- $held
+  {
+    out=$(printf 'job-token-reserve: gh-shim at=%s left=%s floor=%s reset=%s workflow=%s job=%s tok=%s call=%s' \
+      "$1" "$2" "$3" "$4" "$(printf '%s' "${GITHUB_WORKFLOW:-}" | tr '\t\r\n' '   ')" \
+      "$(printf '%s' "${GITHUB_JOB:-}" | tr '\t\r\n' '   ')" "$fp" "${meth:-GH} ${ep:-${cmd:-}}")
+    printf '%s\n' "$out" >>"${sink:-$API_CALL_LOG_DIR/pending.log}" 2>/dev/null ||
+      printf '%s\n' "$out" >>"$API_CALL_LOG_DIR/pending.log" 2>/dev/null
+  } >/dev/null 2>&1 </dev/null
+  echo "gh: API rate limit exceeded: this token's hour has $2 core calls left, held for NIGHTLY attest and publish until $4 (scripts/ci/api_call_log/gh, API_CALL_LOG_RESERVE_FLOOR=$3)" >&2
+  exit 1
+fi
 set +f
 exec "$real" "$@"

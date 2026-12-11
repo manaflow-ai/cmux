@@ -346,7 +346,11 @@ ONE_OBJECT_PER_FILE = textwrap.dedent('''
     for rel in order:
         try:
             loaded.append(importlib.import_module(os.path.basename(rel)[:-3]))
-        except Exception as error:  # a test that needs a Mac library (bench_launch's libproc) cannot import here
+        # A test that needs a Mac library (bench_launch's libproc) cannot import here; a script-style test that fails
+        # its own checks calls sys.exit(1) at import (tests/test_nightly_next_post_publish.py). Either is listed apart,
+        # as STUBS_LEFT does: a SystemExit here ended this whole check with rc 1 and no output, so one red guard made
+        # this one red too (2026-12-11, five nightly tests red on workflow drift).
+        except BaseException as error:
             unimportable[rel] = type(error).__name__ + ": " + str(error)[:200]
     def file_of(module):
         path = getattr(module, "__file__", None)
