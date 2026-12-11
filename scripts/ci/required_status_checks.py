@@ -7,7 +7,8 @@ mirror, and a mirror drifts in two directions that are each invisible on their
 own:
 
   settings -> tree   an admin adds a required check and no pull request updates
-                     the tuple. A test that only reads the tuple keeps passing. Every
+                     the tuple. `tests/test_ci_merge_queue_required_checks.py`
+                     keeps passing, because it only ever reads the tuple. Every
                      pull request afterwards sits on "Expected - Waiting for
                      status to be reported" for a context nothing produces,
                      and no check anywhere is red to say why.
