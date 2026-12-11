@@ -424,11 +424,8 @@ impl PromptDedupeIndex {
         let mut selected = HashSet::new();
         loop {
             let mut changed = false;
-            let prompt_keys: Vec<String> = prompts
-                .iter()
-                .filter(|id| seen_prompts.insert((*id).clone()))
-                .cloned()
-                .collect();
+            let prompt_keys: Vec<String> =
+                prompts.iter().filter(|id| seen_prompts.insert((*id).clone())).cloned().collect();
             for id in prompt_keys {
                 for seq in self.by_prompt.get(&id).into_iter().flatten() {
                     changed |= selected.insert(*seq);
@@ -437,11 +434,8 @@ impl PromptDedupeIndex {
                     changed |= selected.insert(*seq);
                 }
             }
-            let turn_keys: Vec<String> = turns
-                .iter()
-                .filter(|id| seen_turns.insert((*id).clone()))
-                .cloned()
-                .collect();
+            let turn_keys: Vec<String> =
+                turns.iter().filter(|id| seen_turns.insert((*id).clone())).cloned().collect();
             for id in turn_keys {
                 for seq in self.by_turn.get(&id).into_iter().flatten() {
                     changed |= selected.insert(*seq);
@@ -492,11 +486,7 @@ impl Hub {
     }
 
     pub(super) fn observe_prompt_dedupe(&self, session: &Session, record: &EventRecord) {
-        if let Some(index) = session
-            .prompt_index
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_mut()
+        if let Some(index) = session.prompt_index.lock().unwrap_or_else(|e| e.into_inner()).as_mut()
         {
             index.observe(record);
         }
