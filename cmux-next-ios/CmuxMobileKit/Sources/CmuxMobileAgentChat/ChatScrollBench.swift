@@ -96,6 +96,24 @@ final class ChatScrollBench: NSObject {
     static var rotateRefused: String?
 
     static var isRequested: Bool { ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH"] == "1" }
+
+    /// The `followfine` pass runs: the collection view notes each write that moved the page back this
+    /// frame, with its callers (`backWrites`), and the transcript controller its chase's steps.
+    static var tracesFollow = false
+    static var backWrites: [String] = []
+    static var chaseStep: CGFloat = 0
+    static var chaseTicks = 0
+    static var chaseDtMs = 0.0
+
+    static func noteChaseStep(_ step: CGFloat, seconds: Double) {
+        guard tracesFollow else { return }
+        chaseStep += step
+        chaseTicks += 1
+        chaseDtMs = max(chaseDtMs, seconds * 1000)
+    }
+
+    /// The `kinds` pass taps each kind of disclosure this many times (open and shut each count).
+    static let kindTaps = max(2, Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_KIND_TAPS"] ?? "") ?? 12)
     private static var current: ChatScrollBench?
 
     /// Once per launch: the first transcript shown.
@@ -174,6 +192,20 @@ final class ChatScrollBench: NSObject {
         case zoom(step: Int)
         /// The window turns to landscape, or back.
         case rotate(landscape: Bool)
+        /// Disclosures tapped open and shut one after another, by kind, until each kind has
+        /// `kindTaps` taps or the step's time is up: reading up the chat (the steps under each
+        /// "Worked for" line as it opens), or (`stream`) following a turn that streams.
+        case tapKinds(stream: Bool)
+    }
+
+    /// A tap of the `kinds` pass while it is watched.
+    private struct KindTap {
+        var key: String
+        var id: String
+        var open: Bool
+        var since: CFTimeInterval
+        var route: String
+        var following: Bool
     }
 
     /// A row a step watches (the row tapped, or the reader's first row before the chat's size
@@ -191,6 +223,9 @@ final class ChatScrollBench: NSObject {
         var frames = 0, lostFrames = 0
         var end: CGFloat = 0, worst: CGFloat = 0, drawnWorst: CGFloat = 0, lineStep: CGFloat = 0
         var aboveWorst: CGFloat = 0, belowStep: CGFloat = 0
+        /// The row above: the largest step it was drawn to take in a frame.
+        var aboveStep: CGFloat = 0
+        var aboveLast: CGFloat?
         var lastDrawn: CGFloat?
         var lastBelow: [String: CGFloat] = [:]
         /// The largest one-frame step of the row or of a row under it: when, and what the list said then.
@@ -302,6 +337,13 @@ final class ChatScrollBench: NSObject {
         var followMoved = 0.0, followGrew = 0.0
         var followBig: [[String: Any]] = []
         var followBacks: [[String: Any]] = []
+        /// Following: frames the rows rose by more than the follow chase drew in them (and the most),
+        /// chase ticks that drew more than 25 ms, the chase's largest step, the first such frames, and
+        /// (`followFine`) frame by frame where the newest row's bottom was against the composer's top
+        /// and how far the rows moved, in thirds of a point.
+        var followOver = 0, followOverWorst = 0.0, chaseLate = 0, chaseStepWorst = 0.0, endRoomMax = 0.0
+        var followOvers: [[String: Any]] = []
+        var pinTrace: [Int] = [], moveTrace: [Int] = []
         /// The streaming answer's size in the store (UTF-8 bytes) when the step began, and the
         /// time on the wall then (`ChatFrameSampler` reads the step's samples by it).
         var bytesStart = 0
@@ -427,6 +469,16 @@ final class ChatScrollBench: NSObject {
     /// The disclosure taps so far: by kind, and the ones still open (newest last).
     private var toggledKinds: [String: Int] = [:]
     private var openedKeys: [(key: String, id: String)] = []
+    /// The `kinds` pass: the tap being watched, what it opened and has not shut yet, the keys it
+    /// tapped, its taps by place and kind, when it may tap next, and whether it drags up the chat.
+    private var kindTap: KindTap?
+    private var kindOpened: [(key: String, id: String)] = []
+    private var kindTapped: Set<String> = []
+    private var kindTapCounts: [String: Int] = [:]
+    private var kindWait: CFTimeInterval = 0
+    private var kindDragging = false
+    /// How far the lowest row both frames show moved this frame, following (`checkAnchors`).
+    private var frameMoved = 0.0
     private var lastPinOff = 0.0
     /// What the last find step came to (`findToggle`, `findCapped`).
     private var lastFind = ""
@@ -562,6 +614,11 @@ final class ChatScrollBench: NSObject {
                 self.seedMissRows[index]["cellLater"] = self.port.list?.cell(for: id).map { "\($0.frame.height)" } ?? "none"
                 self.seedMissRows[index]["kindLater"] = self.port.list?.row(id).map { String(String(describing: $0.kind).suffix(200)) } ?? "?"
             }
+        }
+        // Waiting turns put in as they were, and a SwiftUI row that took over 8 ms to measure: when, and which.
+        if name == "chat.forced" || name == "chat.slowMeasure", stats.seedMissKinds.count < 60 {
+            let at = Int((CACurrentMediaTime() - stepStart) * 1000)
+            stats.seedMissKinds[(name == "chat.forced" ? "forced " : "slow ") + detail + " at \(at)ms", default: 0] += 1
         }
         if name == "chat.resized", stats.seedMissKinds.count < 60 {
             stats.seedMissKinds["r " + detail, default: 0] += 1
@@ -700,6 +757,20 @@ final class ChatScrollBench: NSObject {
                     steps += [quiet("findCard\(n)", .findCapped, 30), quiet("rest", .rest, 1)]
                     steps.append(Step(pass: name, name: n == 3 ? "showAllBesideStream" : "showAll\(n)", drive: .showAll, seconds: 2))
                 }
+                steps.append(quiet("streamOff", .stream(on: false), 0.2))
+                continue
+            }
+            if name == "kinds" {
+                // Each kind of disclosure tapped open and shut `kindTaps` times, a `tap` line each: reading
+                // up the chat (a lone tool row, a group and an edit card are the steps under a finished
+                // turn's "Worked for" line), then following a turn that streams.
+                if index > 0 { steps += toNewest }
+                steps += [quiet("dragUp", .drag(velocity: -1.2 * screen / 0.8), 0.8), quiet("rest", .rest, 0.6)]
+                steps.append(Step(pass: name, name: "tapKindsAbove", drive: .tapKinds(stream: false), seconds: 150))
+                steps += toNewest
+                steps.append(quiet("streamOn", .stream(on: true), 20))
+                steps += toNewest
+                steps.append(Step(pass: name, name: "tapKindsStream", drive: .tapKinds(stream: true), seconds: 110))
                 steps.append(quiet("streamOff", .stream(on: false), 0.2))
                 continue
             }
@@ -1169,6 +1240,22 @@ final class ChatScrollBench: NSObject {
         } else {
             lastPinOff = 0
         }
+        if Self.tracesFollow {
+            if step.name == "followFine", stats.pinTrace.count < 2400 {
+                var bottom = 0.0
+                if let last = list.layout.items.last, let top = list.layout.top(of: last.id), let tall = list.layout.height(of: last.id) {
+                    bottom = Double(top + tall - offset - bandBottom)
+                }
+                stats.pinTrace.append(Int((bottom * 3).rounded()))
+                stats.moveTrace.append(Int((frameMoved * 3).rounded()))
+            }
+            stats.endRoomMax = max(stats.endRoomMax, Double(list.layout.endRoom))
+            Self.backWrites = []
+            Self.chaseStep = 0
+            Self.chaseTicks = 0
+            Self.chaseDtMs = 0
+        }
+        frameMoved = 0
         noteWatch(scrollView, list, offset: offset)
         stats.turnsMax = max(stats.turnsMax, store.turns.count)
         if stats.frames % 6 == 0 {
@@ -1565,6 +1652,83 @@ final class ChatScrollBench: NSObject {
                     watch?.route = list.benchToggle(pick.key, row: pick.id)
                 }
             }
+        case .tapKinds(let stream):
+            checksAnchors = false
+            if stepFrames == 0 {
+                kindTap = nil
+                kindOpened = []
+                kindDragging = false
+                kindWait = now
+            }
+            let when = stream ? "stream" : "above"
+            let inner: Set<String> = ["tool", "group", "diff", "thought"]
+            let wanted = Self.kindTaps
+            if let tap = kindTap {
+                // Each tap is watched for 1.3 s, then reported.
+                if now - tap.since >= 1.3 {
+                    emitTap(tap, when: when, step: step.name)
+                    kindTap = nil
+                    watch = nil
+                    kindWait = now
+                }
+            } else if now - kindWait >= 0.3 {
+                if stream, !surface.following, kindOpened.isEmpty {
+                    // Back on the newest row before the next tap.
+                    port.jump(false)
+                    kindWait = now + 0.7
+                } else {
+                    let counts = kindTapCounts
+                    func taps(_ kind: String) -> Int { counts[when + " " + kind, default: 0] }
+                    let needsInner = inner.contains { taps($0) < wanted }
+                    let tapped = kindTapped
+                    let shown = list.benchDisclosures().filter { $0.y - offset > bandTop + 4 && $0.y - offset < bandBottom - 40 && !tapped.contains($0.key) }
+                    let nothingOpen = kindOpened.isEmpty
+                    // With one open (a "Worked for" line), only what it showed; else whatever kind is short of its taps.
+                    let fresh = shown.filter { found in
+                        let kind = Self.kind(of: found.key)
+                        if nothingOpen { return taps(kind) < wanted || (!inner.contains(kind) && needsInner) }
+                        return inner.contains(kind) && taps(kind) < wanted
+                    }
+                    let middle = offset + bandTop + (bandBottom - bandTop) * 0.45
+                    let pick = kindOpened.count >= 2 ? nil : fresh.min { a, b in
+                        let tapsA = taps(Self.kind(of: a.key)), tapsB = taps(Self.kind(of: b.key))
+                        return tapsA != tapsB ? tapsA < tapsB : abs(a.y - middle) < abs(b.y - middle)
+                    }
+                    if let pick {
+                        if kindDragging {
+                            // The finger lets go first; the tap comes once the page is still.
+                            release(scrollView, list, decelerate: false)
+                            kindDragging = false
+                            kindWait = now
+                        } else {
+                            kindTapCounts[when + " " + Self.kind(of: pick.key), default: 0] += 1
+                            kindTapped.insert(pick.key)
+                            kindOpened.append((pick.key, pick.id))
+                            beginTap(pick.key, pick.id, open: true, rows: rows, offset: offset, list: list, now: now)
+                        }
+                    } else if let last = kindOpened.popLast() {
+                        kindTapCounts[when + " " + Self.kind(of: last.key), default: 0] += 1
+                        beginTap(last.key, last.id, open: false, rows: rows, offset: offset, list: list, now: now)
+                    } else if !needsInner {
+                        done = true
+                    } else if !stream {
+                        // Nothing left to tap here: on up the chat, to its first row at most.
+                        if offset <= minOffset + 1 {
+                            done = true
+                        } else {
+                            if !kindDragging {
+                                beginDrag(scrollView, list)
+                                kindDragging = true
+                            }
+                            velocity = -900
+                        }
+                    }
+                }
+            }
+            if done, kindDragging {
+                release(scrollView, list, decelerate: false)
+                kindDragging = false
+            }
         case .findToggle(let place):
             if stepFrames == 0 { beginDrag(scrollView, list) }
             let wanted = offset + bandTop + (bandBottom - bandTop) * place
@@ -1662,6 +1826,45 @@ final class ChatScrollBench: NSObject {
         String(key.prefix { $0 != "-" }.prefix(16))
     }
 
+    /// The `kinds` pass taps disclosure `key` of row `id` and watches the row from this frame on.
+    private func beginTap(_ key: String, _ id: String, open: Bool, rows: [VisibleRow], offset: CGFloat, list: ChatTranscriptList, now: CFTimeInterval) {
+        let following = port.surface?.following ?? false
+        watch = nil
+        if let row = rows.first(where: { $0.id == id }) {
+            beginWatch(row, among: rows, offset: offset, base: 0, kind: Self.kind(of: key), following: following)
+        }
+        let route = list.benchToggle(key, row: id)
+        watch?.route = route
+        kindTap = KindTap(key: key, id: id, open: open, since: now, route: route, following: following)
+    }
+
+    /// One `tap` line: what the rows did in the 1.3 s after a tap of the `kinds` pass.
+    private func emitTap(_ tap: KindTap, when: String, step: String) {
+        var seen: [String: Any] = ["kind": Self.kind(of: tap.key), "act": tap.open ? "open" : "close", "when": when, "route": tap.route,
+                                   "following0": tap.following, "following1": port.surface?.following ?? false, "seen": watch != nil]
+        if let watched = watch {
+            seen["row"] = String(watched.id.prefix(14))
+            seen["y0"] = num(Double(watched.y0), 1)
+            seen["endPt"] = num(Double(watched.end), 1)
+            seen["worstPt"] = num(Double(watched.worst), 1)
+            seen["drawnWorstPt"] = num(Double(watched.drawnWorst), 1)
+            seen["lineStepPt"] = num(Double(watched.lineStep), 1)
+            seen["aboveWorstPt"] = num(Double(watched.aboveWorst), 1)
+            seen["aboveStepPt"] = num(Double(watched.aboveStep), 1)
+            seen["belowStepPt"] = num(Double(watched.belowStep), 1)
+            seen["cellStepPt"] = num(Double(watched.cellStep), 1)
+            seen["frames"] = watched.frames
+            seen["lost"] = watched.lostFrames
+            seen["height0"] = num(Double(watched.height0), 1)
+            seen["height1"] = num(Double(port.list?.cell(for: watched.id)?.frame.height ?? 0), 1)
+            if watched.stepAtMs >= 0 { seen["why"] = String(watched.why.prefix(200)) }
+        }
+        let line: [String: Any] = ["phase": "tap", "pass": "kinds", "step": step, "watch": seen,
+                                   "atMs": num((CACurrentMediaTime() - startedAt) * 1000, 0)]
+        results.append(line)
+        emit(Self.line(line))
+    }
+
     /// Starts watching `row` (`Watch`), with the row above it and the rows under it. `base`: the
     /// screen place its y is counted from.
     private func beginWatch(_ row: VisibleRow, among rows: [VisibleRow], offset: CGFloat, base: CGFloat, kind: String, following: Bool) {
@@ -1704,7 +1907,10 @@ final class ChatScrollBench: NSObject {
         }
         watched.lastDrawn = drawnY
         if let aboveID = watched.aboveID, let above = list.cell(for: aboveID) {
-            watched.aboveWorst = max(watched.aboveWorst, abs(drawn(above) - watched.aboveY0))
+            let at = drawn(above)
+            watched.aboveWorst = max(watched.aboveWorst, abs(at - watched.aboveY0))
+            if let before = watched.aboveLast { watched.aboveStep = max(watched.aboveStep, abs(at - before)) }
+            watched.aboveLast = at
         }
         var below: [String: CGFloat] = [:]
         for id in list.visibleRowIDs {
@@ -1806,6 +2012,12 @@ final class ChatScrollBench: NSObject {
             "discloseRows": ChatTranscriptList.springsDisclosedRows ? "spring" : "cut",
             "relayoutHold": ChatTranscriptList.holdsReaderOnRelayout ? "reader" : "none",
             "readerClamp": ChatTranscriptController.clampsToLiveHeight ? "live" : "heard",
+            "followSteps": ChatTranscriptList.followSteps, "relayoutLand": ChatTranscriptList.landsRelayout ? "atOnce" : "rise",
+            "seenRows": ChatTranscriptList.measuresSeen ? "measured" : "late",
+            "streamTail": ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_STREAM_TAIL"] ?? "unset",
+            "streamEnd": ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_STREAM_END"] ?? "unset",
+            "pace": ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_PACE"] ?? "unset",
+            "followMotion": ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_FOLLOW_MOTION"] ?? "unset",
             "systemReduceMotion": UIAccessibility.isReduceMotionEnabled,
             "truth": ChatShiftRecorder.isWanted,
         ]
@@ -1825,6 +2037,11 @@ final class ChatScrollBench: NSObject {
         stats.upStart = ProcessInfo.processInfo.systemUptime
         stepFrames = 0
         watch = nil
+        Self.tracesFollow = stepIndex >= 0 && stepIndex < steps.count && steps[stepIndex].pass == "followfine"
+        Self.backWrites = []
+        Self.chaseStep = 0
+        Self.chaseTicks = 0
+        Self.chaseDtMs = 0
         edgeFrames = 0
         edgeWaitRun = 0
         jumped = false
@@ -1927,6 +2144,20 @@ final class ChatScrollBench: NSObject {
             let lowest = expects.filter { byID[$0.id] != nil }.max { $0.y < $1.y }
             if let lowest, let row = byID[lowest.id] {
                 let moved = Double(row.frame.minY - offset - lowest.y)
+                frameMoved = moved
+                // Up by more than the follow chase drew this frame: a landing, a move of UIKit's own, a second step.
+                let chase = Double(Self.chaseStep)
+                stats.chaseStepWorst = max(stats.chaseStepWorst, abs(chase))
+                if Self.chaseDtMs > 25 { stats.chaseLate += 1 }
+                let over = -moved - max(0, chase)
+                if Self.tracesFollow, over > 1 {
+                    stats.followOver += 1
+                    stats.followOverWorst = max(stats.followOverWorst, over)
+                    if stats.followOvers.count < 8 {
+                        stats.followOvers.append(["pt": num(moved, 1), "chasePt": num(chase, 1), "ticks": Self.chaseTicks, "grewPt": num(Double(contentDelta), 1),
+                                                  "atMs": num((now - stepStart) * 1000, 0), "why": String(ChatShiftRecorder.recentCauses().prefix(160))])
+                    }
+                }
                 stats.followWorst = max(stats.followWorst, abs(moved))
                 if abs(moved) > 40 { stats.followSnaps += 1 }
                 if moved > 1, lastFollowMove < -1 { stats.followJitters += 1 }
@@ -1935,8 +2166,9 @@ final class ChatScrollBench: NSObject {
                     stats.followBack += 1
                     stats.followBackWorst = max(stats.followBackWorst, moved)
                     // The first ones, and what the list said in their frames.
-                    if stats.followBacks.count < 8 {
+                    if stats.followBacks.count < 14 {
                         stats.followBacks.append(["pt": num(moved, 1), "grewPt": num(Double(contentDelta), 1), "atMs": num((now - stepStart) * 1000, 0),
+                                                  "dOff": num(Double(offset - lastOffset), 1), "by": String(Self.backWrites.joined(separator: " || ").prefix(900)),
                                                   "tail": rows.max { $0.frame.minY < $1.frame.minY }.flatMap { port.list?.row($0.id)?.costKind } ?? "?",
                                                   "row": String(lowest.id.prefix(3)), "why": String(ChatShiftRecorder.recentCauses().prefix(160))])
                     }
@@ -2148,7 +2380,14 @@ final class ChatScrollBench: NSObject {
                                         "grewPt": num(stats.followGrew, 0)]
             if !stats.followBig.isEmpty { moves["big"] = stats.followBig }
             if !stats.followBacks.isEmpty { moves["backs"] = stats.followBacks }
+            moves["over"] = stats.followOver
+            moves["overWorstPt"] = num(stats.followOverWorst, 1)
+            moves["chaseLate"] = stats.chaseLate
+            moves["chaseStepWorstPt"] = num(stats.chaseStepWorst, 1)
+            moves["endRoomMaxPt"] = num(stats.endRoomMax, 1)
+            if !stats.followOvers.isEmpty { moves["overs"] = stats.followOvers }
             line["followMoves"] = moves
+            if !stats.pinTrace.isEmpty { line["pinTrace"] = ["bottom3": stats.pinTrace, "moved3": stats.moveTrace] as [String: Any] }
         }
         line["upS"] = [num(stats.upStart, 3), num(ProcessInfo.processInfo.systemUptime, 3)]
         var watches = false
