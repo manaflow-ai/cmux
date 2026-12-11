@@ -511,7 +511,8 @@ where
     let Some(first) = read_first_line(&mut client).await else { return };
     let line = first.split(|b| *b == b'\n').next().unwrap_or_default();
     let Classified { cost, lane, fetch, create } = classify(line);
-    let admitted = budget.admit_call(&machine, &lane, cost, fetch.as_deref(), create, Instant::now());
+    let admitted =
+        budget.admit_call(&machine, &lane, cost, fetch.as_deref(), create, Instant::now());
     let _admitted = match admitted {
         Ok(admitted) => admitted,
         Err(busy) => {
