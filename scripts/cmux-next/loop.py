@@ -1073,8 +1073,15 @@ def sync_submodules(p) -> None:
         mirror = Path(FLEET_SUBMODULES) / f"{name}.git"
         if mirror.is_dir():
             git(p, "config", f"submodule.{name}.url", str(mirror), check=False)
-    run(["git", "-C", str(co), "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--quiet"],
-        check=False, timeout=1200)
+    done = run(["git", "-C", str(co), "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--quiet"],
+               check=False, timeout=1200)
+    if done.returncode != 0:
+        # A Mac's fleet submodule mirror can lag the pinned commit ("not our ref"): the slot's ghostty-next stayed
+        # empty and its cargo build failed on a missing build.zig. Fall back to the URLs in .gitmodules.
+        log(f"submodules from the fleet mirror failed ({(done.stderr or '').strip()[-160:]}); from .gitmodules' URLs")
+        git(p, "submodule", "sync", "--quiet", check=False)
+        run(["git", "-C", str(co), "-c", "http.version=HTTP/1.1", "submodule", "update", "--init", "--quiet"],
+            check=False, timeout=1800)
 
 
 def changed_files(p, old: str, new: str) -> list[tuple[str, str]]:
