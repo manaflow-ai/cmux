@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextHomeModel
 import CmuxNextWakeups
@@ -271,8 +272,9 @@ public final class HomeSidebarSplitView: NSSplitView, NSSplitViewDelegate {
         needsLayout = true
     }
 
+    private var tracking: CancellableTracking.Held? // the armed tracking below; ends with the view
     private func followHomeTunables() {
-        withObservationTracking {
+        tracking = CancellableTracking.track {
             _ = HomeTunables.loneConversationRail.value(in: tunables)
             _ = HomeTunables.topLeftButtons.value(in: tunables)
         } onChange: { [weak self] in
@@ -280,7 +282,7 @@ public final class HomeSidebarSplitView: NSSplitView, NSSplitViewDelegate {
                 self?.applyTopLeftButtonsState()
                 self?.followHomeTunables()
             }
-        }
+        }.registration.held
     }
 
     private func place(_ width: CGFloat) {

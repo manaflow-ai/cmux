@@ -33,7 +33,7 @@ struct QuietHandoffHoldLimitTests {
         // The Settings page's write still reaches the running daemon, after at most the hold limit.
         let started = ContinuousClock.now
         let applied = try await SettingsFileClient(connection: connection)
-            .edit([["op": "set", "path": ["appearance", "accent"], "value": "blue"]], file: "/tmp/cmux-next.json",
+            .edit([.object(["op": .string("set"), "path": .array([.string("appearance"), .string("accent")]), "value": .string("blue")])], file: "/tmp/cmux-next.json",
                   idempotencyKey: UUID().uuidString)
         #expect(applied == [0])
         #expect(ContinuousClock.now - started < DaemonConnection.handoffQuietHoldLimit + .seconds(10))

@@ -67,7 +67,9 @@ if [[ "${BUILD_TRACK:-}" == nightly-next ]]; then
   # shellcheck source=scripts/cmux-next/lib/nightly-swift-defines.sh
   source scripts/cmux-next/lib/nightly-swift-defines.sh
   swift_defines="${swift_defines:+$swift_defines }$CMUX_NIGHTLY_NEXT_SWIFT_DEFINES"
-  # Never ship a nightly-next build whose pinned CCmuxAppFFI lags behind a merged FFI op the app calls
+fi
+if [[ "${BUILD_TRACK:-}" == nightly-next || "${BUILD_TRACK:-}" == rc ]]; then
+  # Never ship a nightly-next or cmux-next RC build whose pinned CCmuxAppFFI lags behind a merged FFI op the app calls
   # (2026-12-02: Nightly linked an old fallback_op after #72273 merged and broke move-to-cloud).
   # The committed pin trails the tip by a release by design (pin-app-ffi-on-base.sh), so this check alone failed every
   # nightly from its merge (2026-12-03 02:32Z to 05:14Z, none published). A stale pin is moved, in this build's tree
@@ -105,7 +107,7 @@ fi
 # cmux NEXT Nightly's Release Swift for size, hot targets at -O (scripts/cmux-next/lib/swift-size-opt.sh).
 # The classic tracks keep their optimization, and the live code variant sets its own.
 size_opt_args=()
-if [[ "${BUILD_TRACK:-}" == nightly-next && "${CMUX_LIVE_CODE_BUILD:-0}" != 1 ]]; then
+if [[ ("${BUILD_TRACK:-}" == nightly-next || "${BUILD_TRACK:-}" == rc) && "${CMUX_LIVE_CODE_BUILD:-0}" != 1 ]]; then
   # shellcheck source=scripts/cmux-next/lib/swift-size-opt.sh
   source scripts/cmux-next/lib/swift-size-opt.sh
   while IFS= read -r setting; do size_opt_args+=("$setting"); done < <(swift_size_opt_xcodebuild_args)
@@ -123,7 +125,7 @@ fi
 # a failed prebuild leaves the work to the phases. Cargo, rustup and CEF
 # roots come from the job's HOME so the bytes match a Blacksmith build
 # (build 74986f8b recorded /Users/cmux paths).
-if [ "${BUILD_TRACK:-}" = nightly-next ]; then
+if [ "${BUILD_TRACK:-}" = nightly-next ] || [ "${BUILD_TRACK:-}" = rc ]; then
   export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
   export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
   CMUX_CEF_CACHE_DIR="${CMUX_CEF_CACHE_DIR:-$(scripts/cmux-next/cef-cache-root.sh)}"
@@ -135,13 +137,22 @@ fi
 # Reuse the managed fleet CAS; unavailable nodes keep the local cache.
 fleet_cache_settings=()
 local_cache_settings=()
-while IFS= read -r setting; do
-  fleet_cache_settings+=("$setting")
-  case "$setting" in
-    COMPILATION_CACHE_CAS_PATH=*|COMPILATION_CACHE_ENABLE_PLUGIN=*|COMPILATION_CACHE_REMOTE_SERVICE_PATH=*) ;;
-    *) local_cache_settings+=("$setting") ;;
-  esac
-done < <(CMUX_CI_DISABLE_COMPILATION_CACHE="${DECIDE_COLD_CACHE_DISABLE}" bash scripts/ci/fleet-compilation-cache.sh)
+# read_compilation_cache_settings [SOURCE_ROOT DERIVED_DATA]: the cache settings, with the prefix maps naming the tree
+# the build compiles and its DerivedData (fleet-compilation-cache.sh maps this checkout when none is given).
+read_compilation_cache_settings() {
+  fleet_cache_settings=()
+  local_cache_settings=()
+  local setting
+  while IFS= read -r setting; do
+    fleet_cache_settings+=("$setting")
+    case "$setting" in
+      COMPILATION_CACHE_CAS_PATH=*|COMPILATION_CACHE_ENABLE_PLUGIN=*|COMPILATION_CACHE_REMOTE_SERVICE_PATH=*) ;;
+      *) local_cache_settings+=("$setting") ;;
+    esac
+  done < <(env CMUX_CI_DISABLE_COMPILATION_CACHE="${DECIDE_COLD_CACHE_DISABLE}" \
+    ${1:+"CMUX_FLEET_CAS_REPO_ROOT=$1"} ${2:+"CMUX_FLEET_CAS_DERIVED_DATA=$2"} bash scripts/ci/fleet-compilation-cache.sh)
+}
+read_compilation_cache_settings
 # Which cache the first build uses, for the job summary (release-build-summary.sh).
 if [[ "${DECIDE_COLD_CACHE_DISABLE:-}" == 1 ]]; then
   build_cache=cold
@@ -174,6 +185,12 @@ echo "compilation cache limit: $cas_limit_bytes bytes (${cas_free_kib:-unknown} 
 # One build root per nightly Mac when this slot keeps build state (app-host-build-root.sh).
 # shellcheck source=scripts/ci/nightly-steps/app-host-build-root.sh
 source scripts/ci/nightly-steps/app-host-build-root.sh
+# The host build root compiles HOST_ROOT/src into HOST_ROOT/DerivedData, not this checkout: map those, so every compile
+# key holds /^repo and /^dd paths instead of this Mac's own (run 48480828323 mapped the workspace while the compiler read
+# host/src, so no key of it could replay on another Mac or for another user).
+if [[ -n "${host_root:-}" && "$build_root" != "$PWD" && "$derived_data" == /* ]]; then
+  read_compilation_cache_settings "$build_root" "$derived_data"
+fi
 # Every binary artifact (Iroh, Sentry-Dynamic, WebRTC, CCmuxAppFFI) is in this tree's own SourcePackages before the
 # build: one missing or recorded in another tree drops the artifact state and resolves again
 # (spm_artifact_preflight.py). The project's local packages are read from cmux.xcodeproj, since the seeded tree
@@ -187,16 +204,20 @@ github_egress_probe >&2
 # BUILD_ROOT/.spm-cache/.package-cache, so SwiftPM reads that directory's artifacts/, never the account's default
 # cache. A CCmuxAppFFI compiled from the checkout (nightly-app-ffi-tip-pin.sh) is pinned to a release URL that does
 # not exist yet: seeded only into the default cache, the resolve downloaded it, got 404 and the nightly stopped
-# (run 47487073551, cmux30, 2026-12-05). The tip pin also files that zip in the host's checksum-keyed store, and this
+# (run 47487073551, a fleet mini, 2026-12-05). The tip pin also files that zip in the host's checksum-keyed store, and this
 # seed links every binary artifact of the graph (that one, WebRTC, GhosttyNextKit, ...) from the store into the
 # build root's cache: hard links, no download when the store has them. It never fails the step; the resolve below
 # fetches whatever it missed.
 seed_build_root_package_cache() {
   local seed="$build_root/scripts/ci/swiftpm_prefetch_binary_artifacts.py"
   [[ "$(uname -s)" == Darwin && -f "$seed" && -d "$build_root/Packages/macOS/CmuxNext" ]] || return 0
-  echo "==> Seeding the build root's SwiftPM cache ($build_root/.spm-cache/.package-cache/artifacts)"
-  python3 "$seed" --package-path "$build_root/Packages/macOS/CmuxNext" \
-    --cache "$build_root/.spm-cache/.package-cache/artifacts" || true
+  # shellcheck source=scripts/ci/lib/swiftpm-seed.sh
+  source scripts/ci/lib/swiftpm-seed.sh
+  swiftpm_seed_package_cache "$build_root" "$build_root/.spm-cache/.package-cache"
+  # A from-source CCmuxAppFFI and its published archive can carry different checksums at the same URL.
+  # Verify the pinned archive and clear the superseded workspace record before SwiftPM resolves it.
+  python3 "$seed" --prepare-app-ffi "$build_root/Packages/macOS/CmuxNext" "$build_root/.spm-cache" || \
+    echo "::warning title=Swift package artifacts::could not prepare the app FFI cache; continuing with SwiftPM"
 }
 seed_build_root_package_cache >&2
 spm_preflight_log="$(mktemp "${RUNNER_TEMP:-/tmp}/spm-preflight.XXXXXX")"

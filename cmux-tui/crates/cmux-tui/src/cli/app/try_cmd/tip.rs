@@ -728,6 +728,7 @@ pub(super) fn run(global: &GlobalArgs, action: &Action) -> i32 {
     let Some(root) = Store::default_root() else {
         return super::failure("try.no_state", "no HOME for the tip pool", global.output);
     };
+    cmux_host::updater::channel::persist_ratchet_at(root.join("pq-ratchet.json"));
     let store = Store { root };
     let host = || -> Result<SideHost, String> {
         let engine = engine().ok_or_else(|| {

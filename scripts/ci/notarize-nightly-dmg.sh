@@ -46,15 +46,17 @@ launch_smokes() {
 VERIFY_LICENSES_TOOL="${CMUX_VERIFY_LICENSES_TOOL:-$ROOT_DIR/scripts/verify-app-bundle-licenses.sh}"
 SIGNING_KEYCHAIN_TOOL="${CMUX_SIGNING_KEYCHAIN_TOOL:-$ROOT_DIR/scripts/ci/signing-keychain.sh}"
 SKIP_NOTARIZATION="${CMUX_SKIP_NOTARIZATION:-false}"
-# CMUX_STAPLE_APP_IN_DMG=true (default): the app inside the shipped DMG carries
-# its own stapled ticket, so a copy taken out of the DMG (Sparkle installs one)
-# passes Gatekeeper without an online ticket lookup. Apple keys every ticket by
-# code-directory hash (stapler looks up the record "2/2/<cdhash>"). The first
-# DMG submission's ticket covers the app's hash, so the app is stapled from it.
-# A DMG rebuilt around the stapled app is new data with a new hash that no
-# ticket covers yet, so that DMG is signed and submitted once more, and it
-# replaces the first DMG only after Apple accepts it and it is stapled.
-# false keeps one DMG submission (notary tests that publish nothing).
+# CMUX_STAPLE_APP_IN_DMG=true (default): rebuild the DMG around the app
+# stapled from the first ticket and submit that second DMG. This keeps a copy
+# extracted from the shipped DMG (Sparkle, nightly-update) independently
+# Gatekeeper-valid when it is offline. The first DMG ticket covers the app;
+# the rebuilt DMG has a new hash and needs its own ticket.
+# CMUX_STAPLE_APP_IN_DMG=false: one-round production mode. Apple issues one
+# ticket for the final DMG and its nested signed app. The source app and the
+# DMG are stapled from it; the app inside the DMG was packaged before the
+# ticket existed, so it ships unstapled and the mounted copy must pass
+# Gatekeeper as notarized online (verify-dmg-artifact.sh --app-ticket-online).
+# This avoids the second submission while keeping the Gatekeeper checks.
 STAPLE_APP_IN_DMG="${CMUX_STAPLE_APP_IN_DMG:-true}"
 # Fallback (chief 2026-10-16): when Apple has not accepted the stapled-app DMG
 # within CMUX_STAPLED_APP_FALLBACK_SECONDS (6 h) of its first submission, a
@@ -104,6 +106,8 @@ STAPLED_DMG_NAME="$(basename "${DMG_IMMUTABLE%.dmg}")-stapled-app.dmg"
 CONTINUE_STATE="${CMUX_NOTARY_CONTINUE_STATE:-}"
 # shellcheck source=lib/notary-auth.sh
 source "$ROOT_DIR/scripts/ci/lib/notary-auth.sh"
+# shellcheck source=lib/signing-runtime-guard.sh
+source "$ROOT_DIR/scripts/ci/lib/signing-runtime-guard.sh"
 # shellcheck source=lib/notarization-ticket.sh
 source "$ROOT_DIR/scripts/ci/lib/notarization-ticket.sh"
 # shellcheck source=lib/notary-wait-recover.sh
@@ -196,6 +200,12 @@ package_signed_dmg() {
   # writers set 077, and an app copied under it is readable only by its owner.
   saved_umask="$(umask)"
   umask 022
+  # umask only covers new files: create-dmg keeps the modes the app already
+  # has. Nightly 4848082832701 (2026-12-10) shipped every entry 0700/0600, so
+  # the per-user GUI CI accounts (cmuxci-gui-*) could not read the installed
+  # app and codesign --verify failed with Permission denied. Modes are not
+  # part of the signature, so this keeps the seal.
+  chmod -R u+rwX,go+rX,go-w "$app"
   "$CREATE_DMG_TOOL" --no-code-sign "$app" "$work"
   created="$(find "$work" -maxdepth 1 -name '*.dmg' -print -quit)"
   if [ -z "$created" ]; then
@@ -220,7 +230,7 @@ package_signed_dmg() {
   fi
   # Apple's wait can pass the CI keychain's short idle lock.
   "$SIGNING_KEYCHAIN_TOOL" unlock
-  CMUX_CODESIGN_TOOL="$CODESIGN_TOOL" "$CODESIGN_RETRY_TOOL" --force --timestamp --keychain build.keychain \
+  CMUX_CODESIGN_TOOL="$CODESIGN_TOOL" "$CODESIGN_RETRY_TOOL" --force --timestamp --keychain "$(cmux_signing_keychain_name)" \
     --sign "$APPLE_SIGNING_IDENTITY" \
     "$out"
   "$CODESIGN_TOOL" --verify --verbose=2 "$out"
@@ -579,6 +589,17 @@ if [ "$DMG_STATUS" != "Accepted" ]; then
   echo "DMG notarization failed for $DMG_RELEASE with status: $DMG_STATUS (submission $DMG_SUBMIT_ID); details: $NOTARY_OUTPUT_FILE" >&2
   exit 1
 fi
+# Preserve the accepted first-round submission before any local ticket or
+# Gatekeeper checks. A transient ticket distribution failure must not discard
+# the already accepted, still unmodified first DMG. This is the same checkpoint
+# used for second-round failures; move it ahead of the first staple.
+WROTE_ACCEPTED_STATE=false
+if [ "$STAPLE_APP_IN_DMG" = true ] && [ -z "$CONTINUE_STATE" ] && [ -z "$STAPLED_DMG_HANDOFF_FILE" ]; then
+  write_notary_state
+  save_notary_output
+  WROTE_ACCEPTED_STATE=true
+fi
+
 # The Screen Sharing helper ("<app> Helper.app", executable cmux-screen-sharing) has no stapled
 # ticket of its own: it is notarized only through the DMG ticket, so every slice must be in it.
 for unstapled_helper in "$APP_PATH/Contents/Library/"*" Helper.app"; do
@@ -592,7 +613,9 @@ for unstapled_helper in "$APP_PATH/Contents/Library/"*" Helper.app"; do
   fi
 done
 # A DMG submission scans nested code and issues a ticket for the exact signed
-# app. Require that independently usable ticket before accepting the artifact.
+# app. Staple that app from the final-DMG ticket before accepting the artifact.
+# In one-round mode this is the only ticket, so the source app and the app
+# extracted from the shipped DMG are both checked against it below.
 staple_with_retry "$XCRUN_TOOL" "$APP_PATH"
 # The ticket file ships inside the stapled-app DMG: readable by every user,
 # whatever umask the notary sidecar writers left.
@@ -600,9 +623,9 @@ if [ -f "$APP_PATH/Contents/CodeResources" ]; then chmod 0644 "$APP_PATH/Content
 "$XCRUN_TOOL" stapler validate "$APP_PATH"
 "$SPCTL_TOOL" -a -vv --type execute "$APP_PATH"
 
-# The DMG that ships carries the stapled app (CMUX_STAPLE_APP_IN_DMG, above).
+# The DMG that ships carries the stapled app. In one-round mode FINAL_DMG stays
+# at DMG_RELEASE, so the app and DMG staples below use the same final-DMG ticket.
 FINAL_DMG="$DMG_RELEASE"
-WROTE_ACCEPTED_STATE=false
 if [ "$STAPLE_APP_IN_DMG" = true ] && [ "$STAPLED_APP_FALLBACK" = true ]; then
   # Stage-2 fallback (above): the first DMG ships.
   FINAL_DMG="$FIRST_DMG"
@@ -623,15 +646,6 @@ elif [ "$STAPLE_APP_IN_DMG" = true ] && [ -n "$CONTINUE_STATE" ] && [ "${CMUX_ST
   fi
   exit 0
 elif [ "$STAPLE_APP_IN_DMG" = true ]; then
-  if [ -z "$CONTINUE_STATE" ] && [ -z "$STAPLED_DMG_HANDOFF_FILE" ]; then
-    # Record the accepted first submission: when the second one fails, a
-    # later run continues this one (the first DMG stays at $DMG_RELEASE) and
-    # builds and submits the stapled-app DMG again.
-    write_notary_state
-    # The recovery artifact needs the log beside the state, whatever fails next.
-    save_notary_output
-    WROTE_ACCEPTED_STATE=true
-  fi
   # Keep the second submission's evidence with the first one's (the legacy
   # resolve step reads Apple's verdict from this log).
   restaple_handoff() {
@@ -758,11 +772,35 @@ if [ -z "$MOUNTED_APP" ]; then
   echo "No app found in mounted $CHANNEL DMG" >&2
   exit 1
 fi
+# Every user on the Mac must be able to read the shipped app (detector for
+# owner-only bundles, hq handbook
+# step-run-as-another-user-handed-a-dir-it-cannot-enter.md).
+unreadable="$(find "$MOUNTED_APP" ! -type l \( ! -perm -o=r -o \( -type d ! -perm -o=x \) \) -print -quit)"
+if [ -n "$unreadable" ]; then
+  printf 'Shipped app has entries other users cannot read, first: %s\n' "$unreadable" >&2
+  exit 1
+fi
 if [ "$STAPLE_APP_IN_DMG" = true ] && [ "$STAPLED_APP_FALLBACK" != true ]; then
   # The shipped app has its own ticket, not only the DMG's.
   "$XCRUN_TOOL" stapler validate "$MOUNTED_APP"
 fi
-"$SPCTL_TOOL" -a -vv --type execute "$MOUNTED_APP"
+if [ "$STAPLE_APP_IN_DMG" = false ]; then
+  # One-round mode packages the DMG before Apple's ticket exists, so the app
+  # inside it was copied unstapled and a DMG staple cannot change it: only the
+  # source app and the DMG carry the ticket. nightly-next run 48510828754
+  # (2026-12-10) failed here with exit 65 ("does not have a ticket stapled to
+  # it") when this asked the mounted app for a staple. Gatekeeper must still
+  # call the delivered app notarized, Apple's online answer for its hash, the
+  # same check as verify-dmg-artifact.sh --app-ticket-online.
+  assessment="$("$SPCTL_TOOL" -a -vv --type execute "$MOUNTED_APP" 2>&1)" || { printf '%s\n' "$assessment" >&2; exit 1; }
+  printf '%s\n' "$assessment"
+  if ! grep -Fq 'source=Notarized Developer ID' <<<"$assessment"; then
+    echo "Gatekeeper accepted $MOUNTED_APP, but not as notarized (an app without its own ticket must be)" >&2
+    exit 1
+  fi
+else
+  "$SPCTL_TOOL" -a -vv --type execute "$MOUNTED_APP"
+fi
 launch_smokes "$MOUNTED_APP"
 "$VERIFY_METADATA_TOOL" "$MOUNTED_APP" "$CHANNEL"
 "$VERIFY_LICENSES_TOOL" "$MOUNTED_APP"
