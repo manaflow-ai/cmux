@@ -44,6 +44,20 @@ REPO = HERE.parents[1]
 DEFAULT_WORKFLOW = REPO / ".github" / "workflows" / "nightly.yml"
 SCENARIOS = HERE / "scenarios"
 PUBLISHERS = ("nightly-next-one", "publish-nightly")
+DEFAULT_RUNNER_LABELS = ["cmux-linux"]
+_VCPU_LABEL = re.compile(r"^(?:cmux-linux|cmux-owned-build-x64)-(\\d+)vcpu$")
+_VCPU_NEED = re.compile(r"^cmux-need-(\\d+)c$")
+_VCPU_ALIASES = {"cmux-s": 2, "cmux-m": 4, "cmux-l": 8, "cmux-xl": 16, "cmux-2xl": 32}
+
+
+def vcpu_fits(labels: list[str] | None, ncpu: int) -> bool:
+    """Return whether the largest size named by LABELS fits on a host with NCPU."""
+    required = 0
+    for label in labels or []:
+        match = _VCPU_LABEL.match(str(label)) or _VCPU_NEED.match(str(label))
+        cores = int(match.group(1)) if match else _VCPU_ALIASES.get(str(label), 0)
+        required = max(required, cores)
+    return required <= ncpu
 # Steps whose real script runs (gh, curl and the signer tools stubbed). one-job.sh `paths` ("Point the signing steps
 # at the build products") reads decide's variants: cmux-infra 18fbf09826 made decide name ["arm64","x86_64"] for
 # nightly-next while `paths` takes one thin variant, and every GitHub-path NIGHTLY failed there on 12-10 (run
@@ -155,7 +169,20 @@ class Sim:
                                  int(spec.get("run_id", base_id + i)), jobs={k: JobState(k) for k in self.jobs}))
         self.groups: dict[str, dict] = {}  # group -> {"holder": (run, job|None), "pending": [...]}
         self.missing = set(scenario.get("missing_files", []))
-        self.live_labels = scenario.get("runners", {}).get("labels")
+        self.runner_config = scenario.get("runners") or {}
+        if not isinstance(self.runner_config, dict):
+            self.runner_config = {}
+        self.live_labels = self.runner_config.get("labels")
+        if isinstance(self.live_labels, str):
+            self.live_labels = [self.live_labels]
+        self.runner_hosts = self._runner_hosts()
+        controller = scenario.get("controller") or {}
+        if not isinstance(controller, dict):
+            controller = {}
+        self.controller_key_labels = (controller.get("key_labels") or self.runner_config.get("key_labels")
+                                      or scenario.get("key_labels") or {})
+        if not isinstance(self.controller_key_labels, dict):
+            self.controller_key_labels = {}
 
     # --- graph
     @staticmethod
@@ -363,13 +390,26 @@ class Sim:
                 js.why = self.explain_false(run, name)
                 return True
             # runs-on
-            labels = self._labels(run, name, job, ev)
-            if self.live_labels is not None and labels and not all(
+            labels, resolution = self._resolve_labels(run, name, job, ev)
+            if self.runner_hosts:
+                eligible, reason = self._host_can_run(labels)
+                if not eligible:
+                    js.state = "waiting"
+                    js.why = f"queued: no eligible runner for labels {labels} ({reason})"
+                    return True
+            elif "hosts" in self.runner_config and not self.runner_hosts:
+                js.state = "waiting"
+                js.why = f"queued: no eligible runner for labels {labels} (scenario runners has no hosts)"
+                return True
+            elif self.live_labels is not None and labels and not all(
                     any(fnmatch.fnmatch(l, pat) for pat in self.live_labels) for l in labels):
                 js.state = "waiting"
                 js.why = f"queued: no live runner has label {labels} (scenario runners)"
                 return True
-        if js.state == "waiting" and js.why.startswith("queued: no live runner"):
+            if resolution:
+                js.why = resolution
+        if js.state == "waiting" and (js.why.startswith("queued: no live runner")
+                                       or js.why.startswith("queued: no eligible runner")):
             return False
         # job concurrency: one holder; one pending job per group (an older pending one is cancelled) unless queue: max
         conc = job.get("concurrency")
@@ -420,17 +460,124 @@ class Sim:
                 js.outputs.update(self._fill(run, over["outputs"]))
         return True
 
-    def _labels(self, run: Run, name: str, job: dict, ev) -> list[str]:
-        try:
-            value = expr.render(job.get("runs-on"), ev)
-        except expr.ExprError:
-            return []
+    @staticmethod
+    def _label_list(value: Any) -> list[str]:
         if isinstance(value, dict):
             value = value.get("labels", [])
         if isinstance(value, str):
             return [value]
-        return [expr.to_string(v) for v in (value or [])]
+        if isinstance(value, (list, tuple)):
+            return [expr.to_string(v) for v in value if expr.to_string(v)]
+        return []
 
+    def _runner_hosts(self) -> list[dict]:
+        hosts = self.runner_config.get("hosts")
+        if isinstance(hosts, dict):
+            entries = []
+            for name, body in hosts.items():
+                body = body if isinstance(body, dict) else {"served_labels": body}
+                entries.append({"name": name, **body})
+        elif isinstance(hosts, list):
+            entries = hosts
+        else:
+            return []
+        out = []
+        for index, body in enumerate(entries):
+            if not isinstance(body, dict):
+                continue
+            served = body.get("served_labels", body.get("labels", []))
+            if isinstance(served, str):
+                served = [served]
+            if not isinstance(served, (list, tuple)):
+                served = []
+            ncpu = body.get("ncpu", body.get("vcpu", 0))
+            try:
+                ncpu = int(ncpu)
+            except (TypeError, ValueError):
+                ncpu = 0
+            out.append({"name": body.get("name", f"runner-{index}"),
+                        "served_labels": [str(label) for label in served], "ncpu": ncpu})
+        return out
+
+    @staticmethod
+    def _vcpu_fits(labels: list[str], ncpu: int) -> bool:
+        return vcpu_fits(labels, ncpu)
+
+    def _host_can_run(self, labels: list[str]) -> tuple[bool, str]:
+        missing = []
+        too_small = []
+        for host in self.runner_hosts:
+            served = set(host["served_labels"])
+            absent = [label for label in labels if label not in served]
+            if absent:
+                missing.append(f"{host['name']} missing {absent}")
+            elif self._vcpu_fits(labels, host["ncpu"]):
+                return True, ""
+            else:
+                too_small.append(f"{host['name']} has {host['ncpu']} vCPU")
+        if too_small and not missing:
+            return False, "requested vCPU size exceeds " + ", ".join(too_small)
+        details = [*missing, *too_small]
+        return False, "; ".join(details) if details else "scenario runners has no hosts"
+
+    def _recorded_labels(self, run: Run, name: str, job: dict) -> list[str]:
+        sources = [job.get("labels")]
+        for spec in (run.spec, self.sc):
+            for key in ("labels", "recorded_labels"):
+                value = spec.get(key)
+                if isinstance(value, dict):
+                    sources.extend((value.get(name), value.get(job.get("name"))))
+                else:
+                    sources.append(value)
+            jobs = spec.get("jobs")
+            if isinstance(jobs, dict):
+                override = jobs.get(name)
+                if isinstance(override, dict):
+                    sources.append(override.get("labels"))
+        for value in sources:
+            labels = self._label_list(value)
+            if labels:
+                return labels
+        return []
+
+    def _controller_labels(self, run: Run, name: str, job: dict) -> list[str]:
+        mapping = self.controller_key_labels
+        if isinstance(mapping.get("jobs"), dict):
+            mapping = mapping["jobs"]
+        workflow = run.spec.get("workflow") or self.wf.get("name") or ""
+        keys = [job.get("key"), run.spec.get("key"), name, job.get("name")]
+        if workflow:
+            keys.extend((f"{workflow}|{name}", f"{workflow}:{name}"))
+        for key in keys:
+            if key is None:
+                continue
+            labels = self._label_list(mapping.get(key))
+            if labels:
+                return labels
+        return []
+
+    def _resolve_labels(self, run: Run, name: str, job: dict, ev) -> tuple[list[str], str]:
+        workflow_error = None
+        try:
+            value = expr.render(job.get("runs-on"), ev)
+        except expr.ExprError as error:
+            value = None
+            workflow_error = str(error)
+        labels = self._label_list(value)
+        if labels:
+            return labels, ""
+        labels = self._recorded_labels(run, name, job)
+        if labels:
+            return labels, ""
+        labels = self._controller_labels(run, name, job)
+        if labels:
+            detail = f"runs-on unresolved ({workflow_error}); using controller key_labels" if workflow_error else ""
+            return labels, detail
+        detail = f"runs-on unresolved ({workflow_error}); using default labels" if workflow_error else ""
+        return list(DEFAULT_RUNNER_LABELS), detail
+
+    def _labels(self, run: Run, name: str, job: dict, ev) -> list[str]:
+        return self._resolve_labels(run, name, job, ev)[0]
     def _after_job(self, run: Run, js: JobState, t: float) -> None:
         if js.name in PUBLISHERS and published(js):
             sha = js.outputs.get("build_sha") or run.spec["sha"]

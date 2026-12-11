@@ -57,9 +57,14 @@ commit already published. A job a scenario sets (`"jobs": {"NAME": {"result", "o
 
 A scenario: `runs` (event, sha, `at` minute, inputs, run_id, per-run `steps`/`jobs`/`missing_files`), `state`
 (`published_sha`), `refs` and `refs_timeline` (nightly-next and feat-cmux-next over time), `commits` (landing order),
-`vars`, `runners.labels` (globs; absent: every label is live), `missing_files`, `steps` (`{"JOB" or "*": {"STEP id or
+`vars`, runner routing, `missing_files`, `steps` (`{"JOB" or "*": {"STEP id or
 name": {"outcome", "exit", "outputs", "env", "message"}}}`), and `expect` (per run `conclusion`, `published`, `jobs`
-states, `why_contains`; `violations`).
+states, `why_contains`; `violations`). Legacy `runners.labels` remains a list of live-label globs. Rich scenarios use
+`runners.hosts` as a list (or name-keyed map) of `{name, served_labels, ncpu}` entries, and optional
+`controller.key_labels` (or `runners.key_labels`) for recorded-job label fallback. A job resolves labels from workflow
+`runs-on` through `expr.py`, then recorded/job labels, controller key labels, and finally `cmux-linux`. A host must serve
+every resolved label and have enough vCPU for `cmux-linux-Nvcpu`, `cmux-owned-build-x64-Nvcpu`, or the `cmux-s/m/l/xl/2xl`
+size aliases.
 
 ## Invariants
 
