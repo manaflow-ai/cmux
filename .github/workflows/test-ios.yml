@@ -1392,6 +1392,10 @@ jobs:
             # The producer compiled the same default plan with UI tests skipped;
             # retain the runtime selector so the default lane stays non-UI.
             XCODEBUILD_ARGS+=(-skip-testing:cmuxUITests)
+            # After a passing run xcodebuild otherwise waits 600 s on
+            # "Failure collecting diagnostics from simulator", which put a
+            # slow host past the 25 min job ceiling.
+            XCODEBUILD_ARGS+=(-collect-test-diagnostics never)
           fi
           XCODEBUILD_ARGS+=(test-without-building)
           selected_tests_passed_despite_xcodebuild_status() {

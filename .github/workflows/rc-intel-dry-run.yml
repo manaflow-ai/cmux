@@ -112,6 +112,10 @@ jobs:
           client-id: ${{ vars.CMUX_BOT_CLIENT_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-contents: write
+          # Moving the ref across commits that change .github/workflows needs the workflows permission. Without it
+          # GitHub refused every git push: "Unable to determine if workflow can be created or updated due to timeout;
+          # `workflows` scope may be required." (runs 48715017552 and 48716950939, 2026-12-11).
+          permission-workflows: write
       - name: Move rc-dry/intel-check to the commit (no push run)
         id: move
         env:
@@ -145,14 +149,16 @@ jobs:
           # GitHub (the feat-cmux-next tip or the input), so the push sends no objects; a tree-less fetch gives the
           # local repository the commit git push names. App token first, the job token as the fallback.
           at() { git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" "refs/heads/$BRANCH" | awk 'NR==1{print $1}'; }
+          # Each try fetches into a fresh, empty bare repository: a tree-less fetch into one that already holds
+          # objects hits git 2.56.1's pack-objects BUG (run 46272230052; tests/test_cloud_journey_prod_build_commit.py).
           work="$RUNNER_TEMP/rc-dry-push"
-          rm -rf "$work" && git init -q "$work"
           auth() { printf 'AUTHORIZATION: basic %s' "$(printf 'x-access-token:%s' "$1" | base64 | tr -d '\n')"; }
           remote="https://github.com/$GITHUB_REPOSITORY.git"
           moved=false
           for try in 1 2 3; do
             for token in "$APP_TOKEN" "$JOB_TOKEN"; do
               [[ -n "$token" ]] || continue
+              rm -rf "$work" && git init -q --bare "$work"
               if git -C "$work" -c http.extraheader="$(auth "$token")" fetch -q --depth=1 --filter=tree:0 "$remote" "$sha" \
                   && git -C "$work" -c http.extraheader="$(auth "$token")" push -q --force "$remote" "$sha:refs/heads/$BRANCH"; then
                 moved=true; break 2
