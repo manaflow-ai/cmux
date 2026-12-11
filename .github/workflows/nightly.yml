@@ -313,7 +313,7 @@ jobs:
         shell: bash
         env:
           CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
-        run: &ci-infra-scripts-run |
+        run: |
           set -euo pipefail
           work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/ci-infra-local.XXXXXXXX") || exit 0
           trap 'rm -rf "$work"' EXIT
@@ -775,7 +775,7 @@ jobs:
         shell: bash
         env:
           CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
-        run: |
+        run: &ci-infra-scripts-run |
           set -euo pipefail
           export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=0
           ref=refs/heads/ci-infra/stable how=ci-infra/stable
@@ -6094,7 +6094,8 @@ jobs:
       - *clean-owned-workdir
       - *github-token-for-git
       - *nightly-scripts-download
-      - name: Unpack this run's scripts/ci
+      - &unpack-this-runs-scripts-ci
+        name: Unpack this run's scripts/ci
         id: run-scripts
         if: *same-if-39
         continue-on-error: true
@@ -6609,7 +6610,8 @@ jobs:
       published: ${{ steps.acquire.outputs.published }}
     steps:
       - *github-token-for-git
-      - name: Read the admission scripts from the host's git mirror
+      - &read-admission-scripts-from-mirror
+        name: Read the admission scripts from the host's git mirror
         id: mirror-scripts
         if: runner.environment == 'self-hosted'
         continue-on-error: true
@@ -7592,12 +7594,7 @@ jobs:
       contents: read
     steps:
       - *github-token-for-git
-      - name: Read the admission scripts from the host's git mirror
-        id: mirror-scripts
-        if: runner.environment == 'self-hosted'
-        continue-on-error: true
-        timeout-minutes: 1
-        run: *nightly-scripts-mirror-run
+      - *read-admission-scripts-from-mirror
       - *checkout-nightly-source-admission
       - *ci-infra-scripts
       - name: Release the reservation if the signer did not adopt it
@@ -8703,7 +8700,8 @@ jobs:
       - *github-token-for-git
       - *checkout-publication-tooling-a
       - *ci-infra-scripts
-      - name: Take the nightly-next publish lease
+      - &take-nightly-next-publish-lease
+        name: Take the nightly-next publish lease
         id: lease
         env: *next-publish-lease
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-lease.sh lock
@@ -8814,10 +8812,7 @@ jobs:
         with:
           name: release-notes
           path: notes
-      - name: Take the nightly-next publish lease
-        id: lease
-        env: *next-publish-lease
-        run: bash .publish-tooling/scripts/ci/nightly-steps/publish-lease.sh lock
+      - *take-nightly-next-publish-lease
       - name: Recheck the NEXT publication head
         id: current
         env:
@@ -9025,13 +9020,7 @@ jobs:
     steps:
       - *github-token-for-git
       - *nightly-scripts-download
-      - name: Unpack this run's scripts/ci
-        id: run-scripts
-        if: *same-if-39
-        continue-on-error: true
-        env:
-          SCRIPTS_DIR: .publish-tooling
-        run: *nightly-scripts-unpack
+      - *unpack-this-runs-scripts-ci
       - name: Checkout failure reporter at the workflow commit
         if: steps.run-scripts.outputs.ok != 'true'
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
