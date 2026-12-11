@@ -1817,8 +1817,7 @@ jobs:
           fetch-depth: 2
 
       - *lay-ci-stable-scripts-ci-rfd-0284-step
-      - &make-laid-scripts-ci-runnable-rfd-0284
-        name: Make the laid scripts/ci runnable (RFD 0284)
+      - name: Make the laid scripts/ci runnable (RFD 0284)
         working-directory: ${{ github.workspace }}
         shell: bash
         run: chmod -R +x "scripts/ci" 2>/dev/null || true
