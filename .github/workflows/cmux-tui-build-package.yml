@@ -1859,6 +1859,8 @@ jobs:
             # Stripping only unlinks workspace outputs. A hardlinked snapshot keeps
             # the complete persistent tree for either Linux cross-build route.
             cache_target="$(mktemp -d "$RUNNER_TEMP/cmux-tui-r2-target.XXXXXX")"
+            # Record ownership before copying: cleanup also runs after a failed copy or strip.
+            echo "snapshot-path=$cache_target" >> "$GITHUB_OUTPUT"
             if [[ "$(stat -c %d cmux-tui/target/.)" == "$(stat -c %d "$cache_target")" ]]; then
               cp -al cmux-tui/target/. "$cache_target/"
             else
@@ -1889,6 +1891,19 @@ jobs:
           backend: r2
           path: ${{ steps.r2-cargo-strip.outputs.target-path }}
           key: ${{ steps.r2-cargo-key.outputs.target-key }}
+
+      - name: Remove the temporary Cargo dependency snapshot
+        if: ${{ always() && steps.r2-cargo-strip.outputs.snapshot-path != '' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          SNAPSHOT_PATH: ${{ steps.r2-cargo-strip.outputs.snapshot-path }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Never delete the checkout target or the persistent target, even on failure.
+          [[ -n "${RUNNER_TEMP:-}" && "$SNAPSHOT_PATH" == "$RUNNER_TEMP"/cmux-tui-r2-target.* && "${SNAPSHOT_PATH%/*}" == "$RUNNER_TEMP" && ! -L "$SNAPSHOT_PATH" ]] || exit 1
+          rm -rf -- "$SNAPSHOT_PATH"
 
       - name: Save the Zig local cache to R2
         if: ${{ (success() && github.ref == 'refs/heads/feat-cmux-next' && github.event_name != 'pull_request' && steps.r2-zig-local-key.outputs.key != '' && steps.r2-zig-local.outputs.cache-hit != 'true') && steps.stored.outputs.hit != 'true' }}
