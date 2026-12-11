@@ -61,5 +61,15 @@ class GateNamesItsSocketTests(unittest.TestCase):
         self.assertIn('"CMUX_NEXT_SOCKET_PATH": sock', source)
 
 
+class SampleDiagnosticTests(unittest.TestCase):
+    def test_sample_timeout_does_not_abort_the_crash_scenarios(self):
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "cmux-next",
+                            "crash-ends-app-gate.py")
+        with open(path, encoding="utf-8") as file:
+            source = file.read()
+        self.assertIn("except subprocess.TimeoutExpired:", source)
+        self.assertIn("if before is not None and PRIMARY not in before:", source)
+
+
 if __name__ == "__main__":
     unittest.main()
