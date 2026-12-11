@@ -1,0 +1,46 @@
+cmux-ci test: --ref 1a9084d08698d47fde1b4ca17330e9350ed3b662 is 1a9084d086, not this checkout's HEAD: testing that commit as committed (its own tree; this checkout, its edits and untracked files are not read or changed)
+cmux-ci test: receipt=/Users/cmux/Projects/.wt-mirrors.noindex/manaflow-ai/cmux.git/cmux-fast-checks/16d209aed058494d843c1a893dba0a3e.json
+cmux-ci test: this host publishes through the lane-gh broker (no GitHub token): the snapshot goes to the build fleet as a git bundle, no scratch ref pushed; this verdict is not merge evidence.
+cmux-ci test: bundle 7d7506128dcd62cb5baa12030fdfa61f9dca0fa1fcb3074806fae097f90d6b7f (412 bytes, self-contained) for snapshot 3d3748a50a3c9cf659c41a989e7bd3892f7073a5
+cmux-ci test: fleet job ab336f624a69763855096717 on the Linux pool, an owned Mac when no pool VM takes it; log: cmux-ci log ab336f624a69763855096717
+cmux-ci: waiting for job ab336f624a69763855096717 up to 7200 s (deadline 2026-12-11T09:34Z; the job's own deadline replaces it once read) at http://100.89.225.106:18765
+cmux-ci: job ab336f624a69763855096717 deadline 2026-12-11T08:13Z: its placement SLO 2026-12-11T08:04:40Z + its class p90 run time 8m41s
+ab336f624a69763855096717 state=queued worker=unassigned total_seconds=0.39 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+ab336f624a69763855096717 state=leased worker=cmux-linux-pool-1211-065630-33527da5 total_seconds=16.58 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+cmux-ci: job ab336f624a69763855096717 deadline 2026-12-11T07:53Z: started 2026-12-11T07:34Z + its class p90 run time 8m41s + 10m00s
+ab336f624a69763855096717 state=running worker=cmux-linux-pool-1211-065630-33527da5 total_seconds=19.11 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+cmux-ci: job ab336f624a69763855096717 running on cmux-linux-pool-1211-065630-33527da5 after 1m00s; still waiting (deadline 2026-12-11T07:53Z)
+cmux-ci: job ab336f624a69763855096717 running on cmux-linux-pool-1211-065630-33527da5 after 2m01s; still waiting (deadline 2026-12-11T07:53Z)
+cmux-ci: job ab336f624a69763855096717 deadline 2026-12-11T08:13Z: its placement SLO 2026-12-11T08:04:40Z + its class p90 run time 8m41s
+ab336f624a69763855096717 state=failed worker=cmux-linux-pool-1211-065630-33527da5 total_seconds=125.39 queue_and_setup_seconds=19.22 execution_seconds=106.17 free_gib=72.20->64.84
+error=exit status 101
+  phase=admission seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown
+  phase=input_restore seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown
+  phase=build seconds=91.05 state=failed cache_hit=unknown hits=unknown misses=unknown error="exit status 101"
+  phase=job_end_cleanup seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown
+  phase=job_end_cap_caches seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown
+  ... (17 lines)
+test every_test_binary_runs_in_the_hermetic_environment ... FAILED
+test only_the_hermetic_helper_starts_the_acpmux_binary ... FAILED
+  ... (1 lines)
+failures:
+  ... (3 lines)
+thread 'every_test_binary_runs_in_the_hermetic_environment' (373420) panicked at /srv/cmux-ci/work/src-slots/0/src/cmux-tui/crates/acpmux/tests/hermetic_daemon_guard.rs:150:5:
+  ... (16 lines)
+thread 'only_the_hermetic_helper_starts_the_acpmux_binary' (373421) panicked at /srv/cmux-ci/work/src-slots/0/src/cmux-tui/crates/acpmux/tests/hermetic_daemon_guard.rs:101:5:
+  ... (31 lines)
+tests/durable_agents/idle_subsessions_restart.rs:328: std::fs::copy(daemon_env::bin(), &installed).unwrap();
+tests/durable_agents/idle_subsessions_restart.rs:355: std::fs::copy(daemon_env::bin(), &installed).unwrap();
+  ... (2 lines)
+failures:
+    every_test_binary_runs_in_the_hermetic_environment
+    only_the_hermetic_helper_starts_the_acpmux_binary
+  ... (1 lines)
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.18s
+  ... (1 lines)
+command failed: exit status 101
+job ab336f624a69763855096717 failed: exit status 101
+Full log: /Users/cmux/Projects/.wt-mirrors.noindex/manaflow-ai/cmux.git/cmux-fast-checks/16d209aed058494d843c1a893dba0a3e.fleet-ab336f624a69763855096717.log (85 lines; --verbose or AGENT_VERBOSE=1 prints it)
+cmux-ci test: FAILURE source=1a9084d08698d47fde1b4ca17330e9350ed3b662 snapshot_sha=3d3748a50a3c9cf659c41a989e7bd3892f7073a5 fleet=linux-pool job=ab336f624a69763855096717
+cmux-ci test: this verdict ran on the build fleet during a GitHub Actions stall: it is not merge evidence
+cmux-ci test: exit 1: the command failed, or the run ended with no verdict. stage=start host=this host receipt=none. Next: read the output above; cmux-ci test

@@ -22,3 +22,51 @@ da754b9b58da1c9db6b67ee4 state=running worker=cmux-linux-pool-1211-070332-192dfd
 cmux-ci: job da754b9b58da1c9db6b67ee4 running on cmux-linux-pool-1211-070332-192dfd0c after 6m02s; still waiting (deadline 2026-12-11T07:47Z)
 cmux-ci: job da754b9b58da1c9db6b67ee4 running on cmux-linux-pool-1211-070332-192dfd0c after 7m30s; still waiting (deadline 2026-12-11T07:47Z)
 cmux-ci: job da754b9b58da1c9db6b67ee4 running on cmux-linux-pool-1211-070332-192dfd0c after 8m30s; still waiting (deadline 2026-12-11T07:47Z)
+cmux-ci: job da754b9b58da1c9db6b67ee4 running on cmux-linux-pool-1211-070332-192dfd0c after 9m30s; still waiting (deadline 2026-12-11T07:47Z)
+cmux-ci: job da754b9b58da1c9db6b67ee4 running on cmux-linux-pool-1211-070332-192dfd0c after 10m31s; still waiting (deadline 2026-12-11T07:47Z)
+cmux-ci: job da754b9b58da1c9db6b67ee4 running on cmux-linux-pool-1211-070332-192dfd0c after 11m31s; still waiting (deadline 2026-12-11T07:47Z)
+cmux-ci: job da754b9b58da1c9db6b67ee4 deadline 2026-12-11T08:02Z: its placement SLO 2026-12-11T07:47:27Z + its class p90 run time 8m49s
+da754b9b58da1c9db6b67ee4 state=queued worker=unassigned total_seconds=717.69 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+cmux-ci: job da754b9b58da1c9db6b67ee4 deadline 2026-12-11T07:47Z: started 2026-12-11T07:22Z + its declared timeout 15m00s + 10m00s
+da754b9b58da1c9db6b67ee4 state=running worker=cmux-linux-pool-1211-070332-192dfd0c total_seconds=744.93 queue_and_setup_seconds=unknown execution_seconds=unknown free_gib=unknown->unknown
+cmux-ci: job da754b9b58da1c9db6b67ee4 running on cmux-linux-pool-1211-070332-192dfd0c after 12m31s; still waiting (deadline 2026-12-11T07:47Z)
+cmux-ci: job da754b9b58da1c9db6b67ee4 running on cmux-linux-pool-1211-070332-192dfd0c after 13m33s; still waiting (deadline 2026-12-11T07:47Z)
+cmux-ci: job da754b9b58da1c9db6b67ee4 running on cmux-linux-pool-1211-070332-192dfd0c after 14m33s; still waiting (deadline 2026-12-11T07:47Z)
+cmux-ci: job da754b9b58da1c9db6b67ee4 deadline 2026-12-11T08:02Z: its placement SLO 2026-12-11T07:47:27Z + its class p90 run time 8m49s
+da754b9b58da1c9db6b67ee4 state=failed worker=cmux-linux-pool-1211-070332-192dfd0c total_seconds=890.91 queue_and_setup_seconds=323.95 execution_seconds=566.96 free_gib=120.17->86.19
+error=exit status 101
+  phase=admission seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown
+  phase=input_restore seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown
+  phase=build seconds=559.32 state=failed cache_hit=unknown hits=unknown misses=unknown error="exit status 101"
+  phase=job_end_cleanup seconds=0.01 state=done cache_hit=unknown hits=unknown misses=unknown
+  phase=job_end_cap_caches seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown
+  ... (636 lines)
+test every_test_binary_runs_in_the_hermetic_environment ... FAILED
+test only_the_hermetic_helper_starts_the_acpmux_binary ... FAILED
+  ... (1 lines)
+failures:
+  ... (3 lines)
+thread 'every_test_binary_runs_in_the_hermetic_environment' (113816) panicked at crates/acpmux/tests/hermetic_daemon_guard.rs:150:5:
+  ... (16 lines)
+thread 'only_the_hermetic_helper_starts_the_acpmux_binary' (113817) panicked at crates/acpmux/tests/hermetic_daemon_guard.rs:101:5:
+  ... (35 lines)
+failures:
+  ... (3 lines)
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.79s
+  ... (1 lines)
+error: test failed, to rerun pass `-p acpmux --test hermetic_daemon_guard`
+  ... (40 lines)
+test claude_here::ask_policy_approve_all ... ok
+test claude_here::full_access_policy_ask ... ok
+test claude_here::full_access_policy_approve_all ... ok
+  ... (1 lines)
+test result: ok. 40 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.16s
+  ... (1 lines)
+error: 1 target failed:
+    `-p acpmux --test hermetic_daemon_guard`
+command failed: exit status 101
+job da754b9b58da1c9db6b67ee4 failed: exit status 101
+Full log: /Users/cmux/Projects/.wt-mirrors.noindex/manaflow-ai/cmux.git/cmux-fast-checks/bc506ddafc4e4fb8b200659fcee07e82.fleet-da754b9b58da1c9db6b67ee4.log (753 lines; --verbose or AGENT_VERBOSE=1 prints it)
+cmux-ci test: FAILURE source=94a6331fcf93725d85f30079e02fe768c3543722 snapshot_sha=f2c5d7cf1ebde50ac4b3bd13dbf0c174f9d778d5 fleet=linux-pool job=da754b9b58da1c9db6b67ee4
+cmux-ci test: this verdict ran on the build fleet during a GitHub Actions stall: it is not merge evidence
+cmux-ci test: exit 1: the command failed, or the run ended with no verdict. stage=start host=this host receipt=none. Next: read the output above; cmux-ci test

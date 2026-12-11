@@ -12,3 +12,34 @@ cmux-ci: job 8274f567ffb377bef6cf6ea4 deadline 2026-12-11T07:48Z: started 2026-1
 cmux-ci: job 8274f567ffb377bef6cf6ea4 running on cmux-linux-pool-1211-071205-8185deb0 after 1m00s; still waiting (deadline 2026-12-11T07:48Z)
 cmux-ci: job 8274f567ffb377bef6cf6ea4 running on cmux-linux-pool-1211-071205-8185deb0 after 2m01s; still waiting (deadline 2026-12-11T07:48Z)
 cmux-ci: job 8274f567ffb377bef6cf6ea4 running on cmux-linux-pool-1211-071205-8185deb0 after 3m02s; still waiting (deadline 2026-12-11T07:48Z)
+cmux-ci: job 8274f567ffb377bef6cf6ea4 running on cmux-linux-pool-1211-071205-8185deb0 after 4m02s; still waiting (deadline 2026-12-11T07:48Z)
+cmux-ci: job 8274f567ffb377bef6cf6ea4 deadline 2026-12-11T08:08Z: its placement SLO 2026-12-11T07:53:06Z + its class p90 run time 8m49s
+8274f567ffb377bef6cf6ea4 state=failed worker=cmux-linux-pool-1211-071205-8185deb0 total_seconds=291.38 queue_and_setup_seconds=19.06 execution_seconds=272.32 free_gib=139.68->117.52
+error=exit status 1
+  phase=admission seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown
+  phase=input_restore seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown
+  phase=build seconds=257.72 state=failed cache_hit=unknown hits=unknown misses=unknown error="exit status 1"
+  phase=job_end_cleanup seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown
+  phase=job_end_cap_caches seconds=0.00 state=done cache_hit=unknown hits=unknown misses=unknown
+  ... (24 lines)
+FAIL: test_every_tracked_file_is_mapped (__main__.RelevanceMapFileTest.test_every_tracked_file_is_mapped)
+  ... (1 lines)
+Traceback (most recent call last):
+  ... (2 lines)
+AssertionError: Lists differ: ['scripts/nightly-sim/README.md', 'scripts[828 chars]run'] != []
+  ... (2 lines)
+First extra element 0:
+'scripts/nightly-sim/README.md'
+  ... (1 lines)
+Diff is 940 characters long. Set self.maxDiff to None to see it. : 22 tracked files fall back to a default
+  ... (1 lines)
+----------------------------------------------------------------------
+Ran 43 tests in 22.130s
+  ... (1 lines)
+FAILED (failures=1, skipped=2)
+command failed: exit status 1
+job 8274f567ffb377bef6cf6ea4 failed: exit status 1
+Full log: /Users/cmux/Projects/.wt-mirrors.noindex/manaflow-ai/cmux.git/cmux-fast-checks/c17e6b0817b0473493b2dc00a4146d3c.fleet-8274f567ffb377bef6cf6ea4.log (43 lines; --verbose or AGENT_VERBOSE=1 prints it)
+cmux-ci test: FAILURE source=b9a1d074a332e2576d1eecc2236558d63e6f3cd9 snapshot_sha=127112f5424f6599def6992021e280bb6ea799c7 fleet=linux-pool job=8274f567ffb377bef6cf6ea4
+cmux-ci test: this verdict ran on the build fleet during a GitHub Actions stall: it is not merge evidence
+cmux-ci test: exit 1: the command failed, or the run ended with no verdict. stage=start host=this host receipt=none. Next: read the output above; cmux-ci test
