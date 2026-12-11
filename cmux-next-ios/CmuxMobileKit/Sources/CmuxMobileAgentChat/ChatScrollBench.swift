@@ -190,6 +190,10 @@ final class ChatScrollBench: NSObject {
         var afterOver4 = 0, afterOver8 = 0, afterOver16 = 0, afterWorstMs = 0.0
         var afterCpuOver4 = 0, afterCpuOver8 = 0, afterCpuWorstMs = 0.0
         var cpuFrames: [[String: Any]] = []
+        /// Every frame over 16 ms of the main thread's CPU (the first 24): its tick and what followed
+        /// it, the list's counters over it, and with the sampler on what ran.
+        var cpu16Frames: [[String: Any]] = []
+        var cpu16Raw: [ChatFrameSampler.Raw?] = []
         /// With `ChatFrameSampler` on: what the main thread ran in each frame over 33 ms (the first few).
         var sampledFrames: [[String: Any]] = []
         /// The samples of the frames above, by place in their list, named when the phase reports.
@@ -340,7 +344,12 @@ final class ChatScrollBench: NSObject {
         if cpu > 8 { stats.afterCpuOver8 += 1 }
         stats.afterWorstMs = max(stats.afterWorstMs, wall)
         stats.afterCpuWorstMs = max(stats.afterCpuWorstMs, cpu)
+        lastAfterCpuMs = cpu
     }
+
+    /// The last tick's CPU time and that of what followed it (a heavy frame's two halves).
+    private var lastTickCpuMs = 0.0
+    private var lastAfterCpuMs = 0.0
 
     private var frameCounts: [String: Double] = [:]
     /// When the last tick returned (0: what followed it is counted already), and the thread's CPU time then.
@@ -557,6 +566,7 @@ final class ChatScrollBench: NSObject {
             tickEndedCpu = Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID)
             stats.tickMs += (tickEnded - tickBegan) * 1000
             stats.tickCpuMs += (tickEndedCpu - tickBeganCpu) * 1000
+            lastTickCpuMs = (tickEndedCpu - tickBeganCpu) * 1000
         }
 
         // What is pending is laid out first, as the frame's commit would: rows and offset agree.
@@ -620,6 +630,13 @@ final class ChatScrollBench: NSObject {
             stats.cpuFrames.append(frame)
             stats.cpuFrames.sort { (($0["cpuMs"] as? NSNumber)?.doubleValue ?? 0) > (($1["cpuMs"] as? NSNumber)?.doubleValue ?? 0) }
             if stats.cpuFrames.count > 5 { stats.cpuFrames.removeLast() }
+        }
+        if cpuMs > 16, stats.cpu16Frames.count < 24 {
+            var frame: [String: Any] = ["cpuMs": num(cpuMs, 1), "ms": num(ms, 0), "paged": paged, "atMs": num((now - stepStart) * 1000, 0),
+                                        "tickCpuMs": num(lastTickCpuMs, 1), "afterCpuMs": num(lastAfterCpuMs, 1)]
+            for (name, value) in frameCounts { frame[String(name.dropFirst(5))] = num(value, 1) }
+            stats.cpu16Frames.append(frame)
+            stats.cpu16Raw.append(ChatFrameSampler.take(from: frameWallStart, to: tickAt))
         }
         if ms > 33.4, stats.sampledFrames.count < 8, let raw = ChatFrameSampler.take(from: frameWallStart, to: tickAt) {
             stats.sampledFrames.append(["ms": num(ms, 0), "cpuMs": num(cpuMs, 1), "atMs": num((now - stepStart) * 1000, 0)])
@@ -1223,6 +1240,13 @@ final class ChatScrollBench: NSObject {
                                 }
                                 return frame
                             }] as [String: Any]
+        if !stats.cpu16Frames.isEmpty {
+            line["cpu16Frames"] = zip(stats.cpu16Frames, stats.cpu16Raw).map { frame, raw -> [String: Any] in
+                var frame = frame
+                if let raw { frame["stacks"] = ChatFrameSampler.summary(raw) }
+                return frame
+            }
+        }
         line["span"] = ["tickMs": num(stats.tickMs, 1), "tickCpuMs": num(stats.tickCpuMs, 1),
                         "afterMs": num(stats.afterMs, 1), "afterCpuMs": num(stats.afterCpuMs, 1),
                         "afterOver4": stats.afterOver4, "afterOver8": stats.afterOver8, "afterOver16": stats.afterOver16,

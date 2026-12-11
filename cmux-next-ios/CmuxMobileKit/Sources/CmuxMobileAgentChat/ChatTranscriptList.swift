@@ -990,6 +990,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let ahead = min(max(speed * 0.33, screen * 1.5), screen * 4)
         // Asked again once the reader moved half a screen (a third of what is drawn ahead, when that is more), or turned.
         guard again || down != picturesDown || abs(offset - picturesAt) >= max(screen / 2, ahead / 3) else { return }
+        let askBegan = ChatTextCounts.cpuMs()
+        defer {
+            ChatTextCounts.add("chat.textAskMs", ChatTextCounts.cpuMs() - askBegan)
+            ChatTextCounts.add("chat.textAsks")
+        }
         picturesAt = offset
         picturesDown = down
         picturesRows = (layout.items.count, layout.items.first?.id, layout.items.last?.id)

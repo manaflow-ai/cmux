@@ -56,7 +56,8 @@ enum ChatRowText {
     /// lines at their glyphs' own heights (no font leading), the block centered in the label's
     /// height, text without a color or a font in the label's own. Any thread.
     static func draw(_ text: NSAttributedString, size: CGSize, labelHeight: CGFloat, scale: CGFloat, traits: UITraitCollection,
-                     top fixed: CGFloat? = nil, options: NSStringDrawingOptions = [.usesLineFragmentOrigin]) -> ChatTextPicture? {
+                     top fixed: CGFloat? = nil, options: NSStringDrawingOptions = [.usesLineFragmentOrigin],
+                     rectHeight: CGFloat? = nil, context: NSStringDrawingContext? = nil) -> ChatTextPicture? {
         guard text.length > 0, size.width >= 1, size.height >= 1 else { return nil }
         var text = text
         var bare = false
@@ -89,12 +90,50 @@ enum ChatRowText {
                 // some lines sit one pixel lower). `ChatTextProbe` compares the two per label.
                 let top = fixed ?? max(0, labelHeight - bounds.height) / 2
                 let bounded = options.contains(.truncatesLastVisibleLine)
-                text.draw(with: CGRect(x: 0, y: top, width: size.width, height: bounded ? labelHeight - top : max(labelHeight - top, bounds.height) + 4),
-                          options: options, context: nil)
+                text.draw(with: CGRect(x: 0, y: top, width: size.width,
+                                       height: rectHeight ?? (bounded ? labelHeight - top : max(labelHeight - top, bounds.height) + 4)),
+                          options: options, context: context)
             }.cgImage
         }
         guard let image else { return nil }
         return ChatTextPicture(contents: image, width: image.width, height: image.height, look: look(traits))
+    }
+}
+
+/// Picture mode's own counters (developer builds): summed, and posted once a run-loop turn, since a
+/// post per label would cost more than the label's hand-over does.
+@MainActor
+enum ChatTextCounts {
+    #if DEBUG
+    private static var pending: [String: Double] = [:]
+    private static var scheduled = false
+    #endif
+
+    /// The calling thread's own CPU time, in ms (what a loaded host cannot add to).
+    nonisolated static func cpuMs() -> Double {
+        #if DEBUG
+        var time = timespec()
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+        return Double(time.tv_sec) * 1000 + Double(time.tv_nsec) / 1e6
+        #else
+        return 0
+        #endif
+    }
+
+    static func add(_ name: String, _ by: Double = 1) {
+        #if DEBUG
+        pending[name, default: 0] += by
+        guard !scheduled else { return }
+        scheduled = true
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                scheduled = false
+                let all = pending
+                pending = [:]
+                for (name, by) in all { ChatPerfSignal.count(name, by) }
+            }
+        }
+        #endif
     }
 }
 
@@ -171,6 +210,8 @@ final class ChatPictureLabel: UILabel {
     override func display(_ layer: CALayer) {
         layer.contents = nil
         guard layer === self.layer else { return }
+        let showBegan = ChatTextCounts.cpuMs()
+        defer { ChatTextCounts.add("chat.textShowMs", ChatTextCounts.cpuMs() - showBegan) }
         let scale = max(traitCollection.displayScale, 1)
         let look = ChatRowText.look(traitCollection)
         let text = attributedText
@@ -187,7 +228,7 @@ final class ChatPictureLabel: UILabel {
             shownText = text
             shownSize = bounds.size
             shownLook = look
-            ChatPerfSignal.count("chat.textPicture")
+            ChatTextCounts.add("chat.textPicture")
             return
         }
         // Drawn on the spot before for this text, size and look: it stands.
@@ -287,26 +328,71 @@ enum ChatTextProbe {
         var line: [String: Any] = ["text": String(text.string.prefix(28)), "chars": text.length, "w": Double(size.width), "H": Double(size.height),
                                    "h": Double(bounds.height), "center": Double(center), "textRectY": Double(textRect.minY),
                                    "textRectH": Double(textRect.height), "rows": want.height]
-        let variants: [(String, NSStringDrawingOptions)] = [
-            ("plain", [.usesLineFragmentOrigin]), ("leading", [.usesLineFragmentOrigin, .usesFontLeading]),
-            ("bounded", [.usesLineFragmentOrigin, .truncatesLastVisibleLine]),
-        ]
-        for (name, options) in variants {
-            var exact: [Int] = []
-            var best = (rows: Int.max, step: 0)
-            for step in -8...8 {
-                guard let got = ChatRowText.draw(text, size: size, labelHeight: size.height, scale: scale, traits: traits,
-                                                 top: center + CGFloat(step) / 12, options: options),
-                      let gotData = got.contents.dataProvider?.data else { continue }
-                let differ = differingRows(wantData, gotData, bytesPerRow: want.bytesPerRow, otherBytesPerRow: got.contents.bytesPerRow,
-                                           rows: min(want.height, got.height))
-                guard differ >= 0 else { continue }
-                if differ == 0 { exact.append(step) }
-                if differ < best.rows { best = (differ, step) }
-            }
-            line[name] = ["exact": exact, "bestRows": best.rows == .max ? -1 : best.rows, "bestStep": best.step] as [String: Any]
+        // Where a top gives the label's own pixels, to a sixteenth of a pixel around the centered one.
+        func differ(_ top: CGFloat, _ options: NSStringDrawingOptions = [.usesLineFragmentOrigin], rectHeight: CGFloat? = nil,
+                    context: NSStringDrawingContext? = nil) -> (rows: Int, image: CGImage?) {
+            guard let got = ChatRowText.draw(text, size: size, labelHeight: size.height, scale: scale, traits: traits, top: top, options: options,
+                                             rectHeight: rectHeight, context: context),
+                  let gotData = got.contents.dataProvider?.data else { return (-1, nil) }
+            return (differingRows(wantData, gotData, bytesPerRow: want.bytesPerRow, otherBytesPerRow: got.contents.bytesPerRow,
+                                  rows: min(want.height, got.height)), got.contents)
         }
+        var exact: [Int] = []
+        var best = (rows: Int.max, step: 0)
+        for step in -24...24 {
+            let rows = differ(center + CGFloat(step) / (16 * scale)).rows
+            guard rows >= 0 else { continue }
+            if rows == 0 { exact.append(step) }
+            if rows < best.rows { best = (rows, step) }
+        }
+        line["sweep"] = ["exact": exact, "bestRows": best.rows == .max ? -1 : best.rows, "bestStep": best.step] as [String: Any]
+        // Rules for the top, each in points: the text's own height or the label's (to the pixel above), as it is or to a pixel.
+        let snug = (bounds.height * scale).rounded(.up) / scale
+        func pixel(_ value: CGFloat, _ rule: FloatingPointRoundingRule) -> CGFloat { (value * scale).rounded(rule) / scale }
+        let own = center, label = max(0, size.height - snug) / 2
+        let tops: [(String, CGFloat)] = [
+            ("own", own), ("ownRound", pixel(own, .toNearestOrAwayFromZero)), ("ownFloor", pixel(own, .down)), ("ownCeil", pixel(own, .up)),
+            ("label", label), ("labelRound", pixel(label, .toNearestOrAwayFromZero)), ("labelFloor", pixel(label, .down)), ("labelCeil", pixel(label, .up)),
+        ]
+        var rules: [String: Int] = [:]
+        for (name, top) in tops {
+            rules[name] = differ(top).rows
+            rules[name + "Snug"] = differ(top, [.usesLineFragmentOrigin, .truncatesLastVisibleLine], rectHeight: snug).rows
+            rules[name + "Ctx"] = differ(top, [.usesLineFragmentOrigin, .truncatesLastVisibleLine], rectHeight: snug, context: NSStringDrawingContext()).rows
+        }
+        line["rules"] = rules
+        // Each line of text's first pixel row, in the label's drawing and in the centered one: which lines sit apart, and by how much.
+        if exact.isEmpty, let mine = differ(center).image {
+            line["bands"] = ["label": bands(want), "own": bands(mine)]
+        }
+        line["snug"] = Double(snug)
+        line["scale"] = Double(scale)
         lines.append(line)
+    }
+
+    /// The first pixel row of each run of rows with ink in them (a line of text, most often), and the row after the run's last.
+    private static func bands(_ image: CGImage) -> [[Int]] {
+        guard let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return [] }
+        let perRow = image.bytesPerRow
+        guard CFDataGetLength(data) >= perRow * image.height else { return [] }
+        var out: [[Int]] = []
+        var start = -1
+        for row in 0..<image.height {
+            var ink = false
+            let base = bytes + row * perRow
+            var index = 0
+            while index < perRow {
+                if base[index] != 0 { ink = true; break }
+                index += 1
+            }
+            if ink, start < 0 { start = row }
+            if !ink, start >= 0 {
+                out.append([start, row])
+                start = -1
+            }
+        }
+        if start >= 0 { out.append([start, image.height]) }
+        return Array(out.prefix(16))
     }
 
     private static func differingRows(_ a: CFData, _ b: CFData, bytesPerRow: Int, otherBytesPerRow: Int, rows: Int) -> Int {
@@ -454,6 +540,8 @@ final class ChatRowPictures {
     }
 
     private func land(_ made: [Made]) {
+        let landBegan = ChatTextCounts.cpuMs()
+        defer { ChatTextCounts.add("chat.textLandMs", ChatTextCounts.cpuMs() - landBegan) }
         for item in made {
             drawing[item.key] = nil
             clock += 1
