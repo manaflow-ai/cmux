@@ -158,12 +158,25 @@ def _covered(rel: str, cover) -> bool:
     return hit
 
 
+def _laid_scripts_ci(step: dict) -> str | None:
+    """scripts/ci when the step lays cmux-infra's ci-stable copy there. RFD 0284 step 3: cmux tracks no scripts/ci,
+    so a sparse checkout's scripts/ci pattern names nothing and the lay is what puts the scripts in the workspace."""
+    uses, w = str(step.get("uses") or ""), step.get("with") or {}
+    path = str(w.get("path") or ".").strip().removeprefix("./").strip("/")
+    if uses.startswith("actions/download-artifact@") and str(w.get("pattern", "")).startswith("ci-infra-overlay-"):
+        return path if path == "scripts/ci" else None
+    if uses == "./.github/actions/ci-infra-stable":
+        return "scripts/ci" if path in ("", ".") else None
+    return None
+
+
 def not_checked_out(job: dict):
     """(index, step, path, checkout name) for each scripts/ path a step starts that some sparse root checkout the
     step can follow leaves out. A conditional checkout is one alternative next to the state before it; an
     unconditional one replaces every alternative. Before any root checkout nothing is judged here
     (script-before-checkout reads that)."""
     alts: list = []  # each: (cover, checkout step name)
+    laid: set[str] = set()  # folders a step after the checkout fills, whatever the sparse list says
     for i, step in enumerate(s for s in job.get("steps") or [] if isinstance(s, dict)):
         if _root_checkout(step):
             new = (_sparse_cover(step) if step.get("uses") else None, step.get("name") or f"step {i}")
@@ -171,9 +184,13 @@ def not_checked_out(job: dict):
             continue
         if not alts:
             continue
+        dest = _laid_scripts_ci(step)
+        if dest:
+            laid.add(dest)
+            continue
         for path, _code, guarded in sim.scripts_invoked(step.get("run") or ""):
             bare = path[2:] if path.startswith("./") else path
-            if guarded or not bare.startswith("scripts/"):
+            if guarded or not bare.startswith("scripts/") or any(bare.startswith(d + "/") for d in laid):
                 continue
             for cover, who in alts:
                 if not _covered(bare, cover):
