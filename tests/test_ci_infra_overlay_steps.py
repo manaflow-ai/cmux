@@ -53,6 +53,7 @@ CHECKED_IN_WORKFLOWS = {
     "nightly-next-tick.yml", "nightly-next-train.yml", "nightly-next-update-e2e.yml", "nightly-next-verdict.yml",
     "nightly-pr-build.yml", "nightly-speed.yml", "nightly-tag-permission-probe.yml",
     "repair-nightly-appcast-content-types.yml", "resume-nightly-notarization.yml",
+    "cmux-tui-tree-loop.yml",
 }
 EXEMPT = {"language-boundaries.yml", "update-homebrew.yml", "nightly.yml", "nightly-sign.yml", "app-ffi-release.yml",
           "changed-tests.yml"} | CHECKED_IN_WORKFLOWS
@@ -120,6 +121,19 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
             if step.get("name") == LAY:
                 laid = True
                 destinations.add(str((step.get("with") or {}).get("path", "")).rstrip("/"))
+                if not called and JOB not in upstream(job_name):
+                    out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
+                continue
+            # The live-base compile preflight stages the overlay outside the checkout while it detaches the root.
+            # It uses the same artifact shape as the ordinary lay step, but its name documents why it cannot write
+            # scripts/ci yet. Treat the download as a lay for ordering purposes instead of mistaking its path for a
+            # script invocation.
+            download = step.get("uses", "")
+            with_args = step.get("with") or {}
+            if (isinstance(download, str) and download.startswith("actions/download-artifact@") and
+                    with_args.get("pattern") == "ci-infra-overlay-*"):
+                laid = True
+                destinations.add(str(with_args.get("path", "")).rstrip("/"))
                 if not called and JOB not in upstream(job_name):
                     out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
                 continue
