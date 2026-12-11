@@ -51,13 +51,14 @@ fn claude_init() -> Value {
     })
 }
 
-fn hub(control_log: &Path) -> Arc<Hub> {
+fn hub(control_log: &Path, claude_config_dir: &Path) -> Arc<Hub> {
     let mut cfg: Config = serde_json::from_value(json!({
         "harnesses": {
             "fake": {"argv": ["python3", FAKE]},
             "fakeclaude": {"argv": ["python3", FAKE_CLAUDE], "kind": "claude-stdio",
                            "env": {"FAKE_CLAUDE_INIT": claude_init().to_string(),
-                                   "FAKE_CLAUDE_CONTROL_LOG": control_log}},
+                                   "FAKE_CLAUDE_CONTROL_LOG": control_log,
+                                   "CLAUDE_CONFIG_DIR": claude_config_dir}},
         },
         "defaultHarness": "fake",
         "permissionPolicy": "approve-all",
@@ -224,7 +225,13 @@ async fn chats_list_their_tools_and_claude_turns_mcp_servers_off() {
     std::fs::create_dir_all(&bin).unwrap();
     fake_bin(&bin, "cmux");
     let cmux_json = root.join("cmux-next.json");
-    std::fs::write(&cmux_json, r#"{"agents": {"chats": {"enabled": true}}}"#).unwrap();
+    // The forum server is listed only where the Forum page is on (forum_mcp::enabled, #59718):
+    // turn it on in this test's own settings, not from the machine's ambient forum state.
+    std::fs::write(
+        &cmux_json,
+        r#"{"agents": {"chats": {"enabled": true}}, "experiments": {"forum": true}}"#,
+    )
+    .unwrap();
     // SAFETY: the only test in this binary; set before any session starts.
     unsafe {
         std::env::set_var("CMUX_AGENT_TOOLS_BIN_DIR", &bin);
@@ -234,7 +241,10 @@ async fn chats_list_their_tools_and_claude_turns_mcp_servers_off() {
         std::env::remove_var("ACPMUX_SECRET_TOOLS");
     }
     let control_log = root.join("claude-controls.log");
-    let hub = hub(&control_log);
+    // Claude's resume guard checks its transcript store before reusing an id.
+    // Keep that store hermetic so this test exercises a real resume rather than
+    // falling back to a fresh session because the host has no transcript.
+    let hub = hub(&control_log, &root.join("claude"));
     let mut local = client(&hub, Origin::Local);
     let mut watcher = client(&hub, Origin::Local);
     watcher.call("_acpmux/watch", json!({"enabled": true})).await.expect("watch");
@@ -261,6 +271,8 @@ async fn chats_list_their_tools_and_claude_turns_mcp_servers_off() {
         row("mcp:cmux-subsessions", "cmux", "cmux", true, false),
         row("mcp:cmux-forum", "cmux", "cmux", true, false),
         row("mcp:acpmux", "cmux", "cmux", true, false),
+        // A gateway-served server now (tools_mcp::SERVERS), so it lists like the others.
+        row("mcp:cmux-hosted", "cmux", "cmux", true, false),
         row("mcp:cmux", "cmux", "cmux", true, false),
     ];
     // cmux-computer-use needs no machine consent here, or control granted: the authority is the OS
@@ -344,14 +356,17 @@ async fn chats_list_their_tools_and_claude_turns_mcp_servers_off() {
             row("mcp:cmux-subsessions", "cmux", "cmux", true, true),
             row("mcp:cmux-forum", "cmux", "cmux", true, true),
             row("mcp:acpmux", "cmux", "cmux", true, true),
+            row("mcp:cmux-hosted", "cmux", "cmux", true, true),
             row("mcp:cmux", "cmux", "cmux", true, true),
             row("skill:cmux:cmux-browser", "cmux", "cmux", true, false),
             row("skill:cmux:cmux-computer-use", "cmux", "cmux", true, false),
             row("skill:cmux:cmux-customization", "cmux", "cmux", true, false),
             row("skill:cmux:cmux-live", "cmux", "cmux", true, false),
+            row("skill:cmux:cmux-ui-preview", "cmux", "cmux", true, false),
             row("skill:cmux:cmux-rich-output", "cmux", "cmux", true, false),
-            row("skill:cmux:acpmux", "cmux", "cmux", true, false),
+            row("skill:cmux:agents", "cmux", "cmux", true, false),
             row("skill:cmux:cmux-chat", "cmux", "cmux", true, false),
+            row("skill:cmux:cmux-quota", "cmux", "cmux", true, false),
             // No cmux-sudo: it is listed only with the cmux-secrets server
             // (#39122), and this test runs without ACPMUX_SECRET_TOOLS.
             row("mcp:github", "mcp", "claude", true, true),

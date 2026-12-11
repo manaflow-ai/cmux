@@ -5,8 +5,8 @@
 // change is a record every client hears (`queue_order`, `queue_updated`, `dequeued`).
 //
 // - ↑ on the empty prompt reaches the last queued prompt; ⌥↑ moves it up, and it keeps focus.
-// - Return edits a queued prompt in its row; it keeps its place. So does the ⋯ menu's Edit message.
-// - The X on a steer the agent has not read takes it back into the composer; what is sent then is
+// - Return edits a queued prompt in its row; it keeps its place. So does the right-click menu's Edit message.
+// - The pencil on a steer the agent has not read takes it back into the composer; what is sent then is
 //   the edited text. One acpmux refuses says Read after this step and stays for the next click.
 // - ⌘Return on a queued prompt does nothing (it means "not now"); Delete removes one.
 // - A queue a failed turn paused says so, and Resume runs it again.
@@ -233,10 +233,28 @@ await requireBrowserLane("agent-pane-queue.test.ts", async () => {
       await page.close();
     });
 
-    test("↑ on the empty prompt reaches the last queued prompt; ⌥↑ moves it up", async () => {
+    test("↑ on the prompt pulls all queued prompts into the composer in order", async () => {
       const page = await openChat();
       await page.locator(".acpmux-composer-prompt").click();
       await page.keyboard.press("ArrowUp");
+      await page.waitForFunction(() => document.querySelectorAll(".acpmux-queued").length === 0);
+      const text = await page
+        .locator(".acpmux-md-field")
+        .evaluate((el) =>
+          (el as HTMLElement & { acpmuxMarkdownField?: { value(): string } }).acpmuxMarkdownField?.value(),
+        );
+      expect(text).toBe("first\n\nsecond\n\nthird");
+      expect(edits).toEqual([
+        { op: "remove", promptId: "q-1" },
+        { op: "remove", promptId: "q-2" },
+        { op: "remove", promptId: "q-3" },
+      ]);
+      await page.close();
+    });
+
+    test("⌥↑ on a focused queued prompt moves it up", async () => {
+      const page = await openChat();
+      await page.locator('.acpmux-queued[data-prompt-id="q-3"]').focus();
       expect(await focused(page)).toBe("q-3");
       await page.keyboard.press("Alt+ArrowUp");
       await page.waitForFunction(
@@ -252,8 +270,7 @@ await requireBrowserLane("agent-pane-queue.test.ts", async () => {
 
     test("Return edits a queued prompt in its row, and it keeps its place", async () => {
       const page = await openChat();
-      await page.locator(".acpmux-composer-prompt").click();
-      for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowUp");
+      await page.locator('.acpmux-queued[data-prompt-id="q-1"]').focus();
       expect(await focused(page)).toBe("q-1");
       await page.keyboard.press("Enter");
       const input = page.getByRole("textbox", { name: "Edit queued prompt" });
@@ -268,13 +285,13 @@ await requireBrowserLane("agent-pane-queue.test.ts", async () => {
       await page.close();
     });
 
-    // Leo, 2026-10-29: "Plus this fucking edit message thing. It doesn't even fucking work." The ⋯
-    // menu's Edit message opens the prompt in its row, and saving it updates the prompt acpmux sends.
-    test("the ⋯ menu's Edit message edits a queued prompt in its row, and saving updates the prompt acpmux will send", async () => {
+    // Leo, 2026-10-29: "Plus this edit message thing. It doesn't even work." The
+    // right-click menu's Edit message opens the prompt in its row, and saving it updates the prompt
+    // acpmux sends.
+    test("the right-click menu's Edit message edits a queued prompt in its row, and saving updates the prompt acpmux will send", async () => {
       const page = await openChat();
       const row = page.locator('.acpmux-queued[data-prompt-id="q-1"]');
-      await row.hover();
-      await row.locator('[data-menu="queued-more"]').click();
+      await row.locator(".acpmux-queued-text").click({ button: "right" });
       await page.getByRole("menuitem", { name: /^Edit message/ }).click();
       const input = page.getByRole("textbox", { name: "Edit queued prompt" });
       await input.waitFor();
@@ -313,7 +330,7 @@ await requireBrowserLane("agent-pane-queue.test.ts", async () => {
     });
 
     // Review of #27672: acpmux refuses a withdraw for a moment right after a steer is sent. The row
-    // says Read after this step, the X stays (the pointer leaving draws nothing again), and the next
+    // says Read after this step, the pencil stays (the pointer leaving draws nothing again), and the next
     // click takes the steer back into the composer.
     test("an X acpmux refuses once says Read after this step and stays; the next click takes the steer back", async () => {
       const page = await openChat("first", false, "Use the cache dir", 1);
@@ -340,8 +357,7 @@ await requireBrowserLane("agent-pane-queue.test.ts", async () => {
 
     test("⌥↓ keeps focus on the prompt it moved", async () => {
       const page = await openChat();
-      await page.locator(".acpmux-composer-prompt").click();
-      for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowUp");
+      await page.locator('.acpmux-queued[data-prompt-id="q-1"]').focus();
       await page.keyboard.press("Alt+ArrowDown");
       await page.waitForFunction(
         () => document.querySelectorAll(".acpmux-queued .acpmux-queued-text")[1]?.textContent === "first",
@@ -364,8 +380,7 @@ await requireBrowserLane("agent-pane-queue.test.ts", async () => {
 
     test("an edit opened and saved unchanged keeps a prompt's lines and sends nothing", async () => {
       const page = await openChat("line one\nline two");
-      await page.locator(".acpmux-composer-prompt").click();
-      for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowUp");
+      await page.locator('.acpmux-queued[data-prompt-id="q-1"]').focus();
       await page.keyboard.press("Enter");
       const input = page.getByRole("textbox", { name: "Edit queued prompt" });
       await input.waitFor();
@@ -381,9 +396,7 @@ await requireBrowserLane("agent-pane-queue.test.ts", async () => {
 
     test("⌘Return on a queued prompt sends nothing and keeps it focused; Delete removes it", async () => {
       const page = await openChat();
-      await page.locator(".acpmux-composer-prompt").click();
-      await page.keyboard.press("ArrowUp");
-      await page.keyboard.press("ArrowUp");
+      await page.locator('.acpmux-queued[data-prompt-id="q-2"]').focus();
       expect(await focused(page)).toBe("q-2");
       await page.keyboard.press("Meta+Enter");
       expect(await focused(page)).toBe("q-2");

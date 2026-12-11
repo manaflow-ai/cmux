@@ -10,8 +10,9 @@ import Testing
 /// User 2026-10-20: "cmd click on links needs to always open in the right". Every link click goes
 /// through ``LinkOpener`` from the pane that shows the clicked view (a Home or agent chat, a cmux
 /// page), never from whichever pane has focus: with focus in the right pane, a Home chat's link
-/// split that pane again instead of reusing it. A browser page's Command-click maps to the same
-/// opener by default (`browser.links.cmdClick`: `linkPlacement`).
+/// split that pane again instead of reusing it. A browser page's Command-click keeps Chrome's
+/// background tab (user 2026-12-01: "we need to match chrome's behavior"); `linkPlacement` sends
+/// it to the same opener when cmux.json asks.
 @MainActor struct CmdClickOpensRightTests {
     /// Two panes on two screens: the chat's and the focused one.
     private static func tree() -> DaemonTree {
@@ -71,9 +72,10 @@ import Testing
         #expect(!activated, "the split's tab was made the clicked pane's selected tab before it moved")
     }
 
-    /// cmux's own default: Command-click in a browser page goes to the pane on the right.
-    @Test func theAppsBrowserMappingSendsCommandClickRight() {
+    /// cmux's own default is Chrome's: Command-click in a browser page opens a background tab
+    /// (user 2026-12-01: "rn it opens new tab and immediately switches to it").
+    @Test func theAppsBrowserMappingKeepsChromesCommandClick() {
         let mapping = BrowserLinkClickMapping(BrowserLinkClickSetting.fallback)
-        #expect(mapping.cmdClick.rawValue == "linkPlacement")
+        #expect(mapping == .chrome, "cmux's default link clicks are not Chrome's: \(mapping)")
     }
 }

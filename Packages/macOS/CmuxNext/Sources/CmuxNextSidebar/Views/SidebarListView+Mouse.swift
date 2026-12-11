@@ -141,26 +141,22 @@ extension SidebarListViewComponents {
             // (u2455: every click laid the whole list out and configured every row).
             return syncRowStates()
         case let .group(group):
-            // An empty saved group reopens; any other group toggles.
-            if let g = model.group(group), g.isPinned, g.workspaces.isEmpty, g.items.isEmpty {
-                model.send(.openGroup(group))
-            } else {
-                // Lawrence 2026-10-20: a plain click anywhere on the header only collapses or
-                // expands it; the more button and a right-click open the editor and the menu.
-                // The fold draws itself (`foldGroup`, the group's rows only): no list reload after it. It is the
-                // user's own change, so it moves on the spring (calm-sidebar-movement).
-                let fold: @MainActor () -> Void = { [weak self] in
-                    self?.model.noteUserIntent()
-                    self?.model.send(.toggleCollapse(.group(group)))
-                }
-                // On the name, the fold waits for a possible second click (a rename in place, `SidebarGroupNameClick`).
-                if event.clickCount == 1, isOnGroupName(group, at: press.point) {
-                    groupNameClick.schedule(group, fold: fold)
-                } else {
-                    fold()
-                }
-                return
+            // 2026-10-20: a plain click anywhere on the header only collapses or expands it; the more button and
+            // a right-click open the editor and the menu. Every group, an empty pinned one too: its click sent
+            // the open-group intent, which restores nothing, so the arrow never turned (user, 2026-12-08).
+            // The fold draws itself (`foldGroup`, the group's rows only): no list reload after it. It is the
+            // user's own change, so it moves on the spring (calm-sidebar-movement).
+            let fold: @MainActor () -> Void = { [weak self] in
+                self?.model.noteUserIntent()
+                self?.model.send(.toggleCollapse(.group(group)))
             }
+            // On the name, the fold waits for a possible second click (a rename in place, `SidebarGroupNameClick`).
+            if event.clickCount == 1, isOnGroupName(group, at: press.point) {
+                groupNameClick.schedule(group, fold: fold)
+            } else {
+                fold()
+            }
+            return
         case let .section(section):
             model.send(.toggleCollapse(.section(section)))
         case let .item(item):
