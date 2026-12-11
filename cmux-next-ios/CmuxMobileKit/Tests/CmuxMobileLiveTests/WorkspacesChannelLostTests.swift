@@ -1399,6 +1399,18 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         #expect(!rig.offersRetry)
     }
 
+    /// The pages a resumed read asked: those after the first channel's `skip`, through the first ask
+    /// of the list's last page. What is asked after that is not the read: a line that bound asks
+    /// the list once more for the Mac's order and pins (`WorkspaceSync.bind`, "one more round trip"),
+    /// which a real Mac answers `unchanged` to (`known`) and this fake Mac, which knows no `known`,
+    /// answers with its pages again. That refresh starts when the bind ends, so it could land
+    /// before or after a test read `pagesAfter` (5 of 13 runs on a loaded host read it before).
+    static func resumedRead(_ asked: [Int], after skip: Int, lastPage: Int) -> [Int] {
+        let rest = asked.dropFirst(skip)
+        guard let end = rest.firstIndex(of: lastPage) else { return Array(rest) }
+        return Array(rest[...end])
+    }
+
     /// A long read that stalls part of the way (the relay stops delivering) goes on from the page where it
     /// stopped, on the rebind's next channel, never from the first: on a slow relay that cuts it again
     /// and again, each cut costs one page, not the whole list.
@@ -1442,7 +1454,8 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         // The new channel asked its setup's first page, then went on after page 10.
         let asked = rig.dialer.pagesAfter
         // The first channel asked pages 0 through 10 (page 10's answer never came).
-        let second = Array(asked.dropFirst(11))
+        let second = Self.resumedRead(asked, after: 11, lastPage: pages - 1)
+        #expect(second == [0] + Array(10..<pages), "the resumed read asked other pages than the rest: \(asked)")
         #expect(second.first == 0, "the new channel's setup asks the first page: \(asked)")
         #expect(second.dropFirst().first == 10, "the read did not go on where it stopped: \(asked)")
         #expect(second.filter { $0 > 0 && $0 < 10 }.isEmpty, "pages read before the stall were read again: \(asked)")
@@ -1493,7 +1506,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         try await eventually("the list's updating to end once whole") { !rig.store.macListReading.contains("m1") }
         let asked = rig.dialer.pagesAfter
         // The first channel asked pages 0 through 20 (page 20's answer never came).
-        let second = Array(asked.dropFirst(21))
+        let second = Self.resumedRead(asked, after: 21, lastPage: pages - 1)
         #expect(second.first == 0, "the new channel's setup asks the first page: \(asked)")
         #expect(second.dropFirst().first == 20, "the read did not go on where it stopped: \(asked)")
         #expect(second.filter { $0 > 0 && $0 < 20 }.isEmpty, "pages read before the stall were read again: \(asked)")
@@ -1572,8 +1585,12 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         try await eventually("the list's updating to end once whole") { !rig.store.macListReading.contains("m1") }
         #expect(!rig.offersRetry)
         // The rest came on the new channel: its setup asked the first page again and its read went on.
-        let after = Array(rig.dialer.pagesAfter.dropFirst(askedBefore))
-        #expect(after.first == 0, "the new channel's setup did not ask: \(after)")
+        // The first channel's read may have asked its next page after `askedBefore` was read (its
+        // answer never came): the new channel's part starts at its setup's ask of the first page.
+        let sinceDrop = Array(rig.dialer.pagesAfter.dropFirst(askedBefore))
+        let after = Array(sinceDrop.drop(while: { $0 != 0 }))
+        #expect(after.first == 0, "the new channel's setup did not ask: \(sinceDrop)")
+        #expect(sinceDrop.count - after.count <= 1, "the first channel asked more than its one next page into the drop: \(sinceDrop)")
         #expect(after.max() == pages - 1, "the rest of the pages did not come on the new channel: \(after)")
         #expect(rig.dialer.channels(on: link).count >= 2)
     }
