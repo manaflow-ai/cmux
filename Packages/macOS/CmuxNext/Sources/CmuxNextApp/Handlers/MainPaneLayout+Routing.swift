@@ -135,11 +135,10 @@ extension MainPaneLayout {
             }
             guard let result = try? await pending.value(), await TabMirror.reaches(result.key, in: locate),
                   let tab = services.locateTab(result.key, onMachine: machineID)?.0, let controller else {
+                let docked = await docking.value
+                if docked { _ = await Self.restoreChat(chat, in: anchor, services: services) }
                 outbound?.finish(moved: false)
                 then?(false)
-                Task {
-                    if await docking.value { Self.restoreChat(chat, in: anchor, services: services) }
-                }
                 return "main pane: the new tab did not open"
             }
             created?(result.key)
@@ -177,8 +176,10 @@ extension MainPaneLayout {
     }
 
     /// Undo a dock that started before a create later refused.
-    @MainActor private static func restoreChat(_ chat: TabModel, in anchor: PaneModel, services: AppServices) {
-        TabMoves.move(chat, to: anchor, index: anchor.tabs.count, services: services)
+    @MainActor private static func restoreChat(_ chat: TabModel, in anchor: PaneModel, services: AppServices) async -> Bool {
+        await withCheckedContinuation { done in
+            TabMoves.move(chat, to: anchor, index: anchor.tabs.count, services: services) { done.resume(returning: $0) }
+        }
     }
 
     /// Opens an agent tab (a subagent's or a side chat's pane) that chat `controller` opens beside
