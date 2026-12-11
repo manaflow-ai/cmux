@@ -359,7 +359,7 @@ extension SidebarListViewComponents {
             } else if arrives {
                 // At its slot, fading in on the pin's own fade; the move below leaves it there (same frame, opaque).
                 Motion.withoutAnimation { view.alphaValue = 1 }
-                SidebarRegionEnterMotion.enter(view, at: target, animated: true)
+                SidebarRegionEnterMotion.enter(view, at: target, animated: !startsOpaque(row.key)) // the person's own row: no fade
                 targets.append((view, target))
             } else if opens {
                 appearing.append((view, target))
