@@ -130,9 +130,9 @@ pub fn remote_page(id: &str, after: u64, pattern: Option<&str>) -> Value {
 /// that timed out and began again, and kept the daemon so busy that delivery stalled.
 pub const WATCH_JUMP_MIN: u64 = 256;
 
-/// The `_acpmux/events` ask for a chat's newest turn start.
-fn newest_turn_page(id: &str) -> Value {
-    json!({"sessionId": id, "beforeSeq": u64::MAX, "limit": 1, "kinds": ["turn_started"]})
+/// The `_acpmux/events` ask for the newest turn start at the watch's arming boundary.
+fn newest_turn_page(id: &str, before: u64) -> Value {
+    json!({"sessionId": id, "beforeSeq": before, "limit": 1, "kinds": ["turn_started"]})
 }
 
 /// The seq of the first record of a page of events.
@@ -186,20 +186,23 @@ pub async fn collect(hub: &Hub, w: &mut Watch, key: &str) -> Result<(Vec<String>
     let mut end = None;
     let mut more = false;
     let mut through = None;
-    // The first read of a long chat starts at its newest turn, not at its first record.
+    // Start at the newest turn at arming, even if later turns have already run.
+    // The reverse page's before bound is exclusive.
     if c.seq == 0
         && !c.jumped
-        && c.initial.as_ref().and_then(|i| i["lastSeq"].as_u64()).is_some_and(|l| l > WATCH_JUMP_MIN)
+        && let Some(armed) = c.initial.as_ref().and_then(|i| i["lastSeq"].as_u64())
+        && armed > WATCH_JUMP_MIN
     {
+        let before = armed.saturating_add(1);
         let newest: Option<Option<u64>> = if let Ok(local) = hub.resolve(key) {
             crate::hub::EventFilter::parse(Some(&json!(["turn_started"])))
                 .ok()
-                .and_then(|f| hub.events_page(&local.id, 0, Some(u64::MAX), 1, None, true, &f).ok())
+                .and_then(|f| hub.events_page(&local.id, 0, Some(before), 1, None, true, &f).ok())
                 .map(|p| p.events.first().map(|e| e.seq))
         } else if let Some((peer, id)) = &linked {
             match tokio::time::timeout(
                 std::time::Duration::from_millis(250),
-                peer.request(method::MUX_EVENTS, newest_turn_page(id)),
+                peer.request(method::MUX_EVENTS, newest_turn_page(id, before)),
             )
             .await
             {
@@ -215,7 +218,7 @@ pub async fn collect(hub: &Hub, w: &mut Watch, key: &str) -> Result<(Vec<String>
                 &row.peer,
                 &row.receipt.mux_session_id,
                 method::MUX_EVENTS,
-                &newest_turn_page(&row.receipt.mux_session_id),
+                &newest_turn_page(&row.receipt.mux_session_id, before),
             )
             .await
             .ok()
@@ -226,7 +229,7 @@ pub async fn collect(hub: &Hub, w: &mut Watch, key: &str) -> Result<(Vec<String>
         // No answer (a timeout) leaves the read from the start to be asked again on the next one.
         if let Some(turn) = newest {
             c.jumped = true;
-            if let Some(turn) = turn {
+            if let Some(turn) = turn.filter(|seq| *seq <= armed) {
                 c.seq = turn.saturating_sub(1);
             }
         }
