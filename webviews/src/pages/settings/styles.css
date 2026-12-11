@@ -2184,6 +2184,12 @@ mark {
   margin: var(--ds-space-3) 0;
 }
 
+/* The Background card's options under the shelf: Switch Automatically, Fill or Fit, the Screen
+   Saver and folder tiles and Your Images line up with the row titles of the cards around them. */
+.backdrop-options > :not(.rows) {
+  padding-inline: var(--ds-space-4);
+}
+
 .wallpaper-line {
   display: flex;
   flex-wrap: wrap;
