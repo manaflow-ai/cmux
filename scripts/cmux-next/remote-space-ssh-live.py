@@ -1630,16 +1630,18 @@ def host_keys():
     return {(w or {}).get("key") for wid, w in workspaces().items() if wid in remote_workspace_ids()}
 
 
-def drawn_samples(space, seconds):
-    """Polls, for `seconds`, what each window in `space` selects and draws: debug.windows' `selected` and `drawn` (the
-    workspace on screen; absent before rs-int-12) and debug.daemon's `shows` (content or the waiting view)."""
+def drawn_samples(space, seconds, windows=None):
+    """Polls, for `seconds`, what each window in `space` (or each of `windows`, in any Space) selects and draws:
+    debug.windows' `space`, `selected` and `drawn` (the workspace on screen; absent before rs-int-12), debug.daemon's
+    `shows` (content or the waiting view) and the host's link."""
     samples, end = [], time.time() + seconds
     while True:
         shows = {w.get("id"): w.get("shows") for w in rpc("debug.daemon").get("windows") or []}
+        link = str((machine() or {}).get("link")).lower()
         for w in rpc("debug.windows").get("windows") or []:
-            if w.get("space") == space:
-                samples.append({"t": round(time.time(), 2), "window": w.get("id"), "selected": w.get("selected"),
-                                "drawn": w.get("drawn", "absent"), "shows": shows.get(w.get("id"))})
+            if (w.get("id") in windows) if windows is not None else w.get("space") == space:
+                samples.append({"t": round(time.time(), 2), "window": w.get("id"), "space": w.get("space"), "selected": w.get("selected"),
+                                "drawn": w.get("drawn", "absent"), "shows": shows.get(w.get("id")), "link": link})
         if time.time() >= end:
             return samples
         time.sleep(0.2)  # sleep-ok: the poll interval of an observation window
@@ -1876,6 +1878,7 @@ def relaunch_offline():
          "the window shows the host's Space", 30)
     keys_here = {(w or {}).get("key") for w in workspaces().values() if not (w or {}).get("machine")}
     space_keys = host_keys()
+    windows = [w.get("id") for w in rpc("debug.windows").get("windows") or [] if w.get("space") == S["space"]]
     row = machine() or {}
     act("remote.disconnect", target={"kind": "machine", "id": row.get("id")})
     if not wait(lambda: not linked(), "offline before the quit", 30):
@@ -1890,14 +1893,19 @@ def relaunch_offline():
     APP_PIDS.append(app.pid)
     if not wait(lambda: os.path.exists(SOCKET) and "error" not in rpc("debug.focus"), "app socket after the relaunch", 180):
         return record("reconnect", "R13", "UNVERIFIED", why="no socket after the relaunch")
-    samples = drawn_samples(S["space"], 12.0)
-    link = (machine() or {}).get("link")
-    note("relaunch with the host offline", link=link, samples=len(samples))
-    bad = [x for x in samples if x["selected"] in keys_here or (x["drawn"] not in ("absent", None) and x["drawn"] in keys_here)
+    # The same windows (their ids survive a relaunch), in any Space: one that leaves the host's Space fails too.
+    samples = drawn_samples(S["space"], 12.0, windows=windows)
+    note("relaunch with the host offline", windows=windows, samples=len(samples))
+    bad = [x for x in samples if x["space"] != S["space"] or x["selected"] in keys_here
+           or (x["drawn"] not in ("absent", None) and x["drawn"] in keys_here)
            or (x["drawn"] == "absent" and x["shows"] == "content" and x["selected"] not in space_keys)]
     if not samples:
-        return record("reconnect", "R13", "UNVERIFIED", why="no window restored in the host's Space", windows=rpc("debug.windows").get("windows"))
-    check("reconnect", "R13", not bad, this_mac_drawn=bad[:6], bad=len(bad), samples=len(samples), link_after=link,
+        return record("reconnect", "R13", "UNVERIFIED", why="the window in the host's Space did not come back", windows=windows,
+                      after=[{k: w.get(k) for k in ("id", "space", "selected")} for w in rpc("debug.windows").get("windows") or []])
+    if any(x["link"] == "connected" for x in samples) and not bad:
+        return record("reconnect", "R13", "UNVERIFIED", why="the host connected again during the samples (not the offline case)",
+                      first=samples[:3], last=samples[-3:])
+    check("reconnect", "R13", not bad, this_mac_or_left=bad[:6], bad=len(bad), samples=len(samples), windows=windows,
           waiting=sum(1 for x in samples if x["shows"] == "connecting"), first=samples[:3], last=samples[-3:])
 
 

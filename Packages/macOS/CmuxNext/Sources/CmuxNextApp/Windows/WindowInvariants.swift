@@ -37,6 +37,7 @@ enum WindowInvariants {
         return .object([
             "windows": .array(value.windows.map { window in
                 let controller = manager.controller(for: window.id)
+                let drawn: JSONValue = controller?.content.map { .string($0.workspace.id) } ?? .null // the workspace the window draws (nil: a page or the waiting view)
                 return .object(pageFields(state: manager.states[window.id], controller: controller).merging([
                     "id": .string(window.id),
                     "open": .bool(window.isOpen),
@@ -44,7 +45,7 @@ enum WindowInvariants {
                     "guests": .array(window.guests.sorted().map(JSONValue.string)), // another window's, shown here too
                     "space": manager.states[window.id].map { .string($0.profileID.rawValue) } ?? .null,
                     "selected": manager.states[window.id]?.workspaceID.map(JSONValue.string) ?? .null,
-                    "has_controller": .bool(controller != nil), "drawn": controller?.content.map { .string($0.workspace.id) } ?? .null, // the workspace the window draws (nil: a page or the waiting view)
+                    "has_controller": .bool(controller != nil), "drawn": drawn,
                     "visible": .bool(controller?.window?.isVisible ?? false),
                     "awaiting_content": .bool(manager.awaitingContent[window.id] != nil),
                 ]) { _, new in new })
