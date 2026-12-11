@@ -89,6 +89,13 @@ GATEWAY_CLIENTS = frozenset({
     "stable-next.yml#perf-budgets-fleet",
 })
 
+# The stalled-gate watchdog is a control-plane job. It invokes GitHub's API to redispatch
+# queued gates and intentionally stays on the raw gateway Mac so a dead Linux label cannot
+# also stop the watchdog (#80189).
+GATEWAY_CONTROL_JOBS = frozenset({
+    "cmux-next-stalled-gate-redispatch.yml#stalled-gate-fleet",
+})
+
 MOVED = {
     "cmux-next-tip-test-compile.yml#compile-fleet": "scripts/ci/tip-test-compile.sh",
     "cmux-next-pane-transport-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
@@ -202,14 +209,17 @@ def overflow_jobs_that_need_the_controller() -> list[str]:
 class GatewayJobsOnLinuxTests(unittest.TestCase):
     def test_no_new_job_holds_a_gateway_mac_and_the_list_only_shrinks(self) -> None:
         gateway = {key for key, job in jobs() if on_gateway(job)}
-        self.assertEqual(sorted(gateway - GATEWAY_CLIENTS), [],
+        clients = gateway - GATEWAY_CONTROL_JOBS
+        self.assertEqual(sorted(clients - GATEWAY_CLIENTS), [],
                          "a new job on a glaeda-gateway label: a job that only runs the fleet client runs on cmux-linux "
                          "with .github/actions/fleet-client")
-        self.assertEqual(sorted(GATEWAY_CLIENTS - gateway), [], "left the gateway label: drop it from GATEWAY_CLIENTS")
+        self.assertEqual(sorted(GATEWAY_CLIENTS - clients), [], "left the gateway label: drop it from GATEWAY_CLIENTS")
+        self.assertEqual(sorted(GATEWAY_CONTROL_JOBS - gateway), [],
+                         "left the raw gateway control job: drop it from GATEWAY_CONTROL_JOBS")
 
     def test_gateway_clients_use_the_packed_slot_and_container_hook(self) -> None:
         for key, job in jobs():
-            if not on_gateway(job):
+            if not on_gateway(job) or key in GATEWAY_CONTROL_JOBS:
                 continue
             runs_on = yaml.safe_dump(job.get("runs-on", ""))
             with self.subTest(job=key):
