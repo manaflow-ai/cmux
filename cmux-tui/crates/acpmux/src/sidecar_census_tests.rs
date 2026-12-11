@@ -584,6 +584,48 @@ fn a_wrappers_own_flags_need_not_reach_its_agent() {
     assert!(matches!(census_of(&agent, bare, &servers), Census::Busy { pid: 11, .. }));
 }
 
+/// A wrapper given `--settings JSON` writes the JSON to a file of its own: its agent's `--settings`
+/// names that file, and the rest of the args still reach it. A codex agent under a bare argv[0]
+/// is known by the path it was exec'd from. Before, each stayed up idle for good (12 harnesses
+/// on one Mac, idle over 15 h, 2026-12-11).
+#[test]
+fn a_wrappers_inline_settings_and_an_agent_under_a_bare_name_still_relay() {
+    let servers =
+        from_json(Some(&json!({"cmux": {"command": "/home/u/cmux", "args": ["mcp", "serve"]}})));
+    let sr2 = "/home/u/bin/sr2 claude2 --autocompact 1 --disallowedTools Task --settings {\"a\":1} -p --session-id S";
+    let claude =
+        "/home/u/.local/bin/claude --settings /tmp/s.json --disallowedTools Task -p --session-id S";
+    let idle = vec![under(11, 10, claude), under(12, 11, "/home/u/cmux mcp serve")];
+    assert!(matches!(census_of(&idle, sr2, &servers), Census::Clear));
+    // Another run of args that differs: still other work.
+    let other = "/home/u/.local/bin/claude --settings /tmp/s.json --disallowedTools Task -p --session-id OTHER";
+    let found = vec![under(11, 10, other), under(12, 11, "/home/u/cmux mcp serve")];
+    assert!(matches!(census_of(&found, sr2, &servers), Census::Busy { pid: 11, .. }));
+    // A bare argv[0] with the exec path the kernel recorded.
+    let leader = Identity {
+        exe: "/home/u/bin/sr2".into(),
+        argv: ["/home/u/bin/sr2", "codex", "-m", "x"].map(String::from).to_vec(),
+        cwd: None,
+        exec: Some("/home/u/bin/sr2".into()),
+    };
+    let agent = |exec: Option<&str>| Identity {
+        exe: "/home/u/.cache/codex/bin/codex".into(),
+        argv: ["codex", "-m", "x"].map(String::from).to_vec(),
+        cwd: None,
+        exec: exec.map(Into::into),
+    };
+    let found = [under(11, 10, "codex -m x")];
+    let census = |agent: &Identity| {
+        classify(&found, 10, &servers, None, |pid| match pid {
+            10 => Some(leader.clone()),
+            11 => Some(agent.clone()),
+            _ => None,
+        })
+    };
+    assert!(matches!(census(&agent(Some("/home/u/.cache/codex/bin/codex"))), Census::Clear));
+    assert!(matches!(census(&agent(None)), Census::Busy { pid: 11, .. }));
+}
+
 /// A `<defunct>` child runs nothing: it never keeps a harness up (`proc_table.rs` skips it).
 #[test]
 fn a_zombie_child_never_keeps_a_harness_up() {
