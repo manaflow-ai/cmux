@@ -61,7 +61,9 @@ struct CloudTreeNodeActions {
     /// is not optional: a row without one exact tab does not offer the verb
     /// rather than falling back to an all-views rename the way a terminal pool
     /// row does. A display open in two workspaces is exactly that case.
-    var renameRemoteView: @MainActor (_ resource: SurfaceResource, _ view: SurfaceRemoteView) -> Void = { _, _ in }
+    /// Required, not defaulted: a construction site that forgets it would
+    /// compile clean and make Rename a silent no-op in production.
+    let renameRemoteView: @MainActor (_ resource: SurfaceResource, _ view: SurfaceRemoteView) -> Void
     /// Renames a display for every client: its rows and every pane showing it.
     var renameDisplay: @MainActor (_ resource: SurfaceResource) -> Void = { _ in }
     /// Takes a display out of one Cloud workspace on this Mac: closes its pane
