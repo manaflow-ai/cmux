@@ -27,6 +27,8 @@ extension CEFEngine {
         guard cookies else { return }
         try await CEFRuntime.shared.start(layout: layout, trigger: "clearBrowsingData")
         try await clearCookies(profile, since: since)
+        // All time: the profile root's owner records the clear, so its cookie-drop detector never reports it.
+        if since == nil { CEFRuntime.shared.recordCookieClear(profile) }
     }
 
     /// Chromium's caches in a profile directory: what the engine can fetch or build again. They go

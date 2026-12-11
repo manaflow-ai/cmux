@@ -46,6 +46,10 @@ import Testing
         #expect(try fixture.files() == before, "the newer engine's root changed")
         #expect(try Data(contentsOf: fixture.stamp) == stampBefore, "the newer engine's stamp changed")
         #expect(FileManager.default.fileExists(atPath: step.launch.chromiumRoot.appending(path: Fixture.profile + "/Network/Cookies").path))
+        // The copy is not Chromium's default folder: it keeps the original's key, so no row of the copy is dropped.
+        var switches = CEFSwitches.current(forkAPIVersion: 40, bundleIdentifier: Fixture.bundleID, environment: [:])
+        CEFRuntime.apply(step.launch, to: &switches)
+        #expect(switches.arguments.contains("disable-features=" + CEFSafeStorageKeyTag.userDataDirProtection))
     }
 
     /// (c) The Safe Storage key changed since the root was written (the item was replaced, a new signing identity):
@@ -66,6 +70,10 @@ import Testing
         #expect(switches.arguments.contains("use-mock-keychain"))
         #expect(switches.arguments.contains(CEFSwitches.mockKeychainUnavailable))
         #expect(try Data(contentsOf: fixture.cookies) == cookies, "a store changed before Chromium started")
+        // Quit and relaunch with the same changed key: still refused, the stamp keeps the old key's verifier.
+        step.owner?.close(counts: nil)
+        #expect(fixture.launch(password: Data("a new password".utf8)).launch.mode == .refused,
+                "a refused launch's close moved the stamp to the changed key; the next launch would drop every row")
 
         // The same key: Chromium opens the root with it.
         let same = try Fixture()
@@ -109,16 +117,21 @@ import Testing
         let owner = try #require(step.owner, "this build has no profile root owner")
         #expect(step.launch.mode == .normal)
 
-        let found = try #require(owner.checkAfterOpen(counts: nil), "a drop from 100 to 10 cookies was not reported")
+        let counts = try #require(CEFProfileLifecycle.persistentCookieCounts(root: fixture.root))
+        #expect(counts == [Fixture.profile: 10])
+        let found = try #require(owner.checkAfterOpen(counts: counts), "a drop from 100 to 10 cookies was not reported")
         let drop = try #require(BrowserProfileCookieDrop(detector: found))
         #expect(drop.before == 100)
         #expect(drop.after == 10)
         #expect(drop.fromAppVersion == "1.0 (1)")
         #expect(drop.toChromiumMajor == Fixture.chromiumMajor)
-        #expect(found["profile"] == nil || BrowserProfileCookieDrop.eventName == "browser.profile.cookie_drop")
+        // What crash reporting gets: counts and versions, no site.
+        #expect(drop.failure.kind == .profileCookieDrop)
+        #expect(drop.failure.site == nil)
+        #expect(drop.failure.code == 90)
 
         #expect(owner.recordClear(profileFolder: Fixture.profile))
-        #expect(owner.checkAfterOpen(counts: nil) == nil, "a Clear Browsing Data was reported as a drop")
+        #expect(owner.checkAfterOpen(counts: counts) == nil, "a Clear Browsing Data was reported as a drop")
     }
 
     /// (f) The cookie stores reach disk on sleep and on an update's relaunch, not only at quit.
