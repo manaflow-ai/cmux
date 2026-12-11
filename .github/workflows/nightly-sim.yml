@@ -177,7 +177,7 @@ jobs:
           if [ -n "${CI_INFRA_PIN:-}" ]; then
             [[ "$CI_INFRA_PIN" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::vars.CI_INFRA_PIN is not a full commit sha"; exit 1; }
             d=$(mktemp -d) && git init -q "$d"
-            timeout 90 git -C "$d" -c http.extraheader= fetch -q --depth=1 --filter=tree:0 "$url" "$CI_INFRA_PIN" \
+            timeout 90 git -C "$d" -c http.extraheader= fetch --no-recurse-submodules -q --depth=1 --filter=tree:0 "$url" "$CI_INFRA_PIN" \
               || { echo "::error::vars.CI_INFRA_PIN $CI_INFRA_PIN is not fetchable from manaflow-ai/cmux (anonymous)"; exit 1; }
             echo "vars.CI_INFRA_PIN $CI_INFRA_PIN: fetchable"
           fi
