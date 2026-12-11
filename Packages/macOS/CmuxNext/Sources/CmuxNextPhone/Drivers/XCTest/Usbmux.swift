@@ -23,7 +23,8 @@ public struct UsbmuxDevice: Sendable, Hashable {
 
 /// usbmuxd's wire format (the plist protocol, version 1): a 16-byte little-endian header
 /// (length including the header, version 1, message type 8 = plist, tag) and an XML plist body.
-public enum UsbmuxPacket {
+public struct UsbmuxPacket {
+    public init() {}
     public static let headerSize = 16
 
     public static func encode(_ message: [String: Any], tag: UInt32) throws -> Data {

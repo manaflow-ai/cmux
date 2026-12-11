@@ -7,7 +7,8 @@ public import CmuxNextPhone
 /// phone driver the run named (`driver`), and the phone shows as driven (tab banner, sidebar, menu bar). A person's
 /// own run (palette, tab, menu) passes untouched.
 @MainActor
-public enum PhoneAgentGate {
+public struct PhoneAgentGate {
+    public init() {}
     /// What each phone action does with the phone. Actions not listed (recording, feedback, logs, Stop) are the
     /// person's tools or touch no screen, and pass.
     static func access(_ id: ActionID) -> IPhoneUseAccess? {

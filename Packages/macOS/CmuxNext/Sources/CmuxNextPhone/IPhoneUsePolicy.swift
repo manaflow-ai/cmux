@@ -74,7 +74,8 @@ public enum IPhoneUseDecision: Sendable, Hashable {
 /// The rules of iPhone Use: the decision and the answers are `cmux-phone-core`'s (`iphone_use_decide`,
 /// `iphone_use_answer`). A linked rules library from before them (the app FFI pin lags the Rust) gets the
 /// same rules here, so the app asks rather than acts without a decision.
-public enum IPhoneUseRules {
+public struct IPhoneUseRules {
+    public init() {}
     public static func decide(mode: IPhoneUseMode, phone: PhoneDeviceID, access: IPhoneUseAccess,
                               saved: IPhoneUseSavedApprovals, session: Set<String>) -> IPhoneUseDecision {
         let fields: [String: Any] = ["mode": mode.rawValue, "phone": phone.description, "access": access.rawValue,

@@ -3,7 +3,8 @@ public import Foundation
 /// The driver runner's protocol (cmux-next-ios/PhoneDriverRunner/PROTOCOL.md). Each request is a frame: a 4-byte
 /// big-endian length and a JSON object with "cmd". Each reply is two frames: a JSON object with "ok" (and "error",
 /// "code" when not ok) and a payload (empty, or a screenshot's bytes).
-public enum PhoneDriverWire {
+public struct PhoneDriverWire {
+    public init() {}
     /// The phone-side port the runner listens on.
     public static let port: UInt16 = 47_391
     /// Replies larger than this are refused (a screenshot of the biggest display is about 6 MB).

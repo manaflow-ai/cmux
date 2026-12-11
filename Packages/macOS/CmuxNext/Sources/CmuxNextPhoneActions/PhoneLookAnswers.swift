@@ -6,7 +6,8 @@ public import Foundation
 /// What `phone.ui` and `phone.screenshot` answer agents (the `ip_*` tools): element ids an action can target, and
 /// the screenshot's points-per-pixel scale.
 @MainActor
-public enum PhoneLookAnswers {
+public struct PhoneLookAnswers {
+    public init() {}
     /// `phone.ui`: the front app's tree, each element with its `id` (`e<N>`, its place in the depth-first list),
     /// which `element` on tap, double tap and long press accepts (``PhoneElementLookup``).
     public static func tree(_ invocation: ActionInvocation, _ phones: PhoneService) async throws -> [String: ActionResultValue] {

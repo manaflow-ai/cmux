@@ -5,7 +5,8 @@ public import CmuxNextPhone
 /// iPhone Use's phone actions (plans/cmux-next/iphone-use.md): the gestures and keys agents need beyond tap and
 /// swipe, a phone's status, the answer to an approval question, Stop, and Settings' saved approvals.
 @MainActor
-public enum IPhoneUseActions {
+public struct IPhoneUseActions {
+    public init() {}
     /// Wires iPhone Use once at launch: the setting the rules read, the approval card, the drivers, the saved
     /// approvals, and `activityChanged` (the menu bar's list) whenever the driven phones change.
     public static func wire(_ phones: PhoneService, mode: @escaping @MainActor () -> IPhoneUseMode,

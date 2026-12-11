@@ -5,7 +5,8 @@ import Foundation
 /// How a phone action runs (`phone.*`, PhoneActionCatalog): tracked work over the one ``PhoneService``, under iPhone
 /// Use's rules (``PhoneAgentGate``), so a CLI or MCP run answers when it is done and gets its failure.
 @MainActor
-public enum PhoneActionBinding {
+public struct PhoneActionBinding {
+    public init() {}
     /// Binds `id` to work that answers nothing.
     public static func work(_ id: ActionID, into registry: ActionRegistry, phones: @escaping @MainActor () -> PhoneService,
                             _ body: @escaping @MainActor (ActionInvocation, PhoneService) async throws -> Void) {
@@ -54,7 +55,8 @@ public enum PhoneActionBinding {
 }
 
 /// The arguments phone actions share.
-public enum PhoneActionArgs {
+public struct PhoneActionArgs {
+    public init() {}
     /// A required number argument (sent as a string so points may have fractions).
     public static func number(_ invocation: ActionInvocation, _ name: String) throws -> Double {
         guard let text = invocation[name]?.stringValue ?? invocation[name]?.intValue.map(String.init), let value = Double(text), value.isFinite else {
@@ -103,7 +105,8 @@ public enum PhoneActionArgs {
 
 /// Finds an element of a phone's accessibility tree by what `phone.ui` shows: its index in the depth-first list
 /// (`12` or `e12`), its accessibility identifier, else its label or value (case-insensitive, exact).
-public enum PhoneElementLookup {
+public struct PhoneElementLookup {
+    public init() {}
     public static func find(_ key: String, in tree: PhoneElement) -> PhoneElement? {
         let all = tree.flattened
         let trimmed = key.trimmingCharacters(in: .whitespaces)

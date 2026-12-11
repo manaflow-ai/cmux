@@ -4,7 +4,8 @@ public import CmuxNextSettings
 /// Settings › Computer Use › iPhone Use's list (`iphone_use` in the page's host lists): every saved answer, Always
 /// Allow or Never, with the phone's name when this Mac sees it. Each row's Forget runs `phone.approval.forget`.
 @MainActor
-public enum IPhoneUsePage {
+public struct IPhoneUsePage {
+    public init() {}
     public struct Row: Sendable, Hashable {
         public let phoneID: String
         public let name: String

@@ -8,7 +8,8 @@ public import Foundation
 /// `CmuxRemoteService.iphoneBluetooth` and `.iphoneMirroring`), so the person grants each permission once, to the
 /// helper, in the existing Computer Use setup.
 @MainActor
-public enum IPhoneDriverWiring {
+public struct IPhoneDriverWiring {
+    public init() {}
     public typealias HelperCall = @Sendable (Data) async throws -> Data
 
     public static func register(_ phones: PhoneService, bluetooth: @escaping HelperCall, mirroring: @escaping HelperCall) {
