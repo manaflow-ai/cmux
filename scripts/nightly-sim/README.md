@@ -7,6 +7,10 @@ iterate without needing a true nightly run to deal with things?"
 whether a publish happens, and why not. `lint.py` finds the structural mistakes that skip or fail a job with no error
 in the file. Both run in seconds on Linux, with Python 3 and Node, and need no token or network.
 
+`workflow_gate.py` applies the same checks to any workflow and exercises its event routes through the existing
+simulator. It reports missing routes, undefined `needs` outputs, scripts absent from the checkout, and literal lock or
+directory resources used by jobs that can overlap.
+
 ## Iterate locally
 
 ```bash
@@ -17,6 +21,8 @@ python3 scripts/nightly-sim/sim.py --workflow /tmp/edited-nightly.yml --no-expec
 python3 scripts/nightly-sim/lint.py                      # needs/outputs/steps/scripts; --runners FILE for labels
 python3 scripts/nightly-sim/lint.py --runners-gh         # labels against the repository's online runners (admin)
 python3 scripts/nightly-sim/lint.py --actionlint "$(command -v actionlint)"   # actionlint's findings beside ours
+python3 scripts/nightly-sim/workflow_gate.py                       # named expensive workflow graphs
+python3 scripts/nightly-sim/workflow_gate.py --workflow .github/workflows/ci.yml
 python3 scripts/nightly-sim/test_expr.py                 # the expression rules
 ```
 
