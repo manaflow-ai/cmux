@@ -154,7 +154,13 @@ RC_DRY_ROUTE_PREFIX = ("${{ (startsWith(github.ref, 'refs/heads/rc-dry/') || inp
 def route_variants(expected: str) -> set[str]:
     """Return the normal route and the current-base RC-dry-preserving form."""
     if expected.startswith("${{ "):
-        return {expected, RC_DRY_ROUTE_PREFIX + expected[len("${{ "):]}
+        suffix = expected[len("${{ "):]
+        # Some signing controls keep the fork fallback between the RC-dry Mac
+        # clause and their push-only signer clause.  Accept that base-preserved
+        # form alongside the ordinary Linux route.
+        fork_fallback = "github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+        return {expected, RC_DRY_ROUTE_PREFIX + suffix,
+                RC_DRY_ROUTE_PREFIX + fork_fallback + suffix}
     return {expected}
 
 
