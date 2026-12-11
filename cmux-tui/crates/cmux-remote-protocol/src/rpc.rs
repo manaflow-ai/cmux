@@ -460,13 +460,13 @@ pub enum WorkspaceRequest {
         item: Option<SealedSecret>,
     },
     /// Return the complete method manifest, including strict request and response schemas.
-    ApiList,
+    ApiList {},
     /// Return one method's schemas and capability metadata.
     ApiDescribe {
         method: String,
     },
     /// Return the human-readable method index for agents.
-    ApiLlms,
+    ApiLlms {},
 }
 
 /// One value sealed to a daemon's static X25519 key with HPKE (RFC 9180 base

@@ -464,7 +464,7 @@ impl WorkspaceService {
                 };
                 Ok(WorkspaceResponse::Capabilities { capabilities })
             }
-            WorkspaceRequest::ApiList => {
+            WorkspaceRequest::ApiList {} => {
                 Ok(WorkspaceResponse::ApiList { manifest: api::manifest().clone() })
             }
             WorkspaceRequest::ApiDescribe { method } => {
@@ -476,7 +476,9 @@ impl WorkspaceService {
                 })?;
                 Ok(WorkspaceResponse::ApiDescription { method })
             }
-            WorkspaceRequest::ApiLlms => Ok(WorkspaceResponse::ApiLlms { text: api::llms_txt() }),
+            WorkspaceRequest::ApiLlms {} => {
+                Ok(WorkspaceResponse::ApiLlms { text: api::llms_txt() })
+            }
             WorkspaceRequest::OpenWorkspace { root } => self.open_workspace(scope, &root).await,
             WorkspaceRequest::ListWorkspaces => self.list_workspaces(scope).await,
             WorkspaceRequest::Stat { workspace, path, follow_symlinks } => {
@@ -958,9 +960,9 @@ pub(crate) fn request_supports_cancellation(request: &WorkspaceRequest) -> bool 
     matches!(
         request,
         WorkspaceRequest::Capabilities
-            | WorkspaceRequest::ApiList
+            | WorkspaceRequest::ApiList {}
             | WorkspaceRequest::ApiDescribe { .. }
-            | WorkspaceRequest::ApiLlms
+            | WorkspaceRequest::ApiLlms {}
             | WorkspaceRequest::ListWorkspaces
             | WorkspaceRequest::Stat { .. }
             | WorkspaceRequest::ReadFile { .. }

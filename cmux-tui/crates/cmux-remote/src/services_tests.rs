@@ -23,7 +23,7 @@ use crate::session::ReceivedFrame;
 async fn workspace_api_discovery_returns_strict_manifest_and_errors_for_unknown_methods() {
     let workspace = WorkspaceService::new();
     let WorkspaceResponse::ApiList { manifest } =
-        workspace.handle_request(WorkspaceRequest::ApiList).await.unwrap()
+        workspace.handle_request(WorkspaceRequest::ApiList {}).await.unwrap()
     else {
         panic!("api-list returned the wrong response variant")
     };
@@ -48,7 +48,7 @@ async fn workspace_api_discovery_returns_strict_manifest_and_errors_for_unknown_
     assert_eq!(method.response["oneOf"].as_array().map(Vec::len), Some(2));
 
     let WorkspaceResponse::ApiLlms { text } =
-        workspace.handle_request(WorkspaceRequest::ApiLlms).await.unwrap()
+        workspace.handle_request(WorkspaceRequest::ApiLlms {}).await.unwrap()
     else {
         panic!("api-llms returned the wrong response variant")
     };
