@@ -2184,7 +2184,11 @@ def preempt_keep_warm(p, wait_s: float = 60) -> str | None:
     if not pid or not pgid or pgid == os.getpgid(0):
         return None
     cmd = run(["ps", "-o", "command=", "-p", str(pid)], check=False).stdout
-    if "loop" not in cmd or not ("keep-warm" in cmd or "--after-release" in cmd or "--owner prebuild" in cmd):
+    # `remote prebuild` is the slot side of `loop prebuild` (remote_prebuild): its build runs in that process, owned
+    # `prebuild pr/N`, with no --owner on its command line. Missing it, a lease that met a prebuild got exit 4 instead
+    # of the slot (2026-12-11, cmuxs-mac-mini-6:b mid `remote prebuild --slot b --pr 80436`).
+    if "loop" not in cmd or not ("keep-warm" in cmd or "--after-release" in cmd or "--owner prebuild" in cmd
+                                 or "remote prebuild" in cmd):
         return None
     # xcodebuild puts itself in a process group of its own, so the group alone misses it: the tree under the pid too.
     tree = descendants(int(pid))
