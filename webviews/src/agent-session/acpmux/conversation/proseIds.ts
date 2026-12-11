@@ -14,11 +14,15 @@ import {
 } from "../../../githubReferences";
 import { textLinks } from "../chips/paths";
 
-/** One id in prose: a pull request or issue, a commit, or a nightly build or Actions run. */
+/** One id in prose: a pull request or issue, a commit, a nightly build or Actions run, or an agent
+ *  name. A `pending` commit (a bare SHA) or agent is drawn as what the chat's known ids say
+ *  (TextIdChip.tsx), never guessed: a hex word is no commit until something says so. `fallback` is
+ *  the repository a pending commit takes when the store names none. */
 export type ProseId =
   | ({ kind: "reference" } & GithubReference)
-  | ({ kind: "commit"; quiet: boolean } & CommitReference)
-  | ({ kind: "run" } & RunReference);
+  | ({ kind: "commit"; quiet: boolean; pending?: boolean; written: string; fallback?: string } & CommitReference)
+  | ({ kind: "run" } & RunReference)
+  | { kind: "agent"; start: number; end: number; text: string };
 
 export type ProseIdOptions = {
   /** The repository a bare id means (the chat's), if any. */
@@ -49,16 +53,21 @@ const ID_KINDS: readonly IdKind[] = [
     inLinks: (id) => id.kind === "reference" && !id.bare && id.text.includes("/"),
   },
   {
-    // `abc1234`, `owner/repo@abc1234`: the commit's GitHub page.
+    // `owner/repo@abc1234`: the commit's GitHub page. A bare `abc1234` is pending: the chat's known
+    // ids say whether it is a commit, an agent or text (Leo 2026-12-10: "this shouldn't be linked to
+    // the github then").
     find: (text, { repository, quietCommits }, before) =>
-      (quietCommits
-        ? quietCommitReferences(
-            text,
-            before.filter((id) => id.kind === "reference"),
-            repository,
-          )
-        : commitReferences(text, repository)
-      ).map((commit) => ({ ...commit, kind: "commit", quiet: Boolean(quietCommits) })),
+      commitReferences(text, undefined, true).map((commit) => {
+        const quiet = Boolean(quietCommits);
+        if (commit.href) return { ...commit, kind: "commit", quiet, written: commit.text };
+        const fallback = quiet
+          ? (repositoryBefore(commit.start, before) ?? repository)
+          : repository && repository !== NO_REPOSITORY
+            ? repository
+            : undefined;
+        const label = quiet && commit.sha.length > 10 ? commit.sha.slice(0, 8) : commit.text;
+        return { ...commit, text: label, kind: "commit", quiet, pending: true, written: commit.text, fallback };
+      }),
     inLinks: () => false,
   },
   {
@@ -69,7 +78,28 @@ const ID_KINDS: readonly IdKind[] = [
       runReferences(text, (at) => repositoryBefore(at, before) ?? repository).map((run) => ({ ...run, kind: "run" })),
     inLinks: () => false,
   },
+  {
+    // `HOST/NAME` (`cmux34/opus-lane`) and a session's UUID, pending: an agent only when this chat's
+    // tool results named it (TextIdChip.tsx); a path or a fraction stays what it is.
+    find: (text) => {
+      if (!text.includes("/") && !text.includes("-")) return [];
+      const out: ProseId[] = [];
+      for (const match of text.matchAll(AGENT_NAME)) {
+        const value = match[0];
+        if (value.includes("/") && (/^\d+\/\d+$/.test(value) || FILE_EXT.test(value))) continue;
+        out.push({ kind: "agent", start: match.index!, end: match.index! + value.length, text: value });
+      }
+      return out;
+    },
+    inLinks: () => false,
+  },
 ];
+
+/// `HOST/NAME` (acpmux session_name.rs's charset) or a UUID, not glued to a word, path or URL.
+const AGENT_NAME =
+  /(?<![\w./:@#&-])(?:[A-Za-z0-9][A-Za-z0-9._-]{0,63}\/[A-Za-z0-9][A-Za-z0-9_:-]*[A-Za-z0-9]|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![\w/-])/g;
+/// A file's extension (`src/app.ts`): a path, not a session.
+const FILE_EXT = /\.[A-Za-z][A-Za-z0-9]{0,11}$/;
 
 /** The ids in `text` to link, in reading order, none overlapping another and none inside a URL or
  * a path (unless its kind is whole there). */
@@ -94,17 +124,4 @@ function repositoryBefore(at: number, before: readonly ProseId[]): string | unde
   const reference = before.filter((id) => id.kind === "reference" && id.end <= at).at(-1);
   const repo = reference ? /^https:\/\/github\.com\/([^/]+\/[^/]+)\//.exec(reference.href)?.[1] : undefined;
   return repo === NO_REPOSITORY ? undefined : repo;
-}
-
-/// Every commit SHA in `text` (an agent's message): each links to its commit in the repository it
-/// names (`owner/repo@sha`), else that of the nearest reference before it in the same text
-/// (`hq#2563 (db0677c6)` is a cmuxterm-hq commit), else `repository`; with none it is text.
-function quietCommitReferences(text: string, issues: readonly ProseId[], repository?: string): CommitReference[] {
-  return commitReferences(text, undefined, true).map((commit) => {
-    if (commit.href) return commit;
-    const before = issues.filter((issue) => issue.end <= commit.start).at(-1);
-    const repo = before ? /^https:\/\/github\.com\/([^/]+\/[^/]+)\//.exec(before.href)?.[1] : repository;
-    const text = commit.sha.length > 10 ? commit.sha.slice(0, 8) : commit.text;
-    return repo ? { ...commit, text, href: `https://github.com/${repo}/commit/${commit.sha}` } : { ...commit, text };
-  });
 }

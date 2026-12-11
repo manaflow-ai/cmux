@@ -24,14 +24,31 @@ test("a run takes the repository of the reference before it, else the chat's", (
   ]);
 });
 
-test("commit SHAs still link as before: a digit and a letter, never a word", () => {
-  expect(ids("at abc1234, head 1a2b3c4d", "o/r").map((id) => id.href)).toEqual([
-    "https://github.com/o/r/commit/abc1234",
-    "https://github.com/o/r/commit/1a2b3c4d",
+test("a bare SHA is pending, a qualified one links: a digit and a letter, never a word", () => {
+  // Whether `abc1234` is a commit, an agent or text is the chat's known ids' answer (TextIdChip.tsx;
+  // Leo 2026-12-10: "this shouldn't be linked to the github then").
+  expect(
+    proseIds("at abc1234, head 1a2b3c4d and o/r@5e4d3c2b", { repository: "o/r" }).map((id) =>
+      id.kind === "commit" ? [id.text, Boolean(id.pending), id.fallback ?? id.href] : [],
+    ),
+  ).toEqual([
+    ["abc1234", true, "o/r"],
+    ["1a2b3c4d", true, "o/r"],
+    ["o/r@5e4d3c2b", false, "https://github.com/o/r/commit/5e4d3c2b"],
   ]);
   expect(ids("deadbeef, facade, 1234567 and 2026", "o/r")).toEqual([]);
-  // No repository, no link (an agent's message draws it as quiet text instead).
-  expect(ids("at abc1234")).toEqual([]);
+});
+
+test("a HOST/NAME or a UUID is a pending agent; a path or a fraction is not", () => {
+  expect(
+    proseIds("cmux34/opus-lane, 01a1fb14-b643-72a5-b9e4-2458ebd0c54b, src/app.ts and 3/4").map((id) => [
+      id.kind,
+      id.text,
+    ]),
+  ).toEqual([
+    ["agent", "cmux34/opus-lane"],
+    ["agent", "01a1fb14-b643-72a5-b9e4-2458ebd0c54b"],
+  ]);
 });
 
 test("an id inside a URL or a path is part of it", () => {

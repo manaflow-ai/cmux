@@ -765,3 +765,48 @@ button.cv-thumb:focus-visible {
   outline: 2px solid var(--agent-accent-soft);
   outline-offset: 1px;
 }
+
+/* A helper or session a reply names (TextIdChip.tsx AgentIdChip): the agent mark and the id in a
+   quiet pill, never a GitHub link. `mono` and `tag` are the gallery's alternatives. */
+.cv-agent-id {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--ds-surface-inset);
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  vertical-align: baseline;
+}
+.cv-agent-id__text {
+  font-family: var(--ds-font-mono, ui-monospace, monospace);
+  font-size: 0.92em;
+}
+.cv-agent-id__mark {
+  align-self: center;
+  opacity: 0.7;
+}
+.cv-agent-id.is-open {
+  cursor: pointer;
+}
+.cv-agent-id.is-open:hover,
+.cv-agent-id.is-open:focus-visible {
+  background: var(--ds-surface-hover-layer), var(--ds-surface-inset);
+}
+.cv-agent-id[data-look="mono"] {
+  padding: 0;
+  background: none;
+  text-decoration: underline dotted;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 3px;
+}
+.cv-agent-id[data-look="tag"] {
+  background: color-mix(in srgb, var(--ds-accent, #7c5cff) 14%, transparent);
+  color: color-mix(in srgb, var(--ds-accent, #7c5cff) 70%, currentColor);
+}
+.cv-agent-id[data-look="tag"] .cv-agent-id__mark {
+  opacity: 1;
+}

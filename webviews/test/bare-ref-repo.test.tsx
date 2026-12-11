@@ -320,3 +320,52 @@ test("Leo's #1 / #2: a bare number far below the repository's named numbers stay
   );
   expect(view.chips().filter(([label]) => label?.startsWith("#"))).toEqual([["#27262", pr(CMUX, 27262)]]);
 });
+
+// Leo 2026-12-10, a coordinator chat in a folder with no repository: "PRs: #69996, #77946, #71862,
+// #76550, #47875 and #46485;" drew only #76550 (the chat had read its address): "this is weird that
+// a lot of numbers weren't linked". A list is one repository's.
+test("Leo's list: every bare number of a list links with the one the chat named", async () => {
+  const numbers = [69996, 77946, 71862, 76550, 47875, 46485];
+  const view = await render(
+    [
+      user("What's open?"),
+      shell(`gh pr view ${pr(CMUX, 76550)} --json state`, '{"state":"OPEN"}'),
+      assistant(
+        `PRs: ${numbers
+          .map((n) => `#${n}`)
+          .join(", ")
+          .replace(/, (#\d+)$/, " and $1")}; the rest are drafts.`,
+      ),
+    ],
+    [],
+    { folder: "" },
+  );
+  expect(view.chips()).toEqual(numbers.map((n) => [`#${n}`, pr(CMUX, n)]));
+});
+
+// Leo 2026-12-10, of "went to helper e1719a86" drawn as a GitHub commit: "this shouldn't be linked
+// to the github then. linking to helpers maybe can be special? idk".
+test("a helper's id is an agent chip, not a commit; a merged SHA still links", async () => {
+  const view = await render(
+    [
+      user("Fix it"),
+      shell("Agent", "Agent started.\nagentId: e1719a86f3b24c0d (use SendMessage to continue)"),
+      assistant("Sent the fix to helper e1719a86; e1719a86 merged it as 3f9a2c1. Also 7b6a5c4 is unrelated."),
+    ],
+    [],
+  );
+  const hrefs = [...view.element.querySelectorAll<HTMLAnchorElement>(".cv-assistant a, a")].map((a) =>
+    a.getAttribute("href"),
+  );
+  expect(hrefs.some((href) => href?.includes("e1719a86"))).toBe(false);
+  expect(hrefs.some((href) => href?.includes("7b6a5c4"))).toBe(false);
+  expect(hrefs).toContain(`https://github.com/${FOLDER}/commit/3f9a2c1`);
+  const agents = [...view.element.querySelectorAll<HTMLElement>(".cv-agent-id")].map((chip) => [
+    chip.textContent,
+    chip.dataset.agentId,
+  ]);
+  expect(agents).toEqual([
+    ["e1719a86", "e1719a86f3b24c0d"],
+    ["e1719a86", "e1719a86f3b24c0d"],
+  ]);
+});

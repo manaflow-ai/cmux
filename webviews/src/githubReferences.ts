@@ -8,6 +8,8 @@ export type GithubReference = {
   href: string;
   /** A bare `#N`, which named no repository: its number (`href` is `repository`'s). */
   bare?: number;
+  /** A bare `#N`'s list's other bare numbers (`PRs: #1, #2 and #3`), which it resolves with. */
+  siblings?: readonly number[];
 };
 
 // Not after a word, a path or URL (`x.com/#12`) or an HTML entity (`&#123;`). GitHub numbers
@@ -123,6 +125,7 @@ function knownReferences(text: string, repository: string | undefined, kind: "is
         text: written,
         href: `https://github.com/${repository}/${kind}/${ref.number}`,
         bare: ref.number,
+        ...(ref.siblings ? { siblings: ref.siblings } : {}),
       });
   }
   return out;

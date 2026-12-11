@@ -61,6 +61,9 @@ impl Hasher for Fx {
 }
 
 pub mod ffi;
+mod ids;
+
+pub use ids::{IdKind, ProseId};
 
 /// A repository's index in [`Store::repos`].
 pub type RepoId = u32;
@@ -75,6 +78,10 @@ pub struct Link {
     pub repo: Option<RepoId>,
     /// Whether the text wrote no repository (`#N`).
     pub bare: bool,
+    /// The index (in the text's links) of the first link of its sentence or list: the links of one
+    /// group are one list (`PRs: #1, #2 and #3`), which a bare `#N` reads together
+    /// ([`Store::resolve_group`]).
+    pub group: u32,
 }
 
 /// A short name: the one repository that has it, or `None` when two seen ones share it.
@@ -96,6 +103,13 @@ struct Chat {
     smallest: HashMap<RepoId, u64>,
     /// Bumped when what it named changes, so a view redraws only then ([`Store::chat_version`]).
     version: u32,
+    /// For each repository and digit count, the distinct numbers it named, each where it first did
+    /// (reading order), for [`Store::dominant`]: a bare number in a chat that names one repository's
+    /// numbers of its length (`#69996` in a chat of `cmux#7xxxx`) is that repository's.
+    tally: Vec<(u32, RepoId, u32)>,
+    /// The agents and helpers this chat's tool results named (`ids.rs`): each key (an id, its
+    /// eight-character prefix, a `HOST/NAME`, lowercase) to its index in [`Store::agents`].
+    pub(crate) agents: HashMap<String, u32>,
 }
 
 /// A chat's handle ([`Store::chat_id`]): the page asks by it, with no string per call.
@@ -119,7 +133,24 @@ pub struct Store {
     dirty: bool,
     /// Scratch for [`Store::observe_in`]: what one text names, kept between texts.
     named: Vec<(usize, RepoId, Option<u64>)>,
+    /// App-wide, every number any chat named with a repository: the one repository, or `None` when
+    /// two share it. A bare number reads it only for a repository the chat itself names
+    /// ([`Store::resolve_in`]), so another chat's numbers never pick a repository on their own.
+    global: HashMap<u64, Alias>,
+    /// App-wide, the commits seen (`ids.rs`), by their first seven hex digits: their repository,
+    /// or `None` (not known, or two share the prefix).
+    pub(crate) commits: HashMap<u32, Alias>,
+    /// App-wide, every agent or helper id the chats' tool results named (`ids.rs`).
+    pub(crate) agents: Vec<String>,
+    /// Each of them by its lowercase.
+    pub(crate) agent_index: HashMap<String, u32>,
 }
+
+/// The most numbers the app-wide part keeps (each a few bytes saved; a coordinator chat names a few
+/// thousand a month).
+const MAX_GLOBAL: usize = 50_000;
+/// The most commits the app-wide part keeps.
+pub(crate) const MAX_COMMITS: usize = 50_000;
 
 const HASH: u16 = b'#' as u16;
 
@@ -390,6 +421,19 @@ impl Store {
 
     fn remember_in(&mut self, chat: Option<ChatId>, repo: RepoId, number: u64) {
         self.note(chat, repo);
+        let full = self.global.len() >= MAX_GLOBAL;
+        match self.global.get_mut(&number) {
+            Some(alias) if *alias != Some(repo) && alias.is_some() => {
+                *alias = None;
+                self.dirty = true;
+            }
+            Some(_) => {}
+            None if !full => {
+                self.global.insert(number, Some(repo));
+                self.dirty = true;
+            }
+            None => {}
+        }
         if let Some(state) = chat.and_then(|chat| self.state(chat)) {
             let at = state.at;
             let least = state.smallest.entry(repo).or_insert(number);
@@ -398,6 +442,9 @@ impl Store {
                 state.version = state.version.wrapping_add(1);
             }
             let list = state.known.entry(number).or_default();
+            if !list.iter().any(|&(named, _)| named == repo) {
+                state.tally.push((at, repo, digits(number)));
+            }
             if !list.contains(&(repo, at)) {
                 let place = list.partition_point(|&(_, kept)| kept <= at);
                 list.insert(place, (repo, at));
@@ -428,8 +475,9 @@ impl Store {
         // What the text names, in its own order, so its last word on a number is the one kept.
         let mut named = std::mem::take(&mut self.named);
         named.clear();
-        self.observe_addresses(text, &mut named);
+        self.observe_addresses(chat, text, &mut named);
         self.observe_repo_flags(text, &mut named);
+        self.observe_ids(chat, text);
         let mut hash = 0;
         while let Some(at) =
             span(text, hash, text.len()).iter().position(|&c| c == HASH).map(|at| at + hash)
@@ -453,7 +501,12 @@ impl Store {
         self.named = named;
     }
 
-    fn observe_addresses(&mut self, text: &[u16], named: &mut Vec<(usize, RepoId, Option<u64>)>) {
+    fn observe_addresses(
+        &mut self,
+        chat_of_text: Option<ChatId>,
+        text: &[u16],
+        named: &mut Vec<(usize, RepoId, Option<u64>)>,
+    ) {
         const HOST: &[u8] = b"github.com/";
         let mut at = 0;
         while at + HOST.len() <= text.len() {
@@ -488,6 +541,11 @@ impl Store {
                 && !NOT_OWNERS.split(' ').any(|not| not.eq_ignore_ascii_case(owner));
             if let Some(id) = owned.then(|| self.add_repo(&format!("{owner}/{repo}"))).flatten() {
                 let kind = parts.next();
+                if kind == Some("commit")
+                    && let Some(sha) = parts.clone().next()
+                {
+                    self.commit_in(chat_of_text, sha, Some(id));
+                }
                 let number = parts.next().and_then(|n| n.parse::<u64>().ok()).filter(|&n| n > 0);
                 let number = matches!(kind, Some("pull" | "issues")).then_some(number).flatten();
                 named.push((at, id, number));
@@ -623,6 +681,8 @@ impl Store {
         let found = self.scan(text);
         let mut out = Vec::with_capacity(found.len());
         let mut before: Option<(RepoId, usize)> = None;
+        // Where the last link ended, and its group.
+        let mut last: Option<(usize, u32)> = None;
         for (found, number, end) in found {
             let (start, repo, bare) = match found {
                 Found::Named { start, repo } => (start, Some(repo), false),
@@ -637,14 +697,19 @@ impl Store {
             if let Some(repo) = repo {
                 before = Some((repo, end));
             }
-            out.push(Link { start, end, number, repo, bare });
+            let index = u32::try_from(out.len()).unwrap_or(u32::MAX);
+            let group = match last {
+                Some((at, group)) if !breaks_sentence(span(text, at, start)) => group,
+                _ => index,
+            };
+            last = Some((end, group));
+            out.push(Link { start, end, number, repo, bare, group });
         }
         out
     }
 
-    /// The repository a bare `#N` no sentence named means in `chat`: the one the chat named `N`
-    /// with last, else the chat folder's remote when the chat named no other repository, else
-    /// `None` (text). Other chats are no evidence.
+    /// The repository a bare `#N` no sentence named means in `chat` ([`Store::resolve_group`] with
+    /// no list around it).
     pub fn resolve(&self, chat: &str, number: u64) -> Option<RepoId> {
         self.resolve_upto(chat, number, u32::MAX)
     }
@@ -657,21 +722,101 @@ impl Store {
 
     /// [`Store::resolve_upto`] by handle.
     pub fn resolve_in(&self, chat: ChatId, number: u64, upto: u32) -> Option<RepoId> {
+        self.resolve_group(chat, number, &[], upto)
+    }
+
+    /// The repository a bare `#N` means in `chat`, with `siblings` the other bare numbers of its
+    /// list (`PRs: #69996, #77946 and #76550`). In order:
+    ///
+    /// 1. The repository this chat named `N` with last.
+    /// 2. The one repository this chat named the list's other numbers with: a list is one
+    ///    repository's (Leo 2026-12-10, of five of six numbers left as text: "this is weird that a
+    ///    lot of numbers weren't linked").
+    /// 3. The one repository any chat named `N` with (the app-wide part), when this chat names that
+    ///    repository too.
+    /// 4. The chat folder's remote, when the chat named no other repository and `N` is as long as
+    ///    its numbers the chat named.
+    /// 5. The repository this chat names numbers of `N`'s length in, when it is at least four in
+    ///    five of them ([`Store::dominant`]).
+    ///
+    /// Else `None` (text): a number is never bound to a repository the chat does not name.
+    pub fn resolve_group(
+        &self,
+        chat: ChatId,
+        number: u64,
+        siblings: &[u64],
+        upto: u32,
+    ) -> Option<RepoId> {
         let state = self.chats.get(chat as usize)?;
-        let known = state
-            .known
-            .get(&number)
-            .and_then(|list| list.iter().rev().find(|&&(_, at)| at <= upto));
-        if let Some(&(repo, _)) = known {
+        if let Some(repo) = self.named_with(state, number, upto) {
+            return Some(repo);
+        }
+        let mut agreed: Option<RepoId> = None;
+        for &sibling in siblings.iter().filter(|&&sibling| sibling != number).take(64) {
+            match (self.named_with(state, sibling, upto), agreed) {
+                (Some(repo), None) => agreed = Some(repo),
+                (Some(repo), Some(seen)) if repo != seen => {
+                    agreed = None;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        if agreed.is_some() {
+            return agreed;
+        }
+        if let Some(Some(repo)) = self.global.get(&number).copied()
+            && (state.folder == Some(repo)
+                || state.named.iter().any(|&(named, at)| named == repo && at <= upto))
+        {
             return Some(repo);
         }
         let elsewhere =
             state.named.iter().any(|&(repo, at)| at <= upto && Some(repo) != state.folder);
-        let digits = |n: u64| n.checked_ilog10().unwrap_or(0);
         let in_range = |folder: &RepoId| {
             state.smallest.get(folder).is_none_or(|&least| digits(number) >= digits(least))
         };
-        state.folder.filter(|folder| !elsewhere && in_range(folder))
+        if let Some(folder) = state.folder.filter(|folder| !elsewhere && in_range(folder)) {
+            return Some(folder);
+        }
+        Self::dominant(state, digits(number), upto)
+    }
+
+    /// The repository this chat named `number` with last, up to `upto`.
+    fn named_with(&self, state: &Chat, number: u64, upto: u32) -> Option<RepoId> {
+        state
+            .known
+            .get(&number)
+            .and_then(|list| list.iter().rev().find(|&&(_, at)| at <= upto))
+            .map(|&(repo, _)| repo)
+    }
+
+    /// The repository of at least four in five of the distinct numbers of `digits` digits the chat
+    /// named up to `upto`, and at least two of them. One pass over what the chat named: a chat names
+    /// a few hundred numbers, and a draw resolves only the bare ones nothing else named.
+    fn dominant(state: &Chat, digits: u32, upto: u32) -> Option<RepoId> {
+        let mut counts: [(RepoId, u32); 8] = [(0, 0); 8];
+        let mut used = 0;
+        let mut total = 0u32;
+        for &(at, repo, length) in &state.tally {
+            if at > upto || length != digits {
+                continue;
+            }
+            total += 1;
+            match counts.iter_mut().take(used).find(|(kept, _)| *kept == repo) {
+                Some((_, count)) => *count += 1,
+                None if used < counts.len() => {
+                    if let Some(slot) = counts.get_mut(used) {
+                        *slot = (repo, 1);
+                    }
+                    used += 1;
+                }
+                // Nine repositories with numbers of one length: none is the chat's.
+                None => return None,
+            }
+        }
+        let (repo, count) = counts.iter().take(used).copied().max_by_key(|&(_, count)| count)?;
+        (count >= 2 && count * 5 >= total * 4).then_some(repo)
     }
 
     /// Forgets what `chat` named (its rows are read again), keeping its folder.
@@ -687,34 +832,96 @@ impl Store {
             state.known.clear();
             state.named.clear();
             state.smallest.clear();
+            state.tally.clear();
+            state.agents.clear();
             state.version = state.version.wrapping_add(1);
         }
     }
 
     /// The references in `chat`'s `text` that link: [`Store::scan_text`], each bare one left
-    /// open [`Store::resolve`]d, and the ones still open dropped.
+    /// open resolved with its list ([`Store::resolve_group`]), and the ones still open dropped.
     pub fn link(&mut self, chat: Option<&str>, text: &[u16]) -> Vec<Link> {
         let mut out = self.scan_text(text);
-        for link in &mut out {
-            if link.repo.is_none() {
-                link.repo = chat.and_then(|chat| self.resolve(chat, link.number));
-            }
+        let chat = chat.and_then(|chat| self.chat_by_name(chat));
+        let resolved: Vec<Option<RepoId>> = out
+            .iter()
+            .map(|link| {
+                if link.repo.is_some() {
+                    return link.repo;
+                }
+                let siblings: Vec<u64> = out
+                    .iter()
+                    .filter(|other| other.group == link.group && other.bare && other.repo.is_none())
+                    .map(|other| other.number)
+                    .collect();
+                chat.and_then(|chat| self.resolve_group(chat, link.number, &siblings, u32::MAX))
+            })
+            .collect();
+        for (link, repo) in out.iter_mut().zip(resolved) {
+            link.repo = repo;
         }
         out.retain(|link| link.repo.is_some());
         out
     }
 
-    /// The app-wide part, the repositories seen (their short names name across chats), one a line.
+    /// The app-wide part, one repository a line: `owner/repo`, then the numbers only it was named
+    /// with and its commits (`@abc1234`), space separated.
     pub fn export(&self) -> String {
-        self.repos.join("\n")
+        let mut numbers: Vec<Vec<u64>> = vec![Vec::new(); self.repos.len()];
+        for (&number, alias) in &self.global {
+            if let Some(list) = alias.and_then(|repo| numbers.get_mut(repo as usize)) {
+                list.push(number);
+            }
+        }
+        let mut commits: Vec<Vec<u32>> = vec![Vec::new(); self.repos.len()];
+        for (&prefix, alias) in &self.commits {
+            if let Some(list) = alias.and_then(|repo| commits.get_mut(repo as usize)) {
+                list.push(prefix);
+            }
+        }
+        let mut out = String::new();
+        for ((repo, numbers), commits) in self.repos.iter().zip(&mut numbers).zip(&mut commits) {
+            use std::fmt::Write;
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(repo);
+            numbers.sort_unstable();
+            for number in numbers.iter() {
+                let _ = write!(out, " {number}");
+            }
+            commits.sort_unstable();
+            for prefix in commits.iter() {
+                let _ = write!(out, " @{prefix:07x}");
+            }
+        }
+        out
     }
 
-    /// Adds what [`Store::export`] wrote; a line that is no repository is skipped.
+    /// Adds what [`Store::export`] wrote (an older store's lines hold the repository alone); what is
+    /// no repository, number or commit is skipped.
     pub fn import(&mut self, saved: &str) {
         for line in saved.lines() {
-            self.add_repo(line.split(' ').next().unwrap_or(""));
+            let mut words = line.split(' ');
+            let Some(repo) = self.add_repo(words.next().unwrap_or("")) else { continue };
+            for word in words {
+                if let Some(prefix) = word.strip_prefix('@') {
+                    if let Ok(key) = u32::from_str_radix(prefix, 16)
+                        && self.commits.len() < MAX_COMMITS
+                    {
+                        self.commits.insert(key, Some(repo));
+                    }
+                } else if let Some(number) = word.parse::<u64>().ok().filter(|&n| n > 0) {
+                    self.remember_in(None, repo, number);
+                }
+            }
         }
     }
+}
+
+/// How many digits `n` has, less one.
+fn digits(n: u64) -> u32 {
+    n.checked_ilog10().unwrap_or(0)
 }
 
 /// github.com's own pages, whose first segment is not an owner (`github.com/login/device`).
