@@ -7,6 +7,7 @@ shows the same dependency/feature tree, test receipts and generated table.
 from __future__ import annotations
 
 from collections import Counter
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -192,6 +193,99 @@ def test_names(output):
     return names
 
 
+def input_digest(root):
+    """Fingerprint the actual reducer sources and inherited Cargo inputs."""
+    inputs = [TABLE, f"{WORKSPACE}/Cargo.toml", f"{WORKSPACE}/Cargo.lock",
+              f"{WORKSPACE}/rust-toolchain.toml", ".cargo/config.toml",
+              "tests/auth_reducer_workspace.py"]
+    crate = root / CRATE_PATH
+    require(crate.is_dir(), "auth crate absent")
+    for p in sorted(crate.rglob("*")):
+        require(not p.is_symlink(), f"auth source symlink: {p}")
+        if p.is_file():
+            inputs.append(p.relative_to(root).as_posix())
+    digest = hashlib.sha256()
+    for rel in sorted(inputs):
+        p = root / rel
+        require(p.is_file() and not p.is_symlink(), f"missing or symlinked input: {rel}")
+        digest.update(rel.encode("utf-8") + b"\0")
+        digest.update(hashlib.sha256(p.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def prefill_projected_sources(root, lock):
+    """Use only the validated projection; older overlays fall back to Cargo."""
+    require(lock.is_file() and lock.stat().st_size > 0, "projected lock missing or empty")
+    script = root / "scripts/ci/source-cache-cargo.sh"
+    # Older published wrappers ignore arguments and would prefetch every lock.
+    # The scoped wrapper's usage contract is the compatibility witness.
+    try:
+        supported = "[--lock NONEMPTY_LOCKFILE]" in script.read_text(encoding="utf-8")
+    except OSError:
+        supported = False
+    if not supported:
+        print("auth source prefill: scoped wrapper unavailable; using Cargo's locked resolution", flush=True)
+        return False
+    try:
+        # GNU timeout on the Linux witness bounds the whole prefill process group,
+        # including fetch_crates.py and its children, rather than only the shell.
+        result = subprocess.run(["timeout", "-k", "5s", "20s", "bash", str(script), "--lock", str(lock)],
+                                cwd=root, check=False)
+    except OSError as error:
+        print(f"auth source prefill: {error}; using Cargo's locked resolution", flush=True)
+        return False
+    if result.returncode:
+        print(f"auth source prefill: exit {result.returncode}; using Cargo's locked resolution", flush=True)
+        return False
+    return True
+
+
+def sparse_receipt(root):
+    """Run the reducer from sparse inputs, without resolving the full workspace."""
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="cmux-auth-sparse-") as tmp:
+        dest = Path(tmp)
+        original = stage(root, dest)
+        prefill_projected_sources(root, dest / WORKSPACE / "Cargo.lock")
+        cargo(dest, "metadata", "--format-version", "1", "--no-deps")
+        cargo(dest, "tree", "-p", CRATE, "-e", "normal,build,dev,features")
+        resolved = tomllib.loads((dest / WORKSPACE / "Cargo.lock").read_text(encoding="utf-8"))
+        validate_resolution(original, resolved)
+        features = feature_tree(dest)
+        names = test_names(cargo(dest, "test", "--locked", "-p", CRATE))
+        require(any(name.endswith("committed_auth_table_is_current") for name in names),
+                "the export conformance test did not execute")
+        exported = dest / TABLE
+        exported.unlink()
+        cargo(dest, "test", "--locked", "-p", CRATE, "--lib",
+              "committed_auth_table_is_current", regenerate=True)
+        require(exported.is_file() and exported.read_bytes() == (root / TABLE).read_bytes(),
+                "sparse reducer export differs from the committed table")
+        receipt = {"inputs": input_digest(root), "features": features,
+                   "tests": dict(names), "export": hashlib.sha256(exported.read_bytes()).hexdigest(),
+                   "packages": len(resolved["package"])}
+        print(f"auth sparse receipt: {sum(names.values())} tests, {receipt['packages']} packages, "
+              f"{time.monotonic() - started:.3f}s from staged inputs", flush=True)
+        return receipt
+
+
+def compare_receipt(root, receipt, features, names):
+    require(receipt["inputs"] == input_digest(root), "sparse/full input bytes differ")
+    require(receipt["features"] == features, "sparse/full Cargo feature tree differs")
+    require(receipt["tests"] == dict(names), "sparse/full successful test receipts differ")
+    require(receipt["export"] == hashlib.sha256((root / TABLE).read_bytes()).hexdigest(),
+            "sparse/full exported table differs")
+
+
+def compare_with_full(root, receipt_path):
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    features = feature_tree(root)
+    names = test_names(cargo(root, "test", "--locked", "-p", CRATE))
+    compare_receipt(root, receipt, features, names)
+    print(f"auth sparse/full parity: {sum(names.values())} matching successful tests; "
+          f"{receipt['packages']} locked packages; input bytes and export identical", flush=True)
+
+
 def prove(root):
     with tempfile.TemporaryDirectory(prefix="cmux-auth-slim-") as tmp:
         dest = Path(tmp)
@@ -219,4 +313,17 @@ def prove(root):
 
 
 if __name__ == "__main__":
-    prove(ROOT)
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--write-sparse-receipt", type=Path)
+    mode.add_argument("--compare-sparse-receipt", type=Path)
+    args = parser.parse_args()
+    if args.write_sparse_receipt:
+        args.write_sparse_receipt.write_text(json.dumps(sparse_receipt(ROOT), sort_keys=True) + "\n",
+                                            encoding="utf-8")
+    elif args.compare_sparse_receipt:
+        compare_with_full(ROOT, args.compare_sparse_receipt)
+    else:
+        prove(ROOT)
