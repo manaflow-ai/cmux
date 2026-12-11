@@ -152,6 +152,39 @@ final class NewMessageKeyboardUITests: XCTestCase {
                     XCTAssertLessThanOrEqual(own.frame.maxY, keyboard.frame.minY + 0.5,
                                              "\(look): the conversation's box \(own.frame) ends above the keyboard \(keyboard.frame)")
                 }
+
+                // A draft in the sheet's bar over the conversation, then its last character deleted
+                // while the bar's field has the keyboard: the bar stays, and the next key lands in it.
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.19)).tap()
+                to.typeText("Chief")
+                pause(1)
+                XCTAssertTrue(sheetField.waitForExistence(timeout: 5) && sheetField.isHittable, "\(look): the bar is back with the list")
+                sheetField.tap()
+                sheetField.typeText("x")
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.19)).tap()
+                to.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5))
+                pause(1)
+                attach("\(look)-10-draft-over-conversation")
+                XCTAssertTrue(sheetField.exists && sheetField.isHittable, "\(look): a draft keeps the bar up over the conversation")
+                if sheetField.exists, sheetField.isHittable {
+                    sheetField.tap()
+                    sheetField.typeText(XCUIKeyboardKey.delete.rawValue)
+                    pause(1)
+                    attach("\(look)-11-draft-deleted-focused")
+                    XCTAssertTrue(sheetField.exists && sheetField.isHittable, "\(look): the focused bar stays with its field empty")
+                    assertBarAboveKeyboard(app, keyboard, "\(look), the focused bar emptied over a conversation")
+                    if sheetField.exists, sheetField.isHittable {
+                        sheetField.typeText("y")
+                        XCTAssertEqual(sheetField.value as? String, "y", "\(look): the next key lands in the bar's field")
+                        sheetField.typeText(XCUIKeyboardKey.delete.rawValue)
+                    }
+                    // To: takes the keyboard back: the empty bar goes, and the conversation's own box shows.
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.19)).tap()
+                    pause(1)
+                    attach("\(look)-12-focus-to-conversation")
+                    XCTAssertFalse(sheetField.exists && sheetField.isHittable, "\(look): the empty bar goes once its field lets go")
+                    XCTAssertTrue(own.exists && own.isHittable, "\(look): the conversation's own box shows again")
+                }
             }
             app.terminate()
         }
