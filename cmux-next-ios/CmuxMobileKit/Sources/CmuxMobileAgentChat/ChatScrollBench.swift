@@ -282,6 +282,8 @@ final class ChatScrollBench: NSObject {
     private var lastRowMove: CGFloat = 0
     private var stillFrames = 0
     private var gauges: [String: Double] = [:]
+    private var runCounts: [String: Double] = [:]
+    private static let runCounted: Set<String> = ["chat.reloads", "chat.reloadTail", "chat.reloadChecked", "chat.reloadMismatch", "chat.reloadCheckSkipped"]
     private var results: [[String: Any]] = []
     private var allShifts: [ShiftRecord] = []
     private var memMaxMB = 0.0
@@ -388,6 +390,9 @@ final class ChatScrollBench: NSObject {
         guard let name = note.userInfo?["name"] as? String, let by = note.userInfo?["by"] as? Double else { return }
         stats.counts[name, default: 0] += by
         frameCounts[name, default: 0] += by
+        // The reload check's counts for the whole run, the steps that print no line included (a
+        // new prompt arrives in one).
+        if Self.runCounted.contains(name) || name.hasPrefix("chat.mismatch.") { runCounts[String(name.dropFirst(5)), default: 0] += by }
         switch name {
         case "chat.measureMs": stats.measureMs += by
         case "chat.heldPt": stats.heldPt += by
@@ -1371,6 +1376,7 @@ final class ChatScrollBench: NSObject {
         port.scrollView?.benchDecelerating = false
         NotificationCenter.default.post(name: Self.streamNotification, object: nil, userInfo: ["on": false])
         var summary: [String: Any] = ["summary": true, "ok": error == nil, "memMaxMB": num(memMaxMB, 0)]
+        if runCounts["reloadTail"] != nil || runCounts["reloadChecked"] != nil { summary["reloadCheck"] = runCounts.mapValues { num($0, 0) } }
         if let error { summary["error"] = error }
         for name in passes {
             let lines = results.filter { $0["pass"] as? String == name }

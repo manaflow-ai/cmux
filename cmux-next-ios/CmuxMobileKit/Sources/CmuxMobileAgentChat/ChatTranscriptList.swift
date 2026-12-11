@@ -1019,9 +1019,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     #if DEBUG
     private static let benchReload = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_RELOAD"]
     /// The reload check (`CMUX_MOBILE_CHAT_RELOAD_CHECK`): 1, after every reload that took the tail
-    /// path the whole path runs on the same state and must find nothing to change (`checkTail`);
-    /// 2, after every reload (what the check counts with no tail path at all).
+    /// path the whole path runs on the same state and must find nothing to change (`checkReload`);
+    /// 2, after every reload (what the check counts with no tail path at all); N of 3 or more,
+    /// after every Nth tail reload, so N - 1 tail reloads in a row go unchecked and what they
+    /// leave together is checked.
     private static let checksReload = Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_RELOAD_CHECK"] ?? "") ?? 0
+    private var tailsSinceCheck = 0
     #endif
     /// The list as the last reload left it, when the next one may be of the last turn alone: every
     /// turn in the list, and every row before the last turn's with its height. Taken by each reload
@@ -1730,7 +1733,15 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     func reload() {
         reloadNow(tails: Self.reloadsTail)
         #if DEBUG
-        if Self.checksReload == 2 || (Self.checksReload == 1 && tailed) { checkReload() }
+        if Self.checksReload >= 3, tailed {
+            tailsSinceCheck += 1
+            if tailsSinceCheck >= Self.checksReload {
+                tailsSinceCheck = 0
+                checkReload()
+            }
+        } else if Self.checksReload == 2 || (Self.checksReload == 1 && tailed) {
+            checkReload()
+        }
         #endif
     }
 
