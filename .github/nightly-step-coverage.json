@@ -916,6 +916,9 @@
         }
       },
       "build-sign-notarize-nightly": {
+        "Check RC DMG aliases before deduplicating upload": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -1081,6 +1084,9 @@
         }
       },
       "verify-final-dmg-nightly": {
+        "Restore RC DMG alias for verification": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -1323,6 +1329,9 @@
         }
       },
       "publish-nightly": {
+        "Restore RC DMG aliases for publication": {
+          "plumbing": true
+        },
         "Hold .publish-tooling outside the workspace during the publish-ref checkout": {
           "plumbing": true
         },
@@ -3333,14 +3342,6 @@
           "nightly_only": "writes the nightly failure issue"
         }
       },
-      "close-nightly-failure-issue": {
-        "Record the job's deadline for rate-limit waits": {
-          "plumbing": true
-        },
-        "Close the nightly failure issue": {
-          "nightly_only": "closes the nightly failure issue"
-        }
-      },
       "route-visual-gate-nightly": {
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
           "nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"
@@ -3603,6 +3604,16 @@
         },
         "Delete scratch tag": {
           "nightly_only": "deletes the scratch tag with the App token; needs that secret token"
+        }
+      }
+    },
+    "nightly-close-failure-issue.yml": {
+      "close-nightly-failure-issue": {
+        "Record the job's deadline for rate-limit waits": {
+          "plumbing": true
+        },
+        "Close the nightly failure issue": {
+          "nightly_only": "closes the nightly failure issue"
         }
       }
     }
