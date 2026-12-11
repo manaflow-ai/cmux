@@ -593,18 +593,27 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
   useEffect(() => {
     if (!open || !accounts || !scopeKey) return;
     let live = true;
-    const revision = accountPickOrder.revision(scopeKey);
-    const fresh = () => live && accountPickOrder.revision(scopeKey) === revision;
     setFailed(false);
     void (async () => {
-      // Reopening the menu while a pick is pending must read after that mutation.
-      await accountPickOrder.settled(scopeKey);
-      if (!fresh()) return;
-      try {
-        const next = sessionId ? await accounts.list(sessionId) : family ? await accounts.listFamily?.(family) : undefined;
-        if (next && fresh()) setList(next);
-      } catch {
-        if (fresh()) setFailed(true);
+      // A shared family write can supersede a read from another picker scope. Read again after
+      // the newer mutation, without polling; leaving this scope cancels the continuation.
+      // ends: every retry follows a new account mutation, and cleanup ends this read.
+      while (live) {
+        const revision = accountPickOrder.revision(scopeKey);
+        await accountPickOrder.settled(scopeKey);
+        if (!live) return;
+        if (accountPickOrder.revision(scopeKey) !== revision) continue;
+        try {
+          const next = sessionId ? await accounts.list(sessionId) : family ? await accounts.listFamily?.(family) : undefined;
+          if (!live) return;
+          if (accountPickOrder.revision(scopeKey) !== revision) continue;
+          if (next) setList(next);
+        } catch {
+          if (!live) return;
+          if (accountPickOrder.revision(scopeKey) !== revision) continue;
+          setFailed(true);
+        }
+        return;
       }
     })();
     return () => {
@@ -649,8 +658,10 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
       // chat moved. Returning to built-in (`null`) also clears the family binding so it does not
       // override the built-in CLI login.
       const targetFamily = list?.family ?? requestedFamily ?? account?.family;
-      const pending = accountPickOrder.enqueue(forScope, () =>
-        applySessionAccountPick(accounts, sessionId, routeId, targetFamily),
+      const pending = accountPickOrder.enqueue(
+        forScope,
+        () => applySessionAccountPick(accounts, sessionId, routeId, targetFamily),
+        targetFamily ? `f:${targetFamily}` : undefined,
       );
       return finish(await pending.result, pending.revision);
     }
@@ -666,7 +677,11 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
           }
         : old,
     );
-    const pending = accountPickOrder.enqueue(forScope, () => applyFamilyAccountPick(accounts, targetFamily, routeId));
+    const pending = accountPickOrder.enqueue(
+      forScope,
+      () => applyFamilyAccountPick(accounts, targetFamily, routeId),
+      `f:${targetFamily}`,
+    );
     return finish(await pending.result, pending.revision);
   };
   return { list, failed, switchFailed, picked, pick, reload };

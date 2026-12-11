@@ -1,4 +1,4 @@
-/// Serialize account mutations per scope; a fork can wait for the last pending pick.
+/// Serialize account mutations that touch the same chat or family default.
 type AccountPick = { revision: number; result: Promise<boolean>; pending: boolean };
 
 export class AccountPickOrder {
@@ -15,11 +15,22 @@ export class AccountPickOrder {
     return undefined;
   }
 
-  enqueue(scope: string, run: () => Promise<boolean>): { revision: number; result: Promise<boolean> } {
-    const previous = this.latest.get(scope);
-    const result = previous?.pending ? previous.result.then(run, run) : Promise.resolve().then(run);
+  enqueue(
+    scope: string,
+    run: () => Promise<boolean>,
+    sharedScope?: string,
+  ): { revision: number; result: Promise<boolean> } {
+    // A chat pick also writes its family's default. Reserve both resources at intent time,
+    // before any await, so a newer family pick cannot be overwritten by a late chat reply.
+    const scopes = sharedScope && sharedScope !== scope ? [scope, sharedScope] : [scope];
+    const previous = new Set(
+      scopes.map((key) => this.latest.get(key)).filter((pick): pick is AccountPick => pick?.pending === true),
+    );
+    const result = previous.size
+      ? Promise.all([...previous].map((pick) => pick.result.then(() => undefined, () => undefined))).then(run)
+      : Promise.resolve().then(run);
     const pick = { revision: ++this.next, result, pending: true };
-    this.latest.set(scope, pick);
+    for (const key of scopes) this.latest.set(key, pick);
     const settle = () => {
       pick.pending = false;
     };
