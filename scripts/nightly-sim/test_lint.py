@@ -215,7 +215,16 @@ def test_nightly_decide_keeps_git_until_saved_data_guard_finishes():
 
 
 if __name__ == "__main__":
+    import time
+
+    _start = time.monotonic()
+    _count = 0
     for _n, _f in sorted(globals().items()):
         if _n.startswith("test_"):
             _f()
+            _count += 1
             print("pass", _n)
+    if not _count:
+        raise SystemExit("no nightly lint tests ran")
+    print(f"Ran {_count} tests in {time.monotonic() - _start:.3f}s")
+    print("OK")
