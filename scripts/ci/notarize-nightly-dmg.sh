@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 
 # Parse this whole file before anything runs. bash reads a script one command
 # at a time, and macOS /bin/bash 3.2 exits 0 on a parse error once the EXIT

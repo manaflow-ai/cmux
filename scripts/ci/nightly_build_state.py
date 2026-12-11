@@ -42,8 +42,9 @@ rebuilds"). The wipes this file made before were a guard for one bug, and that b
 - With content-keyed compiles a wipe only costs: on the one-Mac builder a wiped Release build took 990-1099 s
   against 467 s on the kept DerivedData (2026-12-10), and the old rules wiped 25 of 91 15-minute windows of a day.
 What still builds from empty: the first build on a builder (nothing is kept yet; a newer toolchain's or path's
-identity adopts the newest kept DerivedData instead of starting empty), a data volume over HOST_DISK_FULL_PERCENT
-(prune_host: the disk is needed). A crashed Xcode
+identity adopts the newest kept DerivedData instead of starting empty). A nearly full data volume (prune_host) drops the
+compilation cache, never the DerivedData: a clean build writes the same DerivedData back, so emptying it made no room and
+cost a clean build (the one-Mac builder, 2026-12-10: 10 of 33 clean builds in a day, each freeing 3.7 GiB). A crashed Xcode
 build service drops only the build database (XCBuildData), never the objects or the cache. Each build's line
 `NEXT Release build: MODE DerivedData (WHY)` names it, and BUILD_LOG keeps one JSON line per build for the
 clean-build detector (leo-workspace tools/now_nightly_clean_builds_source.py: red on any clean build in a day).
@@ -95,7 +96,10 @@ IMPORT_SOURCES = ('*.swift', '*.h', '*.hh', '*.hpp', '*.hxx', '*.inc', '*.def', 
 IMPORT_LINE = re.compile(r'^[+-](?![+-]).*\bimport\s|^[+-]\s*#\s*(import|include|include_next)\b'
                          r'|^[+-]\s*@import\b'
                          r'|^[+-](?![+-])\s*#\s*(if|ifdef|ifndef|elif|elseif|else|endif)\b')
-STRUCTURE_PATHS = re.compile(r'(^|/)(Package\.swift|[^/]+\.pbxproj|[^/]+\.xcconfig|[^/]+\.modulemap'
+# SwiftPM manifests feed Xcode's package graph. Xcode rebuilds the affected package targets in place, so a
+# manifest-only edit must keep unrelated targets' DerivedData available. Package.resolved remains in KEY_PATHS
+# because changing the resolved graph can change any package binary.
+STRUCTURE_PATHS = re.compile(r'(^|/)([^/]+\.pbxproj|[^/]+\.xcconfig|[^/]+\.modulemap'
                              r'|[^/]+\.xcscheme|[^/]+\.entitlements|[^/]+\.xcfilelist)$')
 # Top-level trees the Release app build never reads (no project or package in it references them), so
 # a change there leaves the kept DerivedData valid.
@@ -104,7 +108,7 @@ OUTSIDE_APP_BUILD = ('Prototypes/',)
 # packages (the macOS project reads cmux-next-ios only as an input of the cmux-mobile-host cargo phase, which builds
 # a separate executable) and scripts/ (the project compiles App/, its fixture and the local packages; scripts/ gives
 # it shell and Python tools). An import line there cannot leave stale autolink data in a kept object, so the import
-# rule skips them; their structure files (entitlements, Package.swift) still count.
+# rule skips them; their structure files (entitlements) still count.
 IMPORT_OUTSIDE_APP_BUILD = (*OUTSIDE_APP_BUILD, 'cmux-next-ios/', 'Packages/iOS/', 'scripts/')
 # A Swift package target's own source directory: the unit whose import set the clean rule compares.
 SWIFT_TARGET_UNIT = re.compile(r'^(?P<unit>(?:.+/)?Sources/[^/]+)/.+\.swift$')
@@ -550,7 +554,10 @@ def prepare_incremental(workspace: Path, runner_state: Path, identity: str, key:
         note = f'adopted the DerivedData of another toolchain or path{"; " + note if note else ""}'
     mode, why = ('clean', reason) if reason else ('incremental', f'{state["since_clean"]} since the last clean build'
                                                               + (f'; {note}: Xcode rebuilds what it reaches' if note else ''))
-    log_build(runner_state, mode, why, head, note)
+    if not flagged():
+        # nightly-next-one's Release build always takes the one-job host build root (prepare-host logs that build);
+        # this per-runner tree is only its fallback, so it is no build of its own to count.
+        log_build(runner_state, mode, why, head, note)
     return mode, why
 
 
@@ -660,7 +667,14 @@ def prepare(workspace: Path, home: Path, runner: str, track: str, toolchain: str
             remove(derived)
     if incremental:
         mode, why = incremental
-        print(f'NEXT Release build: {mode} DerivedData ({why}) in {runner_state / identity}')
+        if flagged():
+            # Not the Release build's DerivedData: the build takes the one-job host build root, whose
+            # `NEXT Release build:` line (prepare-host) follows. Run 48480828372 printed this tree's first use as
+            # "NEXT Release build: clean DerivedData (no earlier build on this builder)" beside an incremental host-root build.
+            print(f'NEXT fallback DerivedData (used only when the host build root cannot be taken): {mode} ({why}) '
+                  f'in {runner_state / identity}')
+        else:
+            print(f'NEXT Release build: {mode} DerivedData ({why}) in {runner_state / identity}')
         if output := os.environ.get('GITHUB_OUTPUT'):
             with open(output, 'a', encoding='utf-8') as stream:
                 stream.write(f'mode={mode}\n')
@@ -716,8 +730,8 @@ def seed_packages(packages: Path, workspace: Path) -> None:
 
 # Written by run-xcodebuild-with-diagnostics.sh when the Xcode build service crashed in a build on ROOT.
 HOST_CRASH_MARK = 'xcode-service-crashed'
-# Above this share of the data volume used AND under HOST_DISK_MIN_FREE_GIB free, a host build drops its CAS and
-# DerivedData first. One signer Mac ran at 95-97% (30 GiB free, 10 GiB eaten per run) while every build crashed,
+# Above this share of the data volume used AND under HOST_DISK_MIN_FREE_GIB free, a host build drops its CAS first
+# (never its DerivedData: a clean build writes it back, module docstring). One signer Mac ran at 95-97% (30 GiB free, 10 GiB eaten per run) while every build crashed,
 # 2026-11-27. The share alone is the wrong test on a big shared container: at 90-98% used the builders still had
 # 47-93 GiB free, and the prune freed 4-11 GiB a build then wrote back, so it only turned an incremental build into a
 # clean one (2x the minutes) without making room. A full disk is the disk-hygiene pass's job, not a reason to rebuild.
@@ -742,8 +756,8 @@ def disk_free_gib(path: Path) -> float:
 
 
 def prune_reason(root: Path) -> str:
-    """Why ROOT's compilation cache and DerivedData must go before this build (the data volume is nearly full and
-    has too little room left for a build), or ''."""
+    """Why ROOT's compilation cache must go before this build (the data volume is nearly full and has too little room
+    left for a build), or ''."""
     used = disk_used_percent(root)
     if used <= HOST_DISK_FULL_PERCENT:
         return ''
@@ -761,9 +775,10 @@ BUILD_DATABASE = ('Build/Intermediates.noindex/XCBuildData',)
 
 
 def prune_host(root: Path) -> str:
-    """Drop ROOT's CAS and DerivedData (only paths this script made) when prune_reason says so; returns
-    the reason, or ''. After a crashed Xcode build service only the build database goes: the objects, the
-    module caches and the CAS stay, and Xcode replans from them."""
+    """Drop ROOT's CAS (a path this script made) when prune_reason says so; returns the reason, or ''. The DerivedData
+    stays: a clean build writes the same DerivedData back, so emptying it makes no room for this build and turns it
+    into a clean one; a full disk is the disk-hygiene pass's job. After a crashed Xcode build service only the build
+    database goes: the objects, the module caches and the CAS stay, and Xcode replans from them."""
     if (root / HOST_CRASH_MARK).exists():
         for name in BUILD_DATABASE:
             remove(root / 'DerivedData' / name)
@@ -773,12 +788,11 @@ def prune_host(root: Path) -> str:
     why = prune_reason(root)
     if not why:
         return ''
-    targets = [root / 'CompilationCache', root / 'DerivedData']
-    freed = sum(tree_bytes(path) for path in targets if path.is_dir() and not path.is_symlink())
-    for path in targets:
-        remove(path)
-    print(f'NEXT host build root pruned: {why}; removed CompilationCache and DerivedData '
-          f'({freed / 2**30:.1f} GiB) in {root}', flush=True)
+    cache = root / 'CompilationCache'
+    freed = tree_bytes(cache) if cache.is_dir() and not cache.is_symlink() else 0
+    remove(cache)
+    print(f'NEXT host build root pruned: {why}; removed CompilationCache ({freed / 2**30:.1f} GiB) in {root}; '
+          'kept DerivedData (a clean build writes it back)', flush=True)
     return why
 
 
@@ -789,7 +803,8 @@ def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]
     state_file = root / HOST_STATE
     state = read_state(state_file)
     key = input_key(src, toolchain)
-    reason = prune_host(root) or clean_reason(state, key, src)
+    prune_host(root)
+    reason = clean_reason(state, key, src)
     note = '' if reason else change_note(state, key, src)
     derived_data = root / 'DerivedData'
     if reason:

@@ -44,7 +44,11 @@ REPO = HERE.parents[1]
 DEFAULT_WORKFLOW = REPO / ".github" / "workflows" / "nightly.yml"
 SCENARIOS = HERE / "scenarios"
 PUBLISHERS = ("nightly-next-one", "publish-nightly")
-DRIVEN_SCRIPTS = ("resolve-leave-build-slot.sh",)
+# Steps whose real script runs (gh, curl and the signer tools stubbed). one-job.sh `paths` ("Point the signing steps
+# at the build products") reads decide's variants: cmux-infra 18fbf09826 made decide name ["arm64","x86_64"] for
+# nightly-next while `paths` takes one thin variant, and every GitHub-path NIGHTLY failed there on 12-10 (run
+# 48675782291). Driven, the normal-publish scenario fails with that message (tests/test_nightly_sim_scenarios.py).
+DRIVEN_SCRIPTS = ("resolve-leave-build-slot.sh", "one-job.sh\" paths")
 LEASE_SCRIPT = "publish-lease.sh lock"
 
 
