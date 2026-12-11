@@ -7744,16 +7744,6 @@ jobs:
           # Why: docs/ci/nightly-workflow-notes/2026-12-11-build-clean-env.md
           CMUX_BUILD_CLEAN_ENV: ${{ vars.NIGHTLY_NEXT_BUILD_CLEAN_ENV || (runner.environment == 'github-hosted' && 'ephemeral-vm' || 'trusted-only-runner') }}
         run: bash scripts/ci/nightly-steps/prebuild-pack.sh
-      # Why: docs/ci/nightly-workflow-notes/2026-12-11-prebuild-publishes-r2.md
-      - name: Publish the prebuilt app to R2
-        id: prebuild-publish
-        if: ${{ !env.LEFT_SLOT }}
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
-          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID) }}
-          CI_CACHE_R2_BUCKET: ${{ vars.CI_CACHE_R2_BUCKET }}
-        run: python3 scripts/ci/nightly_prebuild.py publish
       - name: Upload the prebuilt app
         if: ${{ !env.LEFT_SLOT }}
         id: up_app
