@@ -25,8 +25,9 @@ autofix at 22c399fcf71e (0355502c4020, 2026-12-06) wrote a graph from such a dum
 CmuxNextFeedbackTests, CmuxNextTerminalSharing and both wire-types plugins left the graph while the
 manifest kept them, and swift_test_coverage.py found CmuxNextFeedbackTests run by no check.
 
-Usage: scripts/cmux-next/ci-target-graph.py [--check] [--dump FILE]
+Usage: scripts/cmux-next/ci-target-graph.py [--check | --reach] [--dump FILE]
   --dump FILE  read dump-package JSON from FILE instead of running swift
+  --reach     report potential reverse dependency reach as JSON, without writing the graph
 """
 
 from __future__ import annotations
@@ -279,9 +280,66 @@ def render(graph: dict) -> str:
     return json.dumps(graph, indent=2, sort_keys=False) + "\n"
 
 
+def source_reach(graph: dict, tracked_paths: list[str]) -> dict:
+    """Potential local target invalidation, not actual compiler work.
+
+    Count unique tracked Swift files under declared production target directories,
+    excluding test/plugin/binary targets. This is a source inventory: it does not
+    evaluate individual file exclusions, generated files or external packages.
+    """
+    targets = graph["targets"]
+    production = {name for name, entry in targets.items() if entry["kind"] in ("regular", "executable")}
+    reverse: dict[str, set[str]] = {name: set() for name in production}
+    for name in production:
+        for dependency in targets[name]["targets"]:
+            if dependency in production:
+                reverse[dependency].add(name)
+    swift = {path for path in tracked_paths if path.endswith(".swift")}
+    inventory = {}
+    for name in production:
+        directory = targets[name]["path"]
+        if not directory:
+            inventory[name] = set()
+            continue
+        prefix = directory.rstrip("/") + "/"
+        inventory[name] = {path for path in swift if path.startswith(prefix)}
+    rows = []
+    for name in sorted(production):
+        reached = {name}
+        pending = [name]
+        while pending:
+            new = reverse[pending.pop()] - reached
+            reached.update(new)
+            pending.extend(new)
+        files = set().union(*(inventory[target] for target in reached))
+        rows.append({
+            "target": name,
+            "own_swift_files": len(inventory[name]),
+            "direct_dependents": sorted(reverse[name]),
+            "reachable_targets": sorted(reached),
+            "reachable_swift_files": len(files),
+        })
+    rows.sort(key=lambda row: (-row["reachable_swift_files"], row["target"]))
+    return {
+        "scope": "tracked Swift source inventory under local production target directories; potential reach only",
+        "total_unique_swift_files": len(set().union(*inventory.values())),
+        "targets": rows,
+    }
+
+
+def tracked_swift_inventory() -> list[str]:
+    result = subprocess.run(
+        ["git", "ls-files", "-z", "--", str(PACKAGE.relative_to(ROOT))],
+        cwd=ROOT, capture_output=True, check=True,
+    )
+    return [os.fsdecode(path) for path in result.stdout.split(b"\0") if path]
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--check", action="store_true", help="fail when the committed graph is stale")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="fail when the committed graph is stale")
+    mode.add_argument("--reach", action="store_true", help="report potential local target invalidation without writing the graph")
     parser.add_argument("--dump", type=Path, help="dump-package JSON to read instead of running swift")
     args = parser.parse_args(argv)
 
@@ -295,6 +353,9 @@ def main(argv: list[str]) -> int:
             file=sys.stderr,
         )
         return REFUSED
+    if args.reach:
+        print(json.dumps(source_reach(graph, tracked_swift_inventory()), indent=2))
+        return 0
     text = render(graph)
     if args.check:
         current = GRAPH.read_text(encoding="utf-8") if GRAPH.exists() else ""
