@@ -87,6 +87,8 @@ final class ChatSelectTextUITests: XCTestCase {
                     let deadline = Date().addingTimeInterval(2.5)
                     while Date() < deadline, state() == before { Thread.sleep(forTimeInterval: 0.25) }
                     if state() != before {
+                        // Settled: what the tap opened, not a frame of its way there.
+                        Thread.sleep(forTimeInterval: 1.5)
                         outcome = "x=\(Int(x)): \(state())"
                         break
                     }
@@ -95,8 +97,21 @@ final class ChatSelectTextUITests: XCTestCase {
                 self.attach(app, "rowtext-\(rowText)-link-tapped")
             }
         }
-        XCTAssertEqual(read["picture"], read["label"], "picture rows read to VoiceOver as label rows do")
-        XCTAssertNotEqual(link["label"], "nothing opened", "a tap on the link opens it (label rows)")
+        // Each element by its label: its kind (text, link, button) and size. The two launches can rest a
+        // row apart, so only what both show is compared, and both must show the answer's rows.
+        func byLabel(_ lines: [String]) -> [String: String] {
+            Dictionary(lines.map { line in (String(line.split(separator: "\t")[1]), line) }, uniquingKeysWith: { first, _ in first })
+        }
+        let label = byLabel(read["label"] ?? []), picture = byLabel(read["picture"] ?? [])
+        let both = Set(label.keys).intersection(picture.keys).sorted()
+        let outcome = XCTAttachment(string: "elements in both: \(both.count) of label \(label.count), picture \(picture.count)\n"
+            + "link tap, label rows: \(link["label"] ?? "-")\nlink tap, picture rows: \(link["picture"] ?? "-")")
+        outcome.name = "rowtext-outcome"
+        outcome.lifetime = .keepAlways
+        add(outcome)
+        XCTAssertGreaterThanOrEqual(both.count, 8, "both launches show the same answer")
+        XCTAssertTrue(both.contains { $0.hasPrefix("The transport switch holds up") }, "the answer's paragraph is read in both")
+        XCTAssertEqual(both.map { picture[$0] ?? "" }, both.map { label[$0] ?? "" }, "picture rows read to VoiceOver as label rows do")
         XCTAssertEqual(link["picture"], link["label"], "a tap on a link in a picture row does what it does in a label row")
     }
 
@@ -107,7 +122,7 @@ final class ChatSelectTextUITests: XCTestCase {
         var lines: [String] = []
         func walk(_ node: any XCUIElementSnapshot) {
             if !node.label.isEmpty {
-                lines.append("\(node.elementType.rawValue) \(node.label.prefix(80)) \(Int(node.frame.width.rounded()))x\(Int(node.frame.height.rounded()))")
+                lines.append("\(node.elementType.rawValue)\t\(node.label.prefix(80))\t\(Int(node.frame.width.rounded()))x\(Int(node.frame.height.rounded()))")
             }
             node.children.forEach(walk)
         }

@@ -989,9 +989,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// The list's rows when the pictures were last asked for: how many, the first and the last.
     private var picturesRows: (count: Int, first: String?, last: String?) = (0, nil, nil)
 
-    /// Has the text of the native rows the reader is about to reach drawn off the main thread
-    /// (`ChatRowPictures`): the screen, half a screen behind, and ahead as far as the list travels
-    /// in a third of a second, from a screen and a half up to four screens.
     /// Where the list is about to be (an animated scroll's end, a jump's landing) and until when the
     /// rows there are asked for first, ahead of the ones on the way.
     private var picturesTarget: (offset: CGFloat, until: CFTimeInterval)?
@@ -1003,6 +1000,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         picturesAhead(again: true)
     }
 
+    /// Has the text of the native rows the reader is about to reach drawn off the main thread
+    /// (`ChatRowPictures`): the screen, half a screen behind, and ahead as far as the list travels
+    /// in a third of a second, from a screen and a half up to four screens.
     private func picturesAhead(again: Bool = false) {
         guard let pictures = lookup.pictures else { return }
         let offset = collectionView.contentOffset.y, screen = collectionView.bounds.height

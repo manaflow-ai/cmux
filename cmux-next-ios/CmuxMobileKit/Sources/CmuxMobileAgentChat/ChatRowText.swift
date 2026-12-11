@@ -254,6 +254,8 @@ final class ChatPictureLabel: UILabel {
         // Why no picture was ready: over the limit, still on its way, never asked for, or drawn for another size.
         ChatPerfSignal.count("chat.textSpot" + (ref.map { $0.pictures.missing($0.key, index) } ?? "NoRow"))
         #if DEBUG
+        // Drawn for a row the reader cannot see yet (a cell made ahead), or for one on screen.
+        if let window, !window.bounds.intersects(convert(bounds, to: window)) { ChatPerfSignal.count("chat.textSpotOffScreen") }
         ChatRowCost.add(costKind, "draw", ChatRowCost.cpuSeconds() - cpu)
         #endif
     }
@@ -353,10 +355,10 @@ enum ChatTextProbe {
         // Rules for the top, each in points: the text's own height or the label's (to the pixel above), as it is or to a pixel.
         let snug = (bounds.height * scale).rounded(.up) / scale
         func pixel(_ value: CGFloat, _ rule: FloatingPointRoundingRule) -> CGFloat { (value * scale).rounded(rule) / scale }
-        let own = center, label = max(0, size.height - snug) / 2
+        let own = center, byLabel = max(0, size.height - snug) / 2
         let tops: [(String, CGFloat)] = [
             ("own", own), ("ownRound", pixel(own, .toNearestOrAwayFromZero)), ("ownFloor", pixel(own, .down)), ("ownCeil", pixel(own, .up)),
-            ("label", label), ("labelRound", pixel(label, .toNearestOrAwayFromZero)), ("labelFloor", pixel(label, .down)), ("labelCeil", pixel(label, .up)),
+            ("label", byLabel), ("labelRound", pixel(byLabel, .toNearestOrAwayFromZero)), ("labelFloor", pixel(byLabel, .down)), ("labelCeil", pixel(byLabel, .up)),
         ]
         var rules: [String: Int] = [:]
         for (name, top) in tops {
@@ -400,7 +402,7 @@ enum ChatTextProbe {
         line["kit1H"] = Double(used)
         line["kit2H"] = Double(usedSecond)
         let kitTops: [(String, CGFloat)] = [
-            ("own", own), ("label", label), ("labelRound", pixel(label, .toNearestOrAwayFromZero)), ("labelFloor", pixel(label, .down)),
+            ("own", own), ("label", byLabel), ("labelRound", pixel(byLabel, .toNearestOrAwayFromZero)), ("labelFloor", pixel(byLabel, .down)),
             ("kit1", max(0, size.height - used) / 2), ("kit1Round", pixel(max(0, size.height - used) / 2, .toNearestOrAwayFromZero)),
             ("kit2", max(0, size.height - usedSecond) / 2), ("kit2Round", pixel(max(0, size.height - usedSecond) / 2, .toNearestOrAwayFromZero)),
             ("kit2Floor", pixel(max(0, size.height - usedSecond) / 2, .down)),
