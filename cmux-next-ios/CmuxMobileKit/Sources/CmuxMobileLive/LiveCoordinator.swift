@@ -114,7 +114,7 @@ public final class LiveCoordinator {
             case .paired: self = .allowed
             case .denied: self = .refused
             case .failed(let reason): self = .failed(reason, canRetry: reason != LinkPairing.identityChanged)
-            case .idle: return nil
+            case .idle, .held: return nil
             }
         }
 
@@ -545,14 +545,14 @@ public final class LiveCoordinator {
                 return ready && owner.creation.canManage(on: owner.macID)
             },
             choices: choices,
-            trust: { [weak owner] cwd in
+            trust: { [weak owner] cwd, homeConfirmed in
                 guard let owner else { throw LinkError(code: "offline", message: "Not connected to the Mac") }
-                try await owner.acpmux.trustFolder(cwd)
+                try await owner.creation.trustAppTabFolder(cwd, tabID: tabID, macID: owner.macID, homeConfirmed: homeConfirmed)
             },
             markedUntrusted: { [weak owner] cwd in
                 // A read that fails asks the question, as before; the Mac records the answer.
                 guard let owner else { return false }
-                return (try? await owner.acpmux.isMarkedUntrusted(cwd)) == true
+                return await owner.creation.appTabFolderMarkedUntrusted(cwd, tabID: tabID, macID: owner.macID)
             })
         // Read at Send from the Mac's daemon (`identify`), never the host's `version` list, which
         // names no daemon feature: that read made every current Mac say "Update cmux" (2026-12-04).
@@ -647,13 +647,13 @@ public final class LiveCoordinator {
     func networkPathChanged(_ event: NetworkPathEvent) {
         switch event {
         case .lost:
-            log.info("network lost")
+            log.notice("network lost")
             incidents.network(nil)
             ConnectTimeline.shared.mark("network_lost")
             // The offline banner and the Workspaces page's offline wording (CMUX-49).
             if !store.isOffline { store.isOffline = true }
         case .changed(let path):
-            log.info("network changed: \(path, privacy: .public)")
+            log.notice("network changed: \(path, privacy: .public)")
             incidents.network(Self.networkKind(path))
             if store.isOffline { store.isOffline = false }
             presence?.kick()
@@ -1223,11 +1223,31 @@ public final class LiveCoordinator {
             let asked = removedMacs.mark
             let macs = try await api.myMacs()
             guard !Task.isCancelled else { return }
+            discoveryFailing = false
             applyDiscovered(macs, askedAt: asked)
         } catch {
             guard !Task.isCancelled else { return }
             log.error("Mac discovery failed: \(String(describing: error), privacy: .public)")
+            dialLastKnownMac()
         }
+    }
+
+    /// Discovery has failed since it last answered (reset by its next answer).
+    @ObservationIgnored private var discoveryFailing = false
+
+    /// The service could not list the account's Macs (2026-12-09: `/v1/me/macs` answered 502
+    /// `membership_unavailable` 48 times in 95 minutes of one phone's log). The Macs this phone
+    /// already knows stay as they are, and the focused one is dialed once even if the last thing
+    /// heard about it was "offline": that word may be as stale as the list, the link does not
+    /// need the list, and the Mac itself decides whether this phone may connect. Once per run of
+    /// failures: a dial that fails while presence says offline goes back to offline, no loop.
+    private func dialLastKnownMac() {
+        guard !discoveryFailing else { return }
+        discoveryFailing = true
+        guard let focusedMacID, canLink(macID: focusedMacID), let session = sessions[focusedMacID],
+              session.link.phase == .macOffline else { return }
+        log.info("discovery failed: dialing the last known Mac anyway")
+        session.link.send(.open)
     }
 
     /// The account's Macs everywhere (`/me/macs`, or the bootstrap's copy): shows each in its

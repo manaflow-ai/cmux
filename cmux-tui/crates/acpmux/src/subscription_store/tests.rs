@@ -505,3 +505,80 @@ fn a_legacy_chatgpt_record_stays_on_disk_when_the_keychain_refuses_the_move() {
     // The rotated refresh token is kept, in the owner-only file, until the Keychain takes it.
     assert_eq!(decode::<Value>(&std::fs::read(&path).unwrap()).unwrap(), record);
 }
+
+#[cfg(acpmux_tests_rest)]
+#[test]
+fn same_chatgpt_account_accepts_older_index_without_workspace_key() {
+    let home = tempfile::tempdir().unwrap();
+    let keychain = MemoryKeychain::new();
+    let store = Store { home: home.path(), provider: "chatgpt", keychain: Some(&keychain) };
+    let id = "chatgpt";
+    let path = store.path(id).unwrap();
+    let personal = json!({
+        "client_id": "client",
+        "sub": "subject",
+        "expires_at": 100,
+        "refresh_token": "fixture-personal"
+    });
+    store.write(id, &personal).unwrap();
+    let mut index: Value = decode(&std::fs::read(&path).unwrap()).unwrap();
+    index.as_object_mut().unwrap().remove("workspace");
+    write_file(&path, &index).unwrap();
+    assert_eq!(store.read::<Value>(id).unwrap(), Some(personal));
+}
+
+#[cfg(acpmux_tests_rest)]
+#[test]
+fn grants_and_delete_grants_disconnect_best_effort_without_deleting_foreign_items() {
+    let home = tempfile::tempdir().unwrap();
+    let keychain = MemoryKeychain::new();
+    let store = Store { home: home.path(), provider: "chatgpt", keychain: Some(&keychain) };
+    let id = "chatgpt";
+    let service = store.service();
+    let path = store.path(id).unwrap();
+    let record = json!({
+        "client_id": "client",
+        "sub": "subject",
+        "expires_at": 100,
+        "refresh_token": "fixture-token"
+    });
+    store.write(id, &record).unwrap();
+    let index: Value = decode(&std::fs::read(&path).unwrap()).unwrap();
+    let active = account(id, generation(&index).unwrap());
+
+    // A transient lock still blocks disconnect so the user can unlock and retry.
+    keychain.refuse(&service, &active, Error::KeychainLocked, false);
+    assert!(matches!(store.grants::<Value>(id), Err(Error::KeychainLocked)));
+
+    // Another build's Keychain ACL allows best-effort local disconnect of the index.
+    keychain.refusals.lock().unwrap().clear();
+    keychain.refuse(&service, &active, Error::KeychainOtherBuild, false);
+    let grants = store.grants::<Value>(id).unwrap();
+    assert!(grants.active.is_none());
+    store.delete_grants(id, &grants).unwrap();
+    assert!(!path.exists());
+
+    // A mismatched ChatGPT identity in Keychain is left untouched while the broken index is removed.
+    keychain.refusals.lock().unwrap().clear();
+    let other = json!({
+        "client_id": "client",
+        "sub": "other-subject",
+        "expires_at": 100,
+        "refresh_token": "fixture-other"
+    });
+    keychain.write(&service, id, &serde_json::to_vec(&other).unwrap()).unwrap();
+    store.write_index(id, &service, None, &record).unwrap();
+    let grants = store.grants::<Value>(id).unwrap();
+    assert!(grants.active.is_none());
+    store.delete_grants(id, &grants).unwrap();
+    assert!(!path.exists());
+    assert!(keychain.read(&service, id).unwrap().is_some());
+
+    // Without a Keychain backend, an indexed file still disconnects cleanly locally.
+    let no_keychain = Store { home: home.path(), provider: "chatgpt", keychain: None };
+    store.write_index(id, &service, None, &record).unwrap();
+    let grants = no_keychain.grants::<Value>(id).unwrap();
+    assert!(grants.active.is_none());
+    no_keychain.delete_grants(id, &grants).unwrap();
+    assert!(!path.exists());
+}
