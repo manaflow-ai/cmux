@@ -1056,15 +1056,13 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // The shared paged-list measure (`PagedList`'s `.up` edge): screens of history above the reader.
         let screensAbove = screensToRows(.up)
         guard screensAbove.isFinite else { return }
+        // The list whose reader nears the top is the one that makes the page ready (the chat may
+        // have another list: its card on the tab grid).
+        if landsWhole, store.stager !== self { store.stager = self }
         store.readAhead(screensAbove: screensAbove)
     }
 
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
-        // The list under the reader's finger makes the chat's older pages ready (another list of the
-        // same chat, a card on the tab grid, may have been made since).
-        if landsWhole, store.stager !== self { store.stager = self }
-        scrollDelegate?.scrollViewWillBeginDragging?(scrollView)
-    }
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { scrollDelegate?.scrollViewWillBeginDragging?(scrollView) }
 
     /// A tap on the status bar: the transcript controller goes to the top its own way (`scrollTranscript`).
     func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
@@ -1822,6 +1820,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         reweigh = []
         reweighTurns = []
+        // Every height that landed is weighed now: no reload is owed for them (`layoutsReady`).
+        wholeOwed = false
         var waitingTurns: [String] = []
         var waitingRows = 0
         var waitingAbove = 0, waitingBelow = 0

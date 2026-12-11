@@ -1814,9 +1814,9 @@ public final class AgentChatStore {
     /// `chat.landCpuMs` is what a landing cost the main thread, whatever else the device ran).
     private static func threadCpuMs() -> Double {
         #if DEBUG
-        Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6
+        return Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6
         #else
-        0
+        return 0
         #endif
     }
 
