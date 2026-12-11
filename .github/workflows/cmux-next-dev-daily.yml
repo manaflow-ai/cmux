@@ -1438,9 +1438,6 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/ci/rcodesign-notarize-dmg-dev.sh "tip-unsigned/$TIP_DMG_NAME"
-          # The archive name carries the build so each item keeps its own URL.
-          mkdir -p tip-new
-          cp "tip-unsigned/$TIP_DMG_NAME" "tip-new/cmux-NEXT-DEV-$TIP_BUILD-$TIP_RUN_TAG.dmg"
 
       # The full DMG alone: no previous archives, so no deltas (tip-deltas
       # adds them once tip has published this item). The script refuses an
@@ -1459,7 +1456,7 @@ jobs:
           [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || { echo "the sign job named no pull request" >&2; exit 1; }
           name="cmux-next-candidate-pr$PR_NUMBER-$PR_HEAD_SHA"
           mkdir -p candidate-out
-          cp "tip-unsigned/$TIP_DMG_NAME" "candidate-out/cmux-NEXT-DEV-candidate-pr$PR_NUMBER-${PR_HEAD_SHA:0:12}.dmg"
+          mv "tip-unsigned/$TIP_DMG_NAME" "candidate-out/cmux-NEXT-DEV-candidate-pr$PR_NUMBER-${PR_HEAD_SHA:0:12}.dmg"
           cp "signed-handoff/$APP_ARCHIVE_NAME.sha256" candidate-out/built-from.sha256
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "Candidate DMG for #$PR_NUMBER at $PR_HEAD_SHA: artifact $name" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -1483,7 +1480,9 @@ jobs:
           RELEASE_NOTES_URL: https://github.com/${{ github.repository }}/commit/${{ needs.sign.outputs.source_sha }}
         run: |
           set -euo pipefail
-          mkdir -p tip-out
+          # The archive name carries the build so each item keeps its own URL.
+          mkdir -p tip-new tip-out
+          mv "tip-unsigned/$TIP_DMG_NAME" "tip-new/cmux-NEXT-DEV-$TIP_BUILD-$TIP_RUN_TAG.dmg"
           python3 scripts/ci/tip_appcast_linux.py SPARKLE_PRIVATE_KEY "tip-new/cmux-NEXT-DEV-$TIP_BUILD-$TIP_RUN_TAG.dmg" \
             "signed-handoff/$APP_ARCHIVE_NAME" "$APP_NAME" "$DOWNLOAD_URL_PREFIX" "$RELEASE_NOTES_URL" "$TIP_BUILD" \
             "tip-out/$TIP_APPCAST"
@@ -1495,7 +1494,7 @@ jobs:
           # What tip publishes: the stapled DMG, the appcast, and the digest of
           # the archive the DMG holds (tip compares it with verify's).
           mkdir -p tip-handoff-out
-          cp "tip-new/cmux-NEXT-DEV-$TIP_BUILD-$TIP_RUN_TAG.dmg" tip-out/* tip-handoff-out/
+          mv "tip-new/cmux-NEXT-DEV-$TIP_BUILD-$TIP_RUN_TAG.dmg" tip-out/* tip-handoff-out/
           cp "signed-handoff/$APP_ARCHIVE_NAME.sha256" tip-handoff-out/built-from.sha256
           echo "handoff=cmux-next-dev-tip-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           echo "run_tag=$TIP_RUN_TAG" >> "$GITHUB_OUTPUT"
