@@ -82,11 +82,9 @@ final class NewMessageKeyboardUITests: XCTestCase {
                     pause(2.5)
                     attach("\(look)-5-picker-keyboard-down")
                     // The system photo picker runs out of process: its close button (top left, iOS 26
-                    // and 27) is not in the app's tree, so the tap goes to its place.
-                    let close = app.buttons.matching(NSPredicate(format: "label IN {'Cancel', 'Close'}")).firstMatch
-                    if close.exists, close.isHittable { close.tap() } else {
-                        app.coordinate(withNormalizedOffset: CGVector(dx: 0.094, dy: 0.165)).tap()
-                    }
+                    // and 27) is not in the app's tree, so the tap goes to its place. (A query for a
+                    // "Close" button finds New Message's own X under the picker.)
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.094, dy: 0.165)).tap()
                     let bar = composerBar(app)
                     XCTAssertTrue(bar.waitForExistence(timeout: 5), "\(look): back on New Message\n\(app.debugDescription)")
                     pause(1.5)
