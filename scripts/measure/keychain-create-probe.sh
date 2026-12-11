@@ -10,19 +10,31 @@
 # namespace (launchctl bsexec), the context a runner started by that job gives its jobs. There it also
 # checks that the user resolves by name, then drops to the user's uid without a name lookup (perl) and
 # repeats the create and runs the real import test itself; the same test also runs plainly first.
+# Given --daemon-matrix (needs passwordless sudo) it starts two one-shot system launchd daemons that run as this user,
+# the shape of a runner started by a system launchd job: one without SessionCreate and one with it. Each prints its
+# id, a lookup of the user by name and its keychain creates, and runs the real import test.
 # Every keychain it makes is deleted and the user search list is put back. No secret is read or made.
+# Everything it prints is also written to keychain-create-probe-report.txt in the checkout.
 #
 # Run: cmux-ci run --class light --measurement --label measure --script scripts/measure/keychain-create-probe.sh \
-#        --ref <sha> --target-worker HOST --pin-strict [--arg --bsexec-label --arg LABEL]
+#        --ref <sha> --target-worker HOST --artifact keychain-create-probe-report.txt \
+#        [--arg=--bsexec-label --arg=LABEL] [--arg=--daemon-matrix]
 set -u
 
 label=""
+daemon_matrix=no
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --bsexec-label) label="${2:-}"; shift 2 ;;
-    *) echo "usage: $0 [--bsexec-label LABEL]" >&2; exit 2 ;;
+    --daemon-matrix) daemon_matrix=yes; shift ;;
+    *) echo "usage: $0 [--bsexec-label LABEL] [--daemon-matrix]" >&2; exit 2 ;;
   esac
 done
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+report="$repo/keychain-create-probe-report.txt"
+
+main() {
 
 if [ "$(uname -s)" != Darwin ]; then
   echo "SKIP: macOS only"
@@ -52,7 +64,7 @@ cleanup() {
     security delete-keychain "$k" >/dev/null 2>&1 || true
   done
   if [ "${#saved[@]}" -gt 0 ]; then
-    security list-keychains -d user -s "${saved[@]}" >/dev/null 2>&1 || true
+    security list-keychains -d user -s ${saved[@]+"${saved[@]}"} >/dev/null 2>&1 || true
   fi
   rm -rf "$tmp"
 }
@@ -79,7 +91,6 @@ try "absolute /tmp path" "$tmp/probe-abs-$n.keychain" \
 try "by name, real HOME" "$HOME/Library/Keychains/probe-real-$n.keychain" \
   security create-keychain -p probe "probe-real-$n.keychain"
 
-repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 real_test="$repo/tests/test_signing_keychain_real_import.sh"
 if [ -f "$real_test" ]; then
   out="$(cd "$repo" && bash "$real_test" 2>&1)"; rc=$?
@@ -123,5 +134,73 @@ if sudo -n /usr/bin/true 2>/dev/null; then
 else
   echo "no passwordless sudo: the asuser and bsexec cases are not run"
 fi
+
+# A one-shot system daemon as this user, with or without SessionCreate; $1 its name, $2 yes|no.
+run_daemon() {
+  local name="$1" session="$2" lbl="ai.manaflow.keychain-create-probe.$n.$1" dir="$tmp/daemon-$1" i
+  mkdir -p "$dir/home/Library/Keychains"
+  cat > "$dir/run.sh" <<'RUN'
+#!/bin/bash
+dir="$1" real_test="$2" n="$3"
+echo "id: $(/usr/bin/id 2>&1)"
+echo "id -un: $(/usr/bin/id -un 2>&1)"
+echo "lookup by name: $(/usr/bin/id "$(/usr/bin/id -un 2>/dev/null || echo "$USER")" 2>&1)"
+echo "launchctl managername: $(/bin/launchctl managername 2>&1)"
+echo "HOME=$HOME"
+out="$(HOME="$dir/home" /usr/bin/security create-keychain -p probe "probe-daemon-$n.keychain" 2>&1)"
+echo "--- by name, HOME=$dir/home: rc=$? $out"
+HOME="$dir/home" /usr/bin/security delete-keychain "probe-daemon-$n.keychain" >/dev/null 2>&1
+out="$(/usr/bin/security create-keychain -p probe "$dir/probe-daemon-abs-$n.keychain" 2>&1)"
+echo "--- absolute path: rc=$? $out"
+/usr/bin/security delete-keychain "$dir/probe-daemon-abs-$n.keychain" >/dev/null 2>&1
+if [ -f "$real_test" ]; then
+  out="$(cd "$(dirname "$real_test")/.." && /bin/bash "$real_test" 2>&1)"; rc=$?
+  echo "--- real import test: rc=$rc"; printf '%s\n' "$out" | tail -n 5 | sed 's/^/    /'
+fi
+: > "$dir/done"
+RUN
+  local extra=""
+  [ "$session" = yes ] && extra="<key>SessionCreate</key><true/>"
+  cat > "$dir/job.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>$lbl</string>
+<key>ProgramArguments</key><array><string>/bin/bash</string><string>$dir/run.sh</string><string>$dir</string><string>${real_test:-none}</string><string>$n</string></array>
+<key>UserName</key><string>$(id -un)</string>
+<key>GroupName</key><string>$(id -gn)</string>
+<key>EnvironmentVariables</key><dict><key>HOME</key><string>$HOME</string><key>PATH</key><string>/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+<key>ProcessType</key><string>Interactive</string>
+<key>StandardOutPath</key><string>$dir/out.txt</string>
+<key>StandardErrorPath</key><string>$dir/out.txt</string>
+<key>RunAtLoad</key><true/>
+$extra
+</dict></plist>
+PLIST
+  # launchd loads a system job only from a root-owned plist.
+  sudo -n /usr/bin/install -o root -g wheel -m 644 "$dir/job.plist" "$dir/job-root.plist"
+  echo "=== system daemon as $(id -un), SessionCreate=$session"
+  if ! sudo -n /bin/launchctl bootstrap system "$dir/job-root.plist" 2>&1; then
+    echo "    bootstrap failed"
+  else
+    for i in $(seq 1 180); do [ -e "$dir/done" ] && break; sleep 1; done
+    [ -e "$dir/done" ] || echo "    no result within 180 s"
+    sudo -n /bin/launchctl bootout "system/$lbl" >/dev/null 2>&1 || true
+  fi
+  sed 's/^/    /' "$dir/out.txt" 2>/dev/null
+  sudo -n /bin/rm -f "$dir/job-root.plist"
+}
+if [ "$daemon_matrix" = yes ]; then
+  if sudo -n /usr/bin/true 2>/dev/null; then
+    run_daemon nosession no
+    run_daemon session yes
+  else
+    echo "no passwordless sudo: the daemon matrix is not run"
+  fi
+fi
 echo "search list after (restored on exit):"
 security list-keychains -d user 2>&1
+}
+
+main 2>&1 | tee "$report"
+exit "${PIPESTATUS[0]}"
