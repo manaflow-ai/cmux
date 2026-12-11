@@ -220,14 +220,18 @@ def reservation() -> dict | None:
         return invalid("marker is not valid JSON")
     if not isinstance(doc, dict) or doc.get("schema") != RESERVATION_SCHEMA:
         return invalid(f"unsupported schema {str(doc.get('schema') if isinstance(doc, dict) else None)[:256]!r}")
+    for k in ("owner", "purpose"):
+        if not isinstance(doc.get(k, ""), (str, type(None))):
+            return invalid(f"{k} is not a string")
     epoch = {k: doc.get(k) for k in ("since", "until")}
     for k, v in epoch.items():
-        if type(v) is not int or v < 0:
+        # Go's reader takes 1 to 12 digits; a larger until would also overflow time.localtime below.
+        if type(v) is not int or not 0 <= v <= 999_999_999_999:
             return invalid(f"{k} is not integer epoch seconds")
     if time.time() >= epoch["until"]:
         return None
-    return {"state": "reserved", "owner": str(doc.get("owner") or "")[:256],
-            "purpose": str(doc.get("purpose") or "")[:256], **epoch}
+    return {"state": "reserved", "owner": (doc.get("owner") or "")[:256],
+            "purpose": (doc.get("purpose") or "")[:256], **epoch}
 
 
 def reservation_hold(holder: str | None = None) -> str | None:

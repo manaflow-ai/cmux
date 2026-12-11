@@ -76,6 +76,8 @@ class ReservationHold(Base):
         # Every reader agrees (build-fleet internal/reservation): a typo must not release a reserved host.
         for body in ("{not json", json.dumps(marker(schema="glaeda-reservation/v2")), json.dumps(marker(until="9")),
                      json.dumps(marker(until=True)), json.dumps(marker(until=1.5)), json.dumps(marker(since=None)),
+                     json.dumps(marker(until=10 ** 20)), json.dumps(marker(since=-1)),
+                     json.dumps(marker(owner=["x"])), json.dumps(marker(purpose=7)),
                      json.dumps([1, 2]), "x" * (65 << 10)):
             self.write(body)
             why = loop.reservation_hold()
@@ -159,6 +161,16 @@ class Apply(SlotBase):
             rc, out = self.apply(owner)
             self.assertEqual(rc, loop.EXIT_RESERVED, owner)
             self.assertIn("reserved", out["error"])
+
+    def test_a_prebuild_push_by_the_slot_s_own_holder_builds_under_that_holder_s_marker(self):
+        loop.write_lease(self.p, {"id": "h:a:1", "holder": "lane-x", "expires_at": NOW + 3600})
+        self.write(marker(owner="lane-x"))
+        rc, out = self.apply(loop.PREBUILD_OWNER, holder="lane-x")
+        self.assertIsNone(rc)
+        self.assertEqual(out, {"reached": "reached the build"})
+        self.write(marker(owner="someone-else"))
+        rc, out = self.apply(loop.PREBUILD_OWNER, holder="lane-x")
+        self.assertEqual(rc, loop.EXIT_RESERVED)
 
     def test_a_person_s_push_and_a_lease_still_build_on_a_reserved_host(self):
         self.write(marker())
