@@ -92,6 +92,10 @@ CMUX_LINUX_JOBS = (
 # (docs/ci/nightly-workflow-notes.md#note-52; test_nightly_owned_minis_only.RESERVED_MEMORY_JOBS).
 RESERVED_LINUX = 'cmux-need-xl'
 RESERVED_MEMORY_JOBS = ('check-nightly-app-store-shelf',)
+# The DMG wait is a portable control, but its shared-runs-on-3 anchor may use the
+# reserved Linux label on the first push and the isolated Linux control pool on
+# dispatches and retries.
+MATRIX_CONTROL_JOBS = ('macos-matrix-dmg',)
 # The tail's secret jobs that take the ephemeral JIT nightly label, outside the push group, never Blacksmith
 # (test_nightly_owned_minis_only.HOSTED_TAIL_JOBS has each one's reason). Every other nightly job runs on our own minis.
 # publish-nightly-next-github and keep-published-dsyms are loop-run hosted jobs (test_nightly_owned_minis_only.HOSTED_LOOP_JOBS).
@@ -700,6 +704,7 @@ class NightlyTrustedRouting(unittest.TestCase):
                         allowed = ({hosted_route(name, attempt)} if name in HOSTED_SECRET_JOBS or name in HOSTED_PREFLIGHT_JOBS
                                    else {CMUX_LINUX} if name in CMUX_LINUX_JOBS
                                    else {RESERVED_LINUX} if name in RESERVED_MEMORY_JOBS
+                                   else {CMUX_LINUX, RESERVED_LINUX} | OUR_LABELS - {HOSTED} if name in MATRIX_CONTROL_JOBS
                                    else OUR_LABELS - {HOSTED} | {RESERVED_LINUX} if name in NIGHTLY_NEXT_ONLY_OWNED
                                    else OUR_LABELS - {HOSTED})
                         with self.subTest(job=name, runner=runner, attempt=attempt, primary=primary):
