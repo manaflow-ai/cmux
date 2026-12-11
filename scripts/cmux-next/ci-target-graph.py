@@ -7,7 +7,7 @@ Package.swift by eye:
 
   targets   `swift package dump-package`: each target's kind, source
             directory, the targets it depends on in this package and the local
-            packages whose products it uses
+            packages whose products or build-tool plugins it uses
   packages  each local package dependency's repository directory
   reads     for each test target, the repository files and directories its
             sources name in string literals (schemas, fixtures, plans, cmux-tui
@@ -230,6 +230,21 @@ def literal_reads(source_dir: Path) -> list[str]:
     )
 
 
+def plugin_dependencies(target: dict, names: set[str], packages: dict[str, str]) -> tuple[set[str], set[str]]:
+    """SwiftPM reports build-tool plugin uses outside the dependencies array."""
+    local_targets = set()
+    used_packages = set()
+    for usage in target.get("pluginUsages") or []:
+        name, package = usage["plugin"]
+        if package is None:
+            if name not in names:
+                raise SystemExit(f"{target['name']}: plugin {name} is not a local target")
+            local_targets.add(name)
+        elif package in packages:
+            used_packages.add(package)
+    return local_targets, used_packages
+
+
 def build_graph(manifest: dict) -> dict:
     packages = local_packages(manifest)
     names = {target["name"] for target in manifest["targets"]}
@@ -253,6 +268,9 @@ def build_graph(manifest: dict) -> dict:
                 continue
             else:
                 raise SystemExit(f"{target['name']}: dependency {name} is neither a target nor a local package")
+        plugin_targets, plugin_packages = plugin_dependencies(target, names, packages)
+        local_targets.update(plugin_targets)
+        used_packages.update(plugin_packages)
         entry: dict = {
             "kind": kind,
             "path": f"{package_root}/{path}" if path else None,
