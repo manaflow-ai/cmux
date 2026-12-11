@@ -1,5 +1,6 @@
 // DEBUG and Demo builds only (compiled out of Release): the agent chat transcript's scroll bench.
 #if DEBUG && os(iOS)
+import CmuxMobileModel
 import Darwin
 import Foundation
 import QuartzCore
@@ -2407,6 +2408,8 @@ final class ChatScrollBench: NSObject {
         if ChatRowCost.isEnabled { line["rowCost"] = ChatRowCost.take() }
         if ChatTextProbe.isEnabled { line["textProbe"] = ChatTextProbe.take() }
         line["rowText"] = ChatRowText.mode.rawValue
+        // Which of the trial's fixes this launch stored (one bit a fix, `ZeroTrial.fixes`' order): the run names its own arm.
+        line["zeroFixes"] = ZeroTrial.fixesOn()
         if let pictures = gauges["chat.textPictureMB"] { line["textPictureMB"] = num(pictures, 1) }
         if !stats.sampledFrames.isEmpty {
             line["sampledFrames"] = zip(stats.sampledFrames, stats.sampledRaw).map { frame, raw -> [String: Any] in
