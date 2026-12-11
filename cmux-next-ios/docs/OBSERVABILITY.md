@@ -259,8 +259,10 @@ LatencyRecorder.shared.record(surface: .rpc, op: "list_workspaces", since: start
   `bitrate_kbps_p50`, `input_count`, `output_count`, `dropped_bytes`, `max_queue_bytes`) ride in the same window as a
   key's samples, through `record(surface:op:context:counters:)`: counts add, the p50s keep the newest, the maximum keeps
   the largest. `timeoutCount` adds operations that timed out with no duration (a key that never got output) to
-  `timeout_count`. A key with only counters (`stream_quality`) sends no `latency_ms` or counts. Counters are dropped while
-  the app is in the background.
+  `timeout_count`. A key with only counters (`stream_quality`, `link_quality`) sends no `latency_ms` or counts. Counters
+  are dropped while the app is in the background. A link's own counts are `Counters.link` (`LatencyRecorder.LinkQuality`:
+  `probe_*`, `repair_*`, `held_*`, `peak_*`, `drop_*`): counts add, a peak keeps the largest, a zero is not sent, and each
+  is sent at most at its catalog `max`.
 - **Wall-clock durations:** `recordAcrossSuspension` keeps a duration that is meaningful over a suspension (a push's
   delivery to its opening: the app is usually suspended when the person taps), tagged with the state the app is in now.
 
@@ -271,6 +273,43 @@ What the link lane feeds it:
 | `link_rtt` | `connect`, `probe` | the round trip a connect measured, and each heartbeat or foreground probe that answered by pong |
 | `dial` | the step's name (`signaling_open`, `answer_received`, ...), `total`, `roam_<step>` | the Rust link's step timings, the whole dial (outcome ok, fail or timeout), a network roam's steps |
 | `ttu` | `cached_rows`, `link_connected`, `usable`; `link` for a reconnect | `ConnectTimeline` steps measured from the attempt's start; a link that dropped under the phone and came back |
+| `link_rtt` | `path_change` | after the link's path changes to a working one, one ping on the link's main stream to its pong: how long the stream took to answer on the new path, behind whatever the tunnel still resends. Given up at 60 s, which counts in `timeout_count` and adds no duration |
+| `link_rtt` | `busy` | a ping on the main stream while it carries a transfer (32 KiB in the last two seconds, or 64 KiB queued behind it), at most one every 2 s: what the transport adds to a keystroke's echo behind heavy output, and to anything beside an upload. Given up at 30 s (`timeout_count`): a stream that stalled |
+| `link_quality` | `link` | counts only, no `latency_ms`: `probe_count`, `probe_late_count`, `probe_lane_count`; `repair_on_count`, `repair_rebuilt_count`; `held_ms`, `held_bytes`; `peak_up_bytes`, `peak_down_bytes`; `drop_count`, `drop_busy_count`, `drop_probe_count` (below) |
+
+**What the link measures about itself** (`cmux_mobile_link::link_proof` in Rust, read through `MacLink.takeLinkProof()`).
+A ping round trip on an idle link says nothing about the cases that were slow: a route change in the middle of output, an
+upload on a relayed route, a liveness check behind a full stream. These are the numbers a transport change should move,
+so two builds can be compared (see "Did a transport change help").
+
+| Key | What it counts | Read it as |
+|---|---|---|
+| `probe_count` | liveness checks the app began (`Link::probe`: the heartbeat, a return to the front) | the denominator of the next two |
+| `probe_late_count` | checks whose pong was late enough (500 ms, or a quarter of the timeout) that the link also asked on its input lane | `/ probe_count`: how often the main stream was slow to answer |
+| `probe_lane_count` | late checks the input lane answered while nothing had arrived on the main stream | each is a redial the lane avoided |
+| `repair_on_count`, `repair_rebuilt_count` | loss repair on the built-in tunnel: times Auto turned it on, datagrams rebuilt from repair data | zero on WebRTC and a Tailscale-only link |
+| `held_ms`, `held_bytes` | time the main stream wrote with 64 KiB or more queued behind it, and the bytes it took then | `held_bytes / held_ms`: the rate of a transfer the link, not the sender, was holding back |
+| `peak_up_bytes`, `peak_down_bytes` | the best single second each way in the window (the largest, not a sum) | a ceiling; a collapsed upload still has one good second, so compare `held_*` for that |
+| `drop_count` | links that closed under the app | the denominator of the next two |
+| `drop_busy_count` | of those, a transfer was in flight (64 KiB queued, or 256 KiB moved in the link's last seconds) | the "Reconnecting" a person sees mid-upload |
+| `drop_probe_count` | of those, a liveness check had failed in the 5 s before | a drop the app made itself after a check heard nothing |
+
+- **No timer.** `LinkController` takes the numbers on the heartbeat's own wake and when the link drops, and
+  `LinkConnectivityEvents.measured` records them. A record is keyed by the transport and path the link has when taken, so a
+  number measured just before a path change can land under the new path; the network is the recorder's.
+- **The two pings are the only traffic this adds**, and only after a path change or during a transfer: an idle link on a
+  steady path sends none. They are not the link's own pings (`Link::proof_ping`): `link_rtt` `probe`, the link's ping
+  counts and its `link_stat` frame keep their meaning.
+- **Durations are recorded when taken**, up to a heartbeat after they were measured, so the suspension rule can drop one
+  that ended just before the app came to the front. Counts taken in the background are dropped, like every counter.
+- **Not sent, because a record already carries it:** the keystroke round trips (the lane's reply and the quiet-stream echo
+  are in Settings → Connection only; `terminal_echo` `keystroke` is the fleet's number); checks that heard nothing
+  (`link_rtt` `probe`, `timeout_count` and `fail_count`); the plain round trip (`link_rtt` `connect` and `probe`); the build
+  (`app_version`, `build`, `config` in every record's client block).
+- **`drop_count` is not `connection_window.drops`.** The ledger counts the detector's drops (app in front, a network,
+  outside the settle period) per link session; `drop_count` is every close the controller saw on a live link, per
+  transport and path, so the two shares above have a denominator beside them.
+- Settings → Connection → Status shows the same measurements for the live link, since it came up.
 
 `ttu` populations: `cold` (a launch with no saved workspace list), `warm` (a launch with one), `foreground` (a return
 to the front of a running app), `reconnect` (a drop, not a launch). Usable is the first live workspace row on screen
@@ -309,7 +348,51 @@ sample (`PhoneSurfaceLatency`, read from the link at most every 5 s); the networ
 (`RPCLedger`, `TerminalLatencyMeter`, `StreamQualityTracker`) take an injected clock and a reporter over a recorder the
 test scripts.
 
+## Did a transport change help: before and after by build
+
+Every record names its build (`app_version`, `build`, `config`), so a change to the link is read by comparing the build
+that has it with the one before, per `transport` and `path`. Use the Axiom CLI as the `cmux-cloud-observability` skill
+says (`axiom auth status` first; a read token, never an ingest token), with an explicit UTC range. Read
+`cmux-ios-telemetry-prod` and `-preview` both (principle 6). A dataset in which no record carries a field yet answers
+`field '<name>' not found`: that is "no data", not a broken query. A share whose denominator is 0 prints `<nil>`.
+
+`latency_ms` is the histogram's 15 bucket counts, with upper bounds 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000,
+10000 and 30000 ms and then the overflow bucket. Sums of buckets merge exactly across windows and phones; a percentile of
+the per-window `latency_ms_p50` does not, so compare shares over a bound first and treat `median_of_windows` as a hint.
+
+1. **The two durations, every build** (`path_change`, `busy`; the same query reads `probe` and `connect`):
+
+```bash
+axiom query "['cmux-ios-telemetry-prod'] | where kind == 'latency_window' and surface == 'link_rtt' and op in ('path_change', 'busy') | extend over_500 = toint(latency_ms[9]) + toint(latency_ms[10]) + toint(latency_ms[11]) + toint(latency_ms[12]) + toint(latency_ms[13]) + toint(latency_ms[14]), over_2s = toint(latency_ms[11]) + toint(latency_ms[12]) + toint(latency_ms[13]) + toint(latency_ms[14]) | summarize windows = count(), installs = dcount(install_id), answered = sum(ok_count), given_up = sum(timeout_count), over_500ms = sum(over_500), over_2s = sum(over_2s), median_of_windows = percentile(latency_ms_p50, 50), slowest_ms = max(latency_ms_max) by op, app_version, build, transport, path | extend pct_over_500ms = round(100.0 * over_500ms / answered, 1), pct_over_2s = round(100.0 * over_2s / answered, 1), pct_given_up = round(100.0 * given_up / (answered + given_up), 1) | order by op asc, transport asc, path asc, build asc" -f table --start-time <UTC_START> --end-time <UTC_END>
+```
+
+2. **The counts, every build** (`link_quality`):
+
+```bash
+axiom query "['cmux-ios-telemetry-prod'] | where kind == 'latency_window' and surface == 'link_quality' | summarize windows = count(), installs = dcount(install_id), probes = sum(probe_count), late = sum(probe_late_count), lane = sum(probe_lane_count), repair_on = sum(repair_on_count), rebuilt = sum(repair_rebuilt_count), held_ms = sum(held_ms), held_bytes = sum(held_bytes), peak_up_bytes = max(peak_up_bytes), peak_down_bytes = max(peak_down_bytes), drops = sum(drop_count), drops_busy = sum(drop_busy_count), drops_after_probe = sum(drop_probe_count) by app_version, build, transport, path | extend pct_probes_late = round(100.0 * late / probes, 1), held_kib_per_s = round(held_bytes / 1024.0 / (held_ms / 1000.0), 0), pct_drops_busy = round(100.0 * drops_busy / drops, 1), pct_drops_after_probe = round(100.0 * drops_after_probe / drops, 1) | order by transport asc, path asc, build asc" -f table --start-time <UTC_START> --end-time <UTC_END>
+```
+
+3. **Two builds side by side**, one row per op, transport and path (put the two `build` values in; for the counts, swap
+   the `where` for `surface == 'link_quality'` and the sums for `sumif(held_bytes, build == '<A>')` and so on):
+
+```bash
+axiom query "['cmux-ios-telemetry-prod'] | where kind == 'latency_window' and surface == 'link_rtt' and op in ('path_change', 'busy') and build in ('<BEFORE>', '<AFTER>') | extend over_500 = toint(latency_ms[9]) + toint(latency_ms[10]) + toint(latency_ms[11]) + toint(latency_ms[12]) + toint(latency_ms[13]) + toint(latency_ms[14]) | summarize before_n = sumif(ok_count, build == '<BEFORE>'), after_n = sumif(ok_count, build == '<AFTER>'), before_slow = sumif(over_500, build == '<BEFORE>'), after_slow = sumif(over_500, build == '<AFTER>'), before_given_up = sumif(timeout_count, build == '<BEFORE>'), after_given_up = sumif(timeout_count, build == '<AFTER>'), before_installs = dcountif(install_id, build == '<BEFORE>'), after_installs = dcountif(install_id, build == '<AFTER>') by op, transport, path | extend before_pct_over_500ms = round(100.0 * before_slow / before_n, 1), after_pct_over_500ms = round(100.0 * after_slow / after_n, 1) | project op, transport, path, before_installs, after_installs, before_n, after_n, before_pct_over_500ms, after_pct_over_500ms, before_given_up, after_given_up | order by op asc, transport asc, path asc" -f table --start-time <UTC_START> --end-time <UTC_END>
+```
+
+Reading the answer: worked when the share over the bound, the given-up count or the held rate moves the right way on the
+paths the change was for (`relay`, `turn`, `turn_tls`), with enough samples on both sides (`*_n`, `windows`) from more
+than a couple of installs; regressed when it moves the wrong way there or on `direct`; did nothing when both sides are
+within what two windows of the same build differ by. One install on each side is one person's network, not the build.
+Two builds are only comparable over the same days if the same people ran both, so prefer TestFlight builds a day apart.
+
 ## Adding a field
 
 Edit the kind's catalog (`contract/telemetry/<kind>.json`) and emit it; the backend refuses a key the catalog does not
 list. Nothing else in the contract changes.
+
+**Order.** The Worker compiles the catalogs in, so it must be deployed with the new key before a phone that sends it:
+a record with a key (or a `values` code) the running Worker does not list is refused whole, and a refused record is not
+retried (the rest of its batch still lands). A new `op` needs no deploy (`op` is any code). The dev Worker deploys when
+the change merges (`mobile-worker-dev-deploy.yml`); production moves only when asked: a PR that adds one dated line to
+`.github/mobile-worker-prod-deploy/request` (`mobile-worker-prod-deploy.yml`; a catalog change has no migration, so its
+`PROD_DB_LATEST_MOBILE_MIGRATION` gate stays as it is). Merge, deploy production, then ship the build.

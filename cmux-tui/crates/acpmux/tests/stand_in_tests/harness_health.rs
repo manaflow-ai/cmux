@@ -370,6 +370,7 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
             npm: format!("http://127.0.0.1:{port}/npm"),
             brew: format!("http://127.0.0.1:{port}/brew"),
             antigravity: format!("http://127.0.0.1:{port}/antigravity"),
+            claude: format!("http://127.0.0.1:{port}/claude"),
         }),
         cache: Some(cache.clone()),
         home: home.clone(),
@@ -747,6 +748,7 @@ async fn auto_update_runs_each_opted_in_harnesses_own_updater_then_checks_again(
             npm: format!("http://127.0.0.1:{port}/npm"),
             brew: format!("http://127.0.0.1:{port}/brew"),
             antigravity: format!("http://127.0.0.1:{port}/antigravity"),
+            claude: format!("http://127.0.0.1:{port}/claude"),
         }),
         cache: None,
         home: home.clone(),
@@ -877,6 +879,7 @@ async fn harness_update_runs_named_updaters_now_and_never_one_that_needs_sudo() 
             npm: format!("http://127.0.0.1:{port}/npm"),
             brew: format!("http://127.0.0.1:{port}/brew"),
             antigravity: format!("http://127.0.0.1:{port}/antigravity"),
+            claude: format!("http://127.0.0.1:{port}/claude"),
         }),
         cache: None,
         home: home.clone(),
@@ -1055,6 +1058,22 @@ async fn health_reads_codex_login_status_and_claude_credentials_without_a_check(
             bin.display()
         ),
     );
+    // A harness that runs `codex` itself (`codex app-server`) is asked, not the `codex` first on
+    // its PATH: a signed-out npm Codex beside python3 in /usr/local/bin read the agent pane's
+    // signed-in Codex as signed out on Freestyle runners (2026-11-24).
+    let own = root.join("bin-codex-own");
+    codex_login(&own, 0, "Logged in using ChatGPT");
+    let other = root.join("bin-codex-other");
+    codex_login(&other, 1, "Not logged in");
+    profile(
+        &user,
+        "codex-own",
+        &format!(
+            "command = \"{}\"\nargs = [\"app-server\"]\n[env]\nPATH = \"{}:/usr/bin:/bin\"\n",
+            own.join("codex").display(),
+            other.display()
+        ),
+    );
     let claude = home.join(".local/bin/claude");
     program(&home.join(".local/share/claude/versions/2.0.5"), &claude, "2.0.5 (Claude Code)");
     let signed = root.join("claude-signed");
@@ -1109,6 +1128,7 @@ async fn health_reads_codex_login_status_and_claude_credentials_without_a_check(
     assert_eq!(auth("codex-back").as_deref(), Some("signedIn"), "{reply}");
     assert_eq!(auth("codex-elsewhere").as_deref(), Some("unknown"), "{reply}");
     assert_eq!(auth("codex-remote").as_deref(), Some("unknown"), "{reply}");
+    assert_eq!(auth("codex-own").as_deref(), Some("signedIn"), "{reply}");
     assert_eq!(auth("claude-in").as_deref(), Some("signedIn"), "{reply}");
     assert_eq!(auth("claude-none").as_deref(), Some("unknown"), "{reply}");
     // A provider of its own decides, over `codex login status` and an older

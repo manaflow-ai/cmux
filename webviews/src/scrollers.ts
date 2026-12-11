@@ -145,6 +145,11 @@ export function followShownScrollerFade(
     const ms = rising ? durationMs(element, "--cmux-scroller-fade-in") : fadeOutMs(element);
     view.cancelAnimationFrame(frame);
     if (ms <= 0) return settle();
+    // The fade's first frame draws where it starts. Left to the stylesheet, the frame the mark came in (or
+    // went) painted the end look, then the first step drew the start again: full ink, none, then rising.
+    // Leo, 2026-12-08: "the scroll thumb flickers intermittently".
+    element.style.setProperty(INK_PROPERTY, `${from.ink.toFixed(2)}%`);
+    element.style.setProperty(NEAR_PROPERTY, from.near.toFixed(3));
     // Use the frames' own clock: frame time can differ from performance.now (inspector-slowed animations), which left the fade stuck at its first step.
     let start: number | undefined;
     const step = (now: number) => {
@@ -223,6 +228,14 @@ export function markScrolling(element: Element, timers: ScrollTimers = defaultTi
       element.removeAttribute(SCROLLING_ATTRIBUTE);
     }, SCROLLING_HIDE_MS),
   );
+}
+
+/** Drops `element`'s scrolling mark now (a scroll its own motion made, not the reader's: composer/fieldGrowth.ts). */
+export function unmarkScrolling(element: Element, timers: ScrollTimers = defaultTimers): void {
+  const previous = pending.get(element);
+  if (previous !== undefined) timers.clear(previous);
+  pending.delete(element);
+  if (element.hasAttribute(SCROLLING_ATTRIBUTE)) element.removeAttribute(SCROLLING_ATTRIBUTE);
 }
 
 function scrolls(element: Element, dx: number, dy: number): boolean {
@@ -308,6 +321,11 @@ function reaches(input: UserInput, element: Element): boolean {
  * Whether a scroll on `element` is the user's. Within `SCROLLING_HIDE_MS` of a wheel, key or button: when that input could have scrolled it (`reaches`); a send's scroll after Enter or a click on Send is the page's and must not flash the thumb (Leo 2026-11-07: "the thumb scroll sidebar thing, like, kind of flashes for a second"). Otherwise: yes on an ordinary scroller, never on one whose thumb is shown or fades by script (`SHOWN_SCROLLER_ATTRIBUTE`, `MINIMAL_SCROLLER_ATTRIBUTE`), where it is the page following rows or the caret (Leo 2026-10-21: it never flashes as rows arrive).
  */
 export function isUserScroll(element: Element, lastInput: UserInput | undefined, now: number): boolean {
+  // A box moving to a height its content fits scrolls only to hold its text in place (composer/fieldGrowth.ts
+  // `holdBottom`): the motion's, never the reader's, though the key that grew it was aimed inside it. Marked, it
+  // outlived the motion by SCROLLING_HIDE_MS and the thumb faded in on a field a rounding pixel over its box (Leo,
+  // 2026-12-08: "the scroll thumb flickers intermittently").
+  if (element.hasAttribute(SETTLING_SCROLLER_ATTRIBUTE)) return false;
   if (lastInput !== undefined && now - lastInput.at <= SCROLLING_HIDE_MS) return reaches(lastInput, element);
   return !element.hasAttribute(SHOWN_SCROLLER_ATTRIBUTE) && !element.hasAttribute(MINIMAL_SCROLLER_ATTRIBUTE);
 }

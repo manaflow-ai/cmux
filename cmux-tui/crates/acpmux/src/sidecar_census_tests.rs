@@ -177,6 +177,62 @@ fn a_launchers_relayed_harness_and_its_helpers_let_it_end() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// gemini-cli relaunches itself with interpreter options (`node --max-old-space-size=N
+/// .../bin/gemini --experimental-acp`), and that child is the agent. It was refused as other
+/// work, so an orphaned Gemini host never ended: 58 ran for days on one Mac and held 504 of its
+/// 511 pseudo-terminals (https://github.com/manaflow-ai/cmux/issues/76980).
+#[test]
+fn a_launcher_relaunched_with_interpreter_options_lets_it_end() {
+    let (root, node) = node_on_path();
+    let script = root.join("lib/node_modules/@google/gemini-cli/bundle/gemini.js");
+    std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+    std::fs::write(&script, "").unwrap();
+    std::fs::create_dir_all(root.join("bin")).unwrap();
+    std::os::unix::fs::symlink(&script, root.join("bin/gemini")).unwrap();
+    let gemini = root.join("bin/gemini").to_string_lossy().into_owned();
+    let leader = format!("node {gemini} --experimental-acp");
+    let relaunch = format!("{node} --max-old-space-size=18432 {gemini} --experimental-acp");
+    let run = |found: &[Under], other_node: Option<&str>| {
+        let split = |pid: u32| {
+            let line = if pid == 10 {
+                leader.as_str()
+            } else {
+                found.iter().find(|p| p.pid == pid)?.args.as_str()
+            };
+            let mut who = identity(line.split(' ').map(str::to_owned).collect());
+            if pid == 10 {
+                who.exe = node.clone().into();
+            } else if let Some(other) = other_node {
+                who.exe = other.into();
+            }
+            Some(who)
+        };
+        classify(found, 10, &[], Some(&root.to_string_lossy()), split)
+    };
+    // The relaunch alone: idle, it ends.
+    let idle = [under(11, 10, &relaunch)];
+    assert!(matches!(run(&idle, None), Census::Clear));
+    // What runs under the relaunched agent is still judged on its own.
+    let busy = [under(11, 10, &relaunch), under(12, 11, "/usr/bin/python3 -m http.server 8000")];
+    assert!(matches!(run(&busy, None), Census::Busy { pid: 12, .. }));
+    // Not a relaunch: other args, another script, no interpreter options, an option whose value
+    // stands apart (`-r FILE`), another interpreter file, or a grandchild.
+    for other in [
+        format!("{node} --max-old-space-size=18432 {gemini} --other"),
+        format!("{node} --max-old-space-size=18432 /tmp/gemini --experimental-acp"),
+        format!("{node} {gemini} --experimental-acp"),
+        format!("{node} -r /tmp/hook.js {gemini} --experimental-acp"),
+    ] {
+        let found = [under(11, 10, &other)];
+        assert!(matches!(run(&found, None), Census::Busy { pid: 11, .. }), "{other}");
+    }
+    let found = [under(11, 10, &relaunch)];
+    assert!(matches!(run(&found, Some("/tmp/elsewhere/node")), Census::Busy { pid: 11, .. }));
+    let nested = [under(11, 10, "/bin/sleep 1000"), under(12, 11, &relaunch)];
+    assert!(matches!(run(&nested, None), Census::Busy { pid: 11, .. }));
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// A Codex session whose leader is the native program itself (npm's launcher gone), with its MCP
 /// servers and its `codex-code-mode-host` beside it: idle, it ends. 29 of 42 idle sessions on one
 /// lane VM stayed up for hours, each refused for its own `codex-code-mode-host`.
@@ -465,7 +521,11 @@ fn leftover_bash_tool_shells_let_a_harness_end() {
         from_json(Some(&json!({"cmux": {"command": "/home/u/cmux", "args": ["mcp", "serve"]}})));
     let idle = vec![
         under(11, 10, "/home/u/cmux mcp serve"),
-        under(12, 10, "/bin/zsh -c source /Users/u/.claude/shell-snapshots/snapshot-zsh-1.sh && eval 'ugrep x' < /dev/null"),
+        under(
+            12,
+            10,
+            "/bin/zsh -c source /Users/u/.claude/shell-snapshots/snapshot-zsh-1.sh && eval 'ugrep x' < /dev/null",
+        ),
         under(13, 12, "ugrep -r x ."),
         under(14, 10, "/bin/bash -c fifo=$1 out=$2 limit=$3 cat"),
         under(15, 14, "tail -f /tmp/out"),

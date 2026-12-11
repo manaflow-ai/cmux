@@ -509,7 +509,7 @@ fn mailbox_for(
         applier: Arc::new(crate::mailbox_apply::LiveApplier {
             acpmux: services.acpmux.clone(),
             daemon_socket,
-            chief_socket: services.chief_socket.clone(),
+            chief_socket: services.chief_socket.as_ref().map(|chief| chief.path.clone()),
             session_exposure,
         }),
     }))
@@ -780,21 +780,8 @@ async fn answer_session(
         _ => None,
     };
     // The owner removed this phone (Settings > Mobile > Remove): end its link now.
-    let mut drops = control::drops();
     let removable = connected.link.clone();
-    let phone = peer.device_id.to_lowercase();
-    let drop_watch = tokio::spawn(async move {
-        loop {
-            match drops.recv().await {
-                Ok(id) if id == phone => {
-                    removable.close("removed");
-                    return;
-                }
-                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                Err(_) => return,
-            }
-        }
-    });
+    let drop_watch = close_on_removal(&peer.device_id, move || removable.close("removed"));
     let mut first = true;
     while let Some(incoming) = connected.link.accept().await {
         if first {
@@ -825,9 +812,67 @@ async fn answer_session(
     control::emit(&Event::PhoneDown { session_id, reason });
 }
 
+/// Runs `close` once the app removes `phone` ([`control::drops`]): the phone's link ends, and with
+/// it every channel spliced over it, its daemon lane included (T45: a removed phone keeps no lane
+/// into the Mac's agents). A missed removal may have been for this phone, so a lagged watch
+/// closes too: a new auth checks the current approved-device list before any more channels open.
+fn close_on_removal(phone: &str, close: impl FnOnce() + Send + 'static) -> tokio::task::JoinHandle<()> {
+    let mut drops = control::drops();
+    let phone = phone.to_lowercase();
+    tokio::spawn(async move {
+        if drop_watch_requires_reauthentication(&mut drops, &phone).await {
+            close();
+        }
+    })
+}
+
+async fn drop_watch_requires_reauthentication(
+    drops: &mut tokio::sync::broadcast::Receiver<String>,
+    phone: &str,
+) -> bool {
+    loop {
+        match drops.recv().await {
+            Ok(id) if id == phone => return true,
+            Ok(_) => {}
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => return true,
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => return false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// T45: removing a phone ends its link (and so its daemon lane); another phone's removal
+    /// leaves it, and the id matches whatever its case.
+    #[tokio::test]
+    async fn removing_a_phone_closes_its_link_and_no_other() {
+        let (closed_tx, mut closed) = tokio::sync::oneshot::channel();
+        let watch = close_on_removal("4F1C2B7A-T45-REMOVAL", move || {
+            let _ = closed_tx.send(());
+        });
+        tokio::task::yield_now().await;
+        control::drop_phone_for_test("another-t45-phone");
+        let other = tokio::time::timeout(std::time::Duration::from_millis(100), &mut closed).await;
+        assert!(other.is_err(), "another phone's removal closed this link");
+        control::drop_phone_for_test("4f1c2b7a-t45-removal");
+        tokio::time::timeout(std::time::Duration::from_secs(5), closed)
+            .await
+            .expect("the removal closed the link")
+            .unwrap();
+        watch.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_lagged_drop_watch_requires_reauthentication() {
+        let (sender, mut drops) = tokio::sync::broadcast::channel(2);
+        sender.send("removed-phone".to_owned()).unwrap();
+        sender.send("other-phone-1".to_owned()).unwrap();
+        sender.send("other-phone-2".to_owned()).unwrap();
+
+        assert!(drop_watch_requires_reauthentication(&mut drops, "removed-phone").await);
+    }
 
     #[test]
     fn a_4002_close_is_a_removal() {

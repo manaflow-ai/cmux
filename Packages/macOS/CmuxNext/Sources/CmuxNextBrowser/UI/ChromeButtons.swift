@@ -324,7 +324,7 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
 
     func updateFill(animated: Bool = false) {
         let newTab = isToolbar && isInNewTabRow
-        alphaValue = isEnabled ? 1 : (isToolbar ? OmnibarStyle.toolbarDisabledAlpha(isNewTab: newTab, isReload: iconName == .browserToolbarReload) : 0.35)
+        alphaValue = isEnabled ? 1 : (isToolbar ? OmnibarStyle.toolbarDisabledIconAlpha(for: self, isNewTab: newTab, isReload: iconName == .browserToolbarReload) : 0.35)
         performWithTheme {
             let color: NSColor = if !isEnabled {
                 .clear
@@ -337,7 +337,7 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
             }
             if let layer { ChromeHover.paint(layer, color, animated: animated && window != nil, pressed: isHighlighted) }
             let active = isHovering || isHighlighted || isOn || isMenuOpen
-            contentTintColor = isToolbar ? (active ? Palette.textPrimary : OmnibarStyle.toolbarRestTint(isNewTab: newTab)) : Palette.textSecondary
+            contentTintColor = isToolbar ? (active ? Palette.textPrimary : OmnibarStyle.toolbarIconRestTint(for: self, isNewTab: newTab)) : Palette.textSecondary
             if isToolbar { glyphView.contentTintColor = contentTintColor }
         }
         if progress != nil { updateProgressRing() }

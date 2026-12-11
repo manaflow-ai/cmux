@@ -5,6 +5,7 @@ import CmuxMobileSupport
 import SwiftUI
 import Testing
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 /// The composer field's drawn look (`ComposerFieldLook`, CmuxMobileSupport: the terminal's field and
 /// Chief's and New Message's draw it) gives the one-line Liquid Glass field's pixels over the dock's
@@ -193,7 +194,7 @@ struct ComposerFieldLookTests {
     /// The field's touch watcher takes no touch from the text view: typing, the caret, selection
     /// and scrolling run as without it.
     @Test func pressObserverTakesNoTouches() {
-        let observer = ComposerPressObserver { _ in }
+        let observer = ComposerFieldPress.touchWatcher { _ in }
         #expect(!observer.cancelsTouchesInView)
         #expect(!observer.delaysTouchesBegan)
         #expect(!observer.delaysTouchesEnded)
@@ -205,7 +206,7 @@ struct ComposerFieldLookTests {
     /// finger lifts or the touch is cancelled), so the light never stays on.
     @Test func pressObserverReportsTheLiftOnReset() {
         let press = ComposerFieldPress()
-        let observer = ComposerPressObserver { press.update($0) }
+        let observer = ComposerFieldPress.touchWatcher { press.update($0) }
         press.update(CGPoint(x: 40, y: 12))
         #expect(press.isDown)
         observer.reset()

@@ -417,7 +417,8 @@ def handoff(repo: str, run_id: int, key: str) -> None:
     def log_of(job: Mapping[str, Any]) -> str | None:
         if job["id"] in logs:
             return logs[job["id"]]
-        result = _gh("api", f"repos/{repo}/actions/jobs/{job['id']}/logs")
+        # gh refuses a log's color escapes without --allow-escape-sequences (as nightly_next_retry_exhausted.py).
+        result = _gh("api", "--allow-escape-sequences", f"repos/{repo}/actions/jobs/{job['id']}/logs")
         if result.returncode != 0:
             print(f"::warning::could not read the log of job {job['id']} ({job.get('name')}): {result.stderr.strip()}")
         logs[job["id"]] = result.stdout if result.returncode == 0 else None

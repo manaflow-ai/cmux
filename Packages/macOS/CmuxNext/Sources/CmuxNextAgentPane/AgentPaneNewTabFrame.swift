@@ -29,7 +29,8 @@ public final class AgentPaneNewTabFrame {
     public private(set) var content = Content()
     /// Bumped on every content change: a frame from an older generation shows old content.
     public private(set) var generation: UInt64 = 0
-    private var frames: [(picture: AgentPagePicture, appearance: NSAppearance.Name?, generation: UInt64, screen: AgentPaneNewTab?)] = []
+    /// `source`: the page a picture was taken from while a pane showed it (``capture(_:in:)``); nil for a parked page's.
+    private var frames: [(picture: AgentPagePicture, appearance: NSAppearance.Name?, generation: UInt64, screen: AgentPaneNewTab?, source: ObjectIdentifier?)] = []
     /// Frames kept: the sizes of a split workspace's panes and of the whole area, and the screens drawn at them.
     static let sizes = 4
 
@@ -48,6 +49,9 @@ public final class AgentPaneNewTabFrame {
         public var coverScreen = 0
         /// A page's own remembered picture at the right size, refused for showing older content.
         public var ownStale = 0
+        /// Pictures a shown page did not give because a person had used it, and kept ones dropped because their
+        /// page then said it was used with no mark of the host before (``pageReportedTouch(_:)``).
+        public var captureTouched = 0, droppedTouched = 0
     }
     public private(set) var counts = Counts()
 
@@ -57,7 +61,7 @@ public final class AgentPaneNewTabFrame {
          "drops": Double(counts.drops), "dropped": Double(counts.dropped), "chat_changes": Double(counts.chatChanges),
          "model_changes": Double(counts.modelChanges), "cover_own": Double(counts.coverOwn),
          "cover_kept": Double(counts.coverKept), "cover_none": Double(counts.coverNone), "cover_screen": Double(counts.coverScreen),
-         "own_stale": Double(counts.ownStale)]
+         "own_stale": Double(counts.ownStale), "capture_touched": Double(counts.captureTouched), "dropped_touched": Double(counts.droppedTouched)]
     }
 
     public init() {}
@@ -121,12 +125,34 @@ public final class AgentPaneNewTabFrame {
 
     /// Keeps `picture` as the newest one for its pane's size, `appearance` and `screen`, the context of the page it
     /// shows (nil: a picture of no page's screen, which stands for any and replaces any at its size and look).
-    func store(_ picture: AgentPagePicture, appearance: NSAppearance.Name?, generation: UInt64, screen: AgentPaneNewTab? = nil) {
+    /// `source`: the shown page it was taken from (``pageReportedTouch(_:)``).
+    func store(_ picture: AgentPagePicture, appearance: NSAppearance.Name?, generation: UInt64, screen: AgentPaneNewTab? = nil, from source: AgentPaneModel? = nil) {
         counts.stores += 1
         let screen = screen?.screenKey
         frames.removeAll { AgentPagePicture.sameSize($0.picture.pane, picture.pane) && $0.appearance == appearance && Self.sameScreen($0.screen, screen) }
-        frames.append((picture, appearance, generation, screen))
+        frames.append((picture, appearance, generation, screen, source.map { ObjectIdentifier($0) }))
         if frames.count > Self.sizes { frames.removeFirst(frames.count - Self.sizes) }
+    }
+
+    /// Whether `model`'s page, shown in a pane, may give the app's picture: never a page a person used. Its picture
+    /// would hold what they typed, picked or scrolled to, and the next New Tab page would stand over it. The host
+    /// marks a key, a click, a scroll, a paste and a drop before the page gets it (``AgentPaneHostTouch``), so a
+    /// picture taken while this holds shows none of them. Asked when a capture starts and when its snapshot is back.
+    func givesPicture(_ model: AgentPaneModel) -> Bool {
+        guard model.userTouched else { return true }
+        counts.captureTouched += 1
+        return false
+    }
+
+    /// `model`'s page said for the first time that it was used. Input the host did not see first (the system's
+    /// dictation, a value an accessibility client set) is in the page before anyone knows: a picture taken from
+    /// that page while a pane showed it may hold it, so it goes. With the host's mark set the picture was taken
+    /// before the input, and stays; so does a parked page's, which has no source.
+    func pageReportedTouch(_ model: AgentPaneModel) {
+        guard !model.hostTouch.marked else { return }
+        let kept = frames.count
+        frames.removeAll { $0.source == ObjectIdentifier(model) }
+        counts.droppedTouched += kept - frames.count
     }
 
     /// What one page draws: the chat list and model it last drew, and how many answers it got.
@@ -176,13 +202,16 @@ public final class AgentPaneNewTabFrame {
                 // The page fills `host` and its picture is its own area there, under its row (``AgentPaneView/pictureArea``).
                 let area = view.pictureArea
                 guard size != .zero, AgentPagePicture.sameSize(view.frame.size, size), before.0, self.picture(size: size, appearance: appearance, screen: screen) == nil else { return }
+                guard self.givesPicture(view.model) else { return }
                 // One page frame first: an answer handed to the page before this is drawn by then.
                 await withCheckedContinuation { done in redraw.afterNextFrame { done.resume() } }
                 guard view.window != nil, !view.isHiddenOrHasHiddenAncestor, view.isDescendant(of: host), host.bounds.size == size,
                       AgentPagePicture.sameSize(view.frame.size, size), view.pictureArea == area,
                       let snapshot = await redraw.snapshot(), AgentPagePicture.sameSize(snapshot.size, area.size), view.snapshotKeepsClearAreas,
-                      takenAt == self.generation, self.shows(view.model) == before, let screen, view.model.newTab?.drawsSameScreen(as: screen) == true else { return }
-                self.store(AgentPagePicture(image: snapshot, page: CGRect(origin: area.origin, size: snapshot.size), pane: size), appearance: appearance, generation: takenAt, screen: screen)
+                      takenAt == self.generation, self.shows(view.model) == before, let screen, view.model.newTab?.drawsSameScreen(as: screen) == true,
+                      self.givesPicture(view.model) else { return }
+                self.store(AgentPagePicture(image: snapshot, page: CGRect(origin: area.origin, size: snapshot.size), pane: size), appearance: appearance, generation: takenAt, screen: screen,
+                           from: view.model)
             }
         }
     }

@@ -42,6 +42,13 @@ nonisolated final class TerminalOutputLane: @unchecked Sendable {
     /// output. Lock-free, any thread: a read on main never waits for the renderer-state mutex, as Ghostty's own read
     /// (`ghostty_surface_grid_metrics`) would. No resize reads it: a new size waits for no program (``TerminalFramePresenter``).
     var showsAlternateScreen: Bool { alternateScreen.load(ordering: .acquiring) }
+    /// When the newest grid went to the program (ns of uptime; 0: none yet). Written on the main thread
+    /// (``gridWent(at:)``).
+    private let gridWentAt = Atomic<UInt64>(0)
+    /// The ``gridWentAt`` that the program answered by clearing its primary screen. Written on `queue`.
+    private let clearedGridAt = Atomic<UInt64>(0)
+    /// Reads the output after a new grid for that clear (``noteClear(in:)``). Touched only on `queue`.
+    private var clearAfterGrid = TerminalClearAfterGrid()
 
     private struct Backlog {
         var bytes = 0
@@ -89,6 +96,8 @@ nonisolated final class TerminalOutputLane: @unchecked Sendable {
             }
             TypingLatencyProbe.shared.mark(.outputParsed, source: .object(ObjectIdentifier(self)), next: frameLayer.map(TypingLatencyProbe.Source.object))
             noteScreen(surface, after: data)
+            // A replay is the PTY owner's own picture of the screen, never the program's answer to a grid.
+            if !replacesScreen { noteClear(in: data) }
             #if DEBUG || CMUX_BENCH_HOOKS
             if NewTerminalTrace.shared.isArmed { NewTerminalTrace.shared.parsed(lane: ObjectIdentifier(self), data) }
             #endif
@@ -254,6 +263,26 @@ nonisolated final class TerminalOutputLane: @unchecked Sendable {
         screenWatch.readFinished(read)
         guard read else { return }
         alternateScreen.store(metrics.alternate_screen, ordering: .releasing)
+    }
+
+    /// A new grid goes to the program now (main thread, lock-free). Returns whether the program answered the grid
+    /// before this one by clearing its primary screen (ED 2, or ED 0 from home) within
+    /// ``TerminalClearAfterGrid/length`` of it: such a program draws its own picture at each grid, and a zoom keeps the
+    /// terminal's last picture for its repaint (``TerminalFramePresenter/keepsForRepaint(_:of:age:)``).
+    func gridWent(at now: UInt64 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) -> Bool {
+        let before = gridWentAt.exchange(max(1, now), ordering: .acquiringAndReleasing)
+        return before != 0 && clearedGridAt.load(ordering: .acquiring) == before
+    }
+
+    /// On `queue`, after `data` was parsed and the screen noted: notes the program's full clear of the primary screen
+    /// in answer to the newest grid. With no grid in the last second, or its clear already found, one comparison.
+    private func noteClear(in data: Data) {
+        let went = gridWentAt.load(ordering: .acquiring)
+        guard went != 0 else { return }
+        let answers = clearAfterGrid.answers(data, gridWentAt: went, alternateScreen: alternateScreen.load(ordering: .relaxed)) {
+            clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        }
+        if answers { clearedGridAt.store(went, ordering: .releasing) }
     }
 
     private func parsed(_ count: Int) {
