@@ -365,7 +365,7 @@ mod prompt_accept_tests;
 pub(crate) mod prompt_admission;
 mod prompt_attribution;
 pub(crate) mod prompt_images;
-mod prompt_index;
+mod prompt_dedupe_index;
 mod prompt_ledger;
 mod prompt_line;
 #[cfg(test)]
