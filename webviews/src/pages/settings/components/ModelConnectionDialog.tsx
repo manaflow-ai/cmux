@@ -114,6 +114,9 @@ export function ModelConnectionDialog({
   const standaloneChatGPT = models?.personal.connections.some(
     (row) => row.id === target && row.kind === "chatgpt-plan",
   );
+  const chatgptAccount = models?.personal.connections.find(
+    (row) => row.id === target && row.kind === "chatgpt-plan",
+  );
   const localClaudeUnavailable =
     !cloud && directClaude
       ? claudeUpdateNeeded
@@ -504,6 +507,11 @@ export function ModelConnectionDialog({
                   }
                 }}
               >
+                {chatgptAccount?.email && (
+                  <output className="row-help">
+                    {t("settingsWindow.models.chatgpt.deviceSignedIn", chatgptAccount.email)}
+                  </output>
+                )}
                 {(models.chatgpt.error || error) && (
                   <ConnectionError>
                     {models.chatgpt.error
