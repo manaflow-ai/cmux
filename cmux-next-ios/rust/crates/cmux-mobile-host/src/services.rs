@@ -143,7 +143,10 @@ pub async fn serve(
             let whole_mac = !machine && crate::folders::enabled();
             file(&config, &args, &sender, service == "file-preview", whole_mac).await
         }
-        "upload" => crate::upload::serve(&config, &peer, machine, &args, &sender, receiver).await,
+        "upload" | "upload-resume" => {
+            let resumable = service == "upload-resume";
+            crate::upload::serve(&config, &peer, machine, resumable, &args, &sender, receiver).await
+        }
         "version" => version(&config, &sender).await,
         "machine" => {
             let grants = machine_grants.and_then(Result::ok).unwrap_or_default();

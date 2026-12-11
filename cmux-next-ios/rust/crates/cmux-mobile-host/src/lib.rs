@@ -69,6 +69,7 @@ pub mod surface_input;
 pub mod timeline;
 pub mod traffic;
 pub mod upload;
+mod upload_resume;
 
 mod side_completion;
 mod workspace_cache;
