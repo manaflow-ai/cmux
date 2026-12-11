@@ -124,7 +124,7 @@ public extension ImmersiveOnboardingHost {
     func notifyPostOnboardingAgentsReady() {}
 }
 
-/// Onboarding stages. Base cases preserve raw values 0...6; feature-flagged stages sit at 7...9
+/// Onboarding stages. Base cases preserve raw values 0...6; the feature-flagged stages sit at 7...8
 /// and are spliced into `ImmersiveOnboardingState.activeStages` in their presentation order.
 public enum ImmersiveStage: Int, CaseIterable, Sendable, Identifiable {
     case splash = 0
@@ -136,7 +136,6 @@ public enum ImmersiveStage: Int, CaseIterable, Sendable, Identifiable {
     case welcomeCard = 6
     case mobileQR = 7
     case pricingWall = 8
-    case cloud = 9
 
     public var id: Int { rawValue }
 
@@ -151,7 +150,6 @@ public enum ImmersiveStage: Int, CaseIterable, Sendable, Identifiable {
         case .welcomeCard: "Card"
         case .mobileQR: "iPhone"
         case .pricingWall: "Plans"
-        case .cloud: "Cloud"
         }
     }
 }
