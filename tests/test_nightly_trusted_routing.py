@@ -22,10 +22,9 @@ from nightly_workflow_text import expand as nightly_expand  # noqa: E402  (moved
 import workflow_jobs  # noqa: E402
 from workflow_jobs import environment_spec  # noqa: E402
 
-# #78289: most nightly.yml jobs read CI_INFRA_READ_TOKEN to fetch cmux-infra's scripts/ci at its ci-stable ref. It is a
-# read-only token for that one private repo, not a routing credential: the secret test below does not count it, so
-# the jobs that hold nothing else stay light jobs and controls.
-READ_ONLY_SECRETS = frozenset({'CI_INFRA_READ_TOKEN', 'CI_INFRA_DEPLOY_KEY'})
+# The checked-in cmux-infra scripts overlay reads no secret. Keep this set for the
+# older deploy-key exception used by workflow fixtures that still model it.
+READ_ONLY_SECRETS = frozenset({'CI_INFRA_DEPLOY_KEY'})
 
 
 def secret_names(job):
@@ -729,9 +728,9 @@ class NightlyTrustedRouting(unittest.TestCase):
         # The hosted half keeps its reasons in one place.
         from test_nightly_owned_minis_only import (HOSTED_DISPATCH_JOBS, HOSTED_LOOP_JOBS, HOSTED_RESTORE_JOBS,
                                                    HOSTED_TAIL_JOBS)
-        # supersede-queued-nightly-next (#78082) holds only an actions: write token, on the same JIT anchor; its home in
-        # test_nightly_owned_minis_only is for that file's own change.
-        self.assertEqual(set(HOSTED_SECRET_JOBS) - {'supersede-queued-nightly-next'},
+        # supersede-queued-nightly-next (#78082) holds only an actions: write token, on the same JIT anchor; it is in
+        # test_nightly_owned_minis_only's hosted lists now, so no exception is left here.
+        self.assertEqual(set(HOSTED_SECRET_JOBS),
                          set(HOSTED_TAIL_JOBS) | set(HOSTED_LOOP_JOBS) | set(HOSTED_DISPATCH_JOBS)
                          | set(HOSTED_RESTORE_JOBS))
 
@@ -886,15 +885,15 @@ class NightlyTrustedRouting(unittest.TestCase):
                 self.assertTrue(evaluate(build_if, {**context, 'needs.resolve-nightly-cmux-tui-client.outputs.superseded': 'false'}))
                 self.assertFalse(evaluate(build_if, {**context, 'needs.resolve-nightly-cmux-tui-client.outputs.superseded': 'true'}))
 
-    def test_deltas_take_the_nightly_only_pool_under_any_mini(self):
-        # #78425 moved the Sparkle delta generation off the signer onto the shared nightly-only Mac pool (the note
-        # "deltas yield the signer mac to the nightly-next one" went with it): the pool label alone, as every other
-        # nightly Mac job on it (CI_NIGHTLY_MINI is not read), forks on hosted macOS.
+    def test_deltas_take_the_trusted_signer_under_any_mini(self):
+        # #78425 moved the Sparkle delta generation onto the shared nightly-only Mac pool; #78155 ("ci: pin nightly
+        # deltas to trusted signer") put it back on the trusted signer, on the pin pick-nightly-next-signer chose for
+        # this attempt, else the signer label. CI_NIGHTLY_MINI is not read; forks run on hosted macOS.
         route = parse_expression(DOC['jobs']['nightly-next-deltas']['runs-on'][3:-2].strip())
         for mini in ('', 'glaeda-nightly-mini', 'label"with-quote'):
             for owner in ('manaflow-ai', 'fork'):
                 with self.subTest(owner=owner, mini=mini):
-                    expected = 'macos-26' if owner != 'manaflow-ai' else NIGHTLY_ONLY
+                    expected = 'macos-26' if owner != 'manaflow-ai' else 'glaeda-trusted-next-signing'
                     self.assertEqual(evaluate(route, {'github.repository_owner': owner,
                                                      'vars.CI_NIGHTLY_MINI': mini}), expected)
 
