@@ -33,6 +33,7 @@ import Testing
         let linux = HubDevice(id: "linux-host", name: "Build host", platform: .linux, online: true)
         let hub = DeviceHub.fixture(devices: [cloud, linux])
 
+        #expect(cloud.isCloudDevice)
         #expect(hub.otherDevices.map(\.id) == [linux.id])
     }
 
