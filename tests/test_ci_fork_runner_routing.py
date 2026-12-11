@@ -237,9 +237,16 @@ def trusted_runner_line(workflow: str, line: str) -> bool:
 # deleted after it, which no persistent runner carries and no variable moves. Outsider-triggered jobs only; a
 # merge-gating job still takes trusted_runner_line.
 OUTSIDER_JIT_LABELS = ("cmux-need-secret", "cmux-need-gate-control")
+# The same label with its re-run rung (#77009, scripts/ci/owned_linux_spill.py): attempt 1 takes the JIT label, a re-run
+# a Namespace label (nscloud-ubuntu-24.04-amd64-<vCPU>x<GB>), a fresh Namespace VM for one job that no owned runner
+# registers (main's copy of this guard reads it as ephemeral the same way). Nothing else, and no variable, may follow.
+OUTSIDER_SPILL_LABEL = r"nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+"
 OUTSIDER_JIT_LINE = re.compile(r"^\s*runs-on:\s*(?:" + "|".join(
-    re.escape(f"${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '{label}' }}}}")
-    for label in OUTSIDER_JIT_LABELS) + r")\s*(?:#.*)?$")
+    re.escape("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || ") + body + re.escape(" }}")
+    for label in OUTSIDER_JIT_LABELS
+    for body in (re.escape(f"'{label}'"),
+                 re.escape(f"github.run_attempt == 1 && '{label}' || '") + OUTSIDER_SPILL_LABEL + "'"))
+    + r")\s*(?:#.*)?$")
 
 
 # Merge-gating checks: a ruleset requires them, so they must not depend on one runner provider.
@@ -1024,17 +1031,47 @@ def every_job_gated(text: str, gate: str) -> bool:
     return bool(conditions) and all(gate in condition for condition in conditions.values())
 
 
+# A job whose whole `if` is this runs on pull_request events only, never on an outsider event (a called workflow sees
+# its caller's event): test_fork_pull_request_gate_must_precede_every_owned_selector checks its runs-on for forks.
+PULL_REQUEST_ONLY_CONDITIONS = frozenset({"github.event_name == 'pull_request'",
+                                          "${{ github.event_name == 'pull_request' }}"})
+
+
+def pull_request_only_job_lines(text: str) -> set[int]:
+    """Line numbers inside the body of each job whose `if` is PULL_REQUEST_ONLY_CONDITIONS (header excluded)."""
+    conditions = job_conditions(text)
+    lines = text.splitlines()
+    try:
+        start = next(i for i, line in enumerate(lines) if re.match(r"^jobs:\s*$", line))
+    except StopIteration:
+        return set()
+    found: set[int] = set()
+    job = None
+    for index, line in enumerate(lines[start + 1:], start=start + 2):
+        match = re.match(r"^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$", line)
+        if match:
+            job = match.group(1)
+            continue
+        if line and not line.startswith(" ") and not line.startswith("#"):
+            break
+        if job is not None and conditions.get(job) in PULL_REQUEST_ONLY_CONDITIONS:
+            found.add(index)
+    return found
+
+
 def outsider_runner_errors(name: str, text: str) -> list[str]:
     """Every runner must be a hosted literal or the trusted ephemeral selector.
 
     Unless every job holds SAME_REPOSITORY_GATE: then no fork-started run can
-    start any job, and owned runners are fine.
+    start any job, and owned runners are fine. A job that runs on pull_request
+    events only is not outsider-started (PULL_REQUEST_ONLY_CONDITIONS).
     """
     errors: list[str] = []
     if every_job_gated(text, SAME_REPOSITORY_GATE):
         return errors
+    pull_request_only = pull_request_only_job_lines(text)
     for number, line in enumerate(text.splitlines(), start=1):
-        if line.lstrip().startswith("#"):
+        if line.lstrip().startswith("#") or number in pull_request_only:
             continue
         if OWNED_RUNNER_SELECTOR.search(line):
             errors.append(f"{name}:{number} reads a runner selector: {line.strip()}")
@@ -1698,6 +1735,29 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         errors = outsider_runner_errors("x.yml", text)
         self.assertEqual([error.split(" ", 1)[0] for error in errors],
                          ["x.yml:5", "x.yml:7", "x.yml:9", "x.yml:11", "x.yml:15", "x.yml:16"])
+
+    def test_outsider_jit_rerun_rung_and_pull_request_only_jobs(self) -> None:
+        """The JIT label's re-run rung passes only as a Namespace literal; a pull_request-only job is out of scope
+        only when its whole `if` says so."""
+        owner = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+        ok = f"    runs-on: {owner}github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4' }}}}"
+        self.assertTrue(OUTSIDER_JIT_LINE.match(ok))
+        for bad in (f"    runs-on: {owner}github.run_attempt == 1 && 'cmux-need-secret' || 'cmux-linux' }}}}",
+                    f"    runs-on: {owner}github.run_attempt == 1 && 'cmux-need-secret' || vars.X }}}}",
+                    f"    runs-on: {owner}github.run_attempt == 1 && 'cmux-linux' || 'nscloud-ubuntu-24.04-amd64-2x4' }}}}"):
+            with self.subTest(line=bad):
+                self.assertFalse(OUTSIDER_JIT_LINE.match(bad))
+        owned = "    runs-on: ${{ vars.LINUX_RUNNER || 'cmux-linux' }}\n"
+        def workflow(condition: str) -> str:
+            return ("on:\n  pull_request_target:\njobs:\n"
+                    f"  a:\n    if: {condition}\n" + owned
+                    + "  b:\n    runs-on: ubuntu-24.04\n")
+        self.assertEqual(outsider_runner_errors("x.yml", workflow("${{ github.event_name == 'pull_request' }}")), [])
+        for condition in ("github.event_name == 'pull_request' || github.event_name == 'pull_request_target'",
+                          "github.event_name != 'pull_request'", "always()"):
+            with self.subTest(condition=condition):
+                self.assertEqual([e.split(" ", 1)[0] for e in outsider_runner_errors("x.yml", workflow(condition))],
+                                 ["x.yml:6"])
 
     def test_outsider_workflow_may_select_owned_runners_only_when_every_job_is_gated(self) -> None:
         """A job that no fork-started run can start may use owned capacity.
