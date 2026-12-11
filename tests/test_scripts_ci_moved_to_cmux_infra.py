@@ -153,7 +153,8 @@ class CopyOfCmuxInfra(unittest.TestCase):
 @unittest.skipIf(MANIFEST.is_file(), "a pinned copy is here: CopyOfCmuxInfra guards it")
 class CopyRetired(unittest.TestCase):
     def test_ci_reads_ci_stable_and_no_pinned_copy_remains(self) -> None:
-        self.assertFalse(PIN.exists(), f"{GUARD} {PIN.relative_to(ROOT)} is back: RFD 0284 removed the pin and manifest")
+        pins = sorted(p.name for p in (ROOT / ".github").glob("*.pin"))
+        self.assertEqual(pins, [], f"{GUARD} a pin under .github is back: RFD 0284 removed the pin and manifest")
         self.assertTrue(OVERLAY.is_file(), f"{GUARD} {OVERLAY.relative_to(ROOT)} lays ci-stable scripts/ci now the pin is gone")
 
 
