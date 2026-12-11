@@ -1882,7 +1882,8 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-pull-requests: write
 
-      # The base-autofix-sources push (the Swift rewrites' proposal branch) only. Making that branch at a
+      # The base-autofix-sources push (the Swift rewrites' proposal branch) and base-autofix-propose.sh's
+      # base-autofix-repair push (a refused push's proposal) only. Making that branch at a
       # feat-cmux-next commit makes GitHub check its workflow files against main's, which a token without
       # workflows refuses ("Unable to determine if workflow can be created or updated due to timeout;
       # `workflows` scope may be required"): runs 46248377601, 46256141765 and 46267761313 (2026-11-29),
@@ -1933,7 +1934,8 @@ jobs:
           TOKEN: ${{ steps.push-token.outputs.token || github.token }}
           # The Swift rewrites' pull request only (gh pr list/create in base-autofix-land.sh).
           PR_TOKEN: ${{ steps.pr-token.outputs.token || github.token }}
-          # The base-autofix-sources push only (push_sources in base-autofix-land.sh); empty: TOKEN.
+          # The base-autofix-sources push (push_sources in base-autofix-land.sh) and the base-autofix-repair
+          # push (base-autofix-propose.sh) only; empty: TOKEN.
           SOURCES_TOKEN: ${{ steps.sources-token.outputs.token }}
           # The compile gate (base-autofix-compile-gate.sh): a repair that changes Swift is pushed only after
           # fleet-compile-check.yml passes its candidate. Like TOKEN, only the push sees it.

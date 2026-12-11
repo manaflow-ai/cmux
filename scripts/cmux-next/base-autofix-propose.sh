@@ -8,17 +8,25 @@
 # the same change (the repair made again on the next base push) is left alone, so its CI is not restarted.
 #
 # Usage: scripts/cmux-next/base-autofix-propose.sh REMOTE BRANCH BASE_SHA
-# TOKEN: the push token (unset: the caller's git credentials). PR_TOKEN: for gh pr (default: TOKEN, then gh's own).
+# TOKEN: the push token (unset: the caller's git credentials). SOURCES_TOKEN: for the proposal branch's pushes
+# (default: TOKEN). PR_TOKEN: for gh pr (default: TOKEN, then gh's own).
 # RUN_URL: named in the pull request. Prints "proposed=<number>" on its last line when a pull request waits.
 set -uo pipefail
 remote="${1:?remote}" branch="${2:?branch}" base_sha="${3:?base sha}"
 proposal="${PROPOSAL_BRANCH:-base-autofix-repair}"
 token="${TOKEN:-}" pr_token="${PR_TOKEN:-$token}"
+# The proposal branch is made at a BRANCH commit, so GitHub checks its workflow files against main's, which a
+# token without workflows refuses ("Unable to determine if workflow can be created or updated due to timeout;
+# `workflows` scope may be required": runs 48784309749 and 48818380861, every proposal until this). Its pushes go
+# with SOURCES_TOKEN, the sources-branch token that holds workflows (base-autofix-land.sh's sources branch,
+# cmux-next-base-autofix.yml "Mint the sources-branch token"); empty: TOKEN.
+branch_token="${SOURCES_TOKEN:-$token}"
+unset SOURCES_TOKEN
 
 with_token() {
-  if [[ -n "$token" ]]; then
+  if [[ -n "$branch_token" ]]; then
     local auth
-    auth="$(printf 'x-access-token:%s' "$token" | base64 -w0)"
+    auth="$(printf 'x-access-token:%s' "$branch_token" | base64 -w0)"
     env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
       GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" "$@"
   else
