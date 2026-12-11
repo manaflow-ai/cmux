@@ -14,6 +14,7 @@ This guard refuses:
   (a new job, or one the codemod missed): run cmux-infra `cmux/artifact_overlay_steps.py CMUX_ROOT`;
 - a lay step in a job that does not need ci-infra-overlay, directly or through its needs (outside a workflow only
   ever called): it could run before the upload;
+- an overlay outside the nested checkout where a step runs scripts/ci;
 - an overlay job that is not a bare call of ci-infra-overlay.yml, or a fetch there whose ref a pull request could
   pick: only ci-stable or vars.CI_INFRA_PIN;
 - CI_INFRA_DEPLOY_KEY (or the retired CI_INFRA_READ_TOKEN) in any job but ci-infra-overlay.
@@ -40,8 +41,21 @@ TREE_RE = re.compile(r"actions/checkout@|\*a-checkout|mirror-checkout|unpack\.sh
 # its own per-job ci-stable step (cmux#78289, fail-closed since cmux#78503), whose jobs already hold release secrets.
 # nightly-sign.yml's shadow jobs name no secret in any form (tests/test_nightly_sign_shadow_workflow.py), and every
 # secret-reading step of app-ffi-release.yml runs only on the release ref (tests/test_ci_release_publish_tag_gate.py):
-# both run cmux's own copy until RFD 0284 Pass B gives them a route that holds no token there.
-EXEMPT = {"language-boundaries.yml", "update-homebrew.yml", "nightly.yml", "nightly-sign.yml", "app-ffi-release.yml"}
+# both run cmux's own copy until RFD 0284 Pass B gives them a route that holds no token there. The NIGHTLY workflow
+# family deliberately runs its checked-in scripts, and changed-tests.yml intentionally runs the PR checkout's scripts
+# and tests, so an overlay artifact must never replace them.
+CHECKED_IN_WORKFLOWS = {
+    "auto-resume-nightly-notarization.yml", "bench-baselines-nightly.yml", "billing-nightly.yml",
+    "ios-internal-nightly-trigger.yml", "ios-internal-nightly.yml", "nightly-compilation-cache.yml",
+    "nightly-golden-compile.yml", "nightly-interaction-latency.yml", "nightly-next-canary.yml",
+    "nightly-next-feed-watch.yml", "nightly-next-health.yml", "nightly-next-launch-smoke.yml",
+    "nightly-next-rollback-drill.yml", "nightly-next-rollback.yml", "nightly-next-supersede.yml",
+    "nightly-next-tick.yml", "nightly-next-train.yml", "nightly-next-update-e2e.yml", "nightly-next-verdict.yml",
+    "nightly-pr-build.yml", "nightly-speed.yml", "nightly-tag-permission-probe.yml",
+    "repair-nightly-appcast-content-types.yml", "resume-nightly-notarization.yml",
+}
+EXEMPT = {"language-boundaries.yml", "update-homebrew.yml", "nightly.yml", "nightly-sign.yml", "app-ffi-release.yml",
+          "changed-tests.yml"} | CHECKED_IN_WORKFLOWS
 # cmux-tui-artifacts.yml keep-feat-channel must start before the publisher ends, with no needs
 # (tests/test_cmux_tui_dispatch_points_channel.py, a file cmux-infra owns): it runs cmux's own copy until that test,
 # changed in cmux-infra, reaches cmux.
@@ -95,21 +109,36 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
         if (name, job_name) in EXEMPT_JOBS:
             continue
         if job_name == JOB:
-            if job.get("uses") != f"./.github/workflows/{REUSABLE}" or set(job) - {"uses", "with", "secrets"}:
+            if job.get("uses") != f"./.github/workflows/{REUSABLE}" or set(job) - {"uses", "with", "secrets", "if"}:
                 out.append(f"{name}:{JOB} is not a bare call of {REUSABLE}")
             continue
         tree, laid = False, False
+        checkout_paths, destinations = set(), set()
         for step in job.get("steps") or []:
             if not isinstance(step, dict):
                 continue
             if step.get("name") == LAY:
                 laid = True
+                destinations.add(str((step.get("with") or {}).get("path", "")).rstrip("/"))
                 if not called and JOB not in upstream(job_name):
                     out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
                 continue
             if cmux_tree(step):
                 tree, laid = True, False
+                checkout = str((step.get("with") or {}).get("path", ".")).rstrip("/")
+                if checkout not in ("", "."):
+                    checkout_paths.add(checkout)
+                destinations.discard(checkout + "/scripts/ci")
                 continue
+            cwd = (step.get("working-directory") or
+                   ((job.get("defaults") or {}).get("run") or {}).get("working-directory") or
+                   ((doc.get("defaults") or {}).get("run") or {}).get("working-directory") or ".")
+            if (tree and laid and any(p in cwd for p in checkout_paths) and
+                    re.search(r"(?<![\w./$])scripts/ci/", str(step.get("run", ""))) and
+                    cwd.rstrip("/") + "/scripts/ci" not in destinations):
+                out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} in {cwd!r}, "
+                           f"but lays it at {sorted(destinations)!r}")
+                break
             if tree and not laid and any(r in str(step) for r in reads):
                 out.append(f"{name}:{job_name} reads scripts/ci at step {step.get('name')!r} with no lay step since "
                            "its last checkout")
@@ -154,6 +183,28 @@ jobs:
             .replace("      - run: scripts", f"      - name: \"{LAY}\"\n        uses: actions/download-artifact@x\n"
                      "      - run: scripts")
         self.assertEqual(findings("w.yml", laid, {"scripts/ci"}), [])
+
+    def test_the_guard_sees_an_overlay_outside_the_readers_checkout(self) -> None:
+        for cwd in ("nested", "${{ startsWith(runner.name, 'pool-') && '.' || 'nested' }}"):
+            with self.subTest(cwd=cwd):
+                wf = f"""on:
+  workflow_call:
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@abc
+        with:
+          path: nested
+      - name: "{LAY}"
+        uses: actions/download-artifact@x
+        with:
+          path: scripts/ci
+      - working-directory: {cwd}
+        run: python3 scripts/ci/check.py
+"""
+                self.assertIn("but lays it at", findings("w.yml", wf, {"scripts/ci"})[0])
+                corrected = wf.replace("path: scripts/ci", f"path: {cwd}/scripts/ci")
+                self.assertEqual(findings("w.yml", corrected, {"scripts/ci"}), [])
 
 
 if __name__ == "__main__":

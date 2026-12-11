@@ -391,7 +391,7 @@ class Wiring(unittest.TestCase):
     def test_preflight_runs_on_an_owned_route(self) -> None:
         job = self.JOBS["runner-preflight"]
         decide = self.JOBS["decide"]
-        self.assertFalse(job.get("needs"))
+        self.assertEqual(job.get("needs"), "nightly-handoff-gate")
         self.assertEqual(job["if"], decide["if"])
         runs_on = workflow_jobs.single_runs_on(job)
         if decide.get("needs") == "runner-preflight":
@@ -403,8 +403,8 @@ class Wiring(unittest.TestCase):
         # The failure incident, and (cmux#78538) contents: read for the preflight file it reads by the contents API.
         self.assertEqual(job["permissions"].get("issues"), "write")
         self.assertLessEqual(set(job["permissions"].items()), {("issues", "write"), ("contents", "read")})
-        # 3 minutes: #75070 folded the one-mini mode (vars.CI_NIGHTLY_MINI, set nowhere) out of the expression.
-        self.assertEqual(job["timeout-minutes"], "${{ 3 }}")
+        # 6 minutes (#75070 folded the one-mini mode out of the expression; the bound grew to 6 since).
+        self.assertEqual(job["timeout-minutes"], "${{ 6 }}")
         # This dispatchable job runs the checked-in scripts/ci tree and needs no environment.
         text = json.dumps(job)
         self.assertNotIn("secrets.", text)
