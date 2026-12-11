@@ -3008,6 +3008,7 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
         fork=False,
         rest_merge_error=False,
         rest_quota=False,
+        busy_once=False,
     ):
         helper = ROOT / "scripts" / "gh-merge-green"
         head_repo = "fork/repo" if fork else "example/repo"
@@ -3021,6 +3022,11 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
                     #!/bin/sh
                     set -eu
                     printf '%s\\n' "$*" >> "$GH_FAKE_LOG"
+                    if [ "{int(busy_once)}" = 1 ] && [ ! -e "$GH_FAKE_LOG.busy" ]; then
+                      : > "$GH_FAKE_LOG.busy"
+                      echo "gh-quota: refused: all 2 of this host's login request slots (login_concurrency, machines/gh-quota.json) stayed busy for 10 s; next: retry in a few seconds" >&2
+                      exit 1
+                    fi
                     if [ "$1" = pr ] && [ "$2" = view ]; then
                       if [ "{int(metadata_quota)}" = 1 ]; then
                         echo "GraphQL: {metadata_error}" >&2
@@ -3115,6 +3121,16 @@ class GhMergeGreenRestFallbackTests(unittest.TestCase):
         self.assertTrue(any("repos/example/repo/pulls/123/merge" in call for call in calls))
         self.assertTrue(any("sha=" + HEAD in call for call in calls))
         self.assertTrue(any("merge_method=squash" in call for call in calls))
+
+    def test_a_busy_gh_quota_slot_is_waited_out_not_refused(self):
+        # gh-quota refuses a read when both of the host's login slots stay busy for 10 s. That is a wait, not an
+        # unreadable pull request: cmux#79487's merge refused "not green: cannot read" on it (2026-12-10).
+        result, calls = self.run_rest_fixture(merge_args=("--squash",), metadata_quota=False, merge_quota=False,
+                                              busy_once=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("cannot read", result.stderr)
+        self.assertEqual(sum(1 for call in calls if call.startswith("pr view")), 2)
+        self.assertTrue(any(call.startswith("pr merge") for call in calls))
 
     def test_quota_error_with_unsupported_merge_flag_fails_closed(self):
         result, calls = self.run_rest_fixture(merge_args=("--squash", "--delete-branch"))
