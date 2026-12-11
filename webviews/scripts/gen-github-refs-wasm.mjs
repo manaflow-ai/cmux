@@ -8,10 +8,17 @@
 // this first. It is skipped when the file's `source` line matches the crate's sources, so a warm run
 // costs one hash of a few files. Needs cargo; adds the wasm32-unknown-unknown target when rustup
 // lacks it. --best-effort (postinstall) warns instead of failing.
+//
+// The target is installed here, never assumed from a runner image. A fleet Mac's toolchain is a symlink
+// into a shared toolchain volume, so `rustup target add` there unpacks in ~/.rustup/tmp and fails on
+// the rename across volumes ("Cross-device link (os error 18)", NIGHTLY run 48538365831, 2026-12-10).
+// When the target is still missing after that, the pinned toolchain goes into a private RUSTUP_HOME
+// (one volume, so the rename works) and cargo builds with it. A later run reuses that home.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 
 const webviews = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -39,16 +46,46 @@ function sources() {
   return hash.digest("hex").slice(0, 16);
 }
 
+// The target's standard library is in the sysroot rustc reports: the truth, whatever rustup's
+// component list says about a toolchain another volume holds.
+function hasTarget(run) {
+  try {
+    const sysroot = run("rustc", ["--print", "sysroot"]).trim();
+    return existsSync(join(sysroot, "lib", "rustlib", TARGET, "lib"));
+  } catch {
+    return false;
+  }
+}
+
+function channel() {
+  const m = readFileSync(join(tui, "rust-toolchain.toml"), "utf8").match(/^\s*channel\s*=\s*"([^"]+)"/m);
+  if (!m) throw new Error("cmux-tui/rust-toolchain.toml names no channel");
+  return m[1];
+}
+
+function ensureTarget(env, run) {
+  if (hasTarget(run)) return;
+  try {
+    run("rustup", ["target", "add", TARGET]); // idempotent
+  } catch (error) {
+    console.warn(`gen-github-refs-wasm: rustup target add ${TARGET} failed (${error instanceof Error ? error.message.split("\n")[0] : String(error)}); trying a private RUSTUP_HOME`);
+  }
+  if (hasTarget(run)) return;
+  const home = process.env.CMUX_WASM_RUSTUP_HOME || join(homedir(), ".cache", "cmux", "rustup-wasm");
+  env.RUSTUP_HOME = home;
+  try {
+    run("rustup", ["toolchain", "install", channel(), "--profile", "minimal", "--target", TARGET, "--no-self-update"]);
+  } catch (error) {
+    throw new Error(`rustup could not install ${channel()} with ${TARGET} in ${home}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (!hasTarget(run)) throw new Error(`${TARGET} is still missing from ${channel()} in ${home}`);
+}
+
 function build(key) {
   const env = { ...process.env, ...PROFILE };
   const run = (cmd, args) =>
     execFileSync(cmd, args, { cwd: tui, env, stdio: ["ignore", "pipe", "inherit"] }).toString();
-  try {
-    if (!run("rustup", ["target", "list", "--installed"]).split("\n").includes(TARGET))
-      run("rustup", ["target", "add", TARGET]);
-  } catch {
-    // No rustup: cargo below says whether the target is there.
-  }
+  ensureTarget(env, run);
   const target = process.env.CARGO_TARGET_DIR || join(tui, "target");
   env.CARGO_TARGET_DIR = target;
   run("cargo", [
