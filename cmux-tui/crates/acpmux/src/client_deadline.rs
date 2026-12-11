@@ -90,7 +90,7 @@ pub(crate) fn not_answering(what: &str, waited: Duration, pid: Option<u32>) -> a
 pub(crate) fn holder_pid() -> Option<u32> {
     #[cfg(unix)]
     {
-        crate::daemon::live_holder_pid(&crate::config::home().join("daemon.lock"))
+        crate::daemon_parts::lock_probe::live_holder_pid(&crate::config::home().join("daemon.lock"))
     }
     #[cfg(not(unix))]
     {
