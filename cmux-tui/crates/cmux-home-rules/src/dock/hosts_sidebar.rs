@@ -70,7 +70,7 @@ fn build_tag<'a>(name: &'a str, labels: &[String]) -> Option<&'a str> {
     let lower = name.to_ascii_lowercase();
     labels.iter().filter(|label| !label.is_empty()).find_map(|label| {
         let rest = lower.strip_prefix(label.as_str())?.strip_prefix('-')?;
-        (!rest.is_empty()).then(|| &name[name.len() - rest.len()..])
+        (!rest.is_empty()).then(|| name.get(name.len() - rest.len()..)).flatten()
     })
 }
 
