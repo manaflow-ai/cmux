@@ -1104,7 +1104,7 @@ fn streams_are_typed_and_cancel_uses_the_same_scoped_connection() {
                 event.changes.get(1),
                 Some(ResourceChange::Unknown { kind, raw })
                     if kind == "upsert:future_resource"
-                        && raw.0["resource"] == "future_resource"
+                        && raw.deserialize::<Value>().unwrap()["resource"] == "future_resource"
             )
     ));
 
