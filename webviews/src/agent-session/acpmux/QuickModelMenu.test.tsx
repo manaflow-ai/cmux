@@ -1093,6 +1093,17 @@ test("familyTabs: one tab per model family, its routes in rail order", async () 
   ]);
 });
 
+test("otherTabRoutes exposes Claude SR routes while hiding internal transports", async () => {
+  const { familyTabs, otherTabRoutes } = await import("./quickModelMenuModel");
+  const tab = familyTabs([
+    route("claude", "Claude Code", "claude"),
+    route("claude-sr", "Claude Code (sr)", "claude"),
+    route("claude-acp", "Claude Code (acp)", "claude"),
+    route("claude-work", "Claude Code (work)", "claude", { launch: true, models: [] }),
+  ])[0]!;
+  expect(otherTabRoutes(tab, "claude").map((entry) => entry.id)).toEqual(["claude-sr", "claude-work"]);
+});
+
 test("familyTabs: the cmux tab sits under Antigravity and over OpenCode, else over OpenCode, Codex, or Claude", async () => {
   const { familyTabs } = await import("./quickModelMenuModel");
   // Its tab is the cmux mark's brand: the entry has no family of its own.

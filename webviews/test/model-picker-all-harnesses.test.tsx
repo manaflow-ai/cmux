@@ -541,7 +541,11 @@ test("the Gemini tab's account avatar wears the Gemini mark on its Antigravity r
   );
   await act(async () => host.querySelector<HTMLButtonElement>("button")!.click());
   await settle();
-  const badge = dom.window.document.querySelector(".acpmux-cols-corner .acpmux-cols-avatar-badge [data-agent]");
+  const profile = dom.window.document.querySelector<HTMLButtonElement>(".acpmux-cols-profile-bar");
+  expect(profile).not.toBeNull();
+  await act(async () => profile!.click());
+  await settle();
+  const badge = dom.window.document.querySelector(".acpmux-cols-accounts .acpmux-cols-subhead-mark [data-agent]");
   expect(badge?.getAttribute("data-agent")).toBe("gemini");
 });
 

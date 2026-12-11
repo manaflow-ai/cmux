@@ -1792,6 +1792,7 @@ export function ModelPicker(given: ModelPickerProps) {
   };
   const toggleFavorite = useCallback(
     (modelId: string) => {
+      const removingLastStar = selectedHarness === STARRED && favorites.size === 1 && favorites.has(modelId);
       setFavorites((current) => {
         const next = new Set(current);
         if (next.has(modelId)) next.delete(modelId);
@@ -1803,8 +1804,15 @@ export function ModelPicker(given: ModelPickerProps) {
         }
         return next;
       });
+      if (removingLastStar) {
+        const fallback = current?.id ?? harness ?? railHarnesses[0]?.id;
+        setSelectedHarness(fallback);
+        setActiveHarness(Math.max(0, railHarnesses.findIndex((entry) => entry.id === fallback)));
+        setOlderOpen(false);
+        setActive(0);
+      }
     },
-    [setFavorites],
+    [current, favorites, harness, railHarnesses, selectedHarness],
   );
   // Row handlers take the row's index and keep stable identity, so a memoized row re-renders only when
   // its own values change; a pick reads the list as last drawn.

@@ -528,6 +528,20 @@ test("a row's star stars and unstars its model, and ⌘D is left to Split Right"
   expect(star().getAttribute("aria-pressed")).toBe("false");
 });
 
+test("unstarring the only Starred model returns to the running harness", async () => {
+  await mount({ routes: [] });
+  await open();
+  await click(modelRows(cols()!)[0]!.querySelector<HTMLElement>(".acpmux-cols-star")!);
+  await click(railTab("Starred"));
+  expect(railTab("Starred").getAttribute("aria-selected")).toBe("true");
+  expect(modelRows(cols()!)).toHaveLength(1);
+
+  await click(modelRows(cols()!)[0]!.querySelector<HTMLElement>(".acpmux-cols-star")!);
+  expect(railTab("Starred").getAttribute("aria-selected")).toBe("false");
+  expect(railTab("Claude Code").getAttribute("aria-selected")).toBe("true");
+  expect(modelRows(cols()!).length).toBeGreaterThan(0);
+});
+
 test("every harness tab on the rail is a mark with no visible text, its name only its label", async () => {
   // Leo 2026-10-31: "Nobody asked for the harnesses to have labeled text on
   // THEM THAT'S THE POINT". A glyph-only harness (no brand mark behind it) draws its initial.
