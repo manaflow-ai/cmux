@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48674121403",
+  "recorded_at": "2026-12-11T00:12:15Z",
+  "reason": "cmux-tui 66cd8046404a changes the image's cmux-tui (pinned 84dc93ef0527)",
+  "dry_run": false,
+  "cmux_tui": "66cd8046404a51f1bc0730553464231a8f4e4af9",
+  "fixes": [
+    {
+      "sha": "66cd8046404a51f1bc0730553464231a8f4e4af9",
+      "mergedAt": "2026-12-10T22:30:31Z",
+      "subject": "cli: app identify with no caller skips the daemon read barrier (canary identify timeouts) (#79681)"
+    },
+    {
+      "sha": "2cac2695763b5534e8f839fcfbc9806cc4fc901a",
+      "mergedAt": "2026-12-10T14:29:56-08:00",
+      "subject": "Phone daemon lane: agent chats, messages and reviews follow the phone's own Full access (#77302)"
+    },
+    {
+      "sha": "1c0ae8554e4e9fd3fcb6c7ed733cacc11aa15222",
+      "mergedAt": "2026-12-10T22:28:51Z",
+      "subject": "cmux-wg: receiver reports media-direction loss in the ultra hello (#66405)"
+    },
+    {
+      "sha": "24a2aff5b243c782ce5983077d931d831fbd1a4a",
+      "mergedAt": "2026-12-10T14:04:04-08:00",
+      "subject": "cmux next: settings > models shows one stack per provider, and every big provider signs in from it (#79447)"
+    },
+    {
+      "sha": "4df89bb1c122b573d349f80a3d806c69713ab0ac",
+      "mergedAt": "2026-12-10T21:58:11Z",
+      "subject": "Preserve unread flags for tab notifications without a terminal (#79563)"
+    },
+    {
+      "sha": "c63fe100612de02b420f6d27b52b65440ed47912",
+      "mergedAt": "2026-12-10T21:43:52Z",
+      "subject": "chore(next): base autofix at 40cfcb759ac5"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T00:12:15Z",
+    "snapshot_id": "sh-552bd02255e34bfcb814f68b07046740",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48674121403): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "679c14a4529cb0880f4bf61fc3e544105950cbf3",
+    "image": "cloud-native-auto-66cd8046-48674121403-1",
+    "revision": "ci-48674121403-1",
+    "at": "2026-12-11T00:12:15Z"
+  },
+  "rolled_back": false
+}
