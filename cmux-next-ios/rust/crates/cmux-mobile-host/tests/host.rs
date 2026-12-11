@@ -564,20 +564,76 @@ async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options:
         .open("file-preview", serde_json::json!({"path": fixture.root.join("notes.md").to_str().unwrap()}))
         .await
         .unwrap();
-    assert_eq!(json_frame(preview.recv().await), serde_json::json!({"size": 8}));
+    assert_eq!(json_frame(preview.recv().await)["size"], 8);
     assert_eq!(drain(&mut preview).await, (b"# hello\n".to_vec(), "eof".into()));
     let mut secret_preview = link
         .open("file-preview", serde_json::json!({"path": fixture.outside.join("secret").to_str().unwrap()}))
         .await
         .unwrap();
-    assert_eq!(json_frame(secret_preview.recv().await), serde_json::json!({"size": 4}));
+    assert_eq!(json_frame(secret_preview.recv().await)["size"], 4);
     assert_eq!(drain(&mut secret_preview).await, (b"nope".to_vec(), "eof".into()));
     let empty_path = fixture.root.join("empty-preview.bin");
     std::fs::write(&empty_path, []).unwrap();
     let mut empty_preview =
         link.open("file-preview", serde_json::json!({"path": empty_path.to_str().unwrap()})).await.unwrap();
-    assert_eq!(json_frame(empty_preview.recv().await), serde_json::json!({"size": 0}));
+    assert_eq!(json_frame(empty_preview.recv().await)["size"], 0);
     assert_eq!(drain(&mut empty_preview).await, (Vec::new(), "eof".into()));
+
+    // A part of a file: a first screen, then the rest from where it stopped; an offset into
+    // a file that changed since starts over; a length of 0 is the header alone.
+    let long_path = fixture.root.join("long.txt");
+    let long: Vec<u8> = (0..200_000u32).map(|index| b'a' + (index % 26) as u8).collect();
+    std::fs::write(&long_path, &long).unwrap();
+    let long_arg = long_path.to_str().unwrap();
+    let mut first =
+        link.open("file-preview", serde_json::json!({"path": long_arg, "length": "70000"})).await.unwrap();
+    let header = json_frame(first.recv().await);
+    assert_eq!(
+        (header["size"].as_u64(), header["offset"].as_u64(), header["length"].as_u64()),
+        (Some(200_000), Some(0), Some(70_000))
+    );
+    let modified = header["modified"].as_u64().unwrap();
+    assert!(modified > 0);
+    let (first_bytes, code) = drain(&mut first).await;
+    assert_eq!(code, "eof");
+    let mut rest = link
+        .open(
+            "file-preview",
+            serde_json::json!({"path": long_arg, "offset": "70000", "modified": modified.to_string()}),
+        )
+        .await
+        .unwrap();
+    let header = json_frame(rest.recv().await);
+    assert_eq!((header["offset"].as_u64(), header.get("length")), (Some(70_000), None));
+    let (rest_bytes, _) = drain(&mut rest).await;
+    assert!([first_bytes, rest_bytes].concat() == long, "the two parts are not the file");
+    let mut check =
+        link.open("file-preview", serde_json::json!({"path": long_arg, "length": 0})).await.unwrap();
+    let header = json_frame(check.recv().await);
+    assert_eq!((header["size"].as_u64(), header["modified"].as_u64()), (Some(200_000), Some(modified)));
+    assert_eq!(drain(&mut check).await, (Vec::new(), "eof".into()));
+    // The tag is the same while the file is, and another once it was written again.
+    let tag = header["tag"].as_str().unwrap().to_owned();
+    assert!(!tag.is_empty());
+    // (Past one tick of a Linux filesystem's clock; APFS stamps to the nanosecond.)
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    std::fs::write(&long_path, &long).unwrap();
+    let mut rewritten =
+        link.open("file-preview", serde_json::json!({"path": long_arg, "length": 0})).await.unwrap();
+    assert_ne!(json_frame(rewritten.recv().await)["tag"], tag);
+    let _ = drain(&mut rewritten).await;
+    let modified = std::fs::metadata(&long_path).unwrap().modified().unwrap();
+    let modified =
+        u64::try_from(modified.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis()).unwrap();
+    let mut stale = link
+        .open(
+            "file-preview",
+            serde_json::json!({"path": long_arg, "offset": 70_000, "modified": modified + 1}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(json_frame(stale.recv().await)["offset"], 0);
+    assert!(drain(&mut stale).await.0 == long);
 
     // acpmux: one data frame per WebSocket message.
     let mut acp = link.open("acpmux", serde_json::json!({})).await.unwrap();
@@ -1914,7 +1970,7 @@ async fn a_file_past_the_old_64_mib_cap_streams_whole_in_bounded_chunks() {
         let mut channel =
             connected.link.open(service, serde_json::json!({"path": path.to_str().unwrap()})).await.unwrap();
         if service == "file-preview" {
-            assert_eq!(json_frame(channel.recv().await), serde_json::json!({"size": size}));
+            assert_eq!(json_frame(channel.recv().await)["size"], size);
         }
         let mut hasher = Sha256::new();
         let (mut received, mut largest): (u64, usize) = (0, 0);
