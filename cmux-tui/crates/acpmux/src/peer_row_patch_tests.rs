@@ -165,7 +165,7 @@ fn held_rows_stay_within_their_bounds() {
 
 /// The row a patch makes whole is the held row, shared: no copy while the hub has let the one
 /// before go, and one copy (the hub's) when it still holds it. Each patch was a deep copy of the
-/// row on the link's read loop (cosmic-gray, 2026-12-10, about a core of acpmux under load).
+/// row on the link's read loop (2026-12-10, about a core of acpmux under load).
 #[test]
 fn a_patched_row_is_shared_not_copied() {
     let mut held = HeldRows::default();

@@ -20,7 +20,7 @@
 //! as that `Arc` ([`HeldRows::session`]). Each patch was a deep copy of the 37-77 KB row on the
 //! link's read loop (`held.row.clone()`), whether or not the hub kept it (it folds a session's
 //! changes in a run to the last, `peers/changes.rs`, and the outbox supersedes queued ones); on
-//! cosmic-gray under load that read loop was about a core of acpmux (2026-12-10). Now a patch
+//! On a loaded host that read loop was about a core of acpmux (2026-12-10). Now a patch
 //! copies the row only when the hub still holds the one before (`Arc::make_mut`), and the hub
 //! copies only a row it keeps.
 //!
