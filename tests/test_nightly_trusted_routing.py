@@ -118,8 +118,10 @@ def hosted_route(name: str, attempt: object) -> str:
     return RESERVED_LINUX
 
 
-# Runner preflight uses the owned Linux route and the job's own incident token.
-HOSTED_PREFLIGHT_JOBS = ("runner-preflight",)
+# Runner preflight left the reserved Linux label for the nightly-only Mac pool (RFD 0021 step 2: on
+# cmux-need-xl the 1 GiB gate waited up to 580 s behind the band's largest xl job), so it is checked as an owned
+# control like the rest; no preflight takes the hosted route now.
+HOSTED_PREFLIGHT_JOBS = ()
 # On our minis for nightly-next only; classic and RC take the ephemeral JIT nightly label, as their release uploads may wait out
 # the rate limit for 360 min (test_nightly_owned_minis_only.NIGHTLY_NEXT_ONLY_OWNED).
 NIGHTLY_NEXT_ONLY_OWNED = ('republish-nightly-deltas',)
@@ -690,7 +692,7 @@ class NightlyTrustedRouting(unittest.TestCase):
                                    'vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER': 'on'}
                         allowed = ({hosted_route(name, attempt)} if name in HOSTED_SECRET_JOBS or name in HOSTED_PREFLIGHT_JOBS
                                    else {CMUX_LINUX} if name in CMUX_LINUX_JOBS
-                                   else {RESERVED_LINUX} if name in RESERVED_MEMORY_JOBS or name == 'decide'
+                                   else {RESERVED_LINUX} if name in RESERVED_MEMORY_JOBS
                                    else OUR_LABELS - {HOSTED} | {RESERVED_LINUX} if name in NIGHTLY_NEXT_ONLY_OWNED
                                    else OUR_LABELS - {HOSTED})
                         with self.subTest(job=name, runner=runner, attempt=attempt, primary=primary):
