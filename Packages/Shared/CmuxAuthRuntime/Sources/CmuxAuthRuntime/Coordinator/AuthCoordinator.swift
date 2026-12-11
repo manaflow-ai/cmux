@@ -117,6 +117,10 @@ public final class AuthCoordinator {
     @ObservationIgnored var signOutEpoch: UInt64 = 0
     /// Why the app last signed out locally (``clearAuthState(reason:preservePendingCode:sessionTransitionAlreadyAnnounced:)``).
     @ObservationIgnored private(set) var lastSignOutReason: String?
+    /// The last local sign-out's full record (``AuthSignOutRecord``), also handed to ``signOutRecorder``.
+    @ObservationIgnored private(set) var lastSignOutRecord: AuthSignOutRecord?
+    /// Keeps each local sign-out's record past the os_log's retention (``AuthSignOutLog``); nil keeps none.
+    @ObservationIgnored let signOutRecorder: (@Sendable (AuthSignOutRecord) -> Void)?
     /// Monotonic sign-in attempt count, allocating each flow's attempt id.
     @ObservationIgnored var signInAttemptCounter: UInt64 = 0
     @ObservationIgnored var authenticatedSessionIdentityContinuations: [
@@ -247,9 +251,11 @@ public final class AuthCoordinator {
         isTokenStorageAvailable: @escaping @Sendable () async -> Bool = { true },
         onSessionWillTransition: @escaping @MainActor @Sendable () -> Void = {},
         onSignedIn: @escaping @Sendable () async -> Void = {},
-        rateLimitTelemetry: StackRateLimitTelemetry = .shared
+        rateLimitTelemetry: StackRateLimitTelemetry = .shared,
+        signOutRecorder: (@Sendable (AuthSignOutRecord) -> Void)? = nil
     ) {
         self.client = client
+        self.signOutRecorder = signOutRecorder
         self.rateLimitTelemetry = rateLimitTelemetry
         self.sessionCache = sessionCache
         self.userCache = userCache
@@ -798,13 +804,22 @@ public final class AuthCoordinator {
     /// so each one leaves a record of why (`reason`, logged at error level
     /// and kept in ``lastSignOutReason``). A field sign-out that logged
     /// nothing could not be diagnosed (manaflow-ai/cmuxterm-hq#8831).
+    /// The record (reason, `detail`, time, calling line, what was cached) also goes to ``signOutRecorder``.
     func clearAuthState(
         reason: String,
+        detail: String? = nil,
         preservePendingCode: Bool = false,
-        sessionTransitionAlreadyAnnounced: Bool = false
+        sessionTransitionAlreadyAnnounced: Bool = false,
+        file: StaticString = #fileID,
+        line: UInt = #line
     ) {
-        authLog.error("Signing out locally reason=\(reason, privacy: .public)")
+        authLog.error("Signing out locally reason=\(reason, privacy: .public) detail=\(detail ?? "-", privacy: .public) caller=\(file, privacy: .public):\(line, privacy: .public)")
         lastSignOutReason = reason
+        let record = AuthSignOutRecord(reason: reason, detail: detail, at: Date(), caller: "\(file):\(line)",
+                                       hadCachedUser: currentUser != nil || loadCachedUser() != nil,
+                                       hadTokensFlag: sessionCache.hasTokens)
+        lastSignOutRecord = record
+        signOutRecorder?(record)
         advanceSessionGeneration(notifySessionWillTransition: !sessionTransitionAlreadyAnnounced)
         cancelTeamScopeRecovery()
         latestSignInRefreshToken = nil
