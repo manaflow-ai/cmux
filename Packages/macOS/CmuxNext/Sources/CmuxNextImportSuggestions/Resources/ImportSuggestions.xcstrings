@@ -13108,7 +13108,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Import your settings, shortcuts, palette history, terminal configuration and saved workspaces."
+            "value" : "Import your settings, shortcuts, palette history, terminal configuration, saved layouts and workspaces."
           }
         },
         "de" : {
@@ -13239,7 +13239,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Opening saved workspaces can reconnect SSH hosts, load pages and resume agent chats."
+            "value" : "Opening saved workspaces restores terminal layouts, reconnects SSH hosts, loads pages and resumes agent terminal sessions."
           }
         },
         "de" : {

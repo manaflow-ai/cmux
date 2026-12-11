@@ -23,11 +23,11 @@ public nonisolated struct ClassicImportPreviewStrings: Equatable, Sendable {
                table: "ImportSuggestions", bundle: .localizedModule)
     }
     public static var consentData: String {
-        String(localized: "classicImport.preview.consentData", defaultValue: "Import your settings, shortcuts, palette history, terminal configuration and saved workspaces.",
+        String(localized: "classicImport.preview.consentData", defaultValue: "Import your settings, shortcuts, palette history, terminal configuration, saved layouts and workspaces.",
                table: "ImportSuggestions", bundle: .localizedModule)
     }
     public static var consentEffects: String {
-        String(localized: "classicImport.preview.consentEffects", defaultValue: "Opening saved workspaces can reconnect SSH hosts, load pages and resume agent chats.",
+        String(localized: "classicImport.preview.consentEffects", defaultValue: "Opening saved workspaces restores terminal layouts, reconnects SSH hosts, loads pages and resumes agent terminal sessions.",
                table: "ImportSuggestions", bundle: .localizedModule)
     }
     public static var title: String {
