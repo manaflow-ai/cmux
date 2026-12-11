@@ -11,14 +11,16 @@ extension DaemonService {
     /// Waits until this daemon's store applied every event before now (a create's reply,
     /// ``DaemonStore/appliedThrough(_:since:)``), across reconnects: when the connection changes during the wait, it waits for the next connection
     /// and its events (that connection's first snapshot holds every workspace the host still has), never giving up on a
-    /// cut. True once the store caught up; false only when this daemon's link has failed for good and no connection
-    /// came again. Event driven (the store's connection state), no clock.
-    public func caughtUp() async -> Bool {
+    /// cut; a try the store could not finish (a resync past its budget) runs again on the store's next applied event or
+    /// resync. True once the store caught up; false once `present()` turns false (the machine left the app: removed,
+    /// signed out). Event driven (the store's connection, applied sequence and resync state), no clock.
+    public func caughtUp(while present: @escaping @MainActor @Sendable () -> Bool) async -> Bool {
         let store = store
-        // main-hop-allow: an ObservationStream read of the store's connection per change: each connection's epoch once,
-        // which also ends a catch-up that a reconnect cut short (the next connection tries again).
-        for await epoch in ObservationStream({ store.isConnected ? store.connectionEpoch : nil }) {
-            guard let epoch else { continue }
+        // main-hop-allow: an ObservationStream read of the store's connection, applied sequence and resync need per change:
+        // a try per change once connected, which also ends a catch-up that a reconnect cut short (the next connection tries again).
+        for await facts in ObservationStream({ (present(), store.isConnected ? store.connectionEpoch : nil, store.appliedSequence, store.needsResync) }) {
+            guard facts.0 else { return false }
+            guard let epoch = facts.1 else { continue }
             if await store.appliedThrough(await connection?.eventSequence(), since: epoch) { return true }
         }
         return false
