@@ -248,7 +248,8 @@ python3 "$hv" look --source "sha:$head" --pr "$pr" --app "$app" --head-app "$hea
 code=${PIPESTATUS[0]}
 record="$out/look/proof-record.md"
 # record=: the bench hooks' inert check, then the script on the base's copy and the head's.
-if [[ -n "$rec_script" && "$code" == 0 && -f "$record" ]]; then
+# The recordings run whatever the still look said: they are their own captures, and the record judges both.
+if [[ -n "$rec_script" ]]; then
   rec_tool="$root/scripts/measure/ui-proof-recording.py"
   inert_args=()
   # NIGHTLY beside the bench build of its own commit, at the look's screen. A plan with web or rust layers would put
