@@ -485,25 +485,43 @@ struct DemoDriver {
             KeyboardPinTrace.note(label)
             model.toggleKeyboard()
         }
+        /// Waits (at most 1 s) until the key row reads the keyboard as `shown`: a show starts
+        /// when the composer takes focus, a SwiftUI update later than the press.
+        func until(shown: Bool) async {
+            for _ in 0 ..< 100 where model.keyboardVisible != shown { await pause(0.01) }
+        }
+        /// Each pair starts from a settled keyboard in the state it names. A second press that
+        /// came before a slow show began was taken as another show, and every later pair ran
+        /// the other way round (a run that never reversed a show passed while one that did failed).
+        func settle(shown: Bool) async {
+            guard model.keyboardVisible != shown else { return }
+            toggle(shown ? "settle-show" : "settle-hide")
+            await until(shown: shown)
+            await pause(1.5)
+        }
         let intervals = [0.05, 0.1, 0.15, 0.2, 0.3, 0.45]
         // Shown, then hide and show again before the hide ends.
         toggle("show")
         await pause(1.5)
         for interval in intervals {
+            await settle(shown: true)
             toggle("hide")
+            await until(shown: false)
             await pause(interval)
             toggle("reshow")
             await pause(1.5)
         }
-        // Hidden, then show and hide again before the show ends.
-        toggle("hide")
-        await pause(1.5)
+        // Hidden, then show and hide again before the show ends (timed from the show's start).
+        await settle(shown: false)
         for interval in intervals {
+            await settle(shown: false)
             toggle("show")
+            await until(shown: true)
             await pause(interval)
             toggle("rehide")
             await pause(1.5)
         }
+        await settle(shown: false)
         // Three presses in a row.
         for _ in 0..<2 {
             toggle("burst")

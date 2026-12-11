@@ -34,6 +34,8 @@ final class KeyboardPinTrace: NSObject {
     static func note(_ label: String) {
         guard let shared else { return }
         shared.demo = label
+        // The field's resting place: where it is drawn as the demo's first step starts.
+        if shared.fieldRest == nil { shared.fieldRest = shared.lastFieldBottom }
         shared.write(String(format: "t=%.4f demo=%@", CACurrentMediaTime() - shared.start, label))
     }
 
@@ -47,6 +49,14 @@ final class KeyboardPinTrace: NSObject {
     /// The field's bottom edge as drawn, per frame: `jumps` counts frames
     /// where it moved without an animation (KeyboardToggleInterruptUITests).
     private var fieldSteps = FieldStepMeter()
+    /// The field's bottom edge as drawn on the latest frame, and where it rested when a demo's
+    /// first step started. A composer pinned to the keyboard is never drawn below its resting
+    /// place: `fbl` counts the frames it was since then, `fbmax` is the lowest it went
+    /// (KeyboardToggleInterruptUITests: a reversed show drew it off the screen for a few frames).
+    private var lastFieldBottom: CGFloat?
+    private var fieldRest: CGFloat?
+    private var fieldLowest: CGFloat?
+    private var framesBelowRest = 0
     /// The content at the composer's top edge against that edge, per frame:
     /// `breaks` counts frames where the composer moved and the content did
     /// not move with it (`ChatBottomPin`, ChatBottomPinUITests).
@@ -184,6 +194,11 @@ final class KeyboardPinTrace: NSObject {
             // Timed when read: a late callback still carries its frame's timestamp.
             let keyboardTop = Self.keyboardRect(in: window)?.minY ?? window.bounds.maxY
             fieldSteps.add(time: CACurrentMediaTime() - start, bottom: rect.maxY, keyboardTop: keyboardTop)
+            lastFieldBottom = rect.maxY
+            if let rest = fieldRest {
+                fieldLowest = max(fieldLowest ?? rect.maxY, rect.maxY)
+                if rect.maxY > rest + 1 { framesBelowRest += 1 }
+            }
             if let guide = Self.keyboardGuide(above: field) {
                 let frame = guide.owningView.map { window.convert(guide.layoutFrame, from: $0) } ?? .zero
                 parts.append(String(format: "kg=%.2f kgh=%.1f", frame.minY, frame.height))
@@ -300,6 +315,8 @@ final class KeyboardPinTrace: NSObject {
         let summary: String = [
             "fj=\(fieldSteps.jumps)",
             String(format: "fjmax=%.1f", fieldSteps.largestJump),
+            String(format: "fbrest=%.1f fbmax=%.1f", fieldRest ?? -1, fieldLowest ?? -1),
+            "fbl=\(framesBelowRest)",
             "pb=\(pin.breaks)", "pbf=\(pin.frames)",
             String(format: "pbmax=%.2f pbdrift=%.2f", pin.largest, pin.drift),
             openingParts.joined(separator: " "),

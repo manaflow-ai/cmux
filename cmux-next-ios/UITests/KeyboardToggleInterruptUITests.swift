@@ -10,7 +10,8 @@ import XCTest
 /// keyboard's hide and its show, then three times in a row. The app's
 /// keyboard-pin probe (`-cmux-mobile-kbd-pin-trace`) reads the composer field
 /// as drawn on every display frame and counts the frames where it jumped
-/// (`fj`), with the keyboard notifications UIKit posted (`evlog`).
+/// (`fj`) or was drawn below its resting place (`fbl`), with the keyboard
+/// notifications UIKit posted (`evlog`).
 final class KeyboardToggleInterruptUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -61,6 +62,12 @@ final class KeyboardToggleInterruptUITests: XCTestCase {
         } else {
             print("kbd-toggles trace unreadable at \(values["file"] ?? "-")")
         }
+        // The demo reverses a show 0.05 to 0.45 s after it starts. A reversal laid out with
+        // nothing to ride drew the composer below its resting place, off the screen, for a
+        // few frames on every such reversal, whether or not a frame caught it mid-step.
+        let below = values["fbl"].flatMap { Int($0) }
+        XCTAssertNotNil(below, "the probe counts frames below rest (\(line))")
+        XCTAssertEqual(below, 0, "the composer was drawn below its resting place (bottom \(values["fbrest"] ?? "?")) on \(below ?? -1) frames, lowest \(values["fbmax"] ?? "?"); keyboard events \(values["evlog"] ?? "?")")
         let jumps = values["fj"].flatMap { Int($0) }
         XCTAssertNotNil(jumps, "the probe counts jumps (\(line))")
         XCTAssertEqual(jumps, 0, "the composer jumped instead of riding the keyboard: largest \(values["fjmax"] ?? "?") pt at \(values["fjlog"] ?? "?"); keyboard events \(values["evlog"] ?? "?")")
