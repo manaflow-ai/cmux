@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48863363012",
+  "recorded_at": "2026-12-11T20:16:52Z",
+  "reason": "cmux-tui 04eb56525f73 changes the image's cmux-tui (pinned a3358d21c1f3)",
+  "dry_run": false,
+  "cmux_tui": "04eb56525f7313d21a08c02ca5bce245aa29e48f",
+  "fixes": [
+    {
+      "sha": "04eb56525f7313d21a08c02ca5bce245aa29e48f",
+      "mergedAt": "2026-12-11T19:36:13Z",
+      "subject": "acpmux: bound prompt dedupe scans (#80484)"
+    },
+    {
+      "sha": "7d61493204860651388ad03acd574f1e53fcbfef",
+      "mergedAt": "2026-12-11T11:34:11-08:00",
+      "subject": "acpmux: a closed name reaches its resting reply_to turn here, old names via the seed (#80861)"
+    },
+    {
+      "sha": "7be5dd10b5e996046a6b543743d40623e0342b56",
+      "mergedAt": "2026-12-11T19:30:03Z",
+      "subject": "Cloud chat: skip fresh history round trip (#46756)"
+    },
+    {
+      "sha": "c39dd9ad46f8ead9bdcdfbaadf803f2f65a570fb",
+      "mergedAt": "2026-12-11T19:29:28Z",
+      "subject": "acpmux: QueueOrigin doc comment matches the committed protocol IR again (base red) (#80815)"
+    },
+    {
+      "sha": "b02df1cbc5ac6558fd25dd78df497e087c7a96d1",
+      "mergedAt": "2026-12-11T19:29:25Z",
+      "subject": "fix(remote): preserve SSH auth across recovery deadline (#59474)"
+    },
+    {
+      "sha": "927f71c9c92bf76a54a0ee1c918388096fa2d03f",
+      "mergedAt": "2026-12-11T19:20:33Z",
+      "subject": "share-host(linux): defer the cmux-rd re-enable while a share is live (#49161)"
+    },
+    {
+      "sha": "031e17aa7886ca54f11894877008d9c8a9f2a179",
+      "mergedAt": "2026-12-11T19:18:53Z",
+      "subject": "acpmux: stream history packing from log cursor (#80475)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T20:16:52Z",
+    "snapshot_id": "sh-5f40ba74168e4343bec5e5eea72cddfc",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48863363012): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e2b5dc42164770e38176a6674e518b4728a271aa",
+    "image": "cloud-native-auto-04eb5652-48863363012-1",
+    "revision": "ci-48863363012-1",
+    "at": "2026-12-11T20:16:52Z"
+  },
+  "rolled_back": false
+}
