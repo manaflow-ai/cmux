@@ -14,6 +14,7 @@ import path from "node:path";
 import { chromium, webkit, type Browser, type Page } from "playwright";
 import { PNG } from "pngjs";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
+import { galleryStageServer, type GalleryStageServer } from "./support/galleryStageServer";
 import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
 
 await requireBrowserLane("composer-inline-caret-gap.browser.test.ts", async () => {
@@ -97,10 +98,10 @@ await requireBrowserLane("composer-inline-caret-gap.browser.test.ts", async () =
     throw new Error(last ? `the caret never held still (last at ${last.left})` : "the caret never showed");
   }
 
-  async function open(page: Page, port: number, variant: string, size: Record<string, string | number>) {
-    await page.goto(
-      `http://127.0.0.1:${port}${galleryFrame(ENTRY, { variant, width: WIDTH, frame: "component", ...size })}`,
-    );
+  async function open(page: Page, server: GalleryStageServer, variant: string, size: Record<string, string | number>) {
+    const url = new URL(galleryFrame(ENTRY, { variant, width: WIDTH, frame: "component", ...size }), server.origin);
+    url.pathname = server.framePath;
+    await page.goto(url.href);
     await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1", undefined, {
       timeout: 90_000,
     });
@@ -163,19 +164,15 @@ await requireBrowserLane("composer-inline-caret-gap.browser.test.ts", async () =
     });
 
   const run = async (engine: "chromium" | "webkit", launch: () => Promise<Browser>) => {
-    const { createServer } = await import("vite");
-    const vite = await createServer({
-      configFile: path.resolve(import.meta.dir, "../vite.config.gallery-dev.ts"),
-      server: { host: "127.0.0.1", port: 0, strictPort: false },
-      logLevel: "error",
-    });
     const browser = await launch();
+    let server: GalleryStageServer | undefined;
     const failures: string[] = [];
     const report: string[] = [];
     try {
-      await vite.listen();
-      await warmGalleryFrame(vite, ENTRY, engine === "chromium" ? { browser } : {});
-      const port = (vite.httpServer!.address() as { port: number }).port;
+      server = await galleryStageServer({
+        configFile: path.resolve(import.meta.dir, "../vite.config.gallery-dev.ts"),
+        warm: (vite) => warmGalleryFrame(vite, ENTRY, engine === "chromium" ? { browser } : {}),
+      });
       for (const [name, size] of Object.entries(SIZES)) {
         const context = await browser.newContext({
           viewport: { width: WIDTH, height: 760 },
@@ -188,7 +185,7 @@ await requireBrowserLane("composer-inline-caret-gap.browser.test.ts", async () =
         await page.addInitScript(() => localStorage.setItem("cmux.composer.look", "claude"));
         try {
           // Check the caret after the last screenshot and between the two when they share a line.
-          await open(page, port, "attachment-inline-reorder", size);
+          await open(page, server, "attachment-inline-reorder", size);
           await page.waitForFunction(
             () => document.querySelectorAll(".acpmux-md [data-inline-attachment] img").length === 2,
           );
@@ -237,7 +234,7 @@ await requireBrowserLane("composer-inline-caret-gap.browser.test.ts", async () =
           // goes down to the next line.
           const cardGap = half;
           if (size.scale) continue;
-          await open(page, port, "text-pasted-inline", size);
+          await open(page, server, "text-pasted-inline", size);
           const sent = await value(page);
           await caretAt(page, "Why does the build fail? ".length + 1);
           const [card] = await chipBoxes(page);
@@ -272,7 +269,7 @@ await requireBrowserLane("composer-inline-caret-gap.browser.test.ts", async () =
     } finally {
       console.log(report.join("\n"));
       await browser.close();
-      await vite.close();
+      await server?.close();
     }
     expect(failures).toEqual([]);
   };
