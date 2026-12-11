@@ -26,23 +26,40 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SIM = ROOT / "scripts" / "nightly-sim" / "sim.py"
 
 
+SCENARIO_BUDGET_SECONDS = 120
+
+
+def output_tail(value, limit):
+    # TimeoutExpired stores bytes even with text=True; preserve partial diagnostics.
+    if isinstance(value, bytes):
+        value = value.decode("utf-8", errors="replace")
+    return (value or "")[-limit:]
+
+
 class NightlySimScenarios(unittest.TestCase):
     def test_every_scenario_keeps_its_expectation(self):
-        began = time.monotonic()
-        done = subprocess.run([sys.executable, str(SIM)], cwd=ROOT, capture_output=True, text=True, timeout=600,
-                              stdin=subprocess.DEVNULL)
-        took = time.monotonic() - began
+        try:
+            done = subprocess.run([sys.executable, str(SIM)], cwd=ROOT, capture_output=True, text=True,
+                                  timeout=SCENARIO_BUDGET_SECONDS, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired as exc:
+            self.fail(f"nightly scenarios exceeded {SCENARIO_BUDGET_SECONDS}s; a driven script sleeps or reads the network"
+                      + "\n" + output_tail(exc.stdout, 6000) + "\n" + output_tail(exc.stderr, 3000))
         self.assertEqual(done.returncode, 0, done.stdout[-6000:] + done.stderr[-3000:])
-        # Every scenario together runs in about 10 s on a 4-core Linux runner. A step script or decide read that
-        # sleeps or waits on the network (the 17 s feed retries above made it 5 min) shows here, not as a
-        # cancelled job at nightly-sim's 10-minute bound.
-        self.assertLess(took, 120, f"every scenario took {took:.0f}s; a driven script sleeps or reads the network")
+
+    def test_a_hung_scenario_has_a_named_bounded_failure(self):
+        timeout = subprocess.TimeoutExpired("sim", SCENARIO_BUDGET_SECONDS, output=b"partial stdout",
+                                            stderr=b"partial stderr")
+        with patch.object(subprocess, "run", side_effect=timeout) as run:
+            with self.assertRaisesRegex(AssertionError, r"(?s)nightly scenarios exceeded 120s.*partial stdout.*partial stderr"):
+                self.test_every_scenario_keeps_its_expectation()
+        self.assertEqual(run.call_args.kwargs["timeout"], SCENARIO_BUDGET_SECONDS)
 
     def test_the_workflow_lint_passes(self):
         # Every script a step starts exists in the tree (with a cmux-infra candidate laid over it, the candidate's
@@ -69,11 +86,13 @@ class NightlySimScenarios(unittest.TestCase):
             import sim
         finally:
             sys.path.pop(0)
-        env = {**os.environ, **sim.Sim._decide_env(None, None, {}, None)}
+        env = {**os.environ, "NO_PROXY": "*", "no_proxy": "*", **sim.Sim._decide_env(None, None, {}, None)}
+        self.assertEqual(env["NO_PROXY"], "")
+        self.assertEqual(env["no_proxy"], "")
         feed = env["NIGHTLY_NEXT_FEED_BASE"].rstrip("/") + "/appcast-arm64.xml"
         began = time.monotonic()
         done = subprocess.run([sys.executable, "scripts/ci/nightly_version.py", "published-source", "--feed", feed],
-                              cwd=ROOT, env=env, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+                              cwd=ROOT, env=env, capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL)
         took = time.monotonic() - began
         self.assertNotEqual(done.returncode, 0, done.stdout)
         self.assertNotIn("trying again", done.stderr)

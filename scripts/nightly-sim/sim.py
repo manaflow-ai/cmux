@@ -83,6 +83,8 @@ def load_scenario(path: Path) -> dict:
 # so every simulated decide slept 17 s and nightly-sim ran 5 min instead of 10 s (runs 48722265488, 48722650397).
 NO_NETWORK = {"HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9",
               "https_proxy": "http://127.0.0.1:9", "http_proxy": "http://127.0.0.1:9",
+              "NO_PROXY": "", "no_proxy": "",
+              "ALL_PROXY": "http://127.0.0.1:9", "all_proxy": "http://127.0.0.1:9",
               "CMUX_NIGHTLY_FEED_RETRY_DELAYS": ""}
 
 
