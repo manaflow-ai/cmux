@@ -4252,53 +4252,75 @@ function steeredLiveTurn(
   while (resumes < rows.length && rows[resumes]!.kind === "compaction") resumes += 1;
   const sentAt = sentTime(steer, clockOffset);
   const before = rows.slice(0, at);
+  const openWork = experimentArm(liveTurnWork) === "open";
+  const startsAfterSend = (row: AcpmuxRow) =>
+    hasTimestamp(row.at) && hasTimestamp(sentAt) && row.at > sentAt;
+  const beforeSend = openWork ? before.filter((row) => !startsAfterSend(row)) : before;
+  const afterSend = openWork ? before.filter(startsAfterSend) : [];
   // The ended turn's answer (`foldSegments`): its card goes under it, keyed by its stretch.
   const takeaway = foldSegments(user, rows, true).find((segment) => segment.takeaway);
   let ended: AcpmuxRow[] = [];
   if (before.length) {
-    // The stretch ends at the message: a provisional summary there, as the concluding projection puts one
-    // at the final answer, and its footer goes (`supersededFooters`). Its time is the ended turn's first
-    // fold's, prompt to message (`segment.until`).
-    const provisional: AcpmuxRow = {
-      id: `concluding-${user.id}`,
-      version: 1,
-      at: steer.at,
-      kind: "turnSummary",
-      status: "completed",
-      ...(turnStartedAtMs !== undefined && { turnStartedAtMs }),
-      durationMs: Math.max(0, steer.at - user.at),
-    };
-    // The turn itself has not ended: drop the provisional summary and the ended-turn edited-files
-    // card (`editsCard`, `ended: true`) that `shapeTurn` appends after the stretch, so the card
-    // never lands above a steer (or under an earlier steer) mid-turn and only appears once at the
-    // end of the turn.
-    ended = shapeTurn(
-      user,
-      [...before, provisional],
-      expanded,
-      foldOpen,
-      true,
-      last,
-      false,
-      false,
-      clockOffset,
-      agentFamily,
-      trayAgents,
-      endedBackground,
-      turnStartedAtMs,
-      before.some(isFinalAnswer),
-    ).filter((row) => row.id !== provisional.id && !row.ended);
-    // Its "Worked for" reads the ended turn's first fold, prompt to message (`segment.until`): widening
-    // the clock to a call running past the send read longer live than at the end (24s, 35s, then 24s).
-    const header = ended.findIndex((row) => row.id === turnHeaderId(user.id) && row.durationMs !== undefined);
-    if (header >= 0 && user.kind === "user")
-      ended[header] = { ...ended[header]!, durationMs: Math.max(0, steer.at - user.at) };
+    if (openWork) {
+      // Keep the live projection for the stretch before the steer. It leaves finished calls and
+      // replies in place while the turn runs, then only removes its live line before the steer.
+      const live = liveTurn(user, beforeSend, clockOffset, trayAgents, turnStartedAtMs, false, false);
+      const line = live.at(-1)?.kind === THINKING ? live.at(-1) : undefined;
+      ended = line ? live.slice(0, -1) : live;
+      // The footer arrives with the steer, but must not fold the live rows it accompanies.
+      ended = supersededFooters(ended, [...beforeSend, steer], true, user.at, true, false);
+      // The live header occupies the same slot as the ended turn's "Worked for" row. Freeze its
+      // words and duration at the send so the steer does not move the preceding work.
+      ended = ended.map((row) => {
+        if (row.id !== turnHeaderId(user.id) || row.turnPhase !== "running") return row;
+        const { turnPhase: _turnPhase, ...settled } = row;
+        return { ...settled, durationMs: Math.max(0, steer.at - user.at) };
+      });
+    } else {
+      // The stretch ends at the message: a provisional summary there, as the concluding projection puts one
+      // at the final answer, and its footer goes (`supersededFooters`). Its time is the ended turn's first
+      // fold's, prompt to message (`segment.until`).
+      const provisional: AcpmuxRow = {
+        id: `concluding-${user.id}`,
+        version: 1,
+        at: steer.at,
+        kind: "turnSummary",
+        status: "completed",
+        ...(turnStartedAtMs !== undefined && { turnStartedAtMs }),
+        durationMs: Math.max(0, steer.at - user.at),
+      };
+      // The turn itself has not ended: drop the provisional summary and the ended-turn edited-files
+      // card (`editsCard`, `ended: true`) that `shapeTurn` appends after the stretch, so the card
+      // never lands above a steer (or under an earlier steer) mid-turn and only appears once at the
+      // end of the turn.
+      ended = shapeTurn(
+        user,
+        [...before, provisional],
+        expanded,
+        foldOpen,
+        true,
+        last,
+        false,
+        false,
+        clockOffset,
+        agentFamily,
+        trayAgents,
+        endedBackground,
+        turnStartedAtMs,
+        before.some(isFinalAnswer),
+      ).filter((row) => row.id !== provisional.id && !row.ended);
+      // Its "Worked for" reads the ended turn's first fold, prompt to message (`segment.until`): widening
+      // the clock to a call running past the send read longer live than at the end (24s, 35s, then 24s).
+      const header = ended.findIndex((row) => row.id === turnHeaderId(user.id) && row.durationMs !== undefined);
+      if (header >= 0 && user.kind === "user")
+        ended[header] = { ...ended[header]!, durationMs: Math.max(0, steer.at - user.at) };
+    }
   }
   // A copy: the shape `liveTurnShapes` notes stays as the live pass drew it.
   const going = [
     ...shapedLiveTurn(
       steer,
-      rows.slice(resumes),
+      [...afterSend, ...rows.slice(resumes)],
       [clockOffset, trayAgents, sentAt, false, expanded.has(turnHeaderId(steer.id))],
       drawnTurn(expanded, true),
     ),
