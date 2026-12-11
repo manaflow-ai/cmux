@@ -32,8 +32,8 @@ use super::super::GlobalArgs;
 use super::ProfileArgs;
 use super::host;
 use super::report::{
-    FRAME_BUDGET_MS, LAYOUT_SHIFT_BUDGET, Metric, RESPONSE_BUDGET_MS, Report, SCHEMA, STALL_MS,
-    Source,
+    FRAME_BUDGET_MS, LAYOUT_SHIFT_BUDGET, ProfileMetric, ProfileReport, ProfileSource,
+    PROFILE_SCHEMA, RESPONSE_BUDGET_MS, STALL_MS,
 };
 use super::stats;
 
@@ -143,9 +143,9 @@ fn number_array(value: &Value) -> Vec<f64> {
 
 /// Frame metrics from `debug.frames`' stop report (raw intervals when present, else its own
 /// percentiles).
-pub(super) fn frame_metrics(frames: Option<&Value>) -> Vec<Metric> {
+pub(super) fn frame_metrics(frames: Option<&Value>) -> Vec<ProfileMetric> {
     const SRC: &str = "debug.frames";
-    let m = |key: &str, label: &str, unit: &str| Metric::new(key, "frames", label, unit, SRC);
+    let m = |key: &str, label: &str, unit: &str| ProfileMetric::new(key, "frames", label, unit, SRC);
     let intervals = frames.map(|f| number_array(&f["intervals_ms"])).unwrap_or_default();
     let main = frames.map(|f| number_array(&f["main_ms"])).unwrap_or_default();
     let field = |key: &str| frames.and_then(|f| f[key].as_f64());
@@ -179,7 +179,7 @@ pub(super) fn frame_metrics(frames: Option<&Value>) -> Vec<Metric> {
 
 /// The chat pages' frames and layout shift (`agent.chat.perf`, one report per page): the
 /// worst page's percentiles, all pages' counts.
-pub(super) fn chat_metrics(chats: &[Value]) -> Vec<Metric> {
+pub(super) fn chat_metrics(chats: &[Value]) -> Vec<ProfileMetric> {
     const SRC: &str = "agent.chat.perf";
     let measured: Vec<&Value> =
         chats.iter().filter(|chat| chat["unmeasured_reason"].is_null()).collect();
@@ -200,9 +200,9 @@ pub(super) fn chat_metrics(chats: &[Value]) -> Vec<Metric> {
             .collect();
         (!values.is_empty()).then(|| values.iter().sum())
     };
-    let frames = |key: &str, label: &str, unit: &str| Metric::new(key, "frames", label, unit, SRC);
-    let layout = |key: &str, label: &str, unit: &str| Metric::new(key, "layout", label, unit, SRC);
-    let stalls = |key: &str, label: &str, unit: &str| Metric::new(key, "stalls", label, unit, SRC);
+    let frames = |key: &str, label: &str, unit: &str| ProfileMetric::new(key, "frames", label, unit, SRC);
+    let layout = |key: &str, label: &str, unit: &str| ProfileMetric::new(key, "layout", label, unit, SRC);
+    let stalls = |key: &str, label: &str, unit: &str| ProfileMetric::new(key, "stalls", label, unit, SRC);
     vec![
         frames("chat.frames", "chat page frames", "")
             .higher_is_better()
@@ -237,11 +237,11 @@ pub(super) fn chat_metrics(chats: &[Value]) -> Vec<Metric> {
 }
 
 /// Stall metrics from the probe (Release) and `debug.hangs`' records (Debug).
-pub(super) fn stall_metrics(probes: &[Probe], hangs: Option<&Value>) -> Vec<Metric> {
+pub(super) fn stall_metrics(probes: &[Probe], hangs: Option<&Value>) -> Vec<ProfileMetric> {
     let queue: Vec<f64> = probes.iter().filter_map(Probe::queue_ms).collect();
     let probe = stats::summarize(&queue, STALL_MS);
     let p =
-        |key: &str, label: &str, unit: &str| Metric::new(key, "stalls", label, unit, "probe.main");
+        |key: &str, label: &str, unit: &str| ProfileMetric::new(key, "stalls", label, unit, "probe.main");
     let records: Vec<f64> = hangs
         .map(|h| {
             h["records"]
@@ -253,7 +253,7 @@ pub(super) fn stall_metrics(probes: &[Probe], hangs: Option<&Value>) -> Vec<Metr
         })
         .unwrap_or_default();
     let h =
-        |key: &str, label: &str, unit: &str| Metric::new(key, "stalls", label, unit, "debug.hangs");
+        |key: &str, label: &str, unit: &str| ProfileMetric::new(key, "stalls", label, unit, "debug.hangs");
     let has_hangs = hangs.is_some();
     vec![
         p("probe.main_p50_ms", "main thread wait p50", "ms")
@@ -399,7 +399,7 @@ pub(super) fn responsiveness_metrics(
     interactions: &[Interaction],
     tab_switch: Option<&Value>,
     workspace_switch: Option<&Value>,
-) -> Vec<Metric> {
+) -> Vec<ProfileMetric> {
     let rtt = |element: &str| -> Option<stats::Summary> {
         let values: Vec<f64> = interactions
             .iter()
@@ -415,10 +415,10 @@ pub(super) fn responsiveness_metrics(
     let pair = |key: &str, label: &str, source: &str, summary: Option<stats::Summary>| {
         let p50_key = format!("{}_p50_ms", key.trim_end_matches("_ms"));
         [
-            Metric::new(&p50_key, "responsiveness", &format!("{label} p50"), "ms", source)
+            ProfileMetric::new(&p50_key, "responsiveness", &format!("{label} p50"), "ms", source)
                 .value(summary.map(|s| s.p50))
                 .samples(summary.map(|s| s.count)),
-            Metric::new(key, "responsiveness", &format!("{label} p95"), "ms", source)
+            ProfileMetric::new(key, "responsiveness", &format!("{label} p95"), "ms", source)
                 .budget(RESPONSE_BUDGET_MS)
                 .value(summary.map(|s| s.p95))
                 .samples(summary.map(|s| s.count)),
@@ -432,7 +432,7 @@ pub(super) fn responsiveness_metrics(
         rtt("terminal"),
     ));
     metrics.push(
-        Metric::new(
+        ProfileMetric::new(
             "resp.composer_typing_ms",
             "responsiveness",
             "composer typing p95",
@@ -470,8 +470,8 @@ pub(super) fn responsiveness_metrics(
     metrics
 }
 
-pub(super) fn host_metrics(summary: &host::HostSummary) -> Vec<Metric> {
-    let m = |key: &str, label: &str, unit: &str| Metric::new(key, "host", label, unit, "host");
+pub(super) fn host_metrics(summary: &host::HostSummary) -> Vec<ProfileMetric> {
+    let m = |key: &str, label: &str, unit: &str| ProfileMetric::new(key, "host", label, unit, "host");
     vec![
         m("host.cpu_avg_pct", "CPU average (100 = one core)", "%").value(summary.cpu_avg_pct),
         m("host.cpu_peak_pct", "CPU peak second", "%").value(summary.cpu_peak_pct),
@@ -513,8 +513,8 @@ fn drive(stream: &mut UnixStream, terminals: &[String], warmup: bool, out: &mut 
     }
 }
 
-fn source(available: bool, release: bool, note: &str) -> Source {
-    Source { available, release, note: note.into() }
+fn source(available: bool, release: bool, note: &str) -> ProfileSource {
+    ProfileSource { available, release, note: note.into() }
 }
 
 fn now_unix() -> u64 {
@@ -522,7 +522,7 @@ fn now_unix() -> u64 {
 }
 
 /// Profiles the app behind `global`'s socket for `args.seconds`.
-pub(super) fn collect(global: &GlobalArgs, args: &ProfileArgs) -> Result<Report, Value> {
+pub(super) fn collect(global: &GlobalArgs, args: &ProfileArgs) -> Result<ProfileReport, Value> {
     // Every helper thread (host sampler, chat pages) belongs to this scope and is joined in it.
     std::thread::scope(|scope| collect_in(scope, global, args))
 }
@@ -531,7 +531,7 @@ fn collect_in<'scope, 'env>(
     scope: &'scope std::thread::Scope<'scope, 'env>,
     global: &GlobalArgs,
     args: &ProfileArgs,
-) -> Result<Report, Value> {
+) -> Result<ProfileReport, Value> {
     let messages = &crate::localization::catalog().app_control.perf;
     let mut stream = super::super::connect_command(global)?;
     let identify =
@@ -660,7 +660,7 @@ fn collect_in<'scope, 'env>(
     metrics.extend(chat_metrics(&chat_reports).into_iter().filter(|m| m.group == "frames"));
     metrics.extend(stall_metrics(&probes, hangs.as_ref()));
     metrics.push(
-        Metric::new("stalls.hang_files", "stalls", "hangs over 2 s (hang files)", "", "hang_files")
+        ProfileMetric::new("stalls.hang_files", "stalls", "hangs over 2 s (hang files)", "", "hang_files")
             .budget(0.0)
             .value(hang_files.as_ref().map(|files| files.len() as f64)),
     );
@@ -677,7 +677,7 @@ fn collect_in<'scope, 'env>(
         ("topology_sends", "topology sends"),
     ] {
         metrics.push(
-            Metric::new(&format!("layout.{key}"), "layout", label, "", "debug.layout_counters")
+            ProfileMetric::new(&format!("layout.{key}"), "layout", label, "", "debug.layout_counters")
                 .value(layout_delta.as_ref().and_then(|d| d.get(key)).and_then(Value::as_f64)),
         );
     }
@@ -745,8 +745,8 @@ fn collect_in<'scope, 'env>(
     if let Some(object) = app.as_object_mut() {
         object.remove("methods");
     }
-    Ok(Report {
-        schema: SCHEMA.into(),
+    Ok(ProfileReport {
+        schema: PROFILE_SCHEMA.into(),
         label: args.label.clone(),
         created_unix: now_unix(),
         seconds,
@@ -772,7 +772,7 @@ fn collect_in<'scope, 'env>(
 }
 
 /// Writes `report` to `out` (pretty JSON).
-pub(super) fn write(report: &Report, out: &Path) -> Result<(), Value> {
+pub(super) fn write(report: &ProfileReport, out: &Path) -> Result<(), Value> {
     let messages = &crate::localization::catalog().app_control.perf;
     let text = serde_json::to_string_pretty(report).unwrap_or_default();
     std::fs::write(out, text + "\n").map_err(|error| {
@@ -800,7 +800,7 @@ pub(super) fn run(global: &GlobalArgs, args: &ProfileArgs) -> i32 {
     }
     match global.output {
         OutputMode::Human => {
-            print!("{}", super::report::human(&report));
+            print!("{}", super::report::profile_human(&report));
             if let Some(out) = &args.out {
                 println!(
                     "\n{}",
