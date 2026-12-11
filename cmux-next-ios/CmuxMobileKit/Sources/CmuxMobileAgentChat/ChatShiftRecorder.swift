@@ -208,7 +208,23 @@ final class ChatShiftRecorder {
         Self.current = self
         port.scrollView?.laidOut = { [weak self] in self?.laidOut() }
         ChatMotionLog.reader = { [weak self] in self?.readerLine() }
+        // In the background nothing is drawn: no frame there is a shift, and the first one back starts fresh.
+        let center = NotificationCenter.default
+        appObservers = [
+            center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.inBackground = true
+                    self?.offScreen()
+                }
+            },
+            center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.inBackground = false }
+            },
+        ]
     }
+
+    private var inBackground = false
+    private var appObservers: [NSObjectProtocol] = []
 
     /// The reader's row now (the first that starts under the header) and how far under it: `<id>@<y>`.
     private func readerLine() -> String? {
@@ -227,6 +243,8 @@ final class ChatShiftRecorder {
     func stop() {
         running = false
         port.scrollView?.laidOut = nil
+        for observer in appObservers { NotificationCenter.default.removeObserver(observer) }
+        appObservers = []
         finishDrawn()
         unsubscribe()
         flush()
@@ -248,7 +266,7 @@ final class ChatShiftRecorder {
     private func laidOut() {
         // Rows held undrawn (the opening rows, `chat.openLand`) are not seen either.
         guard let scroll = port.scrollView, let list = port.list, scroll.window != nil, scroll.bounds.height > 0,
-              scroll.alpha > 0.01 else { return offScreen() }
+              scroll.alpha > 0.01, !inBackground else { return offScreen() }
         // The transcript on screen is the one the list's and the controller's notes are about.
         Self.current = self
         var frame = snapshot(scroll, list)

@@ -19,14 +19,10 @@ import XCTest
 ///   chat stands and while it opens, and follow steps too large for a frame;
 /// - `reader`: the reader's row and where it is under the header before and after.
 ///
-/// Run: `cmux-next-ios-sim.sh test ui=ChatInsetShiftUITests/testTabBack` (one scenario a launch).
+/// Run: `cmux-next-ios-sim.sh test ui=ChatInsetShiftUITests/testTabBack` (one scenario a test, `rounds` launches of each arm).
 final class ChatInsetShiftUITests: XCTestCase {
     override func setUp() { continueAfterFailure = true }
 
-    override func tearDown() {
-        attachTrace()
-        tracePath = nil
-    }
 
     private var tracePath: String?
     private var scenario = "-"
@@ -37,37 +33,53 @@ final class ChatInsetShiftUITests: XCTestCase {
     // MARK: Scenarios
 
     /// B2: the keyboard shows and hides while a turn streams, at the newest row and two screens up.
-    @MainActor func testKbdStream() { kbdStream(arm: "today", switches: [:]) }
+    @MainActor func testKbdStream() { each("kbd") { arm, switches in self.kbdStream(arm: arm, switches: switches) } }
+    @MainActor func testCompose() { each("compose") { arm, switches in self.compose(arm: arm, switches: switches) } }
+    @MainActor func testTabBack() {
+        each("tabback") { arm, switches in self.away(arm: arm, switches: switches, name: "tabback") { app in self.tabAway(app) } }
+    }
+    /// The grid's zoom alone: the chat stands (no stream), so every move is the zoom's.
+    @MainActor func testGridBack() {
+        each("gridback") { arm, switches in
+            self.away(arm: arm, switches: switches, name: "gridback", stream: false) { app in self.gridAway(app) }
+        }
+    }
+    /// The grid with the chat streaming behind it. One launch: the app never idles with a streaming
+    /// card in the grid, so each tap there waits out XCUITest's idle timeout (36 min for six steps).
+    @MainActor func testGridStream() {
+        each("gridstream", rounds: 1) { arm, switches in
+            self.away(arm: arm, switches: switches, name: "gridstream", positions: [.bottom], rounds: 1, keyboardRound: false) { app in
+                self.gridAway(app)
+            }
+        }
+    }
+    @MainActor func testBackgroundBack() {
+        each("bgback") { arm, switches in self.away(arm: arm, switches: switches, name: "bgback") { app in self.backgroundAway(app) } }
+    }
+    @MainActor func testShortHead() { each("shorthead") { arm, switches in self.shortChat(arm: arm, switches: switches) } }
 
-    /// B1: the composer grows by lines, an attachment and the slash list while a turn streams.
-    @MainActor func testCompose() { compose(arm: "today", switches: [:]) }
+    /// Fresh launches of each arm a scenario makes in one test, today's and the fix's in turn.
+    static let rounds = 4
+    /// The fix arm's switches by scenario; a scenario without an entry runs today's arm only.
+    static let fix: [String: [String: String]] = ["bgback": ["chat.foregroundLand": "atOnce"]]
+    /// A shift planted every second, in points (the app's DEBUG plant, which is never committed):
+    /// shows that each pass's counters can see one. nil: none.
+    static let plant: String? = nil
 
-    /// C12: another tab for a few seconds (turns arrive meanwhile) and back.
-    @MainActor func testTabBack() { away(arm: "today", switches: [:], name: "tabback") { app in self.tabAway(app) } }
+    private var round = 1
 
-    /// B3 and C12: the tab grid for a few seconds and back into the chat's card.
-    @MainActor func testGridBack() { away(arm: "today", switches: [:], name: "gridback") { app in self.gridAway(app) } }
-
-    /// C12: the Home screen for a few seconds and back.
-    @MainActor func testBackgroundBack() { away(arm: "today", switches: [:], name: "bgback") { app in self.backgroundAway(app) } }
-
-    /// B4: a chat shorter than its page (it sits on the stack): the keyboard, the composer, the grid.
-    @MainActor func testShortHead() { shortChat(arm: "today", switches: [:]) }
-
-    /// The same scenarios with lane S1's fixes on (`chat.restRead=settled`).
-    @MainActor func testKbdStreamFix() { kbdStream(arm: "fix", switches: Self.fix) }
-    @MainActor func testComposeFix() { compose(arm: "fix", switches: Self.fix) }
-    @MainActor func testTabBackFix() { away(arm: "fix", switches: Self.fix, name: "tabback") { app in self.tabAway(app) } }
-    @MainActor func testGridBackFix() { away(arm: "fix", switches: Self.fix, name: "gridback") { app in self.gridAway(app) } }
-    @MainActor func testBackgroundBackFix() { away(arm: "fix", switches: Self.fix, name: "bgback") { app in self.backgroundAway(app) } }
-    @MainActor func testShortHeadFix() { shortChat(arm: "fix", switches: Self.fix) }
-
-    /// The switches the fix arm turns on (developer switches; each default is today's behavior).
-    static let fix: [String: String] = [:]
+    @MainActor
+    private func each(_ name: String, rounds: Int = ChatInsetShiftUITests.rounds, _ run: (String, [String: String]) -> Void) {
+        for round in 1...rounds {
+            self.round = round
+            run("today", [:])
+            if let fix = Self.fix[name] { run("fix", fix) }
+        }
+    }
 
     @MainActor
     private func kbdStream(arm: String, switches: [String: String]) {
-        scenario = "kbd \(arm)"
+        scenario = "kbd \(arm) r\(round)"
         let app = launch(history: 60, stream: true, switches: switches)
         defer { finish(app) }
         guard openChat(app) else { return }
@@ -84,7 +96,7 @@ final class ChatInsetShiftUITests: XCTestCase {
 
     @MainActor
     private func compose(arm: String, switches: [String: String]) {
-        scenario = "compose \(arm)"
+        scenario = "compose \(arm) r\(round)"
         let app = launch(history: 60, stream: true, switches: switches)
         defer { finish(app) }
         guard openChat(app) else { return }
@@ -96,18 +108,25 @@ final class ChatInsetShiftUITests: XCTestCase {
                 note(position, "no composer field")
                 continue
             }
-            step(app, position, "grow to 3 lines") { field.typeText("line 1\nline 2\nline 3") }
+            // The edit menu comes up on a tap in the focused, empty field (`ComposerNativePasteUITests`).
             step(app, position, "attachment chip") {
                 UIPasteboard.general.image = Self.sampleImage()
-                field.tap()
                 let paste = app.menuItems["Paste"].firstMatch
-                if paste.waitForExistence(timeout: 4) {
+                field.tap()
+                if !paste.waitForExistence(timeout: 3) { field.tap() }
+                if !paste.waitForExistence(timeout: 3) { field.press(forDuration: 1.0) }
+                if paste.waitForExistence(timeout: 3) {
                     paste.tap()
-                    _ = app.descendants(matching: .any)["attachment.thumb"].firstMatch.waitForExistence(timeout: 5)
+                    let allow = app.buttons["Allow Paste"].firstMatch
+                    if allow.waitForExistence(timeout: 1.5) { allow.tap() }
+                    if !app.descendants(matching: .any)["attachment.thumb"].firstMatch.waitForExistence(timeout: 6) {
+                        self.note(position, "attachment chip: pasted, no attachment.thumb (not reached)")
+                    }
                 } else {
                     self.note(position, "attachment chip: no Paste in the edit menu (not reached)")
                 }
             }
+            step(app, position, "grow to 3 lines") { field.typeText("line 1\nline 2\nline 3") }
             step(app, position, "shrink to 1 line") {
                 field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "line 1\nline 2\nline 3".count))
             }
@@ -118,14 +137,16 @@ final class ChatInsetShiftUITests: XCTestCase {
     }
 
     @MainActor
-    private func away(arm: String, switches: [String: String], name: String, _ leaveAndReturn: @escaping (XCUIApplication) -> Void) {
-        scenario = "\(name) \(arm)"
-        let app = launch(history: 60, stream: true, switches: switches)
+    private func away(arm: String, switches: [String: String], name: String, stream: Bool = true,
+                      positions: [Position] = Position.allCases, rounds: Int = 2, keyboardRound: Bool = true,
+                      _ leaveAndReturn: @escaping (XCUIApplication) -> Void) {
+        scenario = "\(name) \(arm) r\(round)"
+        let app = launch(history: 60, stream: stream, switches: switches)
         defer { finish(app) }
         guard openChat(app) else { return }
-        for position in Position.allCases {
+        for position in positions {
             place(app, position)
-            for round in 1...2 {
+            for round in 1...rounds {
                 step(app, position, "away 6 s and back, round \(round)") {
                     leaveAndReturn(app)
                     _ = app.buttons["agentChat.composer.collapsed"].firstMatch.waitForExistence(timeout: 10)
@@ -133,7 +154,7 @@ final class ChatInsetShiftUITests: XCTestCase {
                 }
             }
             // The same with the keyboard up when leaving.
-            if raiseKeyboard(app) {
+            if keyboardRound, raiseKeyboard(app) {
                 step(app, position, "keyboard up, away 6 s and back") {
                     leaveAndReturn(app)
                     self.pause(3.2)
@@ -145,7 +166,7 @@ final class ChatInsetShiftUITests: XCTestCase {
 
     @MainActor
     private func shortChat(arm: String, switches: [String: String]) {
-        scenario = "shorthead \(arm)"
+        scenario = "shorthead \(arm) r\(round)"
         let app = launch(history: 1, stream: false, switches: switches)
         defer { finish(app) }
         let before = read(app)
@@ -171,9 +192,10 @@ final class ChatInsetShiftUITests: XCTestCase {
         }
         step(app, .bottom, "landscape and back") {
             XCUIDevice.shared.orientation = .landscapeLeft
-            self.pause(2)
+            self.pause(2.5)
+            self.note(.bottom, "landscape: window \(self.read(app).text("win") ?? "-")")
             XCUIDevice.shared.orientation = .portrait
-            self.pause(2)
+            self.pause(2.5)
         }
     }
 
@@ -181,34 +203,88 @@ final class ChatInsetShiftUITests: XCTestCase {
 
     @MainActor
     private func tabAway(_ app: XCUIApplication, seconds: TimeInterval = 6) {
-        let chips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.t-stress'"))
-        guard chips.count >= 2 else {
-            note(.bottom, "tab away: \(chips.count) tab chips (not reached)")
+        guard let chat = chatTab, let other = otherTab else {
+            note(.bottom, "tab away: no second tab (not reached)")
             return
         }
-        let chat = chips.element(boundBy: 0), other = chips.element(boundBy: 1)
-        if other.isHittable { other.tap() } else { note(.bottom, "tab away: the other chip is not hittable") }
+        // The strip shows the chips that fit: the other tab's when it does, else through the grid.
+        var route = "strip"
+        let otherChip = app.buttons[other.id].firstMatch
+        if otherChip.exists, otherChip.isHittable {
+            otherChip.tap()
+        } else {
+            route = "grid"
+            guard throughGrid(app, to: other) else {
+                note(.bottom, "tab away: the other tab's chip is not hittable and its card was not found (not reached)")
+                return
+            }
+        }
         pause(seconds)
-        if chat.isHittable { chat.tap() } else { note(.bottom, "tab away: the chat's chip is not hittable") }
+        let chatChip = app.buttons[chat.id].firstMatch
+        if route == "strip", chatChip.exists, chatChip.isHittable {
+            chatChip.tap()
+        } else if !throughGrid(app, to: chat) {
+            note(.bottom, "tab back: the chat's card was not found (not reached)")
+        }
+        if tabRoute != route {
+            tabRoute = route
+            note(.bottom, "tab away and back through the \(route)")
+        }
     }
 
     @MainActor
     private func gridAway(_ app: XCUIApplication, seconds: TimeInterval = 6) {
-        let tabs = app.buttons["Tabs"].firstMatch
-        guard tabs.waitForExistence(timeout: 5), tabs.isHittable else {
-            note(.bottom, "grid: no Tabs button (not reached)")
+        guard let chat = chatTab else {
+            note(.bottom, "grid: the chat's tab is not known (not reached)")
             return
         }
-        tabs.tap()
+        if !throughGrid(app, to: chat, wait: seconds) { note(.bottom, "grid: no Tabs button or no card (not reached)") }
+    }
+
+    /// Opens the tab grid, waits, and picks `tab`'s card (by its title, else by its place).
+    @MainActor
+    private func throughGrid(_ app: XCUIApplication, to tab: Tab, wait seconds: TimeInterval = 1) -> Bool {
+        let button = app.buttons["Tabs"].firstMatch
+        guard button.waitForExistence(timeout: 5), button.isHittable else { return false }
+        button.tap()
         pause(seconds)
-        let card = app.buttons.matching(NSPredicate(format: "label ENDSWITH ', tab'")).firstMatch
-        if card.waitForExistence(timeout: 5), card.isHittable {
-            card.tap()
-        } else {
-            note(.bottom, "grid: no card to tap")
+        let cards = app.buttons.matching(NSPredicate(format: "label ENDSWITH ', tab'"))
+        var card: XCUIElement?
+        if cards.firstMatch.waitForExistence(timeout: 8) {
+            let all = cards.allElementsBoundByIndex
+            card = all.first { !tab.label.isEmpty && $0.label.hasPrefix(tab.label) } ?? (all.count > tab.index ? all[tab.index] : all.first)
+        }
+        guard let card, card.isHittable else {
             let done = app.buttons["tabs.overview.done"].firstMatch
             if done.exists { done.tap() }
+            return false
         }
+        card.tap()
+        return true
+    }
+
+    private struct Tab {
+        var id: String
+        var label: String
+        var index: Int
+    }
+
+    private var chatTab: Tab?
+    private var otherTab: Tab?
+    private var tabRoute: String?
+
+    /// The chat's tab (the selected chip) and another one of its workspace.
+    @MainActor
+    private func readTabs(_ app: XCUIApplication) {
+        let chips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex
+        chatTab = nil
+        otherTab = nil
+        tabRoute = nil
+        guard !chips.isEmpty else { return }
+        let selected = chips.firstIndex { $0.isSelected } ?? 0
+        func tab(_ index: Int) -> Tab { Tab(id: chips[index].identifier, label: chips[index].label, index: index) }
+        chatTab = tab(selected)
+        otherTab = chips.indices.first { $0 != selected }.map(tab)
     }
 
     @MainActor
@@ -233,6 +309,7 @@ final class ChatInsetShiftUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_STRESS_TABS"] = "2"
         // The chat's shift recorder runs (it posts what the probe sums).
         app.launchEnvironment["CMUX_MOBILE_CHAT_SHIFTS"] = "1"
+        if let plant = Self.plant { app.launchEnvironment["CMUX_MOBILE_CHAT_SHIFT_PLANT"] = plant }
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces",
                                 "-cmuxMobile.settings.appearance", "dark", "-cmux-mobile-kbd-pin-trace",
@@ -262,6 +339,7 @@ final class ChatInsetShiftUITests: XCTestCase {
         let chip = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.t-stress'")).element(boundBy: 0)
         if chip.waitForExistence(timeout: 5), chip.isHittable { chip.tap() }
         pause(4)
+        readTabs(app)
         if dismissKeyboardIntroIfShown(app) { pause(1) }
         return true
     }
@@ -354,7 +432,8 @@ final class ChatInsetShiftUITests: XCTestCase {
                             d("pl"), d("pl", 1), d("pl", 2), d("pl", 3), d("pl", 4), d("pl", 5), d("pl", 6), d("pl", 7), d("pl", 8), d("plw")))
         parts.append(String(format: "rest moves %.0f of %.0f largest %@", d("rsm"), d("rsf"), b.text("rsmax") ?? "-"))
         parts.append(String(format: "open moves %.0f of %.0f largest %@", d("osm"), d("osf"), b.text("osmax") ?? "-"))
-        parts.append(String(format: "snaps %.0f fit %.0f", d("fss"), d("fit")))
+        parts.append(String(format: "snaps %.0f fit %.0f planted %.0f", d("fss"), d("fit"), d("plant")))
+        parts.append(String(format: "t %.1f-%.1f", a.value("t") ?? 0, b.value("t") ?? 0))
         parts.append("reader \(a.text("rr") ?? "-") -> \(b.text("rr") ?? "-")")
         parts.append(String(format: "edge %+.1f", (b.value("ca") ?? 0) - (a.value("ca") ?? 0)))
         if d("she") > 0 { parts.append("last \(b.text("shlog") ?? "-")") }
@@ -377,7 +456,10 @@ final class ChatInsetShiftUITests: XCTestCase {
         summary.name = "inset-shift-\(scenario.replacingOccurrences(of: " ", with: "-")).txt"
         summary.lifetime = .keepAlways
         add(summary)
-        XCTAssertFalse(lines.isEmpty, "no step was measured")
+        XCTAssertFalse(lines.isEmpty, "\(scenario): no step was measured")
+        attachTrace()
+        lines = []
+        tracePath = nil
         app.terminate()
     }
 
@@ -413,12 +495,14 @@ final class ChatInsetShiftUITests: XCTestCase {
     private func attachTrace() {
         guard let tracePath, let trace = try? String(contentsOfFile: tracePath, encoding: .utf8) else { return }
         // The whole trace is one line a frame: the events and the frames around them are what a reader needs.
-        let kept = trace.split(separator: "\n").filter { $0.contains(" ev=") }.suffix(4000).joined(separator: "\n")
+        let kept = trace.split(separator: "\n").filter { $0.contains(" ev=") }.suffix(6000).joined(separator: "\n")
         let attachment = XCTAttachment(string: kept)
         attachment.name = "inset-shift-events-\(scenario.replacingOccurrences(of: " ", with: "-")).txt"
         attachment.lifetime = .keepAlways
         add(attachment)
-        let whole = XCTAttachment(string: String(trace.suffix(6_000_000)))
+        // The frames themselves of each arm's first launch only (megabytes each).
+        guard round == 1 else { return }
+        let whole = XCTAttachment(string: String(trace.suffix(4_000_000)))
         whole.name = "inset-shift-trace-\(scenario.replacingOccurrences(of: " ", with: "-")).txt"
         whole.lifetime = .keepAlways
         add(whole)

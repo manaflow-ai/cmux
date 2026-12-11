@@ -75,5 +75,6 @@ extension DevSwitches {
         .chatOpenWarm,
         .chatComposerLayout,
         .shellTabBarApply,
+        .chatForegroundLand,
     ]
 }

@@ -310,6 +310,7 @@ final class KeyboardPinTrace: NSObject {
         }
         lastKeyboardTop = keyboardTop
         lastComposerTop = composerTop
+        parts.append("gc=" + Self.glassCards(in: window))
         parts.append(indicatorReading(in: window))
         let line = parts.joined(separator: " ")
         // Built in parts: one array literal of all of them took the type checker past its limit.
@@ -546,6 +547,27 @@ final class KeyboardPinTrace: NSObject {
 
     /// The composer field to follow: the first responder if a composer has
     /// it, else the lowest visible composer field.
+    /// The wide glass cards in the lower half of the window as drawn (the composer's card among
+    /// them, whichever stack draws it): `<top>:<bottom>` each, top to bottom, at most four. The
+    /// composer's own edge on screen, where `ct` is derived from the keyboard (a workspace tab).
+    static func glassCards(in window: UIWindow) -> String {
+        var found: [CGRect] = []
+        func walk(_ view: UIView) {
+            guard !view.isHidden, view.alpha > 0.01 else { return }
+            if view.bounds.width > 300, view.bounds.height > 20, view.bounds.height < 400,
+               NSStringFromClass(type(of: view)).contains("Glass") {
+                let rect = MobileKeyboardProbe().onScreen(view, in: window)
+                if rect.midY > window.bounds.midY { found.append(rect) }
+                return
+            }
+            for sub in view.subviews { walk(sub) }
+        }
+        walk(window)
+        guard !found.isEmpty else { return "-" }
+        return found.sorted { $0.minY < $1.minY }.prefix(4)
+            .map { String(format: "%.1f:%.1f", Double($0.minY), Double($0.maxY)) }.joined(separator: ";")
+    }
+
     static func composerField(in window: UIWindow) -> UIView? {
         var found: [UIView] = []
         func walk(_ view: UIView) {

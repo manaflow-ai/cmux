@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
+import CmuxMobileModel
 import CmuxMobileSupport
 import CmuxSpinner
 import QuartzCore
@@ -205,6 +206,16 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// after it is first placed there (its rows are measured into place as it opens, I36), and after
     /// every row is laid out again at another width or text size (`ChatFollowChase.openSeconds`).
     private var landsAtOnceUntil: CFTimeInterval = 0
+    /// The app is in the background, and when it last came back (`devswitch.chat.foregroundLand`).
+    private var appInBackground = false
+    private var appCameBackAt: CFTimeInterval = 0
+    /// After the app comes back, the system's own opening still covers the page for about this long.
+    private static let foregroundLandSeconds: CFTimeInterval = 0.5
+    /// `chat.foregroundLand` at `atOnce`: nobody watched the rows that came while the app was away.
+    private var landsBackFromBackground: Bool {
+        guard appInBackground || CACurrentMediaTime() - appCameBackAt < Self.foregroundLandSeconds else { return false }
+        return DevSwitch.chatForegroundLand.current() == "atOnce"
+    }
     private var lastBoundsSize = CGSize.zero
     /// The last chase frame's motion (`chatPinMotion`).
     private var lastChaseMotion: ChatFollowMotion = .none
@@ -527,6 +538,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(keyboardWillChangeFrame(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        center.addObserver(self, selector: #selector(appWentToBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(appComesBack), name: UIApplication.willEnterForegroundNotification, object: nil)
         surface.scroller = self
         surface.stackHeightFrame = { [weak self] in self?.stackHeightFrame($0) }
         if let height = surface.drawnStackHeight { stackHeightFrame(height) }
@@ -809,10 +822,11 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // Mounted beside the tab on screen, or just back from there with two seconds of the
             // stream to take in: nobody watched those rows come.
             || surface.pageOffScreen || CACurrentMediaTime() - surface.pageShownAt < 0.25
+            || landsBackFromBackground
         if landsAtOnce, chase?.mode != .jump {
             stopChase()
             #if DEBUG
-            notePlace(view.window == nil || surface.pageOffScreen ? "landHidden" : "land", by: target - y)
+            notePlace(view.window == nil || surface.pageOffScreen || appInBackground ? "landHidden" : "land", by: target - y)
             #endif
             return target
         }
@@ -889,6 +903,17 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     }
 
     // MARK: Follow motion
+
+    @objc private func appWentToBackground() {
+        appInBackground = true
+    }
+
+    @objc private func appComesBack() {
+        appInBackground = false
+        appCameBackAt = CACurrentMediaTime()
+        // A chase left in flight, or rows that came in with no layout pass since: one pass lands them.
+        if isViewLoaded, positionedInitially, surface.following, landsBackFromBackground { view.setNeedsLayout() }
+    }
 
     private func landAtOnceForAWhile() {
         landsAtOnceUntil = CACurrentMediaTime() + ChatFollowChase.openSeconds
