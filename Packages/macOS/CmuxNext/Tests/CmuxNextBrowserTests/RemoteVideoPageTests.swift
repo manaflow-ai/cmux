@@ -4,12 +4,13 @@ import AVFoundation
 import Foundation
 import Network
 import Testing
+import CmuxNextTestSupport
 
 /// ask-76f83a7020 (Leo: "id like to be able to watch .mp4s direclty in cmux next"): a web .mp4
 /// whose server sends it as a generic file, as raw.githubusercontent.com sends the nightly reel
 /// (`application/octet-stream`, `nosniff`), plays in the WebKit tab at its own address instead of
 /// downloading. Runs a real WebKit page against a local server that answers range requests.
-@MainActor @Suite(.serialized, .timeLimit(.minutes(2))) struct RemoteVideoPageTests {
+@MainActor @Suite(.closesItsWindows, .serialized, .timeLimit(.minutes(2))) struct RemoteVideoPageTests {
     @Test func aVideoSentAsAGenericFilePlaysInTheTab() async throws {
         let server = try await VideoServer.start(video: try await Self.makeVideo())
         defer { server.stop() }
@@ -68,7 +69,7 @@ import Testing
         try await Self.until("the posted video downloads") { intents.downloaded }
     }
 
-    /// A local .mp4 opened in a WebKit tab (the CEF tab hands it off here) plays, and does not end
+    /// A local .mp4 opened in a WebKit tab plays, and does not end
     /// in WebKit's "Plug-in handled load" error page. Fails on a tab that cancels the navigation.
     @Test func aLocalVideoPlaysInTheWebKitTab() async throws {
         let video = FileManager.default.temporaryDirectory

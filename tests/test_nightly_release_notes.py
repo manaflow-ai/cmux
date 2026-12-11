@@ -13,6 +13,8 @@ import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import nightly_workflow_text as workflow_text  # noqa: E402
 SPEC = importlib.util.spec_from_file_location(
     "nightly_release_notes", ROOT / "scripts/ci/nightly_release_notes.py"
 )
@@ -181,6 +183,10 @@ class CollectionTests(unittest.TestCase):
 
         def graphql(query):
             calls.append(query)
+            if "pullRequests(" not in query:
+                # The details query: one aliased pullRequest per picked PR.
+                known = {pr["number"]: pr for nodes, _ in pages for pr in nodes}
+                return {f"pr{n}": known[int(n)] for n in re.findall(r"pr(\d+): pullRequest\(number: \1\)", query)}
             after = re.search(r'after: "([^"]+)"', query)
             index = int(after.group(1)) if after else 0
             nodes, more = pages[index]
@@ -224,15 +230,57 @@ class CollectionTests(unittest.TestCase):
                              [([self.merged(20, "f" * 40, updated="2026-10-07T00:00:00Z")], True),
                               ([expected], False)])
         self.assertEqual(NOTES.collect_prs(github, BASE, HEAD, "main"), [expected])
-        self.assertEqual(len(github.calls), 2)
+        self.assertEqual(sum("pullRequests(" in call for call in github.calls), 2)
 
-    def test_stops_paging_a_day_before_the_base_commit(self):
+    def test_stops_paging_an_hour_before_the_base_commit(self):
         sha = "c" * 40
         github = self.github([self.compare(sha)],
-                             [([self.merged(20, "f" * 40, updated="2026-10-04T00:00:00Z")], True),
+                             [([self.merged(20, "f" * 40, updated="2026-10-05T10:59:00Z")], True),
                               ([self.merged(10, sha)], False)])
         self.assertEqual(NOTES.collect_prs(github, BASE, HEAD, "main"), [])
         self.assertEqual(len(github.calls), 1)
+
+    def test_pages_through_the_hour_of_clock_skew_slack(self):
+        sha = "c" * 40
+        expected = self.merged(10, sha)
+        github = self.github([self.compare(sha)],
+                             [([self.merged(20, "f" * 40, updated="2026-10-05T11:30:00Z")], True),
+                              ([expected], False)])
+        self.assertEqual(NOTES.collect_prs(github, BASE, HEAD, "main"), [expected])
+
+    def test_pages_pick_light_and_details_are_read_for_the_picked_prs_only(self):
+        first, second = "c" * 40, "d" * 40
+        picked = [self.merged(10, first), self.merged(11, second)]
+        github = self.github([self.compare(first, second)],
+                             [([picked[0], self.merged(12, "e" * 40)], True), ([picked[1]], False)])
+        self.assertEqual(NOTES.collect_prs(github, BASE, HEAD, "main"), picked)
+        pages, details = github.calls[:2], github.calls[2:]
+        for page in pages:
+            self.assertIn("first: 100", page)
+            self.assertNotIn("files(", page)
+            self.assertNotIn("labels(", page)
+        self.assertEqual(len(details), 1)
+        self.assertIn("pr10: pullRequest(number: 10)", details[0])
+        self.assertIn("pr11: pullRequest(number: 11)", details[0])
+        self.assertNotIn("pr12:", details[0])
+        self.assertIn("files(first: 30)", details[0])
+
+    def test_details_are_read_in_batches(self):
+        shas = [f"{n:040x}" for n in range(1, 121)]
+        picked = [self.merged(n, sha) for n, sha in enumerate(shas, start=1)]
+        github = self.github([self.compare(*shas)], [(picked, False)])
+        self.assertEqual(len(NOTES.collect_prs(github, BASE, HEAD, "main")), 120)
+        self.assertEqual(len(github.calls), 1 + -(-len(shas) // NOTES.PR_DETAIL_BATCH))
+
+    def test_a_picked_pr_without_details_fails_into_the_fallback(self):
+        sha = "c" * 40
+        github = Mock(repo=REPO)
+        github.rest.side_effect = [self.compare(sha)]
+        pages = iter([{"pullRequests": {"pageInfo": {"hasNextPage": False, "endCursor": None},
+                                        "nodes": [self.merged(10, sha)]}}, {}])
+        github.graphql.side_effect = lambda query: next(pages)
+        with self.assertRaisesRegex(RuntimeError, "no details"):
+            NOTES.collect_prs(github, BASE, HEAD, "main")
 
     def test_a_branch_without_merged_prs_costs_one_query(self):
         github = self.github([self.compare(*[f"{n:040x}" for n in range(1, 1700)], total=1699)], [([], False)])
@@ -287,6 +335,26 @@ class CollectionTests(unittest.TestCase):
             sleep.assert_not_called()
 
 
+class DetailQuerySizeTests(unittest.TestCase):
+    def test_every_connection_bound_is_numeric_and_small(self):
+        # Run 45858610960 (main) timed out on a 100-label/100-file query.
+        bounds = {name: int(re.search(name + r"\(first: (\d+)", NOTES.PR_FIELDS).group(1)) for name in ("labels", "files")}
+        self.assertEqual(bounds, {"labels": 20, "files": 30})
+        self.assertLessEqual(NOTES.PR_DETAIL_BATCH, 10)
+
+    def test_a_call_label_past_the_first_label_page_is_found(self):
+        pr = {**pull_request(10, "fix: x"), "labels": {"pageInfo": {"hasNextPage": True, "endCursor": "l2"},
+                                                        "nodes": [{"name": f"area-{n}"} for n in range(20)]}}
+        github = Mock(repo=REPO)
+        github.graphql.side_effect = [
+            {"pr10": pr},
+            {"pr": {"labels": {"pageInfo": {"hasNextPage": False}, "nodes": [{"name": "default-call"}]}}},
+        ]
+        [found] = NOTES.pr_details(github, "repository(owner: \"o\", name: \"n\")", [10])
+        self.assertEqual(NOTES.category(found), "Changed defaults")
+        self.assertIn('after: "l2"', github.graphql.call_args.args[0])
+
+
 class AppcastTests(unittest.TestCase):
     def write_feeds(self, directory, build="102"):
         for name in APPCASTS:
@@ -319,6 +387,22 @@ class AppcastTests(unittest.TestCase):
                     self.assertEqual(items[0].findtext("title"), old_items[0].findtext("title"))
                     self.assertEqual(items[0].find("enclosure").attrib, old_items[0].find("enclosure").attrib)
                     self.assertEqual(ET.tostring(items[1]), ET.tostring(old_items[1]))
+
+    def test_the_item_names_its_span_and_its_pull_requests(self):
+        """The feed item says which PRs it carries (Leo 2026-11-26: "do we display which prs go into which
+        nightly"): the commit it starts after and the PR numbers, newest first, beside its sourceCommit."""
+        cmux = "https://cmux.com/xml-namespaces/cmux"
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            self.write_feeds(directory)
+            for _ in range(2):  # a rerun replaces the elements, never adds a second copy
+                NOTES.update_appcasts(directory, "102", "Fresh notes", feeds=APPCASTS,
+                                      since=BASE, pull_requests=[705, 701])
+            for name in APPCASTS:
+                items = ET.parse(directory / name).getroot().findall("channel/item")
+                self.assertEqual([e.text for e in items[0].iter(f"{{{cmux}}}sinceCommit")], [BASE])
+                self.assertEqual([e.text for e in items[0].iter(f"{{{cmux}}}pullRequests")], ["705 701"])
+                self.assertEqual(list(items[1].iter(f"{{{cmux}}}pullRequests")), [])
 
     def test_the_arm64_only_track_updates_its_one_feed(self):
         """nightly-next publishes only the arm64 variant: one feed, and a missing one still fails."""
@@ -444,7 +528,7 @@ class WorkflowTests(unittest.TestCase):
         # A nightly-next run is a push to the nightly-next branch, but its PRs
         # merge into feat-cmux-next: with github.ref_name every publish listed
         # 0 PRs (run 37611677848).
-        workflow = (ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        workflow = workflow_text.write_out_step_aliases((ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))
         step = workflow[workflow.index("- name: Prepare nightly release notes and appcast summaries"):]
         step = step[:step.index("\n      - name:", 1)]
         branch = re.search(r"NOTES_BRANCH: (.+)", step).group(1)
@@ -458,10 +542,12 @@ class WorkflowTests(unittest.TestCase):
         # so the job was cancelled mid-upload and left partial release assets.
         # The notes step has its own bound, well inside the job's, so a slow
         # notes run fails before any asset is uploaded.
-        workflow = (ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8")
+        workflow = workflow_text.write_out_step_aliases((ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))
         job = workflow[workflow.index("\n  publish-nightly:\n"):]
         job = job[:re.search(r"\n  [A-Za-z0-9_-]+:\n", job[1:]).start() + 1]
-        job_timeout = int(re.search(r"^    timeout-minutes: (\d+)$", job, re.M).group(1))
+        # One-mini mode adds room for glaeda's capacity wait (tests/test_nightly_mini_gate_timeouts.py);
+        # the smaller limit, the mode off, is the one that must hold.
+        job_timeout = min(int(n) for n in re.findall(r"\b\d+\b", re.search(r"^    timeout-minutes: (.+)$", job, re.M).group(1)))
         step = job[job.index("- name: Prepare nightly release notes and appcast summaries"):]
         step = step[:step.index("\n      - name:", 1)]
         bound = re.search(r"^        timeout-minutes: (\d+)$", step, re.M)

@@ -34,7 +34,7 @@ await requireBrowserLane("composer-plus-menu-polish.browser.test.ts", async () =
     picker: {
       entry: "agent-pane.composer",
       variant: "add-menu",
-      popup: ".acpmux-composer-plus .acpmux-menu",
+      popup: ".acpmux-composer-plus.acpmux-menu",
       width: 400,
     },
   } as const;
@@ -131,8 +131,9 @@ await requireBrowserLane("composer-plus-menu-polish.browser.test.ts", async () =
   });
 
   // A pane short enough that each menu's rows scroll: the palette's list under its search field,
-  // the Picker's popup itself (max-height 50vh).
-  const SHORT: Record<Menu, number> = { palette: 320, picker: 420 };
+  // the Picker's popup itself. The + popup takes the room the pane has above or below + (up to
+  // 520px, styles.css), not half the window, so its rows scroll only once that room runs out.
+  const SHORT: Record<Menu, number> = { palette: 320, picker: 320 };
   for (const menu of ["palette", "picker"] as const)
     test(`the ${menu} +: rows fade at the edges they scroll under, and a search field never fades`, async () => {
       const page = await opened(menu, SHORT[menu]);
@@ -141,13 +142,15 @@ await requireBrowserLane("composer-plus-menu-polish.browser.test.ts", async () =
           const scrolls = (node: Element) => node.scrollHeight > node.clientHeight + 1;
           // Whichever box scrolls the rows: the list under the search field, or the popup itself.
           const list = popup.querySelector<HTMLElement>("[role=listbox]");
-          const scroller = list && scrolls(list) ? list : popup;
+          // The popup's own rows scroll in its glass shell's inner viewport (ui/Menu.tsx).
+          const viewport = popup.querySelector<HTMLElement>(":scope > .ui-popup-scroll") ?? popup;
+          const scroller = list && scrolls(list) ? list : viewport;
           scroller.setAttribute("data-test-scroller", "");
           const input = popup.querySelector("input");
           const masked = (node: Element | null): boolean =>
             !!node && (getComputedStyle(node).maskImage !== "none" || masked(node.parentElement));
           return {
-            scroller: scroller === popup ? "popup" : "list",
+            scroller: scroller === list ? "list" : "popup",
             scrolls: scrolls(scroller),
             top: scroller.hasAttribute("data-fade-top"),
             bottom: scroller.hasAttribute("data-fade-bottom"),

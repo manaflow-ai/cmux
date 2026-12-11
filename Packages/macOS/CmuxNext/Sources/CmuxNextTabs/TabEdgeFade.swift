@@ -10,6 +10,11 @@ import QuartzCore
     let mask = CAGradientLayer()
     /// Edges whose fade is shown or fading in (`update`).
     private(set) var edges: (leading: Bool, trailing: Bool) = (false, false)
+    /// The strip starts after a field in its row (``PaneTabRowFieldRow/followsField(_:)``).
+    private var followsField: Bool { strip.map { PaneTabRowFieldRow.followsField($0) } ?? false }
+    /// What the strip keeps before a tab it brings into view at its leading edge; nil: the fade's length.
+    var leadingMargin: CGFloat? { followsField ? 0 : nil }
+    private var generation = 0
 
     init(strip: TabStripView) {
         self.strip = strip
@@ -28,11 +33,15 @@ import QuartzCore
         guard let strip else { return }
         let fadeMask = mask, tabsClip = strip.tabsClip
         let width = strip.viewportWidth
-        let edges = width > 0
+        var edges = width > 0
             ? TabScrollMath.fadedEdges(offset: strip.scrollOffset, contentWidth: strip.result.contentWidth, viewportWidth: width)
             : (leading: false, trailing: false)
         // The leading fade starts after the fixed pinned band, which never fades.
         let band = min(strip.scrollMapping.band, width)
+        // After a field, a tab that starts at the edge is whole: the fade would dim it and soften no cut.
+        if followsField, edges.leading, strip.result.slots.contains(where: { (band == 0 || !$0.isPinned) && abs($0.x - band - strip.scrollOffset) < 0.5 }) {
+            edges.leading = false
+        }
         let fade = min(strip.metrics.scrollFadeWidth, max(0, width - band) / 2) / max(width, 1)
         let start = band / max(width, 1)
         fadeMask.frame = tabsClip.bounds
@@ -41,20 +50,24 @@ import QuartzCore
         let wasFaded = self.edges.leading || self.edges.trailing
         let isFaded = edges.leading || edges.trailing
         self.edges = edges
+        generation += 1
+        let gen = generation
         let opaque = NSColor.black.cgColor
         let clear = NSColor.clear.cgColor
         let colors = [opaque, opaque, edges.leading ? clear : opaque, opaque, opaque, edges.trailing ? clear : opaque]
-        if isFaded, tabsClip.layer?.mask !== fadeMask { tabsClip.layer?.mask = fadeMask }
-        let animates = strip.window != nil && (wasFaded || isFaded) && !Motion.isLiveResizing // in a live resize the edge follows at once
+        let hadMask = tabsClip.layer?.mask === fadeMask
+        if isFaded, !hadMask { tabsClip.layer?.mask = fadeMask }
+        let animates = strip.window != nil && (wasFaded || isFaded) && !Motion.isLiveResizing(strip.window) // in a live resize of its window the edge follows at once
         CATransaction.begin()
         CATransaction.setMainCompletion { [weak self] in
-            guard let self, let strip = self.strip, !(self.edges.leading || self.edges.trailing) else { return }
+            guard let self, self.generation == gen, let strip = self.strip, !(self.edges.leading || self.edges.trailing) else { return }
             if strip.tabsClip.layer?.mask != nil { strip.tabsClip.layer?.mask = nil }
         }
         if animates {
             // A freshly installed mask starts from fully opaque, not from
             // the colors it had when it came off.
-            Motion.tabs.set(fadeMask, "colors", to: colors, fade: .hover, from: wasFaded ? nil : Array(repeating: opaque, count: colors.count))
+            let opaqueColors = Array(repeating: opaque, count: colors.count)
+            Motion.tabs.set(fadeMask, "colors", to: colors, fade: .hover, from: hadMask ? nil : opaqueColors)
         } else {
             fadeMask.removeAnimation(forKey: "colors")
             Motion.tabs.transaction(nil) { fadeMask.colors = colors }

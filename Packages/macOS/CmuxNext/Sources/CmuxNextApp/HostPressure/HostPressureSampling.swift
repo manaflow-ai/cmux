@@ -1,12 +1,11 @@
 import AppKit
 import os
 
-/// When a window's host pressure indicator samples the host (cmux#22662: a new dev
-/// surface ships off). It samples only while the Debug Settings toggle
-/// `hostPressure.enabled` is on and its window can be seen: in a window, not
-/// minimized, and not fully occluded (hidden app, another Space, covered).
+/// When a window's host pressure indicator samples the host: only while `hostPressure.enabled`
+/// (off by default) is on and its window can be seen: in a window, not minimized, and not
+/// fully occluded (hidden app, another Space, covered).
 /// Everything else (toggle off, hidden, minimized, occluded, closed) means no
-/// subscription, so no service, no monitor, no 15 s timer and no reads.
+/// subscription, so no service, no monitor, no memory pressure source and no reads.
 @MainActor struct HostPressureSampling: Equatable {
     var enabled: Bool
     var windowVisible: Bool
@@ -33,7 +32,7 @@ import os
 /// One window's subscription to the app's `HostPressureService`. `cancel()` ends it at once;
 /// a subscription released without one (its indicator freed off the main thread, where the
 /// indicator's deinit cannot touch main-actor state) ends on the main actor instead, so a
-/// window never leaves a subscriber behind that would keep the monitor's timer running.
+/// window never leaves a subscriber behind that would keep the monitor running.
 nonisolated final class HostPressureSubscription: Sendable {
     let service: HostPressureService
     private let live = OSAllocatedUnfairLock(initialState: true)

@@ -12,7 +12,7 @@ import Testing
        .timeLimit(.minutes(2)), .liveDaemon)
 struct BranchStaleAttachTargetTests {
     @Test func aTargetFromBeforeTheDaemonRestartedAttachesToTheSameTerminal() async throws {
-        let h = try await BranchDaemonHarness.start()
+        let h = try await BranchDaemonHarness.start(daemonEnvironment: TerminalHosts.daemonEnvironment())
         defer { try? FileManager.default.removeItem(at: h.root) }
         guard h.identity.supports("attach-identity-v1"),
               h.identity.supports(DaemonCapability.endTerminalsKeepLayout.rawValue),
@@ -41,7 +41,7 @@ struct BranchStaleAttachTargetTests {
         let base = ProcessInfo.processInfo.environment
         let launcher = DaemonLauncher(
             configuration: .init(binary: binary, session: h.session, stateDirectory: h.root.appendingPathComponent("state")),
-            environment: { LoginEnvironment.shared.daemonEnvironment(login: nil, base: base, overrides: [:]) })
+            environment: { TerminalHosts.daemonEnvironment(base: base) })
         _ = try await launcher.ensure()
         let next = DaemonConnection(configuration: BranchDaemonHarness.configuration(), endpointProvider: launcher.endpointProvider)
         let identity = try await next.start()
@@ -50,8 +50,11 @@ struct BranchStaleAttachTargetTests {
         defer { storeTask.cancel() }
         do {
             #expect(identity.generation != stale.generation, "the restart kept the generation")
-            let relaunched = try await next.relaunchKeptTabs()
-            #expect(relaunched.relaunched == 1 && relaunched.failures.isEmpty, "\(relaunched.failures)")
+            // The kept shell starts on its workspace's first show (`wakeParkedTabs`: `restart-tab`).
+            let kept = try #require(try await next.listWorkspaces().workspaces.flatMap(\.screens).flatMap(\.panes)
+                .flatMap(\.tabs).first { $0.tabResourceID?.rawValue == tabResource })
+            #expect(kept.dead && kept.relaunch?.onShow == true, "\(kept)")
+            _ = try await next.request(RestartTabRequest(surface: kept.surface))
             try await store.waitUntil("the kept tab runs again", timeout: .seconds(20)) {
                 store.tab(idOrResource: tabResource).map { !$0.dead && $0.terminalState == .running } ?? false
             }

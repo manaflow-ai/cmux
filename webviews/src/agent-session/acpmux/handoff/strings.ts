@@ -26,12 +26,12 @@ const HANDOFF_KEYS = {
   returnSource: "handoff.returnSource",
   discard: "handoff.discard",
   saving: "handoff.saving",
+  // retry-prompt-ok: ReviewMessage.tsx's Reload saved review drops the person's unsaved edits.
   reload: "handoff.reload",
   coverage: "handoff.coverage",
   source: "handoff.source",
   target: "handoff.target",
   nativePolicy: "handoff.nativePolicy",
-  unverified: "handoff.unverified",
   unverifiedDetail: "handoff.unverifiedDetail",
   reviewContext: "handoff.reviewContext",
   tooLarge: "handoff.tooLarge",

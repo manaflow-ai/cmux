@@ -2,8 +2,8 @@
 // border hunt). #20303 gave the card an inset text-color rim that ignored appearance.borders = none,
 // and the permission cards a .5px border:
 //   - each keeps one thin Liquid Glass-like rim (Leo: don't strip it to zero): the composer card's
-//     resting edge is the --acpmux-composer-edge hairline (one inset layer), a permission card's a
-//     .5px border (no inset layer);
+//     resting edge is the --acpmux-composer-edge hairline (one inset layer), a permission card's
+//     one thin edge (Unified C2: the ask Surface's glass ring);
 //   - under appearance.borders = none (`data-borders="none"` on the root) neither surface draws
 //     a visible edge at rest: every inset layer and border is clear.
 // Their drop shadows are the shared elevation scale's, which subtle-elevation.test.ts owns; this
@@ -56,7 +56,10 @@ await requireBrowserLane("composer-edges.test.ts", async () => {
     return {
       shadows: layers.map((layer) => {
         const lengths = [...layer.replace(/\([^)]*\)/g, "").matchAll(/(-?[\d.]+)px/g)].map((match) => Number(match[1]));
-        return { inset: /\binset\b/.test(layer), alpha: alpha(layer), ring: (lengths[3] ?? 0) !== 0 };
+        // A ring is crisp: a spread and no blur. The glass material's blurred highlights
+        // (glass.css, GLASS MATERIAL) are soft light, not an edge.
+        const ring = (lengths[3] ?? 0) !== 0 && (lengths[2] ?? 0) === 0;
+        return { inset: /\binset\b/.test(layer), alpha: alpha(layer), ring };
       }),
       border: { width: parseFloat(style.borderTopWidth) || 0, alpha: alpha(style.borderTopColor) },
     };
@@ -120,7 +123,8 @@ await requireBrowserLane("composer-edges.test.ts", async () => {
       name: "permission card",
       entry: "agent-pane.permission-panel",
       variant: "pending",
-      selector: ".acpmux-permission-surface",
+      // Unified C2: the panel's ask is a Surface of role "ask" (ui/surface), no longer .acpmux-permission-surface.
+      selector: ".acpmux-permission-panel .acpmux-permission-ask",
     },
   ];
 
@@ -143,20 +147,23 @@ await requireBrowserLane("composer-edges.test.ts", async () => {
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     const measured = await page.evaluate(edges, ".acpmux-composer-box");
     await page.close();
-    // The ring is the inset layer with a spread. The glass's light rim (#24593, composerStates.css
+    // The ring is the crisp inset layer with a spread. The glass's light rim (#24593, composerStates.css
     // --acpmux-composer-rim) adds a top and a bottom line with no spread: lighting, not an edge.
     const rims = measured.shadows.filter((layer) => layer.inset && layer.ring);
     expect(rims).toHaveLength(1);
     expect(rims[0]!.alpha).toBeGreaterThan(0);
   });
 
-  test("permission card: one .5px hairline by default", async () => {
-    const page = await open("agent-pane.permission-panel", "pending", ".acpmux-permission-surface");
-    const measured = await page.evaluate(edges, ".acpmux-permission-surface");
+  test("permission card: one hairline edge by default", async () => {
+    const selector = ".acpmux-permission-panel .acpmux-permission-ask";
+    const page = await open("agent-pane.permission-panel", "pending", selector);
+    const measured = await page.evaluate(edges, selector);
     await page.close();
-    expect(measured.border.width).toBeGreaterThan(0);
-    expect(measured.border.width).toBeLessThanOrEqual(1);
-    expect(measured.border.alpha).toBeGreaterThan(0);
-    expect(measured.shadows.filter((layer) => layer.inset)).toEqual([]);
+    // Unified C2: the ask is a Surface, whose stroke is the glass's ring (ui/surface/surface.css
+    // --glass-edge). One thin edge either way: a border of 1px at most, or one inset ring, never both.
+    const rims = measured.shadows.filter((layer) => layer.inset && layer.ring && layer.alpha > 0);
+    const border = measured.border.width > 0 && measured.border.alpha > 0;
+    expect(Number(border) + rims.length).toBe(1);
+    if (border) expect(measured.border.width).toBeLessThanOrEqual(1);
   });
 });

@@ -6,7 +6,9 @@ use std::time::Duration;
 use bytes::Bytes;
 use cmux_relay::{Relay, RelayConfig};
 use cmux_remote::client::WorkspaceClient;
-use cmux_remote::connection::{ClientConnection, ClientConnectionConfig, ReconnectPolicy};
+use cmux_remote::connection::{
+    ClientConnection, ClientConnectionConfig, ReconnectPolicy, RedialBudget,
+};
 use cmux_remote::crypto::{ClientAuthMode, StaticIdentity};
 use cmux_remote::identity::AuthDatabase;
 use cmux_remote::observability::{ConnectionState, TransportPathKind};
@@ -340,8 +342,15 @@ async fn native_relay_resumes_real_daemon_services_after_live_tunnel_carrier_los
                             full_jitter: false,
                             heartbeat_interval: Some(Duration::from_millis(20)),
                             heartbeat_timeout: Duration::from_millis(50),
+                            suspect_after: None,
                             maximum_attempts: Some(100),
                             maximum_duration: None,
+                            attempts_per_recovery: 3,
+                            // Real-clock fixture: redial as fast as its delays allow.
+                            redial_budget: RedialBudget {
+                                capacity: 1_000,
+                                refill_interval: Duration::from_millis(1),
+                            },
                         },
                     },
                 )
@@ -561,8 +570,15 @@ async fn native_relay_recovers_after_every_carrier_is_dropped() {
                 full_jitter: false,
                 heartbeat_interval: Some(Duration::from_millis(20)),
                 heartbeat_timeout: Duration::from_millis(50),
+                suspect_after: None,
                 maximum_attempts: Some(20),
                 maximum_duration: None,
+                attempts_per_recovery: 3,
+                // Real-clock fixture: redial as fast as its delays allow.
+                redial_budget: RedialBudget {
+                    capacity: 1_000,
+                    refill_interval: Duration::from_millis(1),
+                },
             },
         },
     )
@@ -738,8 +754,15 @@ async fn native_relay_recovers_concurrent_clients_and_persistent_streams() {
                             full_jitter: false,
                             heartbeat_interval: Some(Duration::from_millis(500)),
                             heartbeat_timeout: Duration::from_millis(1_500),
+                            suspect_after: None,
                             maximum_attempts: None,
                             maximum_duration: None,
+                            attempts_per_recovery: 3,
+                            // Real-clock fixture: redial as fast as its delays allow.
+                            redial_budget: RedialBudget {
+                                capacity: 1_000,
+                                refill_interval: Duration::from_millis(1),
+                            },
                         },
                     },
                 )
@@ -765,7 +788,11 @@ async fn native_relay_recovers_concurrent_clients_and_persistent_streams() {
                 workspace_clients.push(workspace);
             }
 
-            proxy.wait_for_active(36).await;
+            // Every carrier is up: the daemon's control socket, two per lane (5 clients' three
+            // `Auto` lanes) and the daemon's three waiting Standbys (`STANDBY_SOCKETS`). A lane
+            // `cmux-relay` pairs inline is the client's own socket and a Standby; one on the
+            // circuit route is a socket at each end, plus its client's shared control socket.
+            proxy.wait_for_active(1 + 5 * 3 * 2 + 3).await;
             registration.shutdown().await;
             proxy.drop_all();
             tokio::time::sleep(Duration::from_millis(150)).await;

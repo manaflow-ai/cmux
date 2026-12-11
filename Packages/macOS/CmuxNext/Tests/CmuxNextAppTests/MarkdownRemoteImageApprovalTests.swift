@@ -1,6 +1,8 @@
+import CmuxNextFiles
 @testable import CmuxNextApp
 import CmuxNextDesign
 import CmuxNextPages
+import CmuxNextRemoteFetch
 import CmuxNextSettings
 import Foundation
 import Testing

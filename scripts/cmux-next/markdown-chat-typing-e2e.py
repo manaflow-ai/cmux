@@ -8,13 +8,18 @@ Chromium gets a session from acpmux's test agent (cmux-tui/crates/acpmux/tests/f
 harness `fake`). The pane splits, and a Markdown file opens in the new pane with focus, as an
 agent's `cmux open` or a file link does. Then keys go to the chat's own Chromium page window
 (`debug.key target: page`): the window AppKit sends a person's keys to after a click in the chat.
+That window exists only with in-tree pages off (on by default): run the build with CMUX_IN_TREE_PAGES=0; the script
+stops when the app reports another mode (in_tree_mode.py).
 
 Before the fix the key router took them for the Markdown page the focus model named: its
 type-ahead queue waited for that page's input and the chat got nothing (`handled_by: app`).
 Checks: every key reaches the chat's page, and its composer text grows by the keys typed.
 Exit 0 when both hold. Quits nothing: the caller ends the build.
 """
-import argparse, json, os, socket, sys, tempfile, time
+import argparse, json, os, shlex, socket, sys, tempfile, time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import in_tree_mode  # noqa: E402
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--socket", required=True, help="the build's control socket")
@@ -72,12 +77,17 @@ def composer_length(pane):
 
 
 def main():
+    # The keys go to the chat's own page window (debug.key target page), which exists only with in-tree pages off, and
+    # they are on by default. This script attaches to a running build, so it can only check the mode.
+    in_tree_problem = in_tree_mode.mismatch("off", in_tree_mode.read(rpc))
+    if in_tree_problem:
+        sys.exit(f"{in_tree_problem}: launch the build with CMUX_IN_TREE_PAGES=0")
     os.makedirs(opts.dir, exist_ok=True)
     note = os.path.join(opts.dir, "notes.md")
     with open(note, "w") as f:
         f.write("# Notes\n\nA plan the agent wrote.\n")
     rpc("action.run", {"action": "agent.harness.add", "args": {"id": "fake", "name": "Fake", "command": sys.executable,
-                                                               "args": os.path.abspath(opts.fake_agent), "protocol": "acp",
+                                                               "args": shlex.quote(os.path.abspath(opts.fake_agent)), "protocol": "acp",
                                                                "replace": "true"}})
     rpc("debug.key", {"key": "t", "modifiers": ["cmd"]})
     chat = wait(lambda: focus().get("resolved") == "agentPage" and focus().get("resolved_pane"), 30)

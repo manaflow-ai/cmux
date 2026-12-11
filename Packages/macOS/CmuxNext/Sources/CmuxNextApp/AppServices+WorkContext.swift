@@ -18,7 +18,7 @@ extension AppServices {
         if agentTabs.isAgentTab(tab) {
             guard !agentTabs.isNewTabPage(tab) else { return nil }
             kind = .chat
-        } else if locateTab(tab)?.0.kind == .pty {
+        } else if locateTabOnAnyMachine(tab)?.0.kind == .pty {
             kind = .terminal
         } else {
             return nil
@@ -27,10 +27,9 @@ extension AppServices {
     }
 
     /// Whether `workspace` holds a terminal or agent chat of its own (focused or not).
+    /// New Tab pages (live or restored) do not count as work.
     func holdsWork(_ workspace: WorkspaceModel) -> Bool {
-        workspace.screens.contains { screen in
-            screen.panes.contains { pane in pane.tabs.contains { $0.kind == .pty || agentTabs.isAgentTab($0.id) } }
-        }
+        workspace.screens.contains { $0.panes.contains { $0.tabs.contains { $0.kind == .pty || (agentTabs.isAgentTab($0.id) && !RestoredNewTabPages.shows($0, in: agentTabs, workspace: workspace.handle)) } } }
     }
 
     /// The first live value of the trail for a new terminal or chat beside `tab` in `pane` (the
@@ -45,7 +44,7 @@ extension AppServices {
         let current = tab.flatMap { tab in workEntry(tab.id, workspace: workspace?.id ?? "", window: window ?? "") }
         return workContext.resolve(current: current, workspace: workspace?.id, window: window,
                                    workspaceHasWork: workspace.map { holdsWork($0) } ?? true, kinds: kinds) { entry in
-            guard let (tab, pane) = locateTab(entry.tab), self.daemon(for: pane) === self.daemon else { return nil }
+            guard let (tab, pane) = locateTab(entry.tab, onMachine: machines.local.machineID), self.daemon(for: pane) === self.daemon else { return nil }
             return value(tab)
         }
     }

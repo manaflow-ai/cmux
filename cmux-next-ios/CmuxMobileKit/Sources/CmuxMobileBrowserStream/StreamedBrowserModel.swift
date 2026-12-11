@@ -1,4 +1,7 @@
 import CmuxMobileTransport
+import CmuxSurfaceLatency
+import enum CmuxMobileModel.UserFacingError
+import CoreGraphics
 import Foundation
 import Observation
 import os
@@ -60,6 +63,15 @@ extension BrowserTabState {
     }
 }
 
+/// The page view's find bar, as the model drives it.
+@MainActor
+protocol StreamedBrowserFindBar: AnyObject {
+    /// Shows the bar (Find… in the page menu, Cmd-F).
+    func present()
+    /// The model's ``StreamedBrowserModel/findResult`` changed: the bar's count follows.
+    func resultsChanged()
+}
+
 /// A browser tab whose page runs on the Mac (its browser host, the CEF fork
 /// the cmux-next app uses for remote tabs) and streams here as H.264 video
 /// over the link's `browser` service. Touches, scrolls and typing go back as
@@ -91,14 +103,97 @@ public final class StreamedBrowserModel: BrowserTabState {
     public private(set) var notice: String?
     /// The page's focused text field (`rb.text_input`): the keyboard rises for it.
     public private(set) var field: StreamedBrowserField?
+    /// The page's software keyboard shows (or is asked for). A Keyboard button sets it: the
+    /// page's own, or the one in the browser's bottom row with the horizontal tabs. The page
+    /// itself, its key bar's Hide Keyboard and a swipe down clear it.
+    public var keyboard = false
     /// The newest numbers for the overlay: frames per second, kbit/s,
     /// capture-to-decoded latency (median of the last second), decode time.
     public private(set) var meter = Meter()
     /// The last shown picture for the grid card.
     public private(set) var snapshot: CGImageBox?
+    /// The page's own background: one steady color for everything around the picture (the screen
+    /// above it under the toolbar and status bar, below and beside it, the toolbar's own light or
+    /// dark). The Mac reads it from the page (`rb.page` `background`: `<html>`'s background, else
+    /// `<body>`'s, else `theme-color`), so it changes only when the page's property does (a new
+    /// page, a theme switch), never with what the frames show (Aziz, 2026-12-07: a header or a
+    /// scroll turned it "a lot" of colors). A Mac from before `background`: the top of one picture
+    /// after each page load, held until the next. Nil before the first; a new document keeps the
+    /// last page's color until its own arrives.
+    public private(set) var topColor: CGColor?
+    /// The Mac says the page's background this session (an `rb.page` carried `background`): no
+    /// picture is read for it.
+    @ObservationIgnored private var macReportsBackground = false
+    /// The address a picture was last read for (a Mac without `background`): once per page load
+    /// (an `rb.page` that is loading clears it).
+    @ObservationIgnored private var sampledAddress: String?
+    /// A picture's top is asked for and not read yet.
+    @ObservationIgnored private var sampleAsked = false
+    /// An `rb.page` arrived this session: until one does, nothing says whether this Mac reports the
+    /// page's background, so no picture is read (a new tab's first frames come before its first
+    /// `rb.page`).
+    @ObservationIgnored private var pageSeen = false
+    /// The page drew a picture of its own (not held by a freeze). Until it does,
+    /// a tab opening with a frozen frame keeps that frame over the page
+    /// (`coversWithSnapshot`), as Safari keeps a tab's last frame while it loads.
+    public private(set) var showsPicture = false
+    /// The page holds the picture it showed (`freeze`).
+    @ObservationIgnored public private(set) var isFrozen = false
+    @ObservationIgnored private var closedForGood = false
+    /// The page's open `<select>` popup (`rb.menu.show` of kind `select`): the page shows
+    /// its options until the person picks or cancels, or the page closes it.
+    public private(set) var selectMenu: OpenMenu?
+    /// The page's open JavaScript dialog (`rb.dialog.show`), until it is answered or the
+    /// page closes it itself (`rb.dialog.cancel`).
+    public private(set) var dialog: OpenDialog?
+    /// The page's context menu for the long press in progress (`rb.menu.show` of kind
+    /// `context`); the page view hands it to the system menu.
+    @ObservationIgnored public private(set) var contextMenu: OpenMenu?
+    /// Called when the page's context menu arrives (or the wait for it ends with none).
+    @ObservationIgnored private var contextMenuWaiters: [@MainActor (OpenMenu?) -> Void] = []
+    /// A long press asked the page for its menu and it has not come yet.
+    @ObservationIgnored private var contextMenuAsked = false
+    /// Which long press the running wait belongs to (a later press has its own).
+    @ObservationIgnored private var contextMenuAsk = 0
+    /// Find in page: the running search's results (`rb.find.result`), nil while no search
+    /// has reported (none running, or its first result has not come).
+    @ObservationIgnored public private(set) var findResult: RemoteBrowserFindResult?
+    /// The query of the running search ("" when none runs).
+    @ObservationIgnored public private(set) var findQuery = ""
+    /// The page view's find bar: told when results arrive, asked to show (the page
+    /// menu's Find…). Set by the page view.
+    @ObservationIgnored weak var findBar: (any StreamedBrowserFindBar)?
+    /// Opens a page's new tab or window (`rb.open_tab`) beside this tab: the new tab's id,
+    /// or nil when none opened. Nil: the phone refuses every one.
+    @ObservationIgnored public var openTab: (@MainActor (RemoteBrowserOpenTab) async -> String?)?
+
+    /// A menu the page opened and its token (tokens restart with each stream session).
+    public struct OpenMenu: Equatable, Sendable, Identifiable {
+        public var token: UInt64
+        public var menu: RemoteBrowserMenu
+        public var id: UInt64 { token }
+    }
+
+    public struct OpenDialog: Equatable, Sendable {
+        public var token: UInt64
+        public var dialog: RemoteBrowserDialog
+    }
     public var host: String { Self.displayHost(url) }
 
     @ObservationIgnored public let decoder = BrowserVideoDecoder()
+    /// What this stream shows, for the `stream_*` latency surfaces (OBSERVABILITY.md): a Mac
+    /// browser page (the default), a Mac phone tab's simulator, or a Cloud machine's desktop.
+    /// The directory sets it when it makes the model.
+    @ObservationIgnored var streamKind: StreamKind = .browser {
+        didSet { quality = StreamQualityTracker(kind: streamKind, mode: .onChange) }
+    }
+    /// Start, fps, freezes, decode drops, bitrate and frame age of this stream while it is on
+    /// screen, as numbers in memory; they leave as a summary when the page is hidden or closed,
+    /// and once a minute from a frame.
+    @ObservationIgnored private var quality = StreamQualityTracker(kind: .browser, mode: .onChange)
+    @ObservationIgnored private var qualityFlushedAt: UInt64 = 0
+    @ObservationIgnored var latency: SurfaceLatencyReporter = .shared
+    static let qualityFlushInterval: UInt64 = 60_000_000_000
     @ObservationIgnored let wire = RemoteBrowserWire()
     @ObservationIgnored private let open: @Sendable (_ sink: any BrowserStreamSink, _ tab: String, _ url: URL?) async throws -> any BrowserStreamConnection
     @ObservationIgnored private var connection: (any BrowserStreamConnection)?
@@ -206,6 +301,10 @@ public final class StreamedBrowserModel: BrowserTabState {
         decoder.shown = { [weak self] shown in
             Task { @MainActor in self?.note(shown) }
         }
+        decoder.topColorSampled = { [weak self] color in
+            let color = UncheckedColor(color)
+            Task { @MainActor in self?.sampled(color.value) }
+        }
     }
 
     /// The page view's size changed (and on first layout): lays the page out
@@ -226,6 +325,7 @@ public final class StreamedBrowserModel: BrowserTabState {
         guard connection == nil, !connecting, screen != nil else { return }
         connecting = true
         canReopen = false
+        quality.requested(at: latency.now())
         phase = reconnecting ? .waiting(Self.reconnectingText) : .connecting
         let sink = Sink(model: self)
         self.sink = sink
@@ -266,7 +366,11 @@ public final class StreamedBrowserModel: BrowserTabState {
         let before = visible
         appActive = active
         visibilityChanged(from: before)
+        if active, isFrozen { decoder.redrawLastPicture() }
     }
+
+    /// Closed (the tab went, or the directory reset with its link).
+    public var isClosed: Bool { closedForGood }
 
     /// Whether the page is on screen now (and laid out): what opens again on
     /// a new link (``StreamedBrowserDirectory/linkChanged()``).
@@ -286,6 +390,14 @@ public final class StreamedBrowserModel: BrowserTabState {
         guard visible != before else { return }
         connection?.setVisible(visible)
         if welcomed { send(wire.visibility(visible)) }
+        // Hidden (another tab shown, the workspace left): its card shows the
+        // page as it was last seen, not as it was when the grid last showed.
+        if !visible, showsPicture, !isFrozen { takeSnapshot() }
+        // A stream nobody sees is not frozen: its window goes out and its quiet is forgotten.
+        if !visible {
+            flushQuality()
+            quality.pause()
+        }
         updateWatch()
         // Shown again (on screen, app active) with its stream gone: open it.
         if visible { reconnect() }
@@ -305,6 +417,8 @@ public final class StreamedBrowserModel: BrowserTabState {
     }
 
     public func close() {
+        flushQuality()
+        closedForGood = true
         connection?.close()
         connection = nil
         sink = nil
@@ -348,10 +462,15 @@ public final class StreamedBrowserModel: BrowserTabState {
         switch json["t"] as? String {
         case "welcome":
             welcomed = true
+            // A new session says again whether its Mac reports the page's background.
+            macReportsBackground = false
+            pageSeen = false
             updateWatch()
             appliedScreen = nil
             // The host reports focus only when it changes: a new session starts with none.
             field = nil
+            // Menu and dialog tokens restart with the session: nothing from the last one is open.
+            dropPageUI()
             if let screen, let connection {
                 screenSeq = 0
                 try? connection.send(message: wire.open(tab: tab, viewer: "phone", screen: screen))
@@ -360,6 +479,7 @@ public final class StreamedBrowserModel: BrowserTabState {
                 // transport) would stay hidden, blank, under this new viewer.
                 try? connection.send(message: wire.visibility(visible))
                 if !visible { openedHidden?() }
+                resumeFind()
             }
         case "refused", "ended":
             phase = .waiting(json["reason"] as? String ?? "The Mac ended the page")
@@ -371,8 +491,40 @@ public final class StreamedBrowserModel: BrowserTabState {
         case "rb.page":
             guard let page = RemoteBrowserPage(json: json) else { return }
             apply(page)
+            applyBackground(page)
         case "rb.screen_applied":
             phase = .live
+        case "rb.menu.show":
+            guard let token = (json["token"] as? NSNumber)?.uint64Value,
+                  let menu = (json["menu"] as? [String: Any]).flatMap(RemoteBrowserMenu.init(json:)) else { return }
+            menuShown(OpenMenu(token: token, menu: menu))
+        case "rb.menu.cancel":
+            guard let token = (json["token"] as? NSNumber)?.uint64Value else { return }
+            menuCancelled(token)
+        case "rb.dialog.show":
+            guard let token = (json["token"] as? NSNumber)?.uint64Value,
+                  let dialog = (json["dialog"] as? [String: Any]).flatMap(RemoteBrowserDialog.init(json:)) else { return }
+            // A new dialog replaces one still open (the host cancelled it).
+            log.notice("browser \(self.tab, privacy: .public): dialog \(token) \(dialog.kind.rawValue, privacy: .public)")
+            self.dialog = OpenDialog(token: token, dialog: dialog)
+        case "rb.dialog.cancel":
+            guard let token = (json["token"] as? NSNumber)?.uint64Value else { return }
+            log.notice("browser \(self.tab, privacy: .public): dialog \(token) closed by the page (open: \(self.dialog?.token ?? 0))")
+            if dialog?.token == token { dialog = nil }
+        case "rb.find.result":
+            // Only while a search runs: a result after Done (or before a new session's first
+            // search) is for a search the find bar no longer shows.
+            guard !findQuery.isEmpty, let result = RemoteBrowserFindResult(json: json) else { return }
+            findResult = result
+            findBar?.resultsChanged()
+        case "rb.open_tab":
+            guard let request = RemoteBrowserOpenTab(json: json) else { return }
+            openRequestedTab(request, from: sink)
+        case "rb.state" where ["crashed", "closed"].contains(json["state"] as? String ?? ""), "rb.closed":
+            // The page crashed or its session closed: its dialog and menus go with it,
+            // unanswered (nothing waits for an answer), as the Mac's viewer closes them.
+            log.notice("browser \(self.tab, privacy: .public): page \(json["state"] as? String ?? "closed", privacy: .public); its dialog and menus close")
+            dropPageUI()
         default:
             break
         }
@@ -384,6 +536,7 @@ public final class StreamedBrowserModel: BrowserTabState {
         self.sink = nil
         welcomed = false
         field = nil
+        dropPageUI()
         liveSince = nil
         decoder.reset()
         updateWatch()
@@ -408,7 +561,7 @@ public final class StreamedBrowserModel: BrowserTabState {
                 ? String(localized: "This page is open on another device.")
                 : String(localized: "Your Mac stopped this page."))
         case .waitForLink:
-            phase = .waiting(code == "unavailable" || code == "forbidden" ? reason : String(localized: "Reconnecting to the Mac…"))
+            phase = .waiting(code == "unavailable" || code == "forbidden" ? reason : LinkError.reconnectingLine())
         }
     }
 
@@ -443,6 +596,10 @@ public final class StreamedBrowserModel: BrowserTabState {
 
     private func note(_ shown: BrowserVideoDecoder.Shown) {
         if phase != .live { phase = .live }
+        if !shown.held, !showsPicture { showsPicture = true }
+        // A Mac from before `background` that has not said the page loaded yet (a page that keeps
+        // loading): read the first picture, so the page is not on black until it finishes.
+        if pageSeen, !macReportsBackground, topColor == nil, !sampleAsked { askForSample() }
         reconnecting = false
         watchdog.pictureShown(at: .now)
         let instant = ContinuousClock.now
@@ -472,14 +629,41 @@ public final class StreamedBrowserModel: BrowserTabState {
             meter.trackRecovered = stats.trackPacketsRecovered
         }
         self.meter = meter
+        noteQuality(shown, meter: meter)
         if meter.frames % 30 == 1 {
             log.info("browser \(self.tab, privacy: .public): \(meter.fps) fps \(meter.kbps) kbps latency \(meter.latencyMillis ?? -1, format: .fixed(precision: 1)) ms decode \(meter.decodeMillis, format: .fixed(precision: 1)) ms \(meter.width)x\(meter.height) via \(meter.carrier, privacy: .public) dropped \(meter.trackDropped) recovered \(meter.trackRecovered)")
+        }
+    }
+
+    /// One shown picture for the `stream_*` latency surfaces: the first is the start time, the
+    /// rest feed the window's fps, freezes, drops and bitrate (all in memory).
+    private func noteQuality(_ shown: BrowserVideoDecoder.Shown, meter: Meter) {
+        guard visible else { return }
+        let now = latency.now()
+        let result = quality.frame(at: now, hostAgeMicros: shown.latencyMicros)
+        let op = streamKind.rawValue
+        if let startMs = result.startMs {
+            latency.emit(surface: .streamStart, op: op, nanos: UInt64(max(0, startMs) * 1_000_000), outcome: .ok)
+        }
+        // Only a host that stamps frames gives an age (`BrowserVideoDecoder.Shown.latencyMicros`).
+        if let ageMs = result.frameAgeMs {
+            latency.emit(surface: .streamFrameAge, op: op, nanos: UInt64(max(0, ageMs) * 1_000_000), outcome: .ok)
+        }
+        quality.decodeDrops(total: Double(meter.trackDropped))
+        quality.bitrate(kbps: Double(meter.kbps), at: now)
+        if now &- qualityFlushedAt >= Self.qualityFlushInterval {
+            if qualityFlushedAt != 0 { flushQuality() } else { qualityFlushedAt = now }
         }
     }
 
     /// The Mac's page facts, read through the step or navigation in flight.
     func apply(_ page: RemoteBrowserPage) {
         let reported = URL(string: page.url).flatMap { page.url.isEmpty ? nil : $0 }
+        // A new page ends Chromium's search: the count goes (the next query searches it).
+        if let reported, reported != url, findResult != nil {
+            findResult = nil
+            findBar?.resultsChanged()
+        }
         if let (target, from) = navigating {
             // The old page (or a new tab's about:blank) while the asked-for one loads.
             let stale = reported == nil || reported?.absoluteString == "about:blank" || reported == from
@@ -517,11 +701,49 @@ public final class StreamedBrowserModel: BrowserTabState {
         }
     }
 
+    /// The page's background from its `rb.page`: the Mac's reading of the page's property, which
+    /// is the color from then on; or, from a Mac that does not send it, one read of a picture's
+    /// top once the page at a new address finished loading.
+    func applyBackground(_ page: RemoteBrowserPage) {
+        pageSeen = true
+        if page.reportsBackground {
+            macReportsBackground = true
+            // Null: the new document has not reported yet; the last page's color stays meanwhile.
+            if let color = page.background?.cgColor { setTopColor(color) }
+            return
+        }
+        guard !macReportsBackground else { return }
+        // A load starting (a reload of the same address too) is read again once it ends.
+        if page.loading { sampledAddress = nil; return }
+        guard page.url != sampledAddress else { return }
+        sampledAddress = page.url
+        askForSample()
+    }
+
+    private func askForSample() {
+        sampleAsked = true
+        decoder.sampleTopColor()
+    }
+
+    /// A picture's top, read as `askForSample` asked (only while the Mac does not say the page's
+    /// background).
+    private func sampled(_ color: CGColor) {
+        sampleAsked = false
+        guard !macReportsBackground else { return }
+        setTopColor(color)
+    }
+
+    private func setTopColor(_ color: CGColor) {
+        if topColor != color { topColor = color }
+    }
+
     // MARK: Toolbar
 
     public func goBack() { step("back") }
     public func goForward() { step("forward") }
     public func reloadOrStop() { send(wire.history(isLoading ? "stop" : "reload")) }
+    /// The Mac's Hard Reload: the page again, bypassing its cache.
+    public func hardReload() { send(wire.history("reload_no_cache")) }
 
     /// Back or Forward. Right after another step the browser still reports the old history,
     /// so it would ignore this one: it waits until that step commits (a few hundred ms).
@@ -537,8 +759,8 @@ public final class StreamedBrowserModel: BrowserTabState {
     }
 
     /// The Mac did not load an address: the page stays where it is (the address bar
-    /// goes back to it) and the person reads why, in this phone's words when the Mac
-    /// named the reason.
+    /// goes back to it) and the person reads why: the Mac's own words, as they come (T45: the
+    /// phone adds no rule of its own, such as "can't open from your iPhone").
     func refused(code: String?, reason: String?) {
         // The refusal of the phone's own navigation: nothing loads. A link's inside the
         // page: the Mac is taking the page back, and its reports say when it is done.
@@ -547,16 +769,13 @@ public final class StreamedBrowserModel: BrowserTabState {
             url = from
             isLoading = false
         }
-        notice = Self.refusalText(code: code) ?? reason ?? String(localized: "Your Mac can't open this address.")
+        notice = reason.flatMap { $0.isEmpty ? nil : $0 } ?? Self.refusalText(code: code) ?? String(localized: "Your Mac can't open this address.")
     }
 
+    /// Words for a refusal the Mac sent with no reason of its own.
     static func refusalText(code: String?) -> String? {
         switch code {
-        case "file_not_shared": String(localized: "This file isn't in a folder this Mac shares with your iPhone.")
-        case "file_missing": String(localized: "There's no such file in the folders this Mac shares.")
-        case "script": String(localized: "Scripts can't run from your iPhone's address bar.")
-        case "browser_page": String(localized: "Browser settings and internal pages can't open from your iPhone.")
-        case "app_scheme": String(localized: "Links that open other apps on your Mac can't open from your iPhone.")
+        case "file_missing": String(localized: "There's no such file on this Mac.")
         case "malformed": String(localized: "This address can't be opened.")
         default: nil
         }
@@ -574,10 +793,222 @@ public final class StreamedBrowserModel: BrowserTabState {
         send(wire.navigate(target.absoluteString))
     }
 
+    /// Freezes the page on the picture it shows (true) or lets it play again
+    /// (false). A tab zooming to the grid, resting there as its card and growing
+    /// back stays one still frame, as Safari's tabs do, instead of a video or a
+    /// moving page inside a moving card. The stream keeps decoding meanwhile
+    /// (the stall watchdog hears it), and the card's snapshot is the held frame.
+    public func freeze(_ frozen: Bool) {
+        guard frozen != isFrozen else { return }
+        isFrozen = frozen
+        decoder.setFrozen(frozen) { [weak self] drewHeld in
+            // A picture that came while frozen is the page's own once drawn.
+            guard drewHeld else { return }
+            Task { @MainActor in if let self, !self.showsPicture { self.showsPicture = true } }
+        }
+        // After the freeze on the decode queue: the snapshot is the held picture.
+        if frozen { takeSnapshot() }
+    }
+
+    /// A still kept from an earlier model of this tab (the link dropped and the
+    /// directory made the model again): the card and the opening page show it
+    /// until the stream draws.
+    public func seed(snapshot still: CGImageBox?) {
+        if snapshot == nil { snapshot = still }
+    }
+
+    /// The tab's frozen frame (its card) stays over the page: it has one, the
+    /// page has drawn nothing of its own yet, and the page is opening. A page
+    /// waiting on the Mac or the person (Reopen, unavailable) shows its status.
+    public var coversWithSnapshot: Bool {
+        Self.coversWithSnapshot(showsPicture: showsPicture, hasSnapshot: snapshot != nil, phase: phase)
+    }
+
+    /// A pure rule of its inputs, callable off the main actor (tests).
+    nonisolated static func coversWithSnapshot(showsPicture: Bool, hasSnapshot: Bool, phase: Phase) -> Bool {
+        guard hasSnapshot, !showsPicture else { return false }
+        switch phase {
+        case .connecting, .live: return true
+        case .waiting, .unavailable: return false
+        }
+    }
+
     public func takeSnapshot() {
         decoder.lastPicture { [weak self] pixels in
             guard let pixels, let image = CGImageBox(pixels) else { return }
             Task { @MainActor in self?.snapshot = image }
+        }
+    }
+
+    // MARK: Page menus, dialogs and new tabs
+
+    /// How long a long press waits for the page's menu before it says there is none (a
+    /// page that handles `contextmenu` itself sends none); a UI bound, not synchronization.
+    static let contextMenuWait: Duration = .milliseconds(1500)
+    /// The wait for the page's menu (tests replace it).
+    @ObservationIgnored var contextMenuTimer: @Sendable (Duration) async throws -> Void = { try await ContinuousClock().sleep(for: $0) }
+
+    /// A long press at CSS pixels: the page's own menu for that spot, as a secondary
+    /// click asks for it on the Mac. `then` gets the menu, or nil when the page sent none
+    /// in time.
+    public func requestContextMenu(x: Double, y: Double, then: @escaping @MainActor (OpenMenu?) -> Void) {
+        guard connection != nil, welcomed else { return then(nil) }
+        // A menu from an earlier press that nobody took: the page waits for an answer.
+        if let open = contextMenu { choose(.cancel, in: open.token) }
+        contextMenuWaiters.append(then)
+        guard !contextMenuAsked else { return }
+        contextMenuAsked = true
+        contextMenuAsk += 1
+        let ask = contextMenuAsk
+        input(wire.pointer("move", x: x, y: y, buttons: 0), mustDeliver: false)
+        input(wire.secondaryClick(x: x, y: y, down: true))
+        input(wire.secondaryClick(x: x, y: y, down: false))
+        let timer = contextMenuTimer
+        // task-owner: one bounded wait per long press; it ends the wait only if no menu came
+        Task { [weak self] in
+            try? await timer(Self.contextMenuWait)
+            guard let self, contextMenuAsk == ask else { return }
+            contextMenuWaitEnded()
+        }
+    }
+
+    private func contextMenuWaitEnded() {
+        guard contextMenuAsked else { return }
+        contextMenuAsked = false
+        let waiters = contextMenuWaiters
+        contextMenuWaiters = []
+        for waiter in waiters { waiter(nil) }
+    }
+
+    private func menuShown(_ open: OpenMenu) {
+        func describe(_ items: [RemoteBrowserMenuItem]) -> String {
+            items.map { "\($0.id):\($0.type)" + ($0.items.isEmpty ? "" : " [\(describe($0.items))]") }.joined(separator: ", ")
+        }
+        // Ids and types only in the clear: the labels are the page's text (a select's options).
+        let items = describe(open.menu.items)
+        let labels = open.menu.items.map(\.label).joined(separator: ", ")
+        log.notice("browser \(self.tab, privacy: .public): menu \(open.token) \(open.menu.kind.rawValue, privacy: .public) [\(items, privacy: .public)] [\(labels, privacy: .private)]")
+        switch open.menu.kind {
+        case .select:
+            selectMenu = open
+        case .context:
+            guard contextMenuAsked else {
+                // No long press waits for it (one that gave up, or a key the page took):
+                // the page's menu must not stay open on the Mac with nobody to answer it.
+                send(wire.menuResult(token: open.token, choice: .cancel))
+                return
+            }
+            contextMenuAsked = false
+            contextMenu = open
+            let waiters = contextMenuWaiters
+            contextMenuWaiters = []
+            for waiter in waiters { waiter(open) }
+        }
+    }
+
+    private func menuCancelled(_ token: UInt64) {
+        if selectMenu?.token == token { selectMenu = nil }
+        if contextMenu?.token == token { contextMenu = nil }
+    }
+
+    /// The person's answer to the menu `token`: sent once, and only a choice that menu
+    /// offered (anything else is a cancel). A menu already closed sends nothing.
+    public func choose(_ choice: RemoteBrowserMenuChoice, in token: UInt64) {
+        let open: OpenMenu
+        if let select = selectMenu, select.token == token {
+            open = select
+            selectMenu = nil
+        } else if let context = contextMenu, context.token == token {
+            open = context
+            contextMenu = nil
+        } else {
+            log.notice("browser \(self.tab, privacy: .public): menu \(token) already closed; \(String(describing: choice), privacy: .public) not sent")
+            return
+        }
+        let answer = open.menu.accepts(choice) ? choice : .cancel
+        log.notice("browser \(self.tab, privacy: .public): menu \(token) answer \(String(describing: answer), privacy: .public)")
+        send(wire.menuResult(token: token, choice: answer))
+    }
+
+    /// The person answered the dialog `token` (`text`: a prompt's answer).
+    public func answerDialog(_ token: UInt64, accept: Bool, text: String? = nil) {
+        guard let open = dialog, open.token == token else { return }
+        dialog = nil
+        log.notice("browser \(self.tab, privacy: .public): dialog \(token) answer accept=\(accept)")
+        send(wire.dialogResult(token: token, accept: accept, text: accept && open.dialog.kind == .prompt ? (text ?? "") : nil))
+    }
+
+    /// A new stream session: menus and dialogs of the old one are gone with it.
+    private func dropPageUI() {
+        selectMenu = nil
+        contextMenu = nil
+        dialog = nil
+        contextMenuWaitEnded()
+        // A new session's page has no search running: the old count goes.
+        if findResult != nil {
+            findResult = nil
+            findBar?.resultsChanged()
+        }
+    }
+
+    /// The new stream session's page searches again for what the find bar still shows.
+    private func resumeFind() {
+        guard !findQuery.isEmpty else { return }
+        send(wire.find(findQuery, forward: true, next: false))
+    }
+
+    /// The find bar's results are no longer current (UIKit asks before a new query): the count
+    /// goes here only; the page's search ends with Done or an empty query.
+    func clearFindResult() {
+        guard findResult != nil else { return }
+        findResult = nil
+        findBar?.resultsChanged()
+    }
+
+    // MARK: Find in page
+
+    /// Find… (the page menu, Cmd-F): the find bar over the page.
+    public func showFind() {
+        findBar?.present()
+    }
+
+    /// Finds `query` in the page: a new search (results come as `rb.find.result`), or
+    /// none for an empty query (the search and its highlights end).
+    public func find(_ query: String) {
+        guard !query.isEmpty else { return stopFind() }
+        findQuery = query
+        findResult = nil
+        send(wire.find(query, forward: true, next: false))
+    }
+
+    /// The next (or previous) match of the running search.
+    public func findNext(forward: Bool) {
+        guard !findQuery.isEmpty else { return }
+        send(wire.find(findQuery, forward: forward, next: true))
+    }
+
+    /// Ends the search: the page's highlights go, the active match stays selected.
+    public func stopFind() {
+        guard !findQuery.isEmpty else { return }
+        findQuery = ""
+        findResult = nil
+        send(wire.findStop())
+    }
+
+    /// The page opened a link in a new tab or window: the phone opens it beside this tab
+    /// and tells the page which tab it is, or that none opened (as the Mac's viewer).
+    private func openRequestedTab(_ request: RemoteBrowserOpenTab, from sink: Sink) {
+        log.notice("browser \(self.tab, privacy: .public): open_tab \(request.request) \(request.disposition.rawValue, privacy: .public)")
+        guard let openTab else {
+            send(wire.openTabResult(request: request.request, tab: nil, refused: "refused"))
+            return
+        }
+        // task-owner: one tab request; the answer goes back on the stream session it came on
+        Task { [weak self] in
+            let tab = await openTab(request)
+            guard let self, self.sink === sink else { return }
+            log.notice("browser \(self.tab, privacy: .public): open_tab \(request.request) -> \(tab ?? "refused", privacy: .public)")
+            send(wire.openTabResult(request: request.request, tab: tab, refused: tab == nil ? "refused" : nil))
         }
     }
 
@@ -589,7 +1020,18 @@ public final class StreamedBrowserModel: BrowserTabState {
 
     func input(_ event: Data, mustDeliver: Bool = true) {
         try? connection?.send(input: event, mustDeliver: mustDeliver)
-        if connection != nil { watchdog.inputSent(at: .now) }
+        if connection != nil {
+            watchdog.inputSent(at: .now)
+            // Input is when a page is meant to answer: a picture later than 300 ms is a freeze.
+            if visible { quality.expectFrames(at: latency.now()) }
+        }
+    }
+
+    /// Sends the stream's quality summary (see ``quality``) and starts a new window.
+    private func flushQuality() {
+        let now = latency.now()
+        qualityFlushedAt = now
+        if let summary = quality.takeSummary(at: now) { latency.emitSummary(summary) }
     }
 
     // MARK: Watchdog
@@ -649,6 +1091,7 @@ public final class StreamedBrowserModel: BrowserTabState {
         sink = nil
         welcomed = false
         field = nil
+        dropPageUI()
         liveSince = nil
         decoder.reset()
         updateWatch()
@@ -761,10 +1204,16 @@ enum LinkErrorText {
             if error.code == "forbidden", error.message == "only http, https and about:blank load" {
                 return String(localized: "Update cmux on your Mac to open this page on your iPhone.")
             }
-            return error.message.isEmpty ? error.code : error.message
+            return UserFacingError.message(error)
         }
-        return String(describing: error)
+        return UserFacingError.message(error, fallback: "The page couldn't load. Try again.")
     }
 }
 
 import VideoToolbox
+
+/// A `CGColor` handed from the decode queue to the main actor (it is immutable).
+private struct UncheckedColor: @unchecked Sendable {
+    let value: CGColor
+    init(_ value: CGColor) { self.value = value }
+}

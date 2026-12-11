@@ -16,11 +16,21 @@ from xml.dom import minidom
 MARKER = re.compile(r"<!--\s*cmux-published-sha:\s*([0-9a-f]{40})\s*-->", re.I)
 SPARKLE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
 REPAIR = "https://github.com/manaflow-ai/cmuxterm-hq/blob/main/REPAIR.md"
-# Pages of 25 merged PRs read before giving up (newest update first).
-MERGED_PR_PAGES = 80
+# Pages of merged PRs read before giving up (newest update first). The pages
+# carry only what picks the range's PRs; the details (labels, files) are read
+# afterwards for those PRs alone. Heavy 25-PR pages back to a day before the
+# baseline took 60-90 s of publish-nightly, right before the feed upload.
+MERGED_PR_PAGE_SIZE = 100
+MERGED_PR_PAGES = 20
+# A PR merged into the range was updated at or after its merge, which is after
+# the base commit landed; an hour covers clock skew between the two.
+UPDATED_SLACK = timedelta(hours=1)
+PR_PICK_FIELDS = "number mergedAt baseRefName mergeCommit { oid } updatedAt"
 PR_FIELDS = """number title url mergedAt baseRefName mergeCommit { oid }
-                labels(first: 100) { nodes { name } }
-                files(first: 100) { totalCount nodes { path } }"""
+                labels(first: 20) { pageInfo { hasNextPage endCursor } nodes { name } }
+                files(first: 30) { totalCount nodes { path } }"""
+# PRs whose details one query reads.
+PR_DETAIL_BATCH = 10
 
 
 class TransientGitHubError(RuntimeError):
@@ -98,17 +108,15 @@ def collect_prs(github: GitHub, base: str, head: str, branch: str) -> list[dict]
     base_date = ((comparison.get("base_commit") or {}).get("commit") or {}).get("committer", {}).get("date")
     if not base_date:
         raise RuntimeError("GitHub compare returned no base commit date; retry metadata generation")
-    # A PR merged into the range was updated at or after its merge, which is
-    # after the base commit; a day of slack covers clock skew between the two.
-    cutoff = datetime.fromisoformat(base_date.replace("Z", "+00:00")) - timedelta(days=1)
+    cutoff = datetime.fromisoformat(base_date.replace("Z", "+00:00")) - UPDATED_SLACK
     prs = {}
     cursor = None
     for _ in range(MERGED_PR_PAGES):
         after = f", after: {json.dumps(cursor)}" if cursor else ""
         result = github.graphql(
             "query { " + repository + f" {{ pullRequests(baseRefName: {json.dumps(branch)}, states: MERGED, "
-            f"first: 25, orderBy: {{field: UPDATED_AT, direction: DESC}}{after}) {{ "
-            f"pageInfo {{ hasNextPage endCursor }} nodes {{ updatedAt {PR_FIELDS} }} }} }} }}")
+            f"first: {MERGED_PR_PAGE_SIZE}, orderBy: {{field: UPDATED_AT, direction: DESC}}{after}) {{ "
+            f"pageInfo {{ hasNextPage endCursor }} nodes {{ {PR_PICK_FIELDS} }} }} }} }}")
         page = result["pullRequests"]
         for pr in page["nodes"]:
             merged = pr.get("mergeCommit") or {}
@@ -125,8 +133,45 @@ def collect_prs(github: GitHub, base: str, head: str, branch: str) -> list[dict]
         if not cursor:
             raise RuntimeError("GitHub merged PRs pagination returned no cursor; retry metadata generation")
     else:
-        raise RuntimeError(f"More than {MERGED_PR_PAGES * 25} merged PRs since the published build; inspect the channel marker")
-    return list(prs.values())
+        raise RuntimeError(f"More than {MERGED_PR_PAGES * MERGED_PR_PAGE_SIZE} merged PRs since the published build; inspect the channel marker")
+    return pr_details(github, repository, sorted(prs))
+
+
+def pr_details(github: GitHub, repository: str, numbers: list[int]) -> list[dict]:
+    """Read the summary fields of the picked PRs, PR_DETAIL_BATCH per query."""
+    details = []
+    for start in range(0, len(numbers), PR_DETAIL_BATCH):
+        batch = numbers[start:start + PR_DETAIL_BATCH]
+        fields = " ".join(f"pr{number}: pullRequest(number: {number}) {{ {PR_FIELDS} }}" for number in batch)
+        result = github.graphql("query { " + repository + " { " + fields + " } }")
+        for number in batch:
+            pr = result.get(f"pr{number}")
+            if not pr:
+                raise RuntimeError(f"GitHub returned no details for merged PR #{number}; retry metadata generation")
+            complete_labels(github, repository, pr)
+            details.append(pr)
+    return details
+
+
+def call_label(name: str) -> bool:
+    return name.lower().replace("-", " ") in {"default call", "needs a call"}
+
+
+def complete_labels(github: GitHub, repository: str, pr: dict) -> None:
+    """category() needs the call labels wherever they sit: page labels until one matches or none are left."""
+    labels = pr.get("labels") or {}
+    for _ in range(50):
+        info = labels.get("pageInfo") or {}
+        if not info.get("hasNextPage") or any(call_label(x["name"]) for x in labels.get("nodes", [])):
+            return
+        cursor = info.get("endCursor")
+        if not cursor:
+            raise RuntimeError("GitHub label pagination returned no cursor; retry metadata generation")
+        page = github.graphql("query { " + repository + f" {{ pr: pullRequest(number: {int(pr['number'])}) {{ "
+                              f"labels(first: 20, after: {json.dumps(cursor)}) {{ pageInfo {{ hasNextPage endCursor }} nodes {{ name }} }} }} }} }}")["pr"]["labels"]
+        labels = {"pageInfo": page["pageInfo"], "nodes": labels.get("nodes", []) + page["nodes"]}
+        pr["labels"] = labels
+    raise RuntimeError("A PR has too many labels; inspect its labels before retrying")
 
 
 def infrastructure(pr: dict) -> bool:
@@ -207,7 +252,13 @@ def metadata_fallback(repo: str, base: str | None, head: str) -> tuple[str, str]
 ALL_FEEDS = ("appcast-arm64.xml", "appcast-x86_64.xml", "appcast-universal.xml", "appcast.xml")
 
 
-def update_appcasts(directory: Path, build: str, summary: str, feeds: tuple[str, ...] = ALL_FEEDS) -> None:
+CMUX = "https://cmux.com/xml-namespaces/cmux"
+
+
+def update_appcasts(directory: Path, build: str, summary: str, feeds: tuple[str, ...] = ALL_FEEDS,
+                    since: str | None = None, pull_requests: list[int] | None = None) -> None:
+    """Writes the build's item's <description>, and with `since`, its PR list: <cmux:sinceCommit> (the commit the
+    build's span starts after, the previous feed item's source) and <cmux:pullRequests> (numbers, newest first)."""
     expected = set(feeds)
     found = sorted(directory.glob("appcast*.xml"))
     if {feed.name for feed in found} != expected:
@@ -231,6 +282,15 @@ def update_appcasts(directory: Path, build: str, summary: str, feeds: tuple[str,
         description = doc.createElement("description")
         description.appendChild(doc.createTextNode(summary))
         item.appendChild(description)
+        if since:
+            for tag in ("sinceCommit", "pullRequests"):
+                for old in list(item.getElementsByTagNameNS(CMUX, tag)):
+                    item.removeChild(old)
+            for tag, text in (("sinceCommit", since), ("pullRequests", " ".join(str(n) for n in pull_requests or []))):
+                element = doc.createElementNS(CMUX, f"cmux:{tag}")
+                element.setAttribute("xmlns:cmux", CMUX)  # bound on the item: items move between feeds as bytes
+                element.appendChild(doc.createTextNode(text))
+                item.appendChild(element)
         replacements.append((feed, doc.toxml(encoding="utf-8")))
     for feed, xml in replacements:
         feed.write_bytes(xml)
@@ -247,14 +307,18 @@ def main() -> int:
     parser.add_argument("--appcasts", type=Path, required=True)
     parser.add_argument("--build", required=True)
     parser.add_argument("--feeds", nargs="+", default=list(ALL_FEEDS), help="the appcasts this track publishes")
+    parser.add_argument("--base", default="", help="the previous published commit, from the live feed; the release "
+                        "body's cmux-published-sha marker when empty (a run's tail writes it after the feed)")
     args = parser.parse_args()
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repo) or not re.fullmatch(r"[0-9a-f]{40}", args.head):
         raise ValueError("Expected owner/repo and a full built SHA")
+    if args.base and not re.fullmatch(r"[0-9a-f]{40}", args.base):
+        raise ValueError("Expected --base to be a full published SHA")
     github = GitHub(args.repo)
     base = None
     try:
         release = github.rest(f"releases/tags/{quote(args.tag, safe='')}")
-        base = published_sha(release.get("body") or "")
+        base = args.base or published_sha(release.get("body") or "")
         if base is None:
             print(f"::warning::No previous publication marker; restore cmux-published-sha in the release body to recover the change range. Repair: {REPAIR}")
         prs = collect_prs(github, base, args.head, args.branch) if base else []

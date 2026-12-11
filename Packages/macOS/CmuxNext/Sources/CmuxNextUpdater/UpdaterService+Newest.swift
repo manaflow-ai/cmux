@@ -14,8 +14,8 @@ nonisolated enum NewestFetch: Equatable, Sendable {
 }
 
 /// A pulled build is never offered, kept or installed: no banner and no rollback choice (Leo
-/// 2026-10-29: "why the fuck am I even getting a thing that I can download that I can just— that
-/// was pulled in the first place? Just fucking cancel it"). A staged pulled build is dropped and
+/// 2026-10-29: "why am I even getting a thing that I can download that I can just— that
+/// was pulled in the first place? Just cancel it"). A staged pulled build is dropped and
 /// the newest good build downloads in its place; a running pulled build downloads the newest good
 /// one, and the Update Ready card asks before the relaunch, as every update does.
 ///
@@ -36,6 +36,14 @@ extension UpdaterService {
         case .downloading(let transfer): return .gettingNewest(transfer, pulled: pulled)
         case .ready, .installing, .note: return nil
         }
+    }
+
+    /// A staged build known pulled waits in Update Ready (an installer this app cannot cancel, or
+    /// one about to be dropped): no card or footer pill offers it, and a quit cancels it instead
+    /// of installing it when this app holds its installer.
+    var stagedPulledHeld: Bool {
+        guard case .ready = flow.phase, let staged = stagedBuild(), !staged.isEmpty else { return false }
+        return isKnownPulled(staged)
     }
 
     /// Starts the check that downloads the newest build (this app's driver, never Sparkle's silent one).
@@ -70,7 +78,7 @@ extension UpdaterService {
         if case .ready = flow.phase, let staged = stagedBuild(), !staged.isEmpty, pulledWatch.isPulled(staged) {
             // An install click decides for itself (``StagedUpdateRefresh/beforeInstall(updater:install:)``).
             guard !flow.installRequested, !stagedRefresh.clickWaits else { return }
-            if cancelStaged() {
+            if cancelStagedUpdate() {
                 if droppedPulled.insert(staged).inserted {
                     log.append("staged build \(staged) was pulled: dropping it and getting the newest build")
                     let runningPulled = pulledWatch.isPulled(identity.build)
@@ -98,7 +106,8 @@ extension UpdaterService {
             runningPulledHandled = true
             log.append("running build \(identity.build) was pulled: downloading the newest build")
             newestFetch = .runningPulled
-            acceptAvailable()
+            // An install that needs an administrator's password waits for a click: no fetch waits on it.
+            if acceptAvailable(false) { newestFetch = nil }
         case .checking, .downloading, .ready, .installing:
             break
         }
@@ -112,7 +121,8 @@ extension UpdaterService {
         case .available:
             // The click's own request downloads it (``UpdateFlow``); a pulled build's replacement downloads here.
             if fetch != .click {
-                if isOffManagedChannel { newestFetch = nil } else { acceptAvailable() }
+                // An install that needs an administrator's password waits for a click: the fetch ends.
+                if isOffManagedChannel || acceptAvailable(false) { newestFetch = nil }
             }
         case .checking, .downloading:
             break

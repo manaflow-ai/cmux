@@ -366,6 +366,15 @@ fn workspace_groups_resolve_group_and_room_names() {
     let add = plan(&["workspace", "group", "Backend", "add", "--workspace", WS]);
     assert_eq!(add.operation.name().unwrap(), "workspace.place");
     assert_eq!(add.resolve, vec![state_name("group", Op::WorkspaceGroupList)]);
+    let by_id = plan(&[
+        "workspace",
+        "group",
+        "grp_0000000000000000000000000000000b",
+        "add",
+        "--workspace",
+        WS,
+    ]);
+    assert!(by_id.resolve.is_empty());
     assert_eq!(
         sent(&["workspace", "placement", "list"]),
         ("workspace.placement.list".into(), json!({}))
@@ -454,6 +463,16 @@ fn rooms_map_to_room_operations() {
         deleted.resolve,
         vec![state_name("room", Op::RoomList), state_name("move_to", Op::RoomList)]
     );
+    // An id needs no lookup: the verb is one request.
+    let room = "prof_0000000000000000000000000000000a";
+    let pinned = plan(&["room", room, "pin", "--workspace", WS]);
+    assert_eq!(pinned.params["room"], room);
+    assert!(pinned.resolve.is_empty());
+    let moved = plan(&["room", room, "delete", "--move-to", "Home"]);
+    assert_eq!(moved.resolve, vec![state_name("move_to", Op::RoomList)]);
+    // A name shaped like another kind's id is still looked up.
+    let named = plan(&["room", "grp_0000000000000000000000000000000a", "move", "--index", "0"]);
+    assert_eq!(named.resolve, vec![state_name("room", Op::RoomList)]);
     assert!(rejects(&["room", "Work", "update"]).contains("change flag"));
     assert!(rejects(&["room", "Work", "pin"]).contains("--workspace"));
 }
@@ -577,6 +596,31 @@ fn closed_reopen_takes_a_tab_and_a_fallback_pane() {
     assert!(rejects(&["closed", "reopen", "--fallback-pane", "p1"]).contains("pane_"));
     // A group id and a tab exclude each other: the id form takes no --tab.
     assert!(!rejects(&["closed", "c1", "reopen", "--tab", TAB]).is_empty());
+}
+
+/// A closed workspace's link (`cmux://workspace/ws_...`) reopens it by its
+/// old id (#25659 added `closed.reopen {workspace}`); it excludes a group id
+/// and a tab.
+#[test]
+fn closed_reopen_takes_a_closed_workspace_id() {
+    const WS: &str = "ws_00000000000000000000000000000004";
+    assert_eq!(
+        sent(&["closed", "reopen", "--workspace", WS]),
+        ("closed.reopen".into(), json!({"workspace": WS}))
+    );
+    assert!(rejects(&["closed", "reopen", "--workspace", "w1"]).contains("ws_"));
+    assert!(!rejects(&["closed", "c1", "reopen", "--workspace", WS]).is_empty());
+    assert!(
+        !rejects(&[
+            "closed",
+            "reopen",
+            "--workspace",
+            WS,
+            "--tab",
+            "tab_00000000000000000000000000000007"
+        ])
+        .is_empty()
+    );
 }
 
 #[test]

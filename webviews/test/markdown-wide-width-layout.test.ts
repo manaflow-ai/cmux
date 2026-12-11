@@ -181,7 +181,7 @@ await requireBrowserLane("markdown-wide-width-layout.test.ts", async () => {
         await page.close();
       });
 
-      test("the Aa popover: a typed width and the preset menu change the column, and the popover stays open", async () => {
+      test("the Aa popover: a typed width and the preset pills change the column, and the popover stays open", async () => {
         // 300ch is about 3,050px at 16px: the pane is wider, so the column is exactly 300ch.
         const page = await open(engine, 4000);
         await page.click(".md-reading-button");
@@ -211,26 +211,86 @@ await requireBrowserLane("markdown-wide-width-layout.test.ts", async () => {
         let box = await layout(page);
         expect(Math.abs(box.content - 300 * box.ch)).toBeLessThan(2);
         expect(await input.inputValue()).toBe("300");
-        expect(await page.locator(".md-width-presets").textContent()).toContain("Ultra Wide");
+        expect(await page.locator('.md-width-preset[aria-pressed="true"]').count()).toBe(0);
         // Out of range: the field shows the nearest end.
         await input.fill("99999");
         await input.press("Enter");
         expect(await input.inputValue()).toBe("1000");
-        await page.click(".md-width-presets button");
-        await page.getByRole("menuitemradio", { name: "Full Width" }).click();
-        // The menu stays in the page until its exit animation ends (Base UI): past 100 ms on a loaded
-        // WebKit runner, where a read at a fixed 100 ms still found its six items.
-        await page.locator("[role=menuitemradio]").first().waitFor({ state: "detached" });
+        await page.locator(".md-width-presets").getByRole("button", { name: "Full Width" }).click();
         box = await layout(page);
         expect(Math.abs(box.content - (box.paneWidth - 2 * box.padding))).toBeLessThan(2);
         expect(await page.locator(".md-width-input").count()).toBe(1);
-        // A pick closes the preset menu (and only the menu: the popover stays).
-        expect(await page.locator("[role=menuitemradio]").count()).toBe(0);
-        await page.click(".md-width-presets button");
-        await page.getByRole("menuitemradio", { name: "Comfortable" }).click();
-        await page.locator("[role=menuitemradio]").first().waitFor({ state: "detached" });
+        await page.locator(".md-width-presets").getByRole("button", { name: "Comfortable" }).click();
         box = await layout(page);
         expect(Math.abs(box.content - 72 * box.ch)).toBeLessThan(2);
+        await page.close();
+      });
+
+      // User 2026-10-31: "the markdown viewer can't expand?" A wide table was held to the 72ch
+      // reading column on a wide pane, with half the pane empty beside it.
+      test("a wide table uses the pane past the reading column, starting where the text starts", async () => {
+        const page = await open(engine, 1800);
+        const box = await page.evaluate(() => {
+          const doc = document.querySelector<HTMLElement>(".md-doc")!;
+          const pane = document.querySelector<HTMLElement>(".md-scroll")!;
+          const prose = document.querySelector<HTMLElement>(".md-prose")!.getBoundingClientRect();
+          const wrapper = document.querySelector<HTMLElement>(".md-prose .tableWrapper")!;
+          const table = wrapper.querySelector("table")!.getBoundingClientRect();
+          return {
+            textLeft: prose.left,
+            textRight: prose.right,
+            tableLeft: table.left,
+            boxRight: wrapper.getBoundingClientRect().right,
+            paneRight: pane.getBoundingClientRect().left + pane.clientWidth,
+            padding: parseFloat(getComputedStyle(doc).paddingLeft),
+            pageScrollWidth: pane.scrollWidth,
+            paneWidth: pane.clientWidth,
+          };
+        });
+        expect(Math.abs(box.tableLeft - box.textLeft)).toBeLessThan(2);
+        expect(box.boxRight).toBeGreaterThan(box.textRight + 100);
+        expect(Math.abs(box.boxRight - (box.paneRight - box.padding))).toBeLessThan(2);
+        expect(box.pageScrollWidth).toBeLessThanOrEqual(box.paneWidth + 1);
+        await page.close();
+      });
+
+      // User 2026-10-31: faint text from behind the window read through the markdown viewer. Over a
+      // see-through window with no picture the page background is transparent
+      // (`--cmux-surface-background`); the host sends the reading background opaque there
+      // (`--cmux-reading-background`, WebTheme), and the viewer paints it.
+      test("over a see-through window the page paints the opaque surface", async () => {
+        const page = await open(engine, 1200);
+        const background = await page.evaluate(() => {
+          const root = document.documentElement;
+          // The app's theme bootstrap rule (WebTheme.bootstrapScript), as the app injects it.
+          const bootstrap = document.createElement("style");
+          bootstrap.textContent = "html{background:var(--cmux-surface-background) !important}";
+          document.head.append(bootstrap);
+          root.style.setProperty("--cmux-surface-background", "rgba(30, 30, 46, 0)");
+          root.style.setProperty("--cmux-surface-solid", "rgb(30, 30, 46)");
+          root.style.setProperty("--cmux-reading-background", "rgb(30, 30, 46)");
+          return getComputedStyle(root).backgroundColor;
+        });
+        expect(background).toBe("rgb(30, 30, 46)");
+        await page.close();
+      });
+
+      // User 2026-11-02: "markdown bg is not transparent". Over a background picture the native host
+      // sends `--cmux-reading-background` clear (WebTheme), so the viewer shows the App Theme's one
+      // veil like the terminals; where the desktop reads through, that variable is the opaque surface.
+      test("over a background picture the page shows the window's veil", async () => {
+        const page = await open(engine, 1200);
+        const background = await page.evaluate(() => {
+          const root = document.documentElement;
+          const bootstrap = document.createElement("style");
+          bootstrap.textContent = "html{background:var(--cmux-surface-background) !important}";
+          document.head.append(bootstrap);
+          root.style.setProperty("--cmux-surface-background", "rgba(239, 241, 245, 0)");
+          root.style.setProperty("--cmux-surface-solid", "rgb(239, 241, 245)");
+          root.style.setProperty("--cmux-reading-background", "rgba(239, 241, 245, 0)");
+          return getComputedStyle(root).backgroundColor;
+        });
+        expect(background).toBe("rgba(239, 241, 245, 0)");
         await page.close();
       });
 

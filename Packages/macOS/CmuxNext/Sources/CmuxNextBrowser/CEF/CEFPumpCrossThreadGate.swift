@@ -1,5 +1,8 @@
 import CmuxNextCompat
 import CmuxNextWakeups
+#if DEBUG || CMUX_BENCH_HOOKS
+import Darwin
+#endif
 
 /// Decides, on the thread that calls it, whether a CEF `OnScheduleMessagePumpWork` request from a
 /// Chromium thread must wake the main thread (``CEFMessagePump``).
@@ -21,7 +24,8 @@ import CmuxNextWakeups
 /// The decision and the main thread's ``take()`` hold one lock, so a request is either merged by
 /// the next take or decided against the deadline that take publishes; none falls between them.
 /// A request that goes through is one main wake, recorded in the wakeup ledger (owner
-/// `CEFMessagePump`, reason `cross-thread request`); a kept one is a counter (``kept``).
+/// `CEFMessagePump`, reason `cross-thread request`, in DEBUG and bench builds followed by the
+/// requesting thread's name and immediate or delayed); a kept one is a counter (``kept``).
 nonisolated final class CEFPumpCrossThreadGate: Sendable {
     private struct State {
         /// The armed fire's deadline, `CLOCK_UPTIME_RAW` nanoseconds; nil when none may be trusted.
@@ -34,6 +38,11 @@ nonisolated final class CEFPumpCrossThreadGate: Sendable {
     // inside a C callback; an actor would add a hop and a wake, the thing this type removes.
     private let state = Mutex(State())
     private let keptRequests = Atomic<UInt64>(0)
+    /// Lever 4e (``CEFMessagePump/runAtSteps()``): whether immediate requests on their way to the main thread are
+    /// counted, and how many are posted and not delivered yet (``CEFMessagePump/runIfDueAtStep()`` counts them as
+    /// work CEF asked for). Off, nothing is counted.
+    private let countsImmediate = Atomic<Bool>(false)
+    private let immediateInFlight = Atomic<Int>(0)
     private let ledger: WakeupLedger
 
     /// - Parameter ledger: Where requests that wake the main thread are counted.
@@ -73,10 +82,43 @@ nonisolated final class CEFPumpCrossThreadGate: Sendable {
                 return false
             }
         }
+        #if DEBUG || CMUX_BENCH_HOOKS
+        // Which Chromium thread asks, and for now or later (bench builds): names the cause of a wake (HOT PATH AUDIT
+        // browser: the pump woke main 8 -> 104 times/s as busy hidden terminals went 0 -> 24, STATUS 9946).
+        ledger.record("CEFMessagePump", reason: "cross-thread request (\(Self.threadName()), \(delayMilliseconds > 0 ? "delayed" : "immediate"))")
+        #else
         ledger.record("CEFMessagePump", reason: "cross-thread request")
+        #endif
         return true
     }
 
+    #if DEBUG || CMUX_BENCH_HOOKS
+    /// The calling thread's name (Chromium names its threads: `ThreadPoolBackgroundWorker`, `Chrome_IOThread`...).
+    private static func threadName() -> String {
+        withUnsafeTemporaryAllocation(of: CChar.self, capacity: 64) { buffer in  // 64: MAXTHREADNAMESIZE, on the stack
+            guard let base = buffer.baseAddress, pthread_getname_np(pthread_self(), base, buffer.count) == 0, base[0] != 0 else { return "unnamed" }
+            return String(cString: base)
+        }
+    }
+    #endif
+
     /// Delayed cross-thread requests kept with no main wake because an earlier fire was armed.
     var kept: UInt64 { keptRequests.load(ordering: .relaxed) }
+
+    /// Main thread, once: immediate requests on their way are counted from now on (lever 4e).
+    func countImmediateRequests() { countsImmediate.store(true, ordering: .relaxed) }
+
+    /// Any thread, for an immediate request it posts to the main run loop: true when counted (the caller then calls
+    /// ``immediateDelivered()`` once its block delivered it to the pump).
+    func immediatePosted() -> Bool {
+        guard countsImmediate.load(ordering: .relaxed) else { return false }
+        immediateInFlight.add(1, ordering: .relaxed)
+        return true
+    }
+
+    /// Main thread: a counted immediate request reached the pump.
+    func immediateDelivered() { immediateInFlight.subtract(1, ordering: .relaxed) }
+
+    /// Whether an immediate request is on its way to the main thread's pump: CEF asked for work now.
+    var immediatePending: Bool { immediateInFlight.load(ordering: .relaxed) > 0 }
 }

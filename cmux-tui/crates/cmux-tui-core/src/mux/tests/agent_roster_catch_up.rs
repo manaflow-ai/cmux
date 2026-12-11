@@ -11,7 +11,8 @@
 use super::*;
 
 fn saved_roster_cursor(mux: &Mux) -> u64 {
-    mux.workspace_registry
+    settled(mux)
+        .workspace_registry
         .lock()
         .unwrap()
         .journal_reducer_state(crate::journal_reducers::AGENT_ROSTER_REDUCER_ID)
@@ -47,7 +48,6 @@ fn a_maintenance_tick_saves_the_roster_cursor_at_the_journal_head() {
         head - after_agent
     );
     assert_eq!(roster_agent_state(&mux, &terminal_id).as_deref(), Some("idle"));
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }

@@ -6,7 +6,18 @@
 import { createContext } from "react";
 import type { Translate } from "../i18n";
 import type { AcpmuxActivity } from "../model";
-import { envelopeImages, losesNumbers, oneLine, peelEnvelope, printable, toolResult } from "./toolResult";
+import {
+  envelopeImages,
+  formatToolText,
+  losesNumbers,
+  oneLine,
+  peelEnvelope,
+  printable,
+  toolResult,
+} from "./toolResult";
+import { stripAnsi } from "./toolOutputModel";
+import { experimentArm } from "../../../experiments/experiment";
+import { toolRowWords } from "./toolRowWords.experiment";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
@@ -15,17 +26,51 @@ export type McpCall = {
   tool: string;
   /// The tool's arguments, as the harness passed them.
   args: unknown;
+  /// The description retained on a normalized activity, including sparse updates.
+  description?: string;
 };
 
 /// Claude Code's MCP tool name: `mcp__<server>__<tool>`.
-const CLAUDE_NAME = /^mcp__(.+?)__(.+)$/;
+const CLAUDE_NAME = /^(?:Run\s+)?mcp__(.+?)__(.+)$/;
+/// Antigravity / Gemini single-underscore MCP names for known cmux/acpmux servers
+/// (`Run mcp_cmux_cmux_exec`, `mcp_cmux_cu_click`, `mcp_cmux_computer_use_screenshot`).
+const ANTIGRAVITY_NAME =
+  /^(?:Run\s+)?mcp_(cmux[-_]computer[-_]use|cmux[-_]subsessions|cmux[-_]forum|cmux[-_]cloud[-_]repos|cmux[-_]sessions|cmux(?:[-_](?:next|app|dev))?|acpmux)_(.+)$/i;
 
 /// The MCP server and tool a call ran, or nil for any other call. Claude Code names the call
 /// `mcp__<server>__<tool>` with the arguments as its input; Codex nests them under
 /// `{server, tool, arguments}`.
 export function mcpCall(tool: Tool): McpCall | undefined {
-  const name = CLAUDE_NAME.exec(tool.title.trim());
-  if (name) return { server: name[1]!, tool: name[2]!, args: parseJSON(tool.inputSummary) };
+  // Asked of every tool row on every reshape of the running turn, by several readers each; a row
+  // that did not change keeps its object, so its input is parsed once, not on every record.
+  // The key is every field readMcpCall reads, so an edited row is read again.
+  const kept = mcpCalls.get(tool);
+  if (
+    kept &&
+    kept.title === tool.title &&
+    kept.inputSummary === tool.inputSummary &&
+    kept.command === tool.command &&
+    kept.description === tool.description &&
+    kept.kind === tool.kind &&
+    kept.provenance === tool.provenance
+  )
+    return kept.call;
+  const call = readMcpCall(tool);
+  const { title, inputSummary, command, description, kind, provenance } = tool;
+  mcpCalls.set(tool, { title, inputSummary, command, description, kind, provenance, call });
+  return call;
+}
+
+type KeptCall = Pick<Tool, "title" | "inputSummary" | "command" | "description" | "kind" | "provenance"> & {
+  call: McpCall | undefined;
+};
+const mcpCalls = new WeakMap<Tool, KeptCall>();
+
+function readMcpCall(tool: Tool): McpCall | undefined {
+  const title = tool.title.trim();
+  const name = CLAUDE_NAME.exec(title) ?? ANTIGRAVITY_NAME.exec(title);
+  if (name)
+    return { server: name[1]!, tool: name[2]!, args: parseJSON(tool.inputSummary), description: tool.description };
   const input = parseJSON(tool.inputSummary);
   if (
     isRecord(input) &&
@@ -34,7 +79,12 @@ export function mcpCall(tool: Tool): McpCall | undefined {
     "arguments" in input &&
     !tool.command
   )
-    return { server: input.server, tool: input.tool, args: input.arguments };
+    return { server: input.server, tool: input.tool, args: input.arguments, description: tool.description };
+  // Older adopted Codex calls kept just the arguments and named the pair in their title.
+  if (tool.kind === "other" && !tool.provenance && isRecord(input)) {
+    const legacy = /^([\w.-]+): ([\w.-]+)$/.exec(tool.title);
+    if (legacy) return { server: legacy[1]!, tool: legacy[2]!, args: input, description: tool.description };
+  }
   return undefined;
 }
 
@@ -140,7 +190,20 @@ export function mcpIsObservational(call: McpCall): boolean {
 }
 
 /// Arguments that name what a call acts on, in the order they are tried.
-const NAME_KEYS = ["title", "name", "subject", "path", "file_path", "filePath", "url", "query", "q", "to", "recipient"];
+const NAME_KEYS = [
+  "title",
+  "name",
+  "subject",
+  "path",
+  "file_path",
+  "filePath",
+  "url",
+  "query",
+  "q",
+  "pattern",
+  "to",
+  "recipient",
+];
 /// A message is named by whom it went to, never by its subject or body.
 const MESSAGE_KEYS = ["to", "recipient", "title", "name"];
 /// Arguments holding an id the run's other calls may name (`id`, `chat_id`, `threadId`), not words
@@ -184,8 +247,18 @@ export function mcpNames(items: readonly AcpmuxActivity[] | undefined): McpNames
     }
     for (const [id, title] of found) if (!names.has(id)) names.set(id, title);
   }
+  // A run whose names did not change gets the same map back: a chunk streamed to one call leaves
+  // the context every MCP row reads (McpNamesContext) as it was, so no other row draws again.
+  for (const prior of recentNames) if (sameNames(prior, names)) return prior;
+  recentNames.unshift(names);
+  if (recentNames.length > RECENT_NAMES) recentNames.pop();
   return names;
 }
+
+/// The last maps `mcpNames` handed out, newest first: one per row whose calls change at a time.
+const RECENT_NAMES = 8;
+const recentNames: McpNames[] = [];
+const sameNames = (a: McpNames, b: McpNames) => a.size === b.size && [...a].every(([id, title]) => b.get(id) === title);
 
 /// What a call acts on: a name among its arguments, or an id the run's names resolve.
 export function mcpTarget(call: McpCall, names: McpNames): string | undefined {
@@ -204,7 +277,7 @@ export function mcpTarget(call: McpCall, names: McpNames): string | undefined {
 /// `<server>.<tool>`. Rows keep it in their opened details.
 export function mcpRawName(tool: Tool, call: McpCall): string {
   const title = tool.title.trim();
-  return CLAUDE_NAME.test(title) ? title : `${call.server}.${call.tool}`;
+  return CLAUDE_NAME.test(title) || ANTIGRAVITY_NAME.test(title) ? title : `${call.server}.${call.tool}`;
 }
 
 /// An MCP server's name in plain words: `codex_apps` reads "codex apps".
@@ -228,6 +301,15 @@ export function mcpTitleName(title: string): string | undefined {
   return name ? mcpPlainName({ server: name[1]!, tool: name[2]!, args: undefined }) : undefined;
 }
 
+/// A call no friendlier line names, as Claude Code words it: "Using repo: repo grep" while it runs,
+/// "Used repo: repo grep" once done (Leo, 2026-11-03: "comparing claude code's to ours, we're not
+/// faithfully following how they're doing stuff"). The tool part is its words and what it acts on.
+export function mcpUsing(t: Translate, call: McpCall, running: boolean, names: McpNames = new Map()): string {
+  const target = mcpTarget(call, names);
+  const tool = `${words(call.tool).join(" ") || call.tool}${target ? ` ${target}` : ""}`;
+  return t(running ? "tools.mcp.using" : "tools.mcp.used", { server: serverWords(call.server), tool });
+}
+
 /// The rest of the tool's name after its verb, for a call with no target: `read_chat` reads "chat".
 function toolNoun(call: McpCall): string {
   const all = words(call.tool);
@@ -235,9 +317,77 @@ function toolNoun(call: McpCall): string {
   return rest.join(" ") || call.tool;
 }
 
-/// One line for a run of calls to one MCP tool.
-export function mcpLabel(t: Translate, calls: readonly McpCall[], names: McpNames): string {
+/// Verbs of tool names that are no English verb `VERBS` knows (`repo_grep`, `rg`), for the plain arm.
+const PLAIN_VERBS: Record<string, McpAction> = { ...VERBS, grep: "search", rg: "search", ls: "list", cat: "read" };
+/// Arguments that hold what a search looked for.
+const QUERY_KEYS = ["query", "q", "pattern", "regex", "search", "text"];
+
+/// A call's tool words without the server's name it repeats (`repo` + `repo_grep` reads "grep"),
+/// and what those words do (`PLAIN_VERBS`).
+function plainWords(call: McpCall): { words: string[]; action: McpAction } {
+  const server = new Set(words(call.server));
+  const all = words(call.tool);
+  let at = 0;
+  while (at < all.length - 1 && server.has(all[at]!)) at += 1;
+  const rest = all.slice(at);
+  return { words: rest, action: PLAIN_VERBS[rest[0] ?? ""] ?? "call" };
+}
+
+/// The plain arm of tool-row-words: a verb and what it acted on, the server named once: "Searched
+/// repo for “retry”", "Used repo: blame", "Used Linear". Undefined where today's line already reads
+/// plainly (any call whose tool starts with a verb, or a message), which then keeps it.
+function plainLabel(t: Translate, calls: readonly McpCall[], names: McpNames): string | undefined {
   const first = calls[0]!;
+  if (mcpAction(first) !== "call") return undefined;
+  const { words: rest, action } = plainWords(first);
+  // A message keeps today's line: its words name whom it went to.
+  if (action === "message") return undefined;
+  const server = serverWords(first.server);
+  const n = calls.length;
+  const times = (line: string) => (n > 1 ? `${line} ×${n}` : line);
+  if (action === "search") {
+    const queries = new Set(
+      calls.map((call) => {
+        const callArgs = isRecord(call.args) ? call.args : {};
+        const key = QUERY_KEYS.find(
+          (name) => typeof callArgs[name] === "string" && String(callArgs[name]).trim() !== "",
+        );
+        return key ? String(callArgs[key]).replace(/\s+/g, " ").trim() : undefined;
+      }),
+    );
+    const query = queries.size === 1 ? [...queries][0] : undefined;
+    if (query && query.length <= 120) return times(t("tools.mcp.searchedFor", { server, query }));
+    return times(t("tools.mcp.search", { target: server }));
+  }
+  if (action !== "call") {
+    const target = mcpTarget(first, names);
+    const noun = rest.slice(1).join(" ");
+    const object = target ?? (noun ? `${server} ${noun}` : server);
+    return times(t(`tools.mcp.${action}`, { target: object }));
+  }
+  const target = mcpTarget(first, names);
+  const tool = rest.join(" ");
+  if (!tool || tool === server)
+    return times(target ? t("tools.mcp.used", { server, tool: target }) : t("tools.mcp.usedServer", { server }));
+  return times(t("tools.mcp.used", { server, tool: target ? `${tool} ${target}` : tool }));
+}
+
+/// A finished call's line in tool-row-words' plain arm, or undefined on today's arm, for a call in
+/// flight (it keeps its words), or where today's line already reads plainly.
+export function mcpPlainLine(
+  t: Translate,
+  calls: readonly McpCall[],
+  names: McpNames,
+  running = false,
+): string | undefined {
+  return !running && experimentArm(toolRowWords) === "plain" ? plainLabel(t, calls, names) : undefined;
+}
+
+/// One line for a run of calls to one MCP tool.
+export function mcpLabel(t: Translate, calls: readonly McpCall[], names: McpNames, running = false): string {
+  const first = calls[0]!;
+  const plain = mcpPlainLine(t, calls, names, running);
+  if (plain) return plain;
   const targets = new Set(calls.map((call) => mcpTarget(call, names)));
   const target = targets.size === 1 ? [...targets][0] : undefined;
   const n = calls.length;
@@ -251,9 +401,68 @@ export function mcpLabel(t: Translate, calls: readonly McpCall[], names: McpName
   const object = target ? (action === "start" && noun !== first.tool ? `${noun} ${target}` : target) : noun;
   const line =
     action === "call"
-      ? t("tools.mcp.call", { target: `${serverWords(first.server)} · ${noun}` })
+      ? t(running ? "tools.mcp.using" : "tools.mcp.used", {
+          server: serverWords(first.server),
+          tool: target ? `${noun} ${target}` : noun,
+        })
       : t(`tools.mcp.${action}`, { target: object });
   return n > 1 ? `${line} ×${n}` : line;
+}
+
+/// What a call is for, in the caller's own few words: a condensed tool's optional `description`
+/// argument (acpmux's `pr_state`, `bg_start`, `run_wait`), as a shell call's Bash description. A
+/// described call is titled with it and draws as its own row, as Claude Code desktop draws each
+/// described call (Leo, 2026-11-03: "claude code desktop's summarization of tool calls/parsing of
+/// them seem kinda good? we should bea bel to do that AND have condensed tools that are callable in
+/// acpmux/cmux-next").
+export function mcpDescription(call: McpCall): string | undefined {
+  const value = call.description?.trim() || (isRecord(call.args) ? call.args.description : undefined);
+  if (typeof value !== "string") return undefined;
+  const line = value.replace(/\s+/g, " ").trim();
+  return line || undefined;
+}
+
+export type McpOutcome = {
+  /// The result's one-line outcome ("PR #33316 merged", "Background command completed").
+  summary?: string;
+  /// Whether the call failed by its own word (`status: "failed"`), though the call itself returned.
+  failed: boolean;
+};
+
+/// A condensed tool's outcome: `structuredContent.summary` and `.status` (`ok`, `failed`,
+/// `running`) when the result reaches the pane whole; else, for a described call, its text result's
+/// first line, which the same tools write as that summary.
+export function mcpOutcome(output: string | undefined, call: McpCall): McpOutcome | undefined {
+  if (!output?.trim()) return undefined;
+  const whole = parseJSON(output);
+  const result = isRecord(whole) ? (isRecord(whole.result) ? whole.result : whole) : undefined;
+  const structured = result && isRecord(result.structuredContent) ? result.structuredContent : undefined;
+  const failed = structured?.status === "failed";
+  const summary = typeof structured?.summary === "string" ? firstLine(structured.summary) : undefined;
+  if (summary || failed) return { summary, failed };
+  if (!mcpDescription(call)) return undefined;
+  if (result) {
+    const blocks = Array.isArray(result.content) ? result.content : undefined;
+    const text = blocks?.find(
+      (block): block is { text: string } => isRecord(block) && block.type === "text" && typeof block.text === "string",
+    )?.text;
+    const line = text === undefined ? undefined : firstLine(cleanText(text));
+    return line ? { summary: line, failed: false } : undefined;
+  }
+  // JSON that is not an envelope (a bare value) has no line to quote.
+  if (whole !== undefined) return undefined;
+  const line = firstLine(cleanText(output));
+  return line ? { summary: line, failed: false } : undefined;
+}
+
+/// A text's first non-empty line, or nil; a line of JSON is not a summary.
+function firstLine(text: string): string | undefined {
+  const line = text
+    .split("\n")
+    .map((part) => part.trim())
+    .find(Boolean);
+  if (!line || /^[[{]/.test(line)) return undefined;
+  return line.length > 200 ? `${line.slice(0, 199)}…` : line;
 }
 
 /// Tags of context a host injects into what an agent sees, never meant for the reader.
@@ -357,6 +566,13 @@ export function prettyOutput(output: string | undefined, strip = false): string 
   // each other part as the JSON it is, never cleaned or parsed again (toolResult.ts).
   if (output && holdsMore(output)) return toolResult(output, cleanText).text || undefined;
   return prettyValue(mcpValue(output));
+}
+
+/// The response as both its readable body and Find see it. Keep the MCP reader's recursive
+/// context cleaning, then remove terminal controls and classify without peeling its text again.
+export function mcpOutputResult(output: string | undefined, strip: boolean, name: string) {
+  const text = prettyOutput(output, strip);
+  return text ? formatToolText(stripAnsi(text), { title: name }) : undefined;
 }
 
 function flat(value: unknown): string | undefined {

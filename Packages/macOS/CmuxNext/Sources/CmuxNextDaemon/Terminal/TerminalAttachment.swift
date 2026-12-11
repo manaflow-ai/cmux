@@ -56,6 +56,8 @@ public actor TerminalAttachment: TerminalByteChannel {
     /// Snapshot order of this stream; only the reader thread touches it.
     private final class SequencerBox: Sendable {
         let value = Mutex(TerminalSnapshotSequencer())
+        /// This attachment's first live output was seen (the launch's `first_shell_live` mark, once per attachment).
+        let sawOutput = Mutex(false)
     }
     private nonisolated let transport: LineTransport
     private nonisolated let queue: TerminalEventQueue
@@ -70,6 +72,8 @@ public actor TerminalAttachment: TerminalByteChannel {
         var detached = false
         /// The daemon takes `set-size-counts` for this lease (`shared-sizing-v1`).
         var hidesInPlace = false
+        /// The daemon batches a hidden view's output (`attach-visibility-v1`).
+        var batchesHidden = false
         /// This view's sizing participant (the attach reply's `participant`); nil until then.
         var participant: String?
         /// The newest size state this view passed on, and one that came before the reply named
@@ -100,24 +104,28 @@ public actor TerminalAttachment: TerminalByteChannel {
     public static func attach(
         endpoint: DaemonEndpoint,
         target: Target,
-        size: CellSize,
+        size: CellSize?,
         claimGeometry: Bool,
         snapshotVersion: UInt16? = nil,
         localHistory: Bool = false,
-        images: Bool = false,
         clientName: String = "cmux-next-terminal",
         device: TerminalSizingDevice? = nil
     ) async throws -> TerminalAttachment {
         DaemonLaunchTimings.shared.mark("terminal.attach_start")
         #if DEBUG || CMUX_BENCH_HOOKS
-        if NewTerminalTrace.shared.isArmed { NewTerminalTrace.shared.mark(.attachStart, surface: target.surface.rawValue) }
+        if NewTerminalTrace.shared.isArmed {
+            NewTerminalTrace.shared.mark(.attachStart, surface: target.surface.rawValue,
+                                         terminalResourceID: target.terminalResourceID?.rawValue)
+        }
         #endif
         let transport = try LineTransport(path: endpoint.socketPath, bridge: endpoint.bridge)
         let attachment = TerminalAttachment(transport: transport, surface: target.surface)
         do {
             try await attachment.open(target: target, size: size, claimGeometry: claimGeometry,
                                       snapshotVersion: snapshotVersion, localHistory: localHistory,
-                                      images: images, clientName: clientName, device: device)
+                                      clientName: clientName, device: device,
+                                      // Only a direct local daemon Unix socket is byte-clean; remote/carrier bridges cut lines.
+                                      outputFrames: endpoint.isByteClean)
         } catch {
             transport.close()
             throw error
@@ -129,6 +137,8 @@ public actor TerminalAttachment: TerminalByteChannel {
         self.transport = transport
         resolvedSurface = SurfaceBox(surface)
         let queue = TerminalEventQueue()
+        // The pooled reader serves other sockets too: backpressure pauses this socket, never blocks the reader.
+        queue.attachReader(pause: { transport.pauseReading() }, resume: { transport.resumeReading() })
         self.queue = queue
         events = AsyncStream(unfolding: { await queue.next() }, onCancel: { queue.cancel() })
     }
@@ -136,9 +146,9 @@ public actor TerminalAttachment: TerminalByteChannel {
     /// Output bytes waiting for the consumer (diagnostics, tests).
     public nonisolated var bufferedOutputBytes: Int { queue.bufferedOutputBytes }
 
-    private func open(target: Target, size: CellSize, claimGeometry: Bool, snapshotVersion: UInt16?,
-                      localHistory: Bool, images: Bool, clientName: String,
-                      device: TerminalSizingDevice?) async throws {
+    private func open(target: Target, size: CellSize?, claimGeometry: Bool, snapshotVersion: UInt16?,
+                      localHistory: Bool, clientName: String,
+                      device: TerminalSizingDevice?, outputFrames: Bool) async throws {
         let queue = queue
         let control = control
         let resolvedSurface = resolvedSurface
@@ -162,7 +172,12 @@ public actor TerminalAttachment: TerminalByteChannel {
                 if case .closed = event {
                     queue.finish(event)
                 } else {
-                    if case .output = event { TypingLatencyProbe.shared.mark(.outputDecoded, source: Self.probeSource(surface, object: probeObject)) }
+                    if case .output = event {
+                        TypingLatencyProbe.shared.mark(.outputDecoded, source: Self.probeSource(surface, object: probeObject))
+                        // A shell's first live output (not a replay): the launch keeps the first of these (bare launch, piece 8).
+                        if !sequencer.sawOutput.withLock({ seen in defer { seen = true }; return seen }) { DaemonLaunchTimings.shared.mark("first_shell_live") }
+                        DaemonLaunchTimings.shared.outputDecoded()
+                    }
                     queue.push(event)
                 }
             },
@@ -181,7 +196,9 @@ public actor TerminalAttachment: TerminalByteChannel {
                 name: clientName, kind: "frontend",
                 // A view that names its device joins shared sizing: `size-state` events, and its
                 // device in the size state ("Sized for <device>" on every other view).
-                capabilities: DaemonCapability.advertised + (device == nil ? [] : [DaemonCapability.sharedSizing.rawValue]),
+                // `attach-frames-v1`: plain output as binary OUTPUT frames, no base64 JSON (an older daemon ignores it).
+                capabilities: DaemonCapability.advertised + (device == nil ? [] : [DaemonCapability.sharedSizing.rawValue])
+                    + (outputFrames ? [AttachOutputFrame.capability] : []),
                 deviceKind: device?.kind, deviceName: device?.name)),
         ], timeout: DaemonConnection.defaultRequestTimeout)
         let identity = try WireCoding.decodeResponse(IdentifyRequest.Response.self, from: replies[0].get().line)
@@ -200,24 +217,31 @@ public actor TerminalAttachment: TerminalByteChannel {
             // Only the identity pair can name a terminal with no tab.
             throw DaemonError.missingCapabilities(["attach-identity-v1"])
         }
+        // A placed target names its tab's surface beside the identity pair (the daemon checks they agree): the stream
+        // then names that surface, the one events are read for. Identity alone resolved a terminal reopened into a new
+        // tab to its runtime's first surface id, and every event was dropped (cmux#53022: "Restoring" forever).
         let request = AttachSurfaceRequest(
-            surface: useIdentity ? nil : target.surface,
+            surface: useIdentity && target.surface == Self.unresolvedSurface ? nil : target.surface,
             expectedGeneration: useIdentity ? target.generation : nil,
             expectedTerminalID: useIdentity ? target.terminalResourceID : nil,
             size: size,
             snapshotVersion: identity.supports(Self.snapshotCapability) ? snapshotVersion : nil,
-            snapshotLocalHistory: localHistory && identity.supports(DaemonCapability.terminalSnapshotLocalHistory.rawValue),
-            snapshotImages: images && identity.supports(DaemonCapability.terminalSnapshotImages.rawValue)
+            snapshotLocalHistory: localHistory && identity.supports(DaemonCapability.terminalSnapshotLocalHistory.rawValue)
         )
-        // The reply carries the replay (up to 32 MiB): a longer, still bounded deadline.
+        // The reply carries the replay (up to 32 MiB): 10 s of silence, not 10 s in all. A replay still arriving over a
+        // slow link keeps going (``TransportProgress``); a daemon that sends nothing for 10 s fails the attach.
         let response = try await DaemonConnection.perform(request, on: transport, timeout: .seconds(10))
         #if DEBUG || CMUX_BENCH_HOOKS
-        if NewTerminalTrace.shared.isArmed { NewTerminalTrace.shared.mark(.attachReplied, surface: target.surface.rawValue) }
+        if NewTerminalTrace.shared.isArmed {
+            NewTerminalTrace.shared.mark(.attachReplied, surface: target.surface.rawValue,
+                                         terminalResourceID: target.terminalResourceID?.rawValue)
+        }
         #endif
         control.value.withLock { control in
             control.lease = response.lease
             control.lastReported = size
             control.hidesInPlace = identity.supports(DaemonCapability.sharedSizing.rawValue)
+            control.batchesHidden = identity.supports(DaemonCapability.attachVisibility.rawValue)
             if let participant = response.participant { control.participant = participant }
             // The reply's state, or a newer one held before the participant was known, now with it.
             // Pushed inside the lock: a newer stream state admitted meanwhile cannot go first.
@@ -229,14 +253,17 @@ public actor TerminalAttachment: TerminalByteChannel {
             control.sizeGeneration = newest.generation
             queue.pushWithoutWaiting(.sizeState(newest, participant: participant))
         }
-        if claimGeometry {
+        if claimGeometry, self.surface != Self.unresolvedSurface {
             _ = try await DaemonConnection.perform(
                 SetClientSizingRequest(surface: self.surface, enabled: true, exclusive: true), on: transport)
         }
         queue.arm()
         DaemonLaunchTimings.shared.mark("terminal.attach_end")
         #if DEBUG || CMUX_BENCH_HOOKS
-        if NewTerminalTrace.shared.isArmed { NewTerminalTrace.shared.mark(.attachEnd, surface: target.surface.rawValue) }
+        if NewTerminalTrace.shared.isArmed {
+            NewTerminalTrace.shared.mark(.attachEnd, surface: target.surface.rawValue,
+                                         terminalResourceID: target.terminalResourceID?.rawValue)
+        }
         #endif
     }
 
@@ -271,19 +298,20 @@ public actor TerminalAttachment: TerminalByteChannel {
     }
 
     /// Synchronous, ordered input path for Ghostty's `io_write_cb` thread.
-    /// Writes from one thread reach the PTY in call order.
     public nonisolated func enqueueInput(_ data: Data) {
         guard !data.isEmpty else { return }
-        let surface = surface
-        let logger = logger
+        let surface = surface, logger = logger
         let flow = TypingLatencyProbe.shared.openFlow(for: Self.probeSource(surface, object: ObjectIdentifier(self)))
         do {
-            try transport.sendNoReply(cmd: SendInputRequest.command, onError: { error in
-                logger.error("send failed: \(error.description, privacy: .public)")
-            }) { id in
-                try WireCoding.encodeRequest(SendInputRequest(surface: surface, bytes: data, flow: flow), id: id)
+            if let flow {
+                try transport.sendNoReply(cmd: SendInputRequest.command, onError: { logger.error("send failed: \($0.description, privacy: .public)") }) {
+                    try WireCoding.encodeRequest(SendInputRequest(surface: surface, bytes: data, flow: flow), id: $0)
+                }
+            } else {
+                try transport.sendOneWay { try WireCoding.encodeRequest(SendInputRequest(surface: surface, bytes: data, noReply: true), id: $0) }
             }
             TypingLatencyProbe.shared.mark(.socketSubmit, source: Self.probeSource(surface, object: ObjectIdentifier(self)))
+            DaemonLaunchTimings.shared.inputSent()
         } catch {
             logger.debug("input dropped after close: \(String(describing: error), privacy: .public)")
         }
@@ -374,15 +402,46 @@ public actor TerminalAttachment: TerminalByteChannel {
     /// at the same size needs no report or claim. A daemon without `shared-sizing-v1` gets the old
     /// release, and a claim of the last reported size on show.
     public nonisolated func sendHidden(_ hidden: Bool) {
-        let (lease, inPlace) = control.value.withLock { ($0.lease, $0.hidesInPlace) }
-        guard let lease else { return }
-        if inPlace {
-            fireAndForget(SetSizeCountsRequest(surface: surface, lease: lease, counts: hidden ? false : nil))
-        } else if hidden {
-            fireAndForget(ReleaseAttachedViewSizeRequest(surface: surface, lease: lease))
-        } else {
-            claimGeometry(reporting: nil)
+        let (lease, inPlace, batches) = control.value.withLock { ($0.lease, $0.hidesInPlace, $0.batchesHidden) }
+        for step in Self.hiddenSteps(hidden: hidden, lease: lease, inPlace: inPlace, batchesHidden: batches) {
+            switch step {
+            case .sizeCounts(let lease, let counts):
+                fireAndForget(SetSizeCountsRequest(surface: surface, lease: lease, counts: counts))
+            case .releaseSize(let lease):
+                fireAndForget(ReleaseAttachedViewSizeRequest(surface: surface, lease: lease))
+            case .claim:
+                claimGeometry(reporting: nil)
+            case .visibility(let visible):
+                fireAndForget(SetAttachVisibilityRequest(surface: surface, visible: visible))
+            }
         }
+    }
+
+    /// What `sendHidden` sends, in order.
+    enum HiddenStep: Equatable, Sendable {
+        case sizeCounts(lease: String, counts: Bool?)
+        case releaseSize(lease: String)
+        case claim
+        /// `set-attach-visibility`: the daemon batches a hidden view's output (`attach-visibility-v1`).
+        case visibility(Bool)
+    }
+
+    /// The commands a view that hid (`hidden`) or shows again sends, given its lease and whether the daemon hides it
+    /// in place (`shared-sizing-v1`).
+    /// With `attach-visibility-v1` a hidden view's output is batched to once a second: the batching starts after
+    /// the view stops counting toward the grid, and ends before it counts again, so a shown view's first frame
+    /// follows its waiting output (SWITCH FRAMES SF-5).
+    static func hiddenSteps(hidden: Bool, lease: String?, inPlace: Bool, batchesHidden: Bool) -> [HiddenStep] {
+        var sizing: [HiddenStep] = []
+        if let lease {
+            if inPlace {
+                sizing = [.sizeCounts(lease: lease, counts: hidden ? false : nil)]
+            } else {
+                sizing = hidden ? [.releaseSize(lease: lease)] : [.claim]
+            }
+        }
+        guard batchesHidden else { return sizing }
+        return hidden ? sizing + [.visibility(false)] : [.visibility(true)] + sizing
     }
 
     /// Idempotent: the first call detaches and closes the connection.

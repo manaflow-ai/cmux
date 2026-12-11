@@ -10,8 +10,11 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { chat, noChat, summary, user } from "../src/gallery/fixtures/acpmux";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
+import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { chat, noChat, summary, user } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -65,12 +68,8 @@ afterEach(() => {
   host.replaceChildren();
 });
 
-afterAll(() => {
-  dom.window.close();
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
+afterAll(async () => {
+  await teardownDom(saved, { window: dom.window, scope });
 });
 
 function Chips() {
@@ -218,4 +217,51 @@ test("a started chat has no strip, even when its tab's menu offers Move to Cloud
     expect(strip()).toBeNull();
     expect(placeholder()).toBeNull();
   }
+});
+
+// Leo (2026-10-30): "When I open up a existing tab I shouldn't see choose project
+// choose environment at the top of the composer". An existing tab's page draws its composer
+// before the host's handshake answers and before its session
+// attaches; that snapshot is empty and looks like a new chat's. The pane knows a chat is new only
+// from the handshake (`newSession`) or from the session itself once it arrives.
+test("which chats the pane knows enough about to draw the strip for", async () => {
+  const { paneKnowsNewChat } = await import("../src/agent-session/acpmux/locationRow");
+  const empty = noChat([]);
+  // Existing chat, restored or opened: no handshake yet, then a handshake that named its session.
+  expect(paneKnowsNewChat({ handshaken: false, newSession: false }, empty)).toBe(false);
+  expect(paneKnowsNewChat({ handshaken: true, newSession: false }, empty)).toBe(false);
+  // Existing chat attached: its own summary decides (showsLocationRow hides it for its turns).
+  expect(paneKnowsNewChat({ handshaken: true, newSession: false }, noChat([], { sessionId: "old-chat" }))).toBe(true);
+  // A new chat: the handshake says so. Before it answers, even a new chat is not known yet.
+  expect(paneKnowsNewChat({ handshaken: true, newSession: true }, empty)).toBe(true);
+  expect(paneKnowsNewChat({ handshaken: false, newSession: true }, empty)).toBe(false);
+});
+
+test("an existing chat never shows the new chat's project and environment strip, not even while it loads", async () => {
+  const drawn: boolean[] = [];
+  const observer = new dom.window.MutationObserver(() => drawn.push(strip() !== null));
+  observer.observe(host, { childList: true, subtree: true });
+  // Opening the tab: the agent service has not answered, the snapshot is empty.
+  await render(noChat([]), { chatKnown: false });
+  drawn.push(strip() !== null);
+  // The handshake named the session; it is still loading.
+  await render(noChat([], { sessionId: "old-chat" }), { chatKnown: true });
+  drawn.push(strip() !== null);
+  // It attached, with its history.
+  const history = chat([user("Why does the build cache miss on CI?", 30), summary(29, { status: "completed" })]);
+  await render(
+    { ...history, sessionId: "old-chat", summary: { ...history.summary!, sessionId: "old-chat", turnCount: 4 } },
+    { chatKnown: true },
+  );
+  drawn.push(strip() !== null);
+  observer.disconnect();
+  expect(drawn.includes(true)).toBe(false);
+  expect(placeholder()).toBeNull();
+});
+
+test("a new empty chat the handshake named shows the strip", async () => {
+  await render(noChat([]), { chatKnown: true });
+  expect(strip()).not.toBeNull();
+  await render(newChat(), { chatKnown: true });
+  expect(strip()).not.toBeNull();
 });

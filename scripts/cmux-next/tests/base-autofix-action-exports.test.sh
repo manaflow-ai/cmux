@@ -7,34 +7,39 @@
 # after 02:14Z on 2026-10-21 (runs 39607727081 and 39609533631; ActionSurfaceParityTests.reportIsFresh
 # red). Then three regenerations in a row raced the merges and none landed (run 39633520123).
 set -euo pipefail
+# shellcheck source=scripts/cmux-next/tests/lib/git-fixture.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/git-fixture.sh"  # turns off git's background maintenance in temp repos
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 push_script="$here/../base-autofix-push.sh"
 land_script="$here/../base-autofix-land.sh"
 mac_script="$here/../base-autofix-action-exports.sh"
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+git_fixture_trap_exit 'rm -rf "$tmp"'
+# shellcheck source=scripts/cmux-next/tests/lib/action-parity-stub.sh
+source "$here/lib/action-parity-stub.sh"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 fail() { echo "FAIL: $*" >&2; exit 1; }
 actions_src=Packages/macOS/CmuxNext/Sources/CmuxNextActions/Actions.swift
 surfaces=plans/cmux-next/action-surfaces.json
 md=plans/cmux-next/actions.md
 links=plans/cmux-next/links.json
+dump=plans/cmux-next/action-catalog.json
 
 # A remote at one base commit; a bot clone holding the repair (new action exports) on top of it;
 # a lane clone that pushes other people's commits.
 setup() {
   rm -rf "$tmp/remote.git" "$tmp/bot" "$tmp/lane"
-  git init -q --bare -b feat "$tmp/remote.git"
+  git_fixture_init --bare -b feat "$tmp/remote.git"
   git clone -q "$tmp/remote.git" "$tmp/lane" 2>/dev/null
   (cd "$tmp/lane" && git checkout -q -b feat \
     && mkdir -p "$(dirname "$actions_src")" plans/cmux-next web/scripts \
     && echo "action v1" > "$actions_src" && echo "surfaces old" > "$surfaces" && echo "md old" > "$md" \
-    && echo "links old" > "$links" && echo "export v1" > web/scripts/export-docs-shortcuts.ts && echo readme > README.md \
+    && echo "dump old" > "$dump" && echo "links old" > "$links" && echo "export v1" > web/scripts/export-docs-shortcuts.ts && echo readme > README.md \
     && git add -A && git commit -q -m base && git push -q origin feat)
   git clone -q --depth=1 -b feat "file://$tmp/remote.git" "$tmp/bot"
   base="$(git -C "$tmp/bot" rev-parse HEAD)"
   (cd "$tmp/bot" && echo "surfaces new" > "$surfaces" && echo "md new" > "$md" \
-    && git commit -q -am "chore(next): base autofix at ${base:0:12}")
+    && echo "dump new" > "$dump" && git commit -q -am "chore(next): base autofix at ${base:0:12}")
 }
 lane_commit() { # <subject> <file> <text> [<file> <text>]...
   local subject="$1"; shift
@@ -70,6 +75,7 @@ push_at "$made" > "$tmp/out" 2>&1 || fail "action exports whose inputs moved aft
 [[ "$(git -C "$tmp/remote.git" rev-parse feat^)" == "$moved" ]] || fail "the progress is not on top of the newest tip"
 [[ "$(remote_show "$surfaces")" == "surfaces new" ]] || fail "action-surfaces.json made at T1 did not land as progress"
 [[ "$(remote_show "$md")" == "md new" ]] || fail "actions.md made at T1 did not land with it"
+[[ "$(remote_show "$dump")" == "dump new" ]] || fail "the full catalog did not land with its surface export"
 [[ "$(remote_show "$actions_src")" == "action v3" ]] || fail "the progress overwrote the newer action source"
 grep -q "::warning::.*land as progress" "$tmp/out" || fail "landing progress raises no warning: $(cat "$tmp/out")"
 
@@ -186,12 +192,16 @@ land_at "$made" > "$tmp/out" 2>&1 || fail "the files built from the exports did 
 grep -qx "CMUX_BASE_AUTOFIX_ACTION_EXPORTS_CURRENT=1" "$tmp/seen" || fail "the repair on the tip was not told the exports are current"
 
 # 9. The settings sources moved after the run's commit, and this run made no settings exports: the
-#    shortcuts land, the snapshot (it reads the settings exports too) waits, and the run fails so the
-#    next run repairs it.
+#    shortcuts land, the snapshot (it reads the settings exports too) waits, and the run passes with a
+#    warning, writing it to CMUX_BASE_AUTOFIX_LEFT so the next run repairs it (#65735).
 setup_built
 lane_commit "lane edits an action and a setting" "$actions_src" "action v2" "$settings_src" "setting v2"
 made="$(remote_tip)"
-if land_at "$made" > "$tmp/out" 2>&1; then fail "a run whose snapshot waits passed: $(cat "$tmp/out")"; fi
+rm -f "$tmp/left"
+land_at "$made" CMUX_BASE_AUTOFIX_LEFT="$tmp/left" > "$tmp/out" 2>&1 \
+  || fail "a run that left the snapshot to the next run failed: $(cat "$tmp/out")"
+grep -qxF "$snapshot" "$tmp/left" || fail "the left list does not name the waiting snapshot: $(cat "$tmp/left" 2>/dev/null)"
+grep -q '::warning' "$tmp/out" || fail "the run did not warn about the waiting snapshot: $(cat "$tmp/out")"
 [[ "$(remote_show "$shortcuts")" == "shortcuts for surfaces new, action v2" ]] || fail "the shortcuts did not land: $(remote_show "$shortcuts")"
 [[ "$(remote_show "$snapshot")" == "snapshot old" ]] || fail "the snapshot landed though the settings sources moved"
 grep -qF "$snapshot" "$tmp/out" || fail "the run does not name the waiting snapshot: $(cat "$tmp/out")"
@@ -208,17 +218,28 @@ land_at "$made" > "$tmp/out" 2>&1 || fail "the progress and what is built from i
   || fail "the shortcuts were not made on the tip from its exports: $(remote_show "$shortcuts")"
 
 # 11. Without ACTIONS_MADE_AT the run made no action exports (the CI target graph job calls this with
-#     none, and has no bun): nothing built from them is made on the tip; it waits and the run fails.
+#     none, and has no bun): nothing built from them is made on the tip; it waits, and the run passes
+#     with a warning, writing it to CMUX_BASE_AUTOFIX_LEFT for the next run (#65735).
 setup_built
 lane_commit "lane edits an action" "$actions_src" "action v2"
-if land_at "" > "$tmp/out" 2>&1; then fail "a run with no action exports made what is built from them: $(cat "$tmp/out")"; fi
+rm -f "$tmp/left"
+land_at "" CMUX_BASE_AUTOFIX_LEFT="$tmp/left" > "$tmp/out" 2>&1 \
+  || fail "a run with no action exports that left the shortcuts to the next run failed: $(cat "$tmp/out")"
+grep -qxF "$shortcuts" "$tmp/left" || fail "the left list does not name the waiting shortcuts: $(cat "$tmp/left" 2>/dev/null)"
+grep -q '::warning' "$tmp/out" || fail "the run did not warn about the waiting shortcuts: $(cat "$tmp/out")"
 [[ "$(remote_show "$shortcuts")" == "shortcuts old" ]] || fail "the shortcuts were made in a run with no action exports"
 grep -q "ACTION_EXPORTS_CURRENT=1" "$tmp/seen" && fail "a run with no action exports told the repair they are current"
 
-# 11b. An unproven ACTIONS_MADE_AT still holds the exports, and what is built from them waits.
+# 11b. An unproven ACTIONS_MADE_AT still holds the exports, and what is built from them waits: the
+#     run names the unproven commit as an error, leaves them to the next run, and passes (#65735).
 setup_built
 lane_commit "lane edits an action" "$actions_src" "action v2"
-if land_at "$(printf 'de%.0s' {1..20})" > "$tmp/out" 2>&1; then fail "exports made at an unknown commit passed"; fi
+rm -f "$tmp/left"
+land_at "$(printf 'de%.0s' {1..20})" CMUX_BASE_AUTOFIX_LEFT="$tmp/left" > "$tmp/out" 2>&1 \
+  || fail "a run that left exports made at an unknown commit to the next run failed: $(cat "$tmp/out")"
+grep -q "::error::the action exports were made at dededededede, which is not a commit" "$tmp/out" \
+  || fail "the run does not name the unknown commit the exports were made at: $(cat "$tmp/out")"
+grep -qxF "$surfaces" "$tmp/left" || fail "the left list does not name the held exports: $(cat "$tmp/left" 2>/dev/null)"
 [[ "$(remote_show "$surfaces")" == "surfaces old" ]] || fail "exports made at an unknown commit landed"
 [[ "$(remote_show "$shortcuts")" == "shortcuts old" ]] || fail "the shortcuts were made beside held exports"
 
@@ -233,6 +254,7 @@ n="$(( $(cat "$FAKE_COUNT" 2>/dev/null || echo 0) + 1 ))"; echo "$n" > "$FAKE_CO
 source="$(cat Packages/macOS/CmuxNext/Sources/CmuxNextActions/Actions.swift)"
 echo "surfaces for $source" > plans/cmux-next/action-surfaces.json
 echo "md for $source" > plans/cmux-next/actions.md
+echo "dump for $source" > plans/cmux-next/action-catalog.json
 case "$FAKE_MOVE" in
   always | once) [[ "$FAKE_MOVE" == always || "$n" == 1 ]] || exit 0
     file=Packages/macOS/CmuxNext/Sources/CmuxNextActions/Actions.swift text="action moved $n" ;;
@@ -280,6 +302,7 @@ mac_run none > "$tmp/out" 2>"$tmp/err" || fail "a regeneration on the tip the qu
 grep -qx "made at: $tip" "$tmp/out" || fail "the exports are not made at the newest tip: $(cat "$tmp/out")"
 [[ "$(cat "$tmp/count")" == 1 ]] || fail "it regenerated $(cat "$tmp/count") times, not once on the tip"
 [[ "$(cat "$tmp/mac-out/$surfaces")" == "surfaces for action v2" ]] || fail "the export is not the tip's"
+[[ "$(cat "$tmp/mac-out/$dump")" == "dump for action v2" ]] || fail "the tip's full catalog was omitted"
 [[ "$(head -1 "$tmp/prepared")" == "$tip" ]] || fail "the tip was not prepared before its regeneration"
 [[ "$(tail -1 "$tmp/prepared")" == "$start" ]] || fail "the run's commit was not prepared again for the steps after"
 mac_head_is_start || fail "the checkout is not back at the run's commit"
@@ -337,5 +360,25 @@ grep -q "^made at:" "$tmp/out" && fail "a failed checkout still names a commit: 
 [[ ! -e "$tmp/count" ]] || fail "it regenerated after the checkout of the tip failed"
 grep -q "::error::cannot check out" "$tmp/err" || fail "a failed checkout raises no error: $(cat "$tmp/err")"
 rm -f "$tmp/mac/.git/index.lock"
+
+# 19. The re-pin markers the repair deletes land with the exports, as progress too, when the tip also moved
+#     a cmux-tui crate (the fmt area). Before, fmt claimed them: the exports landed without the deletions
+#     and swift_parity failed on the candidate (base autofix run 48434772571, 2026-12-10).
+marker=cmux-tui/crates/cmux-action-catalog/tests/awaiting-repin/removal/gone.action
+setup
+lane_commit "a re-pin marker" "$marker" "# waits for the re-pin"
+rm -rf "$tmp/bot"
+git clone -q --depth=1 -b feat "file://$tmp/remote.git" "$tmp/bot"
+base="$(git -C "$tmp/bot" rev-parse HEAD)"
+(cd "$tmp/bot" && echo "surfaces new" > "$surfaces" && echo "dump new" > "$dump" && git rm -q "$marker" \
+  && git commit -q -am "chore(next): base autofix at ${base:0:12}")
+lane_commit "lane edits an action" "$actions_src" "action v2"
+made="$(remote_tip)"
+lane_commit "lane edits a crate" cmux-tui/crates/other/src/lib.rs "pub fn x() {}"
+push_at "$made" > "$tmp/out" 2>&1 || fail "exports with a marker deletion did not land: $(cat "$tmp/out")"
+[[ "$(remote_show "$surfaces")" == "surfaces new" ]] || fail "the action exports did not land as progress"
+if git -C "$tmp/remote.git" cat-file -e "feat:$marker" 2>/dev/null; then
+  fail "the exports landed without the re-pin marker deletion: $(cat "$tmp/out")"
+fi
 
 echo "PASS: the action exports are made once at the newest tip and land, as progress when the tip moved their inputs again; what is built from them is made again on the tip"

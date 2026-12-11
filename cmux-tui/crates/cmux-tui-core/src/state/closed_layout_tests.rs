@@ -6,7 +6,7 @@
 
 use serde_json::{Value, json};
 
-use super::tests::{mutate, read, tab_id};
+use super::tests::{error_code, mutate, read, send, tab_id};
 use crate::mux::*;
 use crate::state::prelude::*;
 use crate::surface::SurfaceOptions;
@@ -210,6 +210,51 @@ fn a_reopened_workspace_shows_its_shown_screen_zoom_and_presentation() {
     assert_eq!(workspace["extra"]["icon"], "server.rack", "{workspace}");
 }
 
+/// A `cmux://workspace/` link to a closed workspace (cmux#25572): `closed.reopen
+/// {workspace}` names it by the `ws_` id it had and reopens it with its layout, even
+/// when newer closes came after it; a live or unknown id is not in the history.
+#[test]
+fn a_closed_workspace_reopens_by_the_id_it_had() {
+    let mux = Mux::new_for_test("closed-layout-by-id", SurfaceOptions::default());
+    mux.new_workspace(Some("keeper".into()), None).unwrap();
+    let (workspace, _) = nested_workspace(&mux, "linked");
+    let before = layout_of(&mux, "linked");
+    let id = workspace_public_id(&mux, workspace);
+    mutate(&mux, "workspace.close", json!({"workspace": id}), "close-linked");
+    // A newer close: Cmd-Shift-T would reopen this one, the link must not.
+    let (newer, _) = nested_workspace(&mux, "newer");
+    let newer = workspace_public_id(&mux, newer);
+    mutate(&mux, "workspace.close", json!({"workspace": newer}), "close-newer");
+
+    let reopened = mutate(&mux, "closed.reopen", json!({"workspace": id}), "reopen-linked");
+    assert_eq!(reopened["kind"], "workspace", "{reopened}");
+    assert_eq!(layout_of(&mux, "linked"), before);
+    let named = mux.with_state(|state| {
+        state
+            .workspaces
+            .iter()
+            .find(|open| open.name == "linked")
+            .map(|open| open.public_id.to_string())
+    });
+    assert_eq!(named.as_deref(), reopened["workspace_id"].as_str(), "{reopened}");
+
+    // Reopened already, open, or never a workspace here: not in the history.
+    let keeper = mux.with_state(|state| {
+        state.workspaces.iter().find(|open| open.name == "keeper").unwrap().public_id.to_string()
+    });
+    for (gone, key) in [
+        (id.as_str(), "again"),
+        (keeper.as_str(), "live"),
+        ("ws_00000000000000000000000000000000", "unknown"),
+    ] {
+        let reply = send(&mux, "closed.reopen", json!({"workspace": gone}), Some(key));
+        assert_eq!(error_code(reply), "resource.not_found", "{gone}");
+    }
+    // The newer close stays in the history.
+    let reply = send(&mux, "closed.reopen", json!({"workspace": newer}), Some("reopen-newer"));
+    assert!(reply.is_ok(), "{reply:?}");
+}
+
 #[test]
 fn a_reopened_screen_comes_back_in_its_splits_and_its_place() {
     let mux = Mux::new_for_test("closed-layout-screen", SurfaceOptions::default());
@@ -407,4 +452,229 @@ fn layout_undo_after_a_reopen_leaves_the_reopened_splits() {
     let error = mux.undo_layout(focused, None, false).unwrap_err();
     assert_eq!(error.downcast_ref::<LayoutUndoError>(), Some(&LayoutUndoError::Unavailable));
     assert_eq!(layout_of(&mux, "undo"), before);
+}
+
+/// A conversation tab (an agent pane, or a viewer page) of `record` in `pane`,
+/// or moved into a new pane split right of it at 0.4 of the width, named `name`.
+fn named_conversation(
+    mux: &Arc<Mux>,
+    pane: PaneId,
+    split: bool,
+    record: Value,
+    name: &str,
+) -> SurfaceId {
+    use crate::state::conversation_tabs::ConversationTabTarget;
+    use crate::state::conversation_tabs_store::ConversationTabRecord;
+    let record = ConversationTabRecord::from_wire(&record).unwrap();
+    let target = ConversationTabTarget::Pane(Some(pane));
+    let surface = mux
+        .new_conversation_tab_as(&crate::Actor::local_user(), target, record, None, None, None)
+        .unwrap()
+        .surface
+        .id;
+    assert!(mux.rename_surface(surface, name.to_string()));
+    if split {
+        mux.move_tab_to_split(surface, pane, TabDropEdge::Right, Some(0.4), None).unwrap();
+    }
+    surface
+}
+
+/// Two agent panes side by side; close the right one, then Reopen Closed: it
+/// opens straight in its split on the right, under its own id, at its share,
+/// in one `pane-added`. The left (main) pane never lists it, so no client
+/// plays a tab open there before the right side opens (Leo 2026-11-07: "it
+/// should just reopen on the right straight up").
+#[test]
+fn a_reopened_right_agent_pane_opens_in_its_split_never_in_the_main_pane() {
+    let records = [
+        json!({"agent_session": {"host": "install:mac-test", "session": "ses-right"}}),
+        json!({"page": "markdown", "route": "/notes/plan.md"}),
+    ];
+    for (index, right_record) in records.into_iter().enumerate() {
+        let mux = Mux::new_for_test("closed-layout-right-agent", SurfaceOptions::default());
+        mux.new_workspace(Some("keeper".into()), None).unwrap();
+        let first = mux.new_workspace(Some("agents".into()), None).unwrap().id;
+        let left = pane_of(&mux, first);
+        let left_agent =
+            json!({"agent_session": {"host": "install:mac-test", "session": "ses-left"}});
+        named_conversation(&mux, left, false, left_agent, "left");
+        let right = named_conversation(&mux, left, true, right_record, "right");
+        let right_pane = pane_of(&mux, right);
+        assert_ne!(right_pane, left);
+        let right_id = mux.with_state(|state| state.resource_indexes.tab_ids[&right].to_string());
+        let before = layout_of(&mux, "agents");
+        assert!(mux.close_surface(right).unwrap());
+        assert_ne!(layout_of(&mux, "agents"), before, "the right pane closed with its tab");
+
+        let events = mux.subscribe();
+        let reopened = mutate(&mux, "closed.reopen", json!({}), &format!("reopen-{index}"));
+        assert_eq!(reopened["tab_ids"][0], right_id, "it comes back under its own id");
+        let deltas = events
+            .try_iter()
+            .filter_map(|event| match event {
+                MuxEvent::TreeDelta(delta) => Some(delta),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let in_main = deltas
+            .iter()
+            .filter(|delta| delta.pane == Some(left))
+            .filter(|delta| {
+                matches!(delta.kind, TreeDeltaKind::TabAdded | TreeDeltaKind::TabClosed)
+            })
+            .collect::<Vec<_>>();
+        assert!(in_main.is_empty(), "the main pane never lists the reopened tab: {in_main:?}");
+        let added = deltas
+            .iter()
+            .filter(|delta| delta.kind == TreeDeltaKind::PaneAdded)
+            .collect::<Vec<_>>();
+        assert_eq!(added.len(), 1, "one pane-added: {deltas:?}");
+        let tabs = added[0].entity["tabs"].as_array().unwrap();
+        assert_eq!(
+            tabs.len(),
+            1,
+            "the new pane holds the tab when it appears: {}",
+            added[0].entity
+        );
+        assert_eq!(layout_of(&mux, "agents"), before, "back in its split at its share");
+        // Layout undo right after has nothing to fold back: it never closes the reopened tab.
+        let reopened_pane = pane_of(
+            &mux,
+            mux.with_state(|state| {
+                state.resource_indexes.tabs[&TabPublicId::parse(right_id.clone()).unwrap()]
+            }),
+        );
+        let error = mux.undo_layout(reopened_pane, None, false).unwrap_err();
+        assert_eq!(error.downcast_ref::<LayoutUndoError>(), Some(&LayoutUndoError::Unavailable));
+        assert_eq!(layout_of(&mux, "agents"), before, "the undo left the reopened pane");
+        mux.shutdown();
+    }
+}
+
+/// Snapshot of a workspace's active screen viewport columns: `(width_pct, dock)`
+/// for each column, so tests can assert exact column widths and dock flags.
+fn viewport_columns_of(mux: &Mux, name: &str) -> Vec<(i64, Option<crate::model::ColumnDock>)> {
+    mux.with_state(|state| {
+        let workspace = state
+            .workspaces
+            .iter()
+            .find(|workspace| workspace.name == name)
+            .unwrap_or_else(|| panic!("no workspace named {name}"));
+        let screen = workspace.active_screen_ref().expect("active screen");
+        screen
+            .layout_columns
+            .iter()
+            .map(|column| ((column.width * 100.0).round() as i64, column.dock))
+            .collect()
+    })
+}
+
+/// A workspace with a left-docked `agent_chat` column at 0.5 width and a
+/// scrolling browser column at 1.0 width (visually 50/50) must reopen as the
+/// same viewport columns, not as the 1/3 vs 2/3 compatibility split projection.
+#[test]
+fn a_reopened_workspace_preserves_docked_viewport_columns_and_half_half_widths() {
+    let mux = Mux::new_for_test("closed-layout-viewport-dock", SurfaceOptions::default());
+    mux.new_workspace(Some("keeper".into()), None).unwrap();
+    let first = mux.new_workspace(Some("chat-browser".into()), None).unwrap().id;
+    assert!(mux.rename_surface(first, "shell".into()));
+    let left = pane_of(&mux, first);
+    let chat = named_conversation(
+        &mux,
+        left,
+        false,
+        json!({"agent_session": {"host": "install:mac-test", "session": "ses-oauth"}}),
+        "chat",
+    );
+    let browser = named_browser(&mux, left, "pr");
+    let right = mux.move_tab_to_column(browser, left, None, Some(1.0), None, None).unwrap().pane;
+    assert!(mux.set_viewport_pane_width(left, 0.5));
+    let chat_dock = crate::model::ColumnDock {
+        role: Some(crate::model::DockRole::AgentChat),
+        ..crate::model::ColumnDock::new(
+            crate::model::DockEdge::Left,
+            crate::model::DockMode::Docked,
+        )
+    };
+    mux.set_column_dock(left, Some(chat_dock), None).unwrap();
+    mux.select_tab(Some(left), Some(1), None);
+    assert!(mux.focus_pane(left));
+    assert_eq!(pane_of(&mux, chat), left);
+    assert_eq!(pane_of(&mux, browser), right);
+
+    let before_columns = viewport_columns_of(&mux, "chat-browser");
+    let before_layout = layout_of(&mux, "chat-browser");
+    assert_eq!(before_columns, vec![(50, Some(chat_dock)), (100, None)]);
+
+    let workspace = mux.with_state(|state| {
+        let (index, _) = state.screen_of(left).unwrap();
+        state.workspaces[index].id
+    });
+    assert!(mux.close_workspace(workspace));
+
+    mutate(&mux, "closed.reopen", json!({}), "reopen-viewport-dock");
+
+    assert_eq!(
+        viewport_columns_of(&mux, "chat-browser"),
+        before_columns,
+        "reopened workspace must keep its viewport columns, 0.5/1.0 widths, and agent_chat dock"
+    );
+    assert_eq!(layout_of(&mux, "chat-browser"), before_layout);
+    let focused = mux.with_state(|state| {
+        state
+            .workspaces
+            .iter()
+            .find(|workspace| workspace.name == "chat-browser")
+            .and_then(|workspace| workspace.active_screen_ref())
+            .map(|screen| screen.active_pane)
+            .unwrap()
+    });
+    let error = mux.undo_layout(focused, None, false).unwrap_err();
+    assert_eq!(error.downcast_ref::<LayoutUndoError>(), Some(&LayoutUndoError::Unavailable));
+    mux.shutdown();
+}
+
+/// Closing and reopening a single screen preserves viewport column widths,
+/// inner splits inside a column, and a top band dock stored in
+/// `resource_column_docks`.
+#[test]
+fn a_reopened_screen_preserves_viewport_columns_with_inner_splits_and_band_dock() {
+    let mux = Mux::new_for_test("closed-layout-viewport-screen", SurfaceOptions::default());
+    let anchor = mux.new_workspace(Some("multi".into()), None).unwrap().id;
+    let workspace = mux.with_state(|state| {
+        let (index, _) = state.screen_of(pane_of(&mux, anchor)).unwrap();
+        state.workspaces[index].id
+    });
+    let first = mux.new_screen(Some(workspace), None).unwrap().id;
+    assert!(mux.rename_surface(first, "c0-top".into()));
+    let col0_top = pane_of(&mux, first);
+    let col1_tab = named_tab(&mux, col0_top, "c1");
+    let col1 =
+        mux.move_tab_to_column(col1_tab, col0_top, None, Some(0.6), None, None).unwrap().pane;
+    let col2_tab = named_tab(&mux, col0_top, "c2-band");
+    let col2 =
+        mux.move_tab_to_column(col2_tab, col0_top, None, Some(0.35), None, None).unwrap().pane;
+    assert!(mux.set_viewport_pane_width(col0_top, 0.4));
+    let top_dock =
+        crate::model::ColumnDock::new(crate::model::DockEdge::Top, crate::model::DockMode::Docked);
+    mux.set_column_dock(col2, Some(top_dock), None).unwrap();
+    let col0_bottom = split_named(&mux, col0_top, SplitDir::Down, "c0-bottom");
+    assert!(mux.set_ratio(col0_bottom, SplitDir::Down, 0.7));
+    assert!(mux.focus_pane(col1));
+
+    let before_columns = viewport_columns_of(&mux, "multi");
+    let before_layout = layout_of(&mux, "multi");
+    assert_eq!(before_columns, vec![(40, None), (60, None), (35, Some(top_dock))]);
+
+    let screen = mux.with_state(|state| {
+        let (wi, si) = state.screen_of(col0_top).unwrap();
+        state.workspaces[wi].screens[si].id
+    });
+    assert!(mux.close_screen(screen).unwrap());
+
+    mutate(&mux, "closed.reopen", json!({}), "reopen-viewport-screen");
+
+    assert_eq!(viewport_columns_of(&mux, "multi"), before_columns);
+    assert_eq!(layout_of(&mux, "multi"), before_layout);
+    mux.shutdown();
 }

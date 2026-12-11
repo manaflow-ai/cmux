@@ -5,7 +5,8 @@ use super::*;
 pub(super) fn operation_catalog() -> &'static Value {
     static CATALOG: OnceLock<Value> = OnceLock::new();
     CATALOG.get_or_init(|| {
-        serde_json::from_str(CATALOG_JSON).expect("the checked-in resource operation catalog")
+        serde_json::from_str(crate::packed_catalogs::RESOURCE_OPERATIONS_V2)
+            .expect("the checked-in resource operation catalog")
     })
 }
 
@@ -26,9 +27,14 @@ pub(super) fn operation_descriptor(
     Ok((operation_name, descriptor))
 }
 
+/// Checks `params` against the operation's catalog entry and drops every parameter the
+/// catalog does not declare, so no handler (and no idempotency fingerprint) ever sees it. A
+/// newer client may send a field this daemon does not know yet: the request still runs. Only an operation whose catalog params say
+/// `"unknown_params": "refuse"` refuses one (where an ignored field would silently change
+/// what the request does, such as a guard on a destructive close).
 pub(super) fn validate_catalog_params(
     operation: ResourceOperation,
-    params: &Value,
+    params: &mut Value,
 ) -> Result<(ResourceSelectors, Map<String, Value>), ResourceError> {
     let (operation_name, descriptor) = operation_descriptor(operation)?;
     let params_descriptor = descriptor["params"].as_object().ok_or_else(|| {
@@ -38,7 +44,6 @@ pub(super) fn validate_catalog_params(
             json!({}),
         )
     })?;
-    let input = params.as_object().expect("request envelope validates params");
     let selector_descriptors = params_descriptor["selectors"]
         .as_object()
         .ok_or_else(|| malformed_catalog(&operation_name, "selectors"))?;
@@ -46,22 +51,28 @@ pub(super) fn validate_catalog_params(
         .as_object()
         .ok_or_else(|| malformed_catalog(&operation_name, "fields"))?;
 
-    let allowed = selector_descriptors
-        .keys()
-        .chain(field_descriptors.keys())
-        .map(String::as_str)
-        .collect::<HashSet<_>>();
+    let input = params.as_object_mut().expect("request envelope validates params");
     if params_descriptor["extra"] == Value::Bool(false) {
-        let mut unknown =
-            input.keys().filter(|key| !allowed.contains(key.as_str())).cloned().collect::<Vec<_>>();
-        unknown.sort();
-        if !unknown.is_empty() {
-            return Err(validation_error(
-                "request contains unknown parameters",
-                json!({"operation":operation_name,"parameters":unknown}),
-            ));
+        let declared = |key: &str| {
+            selector_descriptors.contains_key(key) || field_descriptors.contains_key(key)
+        };
+        if input.keys().any(|key| !declared(key)) {
+            let mut unknown =
+                input.keys().filter(|key| !declared(key)).cloned().collect::<Vec<_>>();
+            unknown.sort();
+            if params_descriptor.get("unknown_params").and_then(Value::as_str) == Some("refuse") {
+                return Err(validation_error(
+                    "request contains unknown parameters",
+                    json!({"operation":operation_name,"parameters":unknown}),
+                ));
+            }
+            for key in &unknown {
+                input.remove(key);
+                note_ignored_param(&operation_name, key);
+            }
         }
     }
+    let input = &*input;
 
     let mut selector_values = Map::new();
     for (name, requiredness) in selector_descriptors {
@@ -94,7 +105,7 @@ pub(super) fn validate_catalog_params(
                 validate_catalog_value(
                     value,
                     &field["type"],
-                    &format!("{operation_name}.{name}"),
+                    ValuePath::root(&operation_name).field(name),
                     &HashMap::new(),
                 )?;
                 fields.insert(name.clone(), value.clone());
@@ -124,6 +135,18 @@ pub(super) fn validate_catalog_params(
     Ok((selectors, fields))
 }
 
+/// Logs an ignored parameter once per (operation, name) per process: its name only, never
+/// its value (a value may be a secret).
+fn note_ignored_param(operation: &str, key: &str) {
+    static SEEN: OnceLock<std::sync::Mutex<HashSet<(String, String)>>> = OnceLock::new();
+    let seen = SEEN.get_or_init(Default::default);
+    let mut seen = seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Bounded: a client that sends a new name on every request stops being logged.
+    if seen.len() < 1024 && seen.insert((operation.to_owned(), key.to_owned())) {
+        eprintln!("cmux-tui: {operation}: ignored unknown parameter {key:?} (a newer client?)");
+    }
+}
+
 pub(super) fn contract_failure(
     operation_name: &str,
     contract: &str,
@@ -145,13 +168,9 @@ pub(super) fn validate_operation_result(
     result: &Value,
 ) -> Result<(), ResourceError> {
     let (operation_name, descriptor) = operation_descriptor(operation)?;
-    validate_catalog_value(
-        result,
-        &descriptor["result"],
-        &format!("{operation_name}.result"),
-        &HashMap::new(),
-    )
-    .map_err(|violation| contract_failure(&operation_name, "result", &violation))
+    let root = ValuePath::root(&operation_name);
+    validate_catalog_value(result, &descriptor["result"], root.field("result"), &HashMap::new())
+        .map_err(|violation| contract_failure(&operation_name, "result", &violation))
 }
 
 pub(crate) fn validate_operation_error(
@@ -180,10 +199,13 @@ pub(crate) fn validate_operation_error(
         );
     };
     let retryable_matches = error_descriptor["retryable"].as_bool() == Some(error.retryable);
+    let root = ValuePath::root(&operation_name);
+    let of_error = root.field("error");
+    let of_code = of_error.field(&error.code);
     let details = validate_catalog_value(
         &error.details,
         &error_descriptor["details"],
-        &format!("{operation_name}.error.{}.details", error.code),
+        of_code.field("details"),
         &HashMap::new(),
     );
     if retryable_matches && details.is_ok() {
@@ -204,61 +226,319 @@ pub(crate) fn validate_operation_outcome(
     outcome: Result<Value, ResourceError>,
 ) -> Result<Value, ResourceError> {
     match outcome {
-        Ok(result) => {
-            validate_operation_result(operation, &result)?;
-            Ok(result)
-        }
+        Ok(result) => match validate_operation_result(operation, &result) {
+            Ok(()) => Ok(result),
+            Err(violation) => degrade_result(operation, result).ok_or(violation),
+        },
         Err(error) => Err(validate_operation_error(operation, error)),
+    }
+}
+
+/// A result that failed its catalog check only because it carries fields the catalog does not
+/// list (a reducer ahead of its catalog, as `host_group` was in cmux#66145, where 279 of 279
+/// `sidebar.get` calls on Leo's NIGHTLY failed): the same result with those fields removed, when
+/// that passes. Each removed field is logged once per process by its place in the schema, never
+/// its value. A result that still fails (a wrong type, a missing required field) stays refused.
+///
+/// Runs only after a failed check, so a result that passes pays nothing for it.
+fn degrade_result(operation: ResourceOperation, mut result: Value) -> Option<Value> {
+    let (operation_name, descriptor) = operation_descriptor(operation).ok()?;
+    let mut place = format!("{operation_name}.result");
+    let mut dropped = Vec::new();
+    prune_unknown_fields(
+        &mut result,
+        &descriptor["result"],
+        &HashMap::new(),
+        &mut place,
+        &mut dropped,
+    );
+    if dropped.is_empty() || validate_operation_result(operation, &result).is_err() {
+        return None;
+    }
+    for place in dropped {
+        note_dropped_result_field(&place);
+    }
+    Some(result)
+}
+
+/// Removes, at every level of `value`, the fields its catalog type (`extra: false`) does not
+/// list, and records each by its schema place (`sidebar.get.result.sections[].host_group`).
+/// A union keeps the one variant that the pruned value then matches; with none or several, it
+/// is left as it is (and the check after refuses it).
+fn prune_unknown_fields(
+    value: &mut Value,
+    descriptor: &Value,
+    parameters: &HashMap<String, Value>,
+    place: &mut String,
+    dropped: &mut Vec<String>,
+) {
+    let catalog = operation_catalog();
+    match descriptor["kind"].as_str() {
+        Some("object") => {
+            let (Some(object), Some(fields)) =
+                (value.as_object_mut(), descriptor["fields"].as_object())
+            else {
+                return;
+            };
+            if descriptor["extra"] == Value::Bool(false) {
+                let mut unknown = object
+                    .keys()
+                    .filter(|name| !fields.contains_key(*name))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                unknown.sort();
+                for name in unknown {
+                    object.remove(&name);
+                    dropped.push(format!("{place}.{name}"));
+                }
+            }
+            for (name, field) in fields {
+                if let Some(inner) = object.get_mut(name) {
+                    let length = place.len();
+                    place.push('.');
+                    place.push_str(name);
+                    prune_unknown_fields(inner, &field["type"], parameters, place, dropped);
+                    place.truncate(length);
+                }
+            }
+        }
+        Some("array") => {
+            if let Some(items) = value.as_array_mut() {
+                let length = place.len();
+                place.push_str("[]");
+                for item in items {
+                    prune_unknown_fields(item, &descriptor["items"], parameters, place, dropped);
+                }
+                place.truncate(length);
+            }
+        }
+        Some("map") => {
+            if let Some(values) = value.as_object_mut() {
+                let length = place.len();
+                place.push_str("{}");
+                for item in values.values_mut() {
+                    prune_unknown_fields(item, &descriptor["values"], parameters, place, dropped);
+                }
+                place.truncate(length);
+            }
+        }
+        Some("nullable") if !value.is_null() => {
+            prune_unknown_fields(value, &descriptor["value"], parameters, place, dropped);
+        }
+        Some("ref") => {
+            if let Some(target) =
+                descriptor["name"].as_str().and_then(|name| catalog["types"].get(name))
+            {
+                prune_unknown_fields(value, target, parameters, place, dropped);
+            }
+        }
+        Some("apply") => {
+            let Some(generic) =
+                descriptor["name"].as_str().and_then(|name| catalog["generics"].get(name))
+            else {
+                return;
+            };
+            let (Some(names), Some(arguments)) =
+                (generic["parameters"].as_array(), descriptor["arguments"].as_array())
+            else {
+                return;
+            };
+            let mut bindings = parameters.clone();
+            for (name, argument) in names.iter().zip(arguments) {
+                if let Some(name) = name.as_str() {
+                    bindings.insert(name.to_string(), argument.clone());
+                }
+            }
+            prune_unknown_fields(value, &generic["body"], &bindings, place, dropped);
+        }
+        Some("parameter") => {
+            if let Some(target) = descriptor["name"].as_str().and_then(|name| parameters.get(name))
+            {
+                let target = target.clone();
+                prune_unknown_fields(value, &target, parameters, place, dropped);
+            }
+        }
+        Some("union") => {
+            let Some(variants) = descriptor["variants"].as_array() else { return };
+            let trial = ValuePath::root("").quiet();
+            let mut fits = variants.iter().filter_map(|variant| {
+                let mut candidate = value.clone();
+                let mut candidate_dropped = Vec::new();
+                prune_unknown_fields(
+                    &mut candidate,
+                    variant,
+                    parameters,
+                    place,
+                    &mut candidate_dropped,
+                );
+                check_value(&candidate, variant, trial, parameters)
+                    .is_ok()
+                    .then_some((candidate, candidate_dropped))
+            });
+            if let (Some((candidate, candidate_dropped)), None) = (fits.next(), fits.next()) {
+                *value = candidate;
+                dropped.extend(candidate_dropped);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Logs a result field the daemon removed because its catalog does not list it, once per schema
+/// place per process (bounded like `note_ignored_param`).
+fn note_dropped_result_field(place: &str) {
+    static SEEN: OnceLock<std::sync::Mutex<HashSet<String>>> = OnceLock::new();
+    let seen = SEEN.get_or_init(Default::default);
+    let mut seen = seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if seen.len() < 1024 && seen.insert(place.to_owned()) {
+        eprintln!(
+            "cmux-tui: dropped result field {place:?}: the embedded catalog does not list it (catalog behind the reducer?)"
+        );
+    }
+}
+
+/// Where a checked value is in its document: the steps from the root, each one borrowed from the
+/// caller that made it. The path's text (`workspace.list.result.items[3].id`) is written only for
+/// a value that fails, so the check of a value that passes builds no path string, whatever the
+/// number of its fields and items.
+///
+/// A union tries its value against each variant only to count the variants that pass. Such a
+/// trial is `quiet`: a failure in it makes no error value and no text.
+#[derive(Clone, Copy)]
+pub(super) struct ValuePath<'a> {
+    parent: Option<&'a ValuePath<'a>>,
+    step: PathStep<'a>,
+    quiet: bool,
+}
+
+#[derive(Clone, Copy)]
+enum PathStep<'a> {
+    Root(&'a str),
+    Field(&'a str),
+    Index(usize),
+}
+
+/// A value that fails its catalog type.
+enum Fault {
+    Told(ResourceError),
+    /// From a quiet path: the caller reads only that the value failed.
+    Quiet,
+}
+
+impl From<ResourceError> for Fault {
+    fn from(error: ResourceError) -> Self {
+        Self::Told(error)
+    }
+}
+
+impl<'a> ValuePath<'a> {
+    pub(super) fn root(name: &'a str) -> Self {
+        Self { parent: None, step: PathStep::Root(name), quiet: false }
+    }
+
+    /// The path of the field `name` of the value at this path.
+    pub(super) fn field<'b>(&'b self, name: &'b str) -> ValuePath<'b> {
+        ValuePath { parent: Some(self), step: PathStep::Field(name), quiet: self.quiet }
+    }
+
+    /// The path of the item `index` of the array at this path.
+    fn index(&self, index: usize) -> ValuePath<'_> {
+        ValuePath { parent: Some(self), step: PathStep::Index(index), quiet: self.quiet }
+    }
+
+    /// This path for a trial whose failure nobody reads.
+    fn quiet(self) -> Self {
+        Self { quiet: true, ..self }
+    }
+
+    /// The path's text, as the errors of the check name it.
+    fn text(&self) -> String {
+        let mut text = String::new();
+        self.write(&mut text);
+        text
+    }
+
+    fn write(&self, text: &mut String) {
+        if let Some(parent) = self.parent {
+            parent.write(text);
+        }
+        match self.step {
+            PathStep::Root(name) => text.push_str(name),
+            PathStep::Field(name) => {
+                text.push('.');
+                text.push_str(name);
+            }
+            PathStep::Index(index) => {
+                text.push('[');
+                text.push_str(&index.to_string());
+                text.push(']');
+            }
+        }
+    }
+
+    /// The fault of the value at this path: `error` makes its error from the path's text, and
+    /// does not run on a quiet path.
+    fn fault(&self, error: impl FnOnce(&str) -> ResourceError) -> Fault {
+        if self.quiet { Fault::Quiet } else { Fault::Told(error(&self.text())) }
+    }
+
+    fn invalid(&self, message: &str) -> Fault {
+        self.fault(|path| invalid_value(path, message))
+    }
+
+    fn malformed(&self, field: &str) -> Fault {
+        self.fault(|path| malformed_catalog(path, field))
     }
 }
 
 pub(super) fn validate_catalog_value(
     value: &Value,
     descriptor: &Value,
-    path: &str,
+    path: ValuePath<'_>,
     parameters: &HashMap<String, Value>,
 ) -> Result<(), ResourceError> {
+    check_value(value, descriptor, path, parameters).map_err(|fault| match fault {
+        Fault::Told(error) => error,
+        // Only a quiet path makes this fault, and no caller of this function gives one.
+        Fault::Quiet => invalid_value(&path.text(), "value does not match its catalog type"),
+    })
+}
+
+fn check_value(
+    value: &Value,
+    descriptor: &Value,
+    path: ValuePath<'_>,
+    parameters: &HashMap<String, Value>,
+) -> Result<(), Fault> {
     let kind = descriptor["kind"].as_str().ok_or_else(|| {
-        ResourceError::operation_failed(
-            "catalog.validate",
-            "catalog type omitted its kind",
-            json!({"path":path}),
-        )
+        path.fault(|path| {
+            ResourceError::operation_failed(
+                "catalog.validate",
+                "catalog type omitted its kind",
+                json!({"path":path}),
+            )
+        })
     })?;
     match kind {
-        "primitive" => validate_primitive(value, descriptor, path),
+        "primitive" => check_primitive(value, descriptor, path),
         "enum" => {
             let matches =
                 descriptor["values"].as_array().is_some_and(|values| values.contains(value));
-            matches
-                .then_some(())
-                .ok_or_else(|| invalid_value(path, "value is outside the allowed enum"))
+            matches.then_some(()).ok_or_else(|| path.invalid("value is outside the allowed enum"))
         }
         "array" => {
-            let values =
-                value.as_array().ok_or_else(|| invalid_value(path, "value must be an array"))?;
-            validate_length(values.len(), descriptor, path, "items")?;
+            let values = value.as_array().ok_or_else(|| path.invalid("value must be an array"))?;
+            check_length(values.len(), descriptor, path, "items")?;
             for (index, item) in values.iter().enumerate() {
-                validate_catalog_value(
-                    item,
-                    &descriptor["items"],
-                    &format!("{path}[{index}]"),
-                    parameters,
-                )?;
+                check_value(item, &descriptor["items"], path.index(index), parameters)?;
             }
             Ok(())
         }
         "map" => {
-            let values = value
-                .as_object()
-                .ok_or_else(|| invalid_value(path, "value must be an object map"))?;
+            let values =
+                value.as_object().ok_or_else(|| path.invalid("value must be an object map"))?;
             for (name, item) in values {
-                validate_catalog_value(
-                    item,
-                    &descriptor["values"],
-                    &format!("{path}.{name}"),
-                    parameters,
-                )?;
+                check_value(item, &descriptor["values"], path.field(name), parameters)?;
             }
             Ok(())
         }
@@ -266,168 +546,161 @@ pub(super) fn validate_catalog_value(
             if value.is_null() {
                 Ok(())
             } else {
-                validate_catalog_value(value, &descriptor["value"], path, parameters)
+                check_value(value, &descriptor["value"], path, parameters)
             }
         }
-        "object" => validate_catalog_object(value, descriptor, path, parameters),
+        "object" => check_object(value, descriptor, path, parameters),
         "ref" => {
-            let name =
-                descriptor["name"].as_str().ok_or_else(|| malformed_catalog(path, "ref.name"))?;
-            let target = operation_catalog()["types"]
-                .get(name)
-                .ok_or_else(|| malformed_catalog(path, name))?;
-            validate_catalog_value(value, target, path, parameters)
+            let name = descriptor["name"].as_str().ok_or_else(|| path.malformed("ref.name"))?;
+            let target =
+                operation_catalog()["types"].get(name).ok_or_else(|| path.malformed(name))?;
+            check_value(value, target, path, parameters)
         }
         "apply" => {
-            let name =
-                descriptor["name"].as_str().ok_or_else(|| malformed_catalog(path, "apply.name"))?;
-            let generic = operation_catalog()["generics"]
-                .get(name)
-                .ok_or_else(|| malformed_catalog(path, name))?;
+            let name = descriptor["name"].as_str().ok_or_else(|| path.malformed("apply.name"))?;
+            let generic =
+                operation_catalog()["generics"].get(name).ok_or_else(|| path.malformed(name))?;
             let names = generic["parameters"]
                 .as_array()
-                .ok_or_else(|| malformed_catalog(path, "generic.parameters"))?;
+                .ok_or_else(|| path.malformed("generic.parameters"))?;
             let arguments = descriptor["arguments"]
                 .as_array()
-                .ok_or_else(|| malformed_catalog(path, "apply.arguments"))?;
+                .ok_or_else(|| path.malformed("apply.arguments"))?;
             if names.len() != arguments.len() {
-                return Err(malformed_catalog(path, "generic argument count"));
+                return Err(path.malformed("generic argument count"));
             }
             let mut bindings = parameters.clone();
             for (name, argument) in names.iter().zip(arguments) {
-                let name =
-                    name.as_str().ok_or_else(|| malformed_catalog(path, "generic parameter"))?;
+                let name = name.as_str().ok_or_else(|| path.malformed("generic parameter"))?;
                 bindings.insert(name.to_string(), argument.clone());
             }
-            validate_catalog_value(value, &generic["body"], path, &bindings)
+            check_value(value, &generic["body"], path, &bindings)
         }
         "parameter" => {
-            let name = descriptor["name"]
-                .as_str()
-                .ok_or_else(|| malformed_catalog(path, "parameter.name"))?;
-            let target = parameters.get(name).ok_or_else(|| malformed_catalog(path, name))?;
-            validate_catalog_value(value, target, path, parameters)
+            let name =
+                descriptor["name"].as_str().ok_or_else(|| path.malformed("parameter.name"))?;
+            let target = parameters.get(name).ok_or_else(|| path.malformed(name))?;
+            check_value(value, target, path, parameters)
         }
         "selector" => {
-            let raw =
-                value.as_str().ok_or_else(|| invalid_value(path, "selector must be a string"))?;
-            Selector::parse(raw).map(|_| ())
+            let raw = value.as_str().ok_or_else(|| path.invalid("selector must be a string"))?;
+            Selector::parse(raw)?;
+            Ok(())
         }
-        "resource_id" => validate_resource_id(value, descriptor, path),
+        "resource_id" => check_resource_id(value, descriptor, path),
         "union" => {
             let variants = descriptor["variants"]
                 .as_array()
-                .ok_or_else(|| malformed_catalog(path, "union.variants"))?;
+                .ok_or_else(|| path.malformed("union.variants"))?;
+            // Each trial is quiet: the union reads only how many variants pass.
+            let trial = path.quiet();
             let successes = variants
                 .iter()
-                .filter(|variant| validate_catalog_value(value, variant, path, parameters).is_ok())
+                .filter(|variant| check_value(value, variant, trial, parameters).is_ok())
                 .count();
             if successes == 1 {
                 Ok(())
             } else {
-                Err(invalid_value(path, "value must match exactly one union variant"))
+                Err(path.invalid("value must match exactly one union variant"))
             }
         }
-        _ => Err(malformed_catalog(path, kind)),
+        _ => Err(path.malformed(kind)),
     }
 }
 
-pub(super) fn validate_primitive(
-    value: &Value,
-    descriptor: &Value,
-    path: &str,
-) -> Result<(), ResourceError> {
-    let name =
-        descriptor["name"].as_str().ok_or_else(|| malformed_catalog(path, "primitive.name"))?;
+fn check_primitive(value: &Value, descriptor: &Value, path: ValuePath<'_>) -> Result<(), Fault> {
+    let name = descriptor["name"].as_str().ok_or_else(|| path.malformed("primitive.name"))?;
     match name {
         "json" => Ok(()),
         "string" => {
-            let raw =
-                value.as_str().ok_or_else(|| invalid_value(path, "value must be a string"))?;
-            validate_length(raw.len(), descriptor, path, "UTF-8 bytes")
+            let raw = value.as_str().ok_or_else(|| path.invalid("value must be a string"))?;
+            check_length(raw.len(), descriptor, path, "UTF-8 bytes")
         }
         "base64" => {
-            let raw = value
-                .as_str()
-                .ok_or_else(|| invalid_value(path, "value must be a base64 string"))?;
+            let raw =
+                value.as_str().ok_or_else(|| path.invalid("value must be a base64 string"))?;
             base64::engine::general_purpose::STANDARD
                 .decode(raw)
                 .map(|_| ())
-                .map_err(|_| invalid_value(path, "value must use canonical base64"))
+                .map_err(|_| path.invalid("value must use canonical base64"))
         }
-        "boolean" => value
-            .is_boolean()
-            .then_some(())
-            .ok_or_else(|| invalid_value(path, "value must be a boolean")),
-        "decimal" => serde_json::from_value::<WireDecimal>(value.clone())
+        "boolean" => {
+            value.is_boolean().then_some(()).ok_or_else(|| path.invalid("value must be a boolean"))
+        }
+        // The text is read where it is: no copy of the value for the parse.
+        "decimal" => value
+            .as_str()
+            .and_then(WireDecimal::parse)
             .map(|_| ())
-            .map_err(|_| invalid_value(path, "value must be an unsigned decimal string")),
+            .ok_or_else(|| path.invalid("value must be an unsigned decimal string")),
         "float64" => {
             let number = value
                 .as_f64()
                 .filter(|number| number.is_finite())
-                .ok_or_else(|| invalid_value(path, "value must be a finite number"))?;
-            validate_number(number, descriptor, path)
+                .ok_or_else(|| path.invalid("value must be a finite number"))?;
+            check_number(number, descriptor, path)
         }
         "uint16" => {
             let number = value
                 .as_u64()
                 .filter(|number| *number <= u16::MAX.into())
-                .ok_or_else(|| invalid_value(path, "value must be an unsigned 16-bit integer"))?;
-            validate_number(number as f64, descriptor, path)
+                .ok_or_else(|| path.invalid("value must be an unsigned 16-bit integer"))?;
+            check_number(number as f64, descriptor, path)
         }
         "uint32" => {
             let number = value
                 .as_u64()
                 .filter(|number| *number <= u32::MAX.into())
-                .ok_or_else(|| invalid_value(path, "value must be an unsigned 32-bit integer"))?;
-            validate_number(number as f64, descriptor, path)
+                .ok_or_else(|| path.invalid("value must be an unsigned 32-bit integer"))?;
+            check_number(number as f64, descriptor, path)
         }
         "int32" => {
             let number = value
                 .as_i64()
                 .filter(|number| i32::try_from(*number).is_ok())
-                .ok_or_else(|| invalid_value(path, "value must be a signed 32-bit integer"))?;
-            validate_number(number as f64, descriptor, path)
+                .ok_or_else(|| path.invalid("value must be a signed 32-bit integer"))?;
+            check_number(number as f64, descriptor, path)
         }
-        _ => Err(malformed_catalog(path, name)),
+        _ => Err(path.malformed(name)),
     }
 }
 
-pub(super) fn validate_catalog_object(
+fn check_object(
     value: &Value,
     descriptor: &Value,
-    path: &str,
+    path: ValuePath<'_>,
     parameters: &HashMap<String, Value>,
-) -> Result<(), ResourceError> {
-    let object = value.as_object().ok_or_else(|| invalid_value(path, "value must be an object"))?;
-    let fields =
-        descriptor["fields"].as_object().ok_or_else(|| malformed_catalog(path, "object.fields"))?;
-    if descriptor["extra"] == Value::Bool(false) {
-        let mut unknown =
-            object.keys().filter(|name| !fields.contains_key(*name)).cloned().collect::<Vec<_>>();
-        unknown.sort();
-        if !unknown.is_empty() {
-            return Err(validation_error(
+) -> Result<(), Fault> {
+    let object = value.as_object().ok_or_else(|| path.invalid("value must be an object"))?;
+    let fields = descriptor["fields"].as_object().ok_or_else(|| path.malformed("object.fields"))?;
+    if descriptor["extra"] == Value::Bool(false)
+        && object.keys().any(|name| !fields.contains_key(name))
+    {
+        // The list of the unknown fields is made for the error only.
+        return Err(path.fault(|path| {
+            let mut unknown = object
+                .keys()
+                .filter(|name| !fields.contains_key(*name))
+                .cloned()
+                .collect::<Vec<_>>();
+            unknown.sort();
+            validation_error(
                 "object contains unknown fields",
                 json!({"path":path,"fields":unknown}),
-            ));
-        }
+            )
+        }));
     }
     for (name, field) in fields {
-        let field = field.as_object().ok_or_else(|| malformed_catalog(path, name))?;
+        let field = field.as_object().ok_or_else(|| path.malformed(name))?;
         match object.get(name) {
-            Some(value) => validate_catalog_value(
-                value,
-                &field["type"],
-                &format!("{path}.{name}"),
-                parameters,
-            )?,
+            Some(value) => check_value(value, &field["type"], path.field(name), parameters)?,
             None if field["required"] == Value::Bool(true) => {
-                return Err(validation_error(
-                    "required object field is missing",
-                    json!({"path":path,"field":name}),
-                ));
+                return Err(path.fault(|path| {
+                    validation_error(
+                        "required object field is missing",
+                        json!({"path":path,"field":name}),
+                    )
+                }));
             }
             None => {}
         }
@@ -435,14 +708,9 @@ pub(super) fn validate_catalog_object(
     Ok(())
 }
 
-pub(super) fn validate_resource_id(
-    value: &Value,
-    descriptor: &Value,
-    path: &str,
-) -> Result<(), ResourceError> {
-    let resource = descriptor["resource"]
-        .as_str()
-        .ok_or_else(|| malformed_catalog(path, "resource_id.resource"))?;
+fn check_resource_id(value: &Value, descriptor: &Value, path: ValuePath<'_>) -> Result<(), Fault> {
+    let resource =
+        descriptor["resource"].as_str().ok_or_else(|| path.malformed("resource_id.resource"))?;
     let prefix = match resource {
         "workspace" => "ws",
         "terminal" => "term",
@@ -450,51 +718,48 @@ pub(super) fn validate_resource_id(
         "pairing_request" => "pairing",
         other => other,
     };
-    let raw = value.as_str().ok_or_else(|| invalid_value(path, "resource id must be a string"))?;
+    let raw = value.as_str().ok_or_else(|| path.invalid("resource id must be a string"))?;
     let payload = raw
-        .strip_prefix(&format!("{prefix}_"))
-        .ok_or_else(|| invalid_value(path, "resource id has the wrong type prefix"))?;
+        .strip_prefix(prefix)
+        .and_then(|rest| rest.strip_prefix('_'))
+        .ok_or_else(|| path.invalid("resource id has the wrong type prefix"))?;
     if payload.len() == 32
         && payload.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     {
         Ok(())
     } else {
-        Err(invalid_value(path, "resource id must contain 32 lowercase hex digits"))
+        Err(path.invalid("resource id must contain 32 lowercase hex digits"))
     }
 }
 
-pub(super) fn validate_length(
+fn check_length(
     length: usize,
     descriptor: &Value,
-    path: &str,
+    path: ValuePath<'_>,
     unit: &str,
-) -> Result<(), ResourceError> {
+) -> Result<(), Fault> {
     if descriptor["min_length"]
         .as_u64()
         .or_else(|| descriptor["min_items"].as_u64())
         .is_some_and(|minimum| length < minimum as usize)
     {
-        return Err(invalid_value(path, &format!("value has too few {unit}")));
+        return Err(path.fault(|path| invalid_value(path, &format!("value has too few {unit}"))));
     }
     if descriptor["max_length"]
         .as_u64()
         .or_else(|| descriptor["max_items"].as_u64())
         .is_some_and(|maximum| length > maximum as usize)
     {
-        return Err(invalid_value(path, &format!("value has too many {unit}")));
+        return Err(path.fault(|path| invalid_value(path, &format!("value has too many {unit}"))));
     }
     Ok(())
 }
 
-pub(super) fn validate_number(
-    number: f64,
-    descriptor: &Value,
-    path: &str,
-) -> Result<(), ResourceError> {
+fn check_number(number: f64, descriptor: &Value, path: ValuePath<'_>) -> Result<(), Fault> {
     if descriptor["minimum"].as_f64().is_some_and(|minimum| number < minimum)
         || descriptor["maximum"].as_f64().is_some_and(|maximum| number > maximum)
     {
-        return Err(invalid_value(path, "number is outside its allowed range"));
+        return Err(path.invalid("number is outside its allowed range"));
     }
     Ok(())
 }

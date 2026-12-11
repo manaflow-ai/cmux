@@ -42,8 +42,8 @@ nonisolated public struct PaletteNavReducer: Sendable {
         switch event {
         case .open, .close:
             return []
-        case .setQuery(let text):
-            return setQuery(&state, text)
+        case .setQuery(let text, let allowsScopeEntry):
+            return setQuery(&state, text, allowsScopeEntry: allowsScopeEntry)
         case .backspaceOnEmpty:
             guard state.levels[state.levels.count - 1].query.isEmpty else { return [] }
             return pop(&state, to: state.levels.count - 2)
@@ -68,6 +68,15 @@ nonisolated public struct PaletteNavReducer: Sendable {
                 state.levels[top].selection = rowID
                 pin(&state.levels[top])
             }
+            return []
+        case .clearSelection:
+            let top = state.levels.count - 1
+            state.levels[top].selection = nil
+            state.levels[top].selectionSuppressed = true
+            state.levels[top].pendingReset = false
+            state.levels[top].pendingSubmit = false
+            state.levels[top].selectionPinned = false
+            state.levels[top].pendingChoice = nil
             return []
         case .results(let levelID, let generation, let rows, let replace, let isFinal, let emptyQuerySelection, let provisional):
             return accept(&state, levelID: levelID, generation: generation, rows: rows, replace: replace, isFinal: isFinal,
@@ -128,6 +137,9 @@ nonisolated public struct PaletteNavReducer: Sendable {
         }
         let top = state.levels.count - 1
         state.levels[top].pendingSubmit = false
+        // Returning from a page is explicit navigation: resume normal fallback
+        // selection even if the parent had intentionally exhausted a section.
+        state.levels[top].selectionSuppressed = false
         effects.append(reload(&state.levels[top]))
         effects.append(.announceLeft(to: state.levels[top].scope))
         return effects
@@ -135,11 +147,11 @@ nonisolated public struct PaletteNavReducer: Sendable {
 
     // MARK: Keys
 
-    private func setQuery(_ state: inout PaletteNavState, _ text: String) -> [PaletteNavEffect] {
+    private func setQuery(_ state: inout PaletteNavState, _ text: String, allowsScopeEntry: Bool) -> [PaletteNavEffect] {
         let top = state.levels.count - 1
         let level = state.levels[top]
         guard level.query != text else { return [] }
-        if config.prefixEntry, level.query.isEmpty, let first = text.first,
+        if allowsScopeEntry, config.prefixEntry, level.query.isEmpty, let first = text.first,
            let child = graph.child(of: level.scope, prefix: first), state.levels.count < config.maxDepth {
             return push(&state, scope: child.id, entry: .prefix(String(first)), query: String(text.dropFirst()))
         }
@@ -170,7 +182,8 @@ nonisolated public struct PaletteNavReducer: Sendable {
         if let target = row.drills, graph.contains(target) {
             return push(&state, scope: target, entry: .drill(row.id), query: "")
         }
-        return row.isEnabled ? [.openActions(rowID: row.id)] : []
+        // A plain row takes no Tab: the Actions panel is Cmd-K's and the foot's (Lucas 2026-12-08).
+        return []
     }
 
     private func escape(_ state: inout PaletteNavState) -> [PaletteNavEffect] {
@@ -182,9 +195,12 @@ nonisolated public struct PaletteNavReducer: Sendable {
 
     private func activate(_ state: inout PaletteNavState, rowID: String?) -> [PaletteNavEffect] {
         let top = state.levels.count - 1
+        if rowID == nil, state.levels[top].selectionSuppressed { return [] }
         if let rowID {
             guard state.levels[top].rows.contains(where: { $0.id == rowID }) else { return [] }
             state.levels[top].selection = rowID
+            state.levels[top].selectionSuppressed = false
+            pin(&state.levels[top])
         } else if !state.levels[top].rowsAreCurrent, state.levels[top].rowsQuery != state.levels[top].query {
             // The rows on screen belong to an older query text (a refresh of the same text runs the
             // highlighted row at once).
@@ -206,6 +222,7 @@ nonisolated public struct PaletteNavReducer: Sendable {
 
     private func move(_ state: inout PaletteNavState, by delta: Int) {
         let top = state.levels.count - 1
+        state.levels[top].selectionSuppressed = false
         let rows = state.levels[top].rows
         guard !rows.isEmpty else { return }
         let current = rows.firstIndex { $0.id == state.levels[top].selection } ?? -1
@@ -216,6 +233,7 @@ nonisolated public struct PaletteNavReducer: Sendable {
 
     /// The user chose the selection: fresh rows of the current query keep it.
     private func pin(_ level: inout PaletteNavLevel) {
+        level.selectionSuppressed = false
         level.pendingReset = false
         level.selectionPinned = true
         level.pendingChoice = nil
@@ -238,6 +256,13 @@ nonisolated public struct PaletteNavReducer: Sendable {
         level.rowsGeneration = generation
         level.rowsQuery = level.query
         level.isLoading = !isFinal
+        if level.selectionSuppressed {
+            level.selection = nil
+            level.pendingSubmit = false
+            level.pendingChoice = nil
+            state.levels[index] = level
+            return []
+        }
         if let choice = level.pendingChoice, level.rows.contains(where: { $0.id == choice }) {
             level.selection = choice
             level.pendingChoice = nil
@@ -295,6 +320,7 @@ nonisolated public struct PaletteNavReducer: Sendable {
         level.pendingSubmit = false
         level.selectionPinned = false
         level.pendingChoice = nil
+        level.selectionSuppressed = false
         return reload(&level)
     }
 

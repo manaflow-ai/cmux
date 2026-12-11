@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextBrowser
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -9,6 +10,7 @@ import Testing
 /// `hitTest` finds there only when that view accepts the first mouse; else the
 /// press only makes the window key and the second press acts.
 @MainActor
+@Suite(.closesItsWindows)
 struct OmnibarTrailingFirstClickTests {
     private func shownBar() -> (AddressBarView, NSWindow) {
         let bar = AddressBarView()
@@ -21,7 +23,6 @@ struct OmnibarTrailingFirstClickTests {
         ])
         bar.update(url: URL(string: "https://github.com/manaflow-ai/cmux"), security: .secure)
         bar.setBookmarkStar(.off)
-        bar.setProfileBadge(BrowserProfileBadge(monogram: "A", color: nil, name: "Austin"))
         bar.setMachineBadge("cmux-lawrence", help: "cmux-lawrence")
         bar.setFocusModeBadge(armed: false)
         window.contentView!.layoutSubtreeIfNeeded()
@@ -52,7 +53,6 @@ struct OmnibarTrailingFirstClickTests {
         }
         return [
             ("bookmark star", bar.starButton),
-            ("profile badge", find(ProfileBadgeView.self, in: bar)),
             ("machine badge", find(MachineBadgeView.self, in: bar)),
             ("focus mode badge", bar.focusModeBadgeView),
         ].compactMap { name, view in view.map { (name, $0) } }
@@ -60,8 +60,9 @@ struct OmnibarTrailingFirstClickTests {
 
     @Test func everyTrailingBadgeTakesTheFirstClickOfAWindowThatIsNotKey() throws {
         let (bar, window) = shownBar()
+        defer { window.closeAfterTest() }
         let shown = badges(bar)
-        #expect(shown.count == 4)
+        #expect(shown.count == 3)
         for (name, badge) in shown {
             #expect(!badge.isHidden, "\(name) shows")
             let target = try #require(hit(at: badge, in: window), "\(name): nothing at its center")
@@ -73,6 +74,7 @@ struct OmnibarTrailingFirstClickTests {
 
     @Test func oneFirstClickOnTheStarPressesIt() throws {
         let (bar, window) = shownBar()
+        defer { window.closeAfterTest() }
         var presses = 0
         bar.onBookmarkStar = { _ in presses += 1 }
         let event = firstClickPress(bar.starButton, in: window)

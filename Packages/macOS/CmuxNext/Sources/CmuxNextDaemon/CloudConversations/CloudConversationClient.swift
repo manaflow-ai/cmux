@@ -3,7 +3,8 @@ public import Foundation
 /// The cloud conversation commands a Home source needs, so the source can be
 /// driven by a fake daemon in tests. `CloudConversationClient` is the real one.
 public protocol CloudConversationCommands: Sendable {
-    func inboxList(limit: Int) async throws -> CloudInboxList
+    /// One page of the account inbox (`cloud-inbox-list`): 200 entries from `cursor` (nil: the first page).
+    func inboxList(cursor: String?) async throws -> CloudInboxList
     func snapshot(_ conversation: String, tail: Int) async throws -> CloudConversationSnapshot
     func history(_ conversation: String, before seq: UInt64, limit: Int) async throws -> CloudConversationHistory
     /// `cloud-conversation-thread` (`conversation-thread-v1`).
@@ -46,9 +47,10 @@ public protocol CloudConversationCommands: Sendable {
 /// each call throws `missingCapabilities` on a daemon without the transport.
 public struct CloudConversationClient: CloudConversationCommands {
     public let connection: DaemonConnection
-    /// Commands that call the cloud answer from a daemon worker thread; the
-    /// 2 s control-plane deadline is too short for a Worker round trip. A
-    /// timed-out mutation has an unknown outcome and is resent with its key.
+    /// Commands that call the cloud answer from a daemon worker thread, so they
+    /// keep their own deadline for a Worker round trip (set when the control-plane
+    /// deadline was 2 s; it is 30 s too since #35075). A timed-out mutation has an
+    /// unknown outcome and is resent with its key.
     public static let networkTimeout: Duration = .seconds(30)
 
     /// Returns the strict timestamp cursor for the next summary page. Cloud
@@ -102,8 +104,8 @@ public struct CloudConversationClient: CloudConversationCommands {
         try await network(CloudSelfHostInfoRequest())
     }
 
-    public func inboxList(limit: Int) async throws -> CloudInboxList {
-        try await network(CloudInboxListRequest(limit: limit))
+    public func inboxList(cursor: String?) async throws -> CloudInboxList {
+        try await network(CloudInboxListRequest(limit: CloudInboxListRequest.maxLimit, cursor: cursor))
     }
 
     public func snapshot(_ conversation: String, tail: Int) async throws -> CloudConversationSnapshot {

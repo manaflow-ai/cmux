@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 import CoreText
 
 /// One emoji drawn whole inside its square. The view measures the glyph's
@@ -13,6 +14,9 @@ final class SidebarEmojiGlyphView: NSView {
     /// The share of the box the ink may fill, so it never touches the edge
     /// (less on a color chip, so the chip shows around it).
     var fill: CGFloat = 0.86 { didSet { if fill != oldValue { needsDisplay = true } } }
+    /// Start the ink at the box's leading edge by the icon column's rule (`SidebarStyle.iconColumnGlyphX`, a workspace
+    /// row's icon, Lawrence msg 19643) instead of centering it; it still centers vertically.
+    var leadsWithInk = false { didSet { if leadsWithInk != oldValue { needsDisplay = true } } }
 
     private struct Key: Hashable { let text: String; let size: CGFloat; let pixelScale: CGFloat }
     /// Ink rect of an emoji at a point size and pixel scale, relative to its baseline origin.
@@ -21,11 +25,12 @@ final class SidebarEmojiGlyphView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard !text.isEmpty, let context = NSGraphicsContext.current?.cgContext else { return }
         let target = min(bounds.width, bounds.height) * fill
-        let pixelScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+        let pixelScale = window?.backingScaleFactor ?? WindowlessScale.current ?? 2
         guard target > 0, let (size, ink) = Self.fit(text, target: target, pixelScale: pixelScale) else { return }
         context.saveGState()
         context.textMatrix = .identity
-        context.textPosition = CGPoint(x: bounds.midX - ink.midX, y: bounds.midY - ink.midY)
+        let x = leadsWithInk ? SidebarStyle.iconColumnGlyphX(leading: bounds.minX, ink: ink) : bounds.midX - ink.midX
+        context.textPosition = CGPoint(x: x, y: bounds.midY - ink.midY)
         CTLineDraw(Self.line(text, size: size), context)
         context.restoreGState()
     }

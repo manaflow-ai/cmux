@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use cmux_server_core::install_key::{InstallKey, SystemRandom};
 use cmux_server_core::pairing::enrollment::Paired;
 use zeroize::Zeroizing;
 
@@ -14,6 +15,7 @@ pub struct EnrolledIdentity {
     api: String,
     paired: Paired,
     wireguard_key: Zeroizing<[u8; 32]>,
+    signing_key: InstallKey,
     native: Option<cmux_server_core::pairing::native::Registration>,
 }
 
@@ -30,10 +32,24 @@ impl EnrolledIdentity {
             .ok_or_else(|| Error::rejected("server.pair.not_enrolled"))?
             .clone();
         // Verify that the stored public identity still matches its private key.
-        record.signing_key()?;
+        let signing_key = record.signing_key()?;
         let native = super::native::registration_for_link(&record)?;
         let wireguard_key = record.wg_private()?;
-        Ok(Self { api: record.api, paired, wireguard_key, native })
+        Ok(Self { api: record.api, paired, wireguard_key, signing_key, native })
+    }
+
+    /// Load the current server enrollment using the same user/system layout as the CLI.
+    pub fn load_current() -> Result<Self> {
+        let layout =
+            crate::host::layout_for(crate::host::resolve_mode(false), &crate::host::layout_env())?;
+        Self::load(&crate::fsx::local(&layout.state).join("pairing/identity.json"))
+    }
+
+    /// Sign a challenge with this enrolled install key; private material never leaves this value.
+    pub fn sign(&self, message: &[u8]) -> Result<String> {
+        self.signing_key
+            .sign(message, &SystemRandom::new())
+            .map_err(|_| Error::verification("server.pair.sign_failed"))
     }
 
     pub fn api_origin(&self) -> &str {
@@ -53,3 +69,7 @@ impl EnrolledIdentity {
         self.wireguard_key.clone()
     }
 }
+
+#[cfg(test)]
+#[path = "credentials_tests.rs"]
+mod tests;

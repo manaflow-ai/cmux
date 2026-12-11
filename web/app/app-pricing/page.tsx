@@ -9,7 +9,10 @@ import {
   isDevelopmentProAccessEnabled,
   resolveProPlanStatus,
 } from "../../services/billing/pro";
-import { isGoPlanEnabled } from "../../services/billing/goPlanFlag";
+import {
+  isWebPlusPlanEnabled as isGoPlanEnabled,
+  isWebPlusPlanEnabledImmediately,
+} from "../../services/billing/goPlanFlag";
 import { PricingView } from "../components/pricing-checkout";
 import { AppPricingContent, type AppPlanSnapshot } from "./pricing-content";
 import { AppPricingFallback, unknownPlan } from "./pricing-fallback";
@@ -46,7 +49,7 @@ async function RequestPricing({
     params,
     headersList,
     snapshot: unknownPlan,
-    goPlanEnabled: false,
+    goPlanEnabled: isWebPlusPlanEnabledImmediately(),
     pending: true,
   };
   const personalize = (
@@ -75,8 +78,8 @@ async function RequestPricing({
 
 const pricingState = cache(async () => {
   const snapshot = await currentPlanSnapshot();
-  const goPlanEnabled =
-    !snapshot.isPro && (await isGoPlanEnabled(snapshot.userId));
+  // Plus is offered to every visitor, paid subscribers included.
+  const goPlanEnabled = await isGoPlanEnabled(snapshot.userId);
   return { snapshot, goPlanEnabled };
 });
 

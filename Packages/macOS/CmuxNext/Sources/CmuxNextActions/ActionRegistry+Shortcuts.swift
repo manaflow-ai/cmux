@@ -15,8 +15,26 @@ extension ActionRegistry {
     /// Keycaps to render for `id`, or nil when it has no shortcut. Handles
     /// labels (vim sequences), chords (`⌃B` then `C`) and numbered families
     /// (`⌘1…9`).
-    public func shortcutKeycaps(for id: ActionID) -> [String]? {
+    public func shortcutKeycaps(for id: ActionID) -> [String]? { // perf-hot: 1us palette-key (each catalog action, each open)
         let id = canonicalID(for: id)
+        // Kept in the shortcut index, which every binding change drops (overrides, chords, alternates, layers,
+        // disabled features, bind, unbind, seed): a read is a lookup until the next change.
+        // The Space key's word is localized live: read in the current language's bundle (this read also keeps an
+        // observation scope following the language, as the uncached read did).
+        let language = Bundle.localizedModule.bundlePath
+        if shortcutIndex?.keycapsBundle == language, let kept = shortcutIndex?.keycaps[id] { return kept }
+        let caps = readKeycaps(id)
+        if shortcutIndex == nil { _ = currentShortcutIndex() }
+        if shortcutIndex?.keycapsBundle != language {
+            shortcutIndex?.keycaps = [:]
+            shortcutIndex?.keycapsBundle = language
+        }
+        shortcutIndex?.keycaps[id] = .some(caps)
+        keycapsBuilds &+= 1
+        return caps
+    }
+
+    private func readKeycaps(_ id: ActionID) -> [String]? {
         if let chord = chordOverrides[id] ?? LeaderLayer(registry: self).shownDefaultChord(for: id) {
             guard isDigitFamily(id, chord.second) else { return chord.keycaps }
             return chord.first.keycaps + chord.second.modifierGlyphs + ["1…9"]
@@ -44,6 +62,17 @@ extension ActionRegistry {
         guard let caps = shortcutKeycaps(for: id) else { return nil }
         let isSequence = shortcutOverrides[id] == nil && descriptor(for: id)?.shortcutLabel != nil
         return caps.joined(separator: isSequence ? " " : "")
+    }
+
+    /// The keys of `id`'s shortcut in the order they are pressed: one entry (`⇧⌘P`), or two for a
+    /// chord (`⌘J`, then `S`); nil when it has no shortcut. Text that names a chord shows each key
+    /// apart, as one `⌘J S` reads like a key and a stray letter.
+    public func shortcutSteps(for id: ActionID) -> [String]? {
+        let id = canonicalID(for: id)
+        if let chord = chordOverrides[id] ?? LeaderLayer(registry: self).shownDefaultChord(for: id) {
+            return [chord.first.displayString, shortcutDisplay(chord.second, for: id)]
+        }
+        return shortcutDisplay(for: id).map { [$0] }
     }
 
     /// How `shortcut` reads as `id`'s shortcut: `⌥⌘1…9` for a numbered

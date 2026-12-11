@@ -407,7 +407,14 @@ _cmux_private_path_chain() {
         current="${current%/*}"
         [[ -n "$current" ]] || current="/"
     done
-    canonical="$(_cmux_resolve_path "$start")" || return 1
+    # Resolve in-process with zsh's :A modifier (realpath(3)), never a
+    # $(...) subshell around /usr/bin/realpath: that forked subshell waits on
+    # its child from inside a function, and when the terminal is revoked
+    # mid-startup the orphaned subshell (PPID 1) spins in zsh's job wait at
+    # ~100% CPU forever with realpath left a zombie (seen running 6 days).
+    # Nothing forks here now.
+    canonical="${start:A}"
+    [[ -n "$canonical" ]] || return 1
     [[ "$canonical" == "$start" ]] || _cmux_private_path_chain_resolved "$canonical"
 }
 
@@ -425,19 +432,24 @@ _cmux_private_path_chain_resolved() {
 _cmux_private_path_node() {
     builtin emulate -L zsh
     local current="$1"
-    local owner=""
+    # In-process glob qualifiers (lstat), never a forked /usr/bin/find: each
+    # forked subshell is a place an orphaned login shell (revoked tty, PPID 1)
+    # spins forever waiting on its child, the same way the old forked realpath
+    # here did (2026-11-29, about 5 cores per ultra). U = owned by our euid,
+    # u0 = owned by root, f:go-w: = no group or other write, t = sticky.
+    local -a node
     if [[ -d "$current" && ! -L "$current" ]]; then
-        owner="$(/usr/bin/find -P "$current" -prune \( -uid "$EUID" -o -uid 0 \) -print 2>/dev/null)"
-        [[ "$owner" == "$current" ]] || return 1
-        if [[ "$(/usr/bin/find -P "$current" -prune -type d ! -perm -020 ! -perm -002 -print 2>/dev/null)" == "$current" ]]; then
-            return 0
-        fi
-        [[ "$(/usr/bin/find -P "$current" -prune -type d -perm -1000 -print 2>/dev/null)" == "$current" ]] || return 1
-        return 0
+        node=( "$current"(N/U) "$current"(N/u0) )
+        (( ${#node} )) || return 1
+        node=( "$current"(N/f:go-w:) )
+        (( ${#node} )) && return 0
+        node=( "$current"(N/t) )
+        (( ${#node} ))
+        return $?
     fi
     if [[ -L "$current" ]]; then
-        owner="$(/usr/bin/find -P "$current" -prune \( -uid "$EUID" -o -uid 0 \) -print 2>/dev/null)"
-        [[ "$owner" == "$current" ]]
+        node=( "$current"(N@U) "$current"(N@u0) )
+        (( ${#node} ))
         return $?
     fi
     return 1
@@ -1114,6 +1126,14 @@ _cmux_report_shell_activity_state() {
 
 _cmux_reset_terminal_keyboard_protocols() {
     [[ -t 1 || -n "${CMUX_TEST_FORCE_KEYBOARD_RESET:-}${CMUX_TEST_FORCE_KITTY_RESET:-}" ]] || return 0
+    # Powerlevel10k's remote worker performs its first prompt handshake through
+    # the same PTY boundary.  Sending the Kitty reset while that worker is
+    # waiting can leave the worker and the interactive shell polling forever
+    # (cmux#4148).  Keep the reset for every other shell, including local p10k.
+    if [[ "${CMUX_REMOTE_TRANSPORT:-}" == ws ]] &&
+       (( $+functions[p10k] || $+functions[_p9k_init] )); then
+        return 0
+    fi
     # A crashed TUI may leave keyboard protocol state pushed. At a fresh shell
     # prompt, return terminal input encoding to plain readline bytes.
     printf '\033[>m\033[<8u'

@@ -8,7 +8,7 @@ Lookup detail for [../SKILL.md](../SKILL.md). Prices live in
 
 | Lookup key | Price | Notes |
 | --- | --- | --- |
-| `cmux-go-monthly-10` | $10/mo | monthly only; gated per user by `isGoPlanEnabled` |
+| `cmux-starter-monthly-15` | $15/mo | cmux Plus, internal plan id `go`; monthly only; offered to every web visitor (`isWebPlusPlanEnabled`); App Store Go keeps `isGoPlanEnabled` |
 | `cmux-pro-monthly-50` | $50/mo | |
 | `cmux-pro-yearly-480` | $480/yr | $40/mo equivalent, 20% off |
 | `cmux-max-monthly-200` | $200/mo | |
@@ -47,18 +47,18 @@ subscription goes. The portal route uses the same function for old
   (`/dashboard/billing?change=max`), which keeps the billing interval and prices
   any subscription.
 - An account with no subscription to switch (an operator grant, a company
-  account or Founder's Edition) buys Max through a new Checkout.
-- Founder's Edition is a one-time purchase of Pro for life, stored as an active
-  Pro row marked `founders_edition`; it is never a subscription to switch or
-  cancel. A founder on Max returns to Pro by cancelling Max (the dashboard's Pro
-  card opens that cancel dialog), never by switching onto a paid Pro price, and
-  `planChange.ts` refuses that switch.
+  account or a legacy Founder purchase) buys Max through a new Checkout.
+- The Founder offer is no longer sold. Existing Founder purchases are one-time
+  Pro for life, stored as an active Pro row marked `founders_edition`; it is
+  never a subscription to switch or cancel. A founder on Max returns to Pro by
+  cancelling Max (the dashboard's Pro card opens that cancel dialog), never by
+  switching onto a paid Pro price, and `planChange.ts` refuses that switch.
 
 ## Changing a price
 
 Stripe amounts are immutable, so a price change mints a new lookup key carrying
 the amount and adds the old key to `LEGACY_PRICE_LOOKUP_KEYS`. Grandfathered
-Prices (`cmux-pro-monthly` $30, `cmux-pro-yearly` $240, `cmux-pro-yearly-288`
+Prices (`cmux-go-monthly-10` $10 Go, `cmux-starter-monthly-20` $20, `cmux-pro-monthly` $30, `cmux-pro-yearly` $240, `cmux-pro-yearly-288`
 $288, `cmux-team-monthly` $35, `cmux-team-yearly-336` $336,
 `cmux-team-yearly-576` $576) stay active for the subscriptions on them, and
 `/dashboard/billing` prices every row from its own Stripe amount.
@@ -94,33 +94,13 @@ environments.
 
 ## Cloud VM allowance
 
-The paid allowance lives in `web/services/vms/machineSpec.ts` and
-`web/services/vms/entitlements.ts`.
+Pro, Max, Team, and legacy lifetime plans meter running compute and saved disk
+against the billing team's spending cap. Pausing stops compute usage while the
+saved disk remains billable. These plans have no fixed machine allowance or
+shared compute pool per plan or seat. A separate service limit applies to
+saved machines, including paused machines.
 
-| Plan | Active VMs | Shared pool | Disk per VM | Largest VM |
-| --- | --- | --- | --- | --- |
-| Go | 1 | one 2 vCPU / 4 GB VM | 16 GB | 2 vCPU / 4 GB |
-| Pro, Founder's Edition | 5 | 20 vCPU / 40 GB RAM | 128 GB | 8 vCPU / 16 GB (`lg`) |
-| Team | 5 per paid seat | 20 vCPU / 40 GB RAM per paid seat, one pool for the team | 128 GB | 8 vCPU / 16 GB (`lg`) |
-| Max | 5 | 80 vCPU / 160 GB RAM | 256 GB | 32 vCPU / 64 GB (`2xl`) |
-
-- Team seats multiply by `cmuxSeats`; the pool is shared by every member, not a
-  separate allowance per user. The user divides any pool however they like.
-- Only `provisioning` and `running` VMs count against the pool; paused and
-  stopped VMs do not. Disk is a per-VM limit and is not pooled.
-- The largest VM per plan comes from `maxMemoryMbForPlan`. The default machine
-  has 8 GB RAM and 32 GB disk.
-- The repository enforces the machine count and the pool under the billing-team
-  lock on create, Base open/reset, paused resume, resize, and fork, using each
-  VM's stored resource reservation. Legacy rows without a marker conservatively
-  reserve the provider maximum until reconciliation measures them.
-- A request over the pool fails with a typed resource-pool error naming the
-  pool, the amount in use, and the request. `GET /api/vm` limits publish the pool
-  and its usage. The machine list publishes `lockedMemoryOptionsMb` and
-  `memoryUpgradePlanId`, and a create that asks for a locked size gets
-  `402 vm_memory_requires_plan` instead of a silently smaller machine.
-- Pricing copy must say the resources are pooled, never per VM.
-- Env overrides of the active-VM count are retired; the create kill switch
-  remains the incident control. Size caps can still be lowered (never raised)
-  with `CMUX_VM_PLAN_<PLAN>_MAX_MEMORY_MB`, `CMUX_VM_PAID_MAX_MEMORY_MB` and
-  `CMUX_VM_PLAN_<PLAN>_MAX_DISK_MB`.
+Plus (`go`) includes one saved machine, including while it is paused. Disk and
+memory limits apply per machine. See `web/services/vms/entitlements.ts` and
+`web/services/vms/machineSpec.ts` for the web implementation and verify the
+deployed entitlement when diagnosing a specific account.

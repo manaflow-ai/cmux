@@ -25,7 +25,6 @@ import "../../src/agent-session/acpmux/composerLocation.css";
 import "../../src/agent-session/acpmux/composerAttachments.css";
 import "../../src/agent-session/acpmux/markdownField.css";
 import "../../src/agent-session/acpmux/modelPicker.css";
-import "../../src/agent-session/acpmux/keys.css";
 import "../../src/agent-session/acpmux/newtab/screen.css";
 import "../../src/agent-session/acpmux/newtab/history.css";
 import "../../src/agent-session/acpmux/threadMinimap/threadMinimap.css";
@@ -75,6 +74,12 @@ const draw = () =>
 };
 (window as unknown as { __send(): void }).__send = () => {
   if (shouldScrollToBottomAfterSend(scrollToBottomOnSend, following)) sends += 1;
+  draw();
+};
+// A send whose prompt row lands in the same commit, as the composer's send and its optimistic row do.
+(window as unknown as { __sendWith(rows: AcpmuxRow[]): void }).__sendWith = (rows) => {
+  if (shouldScrollToBottomAfterSend(scrollToBottomOnSend, following)) sends += 1;
+  shown = rows;
   draw();
 };
 (window as unknown as { __sendState(): { following: boolean; sends: number } }).__sendState = () => ({

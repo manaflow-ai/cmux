@@ -29,8 +29,9 @@ function passesThrough(target: Element): boolean {
 /// Scrolls `scroller` by a vertical wheel that landed outside it. The scroller first gets a copy of
 /// the event, so its own wheel listeners run as for a wheel over it (the scroll counts as the
 /// reader's, a glide, a minimap jump or a Jump to latest in flight ends). A pinch (ctrl) or a mostly
-/// sideways wheel is left alone.
-export function forwardWheel(scroller: HTMLElement, event: WheelEvent): void {
+/// sideways wheel is left alone. `scrollBy`: what moves the view instead of a write to the scroller,
+/// for a list whose scroller only its engine writes (list/listEngine.ts).
+export function forwardWheel(scroller: HTMLElement, event: WheelEvent, scrollBy?: (delta: number) => void): void {
   if (event.defaultPrevented || event.ctrlKey) return;
   if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
   const copy = new WheelEvent("wheel", {
@@ -45,18 +46,52 @@ export function forwardWheel(scroller: HTMLElement, event: WheelEvent): void {
   });
   Object.defineProperty(copy, "wheelDeltaY", { value: (event as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY });
   scroller.dispatchEvent(copy);
-  if (!copy.defaultPrevented) scroller.scrollTop += wheelPixels(event, scroller.clientHeight);
+  if (copy.defaultPrevented) return;
+  const delta = wheelPixels(event, scroller.clientHeight);
+  if (scrollBy) scrollBy(delta);
+  else scroller.scrollTop += delta;
 }
 
 /// Sends the wheel over Jump to latest, or over a floating stack part's empty room, in `main` to
 /// `scroller` (forwardWheel). The listener is passive: a wheel over the transcript itself never
-/// waits on it. Returns the remover.
-export function installWheelPassThrough(scroller: HTMLElement, main: HTMLElement): () => void {
+/// waits on it. `scrollBy`: as `forwardWheel`'s. Returns the remover.
+export function installWheelPassThrough(
+  scroller: HTMLElement,
+  main: HTMLElement,
+  scrollBy?: (delta: number) => void,
+): () => void {
   const onWheel = (event: WheelEvent) => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target || !passesThrough(target) || scroller.contains(target)) return;
-    forwardWheel(scroller, event);
+    forwardWheel(scroller, event, scrollBy);
   };
   main.addEventListener("wheel", onWheel, { passive: true });
   return () => main.removeEventListener("wheel", onWheel);
+}
+
+/// Whether a box from `target` up to `stop` (not included) can still scroll `deltaY` its way.
+function scrollsUnder(target: Element, stop: Element, deltaY: number): boolean {
+  for (let at: Element | null = target; at && at !== stop; at = at.parentElement) {
+    if (at.scrollHeight <= at.clientHeight) continue;
+    const overflow = getComputedStyle(at).overflowY;
+    if (overflow !== "auto" && overflow !== "scroll") continue;
+    if (deltaY < 0 ? at.scrollTop > 0 : at.scrollTop + at.clientHeight < at.scrollHeight - 1) return true;
+  }
+  return false;
+}
+
+/// Holds the wheel over the stack's parts (`dock`): a wheel over a part that has nothing of its own
+/// left to scroll that way scrolls nothing, rather than whatever Chromium's compositor finds under
+/// the stack (the transcript, where the stack floats over its rows). A part's gutters and empty room
+/// still go to the transcript (installWheelPassThrough). Not passive, so it is on the stack alone:
+/// a wheel over the transcript never waits on it. Returns the remover.
+export function installDockWheelHold(dock: HTMLElement): () => void {
+  const onWheel = (event: WheelEvent) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target || event.ctrlKey || passesThrough(target)) return;
+    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    if (!scrollsUnder(target, dock, event.deltaY)) event.preventDefault();
+  };
+  dock.addEventListener("wheel", onWheel, { passive: false });
+  return () => dock.removeEventListener("wheel", onWheel);
 }

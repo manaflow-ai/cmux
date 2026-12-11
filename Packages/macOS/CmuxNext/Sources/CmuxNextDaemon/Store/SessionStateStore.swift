@@ -19,10 +19,20 @@ public final class SessionStateStore {
     /// True once this connection's daemon answered whether it serves state
     /// resources (a snapshot, or a stream it refused); reset on connect.
     public internal(set) var known = false
+    /// True only after this stream supplied its own snapshot; a retained mirror or stream
+    /// refusal is not proof that its current connection's attention marks are current.
+    public private(set) var hasCurrentSnapshot = false
+    /// Every replacement snapshot establishes a quiet baseline for replay-sensitive consumers.
+    public private(set) var snapshotGeneration: UInt64 = 0
+    /// Requests already present in the stream's initial snapshot. Capture at application time,
+    /// before later deltas can coalesce with it in an observer or arrive ahead of the live tree.
+    public private(set) var snapshotAttention: [ResourceID: String] = [:]
     /// Recently closed tabs, screens, and workspaces, newest first. Its own
     /// stored value: written only when the closed list changed, so its
     /// observers do not run on every status tick.
     public private(set) var closedItems: [ClosedItem] = []
+    /// Bumps whenever `closedItems` changes, for O(1) arrival observation (`ReopenCoordinator`).
+    public private(set) var closedRevision: UInt64 = 0
     /// Counts stash changes (`stash-v1`) on this connection, and each fresh
     /// snapshot (changes in the gap were lost). Its readers (the Stashed
     /// page) list the stashes again when it moves; the mirror keeps none.
@@ -40,6 +50,7 @@ public final class SessionStateStore {
     /// A new connection: known at once when its daemon serves no state
     /// resources, else once the stream's snapshot (or its end) arrives.
     func connected(servesStateResources: Bool) {
+        hasCurrentSnapshot = false
         known = !servesStateResources
     }
 
@@ -49,6 +60,9 @@ public final class SessionStateStore {
     func apply(_ item: SessionStreamItem, in store: DaemonStore) {
         switch item {
         case .snapshot(let snapshot):
+            snapshotAttention = snapshot.tabs.compactMapValues { $0.attention?.requestID }
+            snapshotGeneration &+= 1
+            hasCurrentSnapshot = true
             if mirror != snapshot { mirror = snapshot }
             if !known { known = true }
             publishClosed()
@@ -66,6 +80,7 @@ public final class SessionStateStore {
             }
             for record in touched { lay(record, in: store) }
         case .ended:
+            hasCurrentSnapshot = false
             // The reopened stream's snapshot replaces the mirror; a stream
             // that could not open leaves no snapshot to wait for.
             if !known { known = true }
@@ -74,7 +89,10 @@ public final class SessionStateStore {
 
     private func publishClosed() {
         let closed = mirror?.closed ?? []
-        if closedItems != closed { closedItems = closed }
+        if closedItems != closed {
+            closedItems = closed
+            closedRevision &+= 1
+        }
     }
 
     /// Lays the mirror over the one record `touched` names.
@@ -136,7 +154,8 @@ public final class SessionStateStore {
                        programStatus: tab.terminalResourceID.flatMap { state?.terminalProgramStatus[$0] } ?? [],
                        commandSinceMs: tab.terminalResourceID.flatMap { state?.terminalBusySinceMs[$0] },
                        promptSinceMs: tab.terminalResourceID.flatMap { state?.terminalPromptSinceMs[$0] },
-                       lastOutputMs: tab.terminalResourceID.flatMap { state?.terminalLastOutputMs[$0] })
+                       lastOutputMs: tab.terminalResourceID.flatMap { state?.terminalLastOutputMs[$0] },
+                       inUseSinceMs: tab.terminalResourceID.flatMap { state?.terminalInUseSinceMs[$0] })
     }
 
     /// The app's screen group runs for `workspace`, in screen order.

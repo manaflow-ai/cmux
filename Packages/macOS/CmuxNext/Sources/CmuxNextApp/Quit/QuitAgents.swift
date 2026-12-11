@@ -1,43 +1,69 @@
 import CmuxNextAgentPane
+import CmuxNextCompat
 import CmuxNextDaemon
 import Foundation
 import os
 
 /// The local acpmux daemon at quit (plans/cmux-next/quit-persistence.md
-/// 4.1, 4.3): one census when the quit dialog opens (1 s, never polled),
-/// and Quit Everything's end of every agent except the Home Chief's.
+/// 4.3): an End quit's end of every agent except the Home Chief's.
 @MainActor
 enum QuitAgents {
-    /// The acpmux this app starts (its build's home), or nil when the app runs
-    /// a mock agent host or has no acpmux binary. A DEV build with
-    /// `CMUX_NEXT_ACPMUX_ATTACH` gets that home's daemon instead, attached (never its own).
+    /// The acpmux this app starts (its build's home), or nil when the app runs a mock agent host or has no acpmux binary. A DEV
+    /// build with `CMUX_NEXT_ACPMUX_ATTACH` gets that home's daemon instead, attached (never its own). Each ask searches paths and
+    /// checks a signature on the calling thread: a path that runs for each key or frame asks nothing here (a bench's span shows each ask).
+    /// A reader that only needs to know whether the app has an acpmux (a fact of a header, a row or a frame) reads
+    /// ``known(_:)``, which never checks a signature on the main thread.
     static func environment(_ services: AppServices) -> AcpmuxEnvironment? {
-        let variables = ProcessInfo.processInfo.environment
-        if services.environment.showcase || variables["CMUX_NEXT_AGENT_PANE_MOCK"] == "1" { return nil }
-        let bin = Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true)
-        let build = services.environment.build
-        let own = AcpmuxEnvironment.resolve(build: build, bundledBinDirectory: bin, environment: variables)
-        guard let home = AcpmuxEnvironment.attachHome(build: build, environment: variables) else { return own }
-        return own?.attached(to: home)
+        BenchSpans.measure("agents.environment") {
+            let resolved = AcpmuxEnvironment.app(build: services.environment.build, mock: services.environment.showcase)
+                .map { services.environment.secondCopy ? $0.forSecondCopy(build: services.environment.build) : $0 }
+            services.agentsEnvironment.resolved = .some(resolved)
+            return resolved
+        }
     }
 
-    /// Whether `environment` is attached to the daemon of `home`.
-    static func isAttached(_ environment: AcpmuxEnvironment?, to home: URL) -> Bool {
-        func canonical(_ url: URL) -> String { url.standardizedFileURL.resolvingSymlinksInPath().path }
-        guard let environment, environment.isAttached else { return false }
-        return canonical(environment.home) == canonical(home)
+    /// The environment as last resolved, without waiting: `.none` while it is not known yet, and then ``warm(_:)``
+    /// resolves it off the main thread. The first ask of a process checks the acpmux file's signature, which read it
+    /// from disk on the main thread for 2.1-2.2 s on a loaded Mac (hang-watch 40be171618, 2026-12-06: Toggle Terminal
+    /// and Chat's facts for a chat header, `TerminalChatHandler.runsInTerminal`).
+    static func known(_ services: AppServices) -> AcpmuxEnvironment?? {
+        if let resolved = services.agentsEnvironment.resolved { return resolved }
+        warm(services)
+        return nil
     }
 
-    /// Nil when acpmux did not answer in time (unknown, not zero). An attached
-    /// daemon's agents are another app's: this quit neither counts nor ends them.
-    static func facts(_ environment: AcpmuxEnvironment?) async -> QuitAgentFacts? {
-        if environment?.isAttached == true { return .zero }
-        guard let census = await AcpmuxQuit.census(environment, deadline: QuitFactsReader.deadline) else { return nil }
-        return QuitAgentFacts(live: census.live, inTurn: census.inTurn, inTurnNames: census.inTurnNames,
-                              chiefInTurn: census.chiefInTurn)
+    /// Resolves the environment off the main thread, once a process: later asks get the same task. ``known(_:)`` then
+    /// answers it, and ``environment(_:)`` finds the signature's verdict kept (`AcpmuxServerPeer.StrictVerdicts`).
+    @discardableResult
+    static func warm(_ services: AppServices) -> Task<AcpmuxEnvironment?, Never> {
+        let memo = services.agentsEnvironment
+        if let warming = memo.warming { return warming }
+        let build = services.environment.build, mock = services.environment.showcase, secondCopy = services.environment.secondCopy
+        let task = Task { @MainActor [memo] in
+            let found = await memo.resolve(build, mock)
+            let resolved = secondCopy ? found?.forSecondCopy(build: build) : found
+            if memo.resolved == nil { memo.resolved = .some(resolved) }
+            return memo.resolved ?? resolved
+        }
+        memo.warming = task
+        return task
     }
 
-    /// The quit dialog's view of one end: only proof is success (an ended
+    /// One app's resolved agents environment (``known(_:)``, ``warm(_:)``). `resolve` runs off the main thread; tests pass their own.
+    @MainActor
+    final class Memo {
+        var resolved: AcpmuxEnvironment??
+        var warming: Task<AcpmuxEnvironment?, Never>?
+        var resolve: @concurrent @Sendable (BuildIdentity?, Bool) async -> AcpmuxEnvironment? = Memo.resolveApp
+
+        /// The app's resolve, a named function rather than a default closure argument (crash class `async_closure_default_arg`).
+        @concurrent
+        nonisolated static func resolveApp(build: BuildIdentity?, mock: Bool) async -> AcpmuxEnvironment? {
+            await AcpmuxEnvironment.resolvedApp(build: build, mock: mock)
+        }
+    }
+
+    /// The quit's view of one end: only proof is success (an ended
     /// daemon, or no daemon and no agent host left). A shutdown in progress
     /// or agents still running is the error state ("agents may still be
     /// running") with Retry and Quit Anyway; the app never claims that
@@ -58,14 +84,10 @@ enum QuitAgents {
     /// (``ChiefHostStop/appAcpmuxEndKeep(chiefUsesAppAcpmux:)``).
     static func end(_ environment: AcpmuxEnvironment?, keep: AcpmuxQuit.Keep = .chief,
                     waitForShutdown: Bool = false) async -> [EndSessionsFailure] {
-        if environment?.isAttached == true {
-            Logger(subsystem: "com.cmuxterm.app.next", category: "app.quit")
-                .info("end agents: skipped, attached to \(environment?.home.path ?? "", privacy: .public)")
-            return []
-        }
+        let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.quit")
+        if environment?.isAttached == true { logger.info("end agents: skipped, attached to \(environment?.home.path ?? "", privacy: .public)"); return [] }
         let result = await AcpmuxQuit.endAgents(environment, keep: keep, waitForShutdown: waitForShutdown)
-        Logger(subsystem: "com.cmuxterm.app.next", category: "app.quit")
-            .info("end agents: \(String(describing: result), privacy: .public)")
+        logger.info("end agents: \(String(describing: result), privacy: .public)")
         return failures(for: result)
     }
 }

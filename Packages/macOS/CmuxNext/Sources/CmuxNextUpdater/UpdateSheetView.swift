@@ -1,6 +1,7 @@
 import Combine
 import CmuxNextDesign
 import SwiftUI
+import CmuxNextCompat
 
 /// The compact update sheet body. Hosted in a glass panel by
 /// ``UpdateSheetController``; gray chrome only (no accent color).
@@ -9,6 +10,7 @@ struct UpdateSheetView: View {
     let dismiss: () -> Void
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         if let content = source.content {
             layout(content)
                 .padding(Metrics.space6)
@@ -61,7 +63,7 @@ struct UpdateSheetView: View {
             HStack(spacing: Metrics.space4) {
                 if let link = content.link {
                     Button(link.title) { press(link) }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.cmuxPressFill)
                         .font(Font(Typography.caption))
                         .foregroundStyle(Color(nsColor: Palette.textSecondary))
                         .underline()

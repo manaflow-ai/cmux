@@ -42,7 +42,7 @@ pub(crate) fn read_scratch_objects(
     overrides: &[Override],
     objects: &Path,
     args: &[&str],
-    address_space_limit: u64,
+    memory_limit: u64,
 ) -> Result<Option<Vec<u8>>, String> {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -59,7 +59,7 @@ pub(crate) fn read_scratch_objects(
         READ,
         objects,
         &scratch,
-        Some(address_space_limit),
+        Some(memory_limit),
     );
     let _ = std::fs::remove_dir_all(&scratch);
     let output = match output {
@@ -138,8 +138,8 @@ pub(crate) fn run_within(
     mut command: Command,
     limit: Duration,
 ) -> Result<std::process::Output, String> {
+    cmux_git::run::lower_command_if_background(&mut command);
     let child = command.spawn().map_err(|error| format!("could not run: {error}"))?;
-    cmux_git::run::lower_if_background(child.id());
     let (sender, receiver) = std::sync::mpsc::channel();
     let id = child.id();
     std::thread::spawn(move || {

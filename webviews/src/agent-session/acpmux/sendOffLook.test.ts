@@ -1,4 +1,4 @@
-// Send, Stop, ↵ and the queue's Send are plain glyphs, as the mic is (Leo 2026-10-21: "WHY ARE THERE
+// Send, Stop and the queue's Send are plain glyphs, as the mic is (Leo 2026-10-21: "WHY ARE THERE
 // CIRCLES. Use plain glyphs like the mic ... A hover state is fine, but no solid discs."). No rule
 // of the pane's sheets fills them at rest, pressed, ready or off: only hover (and keyboard focus,
 // which shows the hover) takes the composer's soft pill. The off Send (an empty draft, or Send
@@ -41,8 +41,8 @@ const rules = (css: string) => {
   return found;
 };
 
-const SEND = /\.acpmux-(?:send|cancel|steer-now)\b/;
-/** A selector of the list that names Send, Stop or ↵ itself (not a descendant of it). */
+const SEND = /\.acpmux-(?:send|cancel)\b/;
+/** A selector of the list that names Send or Stop itself (not a descendant of it). */
 const namesSend = (selector: string) =>
   selector.split(",").filter((part) => {
     const last =
@@ -57,15 +57,16 @@ const CLEAR = /^(?:none|transparent|0 0)$/;
 /** The composer's soft hover pill: the row's hover wash (the mic's and +'s). */
 const PILL = /^var\(--acpmux-(?:row-hover|composer-hover)/;
 
-test("no rule fills Send, Stop or ↵ at rest, pressed, ready or off: no disc anywhere", () => {
+test("no rule fills Send or Stop at rest, pressed, ready or off: no disc anywhere", () => {
   const fills: string[] = [];
   for (const [name, css] of SHEETS)
     for (const { selector, body } of rules(css)) {
       const fill = background(body);
       if (fill === undefined || CLEAR.test(fill)) continue;
       for (const part of namesSend(selector)) {
-        // Hover (and keyboard focus, which shows the hover) may take the soft pill; nothing else fills.
-        const hover = /:hover|:focus-visible/.test(part);
+        // Hover (and keyboard focus, which shows the hover) may take the soft pill, and a press keeps
+        // that pill (Resume, #51134); nothing else fills.
+        const hover = /:hover|:focus-visible|:active/.test(part);
         if (hover && PILL.test(fill)) continue;
         fills.push(`${name}: ${part.trim()} { background: ${fill} }`);
       }
@@ -78,7 +79,9 @@ test("a press shows nothing more than the hover pill", () => {
   for (const [name, css] of SHEETS)
     for (const { selector, body } of rules(css))
       for (const part of namesSend(selector))
-        if (/:active/.test(part) && background(body) !== undefined) pressed.push(`${name}: ${part.trim()}`);
+        // A press may keep the hover's own pill (Resume, #51134); any other fill is more than the hover.
+        if (/:active/.test(part) && background(body) !== undefined && !PILL.test(background(body)!))
+          pressed.push(`${name}: ${part.trim()}`);
   expect(pressed).toEqual([]);
 });
 
@@ -101,7 +104,7 @@ test("the disc's colors are gone, and the off Send is the dimmed text color", ()
 
 const color = (body: string) => /(?:^|;)\s*color\s*:\s*([^;]+)/.exec(body)?.[1]?.trim();
 
-test("Send, Stop and ↵ draw in the secondary text color, the off Send's dim, or the armed Stop's accent", () => {
+test("Send and Stop draw in the secondary text color, the off Send's dim, or the armed Stop's accent", () => {
   const inks: string[] = [];
   let base = false;
   for (const [name, css] of SHEETS)
@@ -111,6 +114,10 @@ test("Send, Stop and ↵ draw in the secondary text color, the off Send's dim, o
       for (const part of namesSend(selector)) {
         const at = part.trim();
         if (at === ".acpmux-send" && ink === "var(--agent-muted)") base = true;
+        // Resume draws as the mic does, its hover lighting the glyph as the quiet controls' does (Leo,
+        // 2026-11-22: "we should make it sure it matches the other icons here"; #51134,
+        // test/composer-resume-quiet.test.ts).
+        if (/\.acpmux-resume:not\(:disabled\):hover$/.test(at) && ink === "var(--agent-text)") continue;
         if (ink === "var(--agent-muted)" || ink === "var(--acpmux-send-off-fg)") {
           // Hover keeps the glyph's color: only the background changes.
           if (/:hover/.test(at)) inks.push(`${name}: ${at} { color: ${ink} }`);

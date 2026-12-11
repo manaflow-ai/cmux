@@ -30,7 +30,7 @@ impl Mux {
                 .filter_map(|screen| {
                     let (wi, si) = locate_screen(&state, *screen)?;
                     name_screen_splits(&mut state, (wi, si));
-                    let entity = crate::server::tree_entity_json(
+                    let entity = crate::tree_wire::tree_entity_json(
                         &state,
                         &decorations,
                         TreeDeltaKind::ScreenChanged,
@@ -46,12 +46,30 @@ impl Mux {
                         entity,
                         workspace_revision: None,
                         transaction: transaction.clone(),
+                        mutation: None,
                     })
                 })
                 .collect::<Vec<_>>()
         };
         for delta in deltas {
             self.emit(MuxEvent::TreeDelta(delta));
+        }
+    }
+
+    pub(super) fn emit_committed_layout_change(
+        &self,
+        result: &Value,
+        transaction: Option<Arc<str>>,
+    ) {
+        if let Some(screen) = result
+            .get("screen")
+            .and_then(Value::as_str)
+            .and_then(|id| ScreenPublicId::parse(id.to_string()).ok())
+            .and_then(|id| {
+                self.with_state(|state| state.resource_indexes.screens.get(&id).copied())
+            })
+        {
+            self.emit_layout_changed(screen, transaction);
         }
     }
 
@@ -75,7 +93,7 @@ impl Mux {
                 let workspace = state.workspaces.get(wi)?;
                 Some(Arc::new(LayoutDelta {
                     workspace: workspace.id,
-                    layout: crate::server::screen_layout_json(
+                    layout: crate::tree_wire::screen_layout_json(
                         workspace.screens.get(si)?,
                         &state.resource_indexes.split_ids,
                     ),
@@ -83,7 +101,11 @@ impl Mux {
                 }))
             })()
         };
-        self.emit(MuxEvent::LayoutChanged(screen, delta));
+        // A screen that is gone (its workspace or itself closed in the same change) has no layout
+        // to send: its close delta already told every client. A `layout-changed` with no layout
+        // made every delta client read the whole tree again (#32408).
+        let Some(delta) = delta else { return };
+        self.emit(MuxEvent::LayoutChanged(screen, Some(delta)));
     }
 }
 

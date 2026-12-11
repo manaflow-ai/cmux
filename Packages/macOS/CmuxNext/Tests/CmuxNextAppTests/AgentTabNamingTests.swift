@@ -49,6 +49,42 @@ struct AgentTabNamingTests {
                 "a name the user gave still wins")
     }
 
+    /// Leo 2026-11-02, on `cloud-item-14` in his sidebar: "that's the agents naming them like that".
+    @Test func aNameThatReadsAsAnIdYieldsToTheChatsTitle() {
+        var lane: [String: Any] = ["sessionId": "l1", "name": "gcp-codex-lane-12/cloud-item-14", "harness": "codex"]
+        #expect(AgentTurnStates.title(lane) == "gcp-codex-lane-12/cloud-item-14", "with no title the name still stands in")
+        lane["title"] = "Cloud attach retries"
+        #expect(AgentTurnStates.title(lane) == "Cloud attach retries")
+        lane["name"] = "session-info-drag-handles"
+        #expect(AgentTurnStates.title(lane) == "session-info-drag-handles", "a readable name still wins")
+        for name in ["cloud-item-14", "dispatch-019a3f2e", "peer/review-42"] {
+            #expect(AgentTurnStates.isOpaqueName(name), "\(name)")
+        }
+        for name in ["drain-cx-b-cloud-ios", "fix-27310-crash", "tests", "claude-sr2", "facade-cleanup"] {
+            #expect(!AgentTurnStates.isOpaqueName(name), "\(name)")
+        }
+    }
+
+    /// Lucas 2026-11-28: a model change forked the chat in its tab, and the tab read `antigravity-4-fork`.
+    @Test func aForksKeptTitleNamesItsTabBeforeItsHandle() {
+        var fork: [String: Any] = [
+            "sessionId": "f1", "harness": "codex", "family": "codex",
+            "title": "GitHub Screen Layout", "titleSource": "kept",
+        ]
+        for name in ["antigravity-4-fork", "session-info-drag-handles-fork", "claude-3-fork", "review-42-fork"] {
+            fork["name"] = name
+            #expect(AgentTurnStates.title(fork) == "GitHub Screen Layout", "\(name)")
+        }
+        #expect(AgentTurnStates.title(fork, includingPrompt: false) == "GitHub Screen Layout",
+                "the workspace reads the same name as the tab, never the fork's handle")
+        fork["displayName"] = "Mango"
+        #expect(AgentTurnStates.title(fork) == "Mango", "a name given after the fork still wins")
+        fork["displayName"] = nil
+        fork["titleSource"] = "inherited"
+        fork["name"] = "session-info-drag-handles-fork"
+        #expect(AgentTurnStates.title(fork) == "session-info-drag-handles-fork", "an older fork keeps the old order")
+    }
+
     @Test func generatedTitleDoesNotTreatPromptFallbackAsGenerated() {
         let prompt = [
             "sessionId": "p1", "name": "claude-1", "harness": "claude",

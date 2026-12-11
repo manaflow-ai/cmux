@@ -19,11 +19,10 @@ enum NewTabClosed {
             for await listed in ObservationStream({ [weak services] in services.map(items) ?? [] }) where listed != last {
                 guard let tabs, let services else { return }
                 last = listed
+                let missing = listed.compactMap { item in item.detail.flatMap { a in icons[a] == nil && item.kind == .browser ? URL(string: a).flatMap { services.siteFavicon($0, profile: .default) }.map { (a, $0.cgImage) } : nil } }
+                for (a, url) in zip(missing.map(\.0), await services.faviconURLs.dataURLs(missing.map(\.1))) { icons[a] = url } // off main: hang-watch 3cbda935f7
                 let shown = listed.map { item in
                     guard item.kind == .browser, let address = item.detail else { return item }
-                    if icons[address] == nil, let url = URL(string: address) {
-                        icons[address] = AppServices.dataURL(services.siteFavicon(url, profile: .default))
-                    }
                     var item = item
                     item.icon = icons[address]
                     return item
@@ -51,16 +50,22 @@ enum NewTabClosed {
         _ = services.closedTabs?.changes.revision
         return services.history.closedEntries().sorted { $0.time > $1.time }.lazy.compactMap { entry -> AgentPaneClosedItem? in
             guard case .closed(let item) = entry.payload else { return nil }
-            let kind: AgentPaneClosedItem.Kind = switch item.kind {
-            case .terminalTab: .terminal
-            case .browserTab: .browser
-            case .screen: .screen
-            case .workspace: .workspace
-            }
+            let kind = Self.kind(for: item)
             let detail = item.url ?? item.cwd.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? entry.detail
             return AgentPaneClosedItem(id: entry.id, kind: kind, title: title(entry.title, item.url, item.cwd), detail: detail, closedAt: entry.time,
                                        icon: nil, isAvailable: entry.isAvailable)
         }.prefix(AgentPaneClosedItem.maximumPushed).map(\.self)
+    }
+
+    static func kind(for item: CmuxNextHistory.ClosedItem) -> AgentPaneClosedItem.Kind {
+        switch item.kind {
+        case .terminalTab: .terminal
+        case .conversationTab: .agent
+        case .browserTab where item.agentSession != nil: .agent
+        case .browserTab: .browser
+        case .screen: .screen
+        case .workspace: .workspace
+        }
     }
 
     /// A title that is only the address or folder (a daemon record keeps no page title) reads

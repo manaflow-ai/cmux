@@ -44,25 +44,16 @@ const READY_TIMEOUT: Duration = Duration::from_secs(10);
 const HEALTHY_RUN: Duration = Duration::from_secs(30);
 /// How long the host may serve nothing before it exits (the idle stop).
 pub(crate) const DEFAULT_IDLE_EXIT: Duration = Duration::from_secs(5 * 60);
-/// The agent socket's file name. The host puts its provider socket
-/// (`browser-host-provider.sock`) in the same directory.
-const SOCKET_FILE: &str = "browser-host.sock";
-const PROVIDER_SOCKET_FILE: &str = "browser-host-provider.sock";
+// The host puts its provider socket (`browser-host-provider.sock`) beside its agent socket.
+use cmux_tui_platform::browser_host_socket::PROVIDER_SOCKET_FILE;
 
 /// The agent socket of the browser host of the daemon on `daemon_socket`:
 /// `bh-<digest>/browser-host.sock` beside it (12 hex digits of the daemon
 /// socket path's SHA-256), else under `/tmp/cmux-tui-<uid>/` when that path
-/// is too long for a Unix socket.
+/// is too long for a Unix socket. One rule with every client
+/// (`cmux_tui_platform::browser_host_socket`).
 pub fn socket_path_for(daemon_socket: &Path) -> PathBuf {
-    use sha2::{Digest, Sha256};
-    let digest = format!("{:x}", Sha256::digest(daemon_socket.as_os_str().as_encoded_bytes()));
-    let leaf = format!("bh-{}", &digest[..12]);
-    let beside = daemon_socket.parent().unwrap_or_else(|| Path::new("/tmp")).join(&leaf);
-    #[cfg(unix)]
-    if !crate::server::unix_socket_path_fits(&beside.join(PROVIDER_SOCKET_FILE)) {
-        return crate::platform::fallback_runtime_dir().join(leaf).join(SOCKET_FILE);
-    }
-    beside.join(SOCKET_FILE)
+    cmux_tui_platform::browser_host_socket::for_daemon(daemon_socket)
 }
 
 /// The `CMUX_BROWSER_HOST_SOCKET` entry for the terminals of the daemon on
@@ -83,7 +74,7 @@ impl crate::mux::Mux {
     /// ([`terminal_env`]) now, and starts the host on the first agent connect
     /// or `browser-host-provider`.
     pub fn configure_browser_host(self: &Arc<Self>, daemon_socket: &Path) {
-        let supervisor = &self.control_clients.browser_host;
+        let supervisor = &self.browser_host;
         supervisor.set_history_link(Arc::downgrade(self));
         supervisor.configure(resolve_binary(), socket_path_for(daemon_socket));
     }
@@ -154,6 +145,10 @@ struct Inner {
     /// The session the host's history link serves (browser_host_history):
     /// each host start gets a fresh socketpair end as an inherited fd.
     history: Mutex<Option<Weak<crate::mux::Mux>>>,
+    /// Called after a host starts or stops, with the state lock released (the
+    /// owner's keepers watch, server/owner_keepers.rs). An observer must not
+    /// start a host: a start may be under way on the calling thread.
+    state_observers: Mutex<Vec<Box<dyn Fn() + Send + Sync>>>,
 }
 
 #[derive(Clone)]
@@ -228,6 +223,17 @@ impl BrowserHostSupervisor {
             State::Idle => None,
         }
     }
+
+    /// Whether a host runs now.
+    pub(crate) fn is_running(&self) -> bool {
+        matches!(&*lock(&self.inner.state), State::Running(_))
+    }
+
+    /// Calls `observer` after each host start and stop, with the state lock
+    /// released. It must not start a host (see `state_observers`).
+    pub(crate) fn add_state_observer(&self, observer: impl Fn() + Send + Sync + 'static) {
+        lock(&self.inner.state_observers).push(Box::new(observer));
+    }
 }
 
 impl Inner {
@@ -247,7 +253,15 @@ impl Inner {
         let credentials = running.credentials.clone();
         *lock(&this.state) = State::Running(running);
         *lock(&this.restart_due) = None;
+        this.state_changed();
         Ok(credentials)
+    }
+
+    /// Tells the state observers; called with the state lock released.
+    fn state_changed(&self) {
+        for observer in lock(&self.state_observers).iter() {
+            observer();
+        }
     }
 
     /// The host with `pid` stopped after running `ran`: forget it, and start
@@ -257,10 +271,14 @@ impl Inner {
         let delay = {
             let Some(inner) = this.upgrade() else { return };
             let mut state = lock(&inner.state);
-            if matches!(&*state, State::Running(running) if running.pid == pid) {
+            let stopped = matches!(&*state, State::Running(running) if running.pid == pid);
+            if stopped {
                 *state = State::Idle;
             }
             drop(state);
+            if stopped {
+                inner.state_changed();
+            }
             let mut backoff = lock(&inner.backoff);
             let backoff = backoff.get_or_insert_with(|| {
                 Backoff::new(Duration::from_millis(200), Duration::from_secs(30))
@@ -336,7 +354,10 @@ fn start(inner: &Arc<Inner>, binary: &Path, config: &Config) -> Result<Running, 
 
     let socket = config.socket.as_path();
     let dir = socket.parent().ok_or("the browser host socket has no directory")?;
-    std::fs::create_dir_all(dir)
+    // 0700 for every folder made, the shared `cmux-tui-<uid>` parent too: `create_dir_all`
+    // left it at the umask's 755, and the cmux link refuses a socket folder open to others.
+    std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700)
+        .create(dir)
         .and_then(|()| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)))
         .map_err(|error| format!("cannot prepare {}: {error}", dir.display()))?;
     let secret = mint_secret()?;

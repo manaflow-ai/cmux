@@ -1,10 +1,11 @@
-import type { FolderAsk } from "./startFolder";
+import type { FolderAsk } from "./startFolderModel";
 import { StartFolderAsk } from "./startFolder";
 
 /// A folder confirmation that stays visible while the New Tab surface remains mounted.
 /// The regular composer is hidden behind that surface, so the ask needs its own mounted host.
 export function NewTabFolderAsk({
   ask,
+  agent,
   current,
   error,
   confirming,
@@ -12,6 +13,7 @@ export function NewTabFolderAsk({
   onCancel,
 }: {
   ask: FolderAsk;
+  agent?: string;
   current?: string;
   error?: string;
   confirming?: boolean;
@@ -22,6 +24,7 @@ export function NewTabFolderAsk({
     <div className="acpmux-newtab-folder-ask">
       <StartFolderAsk
         ask={ask}
+        agent={agent}
         current={current}
         error={error}
         confirming={confirming}

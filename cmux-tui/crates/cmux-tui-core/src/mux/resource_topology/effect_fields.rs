@@ -131,6 +131,9 @@ pub(super) fn validate_effect_fields(
         | ResourceOperation::ScreenCreate => {
             let _ = effect_cell_size(fields)?;
             let _ = optional_effect_command(fields)?;
+            if operation == ResourceOperation::TabCreateTerminal {
+                validate_public_after(fields)?;
+            }
         }
         ResourceOperation::PaneSplit => {
             let direction = required_str(fields, "direction")?;
@@ -149,6 +152,34 @@ pub(super) fn validate_effect_fields(
                     "pane split ratio cannot be represented"
                 );
             }
+            // `split-around-v1`: the new pane goes after the wrapped split,
+            // as a split, never as a new column or row.
+            if let Some(around) = fields.get(AROUND_SPLIT_FIELD) {
+                anyhow::ensure!(
+                    around.as_u64().is_some(),
+                    "bad request: around must be a split handle"
+                );
+                anyhow::ensure!(
+                    matches!(direction, "right" | "down"),
+                    "bad request: around needs direction \"right\" or \"down\""
+                );
+                anyhow::ensure!(
+                    !fields.contains_key("viewport_width") && !fields.contains_key("row_height"),
+                    "bad request: around makes a split, not a column or row"
+                );
+            }
+            if let Some(fit) = fields.get(PANE_SPLIT_FIT_FIELD) {
+                anyhow::ensure!(fit.is_boolean(), "bad request: fit must be a boolean");
+                anyhow::ensure!(
+                    fit == &Value::Bool(false)
+                        || (matches!(direction, "left" | "right")
+                            && !fields.contains_key("viewport_width")
+                            && !fields.contains_key("row_height")
+                            && !fields.contains_key("ratio")
+                            && !fields.contains_key(AROUND_SPLIT_FIELD)),
+                    "bad request: fit needs direction left or right and no viewport_width, ratio, row_height or around"
+                );
+            }
             if let Some(width) = fields.get("viewport_width").and_then(Value::as_f64) {
                 anyhow::ensure!(
                     matches!(direction, "left" | "right")
@@ -157,6 +188,12 @@ pub(super) fn validate_effect_fields(
                             ..=f64::from(MAX_VIEWPORT_PANE_WIDTH))
                             .contains(&width),
                     "invalid viewport pane width"
+                );
+            }
+            if let Some(sizing) = fields.get(crate::state::layout_sizing::SPLIT_SIZING_FIELD) {
+                anyhow::ensure!(
+                    sizing.as_str().and_then(crate::SplitSizingPolicy::parse_str).is_some(),
+                    "bad request: sizing must be \"even\" or \"halve\""
                 );
             }
             rows::validate_row_height_field(fields, direction)?;
@@ -174,8 +211,20 @@ pub(super) fn validate_effect_fields(
                 matches!(dimensions, (None, None) | (Some(_), Some(_))),
                 "browser pixel dimensions must be paired"
             );
+            validate_public_after(fields)?;
         }
         _ => {}
+    }
+    Ok(())
+}
+
+/// `after` of a `tab.create_browser` or `tab.create_terminal` is a tab id.
+fn validate_public_after(fields: &Map<String, Value>) -> anyhow::Result<()> {
+    if let Some(after) = fields.get(browser_tab_create::PUBLIC_AFTER_FIELD) {
+        anyhow::ensure!(
+            after.as_str().is_some_and(|tab| !tab.is_empty()),
+            "bad request: after must be a tab id"
+        );
     }
     Ok(())
 }
@@ -352,5 +401,19 @@ pub(super) fn semantic_creation_fields(fields: &Map<String, Value>) -> Map<Strin
     fields.remove("expected_revision");
     fields.remove("correlation_key");
     fields.remove("idempotency_key");
+    // Not a part of the request: what the daemon knew when the request arrived.
+    fields.remove(tab_strip::tab_place::ORIGIN_FIELD);
     fields
+}
+
+/// The fields that the effect of a creation reads: those of the request
+/// ([`semantic_creation_fields`]) and what the daemon knew when the request
+/// arrived, which the creation fingerprint leaves out. With no such field
+/// the tab of the creation does not find the slot that its request took.
+pub(super) fn creation_effect_fields(fields: &Map<String, Value>) -> Map<String, Value> {
+    let mut effect = semantic_creation_fields(fields);
+    if let Some(origin) = fields.get(tab_strip::tab_place::ORIGIN_FIELD) {
+        effect.insert(tab_strip::tab_place::ORIGIN_FIELD.to_string(), origin.clone());
+    }
+    effect
 }

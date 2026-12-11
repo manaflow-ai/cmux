@@ -9,7 +9,7 @@
 //!   `session/prompt` with the reply id as its `promptId` (acpmux runs each
 //!   once);
 //! - chief: `conversation-list` through `ChiefPolicy` shows the conversation
-//!   in the phone's scope, then `conversation-op` `message.send`;
+//!   still there, then `conversation-op` `message.send`;
 //! - terminal: the notification is still in the ledger on that surface
 //!   (`list-notifications`), its poster asked for replies (`reply`), it is at
 //!   most [`TERMINAL_REPLY_AGE`] old, and the program that posted it (its
@@ -53,6 +53,7 @@ pub struct LiveApplier {
     /// The app's daemon socket (the `daemon` service's default session).
     pub daemon_socket: PathBuf,
     pub chief_socket: Option<PathBuf>,
+    pub session_exposure: Option<tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
 }
 
 impl Applier for LiveApplier {
@@ -75,6 +76,17 @@ fn refused(why: impl Into<String>) -> Rejection {
 
 fn unavailable(why: impl Into<String>) -> Rejection {
     Rejection::Unavailable(why.into())
+}
+
+/// `_acpmux/info` is the authority that resolves a phone-facing alias to the
+/// ACP session id. An absent or malformed result is unknown and therefore
+/// refused before any mutation can be sent.
+fn resolved_session(info: &Value) -> Result<String, Rejection> {
+    info.get("sessionId")
+        .and_then(Value::as_str)
+        .filter(|session| !session.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| refused("acpmux did not identify the session"))
 }
 
 /// `_acpmux/permission_respond` params for a question or permission reply,
@@ -129,12 +141,15 @@ pub fn permission_params(reply: &Reply, pending: &Value) -> Result<Value, Reject
     Ok(params)
 }
 
-/// `session/prompt` params for a text reply to a session.
+/// `session/prompt` params for a text reply to a session. It steers a running turn, as the
+/// link's reply (`PushReplyPlan.promptMeta`) and Send in the chat do (Leo, 2026-11-05: "WHY
+/// are my messages being queued instead of steering"); an idle chat, or an agent that
+/// cannot steer, runs it as its next turn.
 pub fn prompt_params(reply: &Reply) -> Value {
     json!({
         "sessionId": reply.target.session_id,
         "prompt": [{"type": "text", "text": reply.text}],
-        "_meta": {"acpmux": {"promptId": reply.id, "steer": false, "resend": true}},
+        "_meta": {"acpmux": {"promptId": reply.id, "steer": true, "resend": true}},
     })
 }
 
@@ -210,8 +225,29 @@ pub async fn reply_to_notification(
     surface: Option<u64>,
     text: &str,
 ) -> Result<(), Rejection> {
+    reply_to_notification_with_exposure(daemon_socket, phone, notification, surface, None, text, None).await
+}
+
+async fn reply_to_notification_with_exposure(
+    daemon_socket: &std::path::Path,
+    phone: &str,
+    notification: u64,
+    surface: Option<u64>,
+    target_session: Option<&str>,
+    text: &str,
+    session_exposure: Option<&tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
+) -> Result<(), Rejection> {
     let policy = DaemonPolicy::new(phone);
     let mut lines = Lines::connect(daemon_socket).await?;
+    // The reply acts for the phone: its connection is the phone's remote lane before anything is
+    // asked, so the daemon keeps an incognito workspace's notifications and terminals off it, as
+    // on the phone's own `daemon` channel (services.rs `mark_remote`).
+    lines
+        .call_daemon(
+            &policy,
+            &json!({"id": crate::services::REMOTE_MARK_ID, "cmd": "set-client-info", "remote": true, "device_id": phone}),
+        )
+        .await?;
     let ledger =
         lines.call_daemon(&policy, &json!({"id": "mailbox-ledger", "cmd": "list-notifications"})).await?;
     let row = ledger_row(&ledger, notification).ok_or(Rejection::NotPending)?;
@@ -232,13 +268,17 @@ pub async fn reply_to_notification(
     let agents = lines.call_daemon(&policy, &agents_line(found)).await?;
     match agent_session(&agents, found) {
         AgentOnTerminal::None => {}
-        AgentOnTerminal::Unknown => return Err(refused("an agent runs in that terminal; answer it in the app")),
+        AgentOnTerminal::Unknown => {
+            return Err(refused("an agent runs in that terminal; answer it in the app"));
+        }
         AgentOnTerminal::Session(session) => {
+            exposure_allows(session_exposure, Some(&session))?;
             let identify =
                 lines.call_daemon(&policy, &json!({"id": "mailbox-identify", "cmd": "identify"})).await?;
             if !has_capability(&identify, SEND_EXPECT_AGENT) {
                 return Err(refused("update cmux on this Mac to reply to an agent from a notification"));
             }
+            exposure_allows(session_exposure, Some(&session))?;
             let Some(answer) = lines
                 .call_daemon_if_allowed(&policy, &agent_reply_line(found, text, &program, &session))
                 .await?
@@ -248,10 +288,28 @@ pub async fn reply_to_notification(
             return failed(&answer).map_or(Ok(()), |why| Err(refused(why)));
         }
     }
+    // A terminal without an agent mapping is an unrelated terminal and keeps
+    // its existing reply behavior. If the reply itself names a session, use it
+    // as the final exposure key before the first terminal write.
+    exposure_allows(session_exposure, target_session)?;
     for line in terminal_lines(found, text, &program) {
+        exposure_allows(session_exposure, target_session)?;
         let answer = lines.call_daemon(&policy, &line).await?;
         if let Some(why) = failed(&answer) {
             return Err(refused(why));
+        }
+    }
+    Ok(())
+}
+
+fn exposure_allows(
+    exposure: Option<&tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
+    session: Option<&str>,
+) -> Result<(), Rejection> {
+    if let (Some(session), Some(exposure)) = (session, exposure) {
+        let state = exposure.borrow().clone();
+        if !state.available || state.blocked.contains(session) {
+            return Err(refused("this chat is not exposed to iPhone Remote Control"));
         }
     }
     Ok(())
@@ -268,6 +326,7 @@ pub async fn answer_notification_reply(
     phone: &str,
     spent: Option<&crate::mailbox::SpentReplies>,
     line: &[u8],
+    session_exposure: Option<&tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
 ) -> String {
     let request: Value = serde_json::from_slice(line).unwrap_or_default();
     let id = request.get("id");
@@ -294,7 +353,16 @@ pub async fn answer_notification_reply(
             }
         }
     }
-    let outcome = reply_to_notification(daemon_socket, phone, notification, None, text).await;
+    let outcome = reply_to_notification_with_exposure(
+        daemon_socket,
+        phone,
+        notification,
+        None,
+        None,
+        text,
+        session_exposure,
+    )
+    .await;
     if let (Some(spent), Some(reply)) = (spent, reply_id) {
         match &outcome {
             Err(Rejection::Unavailable(_)) => spent.release_link_reply(reply),
@@ -403,9 +471,13 @@ fn failed(reply: &Value) -> Option<String> {
 }
 
 impl LiveApplier {
+    fn exposure_allows(&self, session: Option<&str>) -> Result<(), Rejection> {
+        exposure_allows(self.session_exposure.as_ref(), session)
+    }
     async fn respond(&self, reply: &Reply) -> Result<(), Rejection> {
-        let mut acpmux = Acpmux::connect(&self.acpmux).await?;
+        let mut acpmux = Acpmux::connect_for(&self.acpmux, Some(&reply.phone)).await?;
         let info = acpmux.call("_acpmux/info", json!({"sessionId": reply.target.session_id})).await?;
+        let session = resolved_session(&info)?;
         let pending = info
             .get("pending")
             .and_then(Value::as_array)
@@ -416,17 +488,27 @@ impl LiveApplier {
             })
             .cloned()
             .ok_or(Rejection::NotPending)?;
-        let params = permission_params(reply, &pending)?;
+        let mut params = permission_params(reply, &pending)?;
+        params["sessionId"] = Value::String(session.clone());
+        // This is deliberately the last policy read before the mutation. The
+        // signed alias is never used as the exposure key or wire session id.
+        self.exposure_allows(Some(&session))?;
         acpmux.call("_acpmux/permission_respond", params).await.map(|_| ())
     }
 
     async fn prompt(&self, reply: &Reply) -> Result<(), Rejection> {
-        let mut acpmux = Acpmux::connect(&self.acpmux).await?;
-        acpmux
+        let mut acpmux = Acpmux::connect_for(&self.acpmux, Some(&reply.phone)).await?;
+        let info = acpmux
             .call("_acpmux/info", json!({"sessionId": reply.target.session_id}))
             .await
             .map_err(|_| Rejection::NotPending)?;
-        acpmux.prompt(prompt_params(reply)).await
+        let session = resolved_session(&info)?;
+        let mut params = prompt_params(reply);
+        params["sessionId"] = Value::String(session.clone());
+        // Keep this check immediately before the prompt send: a revocation
+        // during alias resolution must win over a stale signed reply.
+        self.exposure_allows(Some(&session))?;
+        acpmux.prompt(params).await
     }
 
     async fn chief(&self, reply: &Reply) -> Result<(), Rejection> {
@@ -455,7 +537,16 @@ impl LiveApplier {
             .and_then(|n| n.parse().ok())
             .ok_or_else(|| refused("no notification"))?;
         let text = reply.text.as_deref().unwrap_or_default();
-        reply_to_notification(&self.daemon_socket, &reply.phone, notification, Some(surface), text).await
+        reply_to_notification_with_exposure(
+            &self.daemon_socket,
+            &reply.phone,
+            notification,
+            Some(surface),
+            reply.target.session_id.as_deref(),
+            text,
+            self.session_exposure.as_ref(),
+        )
+        .await
     }
 }
 
@@ -466,8 +557,19 @@ struct Acpmux {
 }
 
 impl Acpmux {
-    async fn connect(target: &AcpmuxTarget) -> Result<Self, Rejection> {
-        let socket = crate::services::connect_acpmux(target).await.map_err(|r| unavailable(r.reason))?;
+    /// As the phone that sent the reply, by its own acpmux credential (`control::phone_credential`),
+    /// so acpmux gives it that phone's rights, as on the phone's own channel; the dashboard token
+    /// when it has none here or acpmux refuses it.
+    async fn connect_for(target: &AcpmuxTarget, phone: Option<&str>) -> Result<Self, Rejection> {
+        let credential = phone.and_then(crate::control::phone_credential);
+        let own = match credential.as_deref() {
+            Some(credential) => crate::services::connect_acpmux_as(target, Some(credential)).await.ok(),
+            None => None,
+        };
+        let socket = match own {
+            Some(socket) => socket,
+            None => crate::services::connect_acpmux(target).await.map_err(|r| unavailable(r.reason))?,
+        };
         let mut this = Self { socket, next: 0 };
         this.call(
             "initialize",
@@ -482,10 +584,6 @@ impl Acpmux {
         self.next += 1;
         let id = format!("mailbox-{}", self.next);
         let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string();
-        // The phone's own narrowing on top of acpmux's remote guard.
-        if crate::acpmux_policy::refusal(&request).is_some() {
-            return Err(refused("an agent from iPhone runs only in a mode that asks"));
-        }
         self.socket.send(Message::Text(request.into())).await.map_err(|e| refused(e.to_string()))?;
         Ok(id)
     }
@@ -646,6 +744,28 @@ mod tests {
     }
 
     #[test]
+    fn an_info_answer_must_name_a_canonical_session() {
+        assert_eq!(resolved_session(&json!({"sessionId": "s-canonical"})).unwrap(), "s-canonical");
+        assert!(resolved_session(&json!({"sessionId": ""})).is_err());
+        assert!(resolved_session(&json!({"pending": []})).is_err());
+    }
+
+    #[test]
+    fn exposure_checks_use_the_resolved_session_id() {
+        let (tx, exposure) = tokio::sync::watch::channel(crate::control::SessionExposure {
+            available: true,
+            configured: true,
+            allowed: Default::default(),
+            blocked: ["s-canonical".to_owned()].into_iter().collect(),
+        });
+        assert!(exposure_allows(Some(&exposure), Some("s-canonical")).is_err());
+        assert!(exposure_allows(Some(&exposure), Some("visible-alias")).is_ok());
+        let previous = exposure.borrow().clone();
+        tx.send_replace(crate::control::SessionExposure { available: false, ..previous });
+        assert!(exposure_allows(Some(&exposure), Some("visible-alias")).is_err());
+    }
+
+    #[test]
     fn an_allow_carries_the_phones_approval_and_a_deny_none() {
         let allow = permission_params(&reply("permission", ActionKind::Allow), &pending()).unwrap();
         assert_eq!(allow["optionId"], "allow");
@@ -693,8 +813,9 @@ mod tests {
     #[test]
     fn a_prompt_is_run_once_whichever_way_it_came() {
         // The link sends `resend: true` too: acpmux finds the id in its log even after a restart.
+        // It steers a running turn, as the link's reply and Send in the chat do.
         let params = prompt_params(&reply("completed", ActionKind::Text));
-        assert_eq!(params["_meta"]["acpmux"], json!({"promptId": "r1", "steer": false, "resend": true}));
+        assert_eq!(params["_meta"]["acpmux"], json!({"promptId": "r1", "steer": true, "resend": true}));
     }
 
     #[test]
@@ -766,26 +887,27 @@ mod tests {
         assert_eq!(agent_session(&filtered, 7), AgentOnTerminal::Session("s-1".into()));
         assert_eq!(agents_line(7)["surface"], 7);
         let daemon = DaemonPolicy::new("phone-1");
-        assert!(!matches!(daemon.evaluate(&serde_json::to_vec(&agents_line(7)).unwrap()), Verdict::Refuse(_)));
+        assert!(!matches!(
+            daemon.evaluate(&serde_json::to_vec(&agents_line(7)).unwrap()),
+            Verdict::Refuse(_)
+        ));
     }
 
     #[test]
     fn requests_pass_the_policies_a_link_uses() {
         // The prompt keeps the session's mode (no mode change in it).
         let prompt = json!({"jsonrpc": "2.0", "id": 1, "method": "session/prompt", "params": prompt_params(&reply("completed", ActionKind::Text))});
-        assert!(crate::acpmux_policy::refusal(&prompt.to_string()).is_none());
         assert_eq!(prompt["params"]["_meta"]["acpmux"]["promptId"], "r1");
         // Chief: message.send of the phone's text.
         let line = serde_json::to_vec(&chief_line(&reply("chief", ActionKind::Text))).unwrap();
         let policy = ChiefPolicy::new();
-        // Unknown conversation: refused until the list put it in scope.
-        assert!(matches!(policy.evaluate(&line), Verdict::Refuse(_)));
+        // T45: any conversation, listed or not (the apply checks it is still there itself).
+        assert_eq!(policy.evaluate(&line), Verdict::Forward);
         let list = br#"{"id":"mailbox-list","cmd":"conversation-list"}"#;
         assert!(matches!(policy.evaluate(list), Verdict::Forward));
         let listed = json!({"id": "mailbox-list", "ok": true, "data": {"conversations": [{"id": "conv_A", "participants": [
             {"id": "user_local", "kind": "human"}, {"id": "agent_mux", "kind": "agent"}]}]}});
         assert!(policy.filter_reply(listed.to_string().as_bytes()).is_some());
-        assert!(matches!(policy.evaluate(&line), Verdict::Forward), "{:?}", policy.evaluate(&line));
         // Terminal: the ledger read, process-info and both sends pass the daemon policy.
         let daemon = DaemonPolicy::new("phone-1");
         for line in terminal_lines(7, "y", "/usr/bin/vim").into_iter().chain([
@@ -817,5 +939,81 @@ mod tests {
         assert_eq!(paste["paste"], true);
         assert_eq!(paste["expect_foreground"], "/usr/bin/vim");
         assert_eq!(enter["text"], "\r");
+    }
+}
+
+#[cfg(test)]
+mod live_notification_exposure_tests {
+    use super::*;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    #[tokio::test]
+    async fn live_notification_reply_cannot_type_into_a_blocked_agent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("daemon.sock");
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        let backend = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let (read, mut write) = socket.into_split();
+            let mut lines = BufReader::new(read).lines();
+            let mut commands = Vec::new();
+            let mut first = None;
+            while let Some(line) = lines.next_line().await.unwrap() {
+                let request: Value = serde_json::from_str(&line).unwrap();
+                first.get_or_insert_with(|| request.clone());
+                let cmd = request["cmd"].as_str().unwrap().to_owned();
+                commands.push(cmd.clone());
+                let data = match cmd.as_str() {
+                    "list-notifications" => {
+                        json!({"notifications":[{"notification":12,"surface":7,"reply":true,
+                        "created_at_ms":crate::mailbox::now()*1000,"poster_pid":5000,"poster_executable":"/usr/local/bin/claude"}]})
+                    }
+                    "process-info" => {
+                        json!({"foreground_pid":5000,"foreground_executable":"/usr/local/bin/claude"})
+                    }
+                    "list-agents" => {
+                        json!({"agents":[{"surface":7,"agent":"claude","state":"blocked","agent_session_id":"chat-off"}]})
+                    }
+                    "identify" => json!({"capabilities":[SEND_EXPECT_AGENT]}),
+                    _ => json!({}),
+                };
+                let answer = json!({"id":request["id"],"ok":true,"data":data});
+                write.write_all(format!("{answer}\n").as_bytes()).await.unwrap();
+            }
+            (commands, first)
+        });
+        let (_tx, exposure) = tokio::sync::watch::channel(crate::control::SessionExposure {
+            configured: true,
+            blocked: ["chat-off".to_owned()].into_iter().collect(),
+            ..crate::control::SessionExposure::default()
+        });
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            answer_notification_reply(
+                &path,
+                "phone",
+                None,
+                br#"{"id":"phone-reply","cmd":"notification-reply","notification":12,"text":"do it"}"#,
+                Some(&exposure),
+            ),
+        )
+        .await
+        .unwrap();
+        let result: Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(result["ok"], false);
+        assert_eq!(result["error_code"], "refused");
+        assert!(result["error"].as_str().unwrap().contains("not exposed"));
+        let (commands, first) =
+            tokio::time::timeout(std::time::Duration::from_secs(5), backend).await.unwrap().unwrap();
+        // T45: the reply's connection is the phone's remote lane before the ledger is read, so the
+        // daemon keeps an incognito workspace's notifications and terminals off it.
+        assert_eq!(
+            first,
+            Some(
+                json!({"id": crate::services::REMOTE_MARK_ID, "cmd": "set-client-info", "remote": true, "device_id": "phone"})
+            )
+        );
+        assert!(commands.iter().any(|cmd| cmd == "list-agents"));
+        assert!(!commands.iter().any(|cmd| cmd == "send"));
     }
 }

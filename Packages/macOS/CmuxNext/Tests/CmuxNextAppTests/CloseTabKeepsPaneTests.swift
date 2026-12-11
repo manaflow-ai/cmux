@@ -8,14 +8,14 @@ import CmuxNextTabs
 import Foundation
 import Testing
 
-/// Leo 2026-10-21: "there's some bullshit where when i close a tab in the browser then it
+/// Leo 2026-10-21: "there's some nonsense where when i close a tab in the browser then it
 /// refocuses immediately back to the agent pane and so when im trying to close all stuff in the
 /// brwoser area tabs... it hopss over to my main pane and closes that". The browser tabs were
 /// opened from the agent chat (a clicked link, the header's Preview), and each one's close gave
 /// the focus back to the chat (#22990), so the next Cmd-W closed the chat.
 ///
 /// The rule: a closed tab's pane keeps the focus while it has tabs, on the neighbour the close
-/// selects (the next tab, else the previous). Only the close of a pane's last tab moves the focus
+/// selects (the next tab, the previous only when it was the last: close-selection-rule.md R1). Only the close of a pane's last tab moves the focus
 /// to another pane; a press aimed at the emptied pane (made before the frame showing the new
 /// focus, or a repeat of the held key) closes nothing there (``PaneCloseAim``). Runs the app's
 /// Close Tab against a same-tree cmux-tui daemon.
@@ -57,7 +57,8 @@ struct CloseTabKeepsPaneTests {
                                             report: { "the browser pane holds \(browserPane.orderedIDs.map(\.rawValue)), wanted \(ids)" })
             for surface in surfaces { services.linkOpener.returnFocus(of: surface, to: agentPane.layoutPaneID, in: content) }
 
-            // Start on the middle tab: the first close has a tab on its right, the second only on its left.
+            // Start on the middle tab: the first close selects the NEXT tab, the second (now the last tab) the one before it
+            // (the one close-selection rule, /work/wt/handoff/tasks/close-selection-rule.md R1 rank 4; it was the tab before).
             browserPane.select(TabID(ids[1]))
             PaneHandlers.focus(browserPane.layoutPaneID, in: content)
             try await PinnedPageTests.until({ content.focusedPane === browserPane && browserPane.stripModel.selectedID?.rawValue == ids[1] })
@@ -97,23 +98,25 @@ struct CloseTabKeepsPaneTests {
         }
     }
 
-    /// Leo's case, addressed to what the person saw: a Cmd-W pressed before the frame that shows the
-    /// focus in the left pane (queued behind the press that emptied the right pane), and a key repeat
-    /// of the held Cmd-W that emptied it, are aimed at the right pane, which is gone. They close
-    /// nothing in the left pane, and each says so (the refusal HUD), never silently.
+    /// A Cmd-W (fresh or repeat) timestamped before the frame that shows focus in the left pane is
+    /// aimed at the emptied right pane and refused with a reason; a held repeat made after that
+    /// frame was drawn closes in the left pane so holding Cmd-W sweeps across panes.
     @Test func cmdWAimedAtTheEmptiedPaneClosesNothingElsewhereAndSaysWhy() async throws {
         try await PinnedPageTests.withApp { services, connection in
             let setup = try await Self.emptiablePanes(services, connection)
             let emptiedAt = try await Self.emptyTheRightPane(services, setup)
             let refusals = Self.recordRefusals(services)
-            // Pressed 1 ms after the emptying press: before any frame could show the focus move.
+            // Pressed 1 ms and repeated 2 ms after the emptying press: before any frame could show the focus move.
             _ = Self.press(services, .key(repeat: false, at: emptiedAt + 0.001))
+            _ = Self.press(services, .key(repeat: true, at: emptiedAt + 0.002))
             try await Self.nextCommit()
-            // The held Cmd-W repeats after the move was drawn: still the same press.
-            _ = Self.press(services, .key(repeat: true, at: ProcessInfo.processInfo.systemUptime))
-            try await Task.sleep(for: .milliseconds(300))
             #expect(services.daemon.store.tab(id: setup.leftPage) != nil, "a press aimed at the emptied pane closed the left pane's tab")
             #expect(refusals.reasons.count == 2, "each press aimed at the emptied pane says why: \(refusals.reasons)")
+            // Once the move was presented (next refresh), a held Cmd-W repeat continues closing in the left pane.
+            try await Task.sleep(for: .milliseconds(50))
+            _ = Self.press(services, .key(repeat: true, at: ProcessInfo.processInfo.systemUptime))
+            try await PinnedPageTests.until({ services.daemon.store.tab(id: setup.leftPage) == nil },
+                                            report: { "held repeat after frame presentation closed nothing; refusals \(refusals.reasons)" })
         }
     }
 
@@ -121,7 +124,12 @@ struct CloseTabKeepsPaneTests {
     /// empties the right pane, then Cmd-D makes a new pane and focuses it, and a quick Cmd-W closes
     /// what the person made and is looking at. Before, every Cmd-W within the quick-press window of
     /// the one before closed nothing, so a Cmd-D, Cmd-W, Cmd-W run lost its closes.
-    @Test func aCmdWAfterACmdDClosesTheNewSplitEvenRightAfterAnEmptyingClose() async throws {
+    ///
+    /// `dispatchDelay` is how long after the split's frame AppKit hands the Cmd-W to the app: at
+    /// once, or late on a loaded main thread (0.78 s in the serial run of the whole target, job
+    /// 54e4c583d660), where the person's quick presses wait in the queue.
+    @Test(arguments: [Duration.milliseconds(50), .milliseconds(700)])
+    func aCmdWAfterACmdDClosesTheNewSplitEvenRightAfterAnEmptyingClose(dispatchDelay: Duration) async throws {
         try await PinnedPageTests.withApp { services, connection in
             let setup = try await Self.emptiablePanes(services, connection)
             let emptiedAt = try await Self.emptyTheRightPane(services, setup)
@@ -131,9 +139,12 @@ struct CloseTabKeepsPaneTests {
             #expect(services.registry.perform("splitRight", invocation: ActionInvocation(origin: .user)))
             let made = try #require(content.panes.keys.first { !before.contains($0) }, "the split showed no pane")
             try await Self.nextCommit()
-            try await Task.sleep(for: .milliseconds(50))
-            // Well inside the old quick-press window of the emptying press.
-            let pressedAt = ProcessInfo.processInfo.systemUptime
+            try await Task.sleep(for: dispatchDelay)
+            // The person pressed it 0.3 s after the emptying press, well inside the old quick-press window
+            // (0.5 s), whenever AppKit dispatches it: the key event's own time, the clock Close Tab reads
+            // (`TabCloseGuard.press`). The test's waits above, on the wall clock, are not that time.
+            let dispatchedAt = ProcessInfo.processInfo.systemUptime
+            let pressedAt = min(dispatchedAt, emptiedAt + 0.3)
             #expect(pressedAt - emptiedAt < 0.5)
             #expect(Self.press(services, .key(repeat: false, at: pressedAt)))
             try await PinnedPageTests.until({ content.panes[made] == nil },
@@ -229,12 +240,13 @@ struct CloseTabKeepsPaneTests {
         return pressedAt
     }
 
-    /// Pure: the neighbour a close selects (``FocusAfterClose/tab(selected:old:surviving:shown:opener:)``):
-    /// the next tab, else the previous; nil once no tab is left.
-    @Test func aClosedTabsNeighbourIsTheNextElseThePrevious() {
+    /// Pure: the neighbour a close selects with no opener (the one close-selection rule,
+    /// /work/wt/handoff/tasks/close-selection-rule.md R1 rank 4; it was the tab before): the next
+    /// tab, the previous only when it was the last; nil once no tab is left.
+    @Test func aClosedTabsNeighbourIsTheNextTabElseThePreviousTab() {
         func next(_ selected: String, _ old: [String]) -> String? {
             let surviving = old.filter { $0 != selected }
-            return FocusAfterClose.tab(selected: selected, old: old, surviving: surviving, shown: Set(surviving))
+            return CloseSelection<String>().successor(ofTab: selected, old: old, surviving: surviving, shown: Set(surviving))
         }
         #expect(next("b", ["a", "b", "c"]) == "c")
         #expect(next("c", ["a", "c"]) == "a")

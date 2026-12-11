@@ -1,12 +1,24 @@
 // The side panel beside the chat (cx-ncc.63, Claude parity): a document a reply carries in a fence
 // (artifactPreview.ts) drawn as it renders, with its source on the Code tab. HTML and SVG draw in the
 // offline artifact frame, an origin of its own that allows no connection, so a document cannot
-// reach the pane, its bridge, acpmux or the network; passive markup draws in a scriptless srcdoc and
-// waits for Run before the native frame grants scripts. Markdown draws as the transcript draws it.
-// The gallery runs public fixtures in srcdoc; other dev pages show their source only.
-import { useEffect, useState, useSyncExternalStore } from "react";
+// reach the pane, its bridge, acpmux or the network. Passive markup (no script, artifactNeedsRun) draws
+// as the inline preview does (InlinePreview.tsx, leo-workspace design/artifacts.md): made inert first
+// (previewDocument.ts: no refresh, no resource hint, no outbound link) and sent to the native artifact
+// frame, whose host refuses every navigation but its own first request; markup with script waits for
+// Run. Markdown draws as the transcript draws it. The gallery, which has no native frame, draws
+// passive markup in srcdoc with the nonce'd frame script that refuses link clicks, and a frame that
+// leaves its document anyway shows the source. Other dev pages show their source only.
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { SplitEdge, useSplitOpenResize } from "../../../ui/SplitEdge";
 import { useT } from "../i18n";
-import { artifactFileName, documentName, previewHtml, type Artifact, type ArtifactKind } from "./artifactPreview";
+import {
+  artifactFileName,
+  documentName,
+  previewHtml,
+  type Artifact,
+  type ArtifactKind,
+  InArtifactPanel,
+} from "./artifactPreview";
 import {
   artifactCanRender,
   artifactFrameURL,
@@ -14,12 +26,21 @@ import {
   artifactNeedsRun,
   galleryArtifactDocument,
 } from "./artifactSandbox";
+import { useArtifactCoversPane } from "./artifactPanelModel";
 import { renderFrameCSS } from "./renderBase";
 import { copyText } from "./clipboard";
-import { CodeBlock, languageLabel } from "./CodeBlock";
-import { Check, ChevronLeft, ChevronRight, Close, Copy, SaveTray } from "./icons";
+import { CodeBlock } from "./CodeBlock";
+import { languageLabel } from "./codeBlockModel";
+import { Check, ChevronLeft, ChevronRight, Close, Copy, Pin, SaveTray } from "./icons";
 import { Markdown } from "./Markdown";
-import { canRender, ranRenders, RENDER_FRAME_URL, useRenderFrame } from "./RenderCard";
+import { canRender, ranRenders, rememberRanRender, renderFrameURL, renderRunKey, RenderActionContext, useRenderFrame } from "./renderCardModel";
+import {
+  INLINE_PREVIEW_SANDBOX,
+  nativePassiveHtml,
+  passiveDocument,
+  previewFrameDocument,
+  previewNonce,
+} from "./previewDocument";
 
 export { OpenPreview } from "./OpenPreview";
 
@@ -32,24 +53,15 @@ export type SaveDocument = (
   kind: ArtifactKind,
 ) => Promise<"saved" | "cancelled" | "unavailable">;
 
-/// Below this pane width the side panel covers the whole pane instead of sitting beside the chat
-/// (conversation.css `@media (max-width: 720px)`): the chat's header, and the Inspector's toggle in
-/// it, are under it, so the Inspector steps aside while it is open (App.tsx `covered`).
-export const ARTIFACT_COVERS_PANE = "(max-width: 720px)";
-const subscribeCovers = (change: () => void) => {
-  const query = globalThis.matchMedia?.(ARTIFACT_COVERS_PANE);
-  query?.addEventListener("change", change);
-  return () => query?.removeEventListener("change", change);
-};
-const coversNow = () => globalThis.matchMedia?.(ARTIFACT_COVERS_PANE).matches ?? false;
-/// Whether an open side panel would cover the whole pane at its current width.
-export const useArtifactCoversPane = (): boolean => useSyncExternalStore(subscribeCovers, coversNow, () => false);
-
 export function ArtifactPanel({
   artifact: opened,
   versions = [opened],
   onClose,
   onSave,
+  pinned = false,
+  onPinChange,
+  sourceTitle,
+  sourceSessionId,
 }: {
   artifact: Artifact;
   /// The document's versions in the chat (cx-ncc.64, `artifactVersions`), with the opened one: the
@@ -58,15 +70,36 @@ export function ArtifactPanel({
   onClose(): void;
   /// Unset where the page has no host save panel (a gallery, a test): no Save.
   onSave?: SaveDocument;
+  /** Pin keeps this exact source chat's preview visible while browsing other chats in this pane. */
+  pinned?: boolean;
+  onPinChange?(pinned: boolean): void;
+  /** Original conversation's title, supplied by the host rather than the document. */
+  sourceTitle?: string;
+  /** Original conversation's session id, preventing pinned artifacts from escalating across chats. */
+  sourceSessionId?: string;
 }) {
   const t = useT();
   // The shown version by its text, not its place: a reply that finishes or a reload moves the list.
   const [shown, setShown] = useState(opened.code);
+  const heldChoice = useRef<Artifact | undefined>(undefined);
+  // Only the live choice follows revisions; choosing an older version stays put.
+  const previousOpened = useRef(opened);
+  const previous = previousOpened.current;
+  if (
+    opened.identity &&
+    previous.identity === opened.identity &&
+    (opened.revision ?? -Infinity) > (previous.revision ?? -Infinity)
+  ) {
+    if (shown === previous.code) setShown(opened.code);
+    previousOpened.current = opened;
+  }
+
   // A shown version that left the list falls back to the opened one's place, then to it alone.
   const at = (code: string) => versions.findIndex((version) => version.code === code);
   const found = at(shown) >= 0 ? at(shown) : at(opened.code);
-  const list = found >= 0 ? versions : [opened];
-  const index = Math.max(0, found);
+  const held = opened.identity && at(shown) < 0 && heldChoice.current?.code === shown ? heldChoice.current : undefined;
+  const list = held ? [held, ...versions] : found >= 0 ? versions : [opened];
+  const index = held ? 0 : Math.max(0, found);
   const artifact = list[index]!;
   const jsx = /^(jsx|tsx)$/i.test(artifact.lang);
   const previews =
@@ -75,6 +108,7 @@ export function ArtifactPanel({
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(false);
   const step = (to: number) => {
+    heldChoice.current = list[to]!;
     setShown(list[to]!.code);
     setCopied(false);
     setSaved(false);
@@ -85,6 +119,10 @@ export function ArtifactPanel({
     const timer = setTimeout(() => setCopied(false), 1500);
     return () => clearTimeout(timer);
   }, [copied]);
+  // Opening the panel narrows the chat and its composer beside it, and closing it widens them again: a
+  // split's resize (schemas/layout-motion/contract.json `resize`), one move of each box.
+  useSplitOpenResize("side panel");
+  const panel = useRef<HTMLElement>(null);
   // Closing hands focus back to what opened the panel (an Open button in the transcript): the panel
   // unmounts with focus inside it, which would otherwise drop to the page.
   useEffect(() => {
@@ -94,12 +132,32 @@ export function ArtifactPanel({
       if (opener?.isConnected && (!focused || focused === document.body)) opener.focus({ preventScroll: true });
     };
   }, []);
-  // The document's own name (its heading or <title>), else its language.
+  // Covering a narrow pane (opened there, or the pane narrowed under it), the panel hides the chat under
+  // it (conversation.css) and whatever in it had focus: focus moves into the panel, so Escape and Tab
+  // reach it rather than a hidden control. Focus on what stays in view (the Background tasks panel over
+  // it, the image viewer) stays put; beside a wide chat the chat keeps focus.
+  const covers = useArtifactCoversPane();
+  useEffect(() => {
+    const element = panel.current;
+    const active = document.activeElement;
+    if (!covers || !element || element.contains(active)) return;
+    const lost =
+      !(active instanceof HTMLElement) ||
+      active === document.body ||
+      (typeof active.checkVisibility === "function" && !active.checkVisibility({ visibilityProperty: true }));
+    if (lost) element.focus({ preventScroll: true });
+  }, [covers]);
+  // The document's own name (its heading or <title>), else its file's, else what it is: a table, or
+  // its language.
   const language = languageLabel(artifact.lang, t);
-  const title = documentName(artifact) || artifact.path?.split("/").pop() || language;
+  const title =
+    documentName(artifact) || artifact.path?.split("/").pop() || (artifact.table ? t("artifact.table") : language);
   return (
     // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape closes the panel from its tabs, buttons or a focused frame's edge.
     <aside
+      ref={panel}
+      // Takes focus when it covers the pane (above); never a Tab stop of its own.
+      tabIndex={-1}
       className="acpmux-artifact"
       // Slides in from the pane's right edge (ui/presence.ts).
       data-enter="right"
@@ -111,8 +169,26 @@ export function ArtifactPanel({
         onClose();
       }}
     >
+      {/* Its left edge is the split's divider and drags as one (ui/SplitEdge.tsx). The width is a share of
+          the pane set on the shell, where the Background tasks column and the header's push read it too,
+          so everything beside the chat moves with the edge. */}
+      <SplitEdge
+        side="left"
+        property="--acpmux-artifact-share"
+        storageKey="cmux.agentPane.artifact.share"
+        unit="vw"
+        min={20}
+        max={80}
+        on="parent"
+      />
       <div className="acpmux-artifact-bar">
         <span className="acpmux-artifact-title">{title}</span>
+        {pinned && (
+          <span className="acpmux-artifact-source">
+            {t("sidebar.pinned")}
+            {sourceTitle ? ` · ${sourceTitle}` : ""}
+          </span>
+        )}
         {list.length > 1 && (
           <span className="acpmux-artifact-versions">
             <button
@@ -159,6 +235,18 @@ export function ArtifactPanel({
           </span>
         )}
         <span className="acpmux-artifact-actions">
+          {onPinChange && (
+            <button
+              type="button"
+              className="cv-iconbtn cv-iconbtn--compact"
+              aria-label={t(pinned ? "chatMenu.unpin" : "chatMenu.pin")}
+              title={t(pinned ? "chatMenu.unpin" : "chatMenu.pin")}
+              aria-pressed={pinned}
+              onClick={() => onPinChange(!pinned)}
+            >
+              <Pin filled={pinned} size={14} />
+            </button>
+          )}
           <button
             type="button"
             className="cv-iconbtn cv-iconbtn--compact"
@@ -210,17 +298,23 @@ export function ArtifactPanel({
           <CodeBlock code={artifact.code} lang={artifact.lang} />
         ) : artifact.kind === "markdown" ? (
           <div className="acpmux-artifact-doc">
-            <Markdown>{artifact.code}</Markdown>
+            {/* Its tables are already open here: they offer no Open into the panel that shows them. */}
+            <InArtifactPanel.Provider value>
+              <Markdown>{artifact.code}</Markdown>
+            </InArtifactPanel.Provider>
           </div>
         ) : (
           // Each version is its own frame: a frame draws the first document it is sent, and a
           // version with script waits for Run again.
           <ArtifactFrame
-            key={artifact.code}
+            key={artifact.identity ?? artifact.code}
             html={previewHtml(artifact)}
+            code={artifact.code}
+            lang={artifact.lang}
             title={title}
             jsx={jsx}
             render={!!artifact.render}
+            sourceSessionId={sourceSessionId}
           />
         )}
       </div>
@@ -228,11 +322,44 @@ export function ArtifactPanel({
   );
 }
 
-function ArtifactFrame({ html, title, jsx, render }: { html: string; title: string; jsx: boolean; render: boolean }) {
+export function ArtifactFrame({
+  html,
+  code,
+  lang,
+  title,
+  jsx,
+  render,
+  sourceSessionId,
+}: {
+  html: string;
+  code: string;
+  lang: string;
+  title: string;
+  jsx: boolean;
+  render: boolean;
+  sourceSessionId?: string;
+}) {
   const t = useT();
+  const { sessionId: activeSessionId, onAction } = useContext(RenderActionContext);
+  const runSessionId = sourceSessionId ?? activeSessionId;
+  const runKey = renderRunKey(runSessionId, html);
+  // Fail closed: actions are only enabled when the caller explicitly supplies `sourceSessionId`
+  // matching the currently active local session (never when missing or from a pinned chat).
+  const canInvokeActions = Boolean(
+    onAction && sourceSessionId !== undefined && activeSessionId !== undefined && sourceSessionId === activeSessionId,
+  );
   const requiresRun = render || jsx || artifactNeedsRun(html);
-  const [allowed, setAllowed] = useState(() => ranRenders.has(html));
-  if (!requiresRun) return <PassiveFrame html={html} title={title} />;
+  // Consent is for one document in one session: a live revision with new script waits for Run again.
+  const [allowedHtml, setAllowedHtml] = useState(() => (ranRenders.has(runKey) ? html : undefined));
+  const allowed = allowedHtml === html || ranRenders.has(runKey);
+  // The passive frame left its document (or a running frame navigated away): show the source.
+  const [left, setLeft] = useState(false);
+  // Markup with no script, made inert; nil when the rewrite left it needing Run after all
+  // (previewDocument.ts passiveDocument), which shows the source rather than offer Run on markup that
+  // carried no script as written.
+  const inert = useMemo(() => (requiresRun ? undefined : passiveDocument(html)), [requiresRun, html]);
+  if (left || (!requiresRun && inert === undefined)) return <CodeBlock code={code} lang={lang} />;
+  if (inert !== undefined) return <PassiveFrame html={inert} title={title} onLeave={() => setLeft(true)} />;
   if (!allowed)
     return (
       <div className="acpmux-artifact-run">
@@ -240,8 +367,8 @@ function ArtifactFrame({ html, title, jsx, render }: { html: string; title: stri
           type="button"
           className="acpmux-review-changes"
           onClick={() => {
-            ranRenders.add(html);
-            setAllowed(true);
+            rememberRanRender(runKey);
+            setAllowedHtml(html);
           }}
         >
           {t("render.run")}
@@ -249,25 +376,79 @@ function ArtifactFrame({ html, title, jsx, render }: { html: string; title: stri
       </div>
     );
   return jsx ? (
-    <JsxFrame code={html} title={title} render={render} />
+    <JsxFrame key={html} code={html} title={title} render={render} onLeave={() => setLeft(true)} />
   ) : (
-    <RunningFrame html={html} title={title} render={render} />
+    <RunningFrame
+      key={html}
+      html={html}
+      title={title}
+      render={render}
+      onAction={canInvokeActions ? onAction : undefined}
+      onLeave={() => setLeft(true)}
+    />
   );
 }
 
-function PassiveFrame({ html, title }: { html: string; title: string }) {
+/// Script-free markup, already made inert (`passiveDocument`). In the app it goes to the native
+/// artifact frame, which writes it into itself under its own policy and whose host delegate refuses
+/// every navigation after its own first request (a `srcdoc` frame there would take the pane's policy, so no frame script could run).
+function PassiveFrame({ html, title, onLeave }: { html: string; title: string; onLeave(): void }) {
+  const url = artifactFrameURL();
+  return url ? (
+    <NativePassiveFrame html={html} title={title} url={url} />
+  ) : (
+    <GalleryPassiveFrame html={html} title={title} onLeave={onLeave} />
+  );
+}
+
+function NativePassiveFrame({ html, title, url }: { html: string; title: string; url: string }) {
+  const sent = useMemo(() => nativePassiveHtml(html), [html]);
+  const { frame } = useRenderFrame(sent);
   return (
     <iframe
+      ref={frame}
       className="acpmux-artifact-frame"
-      srcDoc={galleryArtifactDocument(html, renderFrameCSS())}
+      src={url}
       title={title}
-      sandbox=""
+      sandbox={INLINE_PREVIEW_SANDBOX}
       referrerPolicy="no-referrer"
     />
   );
 }
 
-function JsxFrame({ code, title, render }: { code: string; title: string; render: boolean }) {
+/// The gallery's: srcdoc behind the preview policy, where only the frame's nonce'd script runs and
+/// refuses link clicks (previewDocument.ts). A second load means the frame navigated away from its
+/// document anyway, to a page that would run without the policy, so the frame goes.
+function GalleryPassiveFrame({ html, title, onLeave }: { html: string; title: string; onLeave(): void }) {
+  const loads = useRef(0);
+  const [nonce] = useState(previewNonce);
+  const srcDoc = useMemo(() => previewFrameDocument(html, renderFrameCSS(), nonce), [html, nonce]);
+  return (
+    <iframe
+      className="acpmux-artifact-frame"
+      srcDoc={srcDoc}
+      onLoad={() => {
+        loads.current += 1;
+        if (loads.current > 1) onLeave();
+      }}
+      title={title}
+      sandbox={INLINE_PREVIEW_SANDBOX}
+      referrerPolicy="no-referrer"
+    />
+  );
+}
+
+function JsxFrame({
+  code,
+  title,
+  render,
+  onLeave,
+}: {
+  code: string;
+  title: string;
+  render: boolean;
+  onLeave(): void;
+}) {
   const [html, setHtml] = useState<string>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -284,20 +465,43 @@ function JsxFrame({ code, title, render }: { code: string; title: string; render
     };
   }, [code]);
   if (failed) return <CodeBlock code={code} lang="jsx" />;
-  return html === undefined ? null : <RunningFrame html={html} title={title} render={render} />;
+  return html === undefined ? null : <RunningFrame html={html} title={title} render={render} onLeave={onLeave} />;
 }
 
-function RunningFrame({ html, title, render }: { html: string; title: string; render: boolean }) {
-  const { frame } = useRenderFrame(html);
+function RunningFrame({
+  html,
+  title,
+  render,
+  onAction,
+  onLeave,
+}: {
+  html: string;
+  title: string;
+  render: boolean;
+  onAction?: (payload: import("./renderFrame").RenderActionPayload) => Promise<void>;
+  onLeave(): void;
+}) {
+  const loads = useRef(0);
+  const { frame } = useRenderFrame(html, onAction ? { onAction } : undefined);
+  // A trusted native origin always uses its offline endpoint, even on a URL that looks like the gallery's.
+  const endpoint = render ? renderFrameURL() : artifactFrameURL();
+  const gallery = !endpoint && artifactGallery();
   return (
     <iframe
       ref={frame}
       className="acpmux-artifact-frame"
-      src={artifactGallery() ? undefined : render ? RENDER_FRAME_URL : artifactFrameURL()}
-      srcDoc={artifactGallery() ? galleryArtifactDocument(html, renderFrameCSS()) : undefined}
+      src={gallery ? undefined : endpoint}
+      srcDoc={gallery ? galleryArtifactDocument(html, renderFrameCSS()) : undefined}
       title={title}
       sandbox="allow-scripts"
+      allow=""
       referrerPolicy="no-referrer"
+      onLoad={() => {
+        // Gallery `srcDoc` frames have 1 normal load; native bootstrap frames have 2 (bootstrap +
+        // `document.open/write/close`). Any load past that indicates an unexpected navigation.
+        loads.current += 1;
+        if (loads.current > (gallery ? 1 : 2)) onLeave();
+      }}
     />
   );
 }

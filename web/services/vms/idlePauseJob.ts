@@ -3,6 +3,7 @@ import { VmDatabaseError } from "./errors";
 import {
   decideVmIdlePause,
   parseVmIdleProbe,
+  vmIdleAutoPauseEnabled,
   vmIdleObservationFromRow,
   vmIdlePauseMinutesFromRow,
   vmIdlePrivateAddressesFromRow,
@@ -32,15 +33,24 @@ export type VmIdlePauseSummary = {
   readonly unknown: number;
   readonly off: number;
   readonly errors: number;
+  /**
+   * Machines per decision reason (`active:cpu`, `unknown:probe`, `off:kill_switch`, `idle_timeout`, ...), so the
+   * cron's log line says which rule keeps machines awake, not only how many. Leo, on the 77-93% paused share:
+   * "you need to be doing the 77-93% pausing though. so like, ensuring best behaviour and optimizing that".
+   */
+  readonly reasons: Readonly<Record<string, number>>;
 };
 
 type Outcome = "paused" | "idle" | "active" | "unknown" | "off" | "error";
+type Checked = { readonly outcome: Outcome; readonly reason: string };
+const checked = (outcome: Outcome, reason: string): Checked => ({ outcome, reason });
 
 /**
  * The `vm-idle-pause` cron body (services/vms/idlePause.ts): probe each running
  * Freestyle machine, decide, and pause the idle ones through the same pause
  * path the Pause Machine action uses. A machine set to Off, or without a
- * private address, is not probed.
+ * private address, is not probed; with the kill switch off
+ * ({@link vmIdleAutoPauseEnabled}, the default) no machine is.
  */
 export function enforceVmIdlePause(input: { readonly now?: () => number; readonly limit?: number } = {}) {
   return Effect.gen(function* () {
@@ -53,18 +63,21 @@ export function enforceVmIdlePause(input: { readonly now?: () => number; readonl
     const limit = input.limit ?? VM_IDLE_PAUSE_BATCH_LIMIT;
     const startedAt = Date.now();
     const rows = yield* candidates({ limit });
+    const autoPause = vmIdleAutoPauseEnabled();
     const outcomes = yield* Effect.forEach(
       rows,
-      (vm) => checkMachine(vm, input.now ?? Date.now).pipe(
-        Effect.catchAll((error) => Effect.sync((): Outcome => {
+      (vm) => checkMachine(vm, input.now ?? Date.now, autoPause).pipe(
+        Effect.catchAll((error) => Effect.sync((): Checked => {
           console.error("[VM] idle pause failed", { vmId: vm.id, error });
-          return "error";
+          return checked("error", "error");
         })),
       ),
       { concurrency: PROBE_CONCURRENCY },
     );
     warnIfSaturated(rows.length, limit, Date.now() - startedAt);
-    const tally = (outcome: Outcome) => outcomes.filter((o) => o === outcome).length;
+    const tally = (outcome: Outcome) => outcomes.filter((o) => o.outcome === outcome).length;
+    const reasons: Record<string, number> = {};
+    for (const { reason } of outcomes) reasons[reason] = (reasons[reason] ?? 0) + 1;
     return {
       checked: rows.length,
       paused: tally("paused"),
@@ -73,6 +86,7 @@ export function enforceVmIdlePause(input: { readonly now?: () => number; readonl
       unknown: tally("unknown"),
       off: tally("off"),
       errors: tally("error"),
+      reasons,
     } satisfies VmIdlePauseSummary;
   });
 }
@@ -88,10 +102,12 @@ function warnIfSaturated(checked: number, limit: number, elapsedMs: number) {
   console.warn("[VM] idle pause run saturated", JSON.stringify({ checked, limit, elapsedMs }));
 }
 
-function checkMachine(vm: CloudVmRow, now: () => number) {
+function checkMachine(vm: CloudVmRow, now: () => number, autoPause: boolean) {
   return Effect.gen(function* () {
     const providerVmId = vm.providerVmId;
-    if (!providerVmId || vm.status !== "running") return "off" as const;
+    if (!providerVmId) return checked("off", "off:no_provider_vm");
+    if (vm.status !== "running") return checked("off", "off:not_running");
+    if (!autoPause) return checked("off", "off:kill_switch");
     const minutes = vmIdlePauseMinutesFromRow(vm);
     const addresses = vmIdlePrivateAddressesFromRow(vm);
     const probe = minutes > 0 && addresses.length > 0 ? yield* probeMachine(vm, providerVmId, addresses) : null;
@@ -109,7 +125,7 @@ function checkMachine(vm: CloudVmRow, now: () => number) {
     if (current) {
       yield* pauseVmRow(current, providerVmId, "idle");
       console.info("[VM] idle pause", JSON.stringify({ vmId: vm.id, minutes, idleSince: decision.observation?.idleSince }));
-      return "paused" as const;
+      return checked("paused", decision.reason);
     }
     // A pause candidate that lost its row fence must keep the prior idle
     // stretch. Writing a null observation here would restart the timeout on
@@ -117,11 +133,11 @@ function checkMachine(vm: CloudVmRow, now: () => number) {
     if (decision.pause) {
       const repo = yield* VmRepository;
       yield* repo.recordIdleCheck!({ id: vm.id, providerVmId, probedAt: checkedAt });
-      return "active" as const;
+      return checked("active", "active:row_changed");
     }
     // Every checked machine records when it was checked, so the next run starts with the others.
     yield* recordObservation(vm.id, providerVmId, decision.observation, checkedAt);
-    return outcomeOf(decision);
+    return checked(outcomeOf(decision), decision.reason);
   });
 }
 

@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import GhosttyNextKit
 
 // Surface-targeted Ghostty actions (`action_cb`) applied to the session
@@ -24,7 +25,7 @@ extension TerminalSurfaceView {
             if let delegate = session.delegate {
                 delegate.terminalSessionDidRingBell(session)
             } else {
-                GhosttyRuntime.shared.bellSettings.ring()
+                GhosttyRuntime.shared.bellSettings.ring(on: GhosttyRuntime.shared.bellSounds)
             }
         case .openURL(let text):
             if let delegate = session.delegate {
@@ -32,7 +33,7 @@ extension TerminalSurfaceView {
             }
             guard let url = Self.url(from: text) else { return false }
             // Never the blocking open: Ghostty holds the renderer lock here.
-            NSWorkspace.shared.open(url, configuration: NSWorkspace.OpenConfiguration())
+            NSWorkspace.shared.openInBackground(url)
         case .mouseShape(let shape):
             // Over a link with Command held the hand stays (TerminalLinkPointer).
             let cursor = Self.cursor(for: shape)
@@ -63,10 +64,13 @@ extension TerminalSurfaceView {
             model.isKeySequencePending = active
         case .backgroundColor(let red, let green, let blue):
             model.backgroundOverride = NSColor(srgbRed: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255, alpha: 1)
+            (superview as? TerminalHostView)?.programBackgroundDidChange(self)
         case .scrollbar(let scrollbar):
             model.scrollbar = scrollbar
             // Output or a mouse scroll moved the viewport under the cursor box.
             copyMode.syncCursor()
+            // ...and under a wrapped link's underlines.
+            linkPointer.viewportMoved()
         case .startSearch(let needle):
             session.find.searchStarted(needle: needle)
         case .endSearch:

@@ -5,21 +5,31 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
-import { setPaneLanguage } from "../src/agent-session/acpmux/i18n";
-import {
-  FindReveal,
-  findMatchesIncremental,
-  paintFindHighlights,
-} from "../src/agent-session/acpmux/conversation/chatFind";
-import { SubsessionCallCard } from "../src/agent-session/acpmux/conversation/SubsessionCallCard";
-import { SubsessionContext, SubsessionStore } from "../src/agent-session/acpmux/subagents/subsessions";
-import {
-  resetTranscriptDisclosure,
-  TranscriptDisclosureProvider,
-} from "../src/agent-session/acpmux/conversation/transcriptDisclosure";
+import type { Subagent } from "../src/agent-session/acpmux/subagents/subagentFold";
 import type { AcpmuxSessionEntry } from "../src/agent-session/acpmux/sessionList";
 import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
 import type { SubsessionCall } from "../src/agent-session/acpmux/conversation/subsessionCalls";
+import { importWithDom } from "./support/importWithDom";
+
+const { setPaneLanguage } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { FindReveal, findMatchesIncremental, paintFindHighlights } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/chatFind"),
+);
+const { SubsessionCallCard } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/SubsessionCallCard"),
+);
+const { AgentRunTranscriptCard } = await importWithDom(
+  () => import("../src/agent-session/acpmux/subagents/AgentRunCard"),
+);
+const { SubsessionContext, SubsessionStore } = await importWithDom(
+  () => import("../src/agent-session/acpmux/subagents/subsessions"),
+);
+const { TranscriptDisclosureProvider } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/transcriptDisclosure"),
+);
+const { resetTranscriptDisclosure } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel"),
+);
 
 const scope = globalThis as Record<string, unknown>;
 const saved = new Map<string, unknown>();
@@ -108,7 +118,7 @@ test("three adjacent starts render as one collapsed group row", () => {
     />,
   );
   expect((html.match(/class="cv-disclosure"/g) ?? []).length).toBe(1);
-  expect(html).toContain("Started 3 sub-sessions: msg-fold, picker-polish, cloud-demo");
+  expect(html).toContain("Started 3 sub-sessions: msg-fold, picker-polish, and cloud-demo");
 });
 
 test("collapsed groups follow child sessions after their start calls finish", async () => {
@@ -140,7 +150,8 @@ test("collapsed groups follow child sessions after their start calls finish", as
   );
   const status = () => container.querySelector(".cv-disclosure__status")!;
   expect(status().textContent).toContain("Working");
-  expect(status().querySelector("svg")).not.toBeNull();
+  // No spinner beside the status: its words say it works (Leo, no spinners on tool calls, #32196).
+  expect(status().querySelector("svg")).toBeNull();
   await act(async () => setChild({ lane: "input" }));
   expect(status().textContent).toContain("1 waiting");
   expect(status().querySelector("svg")).toBeNull();
@@ -149,7 +160,7 @@ test("collapsed groups follow child sessions after their start calls finish", as
   await act(async () => setChild({ lane: "failed", retry: { attempt: 1, of: 4 } }));
   expect(status().textContent).toContain("Working");
   expect(status().textContent).not.toContain("failed");
-  expect(status().querySelector("svg")).not.toBeNull();
+  expect(status().querySelector("svg")).toBeNull();
   await act(async () => setChild({ lane: "working", waitsForSlot: true }));
   expect(status().textContent).toContain("1 waiting");
   await act(async () => setChild({ lane: "idle" }));
@@ -201,20 +212,134 @@ test("single and grouped disclosures keep independent choices across virtualized
   expect(toggles().map((button) => button.getAttribute("aria-expanded"))).toEqual(["false", "false", "false"]);
 });
 
-test("started labels preserve the localized space and name position", async () => {
+test("a result's Show more choice survives closing its card and virtualized remounts", async () => {
+  const container = installDom();
+  Object.defineProperty(dom!.window.HTMLElement.prototype, "scrollHeight", { configurable: true, get: () => 200 });
+  Object.defineProperty(dom!.window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 60 });
+  const call: SubsessionCall = {
+    tool: "wait",
+    running: false,
+    timedOut: false,
+    sessions: ["review", "lint"].map((name) => ({
+      sessionId: name,
+      name,
+      state: "done",
+      reply: "First paragraph.\n\nSecond paragraph.\n\nLast paragraph.",
+    })),
+  };
+  root = createRoot(container);
+  const render = (sessionId = "parent") =>
+    act(async () =>
+      root!.render(
+        <TranscriptDisclosureProvider sessionId={sessionId}>
+          <SubsessionCallCard call={call} tool={tool("wait")} />
+        </TranscriptDisclosureProvider>,
+      ),
+    );
+  const cards = () => [...container.querySelectorAll<HTMLElement>(".cv-disclosure")];
+  const toggle = (index: number) => cards()[index]!.querySelector<HTMLButtonElement>(".cv-disclosure__toggle")!;
+  const more = (index: number) => cards()[index]!.querySelector<HTMLButtonElement>(".cv-subsession__cut button")!;
+  await render();
+  await act(async () => toggle(0).click());
+  await act(async () => toggle(1).click());
+  await act(async () => more(0).click());
+  expect(more(0).getAttribute("aria-expanded")).toBe("true");
+  expect(more(1).getAttribute("aria-expanded")).toBe("false");
+  await act(async () => toggle(0).click());
+  await act(async () => toggle(0).click());
+  expect(more(0).getAttribute("aria-expanded")).toBe("true");
+  await act(async () => root!.unmount());
+  root = createRoot(container);
+  await render();
+  expect(more(0).getAttribute("aria-expanded")).toBe("true");
+  expect(more(1).getAttribute("aria-expanded")).toBe("false");
+  expect(cards()[0]!.querySelector(".cv-subsession__markdown")!.hasAttribute("data-cut")).toBe(false);
+  await render("different-parent");
+  await act(async () => toggle(0).click());
+  expect(more(0).getAttribute("aria-expanded")).toBe("false");
+});
+
+test("an agent run is one transcript line, its model and machine beside its name, its reply under it", async () => {
+  // Leo, 2026-11-04: "I don't like how misaligned and how much extra space those agent cards take
+  // compared to the past one lines we had/how Claude code just has one lines too".
+  const container = installDom();
+  const agent: Subagent = {
+    id: "run:call-line",
+    parent: null,
+    name: "review",
+    kind: "codex gpt-6-astra",
+    host: "huge-blue",
+    state: "completed",
+    startedAt: 0,
+    endedAt: 1_000,
+    result: "Reviewed.",
+  };
+  root = createRoot(container);
+  await act(async () => root!.render(<AgentRunTranscriptCard agent={agent} sessionId="chat-line" />));
+  expect(container.querySelector(".cv-agent-card")).toBeNull();
+  const row = container.querySelector<HTMLButtonElement>("button.cv-disclosure__toggle")!;
+  expect(row.querySelector(".cv-disclosure__label")?.textContent).toBe("review");
+  expect(row.querySelector(".cv-rotor")).toBeNull();
+  expect(row.querySelector(".cv-disclosure__meta")?.textContent).toBe("codex gpt-6-astra · huge-blue");
+  expect(container.textContent).not.toContain("Reviewed.");
+  await act(async () => row.click());
+  expect(container.querySelector(".cv-disclosure__panel")?.textContent).toContain("Reviewed.");
+});
+
+test("standalone agent-run Show more is scoped to its parent chat across switches and remounts", async () => {
+  const container = installDom();
+  Object.defineProperty(dom!.window.HTMLElement.prototype, "scrollHeight", { configurable: true, get: () => 200 });
+  Object.defineProperty(dom!.window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 60 });
+  // Tool-call IDs can recur in independent chats. The chat must be part of the persistence key.
+  const agent: Subagent = {
+    id: "run:call-1",
+    parent: null,
+    name: "review",
+    state: "completed",
+    startedAt: 0,
+    endedAt: 1_000,
+    result: "First paragraph.\n\nSecond paragraph.\n\nFinal checkpoint.",
+  };
+  root = createRoot(container);
+  // The run is one line (Leo, 2026-11-04: "how Claude code just has one lines too"); its reply opens
+  // under it, so each render opens the row before reading the reply's own toggle.
+  const render = async (sessionId: string) => {
+    await act(async () => root!.render(<AgentRunTranscriptCard agent={agent} sessionId={sessionId} />));
+    const row = container.querySelector<HTMLButtonElement>("button.cv-disclosure__toggle")!;
+    if (row.getAttribute("aria-expanded") !== "true") await act(async () => row.click());
+  };
+  const more = () => container.querySelector<HTMLButtonElement>(".cv-subsession__cut button")!;
+
+  await render("chat-a");
+  expect(more().getAttribute("aria-expanded")).toBe("false");
+  await act(async () => more().click());
+  expect(more().getAttribute("aria-expanded")).toBe("true");
+
+  await render("chat-b");
+  expect(more().getAttribute("aria-expanded")).toBe("false");
+  await act(async () => more().click());
+  expect(more().getAttribute("aria-expanded")).toBe("true");
+
+  await render("chat-a");
+  expect(more().getAttribute("aria-expanded")).toBe("true");
+  await act(async () => root!.unmount());
+  root = createRoot(container);
+  await render("chat-a");
+  expect(more().getAttribute("aria-expanded")).toBe("true");
+  await render("chat-c");
+  expect(more().getAttribute("aria-expanded")).toBe("false");
+});
+
+test("a started sub-session's row is its name, with no narration in front of it, in every language", async () => {
+  // Transcript audit (cmuxterm-hq#5154): the harness mark names the type; "Started sub-session" was narration.
   const container = installDom();
   root = createRoot(container);
-  for (const [language, expected] of [
-    ["en", "Started sub-session tests"],
-    ["de", "Untersitzung tests gestartet"],
-    ["ja", "サブセッション tests を開始"],
-    ["tr", "tests alt oturumu başlatıldı"],
-  ]) {
+  for (const language of ["en", "de", "ja", "tr"]) {
     await act(async () => {
-      setPaneLanguage(language!);
+      setPaneLanguage(language);
       root!.render(<SubsessionCallCard call={start("tests")} tool={tool("tests")} />);
     });
-    expect(container.querySelector(".cv-disclosure__label")?.textContent).toBe(expected!);
+    expect(container.querySelector(".cv-disclosure__label")?.textContent).toBe("tests");
   }
 });
 
@@ -323,7 +448,8 @@ test("Find highlights a prompt's link URL in Raw, including a query shared with 
     title: "mcp__cmux-subsessions__start_session",
     status: "completed",
     inputSummary: JSON.stringify({ name: "first", prompt }),
-    output: "Started",
+    // The output a started sub-session has, so the transcript draws this call as its card.
+    output: "Started sub-session first (sessionId first-id, depth 1).",
   };
   const row: AcpmuxRow = {
     id: "row",
@@ -362,7 +488,7 @@ test("Find uses Raw for fenced code in a shadow root and Markdown while plain co
     title: "mcp__cmux-subsessions__start_session",
     status: "completed",
     inputSummary: JSON.stringify({ prompt }),
-    output: "Started",
+    output: "Started sub-session first (sessionId first-id, depth 1).",
   };
   const row: AcpmuxRow = {
     id: "row",
@@ -400,9 +526,9 @@ test("group labels translate the complete sentence and choose the count's plural
   root = createRoot(container);
   for (const [language, names, expected] of [
     ["en", ["tests"], "Started 1 sub-session: tests"],
-    ["en", ["tests", "docs", "lint"], "Started 3 sub-sessions: tests, docs, lint"],
-    ["de", ["tests", "docs", "lint"], "3 Untersitzungen gestartet: tests, docs, lint"],
-    ["ja", ["tests", "docs", "lint"], "3 件のサブセッションを開始: tests, docs, lint"],
+    ["en", ["tests", "docs", "lint"], "Started 3 sub-sessions: tests, docs, and lint"],
+    ["de", ["tests", "docs", "lint"], "3 Untersitzungen gestartet: tests, docs und lint"],
+    ["ja", ["tests", "docs", "lint"], "3 件のサブセッションを開始: tests、docs、lint"],
   ] as const) {
     await act(async () => {
       setPaneLanguage(language);

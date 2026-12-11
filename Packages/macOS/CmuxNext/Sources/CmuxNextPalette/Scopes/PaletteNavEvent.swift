@@ -8,7 +8,7 @@ nonisolated public enum PaletteNavEvent: Equatable, Sendable {
     /// The palette closed from outside (click elsewhere, a closing command).
     case close
     /// The field's text changed.
-    case setQuery(String)
+    case setQuery(String, allowsScopeEntry: Bool = true)
     /// Backspace with an empty field.
     case backspaceOnEmpty
     case tab
@@ -24,6 +24,8 @@ nonisolated public enum PaletteNavEvent: Equatable, Sendable {
     /// Arrow keys; wraps.
     case move(Int)
     case select(String)
+    /// Clear an intentionally exhausted section selection.
+    case clearSelection
     /// A batch from the source of `levelID` for `generation`.
     /// `emptyQuerySelection` overrides the scope's index for this batch (a
     /// page that decides it from its rows, such as Search Tabs).
@@ -49,8 +51,6 @@ nonisolated public enum PaletteNavEffect: Equatable, Sendable {
     case cancel(levelID: Int)
     /// Run the primary command of `rowID`.
     case run(levelID: Int, rowID: String)
-    /// Open the Actions menu of `rowID` (Tab with nothing to enter).
-    case openActions(rowID: String)
     /// Hide the palette.
     case dismiss
     /// Accessibility announcement: the scope now on top.

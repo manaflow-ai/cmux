@@ -1,3 +1,4 @@
+import CmuxNextTestSupport
 @testable import CmuxNextUpdater
 import Foundation
 import Testing
@@ -64,7 +65,7 @@ import CmuxNextWakeupsTestSupport
     /// A started updater on build 100 with nothing found yet; the person's interval is an hour.
     static func make(_ identity: UpdateBuildIdentity = tip, checkAutomatically: Bool = true, downloadAutomatically: Bool = true,
                      held: Bool = false, xml: String = feed) -> Harness {
-        let defaults = UserDefaults(suiteName: "TipUpdateCheckTests.\(UUID().uuidString)")!
+        let defaults = UserDefaults(testSuiteName: "TipUpdateCheckTests.\(UUID().uuidString)")!
         let clock = ManualClock()
         let feed = Base.CountingFeed(xml: xml, held: held)
         let sparkle = Base.FakeSparkle()
@@ -81,6 +82,9 @@ import CmuxNextWakeupsTestSupport
         updater.stagedRefresh.replaceable = { true }
         updater.stagedRefresh.startCheck = { sparkle.backgroundChecks += 1 }
         updater.tipCheck.startCheck = { checks.count += 1 }
+        // No live release push: the Worker's first frame repeats the newest published build, which reads the
+        // feed outside the schedule under test (#32090 found the same in UpdateStagedYieldsToNewerTests).
+        updater.releasePush.connect = { _ in ReleasePushListenerTests.FakeSocket() }
         updater.configure(checkAutomatically: checkAutomatically, checkInterval: 3600, downloadAutomatically: downloadAutomatically, ring: "nightly")
         updater.start()
         return Harness(updater: updater, clock: clock, feed: feed, sparkle: sparkle, policy: policy, checks: checks)
@@ -148,6 +152,37 @@ import CmuxNextWakeupsTestSupport
         #expect(h.updater.tipCheck.asked == "500")
     }
 
+    // MARK: Release push, no delta wait
+
+    /// The automatic-download gate as an app with Sparkle has it: `configure` computes it only with a Sparkle
+    /// controller (an app without Sparkle downloads nothing), and this harness has none, so `downloadsFoundUpdates`
+    /// read false whatever the push did (red since #63214). No network monitor runs here, so the link is free.
+    static func downloadsAsWithSparkle(_ h: Harness) {
+        h.updater.applyDownloadPolicy()
+    }
+
+    /// A pushed NIGHTLY build whose deltas are not listed yet is checked for at once and downloads in
+    /// the background at once: no Download prompt waits for deltas that list 40 to 70 minutes later
+    /// (Leo 2026-11-27: "background + incremental should be on by default").
+    @Test func aPushedBuildWithoutDeltasDownloadsAtOnce() async throws {
+        let h = Self.make(Self.nightly, xml: Self.nightlyFeed(minutesAgo: 1, deltas: false))
+        Self.downloadsAsWithSparkle(h)
+        #expect(h.updater.downloadsFoundUpdates)
+        h.updater.tipCheck.readNow(h.updater)
+        try #require(await eventually { h.checks.count == 1 }, "the pushed build was not checked for at once")
+        #expect(h.updater.tipCheck.asked == "500")
+        #expect(h.updater.downloadsFoundUpdates, "the pushed build's background download was held")
+    }
+
+    /// A pushed build whose deltas are listed downloads at once the same way.
+    @Test func aPushedBuildWithDeltasDownloadsAtOnce() async throws {
+        let h = Self.make(Self.nightly, xml: Self.nightlyFeed(minutesAgo: 1, deltas: true))
+        Self.downloadsAsWithSparkle(h)
+        h.updater.tipCheck.readNow(h.updater)
+        try #require(await eventually { h.checks.count == 1 })
+        #expect(h.updater.downloadsFoundUpdates)
+    }
+
     @Test(arguments: [UpdateIndicatorPhase.checking, .downloading(.starting), .ready(version: "5.0.0"), .installing])
     func noCheckWhileAnUpdateIsFoundStagedOrInstalling(phase: UpdateIndicatorPhase) async throws {
         let h = Self.make()
@@ -188,7 +223,8 @@ import CmuxNextWakeupsTestSupport
         #expect(h.checks.count == 1, "build 500 is out but no check started")
         // The check found it: the update-found step asks; the fast check keeps reading for a newer one.
         h.updater.debugIndicatorPhase = .available(version: "5.0.0")
-        #expect(h.updater.availableButton == UpdateAvailableButton(version: "5.0.0"), "the found update did not ask")
+        #expect(h.updater.card == .available(version: "5.0.0"), "the found update did not ask on the card (cmux#66319)")
+        #expect(h.updater.availableButton == nil, "the found update asked twice: the card and the footer icon")
         #expect(h.updater.readyCard == nil, "the found update staged without an answer")
         #expect(h.updater.tipCheck.timer.isScheduled, "a found update waiting on its ask stopped the fast check")
     }
@@ -233,7 +269,7 @@ import CmuxNextWakeupsTestSupport
     /// Nothing reads the feed before the settings load: `updates.checkAutomatically` may be off.
     @Test func noFastCheckBeforeTheSettingsLoad() {
         let updater = UpdaterService(identity: Self.nightly, policy: ManagedUpdatePolicy { false },
-                                     defaults: UserDefaults(suiteName: "TipUpdateCheckTests.\(UUID().uuidString)")!,
+                                     defaults: UserDefaults(testSuiteName: "TipUpdateCheckTests.\(UUID().uuidString)")!,
                                      enableSparkle: false, recordsUpdates: false, clock: ManualClock())
         updater.announcementsFetch = false
         updater.start()
@@ -338,11 +374,16 @@ import CmuxNextWakeupsTestSupport
         let h = Self.make(Self.nightly)
         h.sparkle.staged = "300"
         h.updater.debugIndicatorPhase = .ready(version: "3.0.0")
-        try await h.clock.waitForSleeper()
+        // Other timers sleep on this clock too: `waitForSleeper` returned on one of those while the
+        // staged probe's task had not read the clock yet, so the advance below pushed its hour to
+        // 3900 s and the probe never ran (runs 41243133170, 41282022128, 41358792657). Wait for the
+        // probe's own deadline, an hour from now.
+        let probeAt = h.clock.now.advanced(by: .seconds(3600))
+        try #require(await eventually { h.clock.sleeperDeadlines.contains(probeAt) }, "the staged probe never slept for the person's hour")
         h.clock.advance(by: .seconds(TipUpdateCheck.interval))
         try await Task.sleep(for: .milliseconds(100))
         #expect(h.feed.fetches == 0, "a NIGHTLY probed its staged update at the tip interval")
         h.clock.advance(by: .seconds(3600 - TipUpdateCheck.interval))
-        #expect(await eventually { h.feed.fetches == 1 }, "the NIGHTLY's hourly probe never ran")
+        #expect(await eventually { h.feed.fetches == 1 }, "the NIGHTLY's hourly probe never ran, or ran with another read (\(h.feed.fetches) reads)")
     }
 }

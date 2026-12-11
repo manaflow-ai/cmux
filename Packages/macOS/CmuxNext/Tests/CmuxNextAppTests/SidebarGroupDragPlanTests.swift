@@ -26,6 +26,13 @@ import Testing
         ]
     }()
 
+    @Test func aGroupFromAnotherWindowUsesThePointerSlotAcrossWholeBlocks() {
+        let blocks = SidebarGroupDragPlan.blocks(of: Self.base)
+        for (y, index): (CGFloat, Int) in [(26, 0), (46, 1), (74, 1), (98, 2), (124, 2), (170, 4)] {
+            #expect(SidebarGroupDragPlan.externalDrop(at: y, in: blocks) == .newWorkspace(section: .pinned, group: nil, index: index))
+        }
+    }
+
     /// The dragged group stood after `a` (its top at 52 before it lifted), its card cut to 60 pt.
     static func plan(allowed: [Bool]? = nil) -> SidebarGroupDragPlan {
         SidebarGroupDragPlan(blocks: SidebarGroupDragPlan.blocks(of: base), groupTop: 52, card: 60, lead: 6, trail: 6, allowed: allowed)
@@ -37,18 +44,16 @@ import Testing
                                                        .workspace(WorkspaceID("b")), .workspace(WorkspaceID("c"))])
     }
 
-    @Test func blocksKeepTabRowsAndMembersWithTheirHead() {
+    @Test func blocksKeepMembersWithTheirHead() {
         let g = GroupID("g"), w = WorkspaceID("w"), m = WorkspaceID("m")
         let rows = [
             Self.row(.section(.pinned), 0),
             Self.row(.workspace(w), 20),
-            Self.row(.tab(w, TabID("t")), 40),
             Self.row(.group(g), 60, group: g),
             Self.row(.workspace(m), 80, group: g),
-            Self.row(.tab(m, TabID("u")), 100, group: g),
             Self.row(.workspace(WorkspaceID("x")), 120),
         ]
-        #expect(SidebarGroupDragPlan.blocks(of: rows).map(\.range) == [0...20, 20...60, 60...120, 120...140])
+        #expect(SidebarGroupDragPlan.blocks(of: rows).map(\.range) == [0...20, 20...40, 60...100, 120...140])
     }
 
     /// The card's centre maps to its top in base space: where the group stood (top 52), the slot is where it came from.
@@ -103,7 +108,7 @@ import Testing
         // Header and three rows: whole.
         #expect(SidebarGroupDragPlan.cardHeight(rows: Array(rows.prefix(4)), top: 100, full: 118) == 118)
         #expect(SidebarGroupDragPlan.cardHeight(rows: [100...128], top: 100, full: 28) == 28)
-        // Rows with no height (a hidden tab row) do not count.
+        // Rows with no height (a row closing its slot) do not count.
         #expect(SidebarGroupDragPlan.cardHeight(rows: [100...128, 128...128, 130...158, 160...188, 190...218], top: 100, full: 118) == 118)
     }
 
