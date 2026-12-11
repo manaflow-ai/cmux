@@ -49,8 +49,8 @@ diff (routing never skips it), the full tier, the step's first label as the even
 results (it always runs). Unlike `run` it exits 1 when the step fails whether or not it blocks, and 2 when the table
 has no such step or the step's job runs on another OS (STEP_JOB_OS). This is the build fleet's entry for any step
 (`cmux-ci run --step NAME --ref SHA`, through scripts/ci/run-step.sh; Leo, 2026-11-19: "can't you... just be able to
-run whatever ci steps?"). It sets CI_STEP_NAMED=NAME, so a step that only runs by name (lifecycle-accounts-walk, a
-walk of the published NIGHTLY, not a check of the change) exits 0 on its first line in a job's routed run.
+run whatever ci steps?"). Its child environment includes CI_STEP_NAMED=NAME. The router omits named-only steps
+from jobs, with or without a diff; a routed child never inherits the named-step marker.
 
 The table's rules (checked on load): every step names one of the table's jobs, there are
 at most 8 jobs, and a step that does not block runs in the `advisory` job in class `idle`.
@@ -168,7 +168,9 @@ DRAIN_TIMEOUT = 30
 # Blocking steps a job runs again alone after they ran past their timeout beside others (see the module's doc).
 CONTENDED_RETRY_MAX = 2
 # The pipeline's own definition: a change to any of them routes every step, so the change runs what it moved.
-CONTROLLER = "http://100.89.225.106:18765"
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fleet_config  # noqa: E402
+CONTROLLER = fleet_config.controller()  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 PUBLIC_CONTROLLER = "https://gh-events.cmux.com"  # the controller's public listener (hq build-fleet/cmd/controller)
 OIDC_AUDIENCE = "cmux-ci-step-results"
 # A store call that timed out, could not connect or met a gateway's 5xx (Cloudflare's 530: origin unreachable) is
@@ -237,12 +239,16 @@ class Step:
     key: str = "tree"  # "diff": also key the step on the change plus `key_inputs`
     key_inputs: tuple[str, ...] = ()
     reads_diff: bool = True  # False: the step's result depends on its inputs' tree, not on which paths changed
+    # False: a step that ran past its timeout is not run again alone (contended_retries). For a step whose own run is
+    # already a head pass plus a base pass: its second attempt spends the same time again and ends at the same bound.
+    contended_retry: bool = True
 
 
-TIERS = ("pr", "push")
+TIERS = ("pr", "push", "manual")
 KEY_KINDS = ("tree", "diff")
 # Fields that never enter the real key: adding the shadow ones moved no existing key.
-UNKEYED_FIELDS = ("title", "about", "pr_scope", "remote", "inputs_from", "key", "key_inputs", "reads_diff")
+UNKEYED_FIELDS = ("title", "about", "pr_scope", "remote", "inputs_from", "key", "key_inputs", "reads_diff",
+                  "contended_retry")
 
 
 @dataclass
@@ -416,6 +422,7 @@ def parse(doc: dict, root: Path = ROOT) -> Table:
             key=raw.get("key", "tree"),
             key_inputs=tuple(raw.get("key_inputs", ())),
             reads_diff=raw.get("reads_diff", True),
+            contended_retry=raw.get("contended_retry", True),
         )
         if step.key not in KEY_KINDS:
             raise TableError(f"step {name}: `key` is one of {list(KEY_KINDS)}")
@@ -453,6 +460,8 @@ def parse(doc: dict, root: Path = ROOT) -> Table:
             raise TableError(f"step {name}: `nightly` lists a blocking step's nightly.yml:<job>:<step> counterparts")
         if not isinstance(step.land_gate, bool) or (step.land_gate and not step.blocks):
             raise TableError(f"step {name}: `land_gate` is true or false, on a blocking step")
+        if step.tier == "manual" and (step.nightly or step.land_gate):
+            raise TableError(f"step {name}: a manual step cannot have a nightly or landing gate")
         if step.klass not in CLASSES:
             raise TableError(f"step {name}: class {step.klass!r} is not one of {CLASSES}")
         if not step.blocks and (step.job != ADVISORY_JOB or step.klass != "idle"):
@@ -544,6 +553,8 @@ def input_lines_to_add(inputs: list[str] | tuple[str, ...], files: list[str]) ->
 def routed(step: Step, paths: list[str] | None, pr_scope: bool = False) -> bool:
     """Whether a diff of `paths` needs the step. No inputs, or an unknown diff, routes it. PR_SCOPE: only the step's
     named inputs route it, and a change to the pipeline does not route every step (see the module's `--pr-scope`)."""
+    if step.tier == "manual":
+        return False
     narrow = pr_scope and step.pr_scope and not step.nightly and not step.land_gate
     if not step.inputs or paths is None or (not narrow and any(p in PIPELINE_PATHS for p in paths)):
         return True
@@ -551,12 +562,19 @@ def routed(step: Step, paths: list[str] | None, pr_scope: bool = False) -> bool:
     if any(step_file(p) == step.name for p in paths):
         return True
     patterns = [glob_pattern(g) for g in step.inputs if not narrow or named_input(g)]
+    kept = ignore_filter(step)
+    return any(p.match(path) and kept(path) for path in paths for p in patterns)
+
+
+def ignore_filter(step: Step):
+    """path -> whether the step's `ignore` keeps it (a later `!glob` brings a path back): routed() and step_key()
+    both read the step's inputs through it, so a note the step ignores neither routes it nor changes its key."""
     ignored = [(g.startswith("!"), glob_pattern(g.lstrip("!"))) for g in reversed(step.ignore)]
 
     def kept(path: str) -> bool:
         return next((back for back, i in ignored if i.match(path)), True)
 
-    return any(p.match(path) and kept(path) for path in paths for p in patterns)
+    return kept
 
 
 def nightly_gate_steps(table: Table, paths: list[str] | None, jobs: tuple[str, ...] | list[str] = ()) -> list[str]:
@@ -710,8 +728,9 @@ def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: 
     pipeline = pipeline_files(files, step.job, blocks)
     if step.inputs:
         pattern = re.compile("|".join(f"(?:{glob_pattern(g).pattern})" for g in step.inputs))
-        matched: list | str = [[path, mode, oid] for path, mode, oid in files if pattern.match(path)]
-        changed = None if paths is None else sorted(p for p in paths if pattern.match(p))
+        kept = ignore_filter(step)
+        matched: list | str = [[path, mode, oid] for path, mode, oid in files if pattern.match(path) and kept(path)]
+        changed = None if paths is None else sorted(p for p in paths if pattern.match(p) and kept(p))
     else:
         matched = tree
         changed = None if paths is None else sorted(paths)
@@ -935,11 +954,27 @@ _infra_retry_lock = threading.Lock()
 _infra_retries = [0]
 
 
+# A step that could not reach a verdict in its time and says so (scripts/ci/new_red_only.sh: the head is red and the
+# base re-run that would tell whose red it is ran out of the step's time) exits NO_VERDICT_EXIT with a NO_VERDICT_LINE
+# line. It is skipped, as a step cut at the job's budget is: not red, not stored as a pass, a later run (the
+# post-merge batch at the merged tip) judges it. Both are needed: 75 alone (EX_TEMPFAIL) is some tool's own exit.
+NO_VERDICT_EXIT = 75
+NO_VERDICT_LINE = "ci-step: no verdict:"
+
+
+def no_verdict(result: Result) -> Result:
+    """RESULT as a skipped step when it is a step's own no-verdict exit; RESULT otherwise."""
+    if result.code != NO_VERDICT_EXIT or not any(line.startswith(NO_VERDICT_LINE)
+                                                 for line in result.output.splitlines()):
+        return result
+    return Result(result.step, 0, result.seconds, result.output, skipped=True)
+
+
 def run_step(step: Step, env: dict[str, str] | None = None, stop: threading.Event | None = None) -> Result:
     """Run the step to its end or its timeout (run_step_once); once more after an exit whose output infra_failure.py
     calls a retryable infra failure, up to INFRA_RETRY_MAX steps a job. A stopped step and a timeout are not retried
-    here (contended_retries owns a timeout)."""
-    result = run_step_once(step, env, stop)
+    here (contended_retries owns a timeout). A no-verdict exit (NO_VERDICT_EXIT) is a skipped step."""
+    result = no_verdict(run_step_once(step, env, stop))
     if result.code in (0, None) or (stop is not None and stop.is_set()):
         return result
     try:
@@ -956,7 +991,7 @@ def run_step(step: Step, env: dict[str, str] | None = None, stop: threading.Even
     print(infra_failure.warning(step.name, "step", p, f"running it once more in {INFRA_RETRY_PAUSE_S:.0f} s"),
           flush=True)
     time.sleep(INFRA_RETRY_PAUSE_S)
-    second = run_step_once(step, env, stop)
+    second = no_verdict(run_step_once(step, env, stop))
     print(infra_failure.warning(step.name, "step", p, "it passed on the second try" if second.code == 0
                                 else f"it failed again (exit {second.code})"), flush=True)
     return Result(step, second.code, result.seconds + second.seconds,
@@ -964,8 +999,12 @@ def run_step(step: Step, env: dict[str, str] | None = None, stop: threading.Even
 
 
 def run_step_once(step: Step, env: dict[str, str] | None = None, stop: threading.Event | None = None) -> Result:
-    """Run the step to its end or its timeout. STOP, once set, ends it as a timeout does (code None)."""
+    """Run the step to its end or its timeout. STOP, once set, ends it as a timeout does (code None).
+
+    The step sees CI_STEP_DEADLINE, the epoch second it is stopped at, so a step with a second phase (new_red_only.sh's
+    base re-run) can fit it in the time left or say it has no verdict instead of being cut red."""
     start = time.monotonic()
+    env = dict(os.environ if env is None else env, CI_STEP_DEADLINE=str(int(time.time() + step.timeout)))
     proc = subprocess.Popen(
         ["bash", "-euo", "pipefail", "-c", step.run],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -1001,7 +1040,7 @@ def run_step_once(step: Step, env: dict[str, str] | None = None, stop: threading
 def contended_retries(results: list[Result], run, out=sys.stdout) -> list[Result]:
     """RESULTS with each blocking step that ran past its timeout beside others run once more by RUN, alone: up to
     CONTENDED_RETRY_MAX of them, and none once a blocking step failed by exiting (the job is red on its own)."""
-    timed_out = [r for r in results if r.code is None and r.step.blocks and not r.skipped]
+    timed_out = [r for r in results if r.code is None and r.step.blocks and not r.skipped and r.step.contended_retry]
     if not timed_out or any(r.code not in (0, None) and r.step.blocks and not r.skipped for r in results):
         return results
     again = {id(r) for r in timed_out[:CONTENDED_RETRY_MAX]}
@@ -1041,8 +1080,42 @@ def drain(proc: subprocess.Popen) -> str:
 
 def print_log(r: Result, out=sys.stdout) -> None:
     """One step's output as one log group, whole: steps end on several threads."""
+    lines = r.output.rstrip("\n").split("\n")
+    depth = 0
+    # Fail-fast can kill a child while its test group is open. Close those groups inside
+    # the step so later verdict annotations still belong to the runner's outer log.
+    for i, line in enumerate(lines):
+        if line.startswith(("::group::", "##[group]")):
+            depth += 1
+        elif line in ("::endgroup::", "##[endgroup]"):
+            if depth:
+                depth -= 1
+            else:
+                lines[i] = f"ci/run: unmatched group closer {line}"
+    lines.extend(["::endgroup::"] * depth)
+    output = "\n".join(lines)
     with LOG_LOCK:
-        print(f"::group::{r.step.name}\n{r.output.rstrip(chr(10))}\n::endgroup::", file=out, flush=True)
+        print(f"::group::{r.step.name}\n{output}\n::endgroup::", file=out, flush=True)
+
+
+# A red step whose output carries no annotation of its own reads as "step X exited 1" alone, and land-judge cannot
+# judge it: cmux#78989 (run 48636558643, 2026-12-10) failed workflow-twins on a plain-text twin mismatch, and its log
+# "names no failing test". red_cause names the first failing test (unittest FAIL:/ERROR:, pytest FAILED, a Rust
+# panic), else the last line the step printed. A step that annotated its own red (::error) names it already.
+RED_TEST = re.compile(r"^(?:(?:FAIL|ERROR): \S|FAILED \S|thread '.*' panicked at|test \S+ \.\.\. FAILED$|error(?:\[E\d+\])?: )")
+RED_NOISE = re.compile(r"^(?:-+|=+|OK|Ran \d+ tests? in .*|FAILED \(.*\)|::(?:end)?group::.*|\.+[sxEF.]*)$")
+
+
+def red_cause(output: str) -> str:
+    """The line that names why a red step failed, for its annotation; empty when the step annotated it itself."""
+    lines = [l.strip() for l in (output or "").splitlines() if l.strip()]
+    if any(l.startswith(("::error", "##[error]")) for l in lines):
+        return ""
+    hit = next((l for l in lines if RED_TEST.match(l)), None)
+    if hit is None:
+        hit = next((l for l in reversed(lines) if not RED_NOISE.match(l)), "")
+    hit = hit.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    return hit if len(hit) <= 300 else hit[:297] + "..."
 
 
 def report(results: list[Result], job: str, out=sys.stdout, logs: bool = True) -> str:
@@ -1059,6 +1132,9 @@ def report(results: list[Result], job: str, out=sys.stdout, logs: bool = True) -
             what = f"ran past its {r.step.timeout} s" if r.code is None else f"exited {r.code}"
             note = "" if r.step.blocks else " (advisory: never blocks)"
             print(f"::{level} title={r.step.title or r.step.name}::step {r.step.name} {what}{note}; see its log group", file=out)
+            why = red_cause(r.output)
+            if why:
+                print(f"::{level} title={r.step.name} failed at::{why}", file=out)
         rows.append(f"| {r.step.name} | {'yes' if r.step.blocks else 'no'} | {r.step.klass} | {result} | {r.seconds:.1f} |")
     return "\n".join(rows) + "\n"
 
@@ -1227,8 +1303,10 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             workers: int | None = None, only: list[str] | None = None, store: StepResults | None = None,
             root: Path = ROOT, pr_scope: bool = False, tier: str = "full", tools_only: bool = False,
             alone_on_red: bool = False, strict: bool = False, alone_deadline: float | None = None,
-            alone_turn: int = 0, fail_fast: bool = False, shard: tuple[int, int] | None = None) -> int:
-    names = route(table, paths, label, pr_scope=pr_scope, tier=tier).get(job, [])
+            alone_turn: int = 0, fail_fast: bool = False, shard: tuple[int, int] | None = None,
+            named_step: str | None = None) -> int:
+    names = ([named_step] if named_step is not None
+             else route(table, paths, label, pr_scope=pr_scope, tier=tier).get(job, []))
     if shard is not None:
         index, count = shard
         owner = shard_of(table, job, count)
@@ -1268,6 +1346,10 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
     with tempfile.TemporaryDirectory(prefix="ci-tools-", dir=os.environ.get("RUNNER_TEMP") or None,
                                      ignore_cleanup_errors=True) as tools:
         env = step_env(os.environ, tools)
+        if named_step is None:
+            env.pop("CI_STEP_NAMED", None)
+        else:
+            env["CI_STEP_NAMED"] = named_step
         # The change's paths, one a line, for a step whose own router is finer than path globs (a web subarea):
         # unset when the change is unknown, which a step reads as "everything changed".
         env.pop("CI_PATHS_FILE", None)
@@ -1471,17 +1553,8 @@ def run_named_step(table: Table, name: str, out=sys.stdout, workers: int | None 
         return 2
     label = step.labels[0] if step.labels else None
     print(f"ci/run step: {name} (job {step.job}{', label ' + label if label else ''})", file=out, flush=True)
-    # The step sees its own name in CI_STEP_NAMED, so a step that runs only by name can tell this run from a routed one.
-    before = os.environ.get("CI_STEP_NAMED")
-    os.environ["CI_STEP_NAMED"] = name
-    try:
-        return run_job(table, step.job, None, label, out=out, workers=workers, only=[name], store=None, root=root,
-                       tier="full", alone_on_red=True, strict=True)
-    finally:
-        if before is None:
-            os.environ.pop("CI_STEP_NAMED", None)
-        else:
-            os.environ["CI_STEP_NAMED"] = before
+    return run_job(table, step.job, None, label, out=out, workers=workers, store=None, root=root,
+                   alone_on_red=True, strict=True, named_step=name)
 
 
 def read_paths(path: str | None) -> list[str] | None:

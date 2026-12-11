@@ -17,7 +17,7 @@ fn the_audit_keeps_only_a_plain_delivery_id_of_the_relays_output() {
 #[test]
 fn a_slow_relay_lookup_is_unknown_not_no_such_session() {
     let dir = tempfile::tempdir().unwrap();
-    let cache = dir.path().join(crate::cli::ls_far::CACHE_FILE);
+    let cache = dir.path().join(crate::ls_far::CACHE_FILE);
     let row = json!({"peer": "far", "sessionId": "s1", "name": "far/worker"});
     // No kept listing and a relay that runs out: unknown, with the reason.
     let slow = lookup("far/worker", &cache, "lane-gh", 1_000, || {
@@ -45,7 +45,7 @@ fn a_slow_relay_lookup_is_unknown_not_no_such_session() {
 #[test]
 fn a_relay_that_missed_before_is_not_waited_on_again() {
     let dir = tempfile::tempdir().unwrap();
-    let cache = dir.path().join(crate::cli::ls_far::CACHE_FILE);
+    let cache = dir.path().join(crate::ls_far::CACHE_FILE);
     std::fs::write(cache.with_file_name("relay-ls-cache.missed"), "1000").unwrap();
     let answer = lookup("far/worker", &cache, "lane-gh", 2_000, || panic!("relay read"));
     assert!(matches!(answer, Lookup::Unknown(_)), "{answer:?}");

@@ -20,7 +20,8 @@ import subprocess
 import sys
 import time
 
-from build_metrics import command_output
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from build_metrics import command_output  # noqa: E402
 
 
 SCHEMA = "cmux-next-swiftpm-build/v1"
@@ -388,7 +389,7 @@ def with_cpu_budget(command: list[str], budget: int | None) -> list[str]:
     """`swift build` or `swift test` with --jobs of the budget, unless the command already sets its jobs.
 
     Uncapped, SwiftPM starts one compile task per core of the host whatever it shares the host with: on
-    2026-11-23 two generated-files builds held cmuxs-mac-mini-6 (14 cores) at a load of 261 beside jobs
+    2026-11-23 two generated-files builds held one 14-core mini at a load of 261 beside jobs
     capped at 3 to 6. swift-test-debug-info.sh passes the same --jobs for the suite steps.
     """
     if budget is None or command[:1] != ["swift"] or command[1:2] not in (["build"], ["test"]):

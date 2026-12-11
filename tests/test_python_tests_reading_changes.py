@@ -128,12 +128,15 @@ class ReadsSelectTests(unittest.TestCase):
 
     def test_the_map_is_built_where_it_is_used_never_committed(self) -> None:
         """Leo, 2026-10-21: "don't commit generatable files". The committed copy drifted on every base merge and
-        refused the pull request until someone ran --write by hand (cmux#75659 three times in six hours)."""
-        tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", STEP_INPUTS],
+        refused the pull request until someone ran --write by hand (cmux#78782, cmux#78641)."""
+        import python_tests_reading_changes as step
+        tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--", step.INPUTS],
                                  capture_output=True, text=True, check=True).stdout
-        self.assertEqual(tracked, "", f"{STEP_INPUTS} is built by ci_steps.load; take it out of git")
-        ignored = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", "--no-index", STEP_INPUTS])
-        self.assertEqual(ignored.returncode, 0, f"{STEP_INPUTS} (--write's output) belongs in .gitignore")
+        self.assertEqual(tracked, "", f"{step.INPUTS} is built by ci_steps.load; take it out of git")
+        readers = sorted(p.name for p in (ROOT / ".github" / "workflows").glob("*.yml") if step.INPUTS in p.read_text())
+        self.assertEqual(readers, [], f"{step.INPUTS} is built by ci_steps.load; no workflow checks it out")
+        ignored = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", "--no-index", step.INPUTS])
+        self.assertEqual(ignored.returncode, 0, f"{step.INPUTS} (--write's output) belongs in .gitignore")
 
     def test_a_step_with_no_inputs_of_its_own_still_routes_by_the_file(self) -> None:
         import ci_steps

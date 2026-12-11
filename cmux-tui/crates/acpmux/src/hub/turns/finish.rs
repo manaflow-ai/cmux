@@ -62,7 +62,9 @@ impl Hub {
         let carried_to = || {
             carried_next.map(|n| {
                 let live = session.turn().filter(|t| t.turn_id == n.next.turn_id);
-                n.record(live.map_or(n.next.control, |t| t.control))
+                let (control, device) =
+                    live.map_or((n.next.control, n.next.device.clone()), |t| (t.control, t.device));
+                n.record(control, self.recorded_device(control, device.as_deref()))
             })
         };
         session.queue_moved.notify_waiters();
@@ -178,6 +180,14 @@ impl Hub {
                 let text = h.get("text").and_then(Value::as_str).unwrap_or("");
                 let text =
                     if text.is_empty() { "the harness reported an error" } else { text }.to_owned();
+                let text = match super::super::turn_retry::http_status(
+                    h.get("code").unwrap_or(&Value::Null),
+                ) {
+                    Some(status) if !text.contains(&status.to_string()) => {
+                        format!("{text} (HTTP {status})")
+                    }
+                    _ => text,
+                };
                 let data = json!({"errorSource": h.get("source"), "errorCode": h.get("code"), "stopReason": v.get("stopReason")});
                 Some(RpcError::new(-32000, text).with_data(data))
             }
@@ -374,9 +384,17 @@ impl Hub {
             if signed_out || crate::recovery::auth_kind(&e.message).is_some() {
                 let harness = session.read_meta(|m| m.harness.clone());
                 self.pool_evict_harness(&harness);
+                // The account the chat ran on shows `expired` on every surface
+                // (`account_lifecycle.rs`), not only in this chat.
+                let kind = crate::recovery::auth_kind(&e.message)
+                    .unwrap_or(crate::recovery::kind::AUTH_SIGNED_OUT);
+                self.note_account_auth(session, Some((kind.to_owned(), e.message.clone())));
             }
             // After the agent's own reason: its fallback could not take the turn, and why.
             super::fallback_start::say_fallback(e);
+        } else if crate::account_lifecycle::Registry::global().any_expired() {
+            // A turn that worked clears its account's refusal.
+            self.note_account_auth(session, None);
         }
         let mut git = super::turn_git::turn_git(session).await;
         // The folder as this turn left it, for a rewind or a fork (`turn_checkpoint.rs`; off by

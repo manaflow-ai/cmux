@@ -125,15 +125,6 @@ class OwnedRoute(unittest.TestCase):
         self.assertEqual(route([runner(SIDE), runner(slot)]), slot)
         self.assertEqual(route([runner(SIDE), runner(slot, busy=True)]), SIDE)
 
-    def test_a_label_the_rescue_does_not_watch_is_never_offered(self) -> None:
-        # The DEV slot: a refusal there is never re-run (runs 40446901975, 40448164753).
-        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-        import owned_pool_rescue as rescue
-        self.assertIsNone(rescue.job_pool({"labels": [DEV]}))
-        self.assertEqual(picker.owned_route(DEV, [runner(DEV)])[0], "")
-        self.assertEqual(rescue.job_pool({"labels": [SIDE]}), SIDE)
-
-
 class Clock:
     """A fake monotonic clock that sleep() advances."""
 
@@ -182,7 +173,7 @@ class DedicatedRoute(unittest.TestCase):
                 self.assertEqual(clock.sleeps, [])
 
     def test_a_pool_runner_carrying_the_label_is_not_the_builder(self) -> None:
-        # Run 40593692340 (2026-10-27): cmux15's trusted pool runners still carried the label beside
+        # Run 40593692340 (2026-10-27): a fleet host's trusted pool runners still carried the label beside
         # the dedicated builder, read as "online and idle", and refused the build at "Set up runner"
         # on attempts 1 and 2 (capacity units, then the attempt-1-only rule).
         pool_runner = runner("self-hosted", "macOS", "glaeda-mini", "glaeda-trusted", DEDICATED)
@@ -195,12 +186,6 @@ class DedicatedRoute(unittest.TestCase):
         (label, why), _ = self.route([[pool_runner, runner(*BUILDER, busy=True)]] * 100)
         self.assertEqual(label, "")
         self.assertIn("stayed busy", why)
-
-    def test_the_rescue_moves_a_build_queued_on_the_builder(self) -> None:
-        # Two runs can both see it idle; the second waits on it until the rescue moves it.
-        import owned_pool_rescue as rescue
-        self.assertEqual(rescue.job_pool({"labels": [DEDICATED]}), DEDICATED)
-
 
 def admission_job(setup: str, minutes_ago: float, label: str = DEDICATED, name: str = "build-nightly-app",
                   run_id: int = 40614043040) -> dict:

@@ -806,7 +806,7 @@ class Place(unittest.TestCase):
         def outputs(promote_busy: bool | None, **extra: str) -> dict:
             runners = [side]
             if promote_busy is not None:
-                runners.append({"name": "cmux14-glaeda", "status": "online", "busy": promote_busy,
+                runners.append({"name": "cmux74-glaeda", "status": "online", "busy": promote_busy,
                                 "labels": [{"name": label} for label in
                                            ("self-hosted", "glaeda-promote-trusted-std-xcode-26.6", PROMOTE)]})
             with tempfile.TemporaryDirectory() as tmp:
@@ -832,10 +832,10 @@ class Place(unittest.TestCase):
     def test_dedicated_nightly_builder_gets_release_compile_before_blacksmith(self):
         side = {"name": "side-mini", "status": "online", "busy": True,
                 "labels": [{"name": label} for label in ("self-hosted", "glaeda-light-xcode-26.6", SIDE)]}
-        dedicated = {"name": "cmux22", "status": "online", "busy": False,
+        dedicated = {"name": "cmux82", "status": "online", "busy": False,
                      "labels": [{"name": label} for label in
                                 ("self-hosted", "glaeda-trusted-light-xcode-26.6",
-                                 "glaeda-runner-cmux22-nightly-next", "glaeda-trusted-next-nightly")]}
+                                 "glaeda-runner-cmux82-nightly-next", "glaeda-trusted-next-nightly")]}
 
         def run(busy: bool):
             dedicated_copy = {**dedicated, "busy": busy}
@@ -850,7 +850,7 @@ class Place(unittest.TestCase):
                                        GITHUB_OUTPUT=str(output), CASCADE_RUNS=" release-compile ",
                                        PROMOTE_LABEL=PROMOTE,
                                        NIGHTLY_POOL="glaeda-trusted-light-xcode-26.6",
-                                       NIGHTLY_RUNNER="glaeda-runner-cmux22-nightly-next"))
+                                       NIGHTLY_RUNNER="glaeda-runner-cmux82-nightly-next"))
                 return dict(line.split("=", 1) for line in output.read_text().splitlines())
 
         ready = run(False)
@@ -1532,7 +1532,7 @@ class Wiring(unittest.TestCase):
         self.assertNotIn("CI_NIGHTLY_NEXT_TRUSTED_RUNNER", env_of(self.jobs["release-compile"])["CMUX_NEXT_RUNNER"])
 
     NIGHTLY_POOL = "glaeda-trusted-light-xcode-26.6"
-    NIGHTLY_RUNNER = "glaeda-runner-cmux22-nightly-next"
+    NIGHTLY_RUNNER = "glaeda-runner-cmux82-nightly-next"
 
     # The events release-compile runs on: a push to either branch, a dispatch, and a same-repo or fork pull request.
     EVENTS = (("push", "refs/heads/feat-cmux-next", False), ("push", "refs/heads/main", False),
@@ -2652,6 +2652,9 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         # Counts the decisions a fresh Mac's first launch shows (#70435): a clean VM with no Claude Code, no Codex and
         # no cmux state. An owned side-lane Mac has all three, and the walk reads one as "not judged", never a count.
         "first-run-decisions-check.yml walk: runs-on[0]",
+        # smoke-26 is the Stable DMG's UI test on macOS 26 and refuses any other OS. The owned side lane is the
+        # macOS 27 Xcode 27.2 pool, so Blacksmith macOS 26 is the only macOS 26 there is (run 48235870162).
+        "stable-next.yml smoke-26: runs-on[0]",
         # The AX driver's Accessibility grant takes root, which the owned mac-gui hosts lack (#68684, run 46308821592).
         "screen-share-remote-commands-timing.yml viewer: runs-on[0]",
         "cmux-next-dev-daily.yml sign: runs-on[0]",

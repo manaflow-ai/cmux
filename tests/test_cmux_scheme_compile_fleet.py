@@ -26,7 +26,8 @@ def load(name, rel):
     return mod
 
 
-reader = load("fleet_compile_result", "scripts/ci/fleet_compile_result.py")
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import fleet_compile_result as reader  # noqa: E402
 parity = load("app_bundle_parity", "scripts/ci/app_bundle_parity.py")
 SHA = "a" * 40
 

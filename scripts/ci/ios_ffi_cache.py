@@ -101,7 +101,9 @@ import time
 SCHEMA = "ios-ffi-v2"  # v2: the key is the sha256 of a component manifest the fleet store accepts
 COMPONENT = "ios-ffi"  # the fleet store's name for this entry (hq build-fleet components.go)
 FLEET_NAMESPACE = "dev"
-DEFAULT_CONTROLLER = "http://100.89.225.106:18765"
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import fleet_config  # noqa: E402
+DEFAULT_CONTROLLER = fleet_config.controller()  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 EXPORT_DIR = "component-outputs"  # under $CI_JOB_DIR: the worker publishes what a step leaves here
 XCF_TAR = "CmuxMobileLinkFFI.xcframework.tar"
 SWIFT_FILE = "CmuxMobileLinkFFI.swift"
@@ -354,7 +356,12 @@ def install(src, dst):
         dst.unlink()
     dst.parent.mkdir(parents=True, exist_ok=True)
     if src.is_dir():
-        shutil.copytree(src, dst, symlinks=True)
+        # One clonefile(2) where the cache and the checkout share a volume (Leo, 2026-12-09: "an APFS clone / we
+        # should do this a lot more than we have"); a copy elsewhere.
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+        import apfs_clone
+        if not apfs_clone.clone_directory(src, dst):
+            shutil.copytree(src, dst, symlinks=True)
     else:
         shutil.copy2(src, dst)
 

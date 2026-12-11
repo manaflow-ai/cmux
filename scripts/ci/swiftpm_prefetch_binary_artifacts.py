@@ -17,8 +17,8 @@ downloads nothing.
 Which artifacts: the package's own manifest and every local path dependency, evaluated with `swift package
 dump-package` (manifests build URLs at evaluation time, so a text scan would miss them), plus every remote pin
 in the root Package.resolved, whose manifests are read at the pinned revision with a one-commit, blob-less git
-fetch. A pin's result is kept in the store by location and revision (a revision never changes), so a warm run
-does not touch the network.
+fetch if they aren't already in the Xcode checkout given by CMUX_SWIFTPM_PIN_CHECKOUTS. A pin's result is kept
+in the store by location and revision (a revision never changes), so a warm run does not touch the network.
 
 Trust: `dump-package` evaluates the snapshot's own manifests, which the command evaluates a moment later in
 the same job anyway (contents: read, no secrets), so this adds no reach; the store only ever serves a file
@@ -28,7 +28,7 @@ Owned Macs (glaeda runners): every runner slot on a mini runs as one user, so al
 (~/Library/Caches/org.swift.swiftpm). On a cache miss SwiftPM downloads the artifact and copies it in at its
 cache name, and a second SwiftPM that missed the same URL at the same moment fails with "failed downloading
 '<url>' ... /artifacts/<name> already exists in file system" (cmux#43892's daemon test, six artifacts new to
-cmux11s-mac-mini, 2026-11-15). Seeded first, SwiftPM only reads the cache ("Fetching binary artifact ...
+a fleet mini, 2026-11-15). Seeded first, SwiftPM only reads the cache ("Fetching binary artifact ...
 from cache"): each file goes in with an atomic rename, and an exclusive lock on the store (.seed.lock) makes
 jobs starting together download each artifact once, the later ones waiting and then linking the store's
 copy. The cache stays the host's own and warm; nothing is per runner. The Mac store defaults to MAC_STORE,
@@ -258,23 +258,46 @@ def dump_package(path: Path, swift: str = "swift", env: dict[str, str] | None = 
     return json.loads(done.stdout)
 
 
-def pin_manifests(location: str, revision: str, into: Path) -> None:
-    """Write the pin's root Package*.swift files at `revision` into `into` (one-commit, blob-less fetch)."""
-    git = ["git", "-C", str(into)]
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0",
-               GIT_HTTP_LOW_SPEED_LIMIT=os.environ.get("GIT_HTTP_LOW_SPEED_LIMIT", GIT_HTTP_LOW_SPEED_LIMIT),
-               GIT_HTTP_LOW_SPEED_TIME=os.environ.get("GIT_HTTP_LOW_SPEED_TIME", GIT_HTTP_LOW_SPEED_TIME))
-    subprocess.run(git + ["init", "-q"], check=True, env=env, timeout=60)
-    subprocess.run(git + ["fetch", "-q", "--depth=1", "--filter=blob:none", "--no-tags", location, revision],
-                   check=True, env=env, timeout=600, capture_output=True)
-    names = subprocess.run(git + ["ls-tree", "--name-only", "FETCH_HEAD"], check=True, env=env, timeout=120,
+def pin_manifest_blobs(git: list[str], ref: str, env: dict[str, str], *, local_timeout: int = 0) -> dict[str, bytes]:
+    names = subprocess.run(git + ["ls-tree", "--name-only", ref], check=True, env=env, timeout=local_timeout or 120,
                            capture_output=True, text=True).stdout.split()
     manifests = [name for name in names if MANIFEST.fullmatch(name)]
     if "Package.swift" not in manifests:
-        raise RuntimeError(f"{location}@{revision} has no Package.swift")
-    for name in manifests:
-        body = subprocess.run(git + ["show", f"FETCH_HEAD:{name}"], check=True, env=env, timeout=300,
-                              capture_output=True).stdout
+        raise ValueError(f"{ref} has no Package.swift")
+    return {name: subprocess.run(git + ["show", f"{ref}:{name}"], check=True, env=env, timeout=local_timeout or 300,
+                                 capture_output=True).stdout for name in manifests}
+
+
+def checkout_pin_manifest_blobs(location: str, revision: str) -> dict[str, bytes] | None:
+    checkouts = os.environ.get("CMUX_SWIFTPM_PIN_CHECKOUTS")
+    name = location.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+    if not checkouts or name in ("", ".", "..") or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", revision):
+        return None
+    checkout = Path(checkouts) / name
+    if not (checkout / ".git").exists():
+        return None
+    # Read immutable objects, even when the checkout is dirty or at a different commit. A partial
+    # checkout with a missing object takes the same authenticated fetch as a missing checkout.
+    env = dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1", GIT_TERMINAL_PROMPT="0")
+    try:
+        return pin_manifest_blobs(["git", "-C", str(checkout)], revision, env, local_timeout=5)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def pin_manifests(location: str, revision: str, into: Path) -> None:
+    """Write the exact pin's root Package*.swift files into `into`."""
+    blobs = checkout_pin_manifest_blobs(location, revision)
+    if blobs is None:
+        git = ["git", "-C", str(into)]
+        env = dict(os.environ, GIT_TERMINAL_PROMPT="0",
+                   GIT_HTTP_LOW_SPEED_LIMIT=os.environ.get("GIT_HTTP_LOW_SPEED_LIMIT", GIT_HTTP_LOW_SPEED_LIMIT),
+                   GIT_HTTP_LOW_SPEED_TIME=os.environ.get("GIT_HTTP_LOW_SPEED_TIME", GIT_HTTP_LOW_SPEED_TIME))
+        subprocess.run(git + ["init", "-q"], check=True, env=env, timeout=60)
+        subprocess.run(git + ["fetch", "-q", "--depth=1", "--filter=blob:none", "--no-tags", location, revision],
+                       check=True, env=env, timeout=600, capture_output=True)
+        blobs = pin_manifest_blobs(git, "FETCH_HEAD", env)
+    for name, body in blobs.items():
         (into / name).write_bytes(body)
 
 
@@ -543,7 +566,7 @@ def install_built_zip(url: str, blob: Path, checksum: str, cache: Path, store: P
     (nightly-app-ffi-tip-pin.sh's from-source CCmuxAppFFI) can come from nowhere else. The nightly Release build
     resolves with -packageCachePath BUILD_ROOT/.spm-cache/.package-cache, whose artifacts/ is not SwiftPM's default
     cache, so a zip seeded only into the default cache was never read and SwiftPM fetched the release URL: 404
-    (nightly-next run 47487073551, cmux30, 2026-12-05). `seed` reads the store before it downloads anything.
+    (nightly-next run 47487073551, a fleet mini, 2026-12-05). `seed` reads the store before it downloads anything.
     """
     if not re.fullmatch(r"[0-9a-f]{64}", checksum):
         raise ValueError(f"checksum is not 64 hex chars: {checksum}")
