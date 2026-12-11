@@ -29,10 +29,15 @@ runs:
         digest="$(shasum -a 256 "$app" | awk '{print $1}')"
         # The step's workspace and the upload's lane are one name, so only this run's step reads the bytes.
         lane="https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+        client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
+        if ! [[ -x "$client" ]]; then
+          echo "::warning title=signer shadow::fleet client missing ($client); skipping"
+          exit 0
+        fi
         started=$(date +%s)
-        "$CMUX_CI_CLIENT" artifact-put --file "$app" --sha256 "$digest" --lane "$lane"
+        "$client" artifact-put --file "$app" --sha256 "$digest" --lane "$lane"
         echo "signer shadow: uploaded sha256:$digest in $(( $(date +%s) - started )) s"
-        "$CMUX_CI_CLIENT" run --class light --os macos --repo "$GITHUB_REPOSITORY" --ref "$REF" \
+        "$client" run --class light --os macos --repo "$GITHUB_REPOSITORY" --ref "$REF" \
           --script scripts/ci/nightly-sign-shadow.sh --input "prepared-app=sha256:$digest" --workspace "$lane" \
           --key "nightly-sign-shadow-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-${digest:0:12}" --submit-only | tee "$RUNNER_TEMP/signer-shadow.json"
         echo "### Signer shadow submitted: $(cat "$RUNNER_TEMP/signer-shadow.json")" >> "$GITHUB_STEP_SUMMARY"
