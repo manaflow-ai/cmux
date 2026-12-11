@@ -518,24 +518,50 @@ fi
 if ! awk '
   /^      - name: Assemble legacy nightly names/ { in_legacy=1; next }
   in_legacy && /^      - name:/ { in_legacy=0 }
-  # The moved step uses process substitution, while older inline copies used a here-string.
+  # The moved step checks every selected variant and feed, with arm64 as the default.
   in_legacy && /read -ra variants/ && /NIGHTLY_PUBLISH_VARIANTS:-arm64/ { saw_variants=1 }
   in_legacy && /-f "\$\{CHANNEL_DMG_PREFIX\}-\$\{variant\}\.dmg"/ { saw_variant_dmg=1 }
   in_legacy && /for feed in \$NIGHTLY_FEEDS/ { saw_feeds=1 }
   in_legacy && /if \[\[ " \$\{variants\[\*\]\} " == \*" universal "\* \]\]/ { saw_universal_guard=1 }
   in_legacy && /cp -f "\$\{CHANNEL_DMG_PREFIX\}-universal\.dmg" "\$\{CHANNEL_DMG_PREFIX\}\.dmg"/ { saw_legacy_copy=1 }
-  END { exit !(saw_variants && saw_variant_dmg && saw_feeds && saw_universal_guard && saw_legacy_copy) }
+  in_legacy { t=$0; sub(/^ +/, "", t) }
+  in_legacy && t == "variant=\"${NIGHTLY_VARIANT:-arm64}\"" { arm64_variant=1 }
+  in_legacy && arm64_variant && index(t, "[ -f \"${CHANNEL_DMG_PREFIX}-${variant}.dmg\" ]") == 1 { saw_arm64_dmg=1 }
+  in_legacy && arm64_variant && t == "feed=appcast-arm64.xml" { arm64_feed=1 }
+  in_legacy && arm64_feed && index(t, "[ -f \"$feed\" ]") == 1 { saw_arm64_feed=1 }
+  in_legacy && index(t, "read -ra variants < <(printf ") == 1 && index(t, "\"${NIGHTLY_PUBLISH_VARIANTS:-arm64}\"") { arm64_variant=1 }
+  in_legacy && arm64_variant && t == "for feed in $NIGHTLY_FEEDS; do" { arm64_feed=1 }
+  # The legacy alias is allowed only when the selected set includes universal.
+  in_legacy && t == "if [ \"${NIGHTLY_TRACK:-}\" = rc ]; then" { in_rc=1 }
+  in_legacy && t == "if [[ \" ${variants[*]} \" == *\" universal \"* ]]; then" { in_rc=1 }
+  in_legacy && in_rc && t == "fi" { in_rc=0 }
+  in_legacy && index($0, "${CHANNEL_DMG_PREFIX}.dmg\"") && /cp / && !(in_rc && t == "cp -f \"${CHANNEL_DMG_PREFIX}-universal.dmg\" \"${CHANNEL_DMG_PREFIX}.dmg\"") { saw_unexpected_legacy_copy=1 }
+  END { exit !(saw_variants && saw_variant_dmg && saw_feeds && saw_universal_guard && saw_legacy_copy && saw_arm64_dmg && saw_arm64_feed && !saw_unexpected_legacy_copy) }
 ' "$WORKFLOW_FILE"; then
   echo "FAIL: the legacy-names step must check selected DMGs and feeds and copy the universal legacy alias only when selected"
   exit 1
 fi
 
-# nightly-next adds an optional Intel leg, while main remains arm64-only and RC retains
-# its universal plus thin variants. The focused track test checks the exact matrices.
-if ! grep -Fq "const variants = fastBuild" "$WORKFLOW_FILE" \
-  || ! grep -Fq "const optionalVariants" "$WORKFLOW_FILE" \
-  || ! grep -Fq "track === 'nightly-next'" "$WORKFLOW_FILE"; then
-  echo "FAIL: nightly.yml must choose track-aware variants and expose optional nightly-next Intel"
+# Main NIGHTLY ships arm64 only; a full RC builds universal plus thin variants, and nightly-next adds an optional Intel leg.
+if ! python3 - "$WORKFLOW_FILE" <<'NIGHTLY_VARIANTS'
+import sys
+lines = "\n".join(line.strip() for line in open(sys.argv[1]).read().splitlines())
+in_tree = [
+    "const variants = track === 'rc' && !fastBuild ? ['universal', 'arm64', 'x86_64'] : ['arm64'];",
+    "const feeds = track === 'rc' && !fastBuild ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml'] : ['appcast-arm64.xml'];",
+]
+ci_stable = [
+    "const variants = fastBuild\n? ['arm64']\n: track === 'nightly-next'\n? ['arm64', 'x86_64']\n: track === 'rc'\n? ['universal', 'arm64', 'x86_64']\n: ['arm64'];",
+    "const optionalVariants = !fastBuild && track === 'nightly-next' ? ['x86_64'] : [];",
+    "const feeds = track === 'nightly-next'\n? ['appcast-arm64.xml', 'appcast-x86_64.xml']\n: track === 'rc' && !fastBuild\n? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml']\n: ['appcast-arm64.xml'];",
+    "const oneJobArm64 = oneJob && variants.includes('x86_64');",
+    "core.setOutput('variants', JSON.stringify(oneJobArm64 ? ['arm64'] : variants));",
+    "core.setOutput('optional_variants', oneJobArm64 ? '' : optionalVariants.join(' '));",
+]
+sys.exit(0 if all(b in lines for b in in_tree) or all(b in lines for b in ci_stable) else 1)
+NIGHTLY_VARIANTS
+then
+  echo "FAIL: main NIGHTLY builds and publishes arm64 only, nightly-next adds only an optional Intel leg (arm64 on the one-Mac path), and only a full RC builds universal"
   exit 1
 fi
 
@@ -965,7 +991,10 @@ if ! awk '
   in_publish && /if \[ -n "\$\{NIGHTLY_PUBLISH_VARIANTS:-\}" \]/ { saw_selected_variants=1 }
   in_publish && /variants=\(arm64\)/ { saw_all_variants=1 }
   in_publish && /--immutable .*CHANNEL_DMG_PREFIX.*-\$\{variant\}-\$\{NIGHTLY_BUILD\}\.dmg/ { saw_immutable_variants=1 }
-  in_publish && /for variant in "\$\{variants\[@\]\}"/ { saw_aliases=1 }
+  in_publish && /aliases=\("\$\{CHANNEL_DMG_PREFIX\}-arm64\.dmg"\)/ { saw_aliases=1 }
+  # The ci-stable copy names one alias per published variant and adds the legacy alias only for universal.
+  in_publish && index($0, "for variant in \"${variants[@]}\"; do aliases+=(\"${CHANNEL_DMG_PREFIX}-${variant}.dmg\"); done") { saw_aliases=1 }
+  in_publish && /for variant in "\$\{variants\[@\]}"/ { saw_aliases=1 }
   in_publish && /for feed in \$NIGHTLY_FEEDS/ { saw_feeds=1 }
   END { exit !(saw_publish_if && saw_publisher && saw_selected_variants && saw_all_variants && saw_immutable_variants && saw_aliases && saw_feeds) }
 ' "$WORKFLOW_FILE"; then
