@@ -264,6 +264,7 @@ on:
       - scripts/cmux-next/build-acpmux.sh
       - scripts/ci/run-xcodebuild-with-diagnostics.sh
       - scripts/ci/github-egress-direct.sh
+      - scripts/ci/swiftpm-binary-module-guard.sh
       - scripts/ci/github-egress-run.sh
       - scripts/ci/reset-stale-submodules.sh
       - scripts/ci/git_fetch_retry.py
@@ -679,6 +680,7 @@ on:
       - scripts/cmux-next/build-acpmux.sh
       - scripts/ci/run-xcodebuild-with-diagnostics.sh
       - scripts/ci/github-egress-direct.sh
+      - scripts/ci/swiftpm-binary-module-guard.sh
       - scripts/ci/github-egress-run.sh
       - scripts/ci/reset-stale-submodules.sh
       - scripts/ci/git_fetch_retry.py
