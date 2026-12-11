@@ -927,6 +927,10 @@ def build_env(p, state) -> dict:
     env["CARGO_TARGET_DIR"] = str(p["cargo"])
     env.update(TRY_PROFILE_ENV)
     env["CMUX_LIVE_CODE_DERIVED_DATA"] = str(p["dd"])
+    # Same-tree daemons (pin-cmux-tui.sh) kept once per Mac by tree key, outside any checkout: each slot fetched its
+    # own ~420 MB copy into its checkout's cmux-tui/target, which disk hygiene removes, at 7 MB/s from files.cmux.com
+    # on the office Macs (cmuxs-mac-mini-6:b 2026-12-11: 530 s of a 734 s one-line Swift push).
+    env.setdefault("CMUX_TUI_TREE_STORE", str(TREE_STORE))
     env["CMUX_TUI_TREE_WAIT_SECONDS"] = "0"
     # The ghostty CLI helper's own zig build is not part of what a try needs, and fails with a zig older than the pin.
     env.setdefault("CMUX_SKIP_ZIG_BUILD", "1")
@@ -970,6 +974,19 @@ def low_priority(argv: list[str], state: dict | None = None) -> list[str]:
 
 
 CAS_ROOT = Path(os.environ.get("LOOP_CAS_ROOT", "/Users/Shared/cmux-warm/cas"))
+TREE_STORE = Path(os.environ.get("LOOP_TREE_STORE") or Path.home() / "Library/Caches/cmux-warm/tui-tree")
+TREE_KEEP = max(1, int(os.environ.get("LOOP_TREE_KEEP", "6")))
+
+
+def trim_tree_store(report: list) -> None:
+    """Keep the TREE_KEEP most recently used same-tree daemon sets in TREE_STORE (about 420 MB each)."""
+    if not TREE_STORE.is_dir():
+        return
+    trees = sorted((d for d in TREE_STORE.iterdir() if d.is_dir() and not d.name.startswith(".")),
+                   key=lambda d: d.stat().st_mtime, reverse=True)
+    for d in trees[TREE_KEEP:]:
+        if not held(d):
+            drop(d, f"same-tree daemons past the newest {TREE_KEEP}", report)
 
 
 def slot_cas(p) -> Path:
@@ -1718,6 +1735,18 @@ def wait_healthy(p, slot: str, deadline_s: float = 120) -> dict:
     return h
 
 
+PATCH_LINE = re.compile(r"^patch\.py: (.+?\.dylib) lookup_s=")
+
+
+def patch_name(line: str) -> str:
+    """The patch's file stem from patch.py's summary line. Its path holds a space on every slot Mac (the side
+    instance lives under ~/Library/Application Support/cmux-side), so a whitespace split named every patch
+    "Application", the app's `applied patch-....dylib` line never matched, and every Swift push fell back to the
+    full rebuild after 30 s (cmuxs-mac-mini-6:b 2026-12-11: the patch applied in 236 ms, the push took 734 s)."""
+    m = PATCH_LINE.match(line)
+    return Path(m.group(1)).stem if m else Path(line.split()[1]).stem
+
+
 def swift_patch(p, state, files: list[str]) -> dict:
     live = side_live_dir(p, state)
     log_path = live / "live-code.log"
@@ -1728,7 +1757,7 @@ def swift_patch(p, state, files: list[str]) -> dict:
     line = next((l for l in (res.stdout + res.stderr).splitlines() if l.startswith("patch.py: ") and "total_s=" in l), "")
     if res.returncode != 0 or not line:
         return {"ok": False, "why": "compile: " + "\n".join((res.stderr or res.stdout).splitlines()[-15:])}
-    name = Path(line.split()[1]).stem
+    name = patch_name(line)
     end = time.monotonic() + 30
     while time.monotonic() < end:
         text = log_path.read_text(errors="replace")[before:] if log_path.is_file() else ""
@@ -2851,6 +2880,7 @@ def trim_disk(slots: list) -> dict:
                 budget_profile(p, report)
                 trim_cargo(p, report)
     trim_cas(report)
+    trim_tree_store(report)
     trim_tries(slots, report)
     free = free_gb()
     if free < DISK_FLOOR_GB:
