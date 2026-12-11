@@ -7131,6 +7131,9 @@ jobs:
           GH_TOKEN_SPARES: *pool-spares-5
           # Why: docs/ci/nightly-workflow-notes/nightly-next-prebuild-vars-nightly-next-build-of.md
           NIGHTLY_NEXT_PREBUILD: ${{ vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && 'on' || vars.NIGHTLY_NEXT_PREBUILD }}
+          # The prebuild publishes to R2 (Publish the prebuilt app to R2), so the take never reads the GitHub artifact.
+          # Why: docs/ci/nightly-workflow-notes/2026-12-11-prebuild-publishes-r2.md
+          NIGHTLY_PREBUILD_R2_REQUIRED: '1'
         run: bash scripts/ci/nightly-steps/prebuild-take.sh
       - *x14
       - name: Install the prebuilt app

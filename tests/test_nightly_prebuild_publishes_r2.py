@@ -38,6 +38,11 @@ class PrebuildPublishesR2(unittest.TestCase):
         for name in ("CI_CACHE_R2_ENDPOINT", "CI_CACHE_R2_BUCKET", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"):
             self.assertRegex(step, name + r": \$\{\{")
 
+    def test_the_take_requires_r2(self) -> None:
+        start = self.text.index("name: Take the prebuilt app")
+        step = self.text[start:self.text.index("run: bash scripts/ci/nightly-steps/prebuild-take.sh", start)]
+        self.assertIn("NIGHTLY_PREBUILD_R2_REQUIRED: '1'", step)
+
 
 if __name__ == "__main__":
     unittest.main()
