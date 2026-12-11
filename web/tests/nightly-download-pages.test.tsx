@@ -117,7 +117,7 @@ describe("nightly download pages", () => {
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     // The hero names the pitch and its subhead before the first section. The
     // English subhead is drawn with app-icon chips, so check its sentences' ends.
-    for (const text of [landing.tagline, "with Chief coordinating it all.", "a CLI for programmability."]) {
+    for (const text of [landing.tagline, "with Chief coordinating it all.", "for programmability."]) {
       const index = html.indexOf(text);
       expect(index).toBeGreaterThan(-1);
       expect(index).toBeLessThan(order[0]);
@@ -143,8 +143,9 @@ describe("nightly download pages", () => {
       "Fix rate limiter race",
       "eu-west staging",
       "PR #418 · rate-limit",
-      "git diff",
-      "Opus 5.5",
+      "zsh",
+      "cmux welcome",
+      "GPT-6.3 Astra",
     ]) {
       expect(html).toContain(`>${text}<`);
     }

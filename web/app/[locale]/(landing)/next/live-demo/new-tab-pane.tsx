@@ -434,7 +434,7 @@ export function NewTabPane({
                     aria-expanded={modelPickerOpen}
                   >
                     <ProviderInlineMark provider={selectedModel.provider} />
-                    <b>{selectedModel.name}</b>
+                    <b>{fastMode ? `${selectedModel.name} Fast` : selectedModel.name}</b>
                     <span>{reasoning}</span>
                   </button>
                   <ModelPickerPopover

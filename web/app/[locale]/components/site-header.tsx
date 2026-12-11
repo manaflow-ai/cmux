@@ -119,7 +119,7 @@ export function SiteHeader({
                 </Link>
               </nav>
               <div className="flex items-center gap-3">
-                <GitHubStarsBadge />
+                <GitHubStarsBadge iconOnlyOnMobile />
                 <ThemeToggle />
                 <a
                   href={CMUX_NEXT_DOWNLOAD_PATH}
@@ -144,7 +144,7 @@ export function SiteHeader({
 
               {/* Right: GitHub stars + Download + theme + mobile */}
               <div className="ml-auto flex min-w-0 items-center justify-end gap-3 min-[940px]:ml-0">
-                <GitHubStarsBadge />
+                <GitHubStarsBadge iconOnlyOnMobile />
                 <div className="hidden min-[940px]:block">
                   <DownloadButton
                     size="sm"

@@ -42,7 +42,10 @@ INPUT = re.compile(r"^inputs\.[A-Za-z0-9_-]+$")
 # cmux-lane-host-rollup is its one-idle-slot reserve for needs-only rollup jobs (ci-status, macos-status; cmux-infra
 # lane_host_runners.py ROLLUP_LABEL). Leo, 2026-12-05: "never accept these waits at face value": ci-status waited an hour
 # behind the heavy jobs on the pool they share.
-POOL_LABELS = frozenset({"'cmux-linux'", "'cmux-lane-host-linux'", "'cmux-lane-host-rollup'"})
+# cmux-mac is the owned Mac runner set (every fleet Mac at the Xcode pin, scripts/ci/xcode-pins.txt), also a group.
+# An Xcode-pinned job ends on it and reads no overflow variable: vars.CI_OVERFLOW_MAC names a Blacksmith macOS image
+# below the pin (tests/test_ci_overflow_mac_xcode_pin.py).
+POOL_LABELS = frozenset({"'cmux-linux'", "'cmux-lane-host-linux'", "'cmux-lane-host-rollup'", "'cmux-mac'"})
 # fromJSON(vars.RUNNER_POOLS).pool, or a cmux-need-* trait label read by name: fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-4c'].
 # `_dead`, `_updated` and the other underscore keys are the writer's records, not pools.
 POOL_READ = re.compile(r"fromJSON\(\s*vars\.RUNNER_POOLS\s*(?:\|\|\s*'\{\}'\s*)?\)(?:\.([A-Za-z0-9][A-Za-z0-9_]*)|\['(cmux-need-[a-z0-9-]+)'\])")
@@ -67,6 +70,8 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'grant'}),
     'phone-sim-rig-grant.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'grant'}),
+    'rc-intel-dry-run.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'build', 'dispatch', 'verdict'}),
     'cmux-next-chromium-currency.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'start'}),
     'cmux-next-chromium-staleness.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
@@ -200,6 +205,8 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'simulator-e2e'}),
     'nightly-sign.yml': ('nightly signing admission: an ephemeral label the signing rule checks literally',
      {'admit'}),
+    'nightly-next-release-follow.yml': ('nightly release follow-up uses the first-attempt nightly secret JIT label and the retry secret JIT label literally so a stuck first VM can be retried on the general secret VM',
+     {'follow'}),
 }
 
 
@@ -210,6 +217,7 @@ PINNED: dict[str, tuple[str, set[str]]] = {
 WRITTEN_OUT_WHY = ("its picker was written out as the ephemeral label it resolved to on 2026-11-24: a credentialed, "
                    "reserved or nightly job (cmux#49325's convention)")
 WRITTEN_OUT: dict[str, set[str]] = {
+    'app-quota-reading.yml': {'read'},
     'auto-triage.yml': {'backfill', 'triage'},
     'backend-migrations.yml': {'apply-production', 'apply-staging', 'gate', 'plan'},
     'ci-artifact-canary.yml': {'canary'},
@@ -402,6 +410,8 @@ class RuleTests(unittest.TestCase):
             fork + "fromJSON(github.run_attempt > 1 && needs.runner.outputs.retry_runs_on || needs.runner.outputs.runs_on)",
             # The persistent pool's label, after the fork branches.
             fork + "'cmux-linux'",
+            # The owned Mac set, after the fork branches (an Xcode-pinned job).
+            fork + "'cmux-mac'",
             fork + "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
                    "github.repository && 'blacksmith-4vcpu-ubuntu-2404' || 'cmux-linux'",
         ):

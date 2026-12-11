@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { DemoBackgroundId } from "./command-palette";
-import type { ProviderId, ReasoningLevel } from "./interactive-data";
+import { TOUR_SWITCH_MODEL, type ProviderId, type ReasoningLevel } from "./interactive-data";
+import { TOUR_CHIEF_PROMPT } from "./tour-helpers";
 import {
   CAMERA_REST,
   INITIAL_CURSOR,
@@ -24,7 +25,7 @@ export const TOUR_CHAPTERS: TourChapter[] = [
   {
     id: "chief",
     label: "Chief",
-    caption: "Message Chief to spin up a Claude Opus agent in a new workspace",
+    caption: "Message Chief to spin up a GPT-6.3 Astra agent in a new workspace",
   },
   {
     id: "models",
@@ -69,7 +70,7 @@ export type TourDriver = {
   quickOpenBrowser: () => void;
   splitTerminalRight: () => void;
   setTourTerminalCommand: (cmd: string) => void;
-  commitTourTerminalDiff: () => void;
+  commitTourTerminalCommand: () => void;
   previewDragAt: (x: number, y: number, showDropTop: boolean) => void;
   commitDragTopRight: () => void;
   clearTourTransient: () => void;
@@ -77,7 +78,6 @@ export type TourDriver = {
   openBackgroundPicker: () => void;
   previewBackground: (id: DemoBackgroundId | null, selIdx?: number) => void;
   closePalette: () => void;
-  selectBackground: (id: DemoBackgroundId) => void;
   completeAuditTurn: () => void;
 };
 
@@ -130,7 +130,7 @@ async function runChiefChapter(ctx: StepCtx): Promise<boolean> {
     return false;
   }
 
-  const prompt = "send an opus agent to summarize our last merged PRs";
+  const prompt = TOUR_CHIEF_PROMPT;
   if (!(await ctx.typeText(prompt, (s) => ctx.driver.setChiefDraft(s), 26))) return false;
   if (!(await ctx.sleep(220))) return false;
 
@@ -195,9 +195,9 @@ async function runModelsChapter(ctx: StepCtx): Promise<boolean> {
 
   if (
     !(await ctx.clickAt(
-      "[data-tour='mp-provider-openai']",
+      "[data-tour='mp-provider-claude']",
       [500, 488],
-      () => ctx.driver.setTourProvider("openai"),
+      () => ctx.driver.setTourProvider(TOUR_SWITCH_MODEL.provider),
       { durationMs: 420 },
     ))
   ) {
@@ -207,9 +207,9 @@ async function runModelsChapter(ctx: StepCtx): Promise<boolean> {
 
   if (
     !(await ctx.clickAt(
-      "[data-tour='mp-model-gpt-6.1-sol']",
+      `[data-tour='mp-model-${TOUR_SWITCH_MODEL.id}']`,
       [624, 440],
-      () => ctx.driver.pickModel("gpt-6.1-sol"),
+      () => ctx.driver.pickModel(TOUR_SWITCH_MODEL.id),
       { durationMs: 360 },
     ))
   ) {
@@ -315,11 +315,11 @@ async function runTabsChapter(ctx: StepCtx): Promise<boolean> {
 
   ctx.driver.splitTerminalRight();
   if (!(await ctx.sleep(420))) return false;
-  if (!(await ctx.typeText("git diff", (s) => ctx.driver.setTourTerminalCommand(s), 72))) {
+  if (!(await ctx.typeText("cmux welcome", (s) => ctx.driver.setTourTerminalCommand(s), 60))) {
     return false;
   }
   if (!(await ctx.sleep(240))) return false;
-  ctx.driver.commitTourTerminalDiff();
+  ctx.driver.commitTourTerminalCommand();
   return ctx.sleep(680);
 }
 
@@ -381,10 +381,7 @@ async function walkBackgroundOptions(ctx: StepCtx): Promise<boolean> {
   return ctx.clickAt(
     "[data-tour='cp-bg-bierstadt-rockies']",
     [560, 410],
-    () => {
-      ctx.driver.selectBackground("bierstadt-rockies");
-      ctx.driver.closePalette();
-    },
+    () => ctx.driver.closePalette(),
     { fx: 0.48, durationMs: 140 },
   );
 }
