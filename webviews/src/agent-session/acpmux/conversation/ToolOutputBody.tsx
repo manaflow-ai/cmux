@@ -97,10 +97,11 @@ export const ToolOutput = memo(function ToolOutput({
   if (revealed !== reveal) {
     setRevealed(reveal);
     if (reveal > 0) setRawShown(false);
+    setExpanded(reveal > 0);
   }
   const [overflows, setOverflows] = useState(false);
   const preview = usePreview(lineCount(raw.text), reveal, overflows);
-  const all = expanded || raw.all || reveal > 0;
+  const all = expanded || raw.all;
   const previewAttribute = preview.long ? (all ? "all" : "cut") : undefined;
   const markdown = result.lang === "markdown";
   const rendered = markdown && !rawShown;
