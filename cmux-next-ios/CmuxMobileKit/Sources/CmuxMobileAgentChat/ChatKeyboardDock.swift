@@ -857,11 +857,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// until the content is still. Jump to bottom's chase keeps going whatever the content did.
     private func follow(from y: CGFloat) -> CGFloat {
         let target = bottomOffset.y
-        #if DEBUG
-        if abs(target - y) > 40 {
-            ChatShiftRecorder.cause(String(format: "follow y=%.0f t=%.0f off=%.0f c=%d", Double(y), Double(target), Double(scrollView.contentOffset.y), chase == nil ? 0 : 1))
-        }
-        #endif
         // While the chat opens, its rows are measured into place: it is drawn where it rests (I36), not
         // risen to. So too with Reduce Motion, and for a page not on screen (another tab).
         let landsAtOnce = reducesMotion() || view.window == nil || (CACurrentMediaTime() < landsAtOnceUntil && !risesInOpen)
@@ -894,9 +889,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // measured again (a reload): held, it would show that much blank under the last row.
             // Landing at once there moves nothing the reader sees.
             if room > view.bounds.height * ChatFollowChase.maxHoldShare, chase?.mode != .jump {
-                #if DEBUG
-                ChatShiftRecorder.cause(String(format: "hold land room=%.0f", Double(room)))
-                #endif
                 stopChase()
                 return target
             }
@@ -945,11 +937,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private func transcriptWillResize(to height: CGFloat) {
         guard positionedInitially, surface.following, !foldHolding, !scrollView.isTracking, !scrollView.isDecelerating else { return }
         let needed = scrollView.contentOffset.y + view.bounds.height - height
-        #if DEBUG
-        if abs(height - scrollView.contentSize.height) > 40 {
-            ChatShiftRecorder.cause(String(format: "resize %.0f need=%.0f ib=%.0f", Double(height - scrollView.contentSize.height), Double(needed), Double(scrollView.contentInset.bottom)))
-        }
-        #endif
         if scrollView.contentInset.bottom < needed {
             slack.bottom = max(slack.bottom, needed - pinnedBottom)
             scrollView.contentInset.bottom = needed
@@ -1459,9 +1446,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         view.setNeedsLayout()
         let remaining = UIView.inheritedAnimationDuration
         let noted = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double) ?? 0
-        #if DEBUG
-        ChatShiftRecorder.cause(String(format: "kb top=%.0f rem=%.2f noted=%.2f", Double(top), remaining, noted))
-        #endif
         keyboardMoved(up: top < view.bounds.maxY - 1, duration: max(remaining, noted))
         let layout = {
             self.view.layoutIfNeeded()

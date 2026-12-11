@@ -2745,11 +2745,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     break
                 }
                 dataSource.apply(snapshot, animatingDifferences: false)
-                #if DEBUG
-                if layout.updateShift != 0 {
-                    ChatShiftRecorder.cause(String(format: "applied sh=%.0f off %.0f>%.0f", Double(layout.updateShift), Double(offsetBefore), Double(collectionView.contentOffset.y)))
-                }
-                #endif
                 layout.updateShift = 0
             }
         } else if !changed.isEmpty, reloadIDs.isEmpty, reconfigure.allSatisfy(redrawsInPlace) {
@@ -2785,9 +2780,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 // What the update did not already move it by.
                 let rest = top - held.top - (collectionView.contentOffset.y - offsetBefore)
                 if abs(rest) > 0.5 { collectionView.contentOffset.y += rest }
-                #if DEBUG
-                ChatShiftRecorder.cause(String(format: "held rest=%.0f off=%.0f", Double(rest), Double(collectionView.contentOffset.y)))
-                #endif
                 ChatPerfSignal.count("chat.heldPt", Double(abs(top - held.top)))
             }
             break
