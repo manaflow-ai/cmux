@@ -1255,11 +1255,15 @@ on_origin_branch() {
 # True when <binary> reports a build commit whose tree key is this
 # checkout's: the fleet compiled it from this source.
 local_build_matches() {
-  local binary="$1" commit
+  local binary="$1" commit built_key head_key
   [[ -n "$binary" && -x "$binary" ]] || return 1
   commit="$("$binary" --version 2>/dev/null | head -n 1 | sed -n 's/.*(\([0-9a-f]\{40\}\).*/\1/p')"
   [[ -n "$commit" ]] || return 1
-  [[ "$(tree_key "$commit" 2>/dev/null)" == "$(tree_key HEAD)" ]]
+  # A missing object, partial clone or failed key process is a cache miss.
+  # Comparing substitutions directly accepted two empty (failed) keys.
+  built_key="$(tree_key "$commit" 2>/dev/null)" || return 1
+  head_key="$(tree_key HEAD)" || return 1
+  [[ "$built_key" =~ ^[0-9a-f]{40}$ && "$head_key" == "$built_key" ]]
 }
 
 # Fetches a companion binary of tree <key> into <dir>: cmux-tui-<artifact>-<target>
@@ -2181,7 +2185,19 @@ resolve_newest_published_or_await_tip() {
   if [[ "${CMUX_TUI_TREE_REQUIRE_X86_64:-}" == 1 ]]; then
     local wait_dir deadline waited=0 poll=20 check_every="${CMUX_TUI_TREE_RUN_CHECK_SECONDS:-300}" next_check
     wait_dir="$(mktemp -d "${TMPDIR:-/tmp}/cmux-tui-tip-x86.XXXXXX")"
-    if ! verify_commit_manifest_universal "$tip" "$wait_dir"; then
+    # FAIL_FAST_ARM64_ONLY: the commit manifest is write-once. Once it exists without x86_64 no run can add it, so the
+    # wait below could only time out (Nightly 48672197757 on rc/v2.0.0 waited 50 min, 48660048621 longer). Fail now.
+    arm64_only() {
+      local vrc=0
+      verify_commit_manifest_universal "$tip" "$wait_dir" || vrc=$?
+      if (( vrc == 2 )); then
+        rm -rf "$wait_dir"
+        echo "error: https://files.cmux.com/cmux-tui/$tip/manifest.json is published without cmux-tui-x86_64-apple-darwin, and a commit manifest is write-once: no run can make it universal. The RC head was a feat-cmux-next tip; cut the RC with its own commit (scripts/release/cut-rc.sh)." >&2
+        exit 1
+      fi
+      return "$vrc"
+    }
+    if ! arm64_only; then
       state="$(artifacts_runs_state "$tip")"
       if [[ "$state" != active && "$state" != unknown ]]; then
         rm -rf "$wait_dir"
@@ -2197,7 +2213,7 @@ resolve_newest_published_or_await_tip() {
       echo "waiting up to ${wait_seconds}s for universal (arm64 + x86_64) cmux-tui manifest of tip ${tip:0:12} (artifacts runs: $state)" >&2
       deadline=$((SECONDS + wait_seconds))
       next_check=$((SECONDS + check_every))
-      while ! verify_commit_manifest_universal "$tip" "$wait_dir"; do
+      while ! arm64_only; do
         if (( SECONDS >= deadline )); then
           rm -rf "$wait_dir"
           echo "error: timed out after ${wait_seconds}s waiting for universal cmux-tui manifest of ${tip:0:12}" >&2
