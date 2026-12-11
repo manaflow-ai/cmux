@@ -160,6 +160,7 @@ button.cv-worked.has-divider.is-toggle icon 2.38
 button.cv-worked.has-divider.is-toggle text 2.38
 button.cv-worked__open text 4.10
 button.diff-pill-button icon 1.38
+button.disclosure-row text 1.95
 button.ds-button.ds-destructive text 1.95
 button.feed-add icon 1.79
 button.gh-button.gh-button--primary text 4.10
@@ -180,8 +181,6 @@ button.lg-nav-row text 4.25
 button.machines-add text 3.22
 button.md-raw-label text 4.25
 button.md-run-button text 2.85
-button.more-options icon 2.06
-button.more-options text 1.95
 button.motion-demo-tab.ui-slide-item text 4.10
 button.mt-name-pill icon 2.17
 button.mt-plus icon 2.66

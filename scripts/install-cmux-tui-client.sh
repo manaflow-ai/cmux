@@ -500,6 +500,19 @@ trap 'rm -f "$MANIFEST_TMP"' EXIT
 download "$MANIFEST_URL" "$MANIFEST_TMP" 0
 mv -f "$MANIFEST_TMP" "$MANIFEST"
 trap - EXIT
+if [[ ( "$ARCH" == universal || "$ARCH" == x86_64 ) && "$MANIFEST_URL" == */manifest.json ]] &&
+    ! python3 -c 'import json,re,sys; v=(json.load(open(sys.argv[1])).get("binaries") or {}).get("cmux-tui-x86_64-apple-darwin",""); sys.exit(0 if isinstance(v,str) and re.fullmatch(r"[0-9a-f]{64}", v) else 1)' "$MANIFEST" 2>/dev/null; then
+  UNIV_URL="${MANIFEST_URL%/manifest.json}/manifest-universal.json"
+  UNIV_TMP="$(mktemp "$CACHE_DIR/manifest-univ.XXXXXX")"
+  if DOWNLOAD_ATTEMPTS=1 DOWNLOAD_MAX_SECONDS=60 download "$UNIV_URL" "$UNIV_TMP" 0 2>/dev/null; then
+    MANIFEST_URL="$UNIV_URL"
+    MANIFEST="$CACHE_DIR/manifest.$(printf '%s' "$MANIFEST_URL" | shasum -a 256 | cut -c1-12).json"
+    mv -f "$UNIV_TMP" "$MANIFEST"
+    echo "note: using universal supplement manifest $MANIFEST_URL" >&2
+  else
+    rm -f "$UNIV_TMP"
+  fi
+fi
 if (( ALLOW_UNATTESTED )); then
   echo "warning: installing an unattested cmux-tui manifest from $MANIFEST_URL (--allow-unattested)" >&2
 else
@@ -511,7 +524,8 @@ if [[ -n "$EXPECTED_COMMIT" && "$COMMIT" != "$EXPECTED_COMMIT" ]]; then
   echo "error: cmux-tui manifest commit mismatch (expected $EXPECTED_COMMIT, got $COMMIT)" >&2
   exit 1
 fi
-BASE="${MANIFEST_URL%/manifest.json}"
+BASE="${MANIFEST_URL%/manifest-universal.json}"
+BASE="${BASE%/manifest.json}"
 # The rolling latest/ prefix is rewritten on every main push, so a slice fetched
 # a moment after the manifest can belong to a newer build and fail its checksum.
 # The publisher also stores every build under its commit, immutably; fetch the

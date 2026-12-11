@@ -98,7 +98,7 @@ class Writer(unittest.TestCase):
                     {"CFBundleVersion": "7", "SUPublicEDKey": base64.b64encode(bytes(32)).decode()}))
             env = dict(os.environ, KEY=base64.b64encode(RFC_SEED).decode())
             done = subprocess.run([sys.executable, "-I", str(SCRIPT), "KEY", dmg, archive, "cmux NIGHTLY", "u/", "n", "7",
-                                   os.path.join(tmp, "out.xml")], env=env, capture_output=True, text=True)
+                                   os.path.join(tmp, "out.xml")], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertNotEqual(done.returncode, 0)
             self.assertIn("the app trusts", done.stderr)
             self.assertFalse(os.path.exists(os.path.join(tmp, "out.xml")))

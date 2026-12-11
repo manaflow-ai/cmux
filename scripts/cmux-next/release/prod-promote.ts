@@ -800,9 +800,22 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
     if (!holdReleases(holdValue, cand) && !holdLapsed(holdValue, Date.now(), prod.codeDeployedAt)) return hold(`hold switch: ${holdText(holdValue)}`)
     if (!prod.sourceTag) return hold(`production version ${prod.version} has no source tag`)
     const prodSha = fullSha(prod.sourceTag)
-    // Strict ancestor: equal or older candidates (a re-run, a stale job) never deploy.
-    if (prodSha === cand || !isPromotableLineage(prodSha, cand)) return hold(`production ${prodSha.slice(0, 12)} is not a strict ancestor of ${cand.slice(0, 12)}`)
+    // Strict ancestor: equal or older candidates (a re-run, a stale job) never deploy. A candidate production already
+    // has is no hold but nothing to do: the promote jobs queue one at a time on cmux-next-deploy-production, each
+    // with the candidate its gates picked when it was created, so the first deploys it and every later job that
+    // picked the same commit found it served. Those ended red with exit 3 ("production 432eb50b79c9 is not a strict
+    // ancestor of 432eb50b79c9", runs 48332245910, 48373558612, 48405565830, 48411558271, 2026-12-09/10), which read
+    // as a failed deploy while production was current. It now writes deploy=false and exits 0; the job skips the deploy.
+    if (prodSha === cand || isAncestor(cand, prodSha)) {
+      console.log(`prod-promote recheck: nothing to do, production ${prodSha.slice(0, 12)} already has ${cand.slice(0, 12)}`)
+      const out = opt("--github-output")
+      if (out) appendFileSync(out, "deploy=false\n")
+      return 0
+    }
+    if (!isPromotableLineage(prodSha, cand)) return hold(`production ${prodSha.slice(0, 12)} is not a strict ancestor of ${cand.slice(0, 12)}`)
     console.log(`prod-promote recheck: ok, ${prodSha.slice(0, 12)} -> ${cand.slice(0, 12)}`)
+    const out = opt("--github-output")
+    if (out) appendFileSync(out, "deploy=true\n")
     return 0
   }
   if (cmd === "serving") {

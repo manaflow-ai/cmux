@@ -252,7 +252,7 @@ impl Hub {
             let mut watch = session_store::shared().lock().unwrap_or_else(|e| e.into_inner());
             (watch.budget, watch.compress) = (budget, compress);
         }
-        if budget == 0 || !cfg!(target_os = "linux") {
+        if budget == 0 || !session_store::SUPPORTED {
             return;
         }
         // Weak: the pass never keeps a stopped hub alive; the hub's scope ends it.
@@ -402,7 +402,7 @@ pub(crate) fn status() -> Value {
     let store = session_store::shared()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .json(cfg!(target_os = "linux"));
+        .json(session_store::SUPPORTED);
     crate::session_budget::status(
         &budget,
         &task,

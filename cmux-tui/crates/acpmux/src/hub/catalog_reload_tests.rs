@@ -131,7 +131,7 @@ async fn config_set_remote_daemon_reaches_the_cmux_tui_service_without_a_restart
     match gate.admit(7781).await {
         Ok(address) => assert_eq!(address, "127.0.0.1:7781".parse().unwrap()),
         Err(refused) => {
-            assert_eq!(refused.reason, crate::cli::cloud_join::CONSENT_REQUIRED, "{refused:?}")
+            assert_eq!(refused.reason, crate::cloud_join::CONSENT_REQUIRED, "{refused:?}")
         }
     }
 
@@ -163,7 +163,7 @@ async fn config_set_remote_pipe_ssh_reaches_the_gate_without_a_restart() {
         match gate.admit(port).await {
             Ok(address) => assert_eq!(address, want.parse().unwrap()),
             Err(refused) => {
-                assert_eq!(refused.reason, crate::cli::cloud_join::CONSENT_REQUIRED, "{refused:?}")
+                assert_eq!(refused.reason, crate::cloud_join::CONSENT_REQUIRED, "{refused:?}")
             }
         }
     }
@@ -175,8 +175,7 @@ async fn config_set_remote_pipe_ssh_reaches_the_gate_without_a_restart() {
     assert!(!hub.config.read().await.remote_pipe.ssh);
     let refused = gate.admit(22).await.unwrap_err();
     assert!(
-        refused.reason == "service.port"
-            || refused.reason == crate::cli::cloud_join::CONSENT_REQUIRED,
+        refused.reason == "service.port" || refused.reason == crate::cloud_join::CONSENT_REQUIRED,
         "{refused:?}"
     );
 }

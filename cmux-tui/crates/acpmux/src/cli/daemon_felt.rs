@@ -13,7 +13,7 @@ pub async fn run(json_out: bool) -> Result<()> {
     let client = crate::daemon::connect(false).await?;
     let v = client.request(method::MUX_FELT_SNAPSHOT, json!({})).await?;
     if json_out {
-        crate::cli::output::print_json(&v);
+        crate::output::print_json(&v);
     } else {
         print!("{}", render(&v));
     }

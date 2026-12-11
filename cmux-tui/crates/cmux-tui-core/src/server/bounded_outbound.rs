@@ -888,6 +888,14 @@ impl SinkControl {
         }
     }
 
+    /// Closes this descriptor without shutting the socket down: the
+    /// connection went to another process (server/takeover.rs), which serves
+    /// it on. Later calls (and [`Self::close`]) do nothing.
+    #[cfg(unix)]
+    pub(super) fn release(&self) {
+        drop(self.socket.lock().recover_poison().take());
+    }
+
     /// Shuts the socket down both ways (the connection's own reader wakes)
     /// and closes this descriptor. Later calls do nothing.
     pub(super) fn close(&self) {

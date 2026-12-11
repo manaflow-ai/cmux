@@ -145,6 +145,10 @@
 				A5001017 /* ghostty.h */,
 				A5001042 /* Products */,
 				CE7A00000000000000000021 /* App */,
+				CE7A00000000000000000001 /* main.swift */,
+				DA7A10CA710E000000000002 /* InfoPlist.xcstrings */,
+				A11CE0050000000000000001 /* LICENSE */,
+				A5002001 /* THIRD_PARTY_LICENSES.md */,
 			);
 			sourceTree = "<group>";
 		};
@@ -415,6 +419,7 @@
 				"$(SRCROOT)/scripts/cmux-next/check-daemon-capabilities.sh",
 				"$(SRCROOT)/cmux-tui",
 				"$(CMUX_NEXT_TUI_BIN)",
+				"$(CMUX_NEXT_TUI_BIN_READY)",
 				"$(CMUX_TUI_CLIENT_LOCAL)",
 				"$(CMUX_NEXT_APP_HOST_BIN)",
 				"$(CMUX_NEXT_CLOUD_SERVER_BIN)",

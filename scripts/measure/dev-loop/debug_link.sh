@@ -24,9 +24,11 @@ out="$(cd "$out" && pwd)"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 edited="Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Text/TitleRoll.swift"
 backup="$out/TitleRoll.swift.orig"
-# Link-only arms first (a switch to one relinks, nothing recompiles); the index-store arm last (its switch recompiles).
-default_arms="base=;nostrip=DEAD_CODE_STRIPPING=NO;nostrip_nodedup=DEAD_CODE_STRIPPING=NO,LD_DONT_RUN_DEDUPLICATION=YES"
-default_arms+=";all=DEAD_CODE_STRIPPING=NO,LD_DONT_RUN_DEDUPLICATION=YES,COMPILER_INDEX_STORE_ENABLE=NO"
+# 2026-12-08 step e07450a3 (29003fe5bf): DEAD_CODE_STRIPPING=NO, LD_DONT_RUN_DEDUPLICATION=YES and
+# COMPILER_INDEX_STORE_ENABLE=NO each left a one-line edit at ~280 s (no-op ~96 s): the link is not the cost. These
+# arms test the compile side: testability (internal decls in every swiftmodule, so a private edit may still change
+# what dependents import) and explicit module builds (a dependency scan on every build, the no-op's suspect).
+default_arms="base=;notestability=ENABLE_TESTABILITY=NO;noexplicit=SWIFT_ENABLE_EXPLICIT_MODULES=NO"
 arms="${DLC_LINK_ARMS:-$default_arms}"
 dd="$out/DerivedData"
 
@@ -57,6 +59,8 @@ build() { # ARM SETTINGS LABEL -> appends one row: arm label rc wall_s log
   printf '%s\t%s\t%s\t%s\t%s\n' "$arm" "$label" "$rc" \
     "$(/usr/bin/python3 -c "print(round($t1 - $t0, 2))")" "$log" >>"$rows"
   echo "debug_link: $arm $label rc=$rc $(/usr/bin/python3 -c "print(round($t1 - $t0, 1))") s"
+  # The split on stdout too: run as the step's own script, it reaches the step log even when no artifact comes back.
+  /usr/bin/python3 -I "$here/debug_link/report.py" --categories "$out/debug_link-$arm-$label.xcodebuild.log" || true
   return "$rc"
 }
 

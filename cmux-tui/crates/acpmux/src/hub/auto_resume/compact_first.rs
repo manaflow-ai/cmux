@@ -53,6 +53,7 @@ pub(super) struct Compaction {
     error: String,
     from: Option<String>,
     control: Control,
+    device: Option<String>,
     trust_gate: bool,
 }
 
@@ -89,7 +90,8 @@ impl Hub {
     }
 
     /// Attempt `attempt` of a cut turn: compacted first when it outgrew its context, else the
-    /// continuation alone.
+    /// continuation alone. None when the Full access of the phone that sent the cut turn ended
+    /// ([`Self::phone_continuation_ended`]).
     pub(super) async fn resume_or_compact(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -97,6 +99,9 @@ impl Hub {
         attempt: usize,
         gate: Option<(Arc<Notify>, crate::protocol::session::RetryReason)>,
     ) {
+        if let Some(e) = self.phone_as_app_ended(cut.control, cut.device) {
+            return self.phone_continuation_ended(session, &cut, attempt, &e, false);
+        }
         let cause = super::super::turn_errors::resume_cause(cut.error, cut.error);
         let rate = (cause == Some("rate_limit")).then(|| cut.turn_id.to_owned());
         // The first turn after a rate limit's reset does not send a context past the line again
@@ -116,6 +121,38 @@ impl Hub {
             && !self.continuation_pending(session)
         {
             self.lift_rate_hold_of(session, &cut_turn, "reset");
+        }
+    }
+
+    /// Attempt `attempt` of `cut`, refused with `e` before it ran: the Full access of the phone
+    /// that sent the cut turn ended while it waited (`phone_sweep.rs`) or compacted. Before a
+    /// compaction or a fold, so none of its words goes into another's turn; logged as its
+    /// dispatch logs a refusal. A rate-limit hold it waited on stays, to its reset or, parked,
+    /// until a retry or the person's prompt (`rate_hold.rs` `RateHold::alone`): what the Mac app
+    /// and agents queued waits for it, and runs without the continuation's words. With `due` the
+    /// reset came (`Hub::auto_resume`, also for a compaction's turn, which is not the hold's):
+    /// the hold ends now, as the continuation's fold would have ended it.
+    pub(super) fn phone_continuation_ended(
+        &self,
+        session: &Session,
+        cut: &CutTurn<'_>,
+        attempt: usize,
+        e: &RpcError,
+        due: bool,
+    ) {
+        if self.take_pending(session, cut.turn_id) {
+            let id = format!("{}{}{attempt}", cut.prompt_id, super::SUFFIX);
+            let cut_turn = super::super::rate_hold::CUT_TURN;
+            let msg = json!({"promptId": id, "client": "acpmux", "error": e.message, "data": e.data,
+                (cut_turn): cut.turn_id});
+            self.append(session, "mux", "prompt_refused", msg);
+            let msg = json!({"promptId": cut.prompt_id, "attempt": attempt, "turnId": cut.turn_id, "skipped": "refused", "error": e.message});
+            self.append_retry(session, "auto_resume_skipped", msg);
+        }
+        if session.rate_hold.alone(cut.turn_id) {
+            self.lift_rate_hold_of(session, cut.turn_id, "reset");
+        } else if due {
+            self.lift_rate_hold(session, "reset");
         }
     }
 
@@ -175,6 +212,7 @@ impl Hub {
                         prompt_id: &step.root,
                         turn_id: &turn,
                         control: step.control,
+                        device: step.device.as_deref(),
                         trust_gate: step.trust_gate,
                         error: &step.error,
                         not_before: None,
@@ -258,6 +296,7 @@ impl Hub {
                 error: cut.error.to_owned(),
                 from: cut.from.map(str::to_owned),
                 control: cut.control,
+                device: cut.device.map(str::to_owned),
                 trust_gate: cut.trust_gate,
             });
         let mut provenance = json!({"kind": "auto_resume", "promptId": root, "attempt": attempt, "turnId": cut_turn, "step": "compact"});
@@ -275,6 +314,7 @@ impl Hub {
             resend: true,
             control: cut.control,
             trust_gate: cut.trust_gate,
+            full_access_device: cut.device.map(str::to_owned),
             provenance: Some(provenance),
             after_turn: Some(cut_turn.to_owned()),
             fired: Some(fired_gen),

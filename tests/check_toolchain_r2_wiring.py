@@ -9,9 +9,14 @@
   installation's hourly limit refuses it (Cloud chat proof runs 46236449453, 46245954782 on 2026-11-29).
 - The Rust action restores before it installs; the seed workflow seeds every pin.
 """
+import os
 import re
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import yaml
 
@@ -66,6 +71,88 @@ if not (0 <= rust.find("toolchain-r2.sh") < rust.find("Ensure rustup is availabl
     errors.append("setup-cmux-tui-rust does not restore the toolchain before it ensures rustup and installs")
 if "toolchain-r2.sh seed all" not in (ROOT / ".github/workflows/cmux-next-fast-tier-seed.yml").read_text():
     errors.append("nothing seeds the toolchains")
+
+# Run the action's installer against the Intel parity job's split-volume layout without mounting a volume.
+WASM = "wasm32-unknown-unknown"
+INTEL = "x86_64-apple-darwin"
+install_step = next(
+    step for step in yaml.safe_load(rust)["runs"]["steps"] if step["name"] == "Install pinned Rust toolchain"
+)
+installer = install_step["run"].split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+
+
+def check_extra_targets(split_volume, warm):
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        shared = root / "shared"
+        rustlib = shared / "toolchains" / "1.95.0-aarch64-apple-darwin" / "lib" / "rustlib"
+        rustlib.mkdir(parents=True)
+        (shared / "tmp").mkdir()
+        private = root / "rustup-home"
+        tool = root / "rust-tool"
+        tool.touch()
+        pin = root / "rust-toolchain.toml"
+        pin.write_text('[toolchain]\nchannel = "1.95.0"\nprofile = "minimal"\ncomponents = []\n')
+        targets = {shared: {INTEL, WASM} if warm else {INTEL}, private: set()}
+        installs = []
+
+        def rustup(args, **kwargs):
+            home = Path(os.environ["RUSTUP_HOME"])
+            if args == [str(tool), "--version"] or args[1] == "run":
+                output = "1.95.0"
+            elif args[1] == "which":
+                output = str(tool)
+            elif args[1] == "target":
+                output = "\n".join(targets[home])
+            elif args[1] == "toolchain" and args[2] == "install":
+                installs.append(home)
+                assert home == private or not split_volume, args
+                targets[home].update(value for flag, value in zip(args, args[1:]) if flag == "--target")
+                output = ""
+            else:
+                assert args[1] in ("component", "default"), args
+                output = "1.95.0"
+            return subprocess.CompletedProcess(args, 0, output, "")
+
+        stat = Path.stat
+
+        def volume(path, **kwargs):
+            result = stat(path, **kwargs)
+            if split_volume and path == rustlib:
+                return SimpleNamespace(st_mode=result.st_mode, st_dev=result.st_dev + 1)
+            return result
+
+        env = {
+            "RUSTUP_HOME": str(shared),
+            "RUNNER_TEMP": str(root),
+            "TOOLCHAIN_FILE": str(pin),
+            "CMUX_RUST_TARGETS": f"{WASM} {INTEL}",
+            "GITHUB_PATH": str(root / "github-path"),
+            "GITHUB_ENV": str(root / "github-env"),
+        }
+        with patch.dict(os.environ, env), patch.object(subprocess, "run", rustup), patch.object(Path, "stat", volume):
+            exec(compile(installer, "setup-cmux-tui-rust/action.yml", "exec"), {})
+        expected = private if split_volume and not warm else shared
+        assert installs == ([] if warm else [expected]), installs
+        assert targets[expected] == {INTEL, WASM}, targets
+        assert (f"RUSTUP_HOME={private}\n" in (root / "github-env").read_text()) == (expected == private)
+
+
+for split, installed in ((True, False), (False, False), (True, True)):
+    check_extra_targets(split, installed)
+
+package = yaml.safe_load((ROOT / ".github/workflows/cmux-tui-build-package.yml").read_text())
+steps = package["jobs"]["build"]["steps"]
+pane_index = next(
+    index for index, step in enumerate(steps) if step.get("name") == "Build the production pane into the daemon package"
+)
+if not any(
+    step.get("uses") == "./.github/actions/setup-cmux-tui-rust"
+    and step.get("with", {}).get("targets") == f"{WASM} " + "${{ matrix.target }}"
+    and step.get("if") == steps[pane_index].get("if")
+    for step in steps[:pane_index]
+):
+    errors.append("the package job must install Wasm and its matrix target before building the pane")
 if errors:
     print("\n".join(errors), file=sys.stderr)
     sys.exit(1)

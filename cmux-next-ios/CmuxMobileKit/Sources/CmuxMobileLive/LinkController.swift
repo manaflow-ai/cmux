@@ -1,5 +1,6 @@
 import CmuxConnectivityTelemetry
 import class CmuxMobileModel.ConnectTimeline
+import class CmuxMobileModel.WorkspaceListLoadRecorder
 import enum CmuxMobileModel.DeveloperOptions
 import enum CmuxMobileModel.UserFacingError
 import CmuxMobileTransport
@@ -25,6 +26,8 @@ public final class LinkController {
     public private(set) var media: VideoMediaState = .off
 
     @ObservationIgnored private var machine: LinkMachine
+    /// The app is in the background (``LinkMachine/isBackgrounded``): work that can wait for the foreground does.
+    var isBackgrounded: Bool { machine.isBackgrounded }
     /// Bumped by every dial, close and wait the machine starts.
     public var dialGeneration: Int { machine.generation }
     @ObservationIgnored private let dialer: any MacLinkDialer
@@ -62,6 +65,17 @@ public final class LinkController {
     /// host may have restarted (termfix-r13 D2b: the dead link was kept until
     /// the heartbeat, 26.7 s). A live link answers in milliseconds.
     nonisolated static let presenceProbeTimeout: Duration = .milliseconds(1500)
+    /// The most a slow link stretches ``presenceProbeTimeout`` to.
+    nonisolated static let presenceProbeLimit: Duration = .seconds(6)
+    /// The deadline of the probe after a presence change, for a link last measured at
+    /// `rttMillis`: three round trips when that is more than ``presenceProbeTimeout``, at most
+    /// ``presenceProbeLimit``. A fixed 1.5 s was less than one round trip on a slow relay
+    /// (2026-12-10: 1.5 to 3.8 s measured), so every signaling reset of the Mac failed the
+    /// probe of a link that was only slow, and the phone redialed it ("Reconnecting").
+    nonisolated static func presenceProbeDeadline(rttMillis: UInt32?) -> Duration {
+        guard let rttMillis else { return presenceProbeTimeout }
+        return min(max(presenceProbeTimeout, .milliseconds(Int(rttMillis) * 3)), presenceProbeLimit)
+    }
     /// Beyond a probe's own timeout, how long the bound around it waits.
     nonisolated static let probeGrace: Duration = .milliseconds(500)
     @ObservationIgnored private var quickProbe = false
@@ -112,7 +126,13 @@ public final class LinkController {
         /// The link kept beside a redial answered first and is the link again, with its channels
         /// as they were (make before break): nothing was handed over (`onLink` is not called).
         case kept
+        /// The link kept as standby is gone and no link is up: it closed, or stayed silent past
+        /// ``LinkController/standbyLimit``. No phase change says it (the phase was already
+        /// offline, connecting or waiting).
+        case standbyEnded
     }
+    /// Whether a link is kept as standby (``LinkMachine/standby``): not connected, not yet given up.
+    public var holdsStandby: Bool { machine.standby != nil }
     /// Runs right after a dial, in the same detached step (no main actor):
     /// the coordinator opens the channels it needs first (`auth`, `daemon`)
     /// and sends its setup batch, so the live list needs no main-actor turn
@@ -188,6 +208,9 @@ public final class LinkController {
             let steps = timed.timings.map { "\($0.0)=\(Int($0.1.rounded()))" }.joined(separator: " ")
             ConnectTimeline.shared.mark("link_connected", detail: steps)
             events.connected(timed.timings, transport: transport)
+            WorkspaceListLoadRecorder.shared.noteLink(macID: endpoint.macDeviceID, path: nil,
+                                                      transport: LatencyRecorder.Transport(transport).rawValue,
+                                                      dialSteps: timed.timings)
         } else {
             ConnectTimeline.shared.mark("link_connected")
             events.connected([], transport: transport)
@@ -236,6 +259,7 @@ public final class LinkController {
     public func send(_ event: LinkMachine.Event) {
         let wasBackgrounded = machine.isBackgrounded
         let wasConnected = machine.phase.isConnected
+        let heldStandby = machine.standby != nil
         let effects = machine.handle(event)
         switch event {
         case .linkDropped(_, let reason), .probeFailed(_, let reason):
@@ -259,6 +283,8 @@ public final class LinkController {
             noteLatency(from: previous, to: phase)
             onSignal?(.phase(phase))
         }
+        // After the phase, so a listener reads the link as it now is.
+        if heldStandby, machine.standby == nil, !machine.phase.isConnected { onSignal?(.standbyEnded) }
         if media != machine.media {
             log.info("link media \(String(describing: self.machine.media), privacy: .public)")
             ConnectTimeline.shared.mark("media", detail: String(describing: machine.media))
@@ -300,6 +326,10 @@ public final class LinkController {
             ConnectTimeline.shared.updateLaunchFacts {
                 $0.transport = .init(transport)
                 $0.path = .init(path)
+            }
+            if let macID = machine.target?.macID {
+                WorkspaceListLoadRecorder.shared.noteLink(macID: macID, path: LatencyRecorder.Path(path).rawValue,
+                                                          transport: LatencyRecorder.Transport(transport).rawValue)
             }
             guard !old.isConnected else { return }
             events.linkUp(transport: transport, path: path, rtt: rtt)
@@ -427,7 +457,9 @@ public final class LinkController {
             quickProbe = false
             probe(generation: generation, timeout: timeout)
         case .quickProbe(let generation):
-            probe(generation: generation, timeout: Self.presenceProbeTimeout)
+            var rtt: UInt32?
+            if case .connected(_, _, let measured) = phase { rtt = measured }
+            probe(generation: generation, timeout: Self.presenceProbeDeadline(rttMillis: rtt))
         case .keepStandby:
             keepStandby()
         case .promoteStandby(let generation):
@@ -553,6 +585,20 @@ public final class LinkController {
         }
     }
 
+    /// Sends what `link` measured since it was last asked (``MacLink/takeLinkProof()``) with the
+    /// link's latency records, keyed by how it travels now. Called on the heartbeat's own wake and
+    /// when the link drops, so nothing runs on a timer for it.
+    private func noteLinkProof(of link: any MacLink) {
+        guard let proof = link.takeLinkProof() else { return }
+        var transport: TransportKind? = machine.transport
+        var path: LinkPathKind?
+        if case .connected(let connectedTransport, let connectedPath, _) = phase {
+            transport = connectedTransport
+            path = connectedPath
+        }
+        events.measured(proof, transport: transport, path: path)
+    }
+
     private func adopt(_ link: any MacLink, generation: Int) {
         ConnectTimeline.shared.mark("link_adopted")
         self.link = link
@@ -583,6 +629,8 @@ public final class LinkController {
                     self.send(.mediaUpdated(generation: generation, state))
                 case .disconnected(let reason):
                     log.info("link dropped: \(reason, privacy: .public)")
+                    // Before the phase leaves connected: the drop is keyed by how the link travelled.
+                    self.noteLinkProof(of: link)
                     self.events.dropped(reason: reason)
                     self.send(.linkDropped(generation: generation, reason: reason))
                 case .idle, .connecting:
@@ -629,6 +677,8 @@ public final class LinkController {
                 self?.lastHeartbeatWait = wait
                 do { try await clock.sleep(for: wait) } catch { return }
                 guard !Task.isCancelled, let self, generation == self.machine.generation, self.phase.isConnected else { return }
+                // The beat this loop already wakes on carries what the link measured: no timer of its own.
+                if let link = self.link { self.noteLinkProof(of: link) }
                 if let toBeat = beat.delay(toNextBeatOf: interval) {
                     wait = self.alignedHeartbeat(generation: generation, interval: interval, toBeat: toBeat)
                     continue

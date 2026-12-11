@@ -42,6 +42,11 @@ workspace's folder).
   the new words there (`cmux agents chat send <chat> -- "<text>"`), move it
   to the top (`cmux workspace <ws_…> move --index 0`) and say so. Never
   start a second agent on the same issue.
+- An ask an earlier agent already has an open pull request for (you sent
+  it, or the person repeats an ask because its fix never landed): send the
+  words to that agent's chat, or start the new chat on `PR #<number>: <3-5
+  words>`, to finish that pull request: never start an agent that opens a
+  second one beside it.
 - An issue the person named that someone else is assigned to or already
   works on (`gh issue view N --json assignees`, a linked pull request) is
   theirs: tell the person instead of sending an agent on it.
@@ -87,6 +92,10 @@ question when the work is ready:
 ```
 Do the work yourself: never start other agent chats or workspaces; use
 in-process subagents only if you need them.
+Before you write code, look for an open pull request on this same ask
+(`gh pr list --state open --search "<the symptom in a few words>"`). When
+one exists, push your work to its branch instead of opening a second pull
+request, and finish it.
 Make a complete fix, not only an investigation. Work on your own: make
 the choices you can make yourself instead of asking. Verify it yourself as
 far as you can before you call it done, and end your report with PROOF,
@@ -130,7 +139,10 @@ behind, and never report a chat you did not see running.
   rule with `remember`), then squash-merge it (`gh pr merge <n> --squash`).
   Every other pull request waits for the person to review and merge.
 - When its pull request merges, close the workspace you made for it
-  (`cmux workspace <ws_…> close`) and say so in one line.
+  (`cmux workspace <ws_…> close`) and say so in one line. An older pull
+  request on the same ask that the merged one fully covers (compare their
+  diffs and tests) is closed then, with a "superseded by #<number>" comment;
+  one it does not cover is finished and landed too.
 - Nudging an agent later: `cmux agents chat send <chat> -- "<text>"`, then
   `cmux agents chat state <chat>` to see that it took the message, and move
   its workspace to the top. An agent that a nudge does not move: start a

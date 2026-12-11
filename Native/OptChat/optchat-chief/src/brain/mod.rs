@@ -602,6 +602,9 @@ pub enum Input {
     },
 }
 
+/// The harness the compactor runs on now (compactor_follow.rs).
+pub type CompactorHarness = Arc<dyn Fn() -> String + Send + Sync>;
+
 /// What chief.engine.get / chief.engine.set ask the brain.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineRequest {
@@ -1123,8 +1126,9 @@ pub struct Brain {
     settle_status: Option<Arc<crate::settle_status::SettleStatus>>,
     /// A Chief that is not the default: a compactor fault is also its message.
     compactor_messages: bool,
-    /// The harness the compactor runs on (`None` for the direct Messages API route).
-    compactor_harness: Option<String>,
+    /// The harness the compactor runs on now (`None` for the direct Messages API route): it
+    /// follows the turns' harness (compactor_follow.rs).
+    compactor_harness: Option<CompactorHarness>,
     /// The compactor fault shown now came from a stuck line
     /// (`compactor_stuck`).
     stuck_fault: bool,
@@ -1301,6 +1305,9 @@ impl Brain {
         let file = file.attach(chat.clone());
         let mut state = file.load();
         let acpmux = matches!(settings.engine, Engine::Acpmux);
+        // The kept turn session an update's handoff left: prompted again by the next turn
+        // when its shape still matches (`turns::KeptTurn::restore`).
+        let kept = turns::KeptTurn::restore(&state, state.turn.is_some());
         let mut stale_sessions = recover::recover(&chat, &mut state, acpmux);
         let pruned_spawns = state.prune_spawns();
         if pruned_spawns > 0
@@ -1372,7 +1379,7 @@ impl Brain {
             ttl_refused: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             prewarm_ttl: None,
             prewarm_ours: None,
-            kept: None,
+            kept,
             keep_pending: None,
             ttl_stale: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             chief,
@@ -1547,7 +1554,12 @@ impl Brain {
     }
 
     /// The acpmux harness the compactor runs on (`None` for the direct API route).
-    pub fn with_compactor_harness(mut self, harness: Option<String>) -> Brain {
+    pub fn with_compactor_harness(self, harness: Option<String>) -> Brain {
+        self.with_compactor_route(harness.map(|h| Arc::new(move || h.clone()) as CompactorHarness))
+    }
+
+    /// The compactor's harness, read when a fault needs it (it follows the turns' harness).
+    pub fn with_compactor_route(mut self, harness: Option<CompactorHarness>) -> Brain {
         self.compactor_harness = harness;
         self
     }
@@ -2300,7 +2312,7 @@ impl Brain {
                     || crate::harness_gate::turn_agent_signed_out(
                         &text,
                         self.turn_harness(),
-                        self.compactor_harness(),
+                        self.compactor_harness().as_deref(),
                     ) =>
             {
                 (self.log)(&text);
@@ -2327,8 +2339,8 @@ impl Brain {
     }
 
     /// The harness the compactor runs on (`None` for the direct API route).
-    pub(super) fn compactor_harness(&self) -> Option<&str> {
-        self.compactor_harness.as_deref()
+    pub(super) fn compactor_harness(&self) -> Option<String> {
+        self.compactor_harness.as_ref().map(|h| h())
     }
 
     /// A stuck line's notice (`Input::CompactorStuck`): posted like the

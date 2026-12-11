@@ -75,15 +75,18 @@ nonisolated enum CEFLinkClicks {
         }
     }
 
-    /// Pure: the page a mouse-up landed on. Only a click in a page window
-    /// (a child window of the cmux window holding the page's host view)
-    /// counts, inside the host view and outside native UI over it; a click
-    /// in a cmux window itself (`parent` nil) never does.
+    /// Pure: the page a mouse event landed on. For a child-window page (`!target.inTree`), only a click
+    /// in a child window of the cmux window holding the page's host view counts; a click in the cmux
+    /// window itself (`parent` nil) never does. For an in-tree page (`target.inTree`), the page's view
+    /// is inside the cmux window itself, so a click in `target.hostWindow` (`parent` nil) counts when
+    /// AppKit hit-tested the in-tree page container (`inTreePageHit`), outside native UI over it.
     static func browser(clickedIn window: ObjectIdentifier, parent: ObjectIdentifier?, at point: CGPoint,
-                        targets: [CEFClickTarget]) -> Int32? {
-        guard let parent, parent != window else { return nil }
-        return targets.first { target in
-            target.hostWindow == parent && target.frame.contains(point) && !target.occlusions.contains { $0.contains(point) }
+                        targets: [CEFClickTarget], inTreePageHit: Bool = false) -> Int32? {
+        targets.first { target in
+            let matchesWindow = target.inTree
+                ? parent == nil && inTreePageHit && target.hostWindow == window
+                : parent != nil && parent != window && target.hostWindow == parent
+            return matchesWindow && target.frame.contains(point) && !target.occlusions.contains { $0.contains(point) }
         }?.browser
     }
 }
