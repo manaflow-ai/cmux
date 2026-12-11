@@ -405,7 +405,7 @@ fn start(home: &Path) -> Result<Running, &'static str> {
     #[cfg(unix)]
     if daemon {
         use std::os::fd::AsFd as _;
-        crate::daemon::listener_handover::offer_egress(listener.as_fd());
+        crate::daemon_parts::listener_slots::offer_egress(listener.as_fd());
     }
     let port = listener.local_addr().map_err(|_| "vault.egress_bind")?.port();
     // Before the first accept: a connect an agent of the previous daemon makes toward the hub

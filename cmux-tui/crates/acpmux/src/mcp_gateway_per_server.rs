@@ -46,11 +46,13 @@ impl Asked {
         if !super::answered_from_kept(&self.method) {
             return;
         }
-        let Some(hub) = crate::daemon::term_backstop::attached_hub().upgrade() else { return };
+        if !crate::daemon_parts::mcp_listed_sink::attached() {
+            return;
+        }
         let ms = u64::try_from(self.at.elapsed().as_millis()).unwrap_or(u64::MAX);
         let ok = answer.is_some_and(|a| a.get("error").is_none());
         let msg = json!({"server": name, "method": self.method, "ms": ms, "from": from, "ok": ok});
-        hub.note_mcp_listed(chat, msg);
+        crate::daemon_parts::mcp_listed_sink::note(chat, msg);
     }
     #[cfg(not(unix))]
     pub(super) fn note(&self, _chat: &str, _name: &str, _from: &str, _answer: Option<&Value>) {}

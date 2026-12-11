@@ -721,7 +721,7 @@ pub fn closed_error(context: &str, daemon_build: Option<&str>) -> anyhow::Error 
     // the next command starts a daemon instead of waiting on a stranger (F7). An unreadable
     // record proves nothing and reads as running. A daemon from before the record wrote only
     // `daemon.pid`.
-    let (pid, alive) = match crate::daemon::supervision::owner(&home) {
+    let (pid, alive) = match crate::daemon_parts::supervision_files::owner(&home) {
         Some(owner) => {
             (i32::try_from(owner.pid).ok(), owner.liveness() != cmux_supervise_core::Liveness::Dead)
         }
