@@ -15,7 +15,7 @@ extension AppServices {
     /// of another machine's workspace that runs here (cx-whr7: the page
     /// notice sits under a Chromium page's child window; the chip does not).
     func browserMachineBadge(key: String, url: URL?) -> (text: String, help: String)? {
-        CloudFrontedChats.browserOmnibarBadge(key: key, url: url, services: self)
+        CloudChatFocus.browserOmnibarBadge(key: key, url: url, services: self)
     }
 
     /// The daemon of browser tab `key`: its record's, else the pane that
@@ -52,7 +52,7 @@ extension AppServices {
 
     func attachMachineBadgeMenu(_ entry: BrowserEntry) {
         guard let key = entry.state.tabKey else { return }
-        entry.state.machineBadgeMenu = { [weak self] in self?.machineBadgeMenu(key: key) }
+        entry.state.machineBadgeMenu = { [weak self] in self?.machineBadgeMenu(key: key) }; remoteLocalhost.attachEgressSwitch(to: entry.state, key: key, browser: { [weak self] in self?.cache.existingBrowser($0) }, recreate: { [weak self] in self?.cache.reroute($0, to: $1) }) // and the Cloud browser's egress switch
     }
 
     func wireBrowserTabMachines() {

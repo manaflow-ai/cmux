@@ -15,6 +15,12 @@ use crate::agent_link::AgentLink;
 const OWNER_QUERY_BYTES: usize = 1024;
 const OWNER_REPLY_BYTES: usize = 32 * 1024;
 
+#[cfg(test)]
+thread_local! {
+    /// The rows of this daemon's own chats a lookup built (`located_summaries_for`).
+    static LOCATED_OWN_ROWS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 impl Hub {
     /// Validates the selector on the owner-query `_acpmux/resolve` ingress.
     pub(crate) fn validate_owner_selector(query: &str) -> Result<&str, RpcError> {
@@ -80,9 +86,11 @@ impl Hub {
         }
         let parsed = if bead_only { None } else { crate::agent_link::find(query) };
         let named = parsed.as_ref().and_then(|link| link.as_ref().ok());
-        let names = Names::new(query, named, bead_only);
+        let alias = if bead_only || named.is_some() { None } else { self.reply_to_name(query) };
+        let names = Names::new(query, named, bead_only, alias.clone());
         let keep = |r: &RemoteSession| names.may_name(r);
-        let mut summaries = self.located_summaries_for(&keep, false, own_only);
+        let keep_own = |s: &Session| s.read_meta(|m| names.may_name_own(m));
+        let mut summaries = self.located_summaries_for(&keep_own, &keep, false, own_only);
         // Whether `summaries` holds closed chats too (moved chats' targets are read as it was).
         let mut all = false;
         if bead_only {
@@ -93,7 +101,7 @@ impl Hub {
             if found.is_empty() {
                 // Closed records are retained for explicit history lookups, but are not part of
                 // the repeated live index walk.
-                summaries = self.located_summaries_for(&keep, true, own_only);
+                summaries = self.located_summaries_for(&keep_own, &keep, true, own_only);
                 found = by_bead(&summaries, query);
             }
             if found.is_empty() {
@@ -119,7 +127,8 @@ impl Hub {
                 if !exact_live.is_empty() {
                     (None, exact_live)
                 } else {
-                    (summaries, all) = (self.located_summaries_for(&keep, true, own_only), true);
+                    (summaries, all) =
+                        (self.located_summaries_for(&keep_own, &keep, true, own_only), true);
                     let exact_all = by_key_exact(&summaries, query, &own);
                     if !exact_all.is_empty() {
                         (None, exact_all)
@@ -142,7 +151,7 @@ impl Hub {
         if found.is_empty() && link.is_some() {
             // A name or id that explicitly asks for a closed chat is resolved on demand. The
             // common live lookup above never walks those records.
-            (summaries, all) = (self.located_summaries_for(&keep, true, own_only), true);
+            (summaries, all) = (self.located_summaries_for(&keep_own, &keep, true, own_only), true);
             (link, found) = match parsed.clone() {
                 Some(Err(e)) => {
                     return Err(RpcError::invalid_params(format!("not a usable agent link: {e}")));
@@ -155,8 +164,26 @@ impl Hub {
             };
         }
         if found.is_empty() && link.is_none() && !all {
-            (summaries, all) = (self.located_summaries_for(&keep, true, own_only), true);
+            (summaries, all) = (self.located_summaries_for(&keep_own, &keep, true, own_only), true);
             found = by_key(&summaries, query, &own);
+        }
+        if link.is_none() {
+            found = answering_rows(&summaries, found, &own);
+            if found.is_empty()
+                && let Some(target) = self.reply_to_name(query)
+            {
+                // A name a deleted session had: its answering session here (`reply_to.rs`).
+                found = by_key_exact(&summaries, &target, &own)
+                    .into_iter()
+                    .filter(|r| r["peer"].as_str().is_none() && is_live(r))
+                    .collect();
+            }
+            // A name whose own session is closed or gone: the newest live session on its host
+            // that answers for it, before any peer's namesake.
+            if let Some(row) = standing_in(&summaries, &found, query, &own, alias.as_deref()) {
+                found = vec![row];
+            }
+            found = prefer_live_local(found, query);
         }
         if found.is_empty() {
             let e = RpcError::not_found(self.unfound(query, link.as_ref(), shown));
@@ -198,7 +225,8 @@ impl Hub {
             Vec::new()
         } else {
             let to = |r: &RemoteSession| targets.contains(&r.receipt.mux_session_id.as_str());
-            self.located_summaries_for(&to, all, own_only)
+            let to_own = |s: &Session| targets.contains(&s.id.as_str());
+            self.located_summaries_for(&to_own, &to, all, own_only)
         };
         let found = follow_moves(found, &moved, own);
         let matches: Vec<Value> = found.iter().map(|s| card(s, shown)).collect();
@@ -257,8 +285,18 @@ impl Hub {
             })
         };
         let here: Vec<&str> = here.iter().map(String::as_str).collect();
+        let keep_own = |s: &Session| {
+            s.read_meta(|m| {
+                let family = m.family.as_deref().unwrap_or(m.harness.as_str());
+                m.agent_session_id.as_deref().is_some_and(|session| {
+                    here.iter().any(|h| {
+                        minted_harnesses(family).any(|harness| key.id(h, harness, session) == id)
+                    })
+                })
+            })
+        };
         for all in [false, true] {
-            let summaries = self.located_summaries_for(&keep, all, own_only);
+            let summaries = self.located_summaries_for(&keep_own, &keep, all, own_only);
             let found: Vec<&Value> = summaries
                 .iter()
                 .filter(|s| match s["peer"].as_str() {
@@ -273,16 +311,33 @@ impl Hub {
         Err(unfound())
     }
 
+    /// The rows `keep_own` (this daemon's chats, judged from their records) and `keep` (peers'
+    /// rows, judged in place) take, newest first: no other row is built or copied.
     fn located_summaries_for(
         &self,
+        keep_own: &dyn Fn(&Session) -> bool,
         keep: &dyn Fn(&RemoteSession) -> bool,
         closed: bool,
         own_only: bool,
     ) -> Vec<Value> {
+        #[cfg(test)]
+        let counted = |_: &Arc<Session>| LOCATED_OWN_ROWS.with(|c| c.set(c.get() + 1));
+        #[cfg(not(test))]
+        let counted = |_: &Arc<Session>| ();
         let mut v: Vec<Value> = if closed {
-            self.sessions().iter().map(|s| self.cached_closed_summary(s, true)).collect()
+            self.sessions()
+                .iter()
+                .filter(|s| keep_own(s))
+                .inspect(|s| counted(s))
+                .map(|s| self.cached_closed_summary(s, true))
+                .collect()
         } else {
-            self.indexed_live_sessions().iter().map(|s| self.session_summary(s)).collect()
+            self.indexed_live_sessions()
+                .iter()
+                .filter(|s| keep_own(s))
+                .inspect(|s| counted(s))
+                .map(|s| self.session_summary(s))
+                .collect()
         };
         if !own_only {
             // A hub move keeps the chat's id, so a peer's or the hub's row with the id of a chat
@@ -309,9 +364,11 @@ impl Hub {
             .sessions()
             .iter()
             .filter_map(|s| {
-                self.cached_closed_summary(s, true).get("name")?.as_str().map(str::to_owned)
+                s.read_meta(|m| {
+                    crate::session_name::contains_ignore_case(&m.name, lower)
+                        .then(|| m.name.clone())
+                })
             })
-            .filter(|n| crate::session_name::contains_ignore_case(n, lower))
             .collect();
         names.extend(self.remote_names_containing(lower));
         names
@@ -440,6 +497,100 @@ fn not_found_text(query: &str, link: Option<&AgentLink>, looked: &str) -> String
 /// The host a summary's session runs on: its peer's name, or this machine's.
 fn host_of<'a>(summary: &'a Value, own: &'a str) -> &'a str {
     summary["peer"].as_str().unwrap_or(own)
+}
+
+/// Not closed, and not a peer's stale or unreachable copy.
+fn is_live(row: &Value) -> bool {
+    row["status"].as_str() != Some("closed")
+        && row["stale"].as_bool() != Some(true)
+        && !matches!(row["peerState"].as_str(), Some("offline" | "reconnecting" | "disconnected"))
+}
+
+/// `found` with each session that named an answering session and runs no turn replaced by that
+/// session on the same host, when it is listed and live (`reply_to.rs`).
+fn answering_rows<'a>(summaries: &'a [Value], found: Vec<&'a Value>, own: &str) -> Vec<&'a Value> {
+    let mut out: Vec<&Value> = Vec::with_capacity(found.len());
+    for row in found {
+        let answerer = crate::reply_to::of_row(row)
+            .filter(|_| crate::reply_to::is_resting(row["status"].as_str().unwrap_or_default()))
+            .and_then(|target| {
+                let key = match row["peer"].as_str() {
+                    Some(peer) => format!("{peer}/{target}"),
+                    None => format!("{own}/{target}"),
+                };
+                by_key_exact(summaries, &key, own)
+                    .into_iter()
+                    .find(|r| r["peer"] == row["peer"] && is_live(r))
+            });
+        let row = answerer.unwrap_or(row);
+        if !out.iter().any(|r| std::ptr::eq(*r, row)) {
+            out.push(row);
+        }
+    }
+    out
+}
+
+/// A bare `query` that a live session of this machine has as its whole name or its
+/// `session.alias`: those sessions only, never peers' namesakes (`reply_to.rs`). With none here,
+/// the live peers' sessions that have it (`HOST/query`), never a stale or unreachable copy: a
+/// bare `chief` reached one peer's unreachable Chief while another peer's answered (2026-12-09).
+fn prefer_live_local<'a>(found: Vec<&'a Value>, query: &str) -> Vec<&'a Value> {
+    if found.len() < 2 || query.contains('/') {
+        return found;
+    }
+    let names = |r: &Value| {
+        let short = match (r["name"].as_str(), r["peer"].as_str()) {
+            (Some(name), Some(peer)) => {
+                name.strip_prefix(peer).and_then(|rest| rest.strip_prefix('/')).or(Some(name))
+            }
+            (name, _) => name,
+        };
+        short == Some(query)
+            || r.pointer("/tags/session.alias").and_then(Value::as_str) == Some(query)
+    };
+    let live: Vec<&Value> = found.iter().copied().filter(|r| is_live(r) && names(r)).collect();
+    let local: Vec<&Value> =
+        live.iter().copied().filter(|r| r["peer"].as_str().is_none()).collect();
+    if !local.is_empty() {
+        local
+    } else if !live.is_empty() {
+        live
+    } else {
+        found
+    }
+}
+
+/// The live session that answers for `query` when no live session on its host has it as its
+/// name or `session.alias`: the newest one there tagged `session.reply_to=<that name>` (ids are
+/// time-ordered). `alias` is the table's target for an old name here (`reply_to.rs`). The Chief
+/// app tags each turn `session.reply_to=chief`; with this machine's `chief` session closed,
+/// `chief` reached a peer's Chief, `HOST/chief` the closed one and old turn names nothing
+/// (2026-12-11).
+fn standing_in<'a>(
+    summaries: &'a [Value],
+    found: &[&'a Value],
+    query: &str,
+    own: &str,
+    alias: Option<&str>,
+) -> Option<&'a Value> {
+    let (peer, name) = match query.split_once('/') {
+        Some((host, name)) if !name.contains('/') => ((host != own).then_some(host), name),
+        Some(_) => return None,
+        None => (None, query),
+    };
+    // The table names this machine's old names only.
+    let wanted = if peer.is_none() { alias.unwrap_or(name) } else { name };
+    let on_host = |r: &Value| r["peer"].as_str() == peer;
+    let has = |r: &Value, key: &str| {
+        bare_name(r) == key || r.pointer("/tags/session.alias").and_then(Value::as_str) == Some(key)
+    };
+    if found.iter().any(|r| is_live(r) && on_host(r) && (has(r, name) || has(r, wanted))) {
+        return None;
+    }
+    summaries
+        .iter()
+        .filter(|r| is_live(r) && on_host(r) && crate::reply_to::of_row(r) == Some(wanted))
+        .max_by(|a, b| a["sessionId"].as_str().cmp(&b["sessionId"].as_str()))
 }
 
 /// A summary's name without its peer's `peer/` prefix.
@@ -652,14 +803,21 @@ struct Names<'q> {
     bead: Option<String>,
     /// The host a `HOST/...` key names.
     host: Option<&'q str>,
+    /// The session the reply-to table says answers for the query here (`reply_to.rs`).
+    alias: Option<String>,
 }
 
 impl<'q> Names<'q> {
-    fn new(query: &'q str, link: Option<&'q AgentLink>, bead_only: bool) -> Self {
+    fn new(
+        query: &'q str,
+        link: Option<&'q AgentLink>,
+        bead_only: bool,
+        alias: Option<String>,
+    ) -> Self {
         let bead =
             (bead_only || crate::beads::is_bead_id(query)).then(|| crate::beads::tag_key(query));
         let host = query.split_once('/').map(|(host, _)| host);
-        Self { query, link, bead_only, bead, host }
+        Self { query, link, bead_only, bead, host, alias }
     }
 
     /// Whether peer row `r` could be among the matches: whatever `by_bead` (`bead_only`),
@@ -695,6 +853,49 @@ impl<'q> Names<'q> {
             || q.strip_prefix(r.peer.as_str()).and_then(|q| q.strip_prefix('/')) == Some(mux)
             || s.agent_session_id() == Some(q)
             || bead()
+    }
+}
+
+impl Names<'_> {
+    /// Whether chat `m` here answers for the query (`session.reply_to` is its name, its
+    /// `HOST/NAME`'s name, or the table's target for it), so `standing_in` can pick it when the
+    /// session of that name is closed or gone.
+    fn answers_for(&self, m: &crate::store::SessionMeta) -> bool {
+        let Some(tag) = m.tags.get(crate::reply_to::TAG) else { return false };
+        let target = tag.value.trim();
+        let rest = self.query.split_once('/').map(|(_, rest)| rest);
+        !target.is_empty()
+            && (target == self.query
+                || Some(target) == rest
+                || self.alias.as_deref() == Some(target))
+    }
+
+    /// Whether this daemon's chat of record `m` could be among the matches: `may_name` for a
+    /// row here, read from the fields its row copies (`sessionId`, `name`, `handle`,
+    /// `agentSessionId`, `tags`), so a chat no matcher could take has no row built. A
+    /// `HOST/REST` key names a chat here by `REST` too, so both are tried.
+    fn may_name_own(&self, m: &crate::store::SessionMeta) -> bool {
+        let bead = || self.bead.as_ref().is_some_and(|tag| m.tags.contains_key(tag));
+        if self.bead_only {
+            return bead();
+        }
+        let handle = m.spoken_handle();
+        if let Some(link) = self.link {
+            return m.agent_session_id.as_deref() == Some(link.session.as_str())
+                || link
+                    .session
+                    .strip_prefix("handle:")
+                    .is_some_and(|key| crate::session_handle::matches(Some(&handle), &m.id, key));
+        }
+        let rest = self.query.split_once('/').map(|(_, rest)| rest);
+        std::iter::once(self.query).chain(rest).any(|key| {
+            m.id.starts_with(key)
+                || m.name.starts_with(key)
+                || crate::session_name::ends_with_segments(&m.name, key)
+                || crate::session_handle::matches(Some(&handle), &m.id, key)
+                || m.agent_session_id.as_deref() == Some(key)
+        }) || bead()
+            || self.answers_for(m)
     }
 }
 

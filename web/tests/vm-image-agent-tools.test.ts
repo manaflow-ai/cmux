@@ -30,6 +30,7 @@ import {
   toolListProblems,
   videoToolProblems,
   browserStallDiagnosticsCommand,
+  browserWarmCommand,
 } from "../scripts/cmux-vm-image/agent-tools-probe";
 import { readFileSync as readSource } from "node:fs";
 import {
@@ -1036,6 +1037,11 @@ print(json.dumps({"status": p.returncode, "pid": p.pid, "stderr": err.strip(), "
       expect(read).toBeLessThan(activate.indexOf('kill "$held"'));
       // The host is started by a connection as the work user, the link receiver's uid; another user is refused.
       expect(rdActivateCommand()).toContain(`setpriv --reuid=cmux --regid=cmux --init-groups python3`);
+      // A failed host start names the OpenH264 first-start unit's state and its last journal lines (roll 48852573583
+      // failed on "unit failed" with no reason in the step log).
+      expect(activate).toContain("rd-openh264=$(systemctl is-active cmux-agent-rd-openh264.service)");
+      expect(activate).toContain("journalctl -u cmux-agent-rd-openh264.service");
+      expect(activate).toContain("journalctl -u cmux-agent-rd.service");
       expect(rdOtherUserCommand()).toContain("setpriv --reuid=nobody --regid=nogroup --clear-groups python3");
       const dir = mkdtempSync(path.join(os.tmpdir(), "cmux-rd-connect-"));
       try {
@@ -1113,6 +1119,18 @@ describe("browserStallDiagnosticsCommand", () => {
     const sed = /sed -E '([^']+)'/.exec(command)?.[1] ?? "";
     const out = (await runChild("sed", ["-E", sed], { input: env, timeout: 20_000 })).stdout;
     expect(out).toBe("DISPLAY=:99\nCMUX_BROWSER_HOST_EGRESS=isolated\nGITHUB_TOKEN=(set)\nFONTCONFIG_FILE=/etc/fonts/fonts.conf\n");
+  });
+});
+
+describe("browserWarmCommand", () => {
+  test("parses as shell, reads Chrome's tree and the fonts once, bounded, and never fails the probe", async () => {
+    const command = browserWarmCommand();
+    expect((await runChild("bash", ["-n", "-c", command], { timeout: 20_000 })).status).toBe(0);
+    expect(command).toContain("CMUX_BROWSER_HOST_CHROMIUM=");
+    expect(command).toContain("timeout 120 find");
+    expect(command).toContain("/usr/share/fonts");
+    const noDaemon = command.replace("pgrep -f 'cmux-tui server [s]tart'", "pgrep -f no-such-process-xyz");
+    expect((await runChild("bash", ["-c", noDaemon], { timeout: 20_000 })).status).toBe(0);
   });
 });
 

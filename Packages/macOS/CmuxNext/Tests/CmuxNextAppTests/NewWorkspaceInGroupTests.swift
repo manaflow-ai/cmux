@@ -103,4 +103,84 @@ import Testing
         let placed = try Self.placed(.bottom, from: "c")
         #expect(placed.group == ["c", "d", "e", "n"])
     }
+
+    // MARK: A pinned group (it lists in Pinned, not in its machine's list)
+
+    static let pinned = SectionID.custom("sec_pinned")
+
+    /// As the sidebar model lists a pinned group: `g1` (`c`, `d`, `e`) in Pinned, with a loose row `p` there and
+    /// `g3`, a pinned group of another machine's workspace `y`; loose `a`, `f` and the new `n` in the machine's
+    /// list; group `g2` (`x`) in the other machine's list.
+    static func pinnedSections() -> [SidebarSection] {
+        let other = SidebarMachine(id: MachineID("other"), name: "Other Mac", kind: .local)
+        return [
+            SidebarSection(kind: .custom(SidebarCustomSection(id: "sec_pinned")), nodes: [
+                .workspace(row("p")),
+                .group(SidebarGroup(id: g1, name: "one", workspaces: [row("c"), row("d"), row("e")])),
+                .group(SidebarGroup(id: GroupID("g3"), name: "three", workspaces: [SidebarWorkspace(id: WorkspaceID("y"), machineID: other.id, title: "y")])),
+            ]),
+            SidebarSection(kind: .machine(machine), nodes: [.workspace(row("a")), .workspace(row("f")), .workspace(row("n"))]),
+            SidebarSection(kind: .machine(other), nodes: [.group(SidebarGroup(id: GroupID("g2"), name: "two", workspaces: [row("x")]))]),
+        ]
+    }
+
+    static func resolved(_ slot: WorkspaceSlot) -> DropPosition? {
+        slot.position(moving: ["n"], section: .machine(.local), in: pinnedSections())
+    }
+
+    /// The group's + used to resolve `top` to the machine list's first loose slot, and the workspace was made loose.
+    @Test func theGroupsPlusResolvesInsideAPinnedGroup() {
+        let members = ["c", "d", "e"]
+        func slot(_ placement: NewWorkspacePlacement, _ current: String?) -> WorkspaceSlot {
+            NewWorkspaceDefaultSlot(placement: placement, current: current).slot(inGroup: Self.g1, members: members)
+        }
+        #expect(Self.resolved(slot(.top, "a")) == DropPosition(section: Self.pinned, group: Self.g1, index: 0))
+        #expect(Self.resolved(slot(.afterCurrent, "d")) == DropPosition(section: Self.pinned, group: Self.g1, index: 2))
+        #expect(Self.resolved(slot(.afterCurrent, "a")) == DropPosition(section: Self.pinned, group: Self.g1, index: 3))
+        #expect(Self.resolved(slot(.bottom, "a")) == DropPosition(section: Self.pinned, group: Self.g1, index: 3))
+    }
+
+    @Test func newFromAMemberOfAPinnedGroupStaysInThatGroup() throws {
+        let sections = Self.pinnedSections()
+        for (placement, index) in [(NewWorkspacePlacement.top, 0), (.afterCurrent, 2), (.bottom, 3)] {
+            let slot = try #require(NewWorkspaceDefaultSlot(placement: placement, current: "d").slot(for: "n", section: .machine(.local), in: sections, home: nil))
+            #expect(Self.resolved(slot) == DropPosition(section: Self.pinned, group: Self.g1, index: index), "\(placement)")
+        }
+    }
+
+    /// Loose in Pinned, the new workspace would be pinned: a loose place stays in its own machine's list.
+    @Test func aLoosePlaceNeverResolvesInPinned() {
+        #expect(Self.resolved(.below("p")) == nil)
+        #expect(Self.resolved(.above("p")) == nil)
+        #expect(Self.resolved(.top(anchor: "p")) == DropPosition(section: .machine(.local), index: 0))
+        #expect(Self.resolved(.bottom(anchor: "p")) == DropPosition(section: .machine(.local), index: 2))
+    }
+
+    /// A group holds one machine's workspaces: neither another machine's list nor a pinned group of its
+    /// workspaces is a place (the document refuses the move, "Workspaces stay on their machine").
+    @Test func aGroupOfAnotherMachineIsNotAPlace() throws {
+        for (group, member) in [("g2", "x"), ("g3", "y")] {
+            #expect(Self.resolved(.endOfGroup(GroupID(group))) == nil, "\(group)")
+            #expect(Self.resolved(.below(member)) == nil, "\(group)")
+            #expect(Self.resolved(.top(anchor: member)) == DropPosition(section: .machine(.local), index: 0), "\(group)")
+        }
+        // The gap below a row of that machine, captured in its list or in Pinned.
+        let sections = Self.pinnedSections()
+        for (section, group) in [(SectionID.machine(MachineID("other")), "g2"), (Self.pinned, "g3")] {
+            let gap = try #require(WorkspaceGap(DropPosition(section: section, group: GroupID(group), index: 1), in: sections))
+            #expect(Self.resolved(.gap(gap)) == nil, "\(group)")
+        }
+    }
+
+    /// The gap below `c`, captured where the rows listed the group (under its machine before the sidebar model
+    /// arranges them, in Pinned after), is in the group where the rows list it now.
+    @Test func aGapInAPinnedGroupFollowsTheGroup() throws {
+        let under = try #require(WorkspaceGap(DropPosition(section: .machine(.local), group: Self.g1, index: 1), in: Self.sections()))
+        let inPinned = try #require(WorkspaceGap(DropPosition(section: Self.pinned, group: Self.g1, index: 1), in: Self.pinnedSections()))
+        for gap in [under, inPinned] {
+            #expect(Self.resolved(.gap(gap)) == DropPosition(section: Self.pinned, group: Self.g1, index: 1))
+        }
+        #expect(WorkspaceSlot.gap(under).position(moving: ["n"], section: .machine(.local), in: Self.sections())
+            == DropPosition(section: .machine(.local), group: Self.g1, index: 1))
+    }
 }

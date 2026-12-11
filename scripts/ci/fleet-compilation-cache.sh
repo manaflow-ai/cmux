@@ -13,7 +13,61 @@ fleet_cache_setting=(
     # Xcode 26.6 emits one bounded remark per cache query. The build metrics
     # receipt turns those remarks into cacheable-task and hit counters.
     COMPILATION_CACHE_ENABLE_DIAGNOSTIC_REMARKS=YES
+    # Cached Swift jobs compile one file each. Xcode 27.2's build service
+    # aborts (SIGABRT, bad_optional_access in
+    # swift::FileSpecificDiagnosticConsumer::subconsumerForLocation under
+    # replayCachedDiagnostics) when it replays the diagnostics of a cached
+    # batch job, and the build fails with "The Xcode build system has
+    # crashed": 13 crash reports on one fleet Mac from 2026-11-30 to 2026-12-08,
+    # from CI jobs and the fleet writer's fill. Reproduced on that Mac: a
+    # 60-file package with project prefix mapping and a generated source
+    # batched with files that warn crashed on its second build every time;
+    # with batch mode off it hit 62 of 62 jobs and did not crash. Per file,
+    # an edited file also misses alone instead of with its whole batch.
+    # Targets with the cache off keep batch mode. The writer's admission
+    # fill (cmuxterm-hq build-fleet/catch-up/fill-admission.sh) sets the
+    # same macros, so its keys match the readers'.
+    'SWIFT_ENABLE_BATCH_MODE=$(CMUX_CI_SWIFT_BATCH_WHEN_CACHE_$(COMPILATION_CACHE_ENABLE_CACHING))'
+    CMUX_CI_SWIFT_BATCH_WHEN_CACHE_YES=NO
+    CMUX_CI_SWIFT_BATCH_WHEN_CACHE_NO=YES
 )
+# The project mapping above covers each package's own directory, its
+# intermediates and the products, nothing else. Everything else a compile job
+# reads keeps its absolute path in the cache key, so a build at another
+# checkout or DerivedData path (another runner slot, a moved worker) missed:
+# - The checkout root: a package built as a dependency reads the checkout
+#   outside its own directory (the root package's .swiftpm/xcode working
+#   directory, sibling path packages, package checkouts under the repo). With
+#   Xcode 27.2, CmuxHomeCore from a moved checkout replayed 158 jobs and
+#   recompiled 27; with the root mapped it replayed 88 of 88 (6.7 s against a
+#   32.0 s fill).
+# - The DerivedData root: the explicit module builds and the module cache live
+#   in it outside any project's intermediates. With only the checkout mapped, a
+#   moved CmuxNextFavicons build (about 600 compile jobs) still recompiled 99
+#   jobs and took 255 s against a 176 s fill; with the DerivedData root mapped
+#   too it replayed 573 of 573 in 54 s. A caller whose DerivedData is outside
+#   the checkout passes it as CMUX_FLEET_CAS_DERIVED_DATA; an in-checkout one is
+#   covered by the root.
+# Mapped through the supported *_OTHER_PREFIX_MAPPINGS settings; the more
+# specific maps (/^src, /^derived, /^built) still win inside these roots. A
+# path with whitespace is skipped: Xcode splits these list settings on spaces.
+fleet_cache_repo_root="${CMUX_FLEET_CAS_REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+fleet_cache_prefix_maps=()
+fleet_cache_map_root() { # PATH TARGET: map PATH (absolute, no whitespace, no trailing slash) to TARGET
+  local path="${1%/}"
+  case "$path" in
+    *[[:space:]]*) ;;
+    /?*) fleet_cache_prefix_maps+=("$path=$2") ;;
+  esac
+}
+fleet_cache_map_root "$fleet_cache_repo_root" /^repo
+fleet_cache_map_root "${CMUX_FLEET_CAS_DERIVED_DATA:-}" /^dd
+if [ "${#fleet_cache_prefix_maps[@]}" -gt 0 ]; then
+  fleet_cache_setting+=(
+    "SWIFT_OTHER_PREFIX_MAPPINGS=${fleet_cache_prefix_maps[*]}"
+    "CLANG_OTHER_PREFIX_MAPPINGS=${fleet_cache_prefix_maps[*]}"
+  )
+fi
 # Keep mapping and diagnostics when caching is disabled, as admission did.
 # CMUX_CI_FLEET_CACHE_OFF=1 is a build's one retry after it failed on the fleet
 # cache (lib/fleet-cache-fallback.sh): the same settings on the local cache.

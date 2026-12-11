@@ -13,7 +13,7 @@ public nonisolated enum SidebarContextTarget: Hashable, Sendable {
     case background
     /// The new workspace (+) button and its chevron: its own short list of the other ways to make a workspace
     /// (`sidebarNew`), never the sidebar's view toggles. Leo 2026-11-22 (ask-890db939a2): "we want to hide?
-    /// we want to do something? pick a fucking option."
+    /// we want to do something? pick a option."
     case newButton
     /// Empty space in the bottom band (cx-wab7m): Show for each piece hidden from it.
     case footer

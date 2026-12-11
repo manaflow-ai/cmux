@@ -98,7 +98,9 @@ import Testing
         #expect(clip.bounds.maxY - row.frame.maxY < SidebarLayout.revealPadding || clip.bounds.minY != 0,
                 "the setup did not put the row inside the reveal padding (\(Self.placement(sidebar)))")
         #expect(clip.bounds.contains(row.frame), "the active row is not wholly in view (\(Self.placement(sidebar)))")
-        #expect(clip.bounds.minY == 0, "the first frame scrolled to \(clip.bounds.minY) for row \(lastWhole), already in view")
+        // Not moved: on a 1x screen AppKit pixel-aligns a clip whose window origin sits on a half point (the list under a
+        // 36.5 pt top band), so an unscrolled clip reads -0.5 there; a reveal would move it by its padding, 8 pt or more.
+        #expect(abs(clip.bounds.minY) < 1, "the first frame scrolled to \(clip.bounds.minY) for row \(lastWhole), already in view")
     }
 
     /// Review of #34134 (P3): the app's usual order. The sidebar is made with no workspaces (`SidebarBridge`), the window

@@ -59,6 +59,16 @@ fn a_machine_that_takes_the_chat_goes_on_with_what_it_lacks() {
 }
 
 #[test]
+fn the_reading_names_the_chats_agent_for_the_login_pick() {
+    let line = json!({"ok": true, "takes": true, "agent": "codex"});
+    assert_eq!(read(Reading::AgentMovePreflight, &output(line, 0))["agent"], "codex");
+    let unasked = json!({"ok": true, "unasked": true, "agent": "codex"});
+    assert_eq!(read(Reading::AgentMovePreflight, &output(unasked, 0))["agent"], "codex");
+    let none = read(Reading::AgentMovePreflight, &output(json!({"ok": true, "takes": true}), 0));
+    assert!(none.get("agent").is_none());
+}
+
+#[test]
 fn the_preflight_call_names_the_chat_and_machine_and_is_short() {
     let call: Call = serde_json::from_value(json!({
         "verb": "agent-move-preflight", "from": "/mac.sock", "surface": 7, "to": "/vm.sock", "vmKind": "owner"

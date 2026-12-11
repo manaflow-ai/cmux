@@ -62,7 +62,7 @@ fn build() -> Value {
             .map(|at| at.as_nanos().to_string());
         json!([meta.len(), modified])
     });
-    json!({"exe": exe, "stamp": stamp, "commit": option_env!("CMUX_TUI_BUILD_COMMIT")})
+    json!({"exe": exe, "stamp": stamp, "commit": crate::build_identity::stamps().tui_commit})
 }
 
 /// The stored answer under `key`, if there is a whole one.

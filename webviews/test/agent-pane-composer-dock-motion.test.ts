@@ -620,14 +620,22 @@ await requireBrowserLane("agent-pane-composer-dock-motion.test.ts", async () => 
               return value && value !== "none" ? Number.parseFloat(value.split(" ")[1] ?? "") || 0 : 0;
             });
           await page.evaluate(() => {
-            const w = window as unknown as { __midGrowth: boolean | undefined; __carried: number };
+            const w = window as unknown as {
+              __midGrowth: boolean | undefined;
+              __carried: number;
+              __drawnAtWheel: number | undefined;
+            };
             w.__midGrowth = undefined;
             w.__carried = 0;
+            w.__drawnAtWheel = undefined;
             const thread = document.querySelector<HTMLElement>(".acpmux-thread")!;
             window.addEventListener(
               "wheel",
               () => {
                 w.__midGrowth ??= thread.getAnimations().some((animation) => animation.playState === "running");
+                // Where the rise drew the rows as the wheel came (before the list's own handlers).
+                const drawn = getComputedStyle(thread).translate;
+                w.__drawnAtWheel ??= drawn && drawn !== "none" ? Number.parseFloat(drawn.split(" ")[1] ?? "") || 0 : 0;
                 // After the reader's handlers (a microtask would run before them, right after this
                 // listener): what the chase now holds of the rise.
                 setTimeout(() => {
@@ -650,6 +658,9 @@ await requireBrowserLane("agent-pane-composer-dock-motion.test.ts", async () => 
           await still("1-frozen-after-wheel");
           const midGrowth = await page.evaluate(() => (window as unknown as { __midGrowth?: boolean }).__midGrowth);
           const carried = await page.evaluate(() => (window as unknown as { __carried: number }).__carried);
+          const drawnAtWheel = await page.evaluate(
+            () => (window as unknown as { __drawnAtWheel?: number }).__drawnAtWheel ?? 0,
+          );
           // Back to the latest row with the wheel.
           await page.mouse.wheel(0, 4000);
           // fixed-wait: the scroll back comes to rest and the chase's spring goes home (180 ms step).
@@ -661,14 +672,21 @@ await requireBrowserLane("agent-pane-composer-dock-motion.test.ts", async () => 
           await page.waitForTimeout(600);
           const later = await drawnY();
           console.log(
-            `DOCK_RELEASE_REPORT ${JSON.stringify({ engine: name, arm, list, midGrowth, carried, held, after, later, scrolled })}`,
+            `DOCK_RELEASE_REPORT ${JSON.stringify({ engine: name, arm, list, midGrowth, carried, drawnAtWheel, held, after, later, scrolled })}`,
           );
           await page.close();
           // The wheel came while the growth raised the rows, and part of the rise is held where it was
           // drawn: by the chase, as an inline translate, on the shipped list.
           expect(midGrowth).toBe(true);
-          expect(Math.abs(held)).toBeGreaterThan(0.5);
-          if (list === "shipped") expect(carried).toBeGreaterThan(0.5);
+          if (list === "shipped") {
+            expect(Math.abs(held)).toBeGreaterThan(0.5);
+            expect(carried).toBeGreaterThan(0.5);
+          } else {
+            // The anchored list's rise waits on its room (list/listDockMotion.ts `deferred`): it starts from
+            // the rows' place and goes up, so a wheel in its first frame holds about none of it. Held is
+            // where it drew the rows as the wheel came, not moved since.
+            expect(Math.abs(held - drawnAtWheel)).toBeLessThan(1.5);
+          }
           // Back at the latest row, the thread rests on its layout.
           expect(scrolled).toBeLessThan(2);
           expect(Math.abs(after)).toBeLessThan(0.5);

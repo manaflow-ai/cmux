@@ -73,13 +73,111 @@ import Testing
         }
     }
 
+    /// `value` as `String(describing:)` prints it, except that a Set's elements and a Dictionary's entries are listed
+    /// in sorted order. Swift seeds each hash table per instance and per process, so the plain description of an equal
+    /// set changes order from run to run, and the baseline line with it.
     static func describe(_ value: Any) -> String {
         let mirror = Mirror(reflecting: value)
         if mirror.displayStyle == .optional {
             guard let some = mirror.children.first?.value else { return "nil" }
             return describe(some)
         }
-        return String(describing: value).replacingOccurrences(of: "\n", with: " ")
+        return canonical(value, nested: false).replacingOccurrences(of: "\n", with: " ")
+    }
+
+    /// The standard library's description of `value` (`print` at the top, `debugPrint` inside), rebuilt from its
+    /// Mirror only where a Set or Dictionary with two or more entries sits inside it; everything else keeps the
+    /// standard text, so the baseline changes only where the order did.
+    static func canonical(_ value: Any, nested: Bool) -> String {
+        guard holdsUnorderedEntries(value) else { return nested ? String(reflecting: value) : String(describing: value) }
+        let mirror = Mirror(reflecting: value)
+        let children = Array(mirror.children)
+        let typeName = nested ? String(reflecting: type(of: value)) : String(describing: type(of: value))
+        func inner(_ child: Any) -> String { canonical(child, nested: true) }
+        switch mirror.displayStyle {
+        case .set:
+            return "Set([" + children.map { inner($0.value) }.sorted().joined(separator: ", ") + "])"
+        case .dictionary:
+            let entries = children.map { entry -> String in
+                let pair = Array(Mirror(reflecting: entry.value).children)
+                guard pair.count == 2 else { return inner(entry.value) }
+                return "\(inner(pair[0].value)): \(inner(pair[1].value))"
+            }
+            return "[" + entries.sorted().joined(separator: ", ") + "]"
+        case .collection:
+            return "[" + children.map { inner($0.value) }.joined(separator: ", ") + "]"
+        case .optional:
+            return "Optional(\(inner(children[0].value)))"
+        case .tuple:
+            return "(" + children.map { child in
+                guard let label = child.label, !label.hasPrefix(".") else { return inner(child.value) }
+                return "\(label): \(inner(child.value))"
+            }.joined(separator: ", ") + ")"
+        case .enum:
+            let payload = children[0]
+            let name = (nested ? "\(typeName)." : "") + (payload.label ?? "")
+            let isTuple = Mirror(reflecting: payload.value).displayStyle == .tuple
+            return isTuple ? name + inner(payload.value) : "\(name)(\(inner(payload.value)))"
+        default:
+            return typeName + "(" + children.map { "\($0.label ?? "_"): \(inner($0.value))" }.joined(separator: ", ") + ")"
+        }
+    }
+
+    /// Whether `value`'s standard description lists a hash-ordered collection of two or more entries. A class or a
+    /// type with its own description prints its own text, not its fields, and counts as a leaf.
+    static func holdsUnorderedEntries(_ value: Any) -> Bool {
+        let mirror = Mirror(reflecting: value)
+        switch mirror.displayStyle {
+        case .set?, .dictionary?:
+            // Only the standard Set and Dictionary are hash-ordered; an ordered type with the same display style
+            // (`KeyValuePairs`, an ordered dictionary) keeps its order and its own text.
+            guard value is any HashOrderedCollection else { return false }
+            return mirror.children.count > 1 || mirror.children.contains { holdsUnorderedEntries($0.value) }
+        case .collection?, .optional?, .tuple?:
+            return mirror.children.contains { holdsUnorderedEntries($0.value) }
+        case .struct?, .enum?:
+            if value is CustomDebugStringConvertible || value is CustomStringConvertible || value is TextOutputStreamable {
+                return false
+            }
+            return mirror.children.contains { holdsUnorderedEntries($0.value) }
+        default:
+            return false
+        }
+    }
+
+    /// Equal sets with their own storage, as separate app runs build them: Swift seeds each Set's and Dictionary's
+    /// hash table per instance (and per process), so `String(describing:)` lists their elements in a different
+    /// order each time. Every one must render the same, in sorted order.
+    @Test func aSetRendersInOneOrderWhateverItsStorage() {
+        let elements: [WorkspaceRowElement] = [.icon, .progress, .working, .branch, .ports]
+        var renders = Set<String>()
+        for capacity in 0..<64 {
+            var shown = Set<WorkspaceRowElement>(minimumCapacity: capacity)
+            for element in capacity.isMultiple(of: 2) ? elements : elements.reversed() { shown.insert(element) }
+            renders.insert(Self.describe(WorkspaceRowPreferences(base: WorkspaceRowElements(shown: shown))))
+        }
+        #expect(renders.count == 1, "one Set drew \(renders.count) orders:\n\(renders.sorted().joined(separator: "\n"))")
+        let sorted = elements.map { "CmuxNextDesignTokens.WorkspaceRowElement.\($0)" }.sorted().joined(separator: ", ")
+        #expect(renders.first?.contains("shown: Set([\(sorted)])") == true, "\(renders.first ?? "")")
+    }
+
+    /// The same for a Dictionary's keys.
+    @Test func aDictionaryRendersInOneOrderWhateverItsStorage() {
+        var renders = Set<String>()
+        for capacity in 0..<64 {
+            var map = [String: Int](minimumCapacity: capacity)
+            for (offset, key) in ["delta", "alpha", "echo", "charlie", "bravo"].enumerated() { map[key] = offset }
+            renders.insert(Self.describe(map))
+        }
+        #expect(renders == ["[\"alpha\": 1, \"bravo\": 4, \"charlie\": 3, \"delta\": 0, \"echo\": 2]"], "\(renders.sorted())")
+    }
+
+    /// An ordered collection with a dictionary's display style keeps its order: reordering it changes what people
+    /// see, so the baseline must show it.
+    @Test func orderedPairsKeepTheirOrder() {
+        let pairs: KeyValuePairs<String, Int> = ["delta": 0, "alpha": 1]
+        #expect(Self.describe(pairs) == String(describing: pairs))
+        #expect(Self.describe([pairs]) == String(describing: [pairs]))
     }
 
     static func render() -> String {
@@ -128,3 +226,9 @@ import Testing
             """)
     }
 }
+
+/// The standard library's hash-ordered collections: their description lists entries in a per-instance order
+/// (``DefaultRenderBaselineTests/canonical(_:nested:)`` sorts them). Nothing else conforms.
+private protocol HashOrderedCollection {}
+extension Set: HashOrderedCollection {}
+extension Dictionary: HashOrderedCollection {}

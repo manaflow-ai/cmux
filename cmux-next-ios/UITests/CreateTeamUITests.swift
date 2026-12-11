@@ -13,7 +13,7 @@ final class CreateTeamUITests: XCTestCase {
     func testCreateTeamFromTheDrawer() {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore"]
+        app.launchArguments += ["-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore"]
         app.launch()
         app.passFirstRunSetup()
 

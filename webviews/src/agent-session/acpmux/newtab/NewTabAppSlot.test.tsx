@@ -1,6 +1,6 @@
 // An extension's New Tab view (`cmux.newtab/1`, `tabs.newTabApp`) draws in a slot over cmux's
 // composer and never in its place. Leo, 2026-11-16, of the extension that replaced the page: "it's
-// also unusable, and it also fucks up the app, it just doesn't do anything, and the fundamental
+// also unusable, and it also messes up the app, it just doesn't do anything, and the fundamental
 // integration is just so stupid". Whatever the extension does (refused, throws, never answers), the
 // slot only goes empty.
 import { afterAll, expect, test } from "bun:test";

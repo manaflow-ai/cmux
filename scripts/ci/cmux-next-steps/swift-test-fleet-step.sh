@@ -7,13 +7,16 @@
 # It runs the job's own steps, in the job's order, with the same scripts and limits:
 #   sidebar layout reducer cargo test, bundle-server-helper script tests, web bundles
 #   (scripts/ci/ensure-web-bundles.sh), swift build --build-tests, string catalogs, the main-thread-heavy
-#   finder, the broad pass, spilled shards, CloudBringBack, commit-boundary audit, main-thread-heavy suites,
+#   finder, the broad pass, spilled shards, commit-boundary audit, main-thread-heavy suites,
 #   control tests, CLI parity, state-resource regressions.
 # Not here, so the workflow only routes a run here when they do not apply: the generated-files fold
 # (path_route generated_host == swift-test), the same-inputs reuse lookup and the artifact uploads.
 #
 # Inputs (env, passed with `cmux-ci run --env`): SWIFT_TARGETS, SWIFT_FILTER, SWIFT_PRIORITY_FILTER,
-# LAYOUT_REDUCER (1 runs the cargo test), CMUX_CI_XCODE_APP, CMUX_CI_REQUIRED_MACOS_SDK_MAJOR.
+# LAYOUT_REDUCER (1 runs the cargo test), CMUX_CI_XCODE_APP, CMUX_CI_REQUIRED_MACOS_SDK_MAJOR, SWIFT_SUITES_ONLY.
+# SWIFT_SUITES_ONLY=1 (a pull request into feat-cmux-next; docs/ci/cmux-next-workflow-notes/2026-12-06-pr-swift-suites.md):
+# build the package's tests and run only SWIFT_PRIORITY_FILTER, the suites the change touches or names; no broad pass,
+# no script tests and none of the fixed regression passes, which the tip suite after the merge keeps.
 # Exit 0 only when every step that ran passed; the summary names each step and its exit.
 set -uo pipefail
 
@@ -49,7 +52,6 @@ load_env() {
 
 results=()
 failed=0
-built=0
 # step NAME DIR TIMEOUT_MIN CMD...: run CMD in DIR under the job's per-step limit, record its exit, go on.
 step() {
   local name="$1" dir="$2" minutes="$3" status=0 start
@@ -74,44 +76,49 @@ pkg=Packages/macOS/CmuxNext
 
 step "Select Xcode" . 5 ./scripts/select-ci-xcode.sh || { printf '%s\n' "${results[@]}"; exit 1; }
 
-if [[ "${LAYOUT_REDUCER:-1}" == 1 ]]; then
+suites_only=""
+[[ "${SWIFT_SUITES_ONLY:-}" == 1 ]] && suites_only=1
+if [[ -n "$suites_only" && -z "$SWIFT_PRIORITY_FILTER" ]]; then
+  echo "::error title=cmux-next swift test (fleet)::SWIFT_SUITES_ONLY=1 needs SWIFT_PRIORITY_FILTER (the changed suites)"
+  printf '%s\n' "cmux-next swift test (fleet step):" "- SWIFT_PRIORITY_FILTER: exit 2 (0s)"
+  exit 2
+fi
+if [[ -z "$suites_only" && "${LAYOUT_REDUCER:-1}" == 1 ]]; then
   step "Test sidebar layout reducer" cmux-tui 40 cargo test -p cmux-layout-reducer --locked || true
 fi
-step "Script tests (bundle-server-helper)" . 10 bash -e scripts/ci/cmux-next-steps/swift-test-script-tests-bundle-server-helper.sh || true
+[[ -n "$suites_only" ]] || step "Script tests (bundle-server-helper)" . 10 bash -e scripts/ci/cmux-next-steps/swift-test-script-tests-bundle-server-helper.sh || true
 step "Web bundles" . 30 bash scripts/ci/ensure-web-bundles.sh || true
 
 if [[ -n "$SWIFT_TARGETS" ]]; then
+  # Like the native job, use the package's test binaries and resource bundles only after they build.
   if step "Build package and tests" "$pkg" 60 swift build --build-tests; then
-    built=1
-  fi
-  step "Compile string catalogs into the resource bundles" "$pkg" 10 ../../../scripts/cmux-next/compile-string-catalogs.sh || true
-  step "Find the main-thread-heavy suites" . 5 bash -e scripts/ci/cmux-next-steps/swift-test-find-the-main-thread-heavy-suites.sh || true
-  broad=0
-  CMUX_NEXT_TEST_HANG_SECONDS=1500 SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 \
-    step "Run package tests (changed suites first, then selected targets)" "$pkg" 40 \
-    bash -e ../../../scripts/ci/cmux-next-steps/swift-test-package-tests.sh || broad=$?
-  if [[ -f "$work/cmux-next-spilled-shards.json" ]]; then
-    deadline=$(( $(date +%s) + 1680 ))
-    SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 step "Run package test shards the broad pass spilled" "$pkg" 30 \
-      python3 ../../../scripts/cmux-next/swift-test-shards.py spilled --from "$work/cmux-next-spilled-shards.json" \
-      --wrapper ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --deadline "$deadline" || true
-  fi
-  : "$broad"
-  if [[ "$built" == 1 ]]; then
+    step "Compile string catalogs into the resource bundles" "$pkg" 10 ../../../scripts/cmux-next/compile-string-catalogs.sh || true
+    if [[ -n "$suites_only" ]]; then
+      # The suites the full pass runs in processes of their own (fresh-process CloudBringBack cases, the commit-boundary
+      # audit, the main-thread-heavy suites) are left out of the shared run here; the tip suite runs them.
+      step "Find the main-thread-heavy suites" . 5 bash -e scripts/ci/cmux-next-steps/swift-test-find-the-main-thread-heavy-suites.sh || true
+      own="CloudBringBackTests|CommitBoundaryAppKitTests${CMUX_NEXT_MAIN_THREAD_HEAVY:+|$CMUX_NEXT_MAIN_THREAD_HEAVY}"
+      CMUX_NEXT_TEST_HANG_SECONDS=1500 SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 \
+        step "Run the changed Swift suites" "$pkg" 40 \
+        ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --no-parallel \
+        --filter "$SWIFT_PRIORITY_FILTER" --skip "$own" || true
+    else  # the broad pass and the fixed regression passes, as the job runs them
+    step "Find the main-thread-heavy suites" . 5 bash -e scripts/ci/cmux-next-steps/swift-test-find-the-main-thread-heavy-suites.sh || true
+    CMUX_NEXT_TEST_HANG_SECONDS=1500 SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 \
+      step "Run package tests (changed suites first, then selected targets)" "$pkg" 40 \
+      bash -e ../../../scripts/ci/cmux-next-steps/swift-test-package-tests.sh || true
+    if [[ -f "$work/cmux-next-spilled-shards.json" ]]; then
+      deadline=$(( $(date +%s) + 1680 ))
+      SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 step "Run package test shards the broad pass spilled" "$pkg" 30 \
+        python3 ../../../scripts/cmux-next/swift-test-shards.py spilled --from "$work/cmux-next-spilled-shards.json" \
+        --wrapper ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --deadline "$deadline" || true
+    fi
     app=0; control=0; daemon=0
     [[ "$SWIFT_TARGETS" == all || "$SWIFT_TARGETS" == *CmuxNextAppTests* ]] && app=1
     [[ "$app" == 1 || "$SWIFT_TARGETS" == *CmuxNextControlTests* ]] && control=1
     [[ "$SWIFT_TARGETS" == all || "$SWIFT_TARGETS" == *CmuxNextDaemonTests* ]] && daemon=1
     sampler=../../../scripts/cmux-next/swift-test-with-hang-sampler.sh
     if [[ "$app" == 1 ]]; then
-      CMUX_NEXT_TEST_HANG_SECONDS=300 SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=1 \
-        step "Run CloudBringBack cases in fresh processes" "$pkg" 40 \
-        bash -e ../../../scripts/ci/cmux-next-steps/swift-test-cloud-bring-back.sh || true
-      if [[ -n "${CLOUD_BRING_BACK_NO_VERDICT:-}" ]]; then
-        # shellcheck disable=SC2016 # expanded by the step's own bash
-        step "CloudBringBack cases gave no verdict" . 1 \
-          bash -c 'echo "::error title=CloudBringBack no verdict::$CLOUD_BRING_BACK_NO_VERDICT"; exit 1' || true
-      fi
       CMUX_NEXT_TEST_HANG_SECONDS=300 step "Run the commit-boundary audit in its own process" "$pkg" 10 \
         "$sampler" --skip-build --no-parallel --filter CommitBoundaryAppKitTests || true
     fi
@@ -130,6 +137,7 @@ if [[ -n "$SWIFT_TARGETS" ]]; then
     if [[ "$daemon" == 1 ]]; then
       CMUX_NEXT_TEST_HANG_SECONDS=480 step "Run state-resource regressions" "$pkg" 10 \
         "$sampler" --skip-build --no-parallel --filter BranchStateResourcesTests || true
+    fi
     fi
   fi
 fi

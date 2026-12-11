@@ -8,6 +8,8 @@ use std::io;
 use std::os::fd::{BorrowedFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Output};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use crate::child::Child;
 use crate::stdio::Stdio;
@@ -274,6 +276,96 @@ impl Command {
         self.spawn()?.wait()
     }
 
+    /// [`Command::output`] with a bound: the child's status and what it wrote, or an
+    /// [`io::ErrorKind::TimedOut`] error that names the program and the bound once it ran that
+    /// long. At the bound the child's whole process group gets SIGTERM, then SIGKILL after
+    /// [`crate::DROP_GRACE`], and is reaped off this thread (the [`Child`] drop). After the
+    /// child exits, its output gets [`OUTPUT_DRAIN`] more to reach its end; a process it left
+    /// behind that still holds a pipe is ended with the group, and the call fails naming it,
+    /// so nothing the child started can hold this call either. The child leads a process
+    /// group of its own unless [`Command::process_group`] put it in another.
+    pub fn output_within(&mut self, limit: Duration) -> io::Result<Output> {
+        if self.stdin.is_none() && self.stdin_path.is_none() {
+            self.stdin = Some(Stdio::null());
+        }
+        for stream in [&mut self.stdout, &mut self.stderr] {
+            if stream.is_none() {
+                *stream = Some(Stdio::piped());
+            }
+        }
+        let mut child = self.spawn_leading()?;
+        let started = Instant::now();
+        let (tx, rx) = mpsc::channel();
+        let mut readers = 0;
+        if let Some(pipe) = child.stdout.take() {
+            read_to_end_on_thread(pipe, true, tx.clone());
+            readers += 1;
+        }
+        if let Some(pipe) = child.stderr.take() {
+            read_to_end_on_thread(pipe, false, tx.clone());
+            readers += 1;
+        }
+        drop(tx);
+        if !child.exited_within(limit)? {
+            drop(child);
+            return Err(self.past_bound(limit, "ran past its bound; its process group was ended"));
+        }
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let drain_end = Instant::now() + OUTPUT_DRAIN;
+        for _ in 0..readers {
+            match rx.recv_timeout(drain_end.saturating_duration_since(Instant::now())) {
+                Ok((true, bytes)) => stdout = bytes?,
+                Ok((false, bytes)) => stderr = bytes?,
+                Err(_) => {
+                    drop(child);
+                    return Err(self.past_bound(
+                        started.elapsed(),
+                        "exited, but a process it started held its output open; its process group was ended",
+                    ));
+                }
+            }
+        }
+        let status = child.wait()?;
+        Ok(Output { status, stdout, stderr })
+    }
+
+    /// [`Command::status`] with a bound: the child's status, or an [`io::ErrorKind::TimedOut`]
+    /// error naming the program and the bound, its whole process group ended as in
+    /// [`Command::output_within`].
+    pub fn status_within(&mut self, limit: Duration) -> io::Result<ExitStatus> {
+        let mut child = self.spawn_leading()?;
+        match child.wait_timeout(limit)? {
+            Some(status) => Ok(status),
+            None => {
+                drop(child);
+                Err(self.past_bound(limit, "ran past its bound; its process group was ended"))
+            }
+        }
+    }
+
+    /// Spawn with the child leading a process group of its own (unless one was asked for),
+    /// so ending it at a bound ends what it started.
+    fn spawn_leading(&mut self) -> io::Result<Child> {
+        let asked = self.process_group;
+        if asked.is_none() && !self.new_session {
+            self.process_group = Some(0);
+        }
+        let spawned = self.spawn();
+        self.process_group = asked;
+        spawned
+    }
+
+    /// The error a bounded call returns: the program and its first argument, so the report
+    /// names the call that did not end.
+    fn past_bound(&self, after: Duration, what: &str) -> io::Error {
+        let mut call = self.program.to_string_lossy().into_owned();
+        if let Some(first) = self.args.first() {
+            call.push(' ');
+            call.push_str(&first.to_string_lossy());
+        }
+        io::Error::new(io::ErrorKind::TimedOut, format!("`{call}` {what} ({after:?})"))
+    }
+
     /// The std path (Linux, Windows): the kernel makes every descriptor this
     /// process opens close-on-exec atomically, so nothing leaks.
     ///
@@ -453,4 +545,23 @@ pub(crate) fn has_controlling_terminal() -> bool {
     {
         true
     }
+}
+
+/// How long a bounded call's output may take to reach its end after the child exited
+/// ([`Command::output_within`]).
+pub const OUTPUT_DRAIN: Duration = Duration::from_secs(2);
+
+type Drained = (bool, io::Result<Vec<u8>>);
+
+/// Read `pipe` to its end on a thread of its own and send the bytes, tagged stdout or not.
+fn read_to_end_on_thread<R: io::Read + Send + 'static>(
+    mut pipe: R,
+    stdout: bool,
+    tx: mpsc::Sender<Drained>,
+) {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let read = pipe.read_to_end(&mut bytes).map(|_| bytes);
+        let _ = tx.send((stdout, read));
+    });
 }

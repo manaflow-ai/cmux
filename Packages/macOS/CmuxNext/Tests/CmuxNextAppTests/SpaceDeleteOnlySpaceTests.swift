@@ -44,7 +44,7 @@ import Testing
         return nil
     }
 
-    @Test func theOnlySpaceIsDimmedWithItsReasonAndRefusedEverywhere() throws {
+    @Test func theOnlySpaceIsDimmedAndRefusedEverywhere() throws {
         let (services, sends) = try Self.fixture([ProfileSnapshot(id: .defaultProfile, name: "Home", index: 0)])
         let registry = services.registry
         let invocation = Self.target(.defaultProfile)
@@ -61,9 +61,9 @@ import Testing
 
         let menu = registry.makeContextMenu(for: .profile, target: invocation.target)
         let row = try #require(Self.deleteRow(in: menu), "the profile menu has no Delete Space… row")
+        // A disabled right-click row has no subtitle under it (Leo, 2026-12-06); its tooltip, the palette and CLI say why.
         #expect(row.toolTip == RefusalStrings.onlySpaceCannotBeDeleted)
-        if #available(macOS 14.4, *) { #expect(row.subtitle == RefusalStrings.onlySpaceCannotBeDeleted) }
-        #expect(row.keyEquivalent.isEmpty, "a disabled reason must replace the Delete Space… shortcut")
+        if #available(macOS 14.4, *) { #expect(row.subtitle == nil) }
         #expect((row.target as? any NSMenuItemValidation)?.validateMenuItem(row) == false,
                 "Delete Space… is enabled on the only space")
 
@@ -87,7 +87,7 @@ import Testing
         let menu = registry.makeContextMenu(for: .profile, target: Self.target(.defaultProfile).target)
         let row = try #require(Self.deleteRow(in: menu), "the profile menu has no Delete Space… row")
         #expect(row.toolTip == RefusalStrings.defaultSpaceCannotBeDeleted)
-        if #available(macOS 14.4, *) { #expect(row.subtitle == RefusalStrings.defaultSpaceCannotBeDeleted) }
+        if #available(macOS 14.4, *) { #expect(row.subtitle == nil) }
         #expect((row.target as? any NSMenuItemValidation)?.validateMenuItem(row) == false,
                 "Delete Space… is enabled on the Default space")
 

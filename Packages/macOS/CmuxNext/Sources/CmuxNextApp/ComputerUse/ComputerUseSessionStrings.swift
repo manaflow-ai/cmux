@@ -11,6 +11,13 @@ enum ComputerUseSessionStrings {
         String(localized: "handlers.computerUse.noTarget", defaultValue: "The Computer Use session has not used an app yet, or that app quit.",
                table: "MiscHandlers", bundle: .module.inAppLanguage)
     }
+    /// Show Window on an agent chat's session whose chat is gone (closed, or on no window).
+    static var noCallingChat: String {
+        String(localized: "handlers.computerUse.noCallingChat",
+               defaultValue: "cmux cannot find the chat session that started this Computer Use session.",
+               table: "MiscHandlers", bundle: .module.inAppLanguage)
+    }
+    /// The same for a terminal agent's session whose terminal is gone.
     static var noCallingTerminal: String {
         String(localized: "handlers.computerUse.noCallingTerminal",
                defaultValue: "cmux cannot find the terminal that started this Computer Use session.",

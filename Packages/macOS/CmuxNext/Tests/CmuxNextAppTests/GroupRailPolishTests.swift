@@ -7,21 +7,19 @@ import Testing
 /// Lawrence 2026-11-17, on the "Chief's workspaces" rail zoomed in: "group left bar is not pixel perfect, it needs proper
 /// even roundness, and have slight padding on left as well, and identical color/texture to the workspace group". Every
 /// open group's rail (the colored one and the no-color one) is a capsule: both ends rounded by half its width, no tip;
-/// it sits centred in its lane, the same room from the header bar's left edge as from its members' fills, on the
+/// it runs in its lane a little left of the pill edge its header bar and members share, clear of their fills, on the
 /// 2x pixel grid; and a no-color group's rail is painted exactly as its header bar's pane is, light and dark.
 @MainActor @Suite(.serialized, .closesItsWindows) struct GroupRailPolishTests {
     static let allCorners: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
 
     /// The layer that clips a group's rail and the shape layer that paints it, and the rail's frame in list coordinates.
     static func rail(_ sidebar: SidebarView, _ id: GroupID) throws -> (clip: CALayer, paint: CAShapeLayer, frame: CGRect) {
-        let frame = try #require(sidebar.list.groupLineViews.shown[id]?.frame, "\(id) has no line view")
-        let view = try #require(GroupPaletteDefaultTests.views(GroupLineView.self, in: sidebar).first { $0.frame == frame })
+        // A block's rail is a view of its own over the rows (`SidebarGroupLine.blockRailLine`), as a colored group's.
+        let line = try #require(sidebar.list.groupLineViews.lines.first { $0.group == id }, "\(id) has no line")
+        let frame = try #require(line.isBlock ? line.blockRailLine?.frame : line.frame, "\(id): the block draws no rail")
+        let view = try #require(GroupPaletteDefaultTests.views(GroupLineView.self, in: sidebar).first { $0.frame == frame && !$0.isBlock })
         view.updateLayer()
         view.layout()
-        if view.isBlock {
-            #expect(!view.blockRail.isHidden, "\(id): the block draws no rail")
-            return (view.blockRail, view.blockRailShape, view.blockRail.frame.offsetBy(dx: frame.minX, dy: frame.minY))
-        }
         return (try #require(view.layer), view.railShape, frame)
     }
 
@@ -45,12 +43,13 @@ import Testing
                 #expect(clip.cornerRadius == frame.width / 2, "\(id): corner \(clip.cornerRadius), width \(frame.width)")
                 let path = try #require(paint.path)
                 #expect(path.contains(CGPoint(x: frame.width - 0.05, y: 0.05)), "\(id): the bar's top right is cut away (a tip, not a cap)")
-                // A slight padding on the left: centred between the header bar's left edge and its members' fills.
+                // A slight gap from the pill edge the header bar and its members share: the rail runs in its lane beside it.
                 let header = try #require(list.rowViews[.group(id)]).frame
                 let row = try #require(list.rowViews[.workspace(member)]).frame
-                let left = frame.minX - header.minX, right = row.minX - frame.maxX
-                #expect(left > 0, "\(id): the rail sits flush on the bar's left edge (\(left) pt)")
-                #expect(abs(left - right) < 0.01, "\(id): \(left) pt left of the rail, \(right) pt right of it")
+                let left = frame.minX - header.minX
+                #expect(row.minX == header.minX, "\(id): the member starts at \(row.minX), its header at \(header.minX)")
+                #expect(frame.maxX < header.minX, "\(id): the rail \(frame) runs over the bar and its members' fills from \(header.minX)")
+                #expect(left == SidebarStyle.groupRailOffset(), "\(id): \(left) pt left of the rail")
                 // Pixel perfect at 2x: on the rows' own half-point grid.
                 let grid = [frame.minX, frame.minY, frame.width, frame.maxY].allSatisfy { ($0 * 2).rounded() == $0 * 2 }
                 #expect(grid, "\(id): the rail \(frame) is off the 2x pixel grid")

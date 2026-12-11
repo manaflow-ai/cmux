@@ -106,7 +106,7 @@ export type FoldAnchor = {
 
 /// The longest a hold waits for the click's change to be drawn and placed (Leo, 2026-11-10, on a
 /// recording at load ~260: "when things get slow this tool call expansion situatoin gets insanely
-/// f***ed"). The hold was timed from the click alone (about 400 ms). Under load the page laid out what
+/// broken"). The hold was timed from the click alone (about 400 ms). Under load the page laid out what
 /// opened, and the transcript measured the row's new height, later than that: no placement pass ran in
 /// between, and the first one after found the hold over. It neither put the line back nor stopped
 /// following the latest row, and the view jumped to the bottom with the clicked line gone from it. The

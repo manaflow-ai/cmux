@@ -9,6 +9,7 @@ breaks and like things not publishing in time". This proves:
   - the router starts the shim compile for a CEFShim-only change, the shim header, build-cef-shim.sh and the step;
   - it does not start it for an unrelated Swift change;
   - pr-router.yml calls the workflow, whose fleet job runs the step with bounded waits and fails on a red exit;
+  - a base push touching the same inputs compiles the pushed commit;
   - the step propagates build-cef-shim.sh's compile failure, and answers 69 (not judged) with no engine.
 """
 from __future__ import annotations
@@ -50,9 +51,40 @@ class RouteTest(unittest.TestCase):
     def test_unrelated_change_does_not_route(self) -> None:
         self.assertFalse(routed(["Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home/HomeHostView.swift"]))
 
+    def test_landing_head_on_the_affected_tier_starts_it(self) -> None:
+        # cmux#73917: a CEFShim-only pull request handed to land runs the affected tier, and land-judge waits for
+        # `cef shim compile` at that head; the router must start the shim compile there, or nothing ever posts it.
+        repo = {"full_name": "manaflow-ai/cmux"}
+        files = ["Packages/macOS/CmuxNext/CEFShim/src/frame_identifier.h",
+                 "Packages/macOS/CmuxNext/CEFShim/src/shim_browser.mm"]
+        affected = ("cheap", pr_router.head_tier.LAND_AFFECTED_REASON + ": the full tier runs once an hour")
+        for action, added in (("synchronize", ""), ("labeled", "ready-to-land")):
+            event = {"action": action, "pull_request": {
+                "draft": False, "user": {"login": "cmux-agent[bot]", "type": "Bot"},
+                "labels": [{"name": "ready-to-land"}], "head": {"ref": "lane/x", "repo": repo},
+                "base": {"ref": "feat-cmux-next", "repo": repo}}}
+            if added:
+                event["label"] = {"name": added}
+            with self.subTest(action=action):
+                start, why = pr_router.route(event, pr_router.load_manifest(), files, decided=affected)
+                self.assertIn(CALLEE, start, why.get(CALLEE))
+                start, why = pr_router.route(event, pr_router.load_manifest(),
+                                             ["Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home/HomeHostView.swift"],
+                                             decided=affected)
+                self.assertNotIn(CALLEE, start, why.get(CALLEE))
+
     def test_router_calls_the_workflow(self) -> None:
         jobs = pr_router.caller_jobs((ROOT / ".github/workflows/pr-router.yml").read_text())
         self.assertEqual(jobs.get(CALLEE), "cmux-next-cef-shim-compile")
+
+    def test_base_push_compiles_the_pushed_commit(self) -> None:
+        workflow = pr_router.filters.load_yaml(WORKFLOW)
+        push = pr_router.filters.triggers(workflow)["push"]
+        self.assertEqual(push["branches"], ["feat-cmux-next"])
+        self.assertCountEqual(push["paths"], CONFIG["paths"])
+        job = workflow["jobs"]["shim-compile-fleet"]
+        self.assertIn("github.event_name == 'push'", job["if"])
+        self.assertIn("github.event_name == 'push' && github.sha", job["env"]["SHA"])
 
     def test_workflow_runs_the_step_bounded_and_fails_red(self) -> None:
         text = WORKFLOW.read_text()

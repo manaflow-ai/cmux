@@ -18,19 +18,13 @@ no setup, sign-in or queue (Leo, 2026-12-01: "why dont we just have and expect a
 against?"). A queued fleet simulator is the fallback, for when every pair and slot is busy or the evidence has to
 come from a fresh simulator.
 
-Pick the fastest route that covers your change. The table and its numbers are in
-[cmux-next-ios/CLAUDE.md](../../cmux-next-ios/CLAUDE.md), "See your change".
+Use [the iOS iteration guide](../../docs/ios-iterate.md#the-loop) for the commands and timings. On a running DEBUG
+slot, use `scripts/ios-live/ios-live swift` for supported edits to existing Swift bodies. Use `ios-live swap` for
+structural changes or if the patch is refused. For changes that need both devices, use `ios-live pair`, then
+`pair swap` (phone) or `pair up` (both).
 
-| Change | Route | Edit to visible |
-|---|---|---|
-| Anything that needs the Mac and the phone together (pairing, terminal, link, parity) | `ios-live pair`, then `pair swap` (phone) or `pair up` (both) ([scripts/ios-live/README.md](../../scripts/ios-live/README.md), Pairs) | screenshots in seconds; `pair swap` about 16 s |
-| Any change, sent from your checkout to the always-on simulator | `scripts/ios-live/ios-live swap` (on `feat-cmux-next` since [#45435](https://github.com/manaflow-ai/cmux/pull/45435)) | about 16 s |
-| Swift values, strings, colors or logic in a running DEBUG app | `ios-live swift`, Swift live code ([#45397](https://github.com/manaflow-ai/cmux/pull/45397), `scripts/live-code/ios-sim.sh` not on the branch yet) | about 2 s once it lands |
-| PR evidence: tests, UI tests, benches, video | the fleet simulator step below | about 15 min |
-
-`ios-live swap` is on `feat-cmux-next`: use it for every edit and keep the fleet step for the evidence a PR
-cites. `ios-live swift` needs `scripts/live-code/ios-sim.sh` (#45397, still open); until it lands `swift`
-refuses and `swap` is the live route.
+For PR proof, use `cmux ios verify`. It tries a warm slot first for eligible tests and falls back to the fleet
+when no slot can return a result. See [proof for a PR](../../docs/ios-iterate.md#proof-for-a-pr).
 
 ## Build and test on the fleet
 
@@ -81,7 +75,8 @@ refuses and `swap` is the live route.
 - A PR into `feat-cmux-next` skips the gate unless it is labeled `full-ci`; the push after the merge runs it. A push or a `full-ci` PR fails only on a blocker that isn't in `known-blockers.json`. A fix removes its entry, and a PR that adds an entry is itself a blocker.
 - Every past rejection keeps a detector in `rejection-history.json`. When Apple rejects a build, add the rejection with the check that catches it.
 - `.github/workflows/ios-screenshots.yml` shoots the classic `ios/` app's listing, not the cmux-next app's.
-- How a person tests on their own iPhone (cmux INTERNAL, iPhone YOLO, cmux Dev, shake to report): [cmux-next-ios/TESTING-ON-YOUR-IPHONE.md](../../cmux-next-ios/TESTING-ON-YOUR-IPHONE.md). Send Leo or Aziz a PR preview with `-f yolo=PR` on `ios-internal-nightly-trigger.yml`.
+- An iPhone dev build to hand over is always the tagged hand-off, `cmux-next-ios/scripts/review.sh --tag <task-slug>` from the task's worktree ([hand-off](../../cmux-next-ios/CLAUDE.md#hand-off-command)); never a shared untagged app.
+- How a person tests on their own iPhone (cmux INTERNAL, iPhone YOLO, a task's dev build, shake to report): [cmux-next-ios/TESTING-ON-YOUR-IPHONE.md](../../cmux-next-ios/TESTING-ON-YOUR-IPHONE.md). Send Leo or Aziz a PR preview with `-f yolo=PR` on `ios-internal-nightly-trigger.yml`.
 - TestFlight (`cmux INTERNAL`, `dev.cmux.app.internal`) builds come from `ios-internal-nightly.yml`. `cmux-next-ios/scripts/testflight-build.sh` uploads nothing without `--upload`.
 - A marketing version must be at least every version already uploaded: TestFlight orders by marketing version first, so a lower build processes but is never offered as an update.
 - Submit for App Review only when a person asks. Releasing an approved build live is a separate ask.

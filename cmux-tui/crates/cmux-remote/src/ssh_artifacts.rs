@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
-use cmux_signed_envelope::linux_release::Place as ReleasePlace;
+use cmux_signed_envelope::linux_release::{self, Place as ReleasePlace};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
@@ -215,6 +215,7 @@ fn client_architecture(
 
 /// A pinned executable that the native app downloads instead of bundling.
 #[derive(Clone)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct PublishedPayload {
     url: String,
     sha256: String,
@@ -376,7 +377,7 @@ async fn resolve_linux_pin(
             // tree-mode bundle was built from: its manifest pins the same
             // build, and the download is still checked against that pin.
             let Some(cache) = cache else { return Ok(None) };
-            let keys = cmux_signed_envelope::linux_release::trusted_keys();
+            let keys = linux_release::trusted_keys();
             let own =
                 published_release(PUBLISHED_BASE_URL, identity, "linux", arch, &cache, &keys).await;
             let tree_key =
@@ -478,8 +479,8 @@ fn release_pin(
     let refused = |why: String| {
         BootstrapError::Configuration(format!("the signed cmux-tui release file is refused: {why}"))
     };
-    let release =
-        cmux_signed_envelope::linux_release::verify(body, keys, place).map_err(refused)?;
+    let release = linux_release::verify_at(body, keys, place, Some(&cache.join("pq-ratchet.json")))
+        .map_err(refused)?;
     let file = release.binary(target, "cmux-tui").map_err(refused)?;
     let name = format!("cmux-tui-{target}");
     Ok(Some((
@@ -769,7 +770,13 @@ async fn download(payload: &PublishedPayload) -> Result<PathBuf, String> {
         };
         let attempts: Vec<_> =
             if routes.is_empty() { vec![None] } else { routes.iter().map(Some).collect() };
-        let last = attempts.len() - 1;
+        // The tree's wire-only `<name>.zst` sibling first (about a third of the bytes on a Linux build,
+        // scripts/measure/linux-binary-zstd.py), when no raw partial is left to resume: it is decoded
+        // into the partial and must match the signed size and SHA-256, else the raw object below.
+        let decoded = !partial.exists()
+            && fetch_zst_sibling(payload, &directory, &file_name, &partial, &attempts).await;
+        let attempts = if decoded { Vec::new() } else { attempts };
+        let last = attempts.len().saturating_sub(1);
         let mut errors = Vec::new();
         for (index, route) in attempts.into_iter().enumerate() {
             match run_curl(payload, &partial, route, index < last).await {
@@ -826,6 +833,83 @@ async fn download(payload: &PublishedPayload) -> Result<PathBuf, String> {
     std::fs::rename(&partial, &payload.cache_path).map_err(|error| error.to_string())?;
     prune_cache(&directory, &file_name);
     Ok(payload.cache_path.clone())
+}
+
+/// Largest build a `.zst` sibling may decode to when the pin gives no size: a bound on what a bad
+/// sibling can write before it is refused. The biggest Linux build is about 70 MB.
+const ZST_DECODED_LIMIT: u64 = 2 << 30;
+/// The largest window a sibling may use (`zstd --long`; the publisher writes 2^27).
+const ZST_WINDOW_LOG_MAX: u32 = 31;
+
+/// Fetches `<url>.zst` through the first of `attempts` that serves it and decodes it into `partial`.
+/// True, leaving `partial`, only when it holds the build the pin names (its signed size and SHA-256); any
+/// miss (no sibling, a failed transfer, a bad frame, other bytes) leaves nothing, so the caller
+/// downloads the raw object as before.
+async fn fetch_zst_sibling(
+    payload: &PublishedPayload,
+    directory: &Path,
+    file_name: &str,
+    partial: &Path,
+    attempts: &[Option<&crate::ssh_payload_proxy::ProxyRoute>],
+) -> bool {
+    let compressed = directory.join(format!("{file_name}.zst.partial"));
+    let sibling = PublishedPayload { url: format!("{}.zst", payload.url), ..payload.clone() };
+    let mut fetched = false;
+    for route in attempts {
+        let _ = std::fs::remove_file(&compressed);
+        if run_curl(&sibling, &compressed, *route, true).await.is_ok() {
+            fetched = true;
+            break;
+        }
+    }
+    if fetched {
+        let (source, target) = (compressed.clone(), partial.to_path_buf());
+        let limit = payload.size.unwrap_or(ZST_DECODED_LIMIT);
+        let decoded = tokio::task::spawn_blocking(move || decode_zst(&source, &target, limit))
+            .await
+            .map_err(|error| std::io::Error::other(error.to_string()))
+            .and_then(|result| result);
+        let matches = match decoded {
+            Ok((length, digest)) => {
+                payload.size.is_none_or(|size| size == length) && digest == payload.sha256
+            }
+            Err(_) => false,
+        };
+        if !matches {
+            let _ = std::fs::remove_file(partial);
+        }
+        fetched = matches;
+    }
+    let _ = std::fs::remove_file(&compressed);
+    fetched
+}
+
+/// Stream-decodes the zstd file `source` into `target`, refusing more than `limit` bytes, and
+/// returns the decoded length and SHA-256.
+fn decode_zst(source: &Path, target: &Path, limit: u64) -> std::io::Result<(u64, String)> {
+    use std::io::Write as _;
+    let mut decoder = zstd::stream::read::Decoder::new(std::fs::File::open(source)?)?;
+    decoder.window_log_max(ZST_WINDOW_LOG_MAX)?;
+    let mut output = std::io::BufWriter::new(std::fs::File::create(target)?);
+    let mut digest = Sha256::new();
+    let mut buffer = vec![0_u8; 1 << 20];
+    let mut length = 0_u64;
+    loop {
+        let count = decoder.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        let chunk = buffer.get(..count).ok_or_else(|| std::io::Error::other("short read"))?;
+        length += count as u64;
+        if length > limit {
+            return Err(std::io::Error::other("the sibling decodes past the build's size"));
+        }
+        digest.update(chunk);
+        output.write_all(chunk)?;
+    }
+    output.flush()?;
+    output.into_inner().map_err(|error| error.into_error())?.sync_all()?;
+    Ok((length, format!("{:x}", digest.finalize())))
 }
 
 /// Comma-separated https base URLs that mirror [`PUBLISHED_BASE_URL`]
@@ -960,3 +1044,7 @@ mod lock_tests;
 #[cfg(test)]
 #[path = "ssh_artifacts_published_release_tests.rs"]
 mod published_release_tests;
+
+#[cfg(all(test, unix))]
+#[path = "ssh_artifacts_zst_tests.rs"]
+mod zst_tests;

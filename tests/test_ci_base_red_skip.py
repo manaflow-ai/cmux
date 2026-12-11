@@ -106,9 +106,12 @@ class BaseRedSkip(unittest.TestCase):
 
     def test_reusable_pipeline_declares_and_receives_the_read_token(self):
         """A reusable workflow reads only the secrets it declares and its caller passes (actionlint refuses the rest)."""
-        with open(os.path.join(WORKFLOWS, "pr-pipeline.yml"), encoding="utf-8") as fh:
-            self.assertIn("      BASE_RED_READ_TOKEN:\n        required: false", fh.read())
-        for name, callers in (("pr-router.yml", 2), ("ios-fast-verdict-dispatch.yml", 1)):
+        # cmux-next-guards.yml is pr-router.yml's callee too since #75106; its decide step reads the token.
+        for callee in ("pr-pipeline.yml", "cmux-next-guards.yml"):
+            with open(os.path.join(WORKFLOWS, callee), encoding="utf-8") as fh:
+                self.assertIn("      BASE_RED_READ_TOKEN:\n        required: false", fh.read(), callee)
+        # pr-router.yml: pr pipeline, pr web pipeline and cmux-next guards.
+        for name, callers in (("pr-router.yml", 3), ("ios-fast-verdict-dispatch.yml", 1)):
             with open(os.path.join(WORKFLOWS, name), encoding="utf-8") as fh:
                 self.assertEqual(fh.read().count("BASE_RED_READ_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN }}"), callers, name)
 
@@ -253,6 +256,26 @@ class BaseRedSkip(unittest.TestCase):
         self.assertEqual(len(calls), 3)
         self.assertTrue(all(s <= brs.READ_S for s in calls), calls)  # one slow read cannot eat the whole budget
         self.assertEqual(pauses, [2.0, 4.0])
+
+    def test_a_bad_token_401_moves_to_the_fallback(self):
+        # cmux#78558 (run 48386417719): BASE_RED_READ_TOKEN answered 401 and github.token was never tried.
+        saved = brs.deadline_http.request
+        brs.deadline_http.request = lambda req, deadline: (401, b'{"message": "Bad credentials"}', {})
+        try:
+            with self.assertRaises(brs.Refused):
+                brs.get_json("/x", "t", brs.deadline_http.Deadline(90.0), sleep=lambda s: None)
+        finally:
+            brs.deadline_http.request = saved
+        used = []
+
+        def get(path, token, deadline):
+            used.append(token)
+            if token == "stale":
+                raise brs.Refused(f"GET {path}: HTTP 401")
+            return {"ok": 1}
+        read = brs.token_reader(["stale", "github"], brs.deadline_http.Deadline(90.0), get=get)
+        self.assertEqual(read("/x"), {"ok": 1})
+        self.assertEqual(used, ["stale", "github"])
 
     def test_get_json_gives_up_after_its_tries_and_on_a_hard_status(self):
         def request(req, deadline):

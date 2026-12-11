@@ -60,7 +60,7 @@ struct AgentIncomingCard: View {
                 // A hold selects text; no transcript row has a long-press menu (Aziz, 2026-12-03).
                 .textSelection(.enabled)
         }
-        .containerRelativeFrame(.horizontal, alignment: .trailing) { width, _ in width * 0.8 }
+        .horizontalContainerRelativeFrame(alignment: .trailing) { $0 * 0.8 }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(incoming.tag == nil ? Text("From \(name): \(message.text)") : Text("From Chief \(name): \(message.text)"))

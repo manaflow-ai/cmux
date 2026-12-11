@@ -29,6 +29,7 @@ from unittest import mock
 
 import yaml
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/cmux-next"))
@@ -602,7 +603,7 @@ class PackScript(unittest.TestCase):
         # A stale export the checks left in the checkout, for the job's later steps.
         (self.repo / NAMES[0]).write_text("left by the checks\n")
         result = subprocess.run(["bash", "scripts/cmux-next/base-autofix-exports-pack.sh", str(out)],
-                                cwd=self.repo, env=env, capture_output=True, text=True)
+                                cwd=self.repo, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         return result, out
 
     def test_every_export_is_packed_with_its_digest_and_the_checkout_is_put_back(self):
@@ -670,12 +671,12 @@ sys.exit(subprocess.run(["jq", "-r", query], input=json.dumps(body), text=True).
             for run in range(1, 10):
                 primary = subprocess.run(["bash", str(ROOT / "scripts/cmux-next/base-autofix-mac-busy.sh"), str(run)],
                                          env={**common, "GH_TOKEN": "unavailable-job-token"},
-                                         capture_output=True, text=True)
+                                         capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 self.assertEqual(primary.stdout, "mac_busy=false\n")
                 out = work / f"output-{run}"
                 done = subprocess.run(["bash", "-c", step.get("run", "")], cwd=ROOT,
                                       env={**common, "GH_TOKEN": "app-read-token", "GITHUB_RUN_ID": str(run),
-                                           "GITHUB_OUTPUT": str(out)}, capture_output=True, text=True)
+                                           "GITHUB_OUTPUT": str(out)}, capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 self.assertEqual(done.returncode, 0, done.stderr)
                 deferred = "mac_busy=true" in (out.read_text() if out.exists() else "")
                 admitted += not deferred
@@ -685,7 +686,7 @@ sys.exit(subprocess.run(["jq", "-r", query], input=json.dumps(body), text=True).
             out = work / "disabled-output"
             done = subprocess.run(["bash", "-c", step.get("run", "")], cwd=ROOT,
                                   env={**common, "GH_TOKEN": "app-read-token", "GITHUB_RUN_ID": "9",
-                                       "COALESCE": "0", "GITHUB_OUTPUT": str(out)}, capture_output=True, text=True)
+                                       "COALESCE": "0", "GITHUB_OUTPUT": str(out)}, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(done.returncode, 0, done.stderr)
             self.assertEqual(out.read_text(), "mac_busy=false\n")
 
@@ -701,7 +702,7 @@ sys.exit(subprocess.run(["jq", "-r", query], input=json.dumps(body), text=True).
             out = Path(tmp) / "out"
             env = {**os.environ, "GITHUB_EVENT_NAME": event, "GITHUB_EVENT_PATH": str(event_path),
                    "GITHUB_OUTPUT": str(out), "RUNNER_TEMP": tmp}
-            result = subprocess.run(["bash", "-c", step["run"]], cwd=tmp, env=env, capture_output=True, text=True)
+            result = subprocess.run(["bash", "-c", step["run"]], cwd=tmp, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode, 0, result.stderr)
             return out.read_text() if out.exists() else ""
 

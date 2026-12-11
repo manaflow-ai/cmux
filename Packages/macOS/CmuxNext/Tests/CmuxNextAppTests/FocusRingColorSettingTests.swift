@@ -7,7 +7,7 @@ import CmuxNextSettings
 import CmuxNextTestSupport
 import Testing
 
-/// Leo, 2026-11-19: "just fucking have them be highlights." The active pane highlight color is
+/// Leo, 2026-11-19: "just have them be highlights." The active pane highlight color is
 /// `focusRing.color` (Settings > Appearance > Focus Ring > Color). A color picked in cmux.json is
 /// the color the focused pane's ring draws, whatever `focusRing.contrast` says; panes without
 /// focus draw no ring; "theme" (or null) goes back to the theme's focus color.

@@ -33,23 +33,28 @@ extension AppSceneNodeNSView {
 
     /// The node comes in: it fades up to its opacity and moves from off its place.
     func transitionIn() {
+        let wasLeaving = isLeaving
         isLeaving = false
+        transitionGeneration &+= 1
         let target = node.number("opacity").map { CGFloat(min(max($0, 0), 1)) } ?? 1
-        alphaValue = 0
+        if !wasLeaving { alphaValue = 0 }
         Motion.sidebar.animate(.fadeIn, in: self, { animator().alphaValue = target })
         if let layer, let movement {
-            Motion.sidebar.set(layer, movement.keyPath, to: movement.rest, movementFade: .fadeIn, from: movement.away)
+            let start: CGFloat? = wasLeaving ? nil : movement.away
+            Motion.sidebar.set(layer, movement.keyPath, to: movement.rest, movementFade: .fadeIn, from: start)
         }
     }
 
     /// The node goes out: it fades and moves off, then `removed` runs (at once with motion off).
     func transitionOut(_ removed: @escaping @MainActor @Sendable () -> Void) {
         isLeaving = true
+        transitionGeneration &+= 1
+        let gen = transitionGeneration
         if let layer, let movement {
             Motion.sidebar.set(layer, movement.keyPath, to: movement.away, movementFade: .fadeOut)
         }
         Motion.sidebar.animate(.fadeOut, in: self, { animator().alphaValue = 0 }, completion: { [weak self] in
-            guard let self, self.isLeaving else { return }
+            guard let self, self.transitionGeneration == gen, self.isLeaving else { return }
             self.isLeaving = false
             removed()
             // A node kept for its next insert starts from rest.
@@ -62,6 +67,7 @@ extension AppSceneNodeNSView {
     /// transform of its own, so rest is the identity.
     func settleAtRest() {
         isLeaving = false
+        transitionGeneration &+= 1
         let target = node.number("opacity").map { CGFloat(min(max($0, 0), 1)) } ?? 1
         layer?.removeAllAnimations()
         Motion.sidebar.withoutAnimation {

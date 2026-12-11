@@ -30,14 +30,21 @@ import {
   renderCountsTake,
   type RenderCounts,
 } from "./renderCounts";
-import { benchPositionals, requireProductionReact, installReactWatch } from "./support/benchPage";
+import { benchPositionals, devRequested, requireProductionReact, installReactWatch } from "./support/benchPage";
 
 const argv = process.argv.slice(2);
 const flag = (name: string) => {
   const at = argv.indexOf(name);
   return at >= 0 ? argv[at + 1] : undefined;
 };
-const TURNS = Number(benchPositionals(argv.filter((arg, i) => !argv[i - 1]?.startsWith("--")))[0] ?? 300);
+/// `--dev` (every bench takes it, benchPage.ts): serve the pane's dev server and say so. This bench counts renders,
+/// not milliseconds, so a dev bundle's counts are the ones a user's build makes; it used to ignore the flag and refuse
+/// any page it could not call production.
+const DEV = devRequested(argv);
+/// A flag's value is not a positional; `--dev` takes none, so the argument after it still is one.
+const TURNS = Number(
+  benchPositionals(argv.filter((arg, i) => !(argv[i - 1]?.startsWith("--") && argv[i - 1] !== "--dev")))[0] ?? 300,
+);
 const LIST = Number(flag("--list") ?? 10_789);
 const KEYS = Number(flag("--keys") ?? 20);
 const TOOLS = Number(flag("--tools") ?? 20);
@@ -103,7 +110,7 @@ async function openPane(page: Page, port: number, list: number) {
   page.on("pageerror", (error) => console.error(`bench page error: ${error.message}`));
   await page.goto(`http://127.0.0.1:${port}/?mock`);
   await page.waitForFunction(() => "cmuxAcpmuxDebug" in window, null, { timeout: 60_000 });
-  await requireProductionReact(page, { dev: false });
+  await requireProductionReact(page, { dev: DEV });
   if (!(await renderCountProbeAttached(page))) throw new Error("react-dom did not register with the render probe");
 }
 
@@ -119,10 +126,12 @@ async function seed(page: Page, turns: number): Promise<string> {
 
 const releases: (() => unknown)[] = [];
 try {
-  const port = await servePane(webviews, { unminified: true }, releases);
+  const port = await servePane(webviews, { unminified: true, dev: DEV }, releases);
   const browser = await chromium.launch({ headless: true });
   releases.push(() => browser.close());
-  console.log(`render-counts: ${TURNS} light turns per chat, ${LIST} listed sessions in the list arm`);
+  console.log(
+    `render-counts: ${TURNS} light turns per chat, ${LIST} listed sessions in the list arm, react=${DEV ? "dev" : "production"}`,
+  );
 
   {
     const context = await browser.newContext({ viewport: { width: 1200, height: 800 } });

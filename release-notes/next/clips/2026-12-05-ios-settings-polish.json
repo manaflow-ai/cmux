@@ -1,0 +1,10 @@
+{
+  "app": "iphone",
+  "caption": "On iPhone, Settings pages share one look: Connection and Browser rows have icons and short explanations.",
+  "launch_args": ["-cmux-mobile-tab", "settings", "-cmux-mobile-settings-page", "transport", "-cmuxMobile.settings.appearance", "dark"],
+  "steps": [
+    {"title": "Settings opens on Connection", "wait": 4},
+    {"title": "The Connection choices and their icons", "wait": 5, "clip": true}
+  ],
+  "crop": [0, 0, 1, 0.75]
+}

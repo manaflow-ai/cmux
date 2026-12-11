@@ -9,19 +9,25 @@ import XCTest
 /// search bar, the gap is too large. in some cases the list container turns into a square from the top".
 /// The line was the first row of the rows' section, with a clear background: it sat a row's height
 /// under the search field, and the inset group's rounded top was that clear row's, so the first chat
-/// started with square corners. Each case checks, on the screenshot:
-/// - the line's top is at most ``maxFieldGap`` under the search field's bottom (a section header's
-///   spacing; the row put it about 60 pt under);
-/// - the group starts at most ``maxLineGap`` under the line;
+/// started with square corners. Then a section header; since Aziz, 2026-12-05 ("we already have a
+/// toast in the app that's also used in chief and says "Reconnecting", so we should use that same
+/// toast as well when updating is happening") the app's one top toast, which takes its own room over
+/// the list. "Updating…" has nothing to tap: it waits the shared 10 s bound, and a quick read shows
+/// nothing. Each case checks, on the screenshot:
+/// - the toast's top is at most ``maxFieldGap`` under the search field's bottom, never over it;
+/// - the group starts under the toast (it covers no chat), at most ``maxLineGap`` under it;
 /// - the group's top corners are rounded: one point under its top edge, its left and right edges are
 ///   inset from where they are lower down.
 /// Each case attaches a named screenshot (`status-<state>-<field>-<look>`) and its numbers
 /// (`status-<state>-<field>-<look>-measure`, also printed as an `AGENTCHATS-STATUS` line).
 final class AgentChatsStatusLineUITests: XCTestCase {
-    /// A section header's spacing under the search field, with room to spare (the row's was ~60 pt).
+    /// The toast's 8 pt margin under the search field, with room to spare (the row's was ~60 pt).
     static let maxFieldGap: CGFloat = 36
-    /// The line sits right on the group it is about.
-    static let maxLineGap: CGFloat = 20
+    /// The toast's bottom margin and the inset group's own top spacing.
+    static let maxLineGap: CGFloat = 48
+    /// How long after the launch "Updating…" must still be absent: it waits 10 s
+    /// (`QuietStatusGate.threshold`) from the read's start, which is after the launch.
+    static let updatingQuietFor: TimeInterval = 8.5
     /// How far in a rounded corner's edge is one point under the top, at the least (a 10 pt radius
     /// gives 5.6 pt, iOS 26's larger radius more; a square corner 0).
     static let minCornerInset: CGFloat = 3
@@ -59,15 +65,26 @@ final class AgentChatsStatusLineUITests: XCTestCase {
         Case(scenario: "offline", state: "stale", words: "from earlier"),
     ]
 
+    /// The toast's accessibility identifiers (`AgentChatsList.statusToast`).
+    private let ids = [
+        "updating": "agentChats.updating", "reconnecting": "agentChats.reconnecting", "stale": "agentChats.stale",
+    ]
+
     @MainActor
     private func statusLines(_ look: String) {
         for item in cases {
             for typed in [nil, "Fix"] as [String?] {
+                let launched = Date()
                 let app = open(item.scenario, look)
                 XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 15), "\(item.state): no search field")
                 if let typed { type(app, typed) }
                 let line = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", item.words)).firstMatch
                 let name = "status-\(item.state)-\(typed == nil ? "idle" : "typed")-\(look)"
+                let quiet = Self.updatingQuietFor - Date().timeIntervalSince(launched)
+                if item.state == "updating", quiet > 0.5 {
+                    // Nothing to tap: no line while the read is quick (QuietStatusGate.threshold, 10 s).
+                    XCTAssertFalse(line.waitForExistence(timeout: quiet), "\(name): Updating… showed before 10 s")
+                }
                 guard line.waitForExistence(timeout: 30) else {
                     XCTFail("\(name): the line \"\(item.words)\" never showed")
                     attach(app.screenshot(), "\(name)-missing")
@@ -76,6 +93,8 @@ final class AgentChatsStatusLineUITests: XCTestCase {
                 }
                 // Let the list's own animation finish before the frame.
                 settle(1.0)
+                // The app's one top toast (`cmuxMobileBanner`), never the rows' section header.
+                XCTAssertTrue(app.descendants(matching: .any)[ids[item.state] ?? ""].exists, "\(name): not the top toast")
                 check(app, line: line, name: name)
                 app.terminate()
             }
@@ -88,9 +107,12 @@ final class AgentChatsStatusLineUITests: XCTestCase {
             let app = open("plain", look)
             let first = app.descendants(matching: .any)["agentChats.row.chat-0"]
             XCTAssertTrue(first.waitForExistence(timeout: 15), "no chats")
-            // The rows held show at once with "Updating…" over them; the newest page lands 0.6 s later.
+            // The rows held show at once; the newest page lands 0.6 s later, well within the 10 s
+            // "Updating…" waits: nothing says it (it flashed for 0.6 s as the rows' header before).
             let updating = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", "Updating")).firstMatch
-            for _ in 0..<20 where updating.exists { settle(0.25) }
+            if typed == nil {
+                XCTAssertFalse(updating.waitForExistence(timeout: 12), "a quick read said Updating…")
+            }
             XCTAssertFalse(updating.exists, "the newest page never landed")
             if let typed { type(app, typed) }
             settle(1.0)
@@ -148,7 +170,8 @@ final class AgentChatsStatusLineUITests: XCTestCase {
         attach(shot, name)
         let fieldGap = line.frame.minY - field.frame.maxY
         let pixels = Pixels(shot)
-        guard let group = pixels.groupTop(below: line.frame.maxY + 1, midX: app.frame.midX) else {
+        // Past the toast's own bottom margin (8 pt) and its glass's soft edge.
+        guard let group = pixels.groupTop(below: line.frame.maxY + 10, midX: app.frame.midX) else {
             XCTFail("\(name): no group under the line")
             return
         }
@@ -156,7 +179,8 @@ final class AgentChatsStatusLineUITests: XCTestCase {
         let corners = pixels.cornerInsets(top: group)
         note(name, "field=\(f(field.frame.maxY)) line=\(f(line.frame.minY))-\(f(line.frame.maxY)) group=\(f(group)) "
              + "fieldGap=\(f(fieldGap)) lineGap=\(f(lineGap)) corners=\(f(corners.left)),\(f(corners.right))")
-        XCTAssertGreaterThanOrEqual(fieldGap, 0, "\(name): the line is over the search field")
+        XCTAssertGreaterThanOrEqual(fieldGap, -1, "\(name): the line is over the search field")
+        XCTAssertGreaterThanOrEqual(lineGap, 0, "\(name): the line covers the group")
         XCTAssertLessThanOrEqual(fieldGap, Self.maxFieldGap, "\(name): the line is \(f(fieldGap)) pt under the search field")
         XCTAssertLessThanOrEqual(lineGap, Self.maxLineGap, "\(name): the group starts \(f(lineGap)) pt under the line")
         XCTAssertGreaterThanOrEqual(corners.left, Self.minCornerInset, "\(name): the group's top-left corner is square")

@@ -145,7 +145,6 @@ import Testing
         let copy = SidebarModel(sections: model.sections, activeWorkspaceID: model.activeWorkspaceID)
         copy.selectedItem = model.selectedItem
         copy.selection = model.selection
-        copy.revealedMembers = model.revealedMembers
         copy.filterText = model.filterText
         copy.collapsedSections = model.collapsedSections
         copy.collapsedLayoutSections = model.collapsedLayoutSections

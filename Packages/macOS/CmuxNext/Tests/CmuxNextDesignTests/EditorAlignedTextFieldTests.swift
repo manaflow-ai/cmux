@@ -74,7 +74,25 @@ struct EditorAlignedTextFieldTests {
         }
     }
 
+    @Test func markedTextSuppressesPlaceholder() throws {
+        let editor = MarkedTextEditor()
+        #expect(EditorAlignedTextFieldCell.shouldDrawPlaceholder(for: editor))
+        editor.marked = true
+        #expect(editor.string.isEmpty)
+        #expect(editor.hasMarkedText())
+        #expect(!EditorAlignedTextFieldCell.shouldDrawPlaceholder(for: editor))
+        editor.marked = false
+        editor.insertText("あ", replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(!editor.string.isEmpty)
+        #expect(!EditorAlignedTextFieldCell.shouldDrawPlaceholder(for: editor))
+    }
+
     /// A cell whose long line fades out before the field's end, as the omnibar's address does.
+    private final class MarkedTextEditor: NSTextView {
+        var marked = false
+        override func hasMarkedText() -> Bool { marked }
+    }
+
     private final class FadingCell: EditorAlignedTextFieldCell {
         override var overflowFadeWidth: CGFloat { 12 }
     }

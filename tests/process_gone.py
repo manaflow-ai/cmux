@@ -118,3 +118,52 @@ def group_died(pgid, within=WITHIN):
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.05)
+
+
+REAP_ENV = "CMUX_TEST_REAP_TAG"
+
+
+def reap_tagged(tag, proc="/proc"):
+    """SIGKILL every process (not this one) whose environment carries REAP_ENV=TAG; returns their pids. Linux only
+    (/proc); elsewhere it returns [] and does nothing.
+
+    A test that starts a tree it expects the code under test to stop (a gate past its budget, a hung helper) leaks the
+    whole tree when that code is broken: the fixtures block on signal.pause() forever. 2026-12-01: a GateBudget gate
+    and its child from one PR's test run lived 5 h as orphans of the user's systemd, holding open a log file in the
+    directory the run used, so that directory could not be moved or cleaned. Tag the test's environment (tagged())
+    and every descendant inherits the tag, wherever it reparents to."""
+    if not os.path.isdir(proc):
+        return []
+    needle = ("%s=%s" % (REAP_ENV, tag)).encode()
+    me, killed = os.getpid(), []
+    for name in os.listdir(proc):
+        if not name.isdigit() or int(name) == me:
+            continue
+        try:
+            with open(os.path.join(proc, name, "environ"), "rb") as handle:
+                if needle not in handle.read().split(b"\0"):
+                    continue
+            os.kill(int(name), 9)
+            killed.append(int(name))
+        except (OSError, ValueError):
+            continue
+    return killed
+
+
+def tagged(testcase):
+    """Give TESTCASE's process environment a fresh REAP_ENV tag for this test, and reap every process carrying it at
+    cleanup (after the test's own cleanups). Returns the tag; a test that builds its own env from os.environ after
+    this call carries it too."""
+    tag = "%d-%d-%s" % (os.getpid(), time.monotonic_ns(), testcase.id())
+    previous = os.environ.get(REAP_ENV)
+    os.environ[REAP_ENV] = tag
+
+    def restore():
+        if previous is None:
+            os.environ.pop(REAP_ENV, None)
+        else:
+            os.environ[REAP_ENV] = previous
+
+    testcase.addCleanup(restore)
+    testcase.addCleanup(reap_tagged, tag)
+    return tag

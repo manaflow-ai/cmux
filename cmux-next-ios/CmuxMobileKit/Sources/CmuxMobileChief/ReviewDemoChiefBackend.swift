@@ -13,6 +13,10 @@ public final class ReviewDemoChiefBackend: ConversationBackend, Sendable {
     public typealias Sleep = @Sendable (Duration) async -> Void
     private let engine: Engine
 
+    /// The simulated Mac's Chief runs Chief's default engine, Claude Code: its info page names the AI
+    /// service a default Chief uses (``ChiefSession/aiProviders``), as a real account's does. It still asks nothing.
+    static let engineReport = ChiefEngineReport(engine: .init(harness: ChiefAIProviders.claude))
+
     /// `sleep` paces the replies (a no-op in tests); `now` stamps the first message.
     public init(identity: ChiefIdentity, now: Date = Date(),
                 sleep: @escaping Sleep = { try? await Task.sleep(for: $0) }) {
@@ -75,7 +79,7 @@ public final class ReviewDemoChiefBackend: ConversationBackend, Sendable {
             (["terminal", "shell", "command", "run"],
              "Open Workspaces, then website: its terminal is the demo Mac's shell. Type a command such as git status and tap Send; the answer shows right there."),
             (["browser", "web", "page", "site", "tab"],
-             "In the website workspace, tap Tabs, then the cmux tab: the page opens in the app, as a browser tab on your Mac would."),
+             "In the website workspace, tap Tabs, then the WebKit docs tab: the page opens in the app, as a browser tab on your Mac would."),
             (["workspace", "project", "mac"],
              "The demo MacBook Pro has three workspaces: website, api-server and notes. Workspaces lists them with their branches; tap one to open its terminal."),
             (["delete", "account"],

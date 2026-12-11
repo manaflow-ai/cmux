@@ -31,7 +31,7 @@ extension WorkspaceTabsSource {
         guard let workspace, let creator, let tab = workspaceTab(id) else { return }
         do {
             let groups = try await creator.backend.savedTabGroups(on: workspace.macID)
-            if groups.isEmpty { return show("No saved tab groups on \(macName). Pin Group saves one.") }
+            if groups.isEmpty { return show("No saved tab groups on \(macName). Pin Group saves one.", symbol: ToastSymbol.info) }
             savedGroupsChooser = SavedGroupsChooser(action: action, tab: tab, groups: groups)
         } catch {
             savedGroupFailed(error, action)
@@ -46,7 +46,7 @@ extension WorkspaceTabsSource {
         if saved.isOpen { return show(SavedTabGroupAction.alreadyOpen) }
         do {
             try await creator.backend.reopenSavedTabGroup(saved, besides: tab, in: workspace)
-            show("Reopened \(saved.displayName).")
+            show("Reopened \(saved.displayName).", symbol: ToastSymbol.done)
             CmuxMobileTheme.standard.haptics.success()
         } catch {
             savedGroupFailed(error, .reopen)
@@ -60,7 +60,7 @@ extension WorkspaceTabsSource {
         guard let workspace, let creator else { return }
         do {
             try await creator.backend.deleteSavedTabGroup(saved, on: workspace.macID)
-            show("Deleted \(saved.displayName).")
+            show("Deleted \(saved.displayName).", symbol: ToastSymbol.done)
         } catch {
             savedGroupFailed(error, .delete)
         }
@@ -231,30 +231,34 @@ extension WorkspaceTabsSource {
     public static let closeLeftTitle = "Close Tabs to the Left"
     public static let closeRightTitle = "Close Tabs to the Right"
 
-    /// Send Message… for `tab`, while the shell can message the Chief and the Mac named the tab.
+    /// Mention in Chief… for `tab`, while the shell can message the Chief and the Mac named the tab.
     func messageItems(_ tab: WorkspaceTab, in workspace: Workspace) -> [TabsKitMenuItem] {
         guard ChiefMessenger.shared.isAvailable, let subject = ChiefMessageAbout(tab: tab, in: workspace) else { return [] }
-        return [TabsKitMenuItem(id: "tab.messageAbout", title: "Send Message…", systemImage: "paperplane") {
+        return [TabsKitMenuItem(id: "tab.messageAbout", title: ChiefMessageAbout.menuTitle, systemImage: "paperplane") {
             ChiefMessenger.shared.messageAbout(subject)
         }]
     }
 
+    /// Every action for the tab, grouped: the page menu with no drawer beside it, and the command
+    /// palette's rows for the tab (`paletteActions()`). The tab's drawer lists about half of these
+    /// (`drawerMenu(for:)`); a row that left the drawer is still here, so the palette finds it.
     public func pageMenu(for kit: TabsKitTab) -> [[TabsKitMenuItem]] {
         if kit.id == Self.screenSharingTabID { return screenSharingPageMenu }
         guard let workspace, let tab = workspaceTab(kit.id) else { return [] }
         let edit = editItems(tab) + newTabItems(tab) + groupItems(tab) + moveItems(tab) + savedGroupItems(tab)
-        // Panes and Screens: the workspace's layout pages; Send Message… (the Mac's tab and
-        // chat row action): a message to the Chief with a link to this tab; the Copy rows.
+        // Mention in Chief… (the Mac's tab and chat row action): Chief opens with a link to this
+        // tab in its message box; the Copy rows.
         // Command Palette…: every row of these menus, searchable (Cmd-Shift-P, Cmd-K).
-        let layoutPages = paletteItems + panesItems() + screensItems(tab) + messageItems(tab, in: workspace) + copyItems(tab, in: workspace)
+        // No Panes or Screens rows: hidden until those pages are redesigned (Aziz, 2026-12-06).
+        let layoutPages = paletteItems + messageItems(tab, in: workspace) + copyItems(tab, in: workspace)
         let close = TabsKitMenuItem(title: "Close Tab", systemImage: "xmark", isDestructive: true) { [weak self] in Task { _ = await self?.close(kit.id) } }
         let closes = [close] + sideCloseItems(tab)
-        let leave = TabsKitMenuItem(title: "All Workspaces", systemImage: "square.stack.3d.up") { [weak self] in self?.exit() }
+        let leave = TabsKitMenuItem(title: "All Workspaces", systemImage: "square.stack.3d.up") { [weak self] in self?.leaveForList(.show) }
         // The Mac's Reveal Workspace in Sidebar: back to the list, this workspace's row shown and flashed.
         let reveal = TabsKitMenuItem(id: "workspace.reveal", title: "Reveal in Workspaces List", systemImage: "scope") { [weak self] in
             guard let self else { return }
             self.store.requestReveal(self.workspaceID)
-            self.exit()
+            self.leaveForList(.show)
         }
         switch tab.kind {
         case .agent:
@@ -272,7 +276,7 @@ extension WorkspaceTabsSource {
                     TabsKitMenuItem(id: "chat.copy", title: "Copy…", systemImage: "doc.on.doc") { surface.showCopyChoices = true },
                 ],
                 [
-                    TabsKitMenuItem(title: store.subagents.isEmpty ? "Subagents" : "Subagents (\(store.subagents.count))",
+                    TabsKitMenuItem(id: Self.subagentsItemID, title: store.subagents.isEmpty ? "Subagents" : "Subagents (\(store.subagents.count))",
                                     systemImage: "person.2.wave.2") { surface.parityRoute = .subagents },
                 ] + (store.source.supportsCheckpoints
                     ? [TabsKitMenuItem(title: "Checkpoints", systemImage: "clock.arrow.circlepath") { surface.parityRoute = .checkpoints }]
@@ -313,7 +317,7 @@ extension WorkspaceTabsSource {
                     Task { await self?.restartShell(tab.id) }
                 }] : []
             // Files and Links, Paste, Find, Clear, Scroll to Bottom | Copy Directory | chats,
-            // Panes and Screens, edit rows | the close rows: no
+            // palette, Mention in Chief… and Copy rows, edit rows | the close rows: no
             // "All Workspaces" (Back leaves the workspace; design/terminal P1). Show Chat / Show
             // Terminal leads on half of a pair, as the Mac's tab right-click leads with Toggle.
             return [terminalChatItems(tab, in: workspace), restart, own, [copy], chatsItems, layoutPages, edit, [reveal], closes]
@@ -336,7 +340,7 @@ extension WorkspaceTabsSource {
             return [
                 [
                     TabsKitMenuItem(title: "Copy Link", systemImage: "link", isEnabled: model.url != nil) { UIPasteboard.general.url = model.url },
-                    TabsKitMenuItem(title: "Reload", systemImage: "arrow.clockwise") { model.reloadOrStop() },
+                    TabsKitMenuItem(title: Self.reloadTitle, systemImage: "arrow.clockwise") { model.reloadOrStop() },
                 ] + (streamedPage.map { page in
                     [
                         TabsKitMenuItem(title: "Hard Reload", systemImage: "arrow.clockwise.circle") { page.hardReload() },
@@ -368,6 +372,74 @@ extension WorkspaceTabsSource {
                 closes,
             ].filter { !$0.isEmpty }
         }
+    }
+
+    // MARK: The tab's drawer, out of its chip
+
+    static let subagentsItemID = "chat.subagents"
+    /// A web page's Reload row (its title is its identifier).
+    static let reloadTitle = "Reload"
+
+    /// The tab's menu as its drawer lists it (and the page menu beside the drawer, which shows the
+    /// drawer's rows): `pageMenu(for:)` with rows taken out and nothing else changed (Aziz,
+    /// 2026-12-05: "keep only valuable ones and cut the item count by about half"; 2026-12-07: "i
+    /// just wanted you to do trimming, not to change the look of things"). The rows that stay keep
+    /// their order, their groups, their titles and their glyphs; the rows that left are still rows
+    /// of the command palette, which the drawer's own Command Palette… row opens. What left, and why:
+    ///
+    /// - Said twice on the screen: All Workspaces (Back), the four New Tab rows (the strip's +),
+    ///   Stop Agent (the composer's stop button), Send Text… (the terminal's composer), Scroll to
+    ///   Top / Bottom (a drag, and the page's own jump button).
+    /// - About the workspace or the app, not this tab: Search Agent Chats, Reopen / Delete Saved
+    ///   Tab Group…, Turn On / Off Prompt Queueing (Settings › Composer), Reveal in Workspaces
+    ///   List, Open Chat Folder in Terminal.
+    /// - Plumbing: Copy Tab Link, Copy Tab ID, Copy Pane Link, Copy Pane ID, Copy IDs, Copy
+    ///   Directory.
+    /// - Rare from a phone: Jump to Turn…, Text and Width…, Select All, Move Tab to New Workspace
+    ///   (Move Tab to Workspace… stays), Close Tabs to the Left / Right (also on a card in the
+    ///   grid), an agent tab's Duplicate Tab (Fork Conversation… copies a chat).
+    /// - Only where it has something to show: Subagents with one or more.
+    ///
+    /// A row `pageMenu(for:)` gains later is a palette row until its identifier is added here.
+    func drawerMenu(for kit: TabsKitTab) -> [[TabsKitMenuItem]] {
+        guard let workspace, let tab = workspaceTab(kit.id) else { return pageMenu(for: kit) }
+        let kept = drawerRows(tab, in: workspace)
+        return pageMenu(for: kit).map { group in group.filter { kept.contains($0.id) } }.filter { !$0.isEmpty }
+    }
+
+    /// The identifiers of the rows of `pageMenu(for:)` the tab's drawer keeps.
+    func drawerRows(_ tab: WorkspaceTab, in workspace: Workspace) -> Set<String> {
+        // Every kind: the palette, Mention in Chief…, the tab's name and pin, its group, one move,
+        // Close Tab; Show Chat / Show Terminal on half of a pair.
+        var kept: Set<String> = [
+            "tab.toggleTerminalChat", Self.paletteItemID, "tab.messageAbout", "Rename Tab…", "Clear Tab Name", "Pin Tab", "Unpin Tab",
+            TabGroupEdit.create.title, TabGroupEdit.add(group: "").title, TabGroupEdit.remove.title, "tab-group-actions",
+            "Move Tab to Workspace…", "Close Tab",
+        ]
+        switch tab.kind {
+        case .agent:
+            // No Duplicate Tab: a chat is copied with Fork Conversation…, which asks where the copy opens.
+            kept.formUnion(["Agent Edits", "Files and Artifacts", "chat.sessionInfo", "chat.copy", "Checkpoints", "Continue in…",
+                            "fork-conversation", "Archive", "agentChat.toggleNotificationMute", "Find in Chat…"])
+            if !chatStore(tab, workspace).subagents.isEmpty { kept.insert(Self.subagentsItemID) }
+        case .terminal:
+            kept.formUnion([Self.restartShellTitle, "Connected Devices…", "Files and Links", "Paste", "Find…", "Clear", "Select Text…",
+                            "Duplicate Tab"])
+        case .browser:
+            kept.formUnion(["Copy Link", Self.reloadTitle, "Hard Reload", "browser.find", "Open in Safari", "browser.mirrorFromMac",
+                            "browser.openOnPhone", "Duplicate Tab"])
+        case .simulator:
+            kept.formUnion(["Home", "Lock", "Duplicate Tab"])
+        }
+        return kept
+    }
+
+    /// The drawer's bar under its header: the buttons the tab's whole list gives it by the
+    /// drawer's rule, which are the ones it had before the drawer was cut (Aziz, 2026-12-06: "dont
+    /// change the top horizontal bar"). An agent: Agent Edits, Session Info, Copy…; a terminal:
+    /// Paste, Find…, Clear; a web page: Copy Link, Reload, Open in Safari.
+    public func drawerBar(for kit: TabsKitTab) -> [TabsKitMenuItem]? {
+        TabsKitMenuItem.drawerBar(of: pageMenu(for: kit))
     }
 }
 #endif

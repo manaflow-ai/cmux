@@ -10,6 +10,7 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
+use super::super::agent_session_link::AcpmuxSocket;
 use super::super::{MessageWriter, Refusal, SurfaceId, ok, refuse, refuse_with_data};
 use super::{
     AgentSessionStarts, START_PATIENCE, StartParams, StartRefused, StartTimings,
@@ -19,8 +20,9 @@ use super::{
 use crate::mux::Mux;
 use crate::state::conversation_tabs_store::{ConversationTabRecord, validate_harness};
 
-/// `install:` and a short id of the app's: what `app_host` may name.
-pub(super) fn app_host_valid(host: &str) -> bool {
+/// `install:` and a short id of the app's: what `app_host` may name (also on
+/// `agent-session-trust`, agent_session_trust.rs).
+pub(in crate::server) fn app_host_valid(host: &str) -> bool {
     host.strip_prefix("install:").is_some_and(|id| {
         (1..=128).contains(&id.len())
             && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
@@ -29,8 +31,8 @@ pub(super) fn app_host_valid(host: &str) -> bool {
 
 /// The tab's own agent (its record's `harness`) when `surface` is an unbound agent tab of the
 /// app `app_host`; else why not: a bound tab says its session (`data.session`), so the caller
-/// attaches to it instead.
-pub(super) fn app_tab_startable(
+/// attaches to it instead. `agent-session-trust` answers for exactly these tabs, bound or not.
+pub(in crate::server) fn app_tab_startable(
     mux: &Mux,
     surface: SurfaceId,
     app_host: &str,
@@ -130,7 +132,7 @@ pub(super) fn start_app_tab(
     mux: &Arc<Mux>,
     client: u64,
     id: Option<Value>,
-    socket: std::path::PathBuf,
+    socket: AcpmuxSocket,
     mut params: StartParams,
     writer: &MessageWriter,
 ) -> bool {
@@ -215,7 +217,7 @@ fn refuse_or_data(
 fn run(
     mux: &Arc<Mux>,
     client: u64,
-    socket: &Path,
+    socket: &AcpmuxSocket,
     params: &StartParams,
     app_host: &str,
     timings: &mut StartTimings,
@@ -241,7 +243,7 @@ fn run(
 fn start_and_bind(
     mux: &Arc<Mux>,
     client: u64,
-    socket: &Path,
+    socket: &AcpmuxSocket,
     link: &mut Arc<super::AcpmuxLink>,
     catalog: &Value,
     params: &StartParams,

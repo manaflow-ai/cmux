@@ -3,6 +3,7 @@
 // to the chat, and the moves the app offers now from `pane.tabState` (`moves`, `moveReasons`), as App.tsx reads them.
 import { sayActionRefusal } from "../actionRefusal";
 import { callNative } from "../callNative";
+import { cloudV2Mover } from "../cloudV2Place";
 import { CONNECT_ACTIONS, type OffloadKind } from "../environments";
 import { translate } from "../i18n";
 import type { HybridPin } from "../hybrid/hybridModel";
@@ -12,10 +13,14 @@ import type { Translate } from "../i18n";
 import type { MachineChipActions, MachineChoices } from "./MachineChip";
 import { failedText, moveDestinationName, shownMachineName } from "./machineChipModel";
 import type { OffloadReasons } from "../environments";
+import { releaseFlagOn } from "../../../experiments/releaseFlags";
 
 /// The moves the chat's right-click menu offers now (`pane.tabState` `moves`): the composer's picker offers the same.
+/// With cmux Cloud off by release flag there is no Move to Cloud; Bring Back Local stays.
 export function offloadsOf(moves: readonly string[]): OffloadKind[] {
-  return (["move", "bringBack"] as const).filter((kind) => moves.includes(CONNECT_ACTIONS[kind]));
+  return (["move", "bringBack"] as const).filter(
+    (kind) => moves.includes(CONNECT_ACTIONS[kind]) && (kind !== "move" || releaseFlagOn("cloudRelease")),
+  );
 }
 
 type Call = (method: string, params: Record<string, unknown>) => Promise<unknown>;
@@ -31,10 +36,21 @@ export function sessionMachineMoves(
       ? sayActionRefusal(say, () => translate("composer.offloadNotRun", { action: translate(key) }))
       : () => undefined;
   return {
-    move: (kind) =>
-      void call("action.run", { id: CONNECT_ACTIONS[kind], session }).catch(
-        fail(kind === "move" ? "composer.moveToCloud" : "composer.bringBackLocal"),
-      ),
+    move: (kind) => {
+      const app = () =>
+        void call("action.run", { id: CONNECT_ACTIONS[kind], session }).catch(
+          fail(kind === "move" ? "composer.moveToCloud" : "composer.bringBackLocal"),
+        );
+      // Cloud v2 (cloudV2Place.ts): the bridge's move first; one that is not its own is the app's.
+      const v2 = cloudV2Mover();
+      if (!v2) return app();
+      void v2.move(kind, session).then(
+        (took) => {
+          if (!took) app();
+        },
+        (error: unknown) => say?.(error instanceof Error ? error.message : String(error)),
+      );
+    },
     moveTo: (machine) => void call("pane.moveToMachine", { machine, session }).catch(fail("composer.moveToMenu")),
   };
 }

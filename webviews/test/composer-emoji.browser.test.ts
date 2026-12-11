@@ -1,6 +1,6 @@
 // cmux-web-test-timeout: 300
 // l10n-allow-file: test prompts, not shipped UI.
-// Emoji by shortcode in the prompt (Leo, 2026-11-03: "yo wtf i want this kind of feature in
+// Emoji by shortcode in the prompt (Leo, 2026-11-03: "yo i want this kind of feature in
 // cmux-next too", of Claude desktop's `:` popover), in the real gallery stages laid out by Chromium:
 // - `:tedd` lists 🧸 :teddy_bear: first, in a compact menu over the typed `:`, inside the composer;
 // - `:DD` lists 😆 first and never the middle finger;

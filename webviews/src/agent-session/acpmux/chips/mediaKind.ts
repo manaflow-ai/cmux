@@ -2,8 +2,9 @@
 // or loading happens here; every discovered file still goes through the host's media policy.
 import { linkPath } from "./paths";
 
-const VIDEO_EXTENSIONS = ["mp4", "m4v", "mov", "webm"];
-const AUDIO_EXTENSIONS = ["mp3", "m4a", "aac", "wav", "flac"];
+// schemas/web-media/policy.json writes these down once for both chat panes (web-media-policy.test.ts).
+export const VIDEO_EXTENSIONS: readonly string[] = ["mp4", "m4v", "mov", "webm"];
+export const AUDIO_EXTENSIONS: readonly string[] = ["mp3", "m4a", "aac", "wav", "flac"];
 export const MEDIA_EXTENSIONS: readonly string[] = [...VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS];
 
 const VIDEO = new RegExp(`\\.(${VIDEO_EXTENSIONS.join("|")})$`, "i");

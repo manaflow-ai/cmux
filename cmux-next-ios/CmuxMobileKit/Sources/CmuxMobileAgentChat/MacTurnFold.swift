@@ -98,8 +98,11 @@ enum MacTurnFold {
             let durationMs = segments.count == 1
                 ? workedMs(turn)
                 : (segment.until ?? turn.endedAt).map { max(0, $0.timeIntervalSince(segment.at) * 1000) }
-            // No time and nothing counted would read "0 tool calls": no line, rows in place.
-            let unlabeled = durationMs == nil && callsIn(work) == 0
+            // No time and nothing counted would read "0 tool calls": no line, rows in place. Nor
+            // for work that is only compacting (a /compact): its note stays where its live line
+            // stood, never shut inside a "Worked for 1s" (turns.ts `compactOnly`).
+            let compactOnly = said == nil && !work.isEmpty && work.allSatisfy(isCompaction) && !(final && stopped)
+            let unlabeled = (durationMs == nil && callsIn(work) == 0) || compactOnly
             // A person-sent turn that only replied keeps its line, which holds nothing closed.
             let holdsHeader = !foldsPrompt && first && segments.count == 1 && turn.incoming == nil
                 && turn.status == .completed && hasMessage && steerDialogue.isEmpty && work.allSatisfy(isDialogue)
@@ -107,7 +110,7 @@ enum MacTurnFold {
             if drawsLine {
                 drewLine = true
                 let status = final ? turn.status : .completed
-                out.append(.worked(Line(id: segment.anchorKey, label: label(status, durationMs, calls: callsIn(work)),
+                out.append(.worked(Line(id: segment.anchorKey, label: label(status, durationMs, calls: callsIn(work), cause: final ? turn.stopCause : nil),
                                         open: open, empty: false, alone: said == nil)))
                 // Another agent's message that started the turn: the opened fold's first entry.
                 if foldsPrompt, first, open { out.append(.prompt) }
@@ -129,7 +132,7 @@ enum MacTurnFold {
         }
         // A failed turn with nothing to fold still says how long it ran.
         if turn.status == .failed, !drewLine, let ms = workedMs(turn) {
-            out.insert(.worked(Line(id: key(turnID: turn.id), label: label(.failed, ms, calls: 0), open: false, empty: true, alone: true)),
+            out.insert(.worked(Line(id: key(turnID: turn.id), label: label(.failed, ms, calls: 0, cause: turn.stopCause), open: false, empty: true, alone: true)),
                        at: foldsPrompt && out.first == .prompt ? 1 : 0)
         }
         return out
@@ -137,13 +140,33 @@ enum MacTurnFold {
 
     /// The fold label: "Worked for 1m 16s", "Failed after 40s", "You stopped after 40s"; with no
     /// time, the calls it counted ("3 tool calls"), else nothing.
-    static func label(_ status: AgentTurn.Status, _ ms: Double?, calls: Int) -> String {
+    static func isCompaction(_ row: TurnRow) -> Bool {
+        if case .notice(let notice) = row, case .compaction = notice.kind { true } else { false }
+    }
+
+    /// `cause`: what stopped the turn (`stopCause`, acpmux hub/stop_cause.rs), as the Mac's
+    /// `turnTimeKey` reads it: "You stopped after" only for the person's own Stop (Leo, 2026-12-08:
+    /// "it shouldnt really say "you stopped"").
+    static func label(_ status: AgentTurn.Status, _ ms: Double?, calls: Int, cause: String? = nil) -> String {
         guard let ms else { return calls == 0 ? "" : (calls == 1 ? "1 tool call" : "\(calls) tool calls") }
         let time = formatDuration(ms)
+        if cause == "restart", status != .completed, status != .running { return "Interrupted by restart after \(time)" }
         switch status {
         case .failed: return "Failed after \(time)"
-        case .cancelled: return "You stopped after \(time)"
+        case .cancelled: return stoppedLabel(cause, time)
         case .completed, .running: return "Worked for \(time)"
+        }
+    }
+
+    /// A stopped turn's words by what stopped it (turns.ts `stoppedKey`).
+    static func stoppedLabel(_ cause: String?, _ time: String) -> String {
+        switch cause {
+        case "person": "You stopped after \(time)"
+        case "restart": "Interrupted by restart after \(time)"
+        case "quit": "Interrupted by quit after \(time)"
+        case "moved": "Interrupted by move after \(time)"
+        case "message": "Interrupted by a message after \(time)"
+        default: "Stopped after \(time)"
         }
     }
 
@@ -287,6 +310,9 @@ enum MacTurnFold {
         switch row {
         case .subagents, .question: true
         case .permission(let record): record.resolution == nil
+        // A move to the fallback harness, a policy the harness cannot keep, a host's line; a
+        // compaction is the turn's work and folds with it (turns.ts `staysOut`).
+        case .notice(let notice): notice.staysOutOfFold
         default: false
         }
     }

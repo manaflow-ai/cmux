@@ -12,8 +12,6 @@ extension SidebarListViewComponents {
         let inset: CGFloat
         let trailingTrim: CGFloat
         let indent: SidebarIndent
-        /// Whether a group header reaches over its members' rail (no plain folder, no card).
-        let headersReach: Bool
         /// The width a level-0 row has: the indent cap is computed from it.
         var indentWidth: CGFloat { max(0, width - inset * 2 - trailingTrim) }
     }
@@ -38,8 +36,7 @@ extension SidebarListViewComponents {
     var rowGeometry: RowGeometry {
         if let pass = passRowGeometry, pass.width == bounds.width { return pass }
         let indent = indent
-        return RowGeometry(width: bounds.width, inset: inset, trailingTrim: SidebarStyle.rowTrailingTrim, indent: indent,
-                           headersReach: !indent.indentsTopLevel && !model.groupHeaderDetails.background.drawsCard)
+        return RowGeometry(width: bounds.width, inset: inset, trailingTrim: SidebarStyle.rowTrailingTrim, indent: indent)
     }
     /// Runs `body`, a pass over many rows, with the row geometry read once for all of them. A width change inside it
     /// reads the geometry again (``rowGeometry``).
@@ -50,31 +47,24 @@ extension SidebarListViewComponents {
         defer { geometryPass.geometry = outer }
         return body()
     }
+    /// The one pill edge rule (``pillEdges(level:in:)``): a group header, its members and ungrouped rows at the same
+    /// level draw their fills from one left edge to one right edge, so a selected or hovered member's pill lines up
+    /// with its header's bar on both sides (Lawrence 2026-12-06: "76203 is not left aligned with priority"). The
+    /// members' rail runs in a lane of its own left of that edge (`SidebarStyle.groupRailOffset`), which no row's fill
+    /// enters, the header's included.
     func frame(for row: SidebarRow) -> NSRect {
         // A block's region draws its own insets, as the band did.
         if case .block = row.key { return NSRect(x: 0, y: row.y, width: bounds.width, height: row.height) }
         let geometry = rowGeometry
-        // The one indent rule (`SidebarIndent`): from the drawn tree, a top-level group's rows flush with ungrouped
-        // rows (#23975), each deeper level one gutter in, capped in a narrow list.
-        let gutter = indentOffset(for: row, in: geometry)
-        // A group header reaches left over its members' rail (`groupRailReach`): the rail and the bar share one left edge.
-        let reach = railReach(for: row, in: geometry)
-        // Rows end `rowTrailingTrim` short of the list's right inset, so a row's pill never runs to
-        // the sidebar's edge (Leo 2026-10-20, Chrome's vertical tabs).
-        return NSRect(x: geometry.inset + gutter - reach, y: row.y,
-                      width: max(0, geometry.width - geometry.inset * 2 - gutter - geometry.trailingTrim) + reach, height: row.height)
+        let edges = pillEdges(offset: indentOffset(for: row, in: geometry), in: geometry)
+        return NSRect(x: edges.lowerBound, y: row.y, width: edges.upperBound - edges.lowerBound, height: row.height)
     }
-    /// How far left of its members' x `row` starts: a group header's reach over its rail (`SidebarStyle.groupLineX`)
-    /// and the line layout's overhang past it (`groupHeaderOverhang`), never past the list's edge; 0 for other rows.
-    func railReach(for row: SidebarRow) -> CGFloat {
-        guard case .group = row.key else { return 0 }
-        return railReach(for: row, in: rowGeometry)
-    }
-    private func railReach(for row: SidebarRow, in geometry: RowGeometry) -> CGFloat {
-        // A plain folder draws no rail, nor does a card (its block wraps the rows): the header keeps the rows' own frame.
-        guard case .group = row.key, geometry.headersReach else { return 0 }
-        let membersX = geometry.inset + indentOffset(for: row, in: geometry)
-        return membersX - SidebarStyle.groupBarX(membersMinX: membersX)
+    /// The left and right edge of a row's pill `offset` in from the list's inset (`SidebarIndent`): every row kind,
+    /// header or member, reads its frame from here. Rows end `rowTrailingTrim` short of the list's right inset, so a
+    /// row's pill never runs to the sidebar's edge (Leo 2026-10-20, Chrome's vertical tabs).
+    private func pillEdges(offset: CGFloat, in geometry: RowGeometry) -> ClosedRange<CGFloat> {
+        let minX = geometry.inset + offset
+        return minX...(minX + max(0, geometry.width - geometry.inset * 2 - offset - geometry.trailingTrim))
     }
     /// The indent rule every row, rail, lifted card and drop line of this list uses.
     var indent: SidebarIndent {

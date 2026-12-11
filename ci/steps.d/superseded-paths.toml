@@ -1,6 +1,6 @@
 # Superseded paths (docs/superseded.toml): a pull request that adds code inside, or a new call into, old code a newer
 # shared runtime replaced fails and is told what to use (Leo, 2026-12-04: "we've already done tons of r&d on that
-# sh*t. we can't be having old bullsh*t use old bullsh*t paths"). Reads only the merge commit's diff (about a second).
+# stuff. we can't be having old nonsense use old nonsense paths"). Reads only the merge commit's diff (about a second).
 # Its inputs are the files the registry's paths and symbols live in; a `**` input routes on a pull request only with
 # pr_scope = false (#57511).
 [step.superseded-paths]
@@ -16,6 +16,8 @@ inputs = [
   "tests/test_superseded_paths.py",
   "cmux-tui/crates/**.rs",
   "Packages/macOS/CmuxNext/**.swift",
+  "cloud-ts/packages/client/src/move.ts",
+  "cloud-ts/docs/move-and-host-calls.md",
 ]
 run = '''
 python3 -I scripts/ci/superseded_paths.py --validate

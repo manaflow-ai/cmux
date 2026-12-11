@@ -36,7 +36,14 @@ trap cleanup EXIT
   2>"$RUN_DIR/daemon.stderr.log" &
 DAEMON_PID=$!
 
-for _ in $(seq 1 200); do
+# The link socket comes after the daemon's start. The old bound was 200 x 0.05 s sleeps (about 10 s); on
+# 2026-12-09 the x86_64-unknown-linux-musl leg's daemon took 9015 ms to its first answer
+# (registry.session_locks 6100 ms), so the smoke failed twice in a row, tree 05d93555 was never published,
+# and NIGHTLY stopped publishing. The smoke checks the remote transport, not start time: wait on a
+# wall-clock deadline and print how long it took.
+LINK_WAIT_SECONDS="${CMUX_TUI_RELEASE_SMOKE_LINK_SECONDS:-90}"
+LINK_WAIT_START=$SECONDS
+while (( SECONDS - LINK_WAIT_START < LINK_WAIT_SECONDS )); do
   [[ -S "$RUN_DIR/link.sock" ]] && break
   if ! kill -0 "$DAEMON_PID" 2>/dev/null; then
     cat "$RUN_DIR/daemon.stderr.log" >&2
@@ -48,9 +55,10 @@ done
 
 if [[ ! -S "$RUN_DIR/link.sock" ]]; then
   cat "$RUN_DIR/daemon.stderr.log" >&2
-  echo "release daemon did not publish its Unix link" >&2
+  echo "release daemon did not publish its Unix link within ${LINK_WAIT_SECONDS} s" >&2
   exit 1
 fi
+echo "release daemon published its Unix link after $(( SECONDS - LINK_WAIT_START )) s" >&2
 
 if ! timeout --kill-after=2s 20s "$BIN" remote rpc \
   "unix://$RUN_DIR/link.sock" \

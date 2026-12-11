@@ -71,7 +71,7 @@ impl StreamCursors {
         }
     }
 
-    fn at(&self, id: &str) -> Option<u64> {
+    pub(super) fn at(&self, id: &str) -> Option<u64> {
         self.map().get(id).copied()
     }
 }

@@ -189,7 +189,9 @@ class AddTests(unittest.TestCase):
         result = tool(self.f.repo, self.f.seed, "add", "--json", "-b", "plain", str(dest), self.f.c,
                       env={"CMUX_WORKTREE_NO_CLONE": "1"})
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["method"], "checkout")
+        report = json.loads(result.stdout)
+        self.assertEqual(report["method"], "checkout")
+        self.assertEqual(report["clone_fallback"], "disabled by CMUX_WORKTREE_NO_CLONE=1")
         self.assert_clean_fresh(dest)
         self.assertEqual((dest / "src" / "edit.txt").read_text(), "two\n")
 
@@ -506,6 +508,67 @@ class StatMatchTests(unittest.TestCase):
             moved[5] += 1  # another inode: a different file
             self.assertFalse(module.same_stat(fresh, moved))
 
+
+
+class SparseCheckoutCloneTests(unittest.TestCase):
+    """Sparse-checkout worktrees carry CE_SKIP_WORKTREE entries that are absent on disk."""
+
+    def _load_module(self):
+        spec = importlib.util.spec_from_file_location("cmux_worktree", TOOL)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        return module
+
+    def _make_sparse_repo(self, tmp: Path):
+        f = Fixture(tmp)
+        (f.repo / "excluded").mkdir()
+        (f.repo / "excluded" / ".gitignore").write_text("*.png\n")
+        (f.repo / "excluded" / "heavy.bin").write_bytes(b"heavy")
+        git(f.repo, "add", "-A")
+        git(f.repo, "commit", "-qm", "add excluded dir")
+        git(f.repo, "push", "-q", "origin", "main")
+        git(f.repo, "fetch", "-q", "origin")
+        head = git(f.repo, "rev-parse", "HEAD").stdout.strip()
+        git(f.repo, "config", "extensions.worktreeConfig", "true")
+        git(f.repo, "config", "core.sparseCheckout", "true")
+        (f.repo / ".git" / "info" / "sparse-checkout").write_text("/*\n!/excluded/\n")
+        return f, head
+
+    def test_clone_from_seed_preserves_sparse_skip_worktree_entries(self) -> None:
+        module = self._load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            f, head = self._make_sparse_repo(Path(tmp).resolve())
+            git(f.repo, "worktree", "add", "-q", "--detach", str(f.seed), head)
+            self.assertFalse((f.seed / "excluded").exists())
+            dest = f.tmp / "wt"
+            git(f.repo, "worktree", "add", "-q", "--no-checkout", "-b", "sparse-wt", str(dest), head)
+            orig_clone = module.clone_path
+            if not volume_clones(f.tmp):
+                module.clone_path = lambda src, dst, reflink="always": orig_clone(src, dst, reflink="auto")
+            try:
+                seed_commit, count = module.clone_from_seed(module.Seed(f.seed), dest, 20)
+            finally:
+                module.clone_path = orig_clone
+            self.assertEqual(seed_commit, head)
+            self.assertGreater(count, 0)
+            self.assertFalse((dest / "excluded").exists(), "sparse-excluded folder was materialized")
+            self.assertEqual(git(dest, "diff-files", "--name-only").stdout, "")
+            self.assertEqual(git(dest, "status", "--porcelain").stdout, "")
+            ls_v = git(dest, "ls-files", "-v", "excluded/.gitignore").stdout.strip()
+            self.assertTrue(ls_v.startswith("S "), f"expected skip-worktree flag, got: {ls_v!r}")
+
+    def test_clone_from_seed_refuses_mismatched_sparse_rules(self) -> None:
+        module = self._load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            f, head = self._make_sparse_repo(Path(tmp).resolve())
+            git(f.repo, "worktree", "add", "-q", "--detach", str(f.seed), head)
+            dest = f.tmp / "wt"
+            git(f.repo, "worktree", "add", "-q", "--no-checkout", "-b", "sparse-diff", str(dest), head)
+            dest_gdir = Path(git(dest, "rev-parse", "--path-format=absolute", "--git-dir").stdout.strip())
+            (dest_gdir / "info" / "sparse-checkout").write_text("/*\n")
+            with self.assertRaises(ValueError):
+                module.clone_from_seed(module.Seed(f.seed), dest, 20)
 
 class GcTests(unittest.TestCase):
     def test_gc_removes_only_landed_clean_idle_worktrees(self) -> None:

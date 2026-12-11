@@ -106,7 +106,7 @@ test("a queued Retry holds Restart acpmux until the handshake settles", async ()
 });
 
 // Leo, 2026-11-12, after the machine hosting a chat's agent rebooted: "the recovery needs to be a
-// lot better and it shouldn't talk so much bullshit"; "try what? no, it should just automatically
+// lot better and it shouldn't talk so much nonsense"; "try what? no, it should just automatically
 // do stuff". A failure the pane clears by asking again by itself is one quiet line.
 test("a late failure the pane retries by itself shows nothing: no chip, no button, no reassurance", async () => {
   const container = installDom();
@@ -168,7 +168,7 @@ test("a folder harness keeps its card with its own hint and action", async () =>
 });
 
 // Leo, 2026-10-30, on a red card while a chat's machine was only reconnecting: "it was literally
-// just loading ... that's not the fucking right time to be showing that kind of fucking message."
+// just loading ... that's not the right time to be showing that kind of message."
 // Rendered as App.tsx renders the host line: its Notice shows only when hostErrorShows says so,
 // worded by hostLineText.
 const LEOS =

@@ -1,4 +1,4 @@
-// c-1105ee4cc6 (Leo: "especially all the speed-related ones", "especially the f***ing typing-related speed
+// c-1105ee4cc6 (Leo: "especially all the speed-related ones", "especially the typing-related speed
 // ones"). The transcript's render count (acpmuxPerf `transcript`) is what the streaming benches and the
 // stream-render tests bound per streamed event. It counted each commit twice (a layout effect and the
 // render body under one name), so `transcript_per_stream_event` read 2.6 while the transcript committed

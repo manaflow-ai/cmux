@@ -62,19 +62,21 @@ final class ChiefCallScopeUITests: XCTestCase {
         XCTAssertTrue(named, "the call is to the Mac Chief\n\(app.debugDescription)")
     }
 
+    /// The Chief tab's root is the main Chief (here the Cloud Chief, Atlas); Call on its info page
+    /// calls Atlas. (Home's Cloud Chief tile, whose menu had Call, went with Home, 2026-12-06.)
     @MainActor
-    func testCallFromTheCloudChiefsTileCallsTheCloudChief() {
+    func testCallFromTheChiefTabsInfoCallsTheMainChief() {
         let app = launch("call-scope-home")
         defer { app.terminate() }
-        let tile = app.descendants(matching: .any)["home.chief"].firstMatch
-        XCTAssertTrue(tile.waitForExistence(timeout: 30), "Home shows the Cloud Chief\n\(app.debugDescription)")
-        shot(app, "call-scope-3-home")
-        tile.press(forDuration: 1.2)
-        let call = app.buttons["home.chief.call"].firstMatch
-        XCTAssertTrue(call.waitForExistence(timeout: 10), "the tile's menu has Call Chief\n\(app.debugDescription)")
+        let name = app.descendants(matching: .any)["conversation.header.name"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 30), "the Chief tab shows the main Chief's conversation\n\(app.debugDescription)")
+        shot(app, "call-scope-3-chief-tab")
+        name.tap()
+        let call = app.buttons["chief.settings.call"].firstMatch
+        XCTAssertTrue(call.waitForExistence(timeout: 10), "the main Chief's info page has Call\n\(app.debugDescription)")
         call.tap()
         let named = callNames(app, "Atlas")
         shot(app, "call-scope-4-cloud-chief-call")
-        XCTAssertTrue(named, "the call is to the Cloud Chief, Atlas\n\(app.debugDescription)")
+        XCTAssertTrue(named, "the call is to the main Chief, Atlas\n\(app.debugDescription)")
     }
 }

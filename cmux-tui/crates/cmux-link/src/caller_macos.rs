@@ -445,6 +445,23 @@ fn own_code() -> Result<Owned, String> {
     Owned::new(code, "SecCodeCopySelf")
 }
 
+/// The Team ID the code at `path` (a bundle or an executable) is signed
+/// with, read from its signature without validating it; `None` when it is ad
+/// hoc or unsigned.
+pub(crate) fn path_team(path: &std::path::Path) -> Result<Option<String>, String> {
+    let code = static_code(path)?;
+    static_signing(&code).map(|signing| signing.team)
+}
+
+/// Checks that the code at `path` is validly signed by `team` (another
+/// bundle's Team ID, not necessarily this build's).
+pub(crate) fn path_signed_by(path: &std::path::Path, team: &str) -> Result<(), String> {
+    if !plain_team(team) {
+        return Err(format!("unexpected Team ID {team:?}"));
+    }
+    static_code_signed_by(path, team, 0, "team signature").map(|_| ())
+}
+
 fn signing(code: &Owned) -> Result<Signing, String> {
     let mut static_code: CFTypeRef = ptr::null();
     // SAFETY: `code.0` is live; the out-pointer is valid.
@@ -453,6 +470,10 @@ fn signing(code: &Owned) -> Result<Signing, String> {
         "SecCodeCopyStaticCode",
     )?;
     let static_code = Owned::new(static_code, "SecCodeCopyStaticCode")?;
+    static_signing(&static_code)
+}
+
+fn static_signing(static_code: &Owned) -> Result<Signing, String> {
     let mut information: CFTypeRef = ptr::null();
     // SAFETY: `static_code.0` is live; the out-pointer is valid.
     status(

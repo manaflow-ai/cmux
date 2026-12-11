@@ -45,7 +45,7 @@ describe("sessionInfoPopover", () => {
   });
 
   // Dragging the panel's left edge resizes it (setSessionInfoWidth on every move), and the chat
-  // makes room by moving left instead of lying under it (Leo, 2026-11-02: "THIS IS NOT F***ING HARD TO
+  // makes room by moving left instead of lying under it (Leo, 2026-11-02: "This is not hard to
   // UNDERSTAND"), never narrowing the transcript's column (Leo, 2026-11-03: "if it would need to be
   // then session info should be an overlay", #33037). So each width a drag passes through only moves
   // the stage on from float to push to overlay, and while it pushes, the pinned column (its whole-pane
