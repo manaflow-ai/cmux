@@ -4257,9 +4257,9 @@ function steeredLiveTurn(
   // still supplies an in-flight call or compaction, then relocate only rows that began after
   // the send below the steer.
   const before = rows.slice(0, at);
-  const liveItem = (item: NonNullable<AcpmuxRow["items"]>[number]) =>
-    item.tool ? isRunning(item.tool) : item.kind === "thought" && item.endedAt === undefined;
-  const afterSend = rows.slice(0, at).filter((row) => row.at > sentAt);
+  const beforeSend = before.filter((row) => row.at <= sentAt);
+  const afterSend = before.filter((row) => row.at > sentAt);
+  const compactionAfter = rows.slice(at + 1, resumes);
   const activeBefore = before.filter(
     (row) =>
       (row.kind === "activity" &&
@@ -4268,9 +4268,7 @@ function steeredLiveTurn(
         )) ||
       (row.kind === "compaction" && row.compaction?.state === "running"),
   );
-  const compactionAfter = rows.slice(at + 1, resumes);
   const contextRows = [...activeBefore, ...compactionAfter];
-  const movedIds = new Set(afterSend.map((row) => row.id));
   const contextIds = new Set(contextRows.map((row) => row.id));
   // The ended turn's answer (`foldSegments`): its card goes under it, keyed by its stretch.
   const takeaway = foldSegments(user, rows, true).find((segment) => segment.takeaway);
@@ -4294,7 +4292,7 @@ function steeredLiveTurn(
     // end of the turn.
     ended = shapeTurn(
       user,
-      [...before, provisional],
+      [...beforeSend, provisional],
       expanded,
       foldOpen || experimentArm(liveTurnWork) === "open",
       true,
@@ -4306,27 +4304,13 @@ function steeredLiveTurn(
       trayAgents,
       endedBackground,
       turnStartedAtMs,
-      before.some(isFinalAnswer),
+      beforeSend.some(isFinalAnswer),
     ).filter((row) => row.id !== provisional.id && !row.ended);
     // Its "Worked for" reads the ended turn's first fold, prompt to message (`segment.until`): widening
     // the clock to a call running past the send read longer live than at the end (24s, 35s, then 24s).
     const header = ended.findIndex((row) => row.id === turnHeaderId(user.id) && row.durationMs !== undefined);
     if (header >= 0 && user.kind === "user")
       ended[header] = { ...ended[header]!, durationMs: Math.max(0, steer.at - user.at) };
-    ended = ended.flatMap((row) => {
-      if (movedIds.has(row.id) || (row.kind === "compaction" && row.compaction?.state === "running")) return [];
-      if (!contextIds.has(row.id) || row.kind !== "activity") return [row];
-      const items = (row.items ?? []).filter((item) => !liveItem(item));
-      return items.length ? [{ ...row, items, version: mixVersion(row.version, items.length) }] : [];
-    });
-    if (sentSteer(steer)) {
-      ended = ended.flatMap((row) => {
-        if (row.kind !== "activity") return [row];
-        const items = (row.items ?? []).filter((item) => !goingAt(item, sentAt));
-        if (items.length === 0) return [];
-        return [{ ...row, items, version: mixVersion(row.version, items.length) }];
-      });
-    }
   }
   // A copy: the shape `liveTurnShapes` notes stays as the live pass drew it.
   let going = [
@@ -4335,23 +4319,17 @@ function steeredLiveTurn(
       [...afterSend, ...rows.slice(resumes), ...contextRows],
       [clockOffset, trayAgents, sentAt, false, expanded.has(turnHeaderId(steer.id))],
       drawnTurn(expanded, true),
-    ).filter(
-      (row) =>
-        !contextIds.has(row.id) &&
-        !(sentSteer(steer) && row.id === turnHeaderId(steer.id)),
     ),
   ];
-  const liveBefore = shapeLiveTurn(user, before, clockOffset, trayAgents, turnStartedAtMs, false, foldOpen).filter(
+  going = going.filter((row) => !contextIds.has(row.id));
+  const liveBefore = shapeLiveTurn(user, beforeSend, clockOffset, trayAgents, turnStartedAtMs, false, foldOpen).filter(
     (row) => row.id !== LIVE_THINKING,
   );
-  const liveById = new Map(liveBefore.map((row) => [row.id, row]));
-  ended = ended.map((row) => {
-    const replacement = liveById.get(row.id);
-    if (!replacement) return row;
-    if (row.kind === "activity" && replacement.kind === "activity" && row.items?.length !== replacement.items?.length)
-      return { ...replacement, items: row.items, joined: row.joined, version: mixVersion(replacement.version, row.version) };
-    return replacement;
-  });
+  const endedHeader = ended.find((row) => row.id === turnHeaderId(user.id));
+  const liveProjection = liveBefore.map((row) => (row.id === endedHeader?.id && endedHeader ? endedHeader : row));
+  const projectedIds = new Set(liveProjection.map((row) => row.id));
+  const endedExtras = ended.filter((row) => !projectedIds.has(row.id));
+  ended = [...liveProjection, ...endedExtras];
   if (afterSend.length === 0 && rows.slice(resumes).length === 0)
     going = going.filter((row) => row.id !== turnHeaderId(steer.id));
   // The wrap-up card draws as the ended turn draws it: under the answer, keyed by its stretch. An answer

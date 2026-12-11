@@ -154,9 +154,7 @@ test("an earlier run is the same object from record to record", () => {
 
 test("under runs, the steer folds the runs before it (the comparison arm)", () => {
   pin("runs");
-  console.log("DEBUG ask95 before", live(beforeSteer).map((entry) => ({ id: entry.id, kind: entry.kind, foldRun: entry.foldRun, items: entry.items?.map((item) => item.tool?.id) })));
   const shaped = live(going);
-  console.log("DEBUG ask95 runs", shaped.map((entry) => ({ id: entry.id, kind: entry.kind, foldRun: entry.foldRun, items: entry.items?.map((item) => item.tool?.id) })));
   expect(runsOf(shaped).find((entry) => entry.id === "t-1")?.foldRun).toBe(true);
 });
 
