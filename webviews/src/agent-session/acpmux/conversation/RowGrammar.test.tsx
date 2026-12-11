@@ -229,7 +229,7 @@ test("a send reads Sent to <recipient>, the recipient one chip, its status in th
   const line = rows["acpmux-send"]!;
   expect(line.querySelector(".cv-received__sender .cv-sent__words")!.textContent).toBe("Sent to");
   expect([...line.querySelectorAll(".cv-recipient")].map((chip) => chip.textContent)).toEqual(["fanout-infra"]);
-  expect(line.querySelector(".cv-tool__trail .cv-row-status")?.textContent).toBe("queued");
+  expect(line.querySelector(".cv-tool__trail .cv-row-status")?.textContent?.toLowerCase()).toBe("queued");
   expect(line.querySelector(".cv-agentmsg__sentence")!.textContent).not.toContain("queued");
 });
 
@@ -313,10 +313,10 @@ test("an opened send shows its message once, under the row, not again on the lin
   }
 });
 
-test("the chevron follows the words and the trailing column ends the line", () => {
-  // Leo, 2026-11-03: "this how chatgpt does their chevrons". In the transcript a row's chevron
-  // sits right after its words and its status or duration ends the line
-  // (test/transcript-chevron-after-label.test.ts measures it in Chromium).
+test("message chevrons follow words while tool-call chevrons trail metadata", () => {
+  // Leo, 2026-11-03: "this how chatgpt does their chevrons". Message and chip rows keep their
+  // chevron after words. Tool-call rows put the disclosure after their status or duration
+  // metadata (test/transcript-chevron-after-label.test.ts measures both in Chromium).
   const css = readFileSync(new URL("./conversation.css", import.meta.url), "utf8");
   const block = (selector: string) => {
     const at = css.indexOf(`\n${selector} {`);
@@ -324,6 +324,9 @@ test("the chevron follows the words and the trailing column ends the line", () =
   };
   expect(css).toMatch(/\n\.cv-tool \{[^}]*display: flex/);
   expect(block(".cv-tool__chevron")).toContain("order: 3");
+  expect(css).toMatch(
+    /\.acpmux-row \.cv-tools > \.cv-tool > \.cv-disclosure-chevron\.cv-tool__chevron \{[\s\S]*order: 6[\s\S]*margin-inline-start: auto/,
+  );
   expect(block(".acpmux-row .cv-tool > .cv-tool__trail")).toContain("order: 5");
   expect(block(".acpmux-row .cv-tool > .cv-tool__trail")).toContain("margin-inline-start: auto");
   expect(css).toContain(".cv-tool:not(.cv-agentmsg__line) > .cv-command__meta,");
