@@ -156,6 +156,25 @@ MODES = {"swift-live": "live", "swift-web-live": "live", "rust-swap": "live", "w
 # webviews/ files the dev server hot reloads; package and build config need its restart, so they rebuild.
 WEB_LIVE_PREFIX = "webviews/src/"
 KEEP_WARM_OWNER = "keep-warm"
+# Prebuild (Leo, 2026-12-11: "some on always building like always building the app preemptively"): a build no one
+# waits on yet, a PR head likely to be leased next or the tip on an always-on slot. Like keep-warm it yields at once to
+# a lease or a person's push (preempt_keep_warm), but it is not gated on an idle Mac. Owner "prebuild" or
+# "prebuild <what>".
+PREBUILD_OWNER = "prebuild"
+# An always-on slot (host env LOOP_ALWAYS_ON=1, `warm-slot` sets it on the always-on rows): keep-warm builds the
+# exact feat-cmux-next tip every tick, with no idle gate and no gap; a prebuilt PR head stays PREBUILD_HOLD_S for its
+# lease before the slot goes back to the tip.
+PREBUILD_HOLD_S = int(os.environ.get("LOOP_PREBUILD_HOLD_S", "3600"))
+
+
+def yields(owner) -> bool:
+    """A build no one waits on (keep-warm, prebuild): a lease or a person's push stops it and takes the slot."""
+    owner = str(owner or "")
+    return owner == KEEP_WARM_OWNER or owner == PREBUILD_OWNER or owner.startswith(PREBUILD_OWNER + " ")
+
+
+def always_on() -> bool:
+    return os.environ.get("LOOP_ALWAYS_ON") == "1"
 BASE_BRANCH = "feat-cmux-next"
 START_BELOW_RATIO = 0.5
 # keep-warm runs only on an idle Mac and at most once per this many seconds per slot (LOOP_KEEP_WARM_GAP_S). Leo,
@@ -367,7 +386,7 @@ def slot_phase(s: dict, now: float | None = None) -> tuple[str, str]:
     since = s.get("busy_since")
     age = f"{int(now - since)} s in" if s.get("busy") and since else None
     if not s.get("ready"):
-        if s.get("busy") and owner == KEEP_WARM_OWNER:
+        if s.get("busy") and yields(owner):
             what = f"moving back to {BASE_BRANCH}"
         elif s.get("busy"):
             what = owner or "setup running"
@@ -375,8 +394,8 @@ def slot_phase(s: dict, now: float | None = None) -> tuple[str, str]:
             what = "not set up yet; `loop setup HOST --slot NAME`"
         return "setup", ", ".join(x for x in (what, age) if x)
     if s.get("busy"):
-        if owner == KEEP_WARM_OWNER:
-            return "free", "keep-warm is building here; a lease preempts it"
+        if yields(owner):
+            return "free", f"{owner} is building here; a lease preempts it"
         return "busy", ", ".join(x for x in (owner, age) if x)
     if s.get("running") is False or s.get("state") == "down":
         return "down", "app not running; a lease starts it"
@@ -479,6 +498,8 @@ def cmd_push(args) -> int:
         op += ["--lease", args.lease]
     if getattr(args, "holder", None):
         op += ["--holder", args.holder]
+    if getattr(args, "owner", None):
+        op += ["--owner", args.owner]
     log(f"{host}/{slot}: applying {(sha or fetch_ref)[:12]} ({branch_name})")
     res = remote(host, op + ["--json"], check=False, stream=True, timeout=3600)
     out = apply_result(res)
@@ -618,7 +639,7 @@ def cmd_lease(args) -> int:
     for s in slots:
         s["phase"], s["phase_detail"] = slot_phase(s, now)
     # Not mid-build first, then one already on the branch (cheapest rung), then the least loaded Mac.
-    free.sort(key=lambda s: (s.get("state") == "busy" and s.get("owner") != KEEP_WARM_OWNER,
+    free.sort(key=lambda s: (s.get("state") == "busy" and not yields(s.get("owner")),
                              s.get("branch") != args.branch, (s.get("load") or [99])[0]))
     target = ["--sha", args.sha] if args.sha else ["--pr", str(args.pr)] if args.pr else ["--branch", args.branch]
     last = {"ok": False, "error": no_free_error(slots, args.slot, now), "slots": [
@@ -1814,13 +1835,13 @@ def preempt_keep_warm(p, wait_s: float = 60) -> str | None:
     keep-warm build is stopped, never a push or another lease."""
     import signal
     state = load_state(p)
-    if not state.get("busy") or state.get("owner") != KEEP_WARM_OWNER:
+    if not state.get("busy") or not yields(state.get("owner")):
         return None
     pid, pgid = state.get("busy_pid"), state.get("busy_pgid")
     if not pid or not pgid or pgid == os.getpgid(0):
         return None
     cmd = run(["ps", "-o", "command=", "-p", str(pid)], check=False).stdout
-    if "loop" not in cmd or not ("keep-warm" in cmd or "--after-release" in cmd):
+    if "loop" not in cmd or not ("keep-warm" in cmd or "--after-release" in cmd or "--owner prebuild" in cmd):
         return None
     # xcodebuild puts itself in a process group of its own, so the group alone misses it: the tree under the pid too.
     tree = descendants(int(pid))
@@ -2041,7 +2062,7 @@ def remote_apply(args) -> int:
     # state survives) and take the slot, never a refusal (2026-12-10: two pushes right after a warm Mac's reboot
     # both died in 22-28 s on "slot-a busy: keep-warm's background build"). keep-warm's own refresh never preempts.
     t_wait = time.monotonic()
-    if not args.background and owner != KEEP_WARM_OWNER:
+    if not args.background and not yields(owner):
         out["preempted"] = preempt_keep_warm(p)
     with Busy(p, state, owner, wait_s=HOLDER_WAIT_S if holder_push else (30 if out.get("preempted") else 0),
               slot=args.slot):
@@ -2646,10 +2667,20 @@ def remote_keep_warm(args) -> int:
             report.append({"slot": slot, "skipped": f"disk under the {DISK_FLOOR_GB:g} GiB floor"})
             continue
         # In use: a person's push or setup in the last --idle-after seconds; keep-warm's own builds do not count.
-        own = (state.get("last") or {}).get("owner") in (KEEP_WARM_OWNER, "refresh")
+        own = (state.get("last") or {}).get("owner") in (KEEP_WARM_OWNER, "refresh") or \
+            str((state.get("last") or {}).get("owner") or "").startswith(PREBUILD_OWNER + " ")
         last = max(0 if own else (state.get("last") or {}).get("ts") or 0, (state.get("setup") or {}).get("ts") or 0)
         if not forced and time.time() - last < args.idle_after:
             report.append({"slot": slot, "skipped": "in use"})
+            continue
+        # A prebuilt PR head waits PREBUILD_HOLD_S for its lease, then the slot goes back to the tip.
+        prebuilt = str((state.get("last") or {}).get("owner") or "").startswith(PREBUILD_OWNER + " ")
+        if prebuilt and not forced and time.time() - ((state.get("last") or {}).get("ts") or 0) < PREBUILD_HOLD_S:
+            report.append({"slot": slot, "skipped": "holds a prebuilt PR head for its lease"})
+            continue
+        if always_on():
+            # Always building: the exact tip every tick, no idle gate, no gap; a lease still preempts it.
+            report.append(refresh_slot(p, state, exact_tip=True, owner=KEEP_WARM_OWNER))
             continue
         # Only when idle: another build on this Mac (CI, NIGHTLY, a lease's push on the other slot) outranks it.
         if not cpu["startable"]:
@@ -3208,6 +3239,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--background", action="store_true", help="build at background QoS (taskpolicy -b) on the slot")
     s.add_argument("--lease", help="the lease of a leased slot (loop lease prints it)")
     s.add_argument("--holder", help="or the lease's holder")
+    s.add_argument("--owner", help="prebuild: a build no one waits on yet; a lease preempts it")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_push)
 
@@ -3291,6 +3323,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--background", action="store_true")
     s.add_argument("--lease")
     s.add_argument("--holder")
+    s.add_argument("--owner", help="who the build is for (prebuild: yields to a lease)")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_apply)
     s = rsub.add_parser("status")
