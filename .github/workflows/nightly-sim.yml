@@ -41,7 +41,7 @@ jobs:
   simulate:
     name: nightly-sim (simulate nightly.yml scenarios and lint it)
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout
         timeout-minutes: 5
@@ -72,7 +72,9 @@ jobs:
         run: python3 scripts/nightly-sim/lint.py
 
       - name: Simulate every scenario
-        timeout-minutes: 5
+        # 17-87 s a scenario since cmux#79998 drives one-job.sh paths; nine took 5.2 min on cmux#78691 (run
+        # 48714834785) and hit a 5-minute bound with no scenario failing. 10 leaves room for the next few.
+        timeout-minutes: 10
         run: python3 scripts/nightly-sim/sim.py -v
 
       # The guard cmux-infra runs with a candidate scripts/ci laid over feat-cmux-next: the driven step scripts
