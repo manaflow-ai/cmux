@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48877339213",
+  "recorded_at": "2026-12-11T21:28:03Z",
+  "reason": "cmux-tui 41f22eddaecb changes the image's cmux-tui (pinned 01a8bbeaf634)",
+  "dry_run": false,
+  "cmux_tui": "41f22eddaecb19b0375acb6d12bb4bd6e63fa3ac",
+  "fixes": [
+    {
+      "sha": "41f22eddaecb19b0375acb6d12bb4bd6e63fa3ac",
+      "mergedAt": "2026-12-11T20:57:17Z",
+      "subject": "fix(acpmux): bg_run outcome test uses an echo that still warns at the end (#77816 base red) (#80850)"
+    },
+    {
+      "sha": "3484be9d58c20ce7b3aa2bd7b8bb7df547eb623b",
+      "mergedAt": "2026-12-11T20:53:10Z",
+      "subject": "cmux-sdk: tolerate future resource changes (#80880)"
+    },
+    {
+      "sha": "1337ca02da6661c5f1c27561f41901ff6f4f963c",
+      "mergedAt": "2026-12-11T12:52:18-08:00",
+      "subject": "sidebar mirror: the kept view's projection carries each band section's order (#80898)"
+    },
+    {
+      "sha": "4905b83b91f9dcec8c2cf169fdddd0306b32febe",
+      "mergedAt": "2026-12-11T20:44:51Z",
+      "subject": "acpmux: cap the bundles folder (old bundles go after each export and import) (#77921)"
+    },
+    {
+      "sha": "e48a6e360d1c750626a180e75740e04a79b81df9",
+      "mergedAt": "2026-12-11T20:43:16Z",
+      "subject": "cmux-tui tests: welcome surface test expects the NEXT docs URL (#80009) (#80785)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-11T21:28:03Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
