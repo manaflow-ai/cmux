@@ -145,6 +145,7 @@ Columns: lines, App types it names outside itself (from a type cross-reference s
 | LinkHints, Refusals | 190 | 0 | CmuxNextBrowser UI / FocusUI |
 | VoiceRoom | 40 | 1 (AppServices only) | the logic is already in CmuxNextDictation/VoiceRoom (VoiceRoomHost, VoiceRoomSession); the App keeps the two action binds and their refusal strings, which need AppServices (settings snapshot, front pane) |
 | Router, Process | 180 | 0 | CmuxNextHomeEngine / CmuxNextCompat |
+| Settings/DebugSettingsPage, HangFilesSettings, DevKnobs | 1.4k | 0 (DebugSettingsService is their host: DevKnobsHost) | CmuxNextDebugSettings (ui: Debug Settings' page provider, its hang files and the DEV build's dev knobs, moved 2026-12-10); DebugSettingsService and the `debug.*` verbs stay in App until Settings moves |
 | GlobalSearch | 490 | 1 | CmuxNextPalette |
 | ErrorJournal, Crash | 1,363 | 1-2 | CmuxNextErrorJournal, CmuxNextCrashReporting (+ a small UI file to Design) |
 | Usage, PaletteUsage, Billing, ClipboardReads, WebAuth, GlobalHotKeys, ComputerUse, Popups, Share, SidebarSnapshot | 2.9k | 1 (AppServices only) | their packages, each behind a Host protocol |

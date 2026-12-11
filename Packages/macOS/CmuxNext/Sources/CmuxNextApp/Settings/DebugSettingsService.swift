@@ -7,9 +7,12 @@ import CmuxNextApps
 import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextChiefViews
+import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemon
+import CmuxNextDebugSettings
 import CmuxNextDaemonRecovery
+import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextFloating
 import CmuxNextGitHubViewer
@@ -66,6 +69,11 @@ final class DebugSettingsService: InternalPageProvider {
     /// Where overrides persist (nil before launch or without dev tools).
     private(set) var fileURL: URL?
 
+    #if DEBUG
+    /// Dev knobs (a Debug compile only: DEV builds), beside this build's Debug Settings file.
+    private(set) lazy var devKnobs = DevKnobsService(host: self)
+    #endif
+
     /// Scratch override for tests, like `CMUX_NEXT_CONFIG_FILE`.
     nonisolated static let fileOverrideKey = "CMUX_NEXT_DEBUG_TUNABLES_FILE"
 
@@ -100,6 +108,9 @@ final class DebugSettingsService: InternalPageProvider {
         IconPack.useOverlay(Self.launchIconFamily(url).overlay)
         // In-tree pages are decided once, before the first window or page: the file's switch as it is now.
         InTreePages.shared.latch(fileOverride: InTreePages.launchFileOverride(devTools: true, file: url))
+        #if DEBUG
+        devKnobs.start() // applied at launch, so a relaunch keeps them
+        #endif
     }
 
     /// Debug Settings `icons.family` as the override file holds it at launch (`pack` without one).
@@ -169,6 +180,9 @@ final class DebugSettingsService: InternalPageProvider {
 
     private func dropModelWhenUnused() {
         guard controller == nil, !services.pageIsOpen(.debugSettings) else { return }
+        #if DEBUG
+        guard !devKnobs.isHUDShown else { return }
+        #endif
         sharedModel = nil
     }
 
@@ -193,9 +207,20 @@ final class DebugSettingsService: InternalPageProvider {
     /// Its own window has a standard title bar (`DebugSettingsWindowController`), so the page needs
     /// no title bar inset.
     private func webPage(model: DebugSettingsModel) -> PageWebView? {
+        #if DEBUG
+        let provider = DebugSettingsPageProvider(model: model, hangs: services.quit.watchdog?.episodes, view: .page, knobs: devKnobs)
+        #else
         let provider = DebugSettingsPageProvider(model: model, hangs: services.quit.watchdog?.episodes)
+        #endif
+        return webPage(provider)
+    }
+
+    private func webPage(_ provider: DebugSettingsPageProvider) -> PageWebView? {
         let native = AppPageNativeProvider(services: services, page: .debugSettings)
-        let routes = [PageRoute(prefix: "cmux.debug.tunables.", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)]
+        var routes = [PageRoute(prefix: "cmux.debug.tunables.", provider: provider), PageRoute(prefix: "cmux.app.", provider: native)]
+        #if DEBUG
+        routes.append(PageRoute(prefix: DebugSettingsPageProvider.knobsPrefix, provider: provider))
+        #endif
         guard let page = PageWebView(descriptor: .debugSettings, routes: routes) else { return nil }
         native.anchor = { [weak page] in page }
         return page
@@ -206,3 +231,21 @@ final class DebugSettingsService: InternalPageProvider {
         dropModelWhenUnused()
     }
 }
+
+#if DEBUG
+extension DebugSettingsService: DevKnobsHost {
+    var debugTunablesFile: URL? { fileURL }
+    var devKnobsDaemon: DaemonService { services.daemon }
+    var devKnobsFeatureFlags: CmuxFeatureFlagsStore { services.featureFlags }
+    var devKnobsAppSocket: String? { services.environment.launch.socketPath }
+    func showDevKnobs() { try? show(selection: DebugSettingsSelection(id: "dev-knobs")) }
+    func addPaletteProvider(_ provider: any PaletteProvider) { services.palette.sources.extraProviders.append(provider) }
+
+    /// The page in `view` with the dev knobs, over the shared model (the HUD's page).
+    func makeDebugSettingsPage(view: DebugSettingsPageProvider.View) -> PageWebView? {
+        let model = sharedModel ?? DebugSettingsModel(store: TunableStore.shared, descriptors: TunableCatalog.all)
+        sharedModel = model
+        return webPage(DebugSettingsPageProvider(model: model, hangs: services.quit.watchdog?.episodes, view: view, knobs: devKnobs))
+    }
+}
+#endif
