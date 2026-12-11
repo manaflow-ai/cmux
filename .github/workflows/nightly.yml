@@ -1340,6 +1340,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: scripts/ci
+      - *ci-infra-scripts-local
 
       - name: Mint the owned-pool routing token
         id: route-token
