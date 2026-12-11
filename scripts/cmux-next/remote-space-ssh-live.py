@@ -85,7 +85,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 RUN = f"{random.randint(16**5, 16**6):x}"
 REMOTE_DIR = f"/tmp/rs-proof-{opts.tag}-{RUN}"
-HARNESS = "rs-proof"
+# One harness profile per run: two runs on one host shared `rs-proof.toml`, and the first to end removed it under the
+# other's chat (rs-chatp-4 run 10: "remote chat start failed code=agent_session.harness_missing", C1-C5 FAIL).
+HARNESS = f"rs-proof-{RUN}"
 HARNESS_FILE = f"~/.config/cmux/harnesses/{HARNESS}.toml"
 BIG_MB = 64
 LANES = {
