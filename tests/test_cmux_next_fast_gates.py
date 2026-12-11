@@ -157,7 +157,7 @@ class WorkflowShape(unittest.TestCase):
         doc = workflow()
         self.assertEqual(doc["name"], "cmux-next fast gates")
         self.assertEqual(list(doc["jobs"]), ["resolve", "fast-gates", "compile-route", "static-checks", "compile-swift",
-                                           "compile-swift-tests", "compile-rust", "compile-ios-rust", "cargo-locks",
+                                           "compile-swift-tests", "settings-schema", "compile-rust", "compile-ios-rust", "cargo-locks",
                                            "compile-ts", "panic-ratchet", "post", "fast-gates-fail-fast",
                                            "compile-swift-fail-fast", "compile-swift-tests-fail-fast",
                                            "compile-rust-fail-fast", "cargo-locks-fail-fast", "compile-ts-fail-fast", "merged-past-red",
@@ -216,6 +216,8 @@ class WorkflowShape(unittest.TestCase):
                 # #69101 sizes compile-rust's compile step by crate count (25 min floor, 60 cap) plus its seed steps.
                 limit = {"panic-ratchet": 40, "fast-gates": 25, "compile-swift": 25, "compile-swift-tests": 30,
                          "compile-rust": 70, "compile-ios-rust": 30,
+                         # settings-schema runs cmux-config tests on one small crate, cold cache included (#78772).
+                         "settings-schema": 30,
                          # compile-ts installs and typechecks up to 14 workspaces, 4 at a time, each bounded at 10 min
                          # (TS_TIMEOUT_S), and again on the base for a red.
                          "compile-ts": 30}.get(key, 15)

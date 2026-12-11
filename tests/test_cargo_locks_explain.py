@@ -585,6 +585,7 @@ EXPLAINED = {
     ".github/scripts/cmux-tui-clippy-changed.py": "cmux#42257",
     "scripts/cmux-next/rust_panic_ratchet.py": "cmux#42257",
     "scripts/ci/cmux-next-member-tests.sh": "explain stops the retry loop",
+    "scripts/cmux-next/cmux-config-schema-tests.sh": "explain before the cmux-config tests ::error",
 }
 # scripts/ci is cmux-infra's overlay (RFD 0284): a script that lives only there is named without its path here.
 OVERLAY = "scripts/ci/"
@@ -639,6 +640,10 @@ PASSES_THROUGH = {
         "the step greps cargo's error lines into the log first",
     ".github/workflows/cmux-tui-spec.yml#clippy/visible-only frame work contracts":
         "cargo is teed into the log before ::error",
+    ".github/workflows/cmux-tui-spec.yml#acpmux-tests/cargo test -p acpmux --lib --test hub_integration":
+        "run_all tees cargo into the log; ::error names an out-of-time run",
+    "scripts/cmux-next/tests/cmux-tui-package-selectors.test.sh":
+        "a test of the acpmux-tests selector block; FAIL is its own",
 }
 
 RUNS_CARGO_LOCKED = re.compile(r"(?<![\w./-])cargo\b(?![-_.\w]).*--locked\b|[\"']cargo[\"'].*[\"']--locked[\"']")
