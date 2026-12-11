@@ -145,7 +145,9 @@ function quietCommitReferences(text: string, issues: readonly ProseId[], reposit
   return commitReferences(text, undefined, true).map((commit) => {
     if (commit.href) return commit;
     const repo = contextRepository(text, commit.start, issues, repository);
-    const text = commit.sha.length > 10 ? commit.sha.slice(0, 8) : commit.text;
-    return repo ? { ...commit, text, href: `https://github.com/${repo}/commit/${commit.sha}` } : { ...commit, text };
+    const displayText = commit.sha.length > 10 ? commit.sha.slice(0, 8) : commit.text;
+    return repo
+      ? { ...commit, text: displayText, href: `https://github.com/${repo}/commit/${commit.sha}` }
+      : { ...commit, text: displayText };
   });
 }
