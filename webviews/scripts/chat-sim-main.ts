@@ -101,7 +101,9 @@ function sessionRecords(source: string): { records: EventRecord[]; from: string 
   const local = join(home("~/.acpmux/sessions"), source);
   if (existsSync(join(local, "events"))) return { records: readRecords(local), from: local };
   const dest = mkdtempSync(join(tmpdir(), "chat-sim-capture-"));
-  const exported = Bun.spawnSync(["acpmux", "session", "export", source, "--dest", dest], { stderr: "pipe" });
+  const exported = Bun.spawnSync(["acpmux", "session", "export", source, "--dest", dest], {
+    stderr: "pipe",
+  });
   const dir = existsSync(dest) ? readdirSync(dest).find((name) => existsSync(join(dest, name, "events"))) : undefined;
   if (exported.exitCode !== 0 || !dir) {
     console.error(`chat-sim: no session ${source} here or on a peer: ${exported.stderr.toString().trim()}`);
@@ -316,7 +318,13 @@ if (capture) {
       return {
         offset,
         violations: line
-          ? (JSON.parse(line).violations as { rule: string; step: number; at: number; rowId: string; detail: string }[])
+          ? (JSON.parse(line).violations as {
+              rule: string;
+              step: number;
+              at: number;
+              rowId: string;
+              detail: string;
+            }[])
           : undefined,
       };
     }),

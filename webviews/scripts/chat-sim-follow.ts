@@ -135,7 +135,12 @@ function followReport(arm: string, samples: FollowSample[], watch: WatchResult):
     reader: moves(reader, seconds, JOLT_PX),
     tail: moves(tail, seconds, JOLT_PX),
     streaming: moves(streaming, seconds, JOLT_PX),
-    watch: { played: watch.played, steps: watch.steps, turns: watch.turns, stoppedEarly: watch.stoppedEarly },
+    watch: {
+      played: watch.played,
+      steps: watch.steps,
+      turns: watch.turns,
+      stoppedEarly: watch.stoppedEarly,
+    },
   };
 }
 
