@@ -70,17 +70,51 @@ public nonisolated struct WindowBackdrop: Equatable, Sendable {
         return lift > 0 ? tokens.surfaceBackground.withAlpha(lift) : tokens.cardFill
     }
 
-    /// How much of the theme background a card lays under its content on this window: ``lightCardLift`` over a
-    /// picture in a light theme, else 0 (the card keeps its faint film). Pages read it as
-    /// `--cmux-picture-card-lift` (``WebTheme``), so the Settings page's cards lift with the native ones.
+    /// How much of the theme background a card lays under its content on this window: over a picture in a light
+    /// theme, the least lift from ``lightCardLift`` up that keeps the theme's own secondary and tertiary text at
+    /// WCAG contrast over the darkest pixel a picture can have (``lightCardLift(_:tint:)``), else 0 (the card
+    /// keeps its faint film). Pages read it as `--cmux-picture-card-lift` (``WebTheme``), so the Settings page's
+    /// cards lift with the native ones.
     public func cardLift(_ tokens: ThemeTokens) -> Double {
         guard selection != nil, !isOpaque, !tokens.isDark else { return 0 }
-        return Self.lightCardLift
+        return Self.lightCardLift(tokens, tint: tintOpacity)
     }
 
-    /// How much of the theme background a card lays over a picture in a light theme
-    /// (``cardFill(_:)``): with the window's 0.76 tint it keeps secondary text at 4.5:1 over the
-    /// darkest pixel, and 9.6% of the picture still reads through the card.
+    /// The lift a light theme's card needs over a picture under a tint of alpha `tint`: the least in
+    /// ``lightCardLift``...``lightCardLiftCeiling`` at which secondary text holds ``cardSecondaryContrast`` and
+    /// tertiary ``cardTertiaryContrast`` on the card over a black pixel. Per theme, from its own surface and inks: a
+    /// low-contrast theme (Solarized Light, Catppuccin Latte) lifts more than a high-contrast one, and none lifts
+    /// less than the 0.6 every light theme had (Leo, 2026-12-11: "but i think you guys should be testing it with
+    /// other themes too"; a sweep of the 134 shipped light themes over five pictures found 110 below 4.5:1 at 0.6).
+    public static func lightCardLift(_ tokens: ThemeTokens, tint: Double) -> Double {
+        let surface = tokens.surfaceBackground
+        let tint = min(max(tint, 0), 1)
+        func holds(_ lift: Double) -> Bool {
+            // Over black the window is `surface` at `tint`; the card lays `surface` at `lift` over that.
+            let k = lift + (1 - lift) * tint
+            let ground = ThemeRGB(red: surface.red * k, green: surface.green * k, blue: surface.blue * k)
+            return tokens.textSecondary.contrast(with: ground) >= cardSecondaryContrast
+                && tokens.textTertiary.contrast(with: ground) >= cardTertiaryContrast
+        }
+        if holds(lightCardLift) { return lightCardLift }
+        var low = lightCardLift, high = lightCardLiftCeiling
+        for _ in 0..<24 {
+            let mid = (low + high) / 2
+            if holds(mid) { high = mid } else { low = mid }
+        }
+        return high
+    }
+
+    /// The most a light theme's card lifts over a picture (``lightCardLift(_:tint:)``): some of the picture still
+    /// reads through the card.
+    public static let lightCardLiftCeiling = 0.92
+    /// Secondary text on a light card over a picture: WCAG AA (4.5:1) and a margin for the card's ink film.
+    public static let cardSecondaryContrast = 4.6
+    /// Tertiary text on a light card over a picture: 3:1 and the same margin.
+    public static let cardTertiaryContrast = 3.1
+
+    /// The least a light theme's card lifts over a picture (``lightCardLift(_:tint:)``): Claude Light's, where 9.6%
+    /// of the picture still reads through the card.
     public static let lightCardLift = 0.6
 
     /// The behind-window blur radius the window takes for this backdrop
