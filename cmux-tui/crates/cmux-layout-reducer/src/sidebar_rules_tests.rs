@@ -509,17 +509,17 @@ fn the_json_channel_answers_each_rule() {
     assert_eq!(holds["holds"], json!(true));
 }
 
-fn row(kind: &str, id: &str, y: f64, height: f64) -> LeadRow {
+fn lead_row(kind: &str, id: &str, y: f64, height: f64) -> LeadRow {
     LeadRow { kind: kind.to_owned(), id: id.to_owned(), y, height }
 }
 
 /// The relaunch bench's list at the quit: Home's `sec_top` block on top, the workspace rows under it.
 fn quit_rows() -> Vec<LeadRow> {
     vec![
-        row("block", "sec_top", 0.0, 32.0),
-        row("workspace", "a", 36.0, 28.0),
-        row("workspace", "b", 68.0, 28.0),
-        row("workspace", "c", 100.0, 28.0),
+        lead_row("block", "sec_top", 0.0, 32.0),
+        lead_row("workspace", "a", 36.0, 28.0),
+        lead_row("workspace", "b", 68.0, 28.0),
+        lead_row("workspace", "c", 100.0, 28.0),
     ]
 }
 
@@ -555,12 +555,13 @@ fn seeded_first_layout_holds_sec_top() {
 
 #[test]
 fn lead_capture_takes_only_the_blocks_above_the_first_row() {
-    let mut rows = vec![row("block", "sec_top", 0.0, 32.0), row("block", "sec_pinned", 36.0, 40.0)];
+    let mut rows =
+        vec![lead_row("block", "sec_top", 0.0, 32.0), lead_row("block", "sec_pinned", 36.0, 40.0)];
     rows.extend(quit_rows().into_iter().skip(1).map(|mut r| {
         r.y += 44.0;
         r
     }));
-    rows.push(row("block", "sec_apps", 400.0, 60.0));
+    rows.push(lead_row("block", "sec_apps", 400.0, 60.0));
     let lead = lead_capture(&rows).unwrap();
     assert_eq!(
         lead.blocks.iter().map(|b| b.id.as_str()).collect::<Vec<_>>(),
@@ -570,10 +571,10 @@ fn lead_capture_takes_only_the_blocks_above_the_first_row() {
     // A list that starts with a row, an empty list, or a block with no height: no lead.
     assert_eq!(lead_capture(&quit_rows()[1..]), None);
     assert_eq!(lead_capture(&[]), None);
-    assert_eq!(lead_capture(&[row("block", "sec_top", 0.0, 0.0)]), None);
-    assert_eq!(lead_capture(&[row("block", "sec_top", 0.0, f64::NAN)]), None);
+    assert_eq!(lead_capture(&[lead_row("block", "sec_top", 0.0, 0.0)]), None);
+    assert_eq!(lead_capture(&[lead_row("block", "sec_top", 0.0, f64::NAN)]), None);
     // Blocks alone: the rows (none yet) start under the last one.
-    assert_eq!(lead_capture(&[row("block", "sec_top", 0.0, 32.0)]).unwrap().rows_start, 32.0);
+    assert_eq!(lead_capture(&[lead_row("block", "sec_top", 0.0, 32.0)]).unwrap().rows_start, 32.0);
 }
 
 #[test]
