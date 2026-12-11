@@ -7,6 +7,11 @@ set -euo pipefail
 sums="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
 cd "$1"
 sha256sum --check --strict "$sums"
-# No bundle file may be missing from the published list.
-extra="$(find . -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.wasm' \) | sort | while read -r f; do grep -qF -- "  $f" "$sums" || echo "$f"; done)"
+# No bundle file may be missing from the published list. Compare the complete
+# checksum line so a listed `./worker.js.mjs` cannot satisfy an unlisted
+# `./worker.js` through a path substring.
+extra="$(find . -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.wasm' \) -print0 | while IFS= read -r -d '' f; do
+  read -r digest _ < <(sha256sum -- "$f")
+  grep -qF -x -- "$digest  $f" "$sums" || printf '%s\n' "$f"
+done)"
 [[ -z "$extra" ]] || { echo "not in SHA256SUMS: $extra" >&2; exit 1; }

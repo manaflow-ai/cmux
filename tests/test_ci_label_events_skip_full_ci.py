@@ -84,8 +84,6 @@ UNGUARDED_JOBS: dict[tuple[str, str], str] = {
 
 # Label-triggered workflows that may run on any label, and why.
 REACTS: dict[str, str] = {
-    "classic-frozen-guard.yml": "one cheap Linux step; a skipped run newer than a failing one would read as "
-    "passing, and only the classic-migration label it judges may let a frozen change through",
     "language-boundaries.yml": "one cheap Linux step; a skipped run newer than a failing one would read as "
     "passing, and only the leo-approved-port label it judges may let a port through",
     "cmux-next-media.yml": "labeled-only; its jobs already run only for media-tour / no-media-tour",
