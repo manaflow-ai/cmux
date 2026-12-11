@@ -1,6 +1,6 @@
 # The cmux-infra overlay's cleanup never fails the step
 
-Run 48865806823 (2026-12-11, `nightly App Store shelf` on ovh-4): `Run cmux-infra's CI scripts at ci-stable` laid
+Run 48865806823 (2026-12-11, `nightly App Store shelf`): `Run cmux-infra's CI scripts at ci-stable` laid
 the scripts over the checkout, then its EXIT trap `rm -rf "$work"` failed with "rm: cannot remove
 .../ci-infra.XXXXXXXX/tree: Directory not empty". Under `set -e` a failed command in an EXIT trap sets the shell's
 exit status to 1 even after `exit 0`, so a finished overlay turned the job red and the NIGHTLY feed held on it.
