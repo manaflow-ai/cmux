@@ -147,6 +147,7 @@ const NAMED: readonly string[] = [
   "reopen-both",
   "reopen-all",
   "nightly",
+  "swap",
 ];
 if (MODE !== "all" && !NAMED.includes(MODE)) throw new Error(`MODE must be all, ${NAMED.join(" or ")}`);
 const MODES: readonly Mode[] =
@@ -158,9 +159,15 @@ const MODES: readonly Mode[] =
         ? REOPEN_MODES
         : MODE === "nightly"
           ? NIGHTLY_MODES
-          : [MODE as Mode];
+          : MODE === "swap"
+            ? ["down"]
+            : [MODE as Mode];
 const isRefused = (mode: Mode) => (REFUSED_MODES as readonly string[]).includes(mode);
 const isReopen = (mode: Mode) => (REOPEN_MODES as readonly string[]).includes(mode);
+/// MODE=swap: how many times the daemon is swapped under the open page, and how long the page gets after each to settle.
+const SWAP = MODE === "swap";
+const SWAPS = Number(process.env.SWAPS ?? 5);
+const SWAP_RECOVER_MS = Number(process.env.SWAP_RECOVER_MS ?? 6000);
 const ROUNDS = Number(process.env.ROUNDS ?? 3);
 const TURNS = Number(process.env.TURNS ?? 120);
 const DOWN_MS = Number(process.env.ACPMUX_DOWN_MS ?? 3000);
@@ -1533,6 +1540,8 @@ try {
   /// OPEN_ENDS_MS: the relaunched page's attach starts the clock to the open turn's end.
   let endOpenTurn = false;
   const delayedReplies = new Set<ReturnType<typeof setTimeout>>();
+  /// MODE=swap: the sockets open now, which a daemon swap closes.
+  const liveSockets = new Set<{ close(code?: number, reason?: string): void }>();
   const daemon = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
@@ -1545,10 +1554,12 @@ try {
       return server.upgrade(request, { data: undefined }) ? undefined : new Response("acpmux", { status: 426 });
     },
     websocket: {
-      open() {
+      open(ws) {
+        liveSockets.add(ws);
         load.socketOpenedAt ||= Date.now();
       },
       close(ws) {
+        liveSockets.delete(ws);
         simStream.attached.delete(ws);
       },
       message(ws, raw) {
@@ -2481,6 +2492,116 @@ try {
       else await context.close();
     }
   };
+
+  /// MODE=swap (RFD 0082 path 15): the daemon is swapped under a page that stays open. One warm page settles on the
+  /// chat; then SWAPS times acpmux drops every socket and refuses upgrades for DOWN_MS (a restart), and comes back.
+  /// Per swap, from the drop until the page was quiet again: the frames classifyFrames reads (blank after content,
+  /// shift: the composer or the bottom-most row moved or was replaced), and the frames that drew a connecting or
+  /// loading state (the host line, chip or error, a busy or skeleton element) with the rows still in view.
+  if (SWAP) {
+    resetSim();
+    servedCopy = null;
+    downMode = undefined;
+    downUntil = 0;
+    const context = await browser.newContext({ viewport: VIEWPORT });
+    const swaps: {
+      blank: number;
+      shift: number;
+      connecting: number;
+      frames: number;
+      rowsMoved: number;
+      maxDelta: number;
+    }[] = [];
+    try {
+      const page = await context.newPage();
+      await prepare(page, null, 900_000);
+      await page.goto(url);
+      await page.waitForFunction(
+        (quietMs) => {
+          const recording = (window as unknown as BenchWindow).__firstLoad;
+          return (
+            recording.latestAt > 0 && performance.now() - Math.max(recording.latestAt, recording.changedAt) > quietMs
+          );
+        },
+        SETTLE_QUIET_MS,
+        { timeout: Number(process.env.WARM_TIMEOUT_MS ?? 120_000), polling: 100 },
+      );
+      // Every painted frame's connecting or loading state, beside the recorder's frames (same rAF clock).
+      await page.evaluate(() => {
+        const w = window as unknown as { __conn: { t: number; on: boolean }[] };
+        w.__conn = [];
+        const tick = () => {
+          w.__conn.push({
+            t: performance.now(),
+            on: !!document.querySelector(
+              '.acpmux-host-line, .acpmux-host-chip, .acpmux-host-error, [aria-busy="true"], [class*="skeleton"], [class*="Skeleton"]',
+            ),
+          });
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      for (let swap = 0; swap < SWAPS; swap += 1) {
+        const mark = await page.evaluate(() => (window as unknown as BenchWindow).__firstLoad.frames.length);
+        const t0 = await page.evaluate(() => performance.now());
+        downMode = "down";
+        downUntil = Date.now() + DOWN_MS;
+        for (const ws of liveSockets) ws.close(1012, "acpmux restarting");
+        // fixed-wait: the restart's own length plus the page's retry and re-attach is the condition measured.
+        await page.waitForTimeout(DOWN_MS + SWAP_RECOVER_MS);
+        downMode = undefined;
+        downUntil = 0;
+        const got = await page.evaluate(
+          ({ mark, t0 }) => {
+            const w = window as unknown as BenchWindow & { __conn: { t: number; on: boolean }[] };
+            return { frames: w.__firstLoad.frames.slice(mark), conn: w.__conn.filter((c) => c.t >= t0) };
+          },
+          { mark, t0 },
+        );
+        const metrics = classifyFrames(got.frames);
+        const first = got.frames.find((frame) => frame.rows.length > 0);
+        let maxDelta = 0;
+        let rowsMoved = 0;
+        if (first)
+          for (const frame of got.frames) {
+            for (const row of frame.rows) {
+              const was = first.rows.find((r) => r.id === row.id);
+              if (was && Math.abs(was.top - row.top) > 0.5) rowsMoved += 1;
+              if (was) maxDelta = Math.max(maxDelta, Math.abs(was.top - row.top));
+            }
+            if (frame.composer && first.composer)
+              maxDelta = Math.max(maxDelta, Math.abs(frame.composer.top - first.composer.top));
+          }
+        swaps.push({
+          blank: metrics.blankAfterContent,
+          shift: metrics.shiftFrames,
+          connecting: got.conn.filter((c) => c.on).length,
+          frames: got.frames.length,
+          rowsMoved,
+          maxDelta,
+        });
+        console.log(`swap ${swap + 1}: ${JSON.stringify(swaps.at(-1))}`);
+      }
+    } finally {
+      downMode = undefined;
+      downUntil = 0;
+      await context.close();
+    }
+    const sum = (key: "blank" | "shift" | "connecting" | "rowsMoved") => swaps.reduce((n, s) => n + s[key], 0);
+    for (const [name, value] of [
+      ["swap.blank_after_content", sum("blank")],
+      ["swap.shift_frames", sum("shift")],
+      ["swap.connecting_frames", sum("connecting")],
+      ["swap.rows_moved", sum("rowsMoved")],
+      ["swap.max_position_delta_px", Math.max(0, ...swaps.map((s) => s.maxDelta))],
+    ] as const)
+      console.log(
+        `PERF_ROW ${JSON.stringify({ name: `first_load_after_restart.${name}`, p50: value, p95: value, unit: "count" })}`,
+      );
+    console.log(`SWAP_JSON ${JSON.stringify(swaps)}`);
+    await release();
+    process.exit(0);
+  }
 
   const byMode = new Map<Mode, Round[]>(MODES.map((mode) => [mode, []]));
   const hostLoads = new Map<Mode, HostLoad[]>(MODES.map((mode) => [mode, []]));

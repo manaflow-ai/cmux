@@ -43,16 +43,18 @@ export interface PoolStanding {
 
 /**
  * The setter's refusals (enforce lane): `cloud.spend_limit.forbidden` (not a team admin), `cloud.spend_limit.off`
- * (the server's CLOUD_SPEND_LIMIT_ENFORCE switch is off) and `cloud.spend_limit.invalid`. Read from the app server's
+ * (the server's CLOUD_SPEND_LIMIT_ENFORCE switch is off), `cloud.spend_limit.invalid` and
+ * `cloud.spend_limit.plan_required` (a limit above $0 off NEXT Max). Read from the app server's
  * `cmux.cloud.*` code or, from a server that does not declare them yet, from `upstream_code`.
  */
-export function spendLimitRefusal(error: unknown): "forbidden" | "off" | "invalid" | undefined {
+export function spendLimitRefusal(error: unknown): "forbidden" | "off" | "invalid" | "plan_required" | undefined {
   const e = (error && typeof error === "object" ? error : {}) as { code?: unknown; upstream_code?: unknown };
   const codes = [e.code, e.upstream_code].filter((code): code is string => typeof code === "string");
   for (const code of codes) {
     if (code === "cmux.cloud.forbidden" || /spend_limit[._]forbidden$/.test(code)) return "forbidden";
     if (/spend_limit[._]off$/.test(code)) return "off";
     if (/spend_limit[._]invalid$/.test(code)) return "invalid";
+    if (/spend_limit[._]plan_required$/.test(code)) return "plan_required";
   }
   return undefined;
 }
@@ -64,14 +66,14 @@ export const MAX_SPEND_LIMIT_USD = 10_000;
 const DEFAULT_VCPUS = 4;
 const DEFAULT_VCPU_HOUR_USD = 0.02;
 
-/** Whether the switch is on: the host's data attribute, else the dev loop's `?spendLimit=1`. Default off. */
+/** Whether the switch is on: on by default; the host's data attribute or `?spendLimit=0` can turn it off. */
 export function spendLimitEnabled(
   root: { dataset: DOMStringMap } | undefined = typeof document === "undefined" ? undefined : document.documentElement,
   search: string = typeof location === "undefined" ? "" : location.search,
 ): boolean {
   const attr = root?.dataset.cloudSpendLimit;
-  if (attr !== undefined) return attr === "on";
-  return new URLSearchParams(search).get("spendLimit") === "1";
+  if (attr !== undefined) return attr !== "off";
+  return new URLSearchParams(search).get("spendLimit") !== "0";
 }
 
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
@@ -83,6 +85,15 @@ export function poolOf(plan: CloudPlan | undefined): PoolStanding | undefined {
   const { included_minutes, used_minutes, percent, overage_usd, spend_limit_usd } = pool;
   if (![included_minutes, used_minutes, percent, overage_usd, spend_limit_usd].every(finite)) return undefined;
   return pool as PoolStanding;
+}
+
+/**
+ * Whether the plan may buy hours past its pool: NEXT Max only (cmux-platform Plan.ts OVERAGE_PLAN, owner decision
+ * 2026-11-30, "usage based stuff afterwards the cmux max"). NEXT Plus and Pro stop at their hours and are sent to a
+ * larger plan; the server refuses a limit above $0 there (`cloud.spend_limit.plan_required`).
+ */
+export function planBuysOverage(planId: string | undefined): boolean {
+  return planId === "next_max";
 }
 
 /** Hours of the standard machine for `minutes` vCPU-minutes. */

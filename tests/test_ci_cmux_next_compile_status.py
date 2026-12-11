@@ -22,6 +22,15 @@ import unittest
 from pathlib import Path
 
 import yaml
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -841,7 +850,7 @@ def assert_only_step_scripts_checked_out(case: unittest.TestCase, j: dict) -> No
 
 
 # Our own endpoints: a cmux.com host, named in the curl or through a variable this workflow sets to one.
-OWN_HOST = re.compile(r"https?://[\w.-]*cmux\.com\b")
+FIRST_PARTY_URL = re.compile(r"https?://[\w.-]*cmux\.com\b")
 OWN_BOUND = 300  # seconds: a read of our own service hands off after this, as compile-status does
 
 
@@ -849,24 +858,79 @@ SHELL_SEPARATORS = {";", "&&", "||", "|", "&", ";;", "|&"}
 
 
 def shell_tokens(text: str) -> list[str]:
-    """One shell line's words, as a shell splits them: any run of spaces or tabs, quotes removed, `;`, `&&`, `|` apart,
-    a `#` comment to the end of the line. A word holding a command substitution (`"$(timeout 3 curl ...)"`, which
-    shlex reads as one quoted word) is lexed again inside, so its curl is a command too."""
+    """One shell line's words, as a shell splits them: any run of spaces or tabs, quotes removed, `;`, `&&`, `|` apart.
+    Comments and command substitutions are taken out first (split_substitutions)."""
     try:
         lex = shlex.shlex(text, posix=True, punctuation_chars=";&|")
         lex.whitespace_split = True
-        words = list(lex)
+        lex.commenters = ""  # split_substitutions drops comments as a shell does; shlex would cut `${#x}` at its `#`
+        return list(lex)
     except ValueError:  # an unbalanced quote (a `"$(` that the next line closes): words without quotes still serve
-        return shell_tokens(re.sub(r"""["'`]|\$\(|\)""", lambda m: " ; " if m.group() != '"' and m.group() != "'" else " ",
-                                   text))
-    out = []
-    for word in words:
-        out.append(word)
-        inner = word.find("$(")
-        if inner >= 0:
-            body = word[inner + 2:]
-            out += [";", *shell_tokens(body[:body.rfind(")")] if ")" in body else body), ";"]
-    return out
+        return shell_tokens(re.sub(r"""["']""", " ", text))
+
+
+SUBSTITUTION = "__substitution__"
+
+
+def split_substitutions(text: str) -> tuple[str, list[str]]:
+    """The line with each outermost command substitution (`$(...)`, a backquoted command) replaced by one plain word,
+    and the commands they hold. A substitution is its own command: its curl keeps its own arguments, and the command
+    around it keeps its words (`curl -H "$(printf x)" --retry 3` is one curl with --retry; Codex on #40717). One that
+    the line does not close runs to the end of the line. A `#` that starts a word outside quotes ends the line first, so
+    a substitution in a comment runs nothing (Codex on #40725)."""
+    outer, bodies, i, quote = [], [], 0, ""
+    while i < len(text):
+        c = text[i]
+        if quote == "'":
+            quote = "" if c == "'" else quote
+        elif c == "\\" and i + 1 < len(text):
+            outer.append(text[i:i + 2])
+            i += 2
+            continue
+        elif c == "'" and not quote:
+            quote = "'"
+        elif c == '"':
+            quote = "" if quote == '"' else '"'
+        elif c == "#" and not quote and (i == 0 or text[i - 1] in " \t;&|("):
+            break  # a comment: the rest of the line, substitutions in it included, runs nothing
+        elif text.startswith("$(", i) and not text.startswith("$((", i) or c == "`":
+            end = matching_close(text, i)
+            bodies.append(text[i + (1 if c == "`" else 2):end])
+            outer.append(SUBSTITUTION)
+            i = end + 1
+            continue
+        outer.append(c)
+        i += 1
+    return "".join(outer), bodies
+
+
+def matching_close(text: str, start: int) -> int:
+    """Where the substitution opening at `start` ends (its `)` or closing backquote), or the end of the line."""
+    if text[start] == "`":
+        close = text.find("`", start + 1)
+        return close if close >= 0 else len(text)
+    depth, i, quote = 1, start + 2, ""
+    while i < len(text):
+        c = text[i]
+        if quote == "'":
+            quote = "" if c == "'" else quote
+        elif c == "\\":
+            i += 1
+        elif text.startswith("$(", i) and not text.startswith("$((", i):  # a nested one: its own quoting
+            i = matching_close(text, i) + 1
+            continue
+        elif c == '"':
+            quote = "" if quote else '"'
+        elif c == "'" and not quote:
+            quote = "'"
+        elif c == "(" and not quote:
+            depth += 1
+        elif c == ")" and not quote:
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return len(text)
 
 
 def logical_lines(text: str) -> list[tuple[int, str]]:
@@ -887,8 +951,13 @@ def curl_calls(text: str) -> list[tuple[int, list[str], list[str]]]:
     """(line, the words before curl in its command, curl's own arguments) for each curl the shell text runs."""
     calls = []
     for line, logical in logical_lines(text):
+        commands, pending = [], [logical]
+        while pending:  # the line, then each substitution in it, nested ones included
+            outer, bodies = split_substitutions(pending.pop())
+            commands.append(outer)
+            pending += bodies
         command: list[str] = []
-        for word in [*shell_tokens(logical), ";"]:
+        for word in [w for outer in commands for w in [*shell_tokens(outer), ";"]]:
             if word not in SHELL_SEPARATORS:
                 command.append(word)
                 continue
@@ -937,10 +1006,10 @@ def literal(values: list[str] | None) -> int | None:
 
 def outer_bound(prefix: list[str]) -> int | None:
     """N when the words before curl run it under a fixed total bound: `timeout [options] N curl` or perl's alarm,
-    `perl -e 'alarm shift; exec @ARGV' N curl` (macOS ships perl, not `timeout`)."""
+    `perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' N curl` (macOS ships perl, not `timeout`)."""
     if len(prefix) >= 2 and re.fullmatch(r"\d+s?", prefix[-1]):
         seconds = int(prefix[-1].rstrip("s"))
-        if prefix[-4:-1] == ["perl", "-e", "alarm shift; exec @ARGV"]:
+        if prefix[-4:-1] in (["perl", "-e", "alarm shift; exec @ARGV"], ["perl", "-e", '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)']):
             return seconds
         if "timeout" in prefix:
             k = len(prefix) - 1 - prefix[::-1].index("timeout")
@@ -953,25 +1022,50 @@ def outer_bound(prefix: list[str]) -> int | None:
     return None
 
 
+def transfers(args: list[str]) -> list[list[str]]:
+    """curl's arguments split at each --next (or -:): each transfer group takes its own --retry and time options."""
+    groups = [[]]
+    for word in args:
+        if word in ("--next", "-:"):
+            groups.append([])
+        else:
+            groups[-1].append(word)
+    return groups
+
+
+def group_retries(group: list[str]) -> bool:
+    """Whether one transfer retries: its last --retry (the one curl uses) is anything but a literal 0 (a variable
+    count may be anything)."""
+    counts = curl_options(group).get("--retry", [])
+    return bool(counts) and counts[-1] != "0"
+
+
 def call_retries(args: list[str]) -> bool:
-    """Whether a curl retries: any --retry but a literal 0 (a variable count may be anything)."""
-    return any(value != "0" for value in curl_options(args).get("--retry", []))
+    return any(group_retries(group) for group in transfers(args))
 
 
 def call_bound(prefix: list[str], args: list[str]) -> int | None:
-    """The most seconds a retrying curl can take, from literal values only; None when nothing fixes the total.
+    """The most seconds a retrying transfer of this curl can take, from literal values only; None when one of them has
+    nothing that fixes its total.
 
     Only two shapes hold with Retry-After, which overrides --retry-delay (curl 8: a 503 with `Retry-After: 8` kept
     `--retry 2 --retry-delay 1 --max-time 1` busy 16 s, not the 3 s that count times delay gives): an outer bound on
-    the whole command (`timeout N`, perl's alarm), or --retry-max-time N with --max-time M, since curl sleeps for no
-    retry that would pass N and each attempt stops at M, so the total is at most N + M. RetryAfterBound checks both
-    against real curl."""
+    the whole command (`timeout N`, perl's alarm), or --retry-max-time N with --max-time M in the same transfer group,
+    since curl sleeps for no retry that would pass N and each attempt stops at M, so it takes at most N + M.
+    RetryAfterBound checks both against real curl."""
     outer = outer_bound(prefix)
     if outer is not None:
         return outer
-    options = curl_options(args)
-    retry_max, max_time = literal(options.get("--retry-max-time")), literal(options.get("--max-time"))
-    return retry_max + max_time if retry_max is not None and max_time is not None else None
+    bounds = []
+    for group in transfers(args):
+        if not group_retries(group):
+            continue
+        options = curl_options(group)
+        retry_max, max_time = literal(options.get("--retry-max-time")), literal(options.get("--max-time"))
+        if retry_max is None or max_time is None:
+            return None
+        bounds.append(retry_max + max_time)
+    return max(bounds, default=None)
 
 
 def retrying(command: str) -> bool:
@@ -998,7 +1092,7 @@ def unbounded_retries(workflow: Path = WORKFLOW) -> list[str]:
             if not call_retries(args):
                 continue
             command = " ".join(args)
-            own = bool(OWN_HOST.search(command)) or any(re.search(rf"\$\{{?{name}\b", command) for name in own_vars)
+            own = bool(FIRST_PARTY_URL.search(command)) or any(re.search(rf"\$\{{?{name}\b", command) for name in own_vars)
             bound = call_bound(prefix, args)
             if bound is None or own and bound > OWN_BOUND:
                 where = path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
@@ -1036,7 +1130,7 @@ class UnboundedRetryDetector(unittest.TestCase):
                 ('curl --max-time 20 --retry 3 --retry-max-time 200 https://gh-events.cmux.com/a\n', False),
                 ('curl --max-time 20 --retry 3 --retry-max-time 600 https://gh-events.cmux.com/a\n', True),  # over 5 min
                 ('curl --retry 3 --retry-max-time 300 "$u"\n', True),  # one attempt may hang: no --max-time
-                ("perl -e 'alarm shift; exec @ARGV' 120 curl --retry 3 \"$u\"\n", False),
+                ("perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 120 curl --retry 3 \"$u\"\n", False),
                 ('curl --retry 0 "$u"\n', False),
                 ('curl -sS --retry-all-errors "$url"\n', False),  # no --retry: curl retries nothing
                 ('# curl --retry 5 in a comment\n', False),
@@ -1059,10 +1153,61 @@ class UnboundedRetryDetector(unittest.TestCase):
                 ('timeout -k 5 110 curl --retry 3 "$u"\n', False),
                 ('timeout "$left" curl --retry 3 --max-time 5 "$u"\n', True),
                 ('echo start; curl --retry 3 "$u" && echo done\n', True),  # one command among others
+                # Command substitutions are commands of their own (Codex on #40717): neither the curl in one nor the
+                # curl around one loses its arguments, at any depth, in $(...) or backquotes.
+                ('code=$(curl --retry 3 --max-time 5 "$u")\n', True),
+                ('code=$(timeout 30 curl --retry 3 "$u")\n', False),
+                ('code=$(curl --retry 3 --max-time 5 --retry-max-time 60 "$u")\n', False),
+                ('x=$(echo $(curl --retry 3 "$u"))\n', True),
+                ('x="$(echo "$(curl --retry 3 "$u")")"\n', True),
+                ('x=`curl --retry 3 "$u"`\n', True),
+                ('curl -H "$(printf x)" --retry 3 "$u"\n', True),
+                ("curl -H \"$(printf '%s' \"$(date)\")\" --retry 3 \"$u\"\n", True),
+                ('curl -H "$(printf x)" --retry 3 --max-time 5 --retry-max-time 60 "$u"\n', False),
+                ('curl -H `printf x` --retry 3 "$u"\n', True),
+                ('curl -H "$(printf ")")" --retry 3 "$u"\n', True),  # a quoted paren inside closes nothing
+                ('echo $((1 + 2)); curl --retry 3 "$u"\n', True),  # arithmetic is no substitution
+                # curl uses the last --retry.
+                ('curl --retry 5 --retry 0 "$u"\n', False),
+                ('curl --retry 5 --retry=0 "$u"\n', False),
+                ('curl --retry 0 --retry 5 "$u"\n', True),
+                # A comment runs nothing, substitutions in it included (Codex on #40725).
+                ('# code=$(curl --retry 3 "$u")\n', False),
+                ('  # curl -H "$(printf x)" --retry 3 "$u"\n', False),
+                ('echo ok # $(curl --retry 3 "$u")\n', False),
+                ('echo ok; # `curl --retry 3 "$u"`\n', False),
+                ('code=$(curl --retry 3 "$u") # bounded elsewhere\n', True),
+                ('echo "#$(curl --retry 3 "$u")"\n', True),  # a # inside a word or quotes is no comment
+                ('echo ${#x}; curl --retry 3 "$u"\n', True),
+                # Each --next transfer group takes its own --retry and time options (Codex on #40725).
+                ('curl --retry 3 --max-time 5 --retry-max-time 60 "$a" --next --retry 3 "$b"\n', True),
+                ('curl --retry 3 "$a" --next --retry 0 "$b"\n', True),
+                ('curl --retry 3 "$a" --next "$b"\n', True),
+                ('curl "$a" --next --retry 3 --max-time 5 --retry-max-time 60 "$b"\n', False),
+                ('curl --retry 3 --max-time 5 --retry-max-time 60 "$a" -: --retry 2 -m 5 --retry-max-time 30 "$b"\n',
+                 False),
+                ('curl --max-time 5 --retry-max-time 60 "$a" --next --retry 3 "$b"\n', True),  # bounds stay in their group
+                ('timeout 60 curl --retry 3 "$a" --next --retry 3 "$b"\n', False),
             ):
                 with self.subTest(text=text):
                     path.write_text(text)
                     self.assertEqual(bool(unbounded_retries(path)), bad, unbounded_retries(path))
+
+
+class SubstitutionsAreCommands(unittest.TestCase):
+    """Each curl keeps exactly its own arguments, whether it sits in a substitution or holds one (Codex on #40717)."""
+
+    def test_each_curl_keeps_its_own_arguments(self):
+        for text, args in (
+            ('code=$(curl --retry 3 --max-time 5 "$u")', ["--retry", "3", "--max-time", "5", "$u"]),
+            ('x="$(echo "$(curl --retry 3 "$u")")"', ["--retry", "3", "$u"]),
+            ('x=`curl --retry 3 "$u"`', ["--retry", "3", "$u"]),
+            ('curl -H "$(printf x)" --retry 3 "$u"', ["-H", SUBSTITUTION, "--retry", "3", "$u"]),
+            ('curl -H "$(printf ")")" --retry 3 "$u"', ["-H", SUBSTITUTION, "--retry", "3", "$u"]),
+            ("curl -H \"$(printf '%s' \"$(date)\")\" --retry 3 \"$u\"", ["-H", SUBSTITUTION, "--retry", "3", "$u"]),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual([found for _, _, found in curl_calls(text)], [args])
 
 
 @unittest.skipUnless(shutil.which("curl") and shutil.which("timeout") and shutil.which("perl"), "curl, timeout or perl missing")
@@ -1122,7 +1267,7 @@ class RetryAfterBound(unittest.TestCase):
 
     def test_an_outer_bound_holds_with_retry_after(self):
         flags = ("--max-time", "1", "--retry", "5", "--retry-delay", "1", "--retry-all-errors")
-        for outer in (["timeout", "3"], ["perl", "-e", "alarm shift; exec @ARGV", "3"]):
+        for outer in (["timeout", "3"], ["perl", "-e", '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)', "3"]):
             with self.subTest(outer=outer[0]):
                 self.assertEqual(retry_bound(" ".join(outer[:2] + [f"'{outer[2]}'"] + outer[3:]
                                                       if outer[0] == "perl" else outer) + " curl " + " ".join(flags)), 3)

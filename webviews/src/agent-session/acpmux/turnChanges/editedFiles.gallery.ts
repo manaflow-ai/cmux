@@ -361,7 +361,10 @@ export default agentPaneEntry({
   id: "agent-pane.edited-files",
   title: "Edited files card",
   area: "Agent pane",
-  covers: ["agent-session/acpmux/conversation/EditedFilesCard.tsx"],
+  covers: [
+    "agent-session/acpmux/conversation/EditedFilesCard.tsx",
+    "agent-session/acpmux/conversation/writtenArtifacts.tsx#OpenWrittenMarkdown",
+  ],
   // Narrow is the card's narrowest layout (cardFit.css: under 260 px Undo is its icon alone).
   widths: { narrow: 240 },
   variants,

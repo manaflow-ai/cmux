@@ -5,7 +5,6 @@ import { componentEntry } from "../../../gallery/format";
 import type { Play, PlayContext } from "../../../gallery/play";
 import { UPLOADED_AVATAR } from "../../../gallery/fixtures/agentAvatar";
 import { avatarRows } from "./avatarRow";
-import { miniRow } from "./miniRow";
 import { revokeAccessRows } from "./grantsMenu";
 import { cloudMachineRows } from "../cloudMachineMenu";
 import { translate } from "../i18n";
@@ -49,10 +48,6 @@ type HeaderToolsProps = {
   onMergePullRequest?: (pullRequest: { number: number; url: string }) => Promise<{ queued: boolean }>;
   expand?: string;
   onExpanded?: () => void;
-  folder?: string;
-  readStatus?: () => Promise<unknown>;
-  onApplyWorktree?: (key: string) => Promise<unknown>;
-  onRemoveWorktree?: (key: string, discard: boolean) => Promise<unknown>;
   working?: boolean;
   motion?: "still" | "animated-cue" | "animated-spring" | "animated-morph";
 };
@@ -75,7 +70,7 @@ const menuRows = (): ChatMenuItem[] => [
     onSelect: () => undefined,
   },
   "separator",
-  { key: "sideChat", label: "New side chat", icon: "agent.chat.new", onSelect: () => undefined },
+  { key: "sideChat", label: "New Side Chat", icon: "agent.chat.new", onSelect: () => undefined },
   { key: "fork", label: "Fork", icon: FORK_ICON, onSelect: () => undefined },
   { key: "forkTo", label: "Fork to…", icon: FORK_ICON, onSelect: () => undefined },
   "separator",
@@ -94,7 +89,12 @@ const menuRows = (): ChatMenuItem[] => [
     label: "Copy",
     icon: "action.copy",
     children: [
-      { key: "copyLink", label: "Copy link", shortcutAction: "palette.copySurfaceLink", onSelect: () => undefined },
+      {
+        key: "copyLink",
+        label: "Copy Chat Link",
+        shortcutAction: "palette.copySurfaceLink",
+        onSelect: () => undefined,
+      },
       { key: "copyResponse", label: "Copy last response", onSelect: () => undefined },
       { key: "copyMarkdown", label: "Copy as Markdown", onSelect: () => undefined },
       { key: "saveMarkdown", label: "Save as Markdown…", onSelect: () => undefined },
@@ -133,14 +133,13 @@ const openMenu: Play = async (ctx) => {
   await ctx.waitFor(() => ctx.document.querySelector('[role="menu"]'));
 };
 
-/// The chat menu with Set Chat Avatar… (and Remove Chat Avatar with a picture) and Show in Mini before
-/// Archive, as App.tsx builds them; `mini` is what the host's mini shows (undefined: an older app).
-const avatarMenu = (avatar: string | undefined, mini: string | null | undefined) => (): ChatMenuItem[] => {
+/// The chat menu with Set Chat Avatar… (and Remove Chat Avatar with a picture) before Archive, as
+/// App.tsx builds them.
+const avatarMenu = (avatar: string | undefined) => (): ChatMenuItem[] => {
   const rows = menuRows();
   const archive = rows.findIndex((row) => row !== "separator" && row.key === "archive");
   const avatarRow = avatarRows({ sessionId: "session-1", avatar }, { set: () => undefined, remove: () => undefined });
-  const mineRow = miniRow({ sessionId: "session-1", mini }, () => undefined);
-  return [...rows.slice(0, archive), ...avatarRow, ...mineRow, "separator", ...rows.slice(archive)];
+  return [...rows.slice(0, archive), ...avatarRow, "separator", ...rows.slice(archive)];
 };
 
 /// Gallery-only looks for the avatar row, tried over the shipped one (14px round, in the glyph's place).
@@ -223,8 +222,8 @@ const groupTreatment =
   };
 
 // Plain icons (Leo 2026-10-25: "why do the icons have their own background border situation instead of
-// just being, you know, good"; 2026-10-31: "AND THE FUCKING BACKGROUND ON THIS FUCKING BUILD ON THESE
-// BUTTONS STILL ISN'T FUCKING REMOVESD"): with the right-side panel and Terminal's split open, Terminal
+// just being, you know, good"; 2026-10-31: "And the background on this build on these
+// buttons still isn't removesd"): with the right-side panel and Terminal's split open, Terminal
 // hovered and the chat menu open, no header tool draws a border or a shadow, and none at rest draws a fill.
 // A pressed one reads as on by the filled rounded square and its lit ink, hovered or not, and the open
 // menu's trigger keeps the square too (Leo, 2026-10-26: "why is the button not toggled?"; 2026-11-02:
@@ -325,36 +324,6 @@ const pullRequestChip: Play = async (ctx) => {
     },
   });
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-header-pr"));
-};
-
-// A worktree chat (cx-lyqio.3b): its branch shows once `git.status` answers, beside the PR chip.
-const worktreePill: Play = async (ctx) => {
-  await pullRequestChip(ctx);
-  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-header-worktree"));
-};
-
-// The pill's popover after Apply (cx-lyqio.4): the chat's work landed in the main checkout.
-const worktreeApplied: Play = async (ctx) => {
-  await worktreePill(ctx);
-  await ctx.click({ selector: ".acpmux-header-worktree" });
-  await ctx.click({ role: "button", name: "Apply to main checkout" });
-  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-worktree-apply output"));
-};
-
-// The pill's popover in a worktree mid-rebase: Apply is shown off.
-const worktreeApplyOff: Play = async (ctx) => {
-  await worktreePill(ctx);
-  await ctx.click({ selector: ".acpmux-header-worktree" });
-  await ctx.waitFor(() => ctx.document.querySelector<HTMLButtonElement>(".acpmux-worktree-apply button")?.disabled);
-};
-
-// The pill's popover after Remove (cx-lyqio.5): the worktree holds work found nowhere else, so it
-// stays, and only "Remove anyway" would discard it.
-const worktreeRemoveRefused: Play = async (ctx) => {
-  await worktreePill(ctx);
-  await ctx.click({ selector: ".acpmux-header-worktree" });
-  await ctx.click({ role: "button", name: "Remove worktree" });
-  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-worktree-remove [role=alert]"));
 };
 
 // The chip mounts on React's next render, not inside setHeaderState; let that render paint first so
@@ -580,13 +549,6 @@ const nativeComparison: HeaderToolsProps = {
   ...base,
   inbox: <NeedsYouButton items={nativeNeedsYou.items} actions={nativeNeedsYou.actions} />,
   nativeNeedsYou,
-  folder: "/Users/me/.cmux/worktrees/cmux/fix-login",
-  readStatus: async () => ({
-    branch: "cmux/fix-login",
-    base: "main",
-    detached: false,
-    worktree: { main_root: "/Users/me/Projects/cmux" },
-  }),
 };
 const nativeComparisonPlay =
   (native: boolean): Play =>
@@ -604,15 +566,13 @@ const nativeComparisonPlay =
     await ctx.waitFor(() => ctx.document.querySelector(".acpmux-needs-you-button"));
     if (native) {
       await ctx.waitFor(() => !ctx.document.querySelector("[data-quick-action], .acpmux-header-panel-toggle"));
-      if (ctx.document.querySelector(".acpmux-header-worktree, .acpmux-header-pr"))
+      if (ctx.document.querySelector(".acpmux-header-pr"))
         throw new Error("native row tools still rendered in the web header");
       if (ctx.document.querySelector('button[aria-label="Chat actions"]'))
         throw new Error("native chat overflow must not leave a duplicate DOM trigger");
       return;
     }
-    await ctx.waitFor(
-      () => ctx.document.querySelector(".acpmux-header-worktree") && ctx.document.querySelector(".acpmux-header-pr"),
-    );
+    await ctx.waitFor(() => ctx.document.querySelector(".acpmux-header-pr"));
     ctx.find({ role: "button", name: "Chat actions" });
   };
 // Thunderdome B, header icon motion (headerMotion.ts; Debug Settings agentChat.headerMotion; Leo
@@ -750,9 +710,6 @@ export default componentEntry<HeaderToolsProps>({
     "agent-session/acpmux/header/HeaderIcon.tsx#HeaderIcon",
     "agent-session/acpmux/header/PullRequestChip.tsx#PullRequestChip",
     "agent-session/acpmux/header/PullRequestMerge.tsx#PullRequestMerge",
-    "agent-session/acpmux/header/WorktreePill.tsx#WorktreePill",
-    "agent-session/acpmux/header/WorktreeApply.tsx#WorktreeApply",
-    "agent-session/acpmux/header/WorktreeRemove.tsx#WorktreeRemove",
     "agent-session/acpmux/header/PanelToggle.tsx#PanelToggle",
     "agent-session/acpmux/header/HeaderToolPreview.tsx#HeaderToolPreview",
   ],
@@ -909,12 +866,12 @@ export default componentEntry<HeaderToolsProps>({
     },
     ...motionVariants,
     "native-row-off": {
-      note: "The default web toolbar, with the same worktree, pull request and open ask as the native-on comparison.",
+      note: "The default web toolbar, with the same pull request and open ask as the native-on comparison.",
       props: nativeComparison,
       play: nativeComparisonPlay(false),
     },
     "native-row-tools": {
-      note: "Web side of the native opt-in: worktree, pull request, Summary, quick-action icons, their customization menus and chat overflow are host-owned. Needs You keeps its web button and anchored rich list. The gallery does not render the Swift row. No default changes.",
+      note: "Web side of the native opt-in: pull request, Summary, quick-action icons, their customization menus and chat overflow are host-owned. Needs You keeps its web button and anchored rich list. The gallery does not render the Swift row. No default changes.",
       props: {
         ...nativeComparison,
         nativeRowTools: {
@@ -1074,82 +1031,6 @@ export default componentEntry<HeaderToolsProps>({
       },
       play: pullRequestMerge,
     },
-    worktree: {
-      note: "A chat started in a worktree names its branch beside the PR chip; the tooltip names the main checkout and the base (cx-lyqio.3b).",
-      props: {
-        ...base,
-        hasChanges: true,
-        onChanges: () => undefined,
-        folder: "/Users/me/.cmux/worktrees/cmux/fix-login",
-        readStatus: async () => ({
-          branch: "cmux/fix-login",
-          base: "main",
-          detached: false,
-          worktree: { main_root: "/Users/me/Projects/cmux" },
-        }),
-      },
-      play: worktreePill,
-    },
-    "worktree-apply": {
-      note: "A click on the worktree pill opens it with Apply, which brought the chat's work to the main checkout (cx-lyqio.4).",
-      props: {
-        ...base,
-        hasChanges: true,
-        onChanges: () => undefined,
-        folder: "/Users/me/.cmux/worktrees/cmux/fix-login",
-        onApplyWorktree: async () => ({
-          value: { main_root: "/Users/me/Projects/cmux", files: ["a.ts", "b.ts", "c.ts"] },
-        }),
-        readStatus: async () => ({
-          branch: "cmux/fix-login",
-          base: "main",
-          detached: false,
-          worktree: { main_root: "/Users/me/Projects/cmux" },
-        }),
-      },
-      play: worktreeApplied,
-    },
-    "worktree-apply-mid-rebase": {
-      note: "A rebase stopped partway in the worktree: Apply is off, with no message to finish it elsewhere.",
-      props: {
-        ...base,
-        hasChanges: true,
-        onChanges: () => undefined,
-        folder: "/Users/me/.cmux/worktrees/cmux/fix-login",
-        onApplyWorktree: async () => ({ value: { main_root: "/Users/me/Projects/cmux", files: [] } }),
-        readStatus: async () => ({
-          branch: "cmux/fix-login",
-          base: "main",
-          detached: false,
-          worktree: { main_root: "/Users/me/Projects/cmux" },
-          in_progress: "rebase",
-        }),
-      },
-      play: worktreeApplyOff,
-    },
-    "worktree-remove": {
-      note: "Remove keeps a worktree with uncommitted work and says so inline; only Remove anyway discards it (cx-lyqio.5).",
-      props: {
-        ...base,
-        hasChanges: true,
-        onChanges: () => undefined,
-        folder: "/Users/me/.cmux/worktrees/cmux/fix-login",
-        onApplyWorktree: async () => ({ value: { main_root: "/Users/me/Projects/cmux", files: [] } }),
-        onRemoveWorktree: async () => {
-          throw Object.assign(new Error("refused"), {
-            code: "operation.failed",
-            details: { reason: "uncommitted_changes", extra: { files: ["src/login.ts", "notes.md"], count: 2 } },
-          });
-        },
-        readStatus: async () => ({
-          branch: "cmux/fix-login",
-          base: "main",
-          detached: false,
-          worktree: { main_root: "/Users/me/Projects/cmux" },
-        }),
-      },
-      play: worktreeRemoveRefused,
-    },
     "customize-menu": {
       note: "Right-clicking a quick action moves it, picks toggle or open, and shows or hides each button (cx-00n1).",
       props: {
@@ -1169,20 +1050,20 @@ export default componentEntry<HeaderToolsProps>({
     },
     "menu-avatar": {
       height: 900,
-      note: "Shipped. A chat with an agent session and an uploaded avatar: Set Chat Avatar… draws the chat's picture, 14px and round as on its cards, in the glyph's place; Remove Chat Avatar and Show in Mini follow, before Archive and Close (header/avatarRow.ts, header/miniRow.ts). Leo 2026-11-07: \"What is an avatar supposed to be?\"",
-      props: { ...base, menu: avatarMenu(UPLOADED_AVATAR, null) },
+      note: "Shipped. A chat with an agent session and an uploaded avatar: Set Chat Avatar… draws the chat's picture, 14px and round as on its cards, in the glyph's place; Remove Chat Avatar follows, before Archive and Close (header/avatarRow.ts). Leo 2026-11-07: \"What is an avatar supposed to be?\"",
+      props: { ...base, menu: avatarMenu(UPLOADED_AVATAR) },
       play: avatarShown,
     },
     "menu-avatar-square": {
       height: 900,
       note: "Tried, not shipped: the picture 16px with a small-radius square. It reads as an app icon, not the round avatar the chat's cards and sender chip draw, and stands taller than the row's 14px glyphs.",
-      props: { ...base, menu: avatarMenu(UPLOADED_AVATAR, null) },
+      props: { ...base, menu: avatarMenu(UPLOADED_AVATAR) },
       play: avatarLook(".acpmux-chat-menu-image{width:16px;border-radius:4px}"),
     },
     "menu-avatar-trailing": {
       height: 900,
       note: "Tried, not shipped: the picture at the row's trailing edge, where keycaps sit, with the label kept in the icon column's line. The leading column has a hole, and the picture reads as a shortcut or a status.",
-      props: { ...base, menu: avatarMenu(UPLOADED_AVATAR, null) },
+      props: { ...base, menu: avatarMenu(UPLOADED_AVATAR) },
       play: avatarLook(
         ".acpmux-chat-menu-image{order:3;margin-inline-start:auto}.acpmux-chat-menu-image+.acpmux-chat-menu-label{padding-inline-start:calc(14px + var(--cmux-menu-icon-gap))}",
       ),
@@ -1190,32 +1071,14 @@ export default componentEntry<HeaderToolsProps>({
     "menu-avatar-ring": {
       height: 900,
       note: "Tried, not shipped: the round picture with a hairline ring. On a dark menu the ring adds a second edge; the cards draw none.",
-      props: { ...base, menu: avatarMenu(UPLOADED_AVATAR, null) },
+      props: { ...base, menu: avatarMenu(UPLOADED_AVATAR) },
       play: avatarLook(".acpmux-chat-menu-image{box-shadow:0 0 0 1px var(--agent-border)}"),
     },
     "menu-avatar-none": {
       height: 860,
-      note: "A chat without an avatar: Set Chat Avatar… keeps the account glyph and there is no Remove Chat Avatar; the mini shows the Chief, so the chat offers Show in Mini.",
-      props: { ...base, menu: avatarMenu(undefined, null) },
+      note: "A chat without an avatar: Set Chat Avatar… keeps the account glyph and there is no Remove Chat Avatar.",
+      props: { ...base, menu: avatarMenu(undefined) },
       play: openMenu,
-    },
-    "menu-mini-shows-chat": {
-      height: 900,
-      note: "The mini shows this chat (agent.mini answers its session): the row reads Show Chief in Mini and points the mini back at the Chief.",
-      props: { ...base, menu: avatarMenu(UPLOADED_AVATAR, "session-1") },
-      play: avatarShown,
-    },
-    "menu-mini-other-chat": {
-      height: 900,
-      note: "The mini shows another chat: this chat still offers Show in Mini, which points the mini here.",
-      props: { ...base, menu: avatarMenu(UPLOADED_AVATAR, "session-2") },
-      play: avatarShown,
-    },
-    "menu-mini-unsupported": {
-      height: 860,
-      note: "An app that does not answer agent.mini (older than the mini's chat pick): no Show in Mini row.",
-      props: { ...base, menu: avatarMenu(UPLOADED_AVATAR, undefined) },
-      play: avatarShown,
     },
     "menu-revoke-access": {
       height: 860,

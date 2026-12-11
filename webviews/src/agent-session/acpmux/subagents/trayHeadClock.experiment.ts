@@ -5,8 +5,8 @@ import { defineExperiment } from "../../../experiments/experiment";
 /// (SubagentTray.tsx). It was the time since the first item still in the tray started
 /// (trayHeadOrder.ts `runSince`), finished and stopped ones too, so "53 subagents · 5 waits ·
 /// 5 commands · 8 done · 5 stopped 1h 23m 25s" timed nothing anyone could name (Leo, 2026-11-22: "i
-/// have no idea what the point of putting time when there's shit like this supposed to be for. what
-/// the fuck are you timing man"). Each line keeps its own time, and a lone item's header keeps its
+/// have no idea what the point of putting time when there's stuff like this supposed to be for. what
+/// are you timing man"). Each line keeps its own time, and a lone item's header keeps its
 /// own. Compare them in the gallery's `agent-pane.subagent-tray-command-kinds`.
 export const trayHeadClockLook = defineExperiment({
   id: "subagent-tray-head-clock",
@@ -30,5 +30,3 @@ export const trayHeadClockLook = defineExperiment({
   // What a bare time means is never in doubt when there is none: each line names its own.
   defaultArm: "none",
 });
-
-export type TrayHeadClock = keyof typeof trayHeadClockLook.arms;

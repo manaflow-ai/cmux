@@ -2,17 +2,7 @@ import AppKit
 import CmuxNextBridge
 import CmuxNextBrowser
 
-/// Presentation, warm set and the content lifecycle of `TabContentCache`
-/// (plans/cmux-next/tab-lifecycle.md).
-///
-/// The ledger says which pane presents a tab and whether it renders; each
-/// rendering change becomes one `ContentLifecycle` event, and its effects
-/// are applied here synchronously and in order. Nothing between an event
-/// and its effects awaits, and the only asynchronous steps (a terminal
-/// preview, a page being created or restored) come back with the token of
-/// the effect that started them and are dropped when it is no longer
-/// current. That is what keeps a late completion from hiding, showing or
-/// reparenting the view of a newer selection.
+/// Presentation, warm set, and content lifecycle of `TabContentCache` (tab-lifecycle.md).
 extension TabContentCache {
     // MARK: Presentation
 
@@ -40,6 +30,7 @@ extension TabContentCache {
         let owner = ObjectIdentifier(presenter)
         apply(ledger.removeOwner(owner))
         presenters[owner] = nil
+        withdrawnBy = withdrawnBy.filter { $0.value.value != nil && $0.value.value !== presenter }
     }
 
     /// The pane presenting `key`, if any.
@@ -92,8 +83,10 @@ extension TabContentCache {
     /// go keeping their session.
     /// `byPerson`: the person's Hibernate Workspace (its pages never wake on a hover).
     func hibernateTabs(_ keys: [String], byPerson: Bool = false) {
+        let pressured = (hibernation?.pressure ?? .normal) != .normal
         for key in keys {
-            evictHiddenTerminal(key); lastFrames.stow(key) // its last frame goes to disk (TerminalDormantFrames)
+            let targetSize = (lastPresenter(of: key) as? PaneController).flatMap { paneTargetTerminalContentSize($0) }
+            evictHiddenTerminal(key); lastFrames.stow(key, targetSize: targetSize, underMemoryPressure: pressured)
             if browsers[key] != nil { hibernation?.hibernateForWorkspace(key, byPerson: byPerson) }
             hibernation?.agentPages?.pages.releaseForWorkspace(key)
         }
@@ -173,9 +166,9 @@ extension TabContentCache {
         }
         // Whether or not a page is in yet: a page put in later (`takeTabVisibility`) takes the
         // tab's visibility from here.
-        shownPages.insert(key)
-        if let entry = browsers[key] { entry.tab.setContentVisible(true) }
+        shownPages.insert(key); owedHides.shown(key) // a hide still owed is dropped: the page never left the screen
         hibernation?.tabDidShow(key)
+        if let entry = browsers[key] { entry.tab.setContentVisible(true); browserTabs.pageShown(key, true) }
     }
 
     private func conceal(_ key: String, token: ContentLifecycle<String>.Token) {
@@ -187,13 +180,12 @@ extension TabContentCache {
         }
         let wasShown = shownPages.remove(key) != nil
         if let entry = browsers[key] {
-            // Only a page that was on screen (one created or restored hidden has nothing worth a
-            // thumbnail), and only when it navigated or loaded since its last picture: the engine
-            // cannot picture a hidden page, so this is its last chance; a plain switch takes none.
-            if wasShown, !pagePictureIsCurrent(entry, key: key) {
+            // Only a page that was on screen and opts into hide captures (`CEFTab` skips them to avoid main-thread JPEG stalls during tab switches).
+            if wasShown, entry.tab.picturesAtHide, !pagePictureIsCurrent(entry, key: key) {
                 capturePagePreview(entry, key: key, token: token)
             }
-            entry.tab.setContentVisible(false)
+            owedHides.hide(key) { entry.tab.setContentVisible(false) } // now, or with the pane's paint hold that still shows the page's toolbar (`OwedPageHides`)
+            browserTabs.pageShown(key, false)
         }
         hibernation?.tabDidHide(key)
     }

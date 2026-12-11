@@ -273,12 +273,30 @@ pub(super) fn workspace_update(
         }
         (None, false) => {}
     }
+    if let Some(pinned) = flags.take("pinned") {
+        params.insert("pinned".into(), Value::Bool(parse_bool("--pinned", &pinned)?));
+    }
     if params.is_empty() {
         return Err(UsageError::new(
-            "workspace update needs --title, --color, --icon, --description or --task-status (or a --clear-… flag)",
+            "workspace update needs --title, --color, --icon, --description, --task-status or --pinned (or a --clear-… flag)",
         ));
     }
     request(Op::WorkspaceUpdate, selectors, flags, params)
+}
+
+/// `workspace <selector> pin|unpin`: set the durable workspace pin and return
+/// the daemon's readback value with the mutation result.
+pub(super) fn workspace_pin(
+    pinned: bool,
+    selectors: &Selectors,
+    flags: &mut Flags,
+) -> Result<CommandPlan, UsageError> {
+    request(
+        Op::WorkspaceUpdate,
+        selectors,
+        flags,
+        Map::from_iter([("pinned".into(), Value::Bool(pinned))]),
+    )
 }
 
 /// The caller's own terminal, when this CLI runs inside one.
@@ -389,7 +407,7 @@ fn status_target(
 /// `workspace group …`: personal workspace groups of the home session.
 /// `add` and `remove` place a workspace with `workspace.place`.
 /// `workspace list [--order session|personal] [--name <name>] [--cwd <path>]
-/// [--id <id,...>] [--tree]`.
+/// [--id <id,...>] [--pinned true|false] [--tree]`.
 pub(super) fn workspace_list(
     selectors: &Selectors,
     flags: &mut Flags,
@@ -397,6 +415,9 @@ pub(super) fn workspace_list(
     let mut params = Params::default();
     insert_optional_string(&mut params.fields, flags, "order", "order");
     let filter = super::list_filter::take_workspace(flags)?;
+    if let Some(pinned) = filter.pinned {
+        params.insert("pinned", Value::Bool(pinned));
+    }
     params.send(Op::WorkspaceList, selectors, flags).map(|plan| plan.filtered(filter))
 }
 

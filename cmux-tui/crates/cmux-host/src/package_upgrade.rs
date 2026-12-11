@@ -399,6 +399,7 @@ impl Machine for Real {
             .arg(format!("--unit={RETRY_UNIT}"))
             .arg(format!("--on-active={RETRY_EVERY}"))
             .arg(format!("--on-unit-active={RETRY_EVERY}"))
+            // retry-prompt-ok: the systemd unit's name for this automatic retry, not a prompt
             .arg("--description=cmux: retry the deferred package update")
             .args(retry_argv())
             .stdin(Stdio::null())

@@ -97,17 +97,16 @@ extension AppControl {
         return .object(fields)
     }
 
-    /// Params: `last` (entries, default 200), `clear`, `marker` (appends a
-    /// marker entry first).
-    private static func journal(_ params: [String: JSONValue]) -> JSONValue {
-        let journal = InputJournal.shared
+    /// Params: `last` (entries, default 200), `clear`, `marker` (appends a marker entry first).
+    /// An entry the encoder refuses comes back as `{seq, window, encodeError}`, never as a null page.
+    static func journal(_ params: [String: JSONValue], in journal: InputJournal = .shared) -> JSONValue {
         if let marker = params["marker"]?.stringValue { journal.append(window: nil, .marker(marker)) }
         if params["clear"]?.boolValue == true { journal.clear() }
         let last = params["last"]?.intValue ?? 200
-        return .object([
-            "stats": encode(journal.stats),
-            "entries": encode(journal.entries(last: last)),
-        ])
+        let entries = JSONValue.array(encodingEach: journal.entries(last: last), with: DesyncReport.encoder) { entry, error in
+            ["seq": .number(Double(entry.seq)), "window": entry.window.map(JSONValue.string) ?? .null, "encodeError": .string("\(error)")]
+        }
+        return .object(["stats": encode(journal.stats), "entries": entries])
     }
 
     static func encode(_ value: some Encodable) -> JSONValue {

@@ -11,6 +11,10 @@ Usage: ios/scripts/reload.sh --tag <tag> [--simulator <name>] [--simulator-id <i
 
 Build, install, and launch the cmux iOS app with an isolated tag.
 
+This is the RETIRED classic iPhone app (ios/, bundle dev.cmux.ios.<tag>). For a
+cmux-next iPhone dev build to hand over, run from the task's worktree:
+  cmux-next-ios/scripts/review.sh --tag <task-slug>
+
 --review is the end-of-task hand-off (AGENTS.md "Finishing a task"). One
 command builds the same-tag Mac app and the iOS app on the build fleet, installs
 the iOS app on EVERY connected iPhone of this Mac's person (not only the configured

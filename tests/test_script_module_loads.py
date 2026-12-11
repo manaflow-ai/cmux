@@ -51,12 +51,10 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("scripts/measure/tests/cu-arena.test.py", "arena"): LEFT,
     ("tests/test_app_crate_licenses.py", "check_app_crate_licenses"): LEFT,
     ("tests/test_app_ffi_release_workflow.py", "next_macos_cascade"): LEFT,
-    ("tests/test_app_ffi_release_workflow.py", "queue_janitor"): LEFT,
     ("tests/test_app_host_test_products.py", "app_host_test_products"): LEFT,
     ("tests/test_base_red_excuse.py", "cargo_test_verdict"): LEFT,
     ("tests/test_build_metrics.py", "build_metrics"): LEFT,
     ("tests/test_cargo_test_verdict.py", "cargo_test_verdict"): LEFT,
-    ("tests/test_ci_owned_pool_rescue.py", "owned_pool_rescue"): LEFT,
     ("tests/test_ci_owned_warm_state.py", "owned_warm_state"): LEFT,
     ("tests/test_ci_package_lane_suite_skips.py", "test_reds"): LEFT,
     ("tests/test_ci_package_result_reuse.py", "select_package_tests"): LEFT,
@@ -66,7 +64,6 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("tests/test_ci_rescue_actors.py", "next_macos_cascade"): LEFT,
     ("tests/test_ci_rescue_actors.py", "pr_runner_pool"): LEFT,
     ("tests/test_ci_runs_on_fallback.py", "nightly_next_launch_smoke"): LEFT,
-    ("tests/test_ci_starved_labels.py", "starved_labels"): LEFT,
     ("tests/test_ci_test_touches_diff.py", "test_touches_diff"): LEFT,
     ("tests/test_ci_web_test_failure_census.py", "web_test_failure_census"): LEFT,
     ("tests/test_cloud_pair_proof.py", "cmux_next_cloud_pair_proof"): LEFT,
@@ -106,6 +103,28 @@ ALLOWED: dict[tuple[str, str], str] = {
 }
 
 
+MANIFEST = ".github/ci-infra.manifest"
+
+
+def carried(root: Path = ROOT):
+    """A predicate on a repository-relative path: is this file one cmux-infra's pin carries (and so this check's to
+    hold)? In a cmux checkout the pin's files are .github/ci-infra.manifest's list, plus any file the overlay added
+    that cmux does not track yet (a new test in a cmux-infra pull request). A file cmux tracks and the manifest does not
+    list is cmux's own (scripts/cmux-next/tests/*, tests/test_cmux_next_prepush_gate.py): cmux edits it, so a finding
+    there must never fail this repository's check. With no manifest (a scratch tree) every file is carried."""
+    manifest = root / MANIFEST
+    if not manifest.is_file():
+        return lambda rel: True
+    listed = {line.split(None, 1)[1].strip() for line in manifest.read_text().splitlines()
+              if line.strip() and not line.startswith("#") and len(line.split(None, 1)) == 2}
+    try:
+        tracked = set(subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", "tests", "scripts"],
+                                     capture_output=True, text=True, check=True).stdout.split("\0"))
+    except (OSError, subprocess.CalledProcessError):
+        tracked = set()  # no git: every file is held, the strict side
+    return lambda rel: rel in listed or rel not in tracked
+
+
 def test_files(root: Path = ROOT) -> list[Path]:
     found = set(root.glob("tests/*.py")) | set(root.glob("scripts/**/tests/*.py")) | set(root.glob("scripts/tests/*.py"))
     return sorted(found)
@@ -135,12 +154,25 @@ def scan(path: Path) -> tuple[set[str], list[tuple[int, str, str]], list[tuple[i
     def names(node: ast.AST) -> set[str]:
         return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
 
-    def in_repo(node: ast.AST, seen: frozenset[str]) -> bool:
-        # A path built from __file__ (ROOT, HERE, SCRIPT ...) names a repository file; one built from a temporary
-        # folder names a copy, which no other test imports.
-        if "__file__" in names(node):
-            return True
-        return any(in_repo(value, seen | {name}) for name in names(node) - seen for value in assigns.get(name, []))
+    repo_path_names: set[str] | None = None
+
+    def in_repo(node: ast.AST) -> bool:
+        nonlocal repo_path_names
+        if repo_path_names is None:
+            # Follow assignments backwards from __file__ so each reachable name is visited once,
+            # including when multiple assignments or cycles lead to the same path.
+            dependents: dict[str, set[str]] = collections.defaultdict(set)
+            for target, values in assigns.items():
+                for value in values:
+                    for name in names(value):
+                        dependents[name].add(target)
+            repo_path_names = {"__file__"}
+            pending = collections.deque(repo_path_names)
+            while pending:
+                for target in dependents[pending.popleft()] - repo_path_names:
+                    repo_path_names.add(target)
+                    pending.append(target)
+        return not repo_path_names.isdisjoint(names(node))
 
     def file_name(node: ast.AST, seen: frozenset[str] = frozenset()) -> str | None:
         for n in ast.walk(node):
@@ -221,7 +253,7 @@ def scan(path: Path) -> tuple[set[str], list[tuple[int, str, str]], list[tuple[i
             if target is None:
                 continue
             name = file_name(target)
-            if name and in_repo(target, frozenset()) and IDENTIFIER.fullmatch(Path(name).stem):
+            if name and in_repo(target) and IDENTIFIER.fullmatch(Path(name).stem):
                 loads.append((node.lineno, called, Path(name).stem))
     return imported, loads, unread
 
@@ -257,12 +289,17 @@ def two_object_loads(root: Path = ROOT) -> tuple[list[str], dict[str, set[str]],
             continue
         for name in imported:
             script_importers[name].add(path.relative_to(root).as_posix())
-    findings = list(unread)
+    # Only the files the pin carries are held to this check; cmux's own files still count as importers above, so
+    # a carried test that path-loads a module a cmux-owned test imports by name is still a finding.
+    is_carried = carried(root)
+    findings = [line for line in unread if is_carried(line.split(":", 1)[0])]
     for stem, sites in sorted(loaders.items()):
         if stem not in modules or stem in PRIVATE_COPIES:
             continue
         loading_files = {rel for rel, _, _ in sites}
         for rel, line, called in sites:
+            if not is_carried(rel):
+                continue
             others = sorted((importers.get(stem, set()) | script_importers.get(stem, set())) - {rel})
             also_loaded = sorted(loading_files - {rel})
             if others:
@@ -375,7 +412,9 @@ class ScriptModuleLoadTests(unittest.TestCase):
                  for finding in findings if " loads " in finding}
         new = sorted([*unread, *(finding for key, finding in found.items() if key not in ALLOWED)])
         self.assertEqual(new, [], "\n" + "\n".join(new))
-        converted = sorted(f"{rel} ({stem})" for rel, stem in ALLOWED if (rel, stem) not in found)
+        # An entry for a file cmux owns (not in the pin) is not this repository's to hold: its findings are not made.
+        is_carried = carried()
+        converted = sorted(f"{rel} ({stem})" for rel, stem in ALLOWED if (rel, stem) not in found and is_carried(rel))
         self.assertEqual(converted, [], "no longer path-loaded: remove from ALLOWED (shrink-only)\n" + "\n".join(converted))
 
     def test_the_scan_finds_the_route_copy_that_broke_linux_lane_tests(self):
@@ -449,6 +488,36 @@ class ScriptModuleLoadTests(unittest.TestCase):
                 for rel in required:
                     self.assertNotIn(rel, result["unimportable"])
                 self.assertLess(len(result["unimportable"]), len(order) // 10, result["unimportable"])
+
+    def test_a_file_cmux_owns_is_not_held_but_a_carried_or_new_one_is(self):
+        """A path load in a file cmux tracks and .github/ci-infra.manifest does not list (cmux's own) is no finding of
+        this repository; the same load in a listed file, or in one the overlay added, still is."""
+        import tempfile
+        spec = importlib.util.spec_from_file_location("git_fixture_env", Path(__file__).resolve().parent / "git_fixture_env.py")
+        git_fixture_env = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(git_fixture_env)
+        load = textwrap.dedent('''
+            import importlib.util
+            from pathlib import Path
+            spec = importlib.util.spec_from_file_location("ring", Path(__file__).parents[1] / "scripts/ci/ring.py")
+        ''')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tests").mkdir()
+            (root / "scripts/ci").mkdir(parents=True)
+            (root / ".github").mkdir()
+            (root / "scripts/ci/ring.py").write_text("")
+            (root / "tests/test_user.py").write_text("import ring\n")
+            for name in ("test_owned", "test_carried", "test_new"):
+                (root / f"tests/{name}.py").write_text(load)
+            (root / ".github/ci-infra.manifest").write_text("# copy\n" + "0" * 64 + "  tests/test_carried.py\n")
+            git_fixture_env.init_repo(root)
+            env = git_fixture_env.fixture_env()
+            subprocess.run(["git", "add", "tests/test_owned.py", "tests/test_carried.py", "tests/test_user.py"],
+                           cwd=root, check=True, env=env, capture_output=True)
+            findings, _, _ = two_object_loads(root)
+        self.assertEqual(sorted(f.split(":")[0] for f in findings), ["tests/test_carried.py", "tests/test_new.py"],
+                         findings)
 
     def test_files_importing_through_a_load_helper_are_in_the_sharing_set(self):
         """#41653 review: `def load(name): ... return importlib.import_module(name)` called as load("procs") is an

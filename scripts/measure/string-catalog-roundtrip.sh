@@ -40,7 +40,7 @@ PY
 
 before="$(git status --porcelain -- Packages/macOS/CmuxNext/Sources | sort)"
 pkg="$repo/Packages/macOS/CmuxNext"
-IFS=, read -r -a names <<<"$targets"
+IFS=, read -r -a names < <(printf '%s\n' "$targets")
 for name in "${names[@]}"; do
   dir="$pkg/Sources/$name/Localizable.xcstrings.d"
   keys="$(find "$dir" -name '*.xcstrings' | wc -l | tr -d ' ')"

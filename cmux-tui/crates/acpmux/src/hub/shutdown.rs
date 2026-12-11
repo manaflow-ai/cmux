@@ -46,7 +46,7 @@ impl Hub {
     /// (`restart_resume.rs`). The shutdown ends or detaches agents only after `started` is set, so
     /// an end it caused reads this true. One read true may also have come on its own just before:
     /// that turn was cut too, and the next daemon continues it as this one would have.
-    pub(super) fn hands_off(&self, session: &Session) -> bool {
+    pub(crate) fn hands_off(&self, session: &Session) -> bool {
         let plan = self.shutdown_plan.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         plan.started && (!plan.end_agents || plan.keep.contains(&session.id))
     }
@@ -364,7 +364,10 @@ impl Hub {
         // first, each stop yields, and the pass ends at its own budget, which each scan also
         // checks line by line; a chat left over, or whose scan was cut short, keeps only a
         // retry its journal held that the startup had not restored yet.
-        if !preserve_auto_resume {
+        // An update's handover (the app's version handoff included, `supervision::shutdown_cause`)
+        // keeps them for the next daemon as a restart does: settled here, a rate-limited chat's
+        // wait was gone for good (2026-12-02 07:47Z: 15 chats stranded for 21 h).
+        if !preserve_auto_resume && !crate::daemon::supervision::handing_over() {
             let budget = tokio::time::Instant::now() + RETRY_STOP_BUDGET;
             // A cold-archived chat holds no retry (`cold_archive.rs` archives none with a mark),
             // and a read of its log would bring it back.
@@ -522,7 +525,8 @@ impl Hub {
 
     /// The cancelled end Quit Everything gives a turn in progress (`settle_cancelled`).
     fn write_cancelled(&self, s: &Arc<Session>, turn: &TurnInfo) {
-        let result = json!({"status": "cancelled", "stopReason": "cancelled", "detail": "quit", "turnId": turn.turn_id, "promptId": turn.prompt_id, "turnSeq": turn.turn_seq, "trigger": turn.trigger});
+        let mut result = json!({"status": "cancelled", "stopReason": "cancelled", "detail": "quit", "stopCause": super::stop_cause::StopCause::Quit.as_str(), "turnId": turn.turn_id, "promptId": turn.prompt_id, "turnSeq": turn.turn_seq, "trigger": turn.trigger});
+        Self::stamp_turn_harness(s, &mut result);
         self.end_trigger_background(s, &turn.turn_id);
         // Trigger results stay in the journal without moving the human-facing last turn.
         self.record_last_turn(s, &result);
