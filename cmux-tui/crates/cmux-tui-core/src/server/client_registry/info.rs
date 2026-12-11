@@ -8,7 +8,6 @@ use super::super::ClientIdentityWire;
 use super::super::GUARDED_BROWSER_POINTER_CAPABILITY;
 use super::super::HOST_GRID_VIEW_CAPABILITY;
 use super::super::LOOPBACK_FORWARD_CAPABILITY;
-use super::super::loopback_forward::REMOTE_EGRESS_CAPABILITY;
 use super::super::OPEN_DEVICE_KINDS_CAPABILITY;
 use super::super::SHARED_SIZING_CAPABILITY;
 use super::super::SIZING_VIEW_DETACH_CAPABILITY;
@@ -20,6 +19,7 @@ use super::super::VIEW_ATTACHMENT_LEASE_CAPABILITY;
 #[cfg(unix)]
 use super::super::agent_session_attach;
 use super::super::conversation_tabs_wire;
+use super::super::loopback_forward::REMOTE_EGRESS_CAPABILITY;
 use super::{ClientRegistry, ClientTransport, clamp_client_label};
 use crate::mux::ClientSizingIdentity;
 use crate::panic_free::RecoverPoison;

@@ -249,6 +249,9 @@ class StubShape(unittest.TestCase):
         template = turn["steps"][-1]["text"]
         self.assertEqual(model_stub.render(template, "nonce", ["folder123\n", "Example Domain\n"]),
                          "MARK title=Example Domain folder=folder123")
+        codex = proof_model_stub.script("https://example.com/", "MARK", "proof.txt", codex=True)
+        self.assertEqual(model_stub.render(codex["steps"][-1]["text"], "nonce", ["folder123\n", "Example Domain\n"]),
+                         "\nMARK title=Example Domain folder=folder123")
 
     def test_browser_step_reads_the_title_without_agent_browser(self):
         # Run 48136781935 prod: the machine has Chromium but no agent-browser; the step still prints the page title.
