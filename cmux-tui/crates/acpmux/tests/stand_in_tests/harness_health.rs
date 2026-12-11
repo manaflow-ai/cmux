@@ -501,9 +501,17 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
     assert_eq!(r["channel"], "missing", "{r}");
     assert!(r["problem"].as_str().is_some_and(|p| p.contains("not installed")), "{r}");
 
-    // One request per source, none for the standalone binary.
+    // Every configured source is asked, and the standalone binary has no newest-version source.
     let first = asked.lock().unwrap().clone();
-    assert_eq!(first.len(), 7, "{first:?}");
+    let required = [
+        "/npm/@zed-industries%2Fcodex-acp/latest",
+        "/npm/opencode-ai/latest",
+        "/npm/pi-acp/latest",
+        "/claude/latest",
+        "/brew/formula/gemini-cli.json",
+        antigravity_manifest(),
+    ];
+    assert!(required.iter().all(|path| first.iter().any(|asked| asked == path)), "{first:?}");
     assert!(first.iter().all(|p| !p.contains("grok")), "{first:?}");
     assert!(
         std::fs::read_to_string(&cache).unwrap().contains("@zed-industries/codex-acp"),
@@ -521,7 +529,8 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
         (Some("0.4.0"), Some(false)),
         "{r}"
     );
-    assert_eq!(asked.lock().unwrap().len(), 7, "asked again: {:?}", asked.lock().unwrap());
+    let after_refresh = asked.lock().unwrap().clone();
+    assert_eq!(after_refresh, first, "asked again: {after_refresh:?}");
 
     // A plain browser page (Web) reads the rows as last checked, the same rows
     // the app just read, and runs nothing: no refresh, latest check or
@@ -538,7 +547,8 @@ async fn health_reads_version_channel_newest_signin_and_update_per_install() {
     ] {
         web.call(method::MUX_HARNESS_HEALTH, params.clone()).await.expect_err("web ran a check");
     }
-    assert_eq!(asked.lock().unwrap().len(), 7, "web asked a source: {:?}", asked.lock().unwrap());
+    let after_web = asked.lock().unwrap().clone();
+    assert_eq!(after_web, first, "web asked a source: {after_web:?}");
     let mut peer = Client::open(&hub, Origin::Peer);
     let auth = peer.call(method::MUX_HARNESS_HEALTH, json!({})).await.expect("peer cached auth");
     assert_eq!(row(&auth, "codex")["auth"], row(&read, "codex")["auth"]);
