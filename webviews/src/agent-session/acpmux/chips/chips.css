@@ -789,9 +789,6 @@ button.cv-thumb:focus-visible {
   align-self: center;
   opacity: 0.7;
 }
-.cv-agent-id.is-open {
-  cursor: pointer;
-}
 .cv-agent-id.is-open:hover,
 .cv-agent-id.is-open:focus-visible {
   background: var(--ds-surface-hover-layer), var(--ds-surface-inset);
