@@ -698,6 +698,47 @@ final class ChatRowPictures {
         return Made(key: job.key, pictures: pictures, bytes: total, seconds: CACurrentMediaTime() - began)
     }
 
+    /// What a row's text is drawn for, handed to the task that lays the streaming answer's last
+    /// block out (`ChatNativeLayouts.makeAside`): the pictures' look, as `key` had it when asked.
+    struct Look: @unchecked Sendable {
+        var look: Int
+        var scale: CGFloat
+        var traits: UITraitCollection
+    }
+
+    /// `devswitch.chat.tailPicture` at `ahead`: the running answer's last block, laid out off the
+    /// main thread (`chat.streamTail`), has its text drawn there too, so a reveal hands a picture
+    /// over where today (`spot`) the label draws the whole block on the main thread at each
+    /// reveal. Only where labels show pictures (`chat.rowText` at `picture`). Developer builds
+    /// only, read once a launch; `CMUX_MOBILE_CHAT_TAIL_PICTURE` says it for one launch.
+    static let drawsTailAhead: Bool = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_TAIL_PICTURE"] { return asked == "ahead" }
+        return UserDefaults.standard.string(forKey: DevSwitches.key("chat.tailPicture")) == "ahead"
+        #else
+        return false
+        #endif
+    }()
+
+    /// `texts` drawn as `want`'s jobs draw them. Any thread.
+    nonisolated static func draw(_ texts: [ChatNativeLayout.Text], for look: Look) -> [ChatTextPicture?] {
+        texts.map { text in
+            bytes(text.frame.size, scale: look.scale) > 0
+                ? ChatRowText.draw(text.text, size: text.frame.size, labelHeight: text.frame.height, scale: look.scale, traits: look.traits) : nil
+        }
+    }
+
+    /// Pictures drawn with a row's layout (`draw`) become the row's at `key`; those of the text it
+    /// showed before (`old`) go, so a streaming block keeps one set.
+    func keep(_ pictures: [ChatTextPicture?], at key: Key, dropping old: Key?) {
+        if let old, old != key, let entry = entries[old] {
+            bytes -= entry.bytes
+            entries[old] = nil
+        }
+        land([Made(key: key, pictures: pictures, bytes: pictures.reduce(0) { $0 + ($1?.bytes ?? 0) }, seconds: 0)])
+        ChatPerfSignal.count("chat.tailPicture")
+    }
+
     private func land(_ made: [Made]) {
         let landBegan = ChatTextCounts.cpuMs()
         defer { ChatTextCounts.add("chat.textLandMs", ChatTextCounts.cpuMs() - landBegan) }

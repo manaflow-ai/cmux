@@ -92,5 +92,10 @@ extension DevSwitches {
         .chatDiscloseRows,
         .chatRelayoutHold,
         .chatReaderClamp,
+        .tabsStillsOnRetitle,
+        .resourcesSentinelWrite,
+        .chatTailPicture,
+        .chatHostedWarm,
+        .chatSendSwap,
     ]
 }
