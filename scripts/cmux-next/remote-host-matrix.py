@@ -481,9 +481,15 @@ LOGIN_KINDS = {"master", "own", "fallback", "plain"}
 
 # Watches one ssh run that logs in, from a detached process with no stdio of the run's: `start PID T`, then
 # `end PID T` once its login ended (a master's control socket listens, or the run ended). T is wall-clock
-# seconds, comparable across processes. The intervals give the most logins in flight at once.
+# seconds, comparable across processes. The intervals give the most logins in flight at once. The watcher
+# leaves ssh's process group first: the client ends a master's whole group once its login failed, and a
+# watcher in that group died before it wrote `end` (a failed login then counted as in flight to the end).
 LOGIN_WATCHER = r"""
 import os, subprocess, sys, time
+try:
+    os.setsid()
+except OSError:
+    pass
 pid, runs, socket_path = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 def note(word):
     with open(runs, "a") as log:
@@ -550,7 +556,8 @@ case $kind in
   *) watch_socket= ;;
 esac
 if [ "$kind" != mux ] && [ "$kind" != nofallback ]; then
-  python3 {shlex.quote(str(watcher))} $$ {runs} "$watch_socket" </dev/null >/dev/null 2>&1 &
+  detach=; command -v setsid >/dev/null 2>&1 && detach=setsid
+  $detach python3 {shlex.quote(str(watcher))} $$ {runs} "$watch_socket" </dev/null >/dev/null 2>&1 &
 fi
 exec {real} "$@"
 """)

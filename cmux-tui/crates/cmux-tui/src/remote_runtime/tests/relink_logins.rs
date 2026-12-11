@@ -342,7 +342,9 @@ impl StandInHost {
         let response = call_admin(&admin, &AdminRequest::LinkState).await.unwrap();
         response
             .result
-            .and_then(|result| result.get("state").and_then(|state| state.as_str().map(str::to_owned)))
+            .and_then(|result| {
+                result.get("state").and_then(|state| state.as_str().map(str::to_owned))
+            })
             .unwrap_or_default()
     }
 

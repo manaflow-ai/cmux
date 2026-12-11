@@ -125,7 +125,8 @@ pub(crate) fn jump_flag_as_option(extra_args: &[String]) -> Vec<String> {
                 kept.push(flag);
                 continue;
             }
-            let attached = &flags[index + flag.len_utf8()..];
+            let attached =
+                flags.get(index..).and_then(|rest| rest.strip_prefix(flag)).unwrap_or_default();
             let value = if attached.is_empty() {
                 arguments.next().cloned()
             } else {
