@@ -3,7 +3,9 @@
 # round trip, 1.5 Mbit/s), before and after the chat and body lanes: `link_chat_bench` once per
 # cell and policy. Prints one "RESULT {json}" line per run.
 #
-#   scripts/chat-bench-matrix.sh [chat|up|media|video|sched] [RUNS]
+#   scripts/chat-bench-matrix.sh [chat|up|media|video|sched] [RUNS] [CELLS]
+#
+# CELLS: a regular expression; only the cells whose name matches run.
 #
 # chat:  the open chat's words (first word, lateness, gaps) alone, beside 8 busy chats, beside
 #        them and a 5 MB image, a 50 MB video, both, or a 600 KB list load.
@@ -15,6 +17,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 group="${1:-chat}"
 runs="${2:-3}"
+only="${3:-}"
 cargo build --release -p cmux-mobile-link --features testing --example link_chat_bench >&2
 bench=(cargo run -q --release -p cmux-mobile-link --features testing --example link_chat_bench --)
 link=(--row turn-tls --relay-rtt 300 --mbit 1.5)
@@ -23,6 +26,7 @@ ranks=on
 trap 'echo "EXIT $? group=$group"' EXIT
 run() {
   local cell="$1"; shift
+  if [[ -n "$only" && ! "$cell" =~ $only ]]; then return; fi
   for policy in "${policies[@]}"; do
     if [[ "$group" == video && "$policy" == after-main ]]; then continue; fi
     for ((i = 1; i <= runs; i++)); do
