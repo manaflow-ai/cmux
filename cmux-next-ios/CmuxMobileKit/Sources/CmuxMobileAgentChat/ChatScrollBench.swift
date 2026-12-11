@@ -161,6 +161,8 @@ final class ChatScrollBench: NSObject {
         /// nearest `place` of the band (0 its top, 1 its bottom) among the kinds tapped least so far.
         /// `close`: the one opened last, closed again.
         case toggle(place: CGFloat, close: Bool)
+        /// A slow drag toward older turns until a closed disclosure sits near `place` of the band.
+        case findToggle(place: CGFloat)
         /// A slow drag toward older turns until a code card cut short ("Show all N lines") shows.
         case findCapped
         /// A tap on that card's "Show all N lines".
@@ -188,6 +190,10 @@ final class ChatScrollBench: NSObject {
         var aboveWorst: CGFloat = 0, belowStep: CGFloat = 0
         var lastDrawn: CGFloat?
         var lastBelow: [String: CGFloat] = [:]
+        /// The largest one-frame step of the row or of a row under it: when, and what the list said then.
+        var stepAtMs = -1.0
+        var why = ""
+        var find = ""
     }
 
     private struct Step {
@@ -404,6 +410,8 @@ final class ChatScrollBench: NSObject {
     private var toggledKinds: [String: Int] = [:]
     private var openedKeys: [(key: String, id: String)] = []
     private var lastPinOff = 0.0
+    /// What the last find step came to (`findToggle`, `findCapped`).
+    private var lastFind = ""
     private static let plants = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_PLANT"] == "1"
     private var planted = false
     /// The list's seed, sizing and shift counters over the whole run, the open and the quiet steps too.
@@ -619,19 +627,23 @@ final class ChatScrollBench: NSObject {
                 func open(_ label: String, _ place: CGFloat) -> Step { Step(pass: name, name: "open" + label, drive: .toggle(place: place, close: false), seconds: 1.4) }
                 func close(_ label: String) -> Step { Step(pass: name, name: "close" + label, drive: .toggle(place: 0, close: true), seconds: 1.4) }
                 if index > 0 { steps += toNewest }
+                func find(_ place: CGFloat) -> [Step] { [quiet("find", .findToggle(place: place), 25), quiet("rest", .rest, 0.6)] }
                 // Following the newest row: each tap starts there.
                 for (n, place) in [0.8, 0.5, 0.2].enumerated() {
                     steps += [open("Following\(n + 1)", place), close("Following\(n + 1)")] + toNewest
                 }
-                // Reading a screen and a half above: four opened one after another (a line, then what
-                // it shows: tool rows, thoughts, groups), then closed, the last one first.
+                // Reading above: a disclosure near the top, the middle and the bottom of the screen, then
+                // one of what it showed (a tool row, a thought, a group), then both closed, the last first.
                 steps += [quiet("dragUp", .drag(velocity: -1.5 * screen / 0.8), 0.8), quiet("rest", .rest, 1)]
-                let places: [CGFloat] = [0.3, 0.5, 0.5, 0.7]
-                steps += places.enumerated().map { open("Above\($0.offset + 1)", $0.element) }
-                steps += places.indices.reversed().map { close("Above\($0 + 1)") }
+                for (n, place) in [0.15, 0.5, 0.85].enumerated() {
+                    steps += find(place)
+                    steps += [open("Above\(n + 1)", place), open("AboveInner\(n + 1)", min(0.9, place + 0.08)),
+                              close("AboveInner\(n + 1)"), close("Above\(n + 1)")]
+                }
                 // The same beside a turn that streams, and following it.
                 steps += [quiet("streamOn", .stream(on: true), 20), quiet("rest", .rest, 1.5)]
-                steps += [open("BesideStream1", 0.5), open("BesideStream2", 0.3), close("BesideStream2"), close("BesideStream1")]
+                steps += find(0.4)
+                steps += [open("BesideStream", 0.4), open("BesideStreamInner", 0.5), close("BesideStreamInner"), close("BesideStream")]
                 steps += toNewest
                 for n in 1...2 { steps += [open("FollowingStream\(n)", 0.4), close("FollowingStream\(n)")] + toNewest }
                 steps.append(quiet("streamOff", .stream(on: false), 0.2))
@@ -656,8 +668,13 @@ final class ChatScrollBench: NSObject {
                 steps += toNewest
                 steps.append(Step(pass: name, name: name == "foldturn" ? "followFold" : "followFine", drive: .rest, seconds: 30))
                 if name == "foldturn" {
-                    steps.append(quiet("dragUpABit", .drag(velocity: -0.3 * screen / 0.5), 0.5))
-                    steps.append(Step(pass: name, name: "readFold", drive: .rest, seconds: 30))
+                    // A reader a quarter of a screen above the newest row has the running turn's rows on
+                    // screen for a few seconds, until what streams pushes them under it.
+                    for n in 1...4 {
+                        steps += toNewest
+                        steps.append(quiet("dragUpABit", .drag(velocity: -0.25 * screen / 0.4), 0.4))
+                        steps.append(Step(pass: name, name: "readFold\(n)", drive: .rest, seconds: 8))
+                    }
                 }
                 steps.append(quiet("streamOff", .stream(on: false), 0.2))
                 steps.append(Step(pass: name, name: "restAfterStream", drive: .rest, seconds: 3))
@@ -1448,7 +1465,8 @@ final class ChatScrollBench: NSObject {
                     let wanted = offset + bandTop + (bandBottom - bandTop) * place
                     let open = Set(openedKeys.map(\.key))
                     let shown = list.benchDisclosures().filter { $0.y - offset > bandTop + 4 && $0.y - offset < bandBottom - 30 && !open.contains($0.key) }
-                    let nearest = shown.min { a, b in
+                    let around = shown.filter { abs($0.y - wanted) < 110 }
+                    let nearest = (around.isEmpty ? shown : around).min { a, b in
                         let tapsA = toggledKinds[Self.kind(of: a.key), default: 0], tapsB = toggledKinds[Self.kind(of: b.key), default: 0]
                         return tapsA != tapsB ? tapsA < tapsB : abs(a.y - wanted) < abs(b.y - wanted)
                     }
@@ -1459,9 +1477,20 @@ final class ChatScrollBench: NSObject {
                     }
                 }
                 if let pick, let row = rows.first(where: { $0.id == pick.id }) {
-                    beginWatch(row, among: rows, offset: offset, kind: Self.kind(of: pick.key), following: surface.following)
+                    beginWatch(row, among: rows, offset: offset, base: 0, kind: Self.kind(of: pick.key), following: surface.following)
                     watch?.route = list.benchToggle(pick.key, row: pick.id)
                 }
+            }
+        case .findToggle(let place):
+            if stepFrames == 0 { beginDrag(scrollView, list) }
+            let wanted = offset + bandTop + (bandBottom - bandTop) * place
+            let open = Set(openedKeys.map(\.key))
+            if list.benchDisclosures().contains(where: { !open.contains($0.key) && abs($0.y - wanted) < 70 }) {
+                lastFind = "found \(Int(elapsed * 1000))ms"
+                done = true
+            } else {
+                velocity = -700
+                if done { lastFind = "none" }
             }
         case .findCapped:
             if stepFrames == 0 { beginDrag(scrollView, list) }
@@ -1469,14 +1498,18 @@ final class ChatScrollBench: NSObject {
             // A card cut short whose top is in the upper half of the band.
             if list.benchCappedRows().contains(where: { $0.y - offset > bandTop + 20 && $0.y - offset < (bandTop + bandBottom) / 2 }) {
                 stats.reachedEdge = true
+                lastFind = "found \(Int(elapsed * 1000))ms"
                 done = true
             }
-            if done, stats.reachedEdge == nil { stats.reachedEdge = false }
+            if done, stats.reachedEdge == nil {
+                stats.reachedEdge = false
+                lastFind = "none"
+            }
         case .showAll:
             checksAnchors = false
             if stepFrames == 0, let card = list.benchCappedRows().first(where: { $0.y - offset > bandTop - 200 && $0.y - offset < bandBottom - 60 }),
                let row = rows.first(where: { $0.id == card.id }) {
-                beginWatch(row, among: rows, offset: offset, kind: "code", following: surface.following)
+                beginWatch(row, among: rows, offset: offset, base: 0, kind: "code", following: surface.following)
                 watch?.route = list.benchShowAll(card.id) ? "native" : "none"
             }
         case .zoom, .rotate:
@@ -1484,9 +1517,7 @@ final class ChatScrollBench: NSObject {
             if stepFrames == 0 {
                 // The reader's row: the first that starts under the header.
                 if let reader = rows.filter({ $0.frame.minY - offset >= bandTop - 0.5 }).min(by: { $0.frame.minY < $1.frame.minY }) {
-                    beginWatch(reader, among: rows, offset: offset, kind: "reader", following: surface.following)
-                    watch?.y0 -= bandTop
-                    watch?.aboveY0 -= bandTop
+                    beginWatch(reader, among: rows, offset: offset, base: bandTop, kind: "reader", following: surface.following)
                 }
                 if case .zoom(let to) = step.drive { port.setZoomStep(to) }
                 if case .rotate(let landscape) = step.drive {
@@ -1547,11 +1578,17 @@ final class ChatScrollBench: NSObject {
         String(key.prefix { $0 != "-" }.prefix(16))
     }
 
-    /// Starts watching `row` (`Watch`), with the row above it.
-    private func beginWatch(_ row: VisibleRow, among rows: [VisibleRow], offset: CGFloat, kind: String, following: Bool) {
+    /// Starts watching `row` (`Watch`), with the row above it and the rows under it. `base`: the
+    /// screen place its y is counted from.
+    private func beginWatch(_ row: VisibleRow, among rows: [VisibleRow], offset: CGFloat, base: CGFloat, kind: String, following: Bool) {
         let above = rows.filter { $0.frame.minY < row.frame.minY - 0.5 }.max { $0.frame.minY < $1.frame.minY }
-        watch = Watch(id: row.id, y0: row.frame.minY - offset, aboveID: above?.id, aboveY0: (above?.frame.minY ?? 0) - offset,
-                      kind: kind, height0: row.frame.height, following0: following)
+        var watched = Watch(id: row.id, y0: row.frame.minY - offset - base, aboveID: above?.id, aboveY0: (above?.frame.minY ?? 0) - offset - base,
+                            kind: kind, height0: row.frame.height, following0: following)
+        watched.lastDrawn = watched.y0
+        for other in rows where other.frame.minY > row.frame.minY { watched.lastBelow[other.id] = other.frame.minY - offset - base }
+        watched.find = lastFind
+        lastFind = ""
+        watch = watched
     }
 
     /// One frame of the watched row: its place as laid out and as drawn against where it began, the
@@ -1573,7 +1610,11 @@ final class ChatScrollBench: NSObject {
         func drawn(_ cell: UICollectionViewCell) -> CGFloat { (cell.layer.presentation() ?? cell.layer).frame.minY - drawnOffset - base }
         let drawnY = drawn(cell)
         watched.drawnWorst = max(watched.drawnWorst, abs(drawnY - watched.y0))
-        if let before = watched.lastDrawn { watched.lineStep = max(watched.lineStep, abs(drawnY - before)) }
+        var step: CGFloat = 0
+        if let before = watched.lastDrawn {
+            step = abs(drawnY - before)
+            watched.lineStep = max(watched.lineStep, step)
+        }
         watched.lastDrawn = drawnY
         if let aboveID = watched.aboveID, let above = list.cell(for: aboveID) {
             watched.aboveWorst = max(watched.aboveWorst, abs(drawn(above) - watched.aboveY0))
@@ -1583,9 +1624,16 @@ final class ChatScrollBench: NSObject {
             guard let other = list.cell(for: id), other.frame.minY > cell.frame.minY else { continue }
             let at = drawn(other)
             below[id] = at
-            if let before = watched.lastBelow[id] { watched.belowStep = max(watched.belowStep, abs(at - before)) }
+            if let before = watched.lastBelow[id] {
+                step = max(step, abs(at - before))
+                watched.belowStep = max(watched.belowStep, abs(at - before))
+            }
         }
         watched.lastBelow = below
+        if step > 20, step >= max(watched.lineStep, watched.belowStep) - 0.01 {
+            watched.stepAtMs = (CACurrentMediaTime() - stepStart) * 1000
+            watched.why = ChatShiftRecorder.recentCauses()
+        }
     }
 
     /// How the rows as drawn moved since the last frame (a row on screen in both): counted in the step's
@@ -2010,7 +2058,13 @@ final class ChatScrollBench: NSObject {
                         "belowStepPt": num(Double(watched.belowStep), 1), "frames": watched.frames, "lost": watched.lostFrames,
                         "height0": num(Double(watched.height0), 1), "height1": num(Double(list.cell(for: watched.id)?.frame.height ?? 0), 1),
                         "following0": watched.following0, "following1": port.surface?.following ?? false]
+                if watched.stepAtMs >= 0 {
+                    seen["stepAtMs"] = num(watched.stepAtMs, 0)
+                    seen["why"] = String(watched.why.prefix(220))
+                }
+                if !watched.find.isEmpty { seen["find"] = watched.find }
             }
+            if watch == nil, !lastFind.isEmpty { seen["find"] = lastFind }
             if case .rotate = step.drive, let refused = Self.rotateRefused { seen["refused"] = String(refused.prefix(160)) }
             if let view = port.scrollView { seen["screen"] = "\(Int(view.bounds.width))x\(Int(view.bounds.height))" }
             line["watch"] = seen

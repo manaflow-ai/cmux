@@ -95,6 +95,13 @@ final class ChatShiftRecorder {
         current.note(text(), readerAsked: readerAsked)
     }
 
+    /// What was noted in the last half second, newest first (the scroll bench's report of a move it saw).
+    static func recentCauses() -> String {
+        guard let current else { return "" }
+        let now = CACurrentMediaTime()
+        return current.causes.reversed().filter { now - $0.time < 0.5 }.map(\.text).joined(separator: ",")
+    }
+
     /// The scroll bench is about to move the offset by `delta`, as a finger or a fling would have.
     static func driven(by delta: CGFloat) {
         guard let current else { return }

@@ -76,5 +76,6 @@ extension DevSwitches {
         .chatComposerLayout,
         .shellTabBarApply,
         .chatLateRows,
+        .chatDiscloseRows,
     ]
 }
