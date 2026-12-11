@@ -772,6 +772,11 @@ const ownedAt = (phases: TimedPhases) =>
  */
 const admitOf = Effect.map(FiberRef.get(UpstreamTime), (tally) => tally?.steps?.["admit"]);
 
+/** The queue the start's slot came from (UpstreamTally.admission), as vm_start fields; none without a queue. */
+const admissionOf = Effect.map(FiberRef.get(UpstreamTime), (tally) => tally?.admission === undefined ? {} : {
+  admitInFlight: tally.admission.inFlight, admitQueued: tally.admission.queued, admitQueueMs: tally.admission.queueMs,
+});
+
 /**
  * RFD 0250, paused-VM address release (cmux-platform#2854): the cron detaches a long-paused mesh VM from its private
  * network so it holds no address, and the live mesh member row keeps its network and address. Before a start or resume
@@ -872,14 +877,14 @@ const timedStart = <A, E, R>(route: "start" | "resume", run: (phases: TimedPhase
   Effect.flatMap(Clock.currentTimeMillis, (entered) => {
     const phases: TimedPhases = { enteredAt: entered };
     return run(phases).pipe(Effect.onExit((exit) => "startMs" in phases
-      ? Effect.flatMap(Effect.zip(Clock.currentTimeMillis, admitOf), ([at, admit]) => logTimedEvent("vm_start", {
+      ? Effect.flatMap(Effect.all([Clock.currentTimeMillis, admitOf, admissionOf]), ([at, admit, admission]) => logTimedEvent("vm_start", {
           vmId: phases["vmId"] ?? null, route, ok: Exit.isSuccess(exit), stateBefore: phases["stateBefore"] ?? null, stateAfter: phases["stateAfter"] ?? null,
           ...("readMs" in phases ? { readMs: phases["readMs"] } : {}),
           ...("reattachMs" in phases ? { reattachMs: phases["reattachMs"] } : {}),
           ...("ownMs" in phases ? { ownMs: phases["ownMs"] } : {}), ...("gateMs" in phases ? { gateMs: phases["gateMs"] } : {}),
           ...("rateMs" in phases ? { rateMs: phases["rateMs"] } : {}), ...("ownReadMs" in phases ? { ownReadMs: phases["ownReadMs"] } : {}),
           ...("dbConnectMs" in phases ? { dbConnectMs: phases["dbConnectMs"] } : {}),
-          ...(admit === undefined ? {} : { admitMs: Math.round(admit) }),
+          ...(admit === undefined ? {} : { admitMs: Math.round(admit) }), ...admission,
           startMs: phases["startMs"], totalMs: at - entered,
         }))
       : Effect.void));
