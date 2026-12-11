@@ -7,7 +7,7 @@ struct CmuxPhoneDriverHost: App {
         WindowGroup {
             VStack(spacing: 12) {
                 Image(systemName: "iphone.radiowaves.left.and.right").font(.largeTitle)
-                Text("cmux Driver").font(.headline)
+                Text("cmux iPhone Use").font(.headline)
                 Text("Lets cmux on your Mac see and use this iPhone while it is connected by cable. You can delete this app any time; cmux installs it again when you ask it to drive this iPhone.")
                     .font(.footnote).multilineTextAlignment(.center).foregroundStyle(.secondary)
             }

@@ -20,6 +20,11 @@ cmux-next-ios/PhoneDriverRunner/scripts/build.sh --host aziz-other-macbook --dev
 cmux-next-ios/PhoneDriverRunner/scripts/run.sh <path printed by build.sh> <UDID>
 ```
 
+On the phone both apps carry the cmux icon in an iPhone with a touch (`AppIcon.icon`, Icon Composer: light,
+dark, clear and tinted): the host app is "cmux iPhone Use" and the runner, the one that runs while cmux drives
+the phone, "iPhone Use". Xcode makes the runner from its stock XCTRunner template, so `scripts/brand_runner.py`
+copies the host's compiled icon and sets the name before `sign.py` signs it. Bundle ids are unchanged.
+
 ## One-time setup on a phone
 
 What `readiness` reports, in order (each a sentence in `Localizable.xcstrings`):
