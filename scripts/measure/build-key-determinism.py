@@ -86,7 +86,10 @@ def digest_env(name, value, rs):
     if value is None:
         return None
     if name in PATH_ENV_NAMES or name.endswith(("_DIR", "_PATH", "_LINKER")):
-        value = norm_path(value, rs)
+        if name.endswith("_PATH") and os.pathsep in value:
+            value = os.pathsep.join(norm_path(part, rs) for part in value.split(os.pathsep))
+        else:
+            value = norm_path(value, rs)
     return sha(value.encode())
 
 
@@ -130,6 +133,51 @@ def toolchain_receipt(rs, wrapper, env):
         "wrapper": executable_identity(wrapper, rs),
         "cache": cache,
     }
+
+
+def valid_toolchain_receipt(receipt):
+    if not isinstance(receipt, dict) or receipt.get("schema") != CAPTURE_SCHEMA:
+        return False
+    required = {
+        "compiler": {"identity", "version", "version_sha"},
+        "toolchain": {"rustup_toolchain"},
+        "sysroot": {"path", "path_sha"},
+        "sdk": {"path", "path_sha", "version"},
+        "linker": {"value", "sha", "env"},
+        "wrapper": {"path", "sha"},
+        "cache": None,
+    }
+    if not isinstance(receipt.get("target"), str):
+        return False
+    for name, fields in required.items():
+        value = receipt.get(name)
+        if fields is None:
+            if not isinstance(value, dict):
+                return False
+            continue
+        if not isinstance(value, dict) or not fields.issubset(value):
+            return False
+    identity = receipt["compiler"]["identity"]
+    if not isinstance(identity, dict) or not {"path", "sha"}.issubset(identity):
+        return False
+    for section, fields in (("sysroot", ("path", "path_sha")), ("sdk", ("path", "path_sha")), ("wrapper", ("path", "sha"))):
+        if any(not isinstance(receipt[section].get(field), (str, type(None))) for field in fields):
+            return False
+    if not isinstance(receipt["linker"].get("env"), dict) or any(
+        not isinstance(key, str) or not isinstance(value, str) for key, value in receipt["linker"]["env"].items()
+    ):
+        return False
+    if not isinstance(receipt["cache"], dict) or any(
+        not isinstance(key, str) or not isinstance(value, (str, type(None))) for key, value in receipt["cache"].items()
+    ):
+        return False
+    return (
+        all(isinstance(identity.get(field), (str, type(None))) for field in ("path", "sha"))
+        and all(isinstance(receipt["compiler"].get(field), (str, type(None))) for field in ("version", "version_sha"))
+        and isinstance(receipt["toolchain"].get("rustup_toolchain"), (str, type(None)))
+        and all(isinstance(receipt["sdk"].get(field), (str, type(None))) for field in ("version",))
+        and all(isinstance(receipt["linker"].get(field), (str, type(None))) for field in ("value", "sha"))
+    )
 
 
 def parse_depinfo(path: Path):
@@ -220,7 +268,10 @@ def wrap(argv):
         capture = {}
         incomplete.append("toolchain-receipt-missing")
     capture = dict(capture)
-    capture.update({"schema": CAPTURE_SCHEMA, "target": a.get("--target", "host"), "linker": linker_identity(args, rs)})
+    linker = linker_identity(args, rs)
+    base_linker = capture.get("linker")
+    linker["env"] = base_linker.get("env", {}) if isinstance(base_linker, dict) else {}
+    capture.update({"schema": CAPTURE_SCHEMA, "target": a.get("--target", "host"), "linker": linker})
     parts = {"args": args_n, "env": env_n, "srcs": srcs, "externs": ext_bytes,
              "cwd": norm_path(os.getcwd(), rs), "toolchain": capture}
     outs, out_paths = {}, []
@@ -270,29 +321,58 @@ def load(path):
         missing = [field for field in CAPTURE_FIELDS if field not in r]
         if missing:
             raise CaptureError(f"capture record incomplete: {capture_path}:{lineno}: missing {','.join(missing)}")
-        if r["capture_schema"] != CAPTURE_SCHEMA:
+        if not isinstance(r["capture_schema"], int) or r["capture_schema"] != CAPTURE_SCHEMA:
             raise CaptureError(f"capture schema mismatch: {capture_path}:{lineno}: {r['capture_schema']}")
         unit = r["unit"]
         if not isinstance(unit, str) or not unit:
             raise CaptureError(f"capture unit missing: {capture_path}:{lineno}")
         if unit in units:
             raise CaptureError(f"capture duplicate unit: {capture_path}:{lineno}: {unit}")
+        for name in ("key", "bkey"):
+            if not isinstance(r[name], str) or not r[name]:
+                raise CaptureError(f"capture {name} malformed: {capture_path}:{lineno}: {unit}")
+        if not isinstance(r["comp"], dict) or any(not isinstance(name, str) or not isinstance(value, str) for name, value in r["comp"].items()):
+            raise CaptureError(f"capture component hashes malformed: {capture_path}:{lineno}: {unit}")
+        if isinstance(r["secs"], bool) or not isinstance(r["secs"], (int, float)) or r["secs"] < 0:
+            raise CaptureError(f"capture duration malformed: {capture_path}:{lineno}: {unit}")
         if not isinstance(r["parts"], dict) or not isinstance(r["parts"].get("toolchain"), dict):
             raise CaptureError(f"capture toolchain missing: {capture_path}:{lineno}: {unit}")
+        if not valid_toolchain_receipt(r["parts"]["toolchain"]):
+            raise CaptureError(f"capture toolchain invalid: {capture_path}:{lineno}: {unit}")
         required_parts = {"args", "env", "srcs", "externs", "cwd", "toolchain"}
         if not required_parts.issubset(r["parts"]):
             missing_parts = sorted(required_parts - set(r["parts"]))
             raise CaptureError(f"capture parts incomplete: {capture_path}:{lineno}: {','.join(missing_parts)}")
         if not isinstance(r["parts"]["args"], list) or any(not isinstance(value, str) for value in r["parts"]["args"]):
             raise CaptureError(f"capture args malformed: {capture_path}:{lineno}: {unit}")
+        if not isinstance(r["parts"]["cwd"], str):
+            raise CaptureError(f"capture cwd malformed: {capture_path}:{lineno}: {unit}")
         for name in ("env", "srcs", "externs"):
             if not isinstance(r["parts"][name], dict):
                 raise CaptureError(f"capture {name} malformed: {capture_path}:{lineno}: {unit}")
-        if not isinstance(r["out_paths"], list) or not isinstance(r["outs"], dict):
+            if any(not isinstance(key, str) for key in r["parts"][name]):
+                raise CaptureError(f"capture {name} keys malformed: {capture_path}:{lineno}: {unit}")
+            if name == "env":
+                valid_values = all(value is None or isinstance(value, str) for value in r["parts"][name].values())
+            else:
+                valid_values = all(isinstance(value, str) for value in r["parts"][name].values())
+            if not valid_values:
+                raise CaptureError(f"capture {name} values malformed: {capture_path}:{lineno}: {unit}")
+        expected_comp = {name: sha(json.dumps(value, sort_keys=True).encode()) for name, value in r["parts"].items()}
+        expected_key = sha(json.dumps(r["parts"], sort_keys=True).encode())
+        if r["comp"] != expected_comp or r["key"] != expected_key or r["bkey"] != expected_key:
+            raise CaptureError(f"capture key hashes do not match parts: {capture_path}:{lineno}: {unit}")
+        if not isinstance(r["out_paths"], list) or any(not isinstance(path, str) or not path for path in r["out_paths"]):
             raise CaptureError(f"capture output fields malformed: {capture_path}:{lineno}: {unit}")
+        if not isinstance(r["outs"], dict) or any(
+            not isinstance(path, str) or not path or not isinstance(value, str) for path, value in r["outs"].items()
+        ):
+            raise CaptureError(f"capture output hashes malformed: {capture_path}:{lineno}: {unit}")
         if not r["out_paths"] or not r["outs"]:
             raise CaptureError(f"capture output missing: {capture_path}:{lineno}: {unit}")
-        if not isinstance(r["incomplete"], list):
+        if {Path(path).name for path in r["out_paths"]} != set(r["outs"]):
+            raise CaptureError(f"capture outputs do not match paths: {capture_path}:{lineno}: {unit}")
+        if not isinstance(r["incomplete"], list) or any(not isinstance(reason, str) or not reason for reason in r["incomplete"]):
             raise CaptureError(f"capture incomplete reasons malformed: {capture_path}:{lineno}: {unit}")
         units[unit] = r
     if not units:
@@ -378,10 +458,11 @@ def compare(a, b):
     hit_secs = sum(r.get("secs", 0) for u, r in b_rows.items() if u in a_rows and a_rows[u]["key"] == r["key"])
     all_rows = list(a_rows.values()) + list(b_rows.values())
     incomplete = sorted({reason for row in all_rows for reason in row.get("incomplete", [])})
-    metadata = {json.dumps(row.get("parts", {}).get("toolchain"), sort_keys=True) for row in a_rows.values()}
-    metadata_b = {json.dumps(row.get("parts", {}).get("toolchain"), sort_keys=True) for row in b_rows.values()}
-    metadata_consistent = len(metadata) == 1 and len(metadata_b) == 1
-    metadata_match = metadata_consistent and metadata == metadata_b
+    metadata_consistent = all(valid_toolchain_receipt(row["parts"]["toolchain"]) for row in all_rows)
+    common_units = set(a_rows) & set(b_rows)
+    metadata_match = metadata_consistent and all(
+        a_rows[unit]["parts"]["toolchain"] == b_rows[unit]["parts"]["toolchain"] for unit in common_units
+    )
     same_units = set(a_rows) == set(b_rows)
     proof = {"nonempty": bool(a_rows and b_rows), "same_units": same_units, "metadata_match": metadata_match,
              "metadata_consistent": metadata_consistent, "complete": not incomplete, "no_misses": not miss,
@@ -465,6 +546,9 @@ def run(opts):
             for c in opts["carry"].split(","):
                 sh(["git", "-C", str(tree), "-c", "user.name=bkd", "-c", "user.email=bkd@localhost",
                     "cherry-pick", "--no-commit", c])
+            # A carried commit may move a gitlink. Refresh submodules after the cherry-pick so the
+            # capture measures the carried source pin rather than the pre-carry checkout.
+            populate_submodules(root, tree)
         if v == "edit":
             with open(tree / edit, "a") as f:
                 f.write("\n// build-key-determinism one-file edit\n")
@@ -530,7 +614,11 @@ def main():
     for arg in sys.argv[1:]:
         k, _, v = arg.partition("=")
         opts[k] = v
-    return run(opts)
+    try:
+        return run(opts)
+    except CaptureError as exc:
+        print(f"BKD-ERROR {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":
