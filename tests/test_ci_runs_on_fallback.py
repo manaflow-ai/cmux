@@ -441,21 +441,31 @@ def ungated_role_labels(expression: str, gated: bool = False) -> list[str]:
     return found
 
 
+def _main_file(path: str) -> str | None:
+    """PATH as cmux main has it: this tree's copy on main, else `git show origin/main:PATH`; None when unreadable."""
+    import subprocess
+    shown = subprocess.run(["git", "-C", str(ROOT), "show", f"origin/main:{path}"],
+                           capture_output=True, text=True, check=False)
+    return shown.stdout if shown.returncode == 0 else None
+
+
 def rescued_paths() -> set[str]:
-    """The workflows ci-owned-pool-rescue.yml watches: a queue on an owned label there is re-dispatched.
+    """The workflows the owned-pool rescue acts on, plus those it leaves to a person with a recorded reason.
 
     The rescue runs from main's copy (a scheduled workflow runs from the default branch); feat-cmux-next carries none
-    since ci-v2 R4, so this reads main's. Skips when main is not fetched here."""
-    if RESCUE.is_file():
-        text = RESCUE.read_text(encoding="utf-8")
-    else:
-        import subprocess
-        shown = subprocess.run(["git", "-C", str(ROOT), "show", f"origin/main:.github/workflows/{RESCUE.name}"],
-                               capture_output=True, text=True, check=False)
-        if shown.returncode != 0:
-            raise unittest.SkipTest(f"main's {RESCUE.name} is not readable here (origin/main not fetched)")
-        text = shown.stdout
-    return set(str(yaml.safe_load(text)["env"]["SOURCE_WORKFLOW_PATHS"]).split())
+    since ci-v2 R4, so this reads main's. ci-owned-pool-rescue.yml's SOURCE_WORKFLOW_PATHS names only its
+    `workflow_run` sources; the sweeper also watches every workflow in owned_pool_rescue.WATCHED_WORKFLOW_PATHS, the
+    list tests/test_ci_owned_pool_sources.py holds to every workflow owned_pool_sources.py finds taking an owned label,
+    so a new workflow cannot slip through. UNRESCUED_WORKFLOW_PATHS entries each carry why no rescue moves them (main's
+    stable-next tick restarts a stuck run, a release step a person re-runs). Skips when main is not fetched here."""
+    import owned_pool_sources
+    text = RESCUE.read_text(encoding="utf-8") if RESCUE.is_file() else _main_file(f".github/workflows/{RESCUE.name}")
+    script = _main_file(owned_pool_sources.RESCUE_SCRIPT)
+    if text is None or script is None:
+        raise unittest.SkipTest(f"main's {RESCUE.name} or {owned_pool_sources.RESCUE_SCRIPT} is not readable here "
+                                "(origin/main not fetched)")
+    return (set(str(yaml.safe_load(text)["env"]["SOURCE_WORKFLOW_PATHS"]).split())
+            | owned_pool_sources.watched_paths(script) | owned_pool_sources.unrescued_paths(script))
 
 
 def role_label_problems(path: str, text: str, rescued: set[str]) -> list[str]:
@@ -487,7 +497,8 @@ def role_label_problems(path: str, text: str, rescued: set[str]) -> list[str]:
         found += [f"{label} is taken on every attempt, so a re-run queues on it again"
                   for label in ungated_role_labels(expression)]
     if path not in rescued:
-        found.append(f"{labels[0]} is not watched by ci-owned-pool-rescue.yml")
+        found.append(f"{labels[0]} is not watched by ci-owned-pool-rescue.yml (main's owned_pool_rescue.py "
+                     "WATCHED_WORKFLOW_PATHS, or UNRESCUED_WORKFLOW_PATHS with its reason)")
     for placement in dict.fromkeys(ROLE_OUTPUT.findall(text)):
         if f"needs.{placement}.outputs.gui_overflow" not in text:
             found.append(f"reads needs.{placement}'s gui route without its gui_overflow")
@@ -961,6 +972,19 @@ class RunsOnFallbackTests(unittest.TestCase):
         self.assertLess(deferred, legacy)
         self.assertIn(".github/workflows/cmux-next.yml", rescued_paths())
         self.assertNotIn("needs.macos-placement.outputs", fast["if"])
+
+    def test_the_rescue_list_is_the_sweepers_not_only_its_workflow_run_sources(self) -> None:
+        rescued = rescued_paths()
+        # A side workflow only the sweeper watches (owned_pool_rescue.SIDE_WORKFLOW_PATHS on main) counts.
+        self.assertIn(".github/workflows/cloud-chat-proof.yml", rescued)
+        self.assertIn(".github/workflows/cmux-next.yml", rescued)
+        # A workflow on neither of main's lists is still named.
+        here = ".github/workflows/never-listed.yml"
+        self.assertNotIn(here, rescued)
+        self.assertIn("mac-gui is not watched by ci-owned-pool-rescue.yml (main's owned_pool_rescue.py "
+                      "WATCHED_WORKFLOW_PATHS, or UNRESCUED_WORKFLOW_PATHS with its reason)",
+                      role_label_problems(here, "${{ github.run_attempt == 1 && 'mac-gui' || 'blacksmith-6vcpu-macos-26' }}",
+                                          rescued))
 
     def test_the_role_label_rule_catches_what_it_is_for(self) -> None:
         here = ".github/workflows/x.yml"
