@@ -34,6 +34,7 @@ use super::{
     AgentTransfers, BundleFiles, CALL_TIMEOUT, Failure, MAX_MOVES, Move, Refusal, SurfaceId,
     guard_for, host_gate, is_plain_id, lock, tab_session, vm_word,
 };
+use super::AgentTransfersReceiveExt as _;
 use crate::agent_transfer_state::{HistoryLater, Owed, Prefix, Stage};
 use crate::mux::Mux;
 use crate::panic_free::JsonFields;
