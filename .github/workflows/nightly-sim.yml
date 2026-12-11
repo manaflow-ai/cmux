@@ -4,8 +4,8 @@ name: nightly-sim
 # can iterate without needing a true nightly run to deal with things?"
 # Walks nightly.yml's job graph for each scenario in scripts/nightly-sim/scenarios (the real decide step and leave-slot
 # scripts, gh/curl/signer stubbed) and lints its needs, outputs, step ids and the scripts its steps start. Linux, no
-# token, seconds. Iterate locally: scripts/nightly-sim/README.md. It tests this pull request's own tree, so it reads no
-# cmux-infra overlay.
+# token, seconds. Iterate locally: scripts/nightly-sim/README.md. It tests this pull request's own tree with ci-stable's
+# scripts/ci laid over it, as nightly.yml runs (RFD 0284): a step script that moved to cmux-infra is in the tree here.
 on:
   pull_request:
     branches: [feat-cmux-next]
@@ -76,6 +76,7 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+
       - name: Set up Node (the decide harness)
         timeout-minutes: 3
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
