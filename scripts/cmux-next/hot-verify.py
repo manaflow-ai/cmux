@@ -167,9 +167,12 @@ RULES_SPARSE = ["/scripts/ci/", "/scripts/cmux-next/", "/cmux-tui/Cargo.toml", "
 RULES_KEEP = 2
 # A head's webviews checkout for a dev server: everything but the large folders no bundle imports (as
 # hot-apply.py's web key), then the inputs web-bundle-key.py names outside them.
-# Of cmux-tui/crates/, the crate bun install builds to wasm (gen-github-refs-wasm.mjs; seed_github_refs_wasm).
-WEB_SPARSE = ["/*", "!/cmux-next-ios/", "!/web/", "!/cmux-tui/crates/", "/cmux-tui/crates/cmux-github-refs/",
-              "!/ghostty/", "!/ghostty-next/"]
+# cmux-tui/crates/ stays in: `bun run dev` runs protocol:codegen, whose gen-github-refs-wasm.mjs (cmux#79065)
+# cargo-builds cmux-github-refs, and cargo loads every member of the cmux-tui workspace first. Without the
+# crates every look's dev server died in codegen with no frame (cmux#75115's looks, 2026-12-10: "script
+# protocol:codegen exited with code 1"). Cost: +236 MB on a 784 MB tree, 4.6 s build. That keeps the crate
+# bun install builds to wasm too (gen-github-refs-wasm.mjs; seed_github_refs_wasm, cmux#79858).
+WEB_SPARSE = ["/*", "!/cmux-next-ios/", "!/web/", "!/ghostty/", "!/ghostty-next/"]
 # Bounds, in seconds.
 GIT_SECONDS = 600
 LAUNCH_SECONDS = 120
@@ -2155,8 +2158,10 @@ def seed_github_refs_wasm(tree: Path, run=subprocess.run) -> None:
         env = {**os.environ, **GITHUB_REFS_PROFILE, "CARGO_TARGET_DIR": str(target)}
         triple = "wasm32-unknown-unknown"
         if shutil.which("rustup"):
-            run(["rustup", "target", "add", triple], cwd=scratch, env=env, capture_output=True, text=True,
-                timeout=APPLY_SECONDS)
+            # The helper reads the installed list first: a target already there reaches no network.
+            helper = Path(__file__).resolve().parents[2] / "scripts/lib/rust-targets.sh"
+            run(["bash", "-c", 'source "$1" && ensure_rust_targets "$2"', "_", str(helper), triple],
+                cwd=scratch, env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
         done = run(["cargo", "build", "--manifest-path", str(scratch / "Cargo.toml"), "--release", "--target", triple],
                    cwd=scratch, env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
         if done.returncode != 0:
@@ -3800,6 +3805,19 @@ FLEET_APP_REASONS = {
     "Rust the app links (FFI), in the commits the app lacks",
     "Rust the app links (FFI): the app's release is not the change's",
 }
+# Committed files a generator writes whose bytes CI holds equal to a fresh run of it: the same list as cmux/ui-proof's
+# (scripts/ci/ui_proof_verdict.py CHECKED_OUTPUTS, from manaflow-ai/cmux-infra#3563; this engine can run as an export
+# of scripts/cmux-next without scripts/ci, so it keeps its own copy and scripts/cmux-next/tests/test_hot_verify.py
+# holds the two equal wherever both are read). The complete fleet app builds the head and bundles them (the inspector
+# page: build-web-bundles.sh, then optchat-chief's build.rs compiles it in), so a look can run. cmux#78596
+# (2026-12-09) regenerated the inspector page alone, planned `Swift, resources or manifests`, and --record refused.
+CHECKED_OUTPUTS = ("Native/OptChat/optchat-chief/inspector/index.html",)
+
+
+def checked_output(path: str) -> bool:
+    return path in CHECKED_OUTPUTS
+
+
 # A package manifest builds in the complete app like its sources.
 PACKAGE_MANIFESTS = ("Package.swift", "Package.resolved")
 
@@ -3809,7 +3827,7 @@ def can_build_swift_app(planned: dict) -> bool:
     (build_swift_app), not layers swapped into NIGHTLY's copy.
 
     It carries the head's Swift, package manifests, strings, the data files it bundles from Resources/
-    (bundled_resource), the helpers it builds from Native/ (helper_source), its bundled helpers and daemon from the head's cmux-tui, its web and its own app FFI
+    (bundled_resource), the checked generator outputs it compiles in (CHECKED_OUTPUTS), the helpers it builds from Native/ (helper_source), its bundled helpers and daemon from the head's cmux-tui, its web and its own app FFI
     (FLEET_APP_REASONS). Info.plist, entitlements and scripts under Resources/ change what the app is (cmux#63968) and
     unrelated history has no NIGHTLY before: those remain an explicit build-required result.
     """
@@ -3826,7 +3844,7 @@ def can_build_swift_app(planned: dict) -> bool:
     # crate, so Cargo.lock) planned that reason beside Swift and was refused a build, so it could get no look.
     return all(paths and all(True if reason in FLEET_APP_REASONS else copy(path) if reason == "strings"
                              else (swift(path) or bundled_resource(path) or helper_source(path) or manifest(path)
-                                   or web_bundle_output(path) or app_package(path))
+                                   or web_bundle_output(path) or app_package(path) or checked_output(path))
                              for path in paths)
                for reason, paths in build.items())
 
