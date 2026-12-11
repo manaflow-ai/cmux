@@ -756,6 +756,8 @@ install_zig_with_sudo() {
     # Root's (0:0 on Linux and macOS), as `sudo cp -R` left it. Every call takes -n: one that
     # would ask a password fails at once rather than waiting on a terminal the job has not got.
     sudo -n chown -R 0:0 "$staged"
+    # Every runner user on this host reads the shared tree (slots may run as different users).
+    sudo -n chmod -R a+rX "$staged"
     if [ -e "$install_root" ] && ! zig_tree_is_complete "$install_root"; then
       local aside="${install_root}.broken.$$"
       if sudo_rename_into_place "$install_root" "$aside"; then
