@@ -716,14 +716,13 @@ impl SignalingClient {
             // The writer waits on the queue, not on the socket: stop it, so
             // it releases the socket's write half.
             pinger.close();
-            *shared.closed.lock().unwrap_or_else(PoisonError::into_inner) = Some(reason.clone());
-            let sessions: Vec<_> = shared
-                .sessions
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .drain()
-                .map(|(_, tx)| tx)
-                .collect();
+            // Hold `sessions` while marking `closed` so a concurrent `subscribe()` cannot
+            // register a receiver after this drain and miss its disconnect notification.
+            let sessions: Vec<_> = {
+                let mut sessions = shared.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+                *shared.closed.lock().unwrap_or_else(PoisonError::into_inner) = Some(reason.clone());
+                sessions.drain().map(|(_, tx)| tx).collect()
+            };
             for tx in sessions {
                 let _ = tx.send(SessionEvent::Disconnected);
             }
@@ -821,10 +820,12 @@ impl SignalingClient {
     /// returned receiver.
     pub fn subscribe(&self, session_id: &str) -> mpsc::UnboundedReceiver<SessionEvent> {
         let (tx, rx) = mpsc::unbounded_channel();
-        if self.closed_reason().is_some() {
+        let mut sessions = self.shared.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.shared.closed.lock().unwrap_or_else(PoisonError::into_inner).is_some() {
             let _ = tx.send(SessionEvent::Disconnected);
+        } else {
+            sessions.insert(session_id.to_owned(), tx);
         }
-        self.shared.sessions.lock().unwrap_or_else(PoisonError::into_inner).insert(session_id.to_owned(), tx);
         rx
     }
 
@@ -1100,6 +1101,21 @@ mod tests {
             quiet: std::sync::atomic::AtomicBool::new(false),
         };
         (shared, rx)
+    }
+
+    #[test]
+    fn subscribing_after_close_gets_disconnect_without_registering_a_session() {
+        let (mut shared, _events) = shared_for_test();
+        *shared.closed.lock().unwrap() = Some("socket closed".into());
+        let client = SignalingClient {
+            shared: Arc::new(shared),
+            incoming: Arc::new(tokio::sync::Mutex::new(mpsc::unbounded_channel().1)),
+            mailbox: Arc::new(tokio::sync::Mutex::new(mpsc::unbounded_channel().1)),
+        };
+
+        let mut events = client.subscribe("session");
+        assert!(matches!(events.try_recv(), Ok(SessionEvent::Disconnected)));
+        assert!(client.shared.sessions.lock().unwrap().is_empty());
     }
 
     #[test]
