@@ -5,7 +5,8 @@ normal in-app update installs the cmux-next release candidate. Nobody else is af
 feed is not touched, and no shipped build reads the test feed.
 
 Test feed: `https://github.com/manaflow-ai/cmux-next-handoff-test/releases/latest/download/appcast.xml`
-(release `rc9-b116`: cmux-next 1.0.0, build 116, Developer ID signed and notarized; Apple silicon only).
+(the newest release candidate; `rc9-b116` was cmux-next 1.0.0, build 116, Developer ID signed and notarized;
+Apple silicon only). Cut a new one with [release candidates](release-candidates.md).
 
 ## Switch on
 
@@ -37,7 +38,7 @@ work, and macOS may ask once for keychain access or a permission. Your data is n
 
 ## What to check after the update
 
-1. About cmux shows version 1.0.0 (build 116). The app is still `/Applications/cmux.app`.
+1. About cmux shows the RC's version and build (`rc<N>-b<build>`; RC 9 was 1.0.0, build 116). The app is still `/Applications/cmux.app`.
 2. cmux asks "Import your classic cmux workspaces?" with the count of workspaces and browser tabs. After
    Import, a toast says "Workspaces from classic cmux are open." Check your windows, workspaces, groups
    (name, color, collapsed), pins, colors, splits and tab names; terminals open in their folders.

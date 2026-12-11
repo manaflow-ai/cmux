@@ -17,6 +17,7 @@ on:
     branches:
       - main
       - "rc/**"
+      - "!rc/cmux-next-**"
       - nightly-next
   schedule:
     - cron: "17 */6 * * *"
