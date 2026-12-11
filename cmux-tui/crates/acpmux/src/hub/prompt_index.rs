@@ -39,10 +39,6 @@ pub(super) fn prompt_index_msg(msg: &Value) -> Value {
     Value::Object(out)
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "prompt_index_tests.rs"]
-mod prompt_index_tests;
-
 fn steer_prompt_id(msg: &Value) -> Option<&str> {
     if msg.get("steer") != Some(&Value::Bool(true)) {
         return None;
@@ -353,3 +349,7 @@ impl Hub {
         Ok(())
     }
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "prompt_index_tests.rs"]
+mod prompt_index_tests;
