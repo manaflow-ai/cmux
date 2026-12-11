@@ -2,8 +2,10 @@
 """Focused routing checks for nightly-sim's controller host capability model."""
 from __future__ import annotations
 
+import json
 import sys
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -58,6 +60,42 @@ class Routing(unittest.TestCase):
         old, new = [run.jobs["compile"] for run in runner.runs]
         self.assertEqual((old.result, old.start), ("cancelled", None))
         self.assertEqual((new.result, new.start), ("success", 25))
+
+
+    def test_replay_recorded_docs_fallback_waits(self):
+        record = json.loads((HERE / "fixtures" / "docs-fallback-48832967069.json").read_text())
+        rows = record["jobs"]
+        def at(text):
+            return datetime.fromisoformat(text).timestamp()
+
+        epoch = at(rows[0]["created_at"])
+        def minute(text):
+            return (at(text) - epoch) / 60
+
+        workflow = {"jobs": {}}
+        scenario = {"runs": [{"id": "recorded", "event": record["event"], "sha": record["head_sha"]}],
+                    "runners": {"hosts": []}, "durations": {}}
+        for row in rows:
+            job = row["job"]
+            # This extra label is a replay-only admission key, not a fleet label.
+            # Different jobs sharing the live pool can have different observed start times.
+            labels = row["labels"] + [f"recorded-admission-{job}"]
+            workflow["jobs"][job] = {"needs": row["needs"], "runs-on": labels}
+            scenario["runners"]["hosts"].append({"served_labels": labels, "available_at": minute(row["started_at"])})
+            scenario["durations"][job] = minute(row["completed_at"]) - minute(row["started_at"])
+        runner = sim.Sim(workflow, scenario, HERE.parents[1])
+        runner.simulate()
+        jobs = runner.runs[0].jobs
+        for row in rows:
+            job = jobs[row["job"]]
+            self.assertEqual(job.result, "success")
+            self.assertAlmostEqual(job.start, minute(row["started_at"]))
+            self.assertAlmostEqual(job.end, minute(row["completed_at"]))
+        # The two waits are serial; neither eligible job should be skipped.
+        wait = jobs["overlay"].start + jobs["gate"].start - jobs["overlay"].end
+        execution = sum(job.end - job.start for job in jobs.values())
+        self.assertAlmostEqual(wait * 60, 502)
+        self.assertAlmostEqual(execution * 60, 31)
 
 
 if __name__ == "__main__":

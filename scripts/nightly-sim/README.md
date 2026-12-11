@@ -76,7 +76,9 @@ job's requested vCPU count. The legacy `runners.labels` form remains glob matchi
 label live. A numeric `vcpu_fits` is a host capacity, while a boolean is a direct fit result.
 A host can specify `available_at` in simulated minutes (default 0). A job with a matching label and
 capacity waits until that point; the replay jumps there without sleeping. This models a recorded runner
-coming online, not consumption or release of live fleet slots.
+coming online, not consumption or release of live fleet slots. `test_routing.py` also fast-forwards a recorded
+docs fallback run using observed admission times, kept separately from the synthetic runner-registration scenarios.
+That fixture validates timing readback, not whether the replay can predict a particular host's availability.
 
 ## Invariants
 
