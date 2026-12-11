@@ -7,22 +7,22 @@ public import CmuxNextSettings
 public enum DevKnobsControl {
     @MainActor
     public static func handle(_ params: [String: JSONValue], knobs: DevKnobsService) -> JSONValue {
-        var error: String?
+        var refusal: String?
         if params["reload"]?.boolValue == true { knobs.reload() }
         if let preset = params["preset"]?.stringValue {
-            do { try knobs.preset(preset) } catch { error = "no preset named \(preset)" }
+            do { try knobs.preset(preset) } catch { refusal = "no preset named \(preset)" }
         }
-        if error == nil, let set = params["set"]?.objectValue {
+        if refusal == nil, let set = params["set"]?.objectValue {
             for key in set.keys.sorted() {
                 do { try knobs.set(key: key, value: set[key]) } catch {
-                    error = "\(key): an unknown knob or a value that does not fit it"
+                    refusal = "\(key): an unknown knob or a value that does not fit it"
                     break
                 }
             }
         }
         if let hud = params["hud"]?.boolValue { knobs.showHUD(hud) }
         guard case .object(var fields) = knobs.controlJSON() else { return knobs.controlJSON() }
-        if let error { fields["error"] = .string(error) }
+        if let refusal { fields["error"] = .string(refusal) }
         return .object(fields)
     }
 }
