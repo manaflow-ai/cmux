@@ -20,6 +20,7 @@ pub mod browser;
 pub mod browser_guard;
 pub mod browser_policy;
 pub mod browser_track;
+pub mod chat_traffic;
 pub mod chief_answers;
 pub mod chief_policy;
 pub(crate) mod cloud_acp;

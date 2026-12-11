@@ -9,6 +9,26 @@ fn scratch(tag: &str) -> std::path::PathBuf {
     dir
 }
 
+#[test]
+fn a_share_is_live_exactly_while_one_holds_it() {
+    let dir = scratch("share");
+    // No share yet (or a host of an older build): none is live.
+    assert!(!share_live(&dir));
+    let first = hold_share(&dir).unwrap();
+    assert!(share_live(&dir));
+    // A share that replaces it while it stops takes it too.
+    let second = hold_share(&dir).unwrap();
+    drop(first);
+    assert!(share_live(&dir));
+    drop(second);
+    assert!(!share_live(&dir));
+    // The look left no lock: the next share takes it at once.
+    let again = hold_share(&dir).unwrap();
+    assert!(share_live(&dir));
+    drop(again);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A host of `dir` that never stops by itself: a process in a group of its own that holds
 /// the lock on [`PID_FILE`] (its copy of the description) and wrote its pid there.
 fn stuck_host(dir: &Path) -> cmux_process::Child {

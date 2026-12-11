@@ -21,7 +21,7 @@ from test_nightly_trusted_routing import evaluate, parse_expression  # noqa: E40
 import yaml  # noqa: E402
 
 DOC = yaml.safe_load(nightly_text())
-PUSH = {"github.ref": "refs/heads/nightly-next", "github.event_name": "push"}
+PUSH = {"github.ref": "refs/heads/nightly-next", "github.event_name": "push", "needs.decide.outputs.push_like": "true"}
 
 
 def step(job: str, name: str) -> dict:
