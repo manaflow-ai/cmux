@@ -756,5 +756,42 @@ class DownloadStallRetryTests(unittest.TestCase):
             self.assertIsInstance(tree_steps[name].get("timeout-minutes"), int, name)
 
 
+
+class RateLimitNotReset(unittest.TestCase):
+    RUN = {"id": 1, "conclusion": "failure", "run_attempt": 1}
+    JOB = {"id": 2, "name": "write the commit manifest from the published tree", "conclusion": "failure",
+           "completed_at": "2026-12-11T06:53:17Z"}
+    LOG = "Error: Failed to persist attestation: API rate limit exceeded for installation."
+
+    def check(self, now, log=LOG):
+        return handoff.same_failure(self.RUN, lambda _id: [self.JOB], lambda _job: log, now=lambda: now)
+
+    def test_a_rate_limit_inside_its_hour_is_not_rerun(self):
+        self.assertIn("RATE_LIMIT_NOT_RESET", self.check(handoff._epoch("2026-12-11T07:05:00Z")))
+
+    def test_a_rate_limit_past_its_hour_is_rerun(self):
+        self.assertIsNone(self.check(handoff._epoch("2026-12-11T08:00:00Z")))
+
+    def test_a_5xx_is_rerun_at_once(self):
+        self.assertIsNone(self.check(handoff._epoch("2026-12-11T06:54:00Z"), "HTTP 502 from the API"))
+
+
+class JobLogOnOldGh(unittest.TestCase):
+    def test_an_old_gh_without_the_escape_flag_still_reads_the_log(self):
+        calls = []
+
+        def fake(*args, **_kw):
+            calls.append(args)
+            if "--allow-escape-sequences" in args:
+                return subprocess.CompletedProcess(args, 1, "", "unknown flag: --allow-escape-sequences")
+            return subprocess.CompletedProcess(args, 0, "the log", "")
+        original = handoff._gh
+        handoff._gh = fake
+        try:
+            self.assertEqual(handoff._job_log("o/r", 7).stdout, "the log")
+        finally:
+            handoff._gh = original
+        self.assertEqual(len(calls), 2)
+
 if __name__ == "__main__":
     unittest.main()
