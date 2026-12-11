@@ -51,6 +51,14 @@ const QUIET: Duration = Duration::from_millis(300);
 /// ...or after this long, so a harness that writes without pause still
 /// shows its progress.
 const MAX_BURST: Duration = Duration::from_secs(2);
+/// A pass starts no sooner than this after the one before: a burst that ends earlier gathers
+/// on until then (Leo-ask ask-154f6b280b, 2026-12-10). Each running Codex writes its state
+/// database about once a second, so with a few at work a burst ended every 300-500 ms, and each
+/// one re-read the Codex store's keys (about 15-20 ms of CPU for 3,800 threads) and merged every
+/// root again, in every daemon on the Mac: 5-8% of a core per idle daemon. The first change after
+/// a quiet spell still comes after [`QUIET`]; a stream of changes shows every [`MAX_BURST`], as
+/// a harness that writes without pause already did.
+const MIN_PASS_GAP: Duration = MAX_BURST;
 /// macOS: how long FSEvents gathers the changes of a busy folder into one delivery (`fsevents.rs`).
 /// The smallest latency that brought the watch of 170 agents' Claude Code projects (340 writes a
 /// second) to about 20 ms of CPU per 12 s on a fleet Mac (`watch_bench_tests.rs`, 2026-11-12:
@@ -536,12 +544,15 @@ impl Source for Channel {
 }
 
 /// Gathers what `source` sends into bursts: a burst ends after [`QUIET`] with no message, or
-/// [`MAX_BURST`] after its first. `on_burst` gets each one (false: stop). Returns on a Stop
+/// [`MAX_BURST`] after its first, but never sooner than [`MIN_PASS_GAP`] after the last pass. `on_burst` gets each one (false: stop). Returns on a Stop
 /// message or a closed source; a burst in progress then is dropped with the service.
 fn coalesce(source: &mut impl Source, mut on_burst: impl FnMut(Burst) -> bool) {
+    let mut last_pass: Option<Instant> = None;
     loop {
         let Next::Message(first) = source.next(None) else { return };
         let end = source.now() + MAX_BURST;
+        // The burst does not end before this, quiet or not (`MIN_PASS_GAP`).
+        let not_before = last_pass.map(|at| at + MIN_PASS_GAP);
         let mut burst = Burst::default();
         let mut next = Some(first);
         loop {
@@ -575,12 +586,16 @@ fn coalesce(source: &mut impl Source, mut on_burst: impl FnMut(Burst) -> bool) {
             if now >= end {
                 break;
             }
-            match source.next(Some((now + QUIET).min(end))) {
+            // The first message came after the last pass, so `end` is never before the floor.
+            let floor = not_before.unwrap_or(now);
+            match source.next(Some((now + QUIET).min(end).max(floor))) {
                 Next::Message(message) => next = Some(message),
-                Next::Timeout => break,
+                Next::Timeout if source.now() >= floor => break,
+                Next::Timeout => {}
                 Next::Closed => return,
             }
         }
+        last_pass = Some(source.now());
         if !on_burst(burst) {
             return;
         }
