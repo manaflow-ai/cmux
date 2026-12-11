@@ -3712,11 +3712,27 @@ jobs:
       # minutes in all, inside the job's 75 with its 15 minutes of work. The
       # last try is not continue-on-error, so no binary is published without
       # provenance.
+      # Attest with the release App's own API budget: GITHUB_TOKEN's shared one held runs 48113865697 and
+      # 48118686758 12 min. feat-cmux-next only (its key stays off branch code); else, or a failed mint: GITHUB_TOKEN.
+      - name: Mint the release App's attestation token
+        id: attest-token
+        if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
+          private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-attestations: write
+
       - name: Attest raw binary subjects
         id: attest_subjects
         continue-on-error: true
         uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v4.1.0
         with: &attest-subjects
+          github-token: ${{ steps.attest-token.outputs.token || github.token }}
           subject-path: |
             assets/cmux-tui/cmux-tui-*
             assets/cmux-tui/manifest.json
@@ -3734,7 +3750,8 @@ jobs:
       - name: Back off before the second attestation try
         if: steps.attest_subjects.outcome == 'failure'
         env: &attest-backoff-env
-          GH_TOKEN: ${{ github.token }}
+          # The budget of the token the next try writes with.
+          GH_TOKEN: ${{ steps.attest-token.outputs.token || github.token }}
           GH_BUDGET_WAIT_MAX_SECONDS: "3000"
           # Any digest: a read GitHub answers (200 or 404) means the limit cleared.
           ATTEST_PROBE: repos/${{ github.repository }}/attestations/sha256:0000000000000000000000000000000000000000000000000000000000000000
