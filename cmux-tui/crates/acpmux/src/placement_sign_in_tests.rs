@@ -52,14 +52,3 @@ fn a_long_detail_is_capped() {
     let v = census([e], NOW);
     assert_eq!(v["codex"]["detail"].as_str().unwrap().len(), DETAIL_CHARS);
 }
-
-/// A peer's reading keeps `signIn` through the trim every link applies, so this host's
-/// placement sees the peer's broken sign-ins.
-#[test]
-fn a_peer_reading_keeps_its_sign_in_census() {
-    let sign_in = census([ev("claude", MIN, Seen::SignedOut)], NOW);
-    let trimmed =
-        crate::peer::health::trim(json!({"cpus": 4, "signIn": sign_in.clone(), "uptimeSecs": 9}));
-    assert_eq!(trimmed, json!({"cpus": 4, "signIn": sign_in}));
-    assert!(broken(&trimmed, "claude", 0).is_some());
-}

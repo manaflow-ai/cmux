@@ -1,7 +1,10 @@
-use super::*;
+//! `abi_hello` against a served Hub; in the hub's tests since they build one (RFD 0280).
+
+use crate::abi_hello::*;
 use crate::client::Client;
 use crate::config::{Config, StoreMode};
 use crate::rpc::method;
+use serde_json::json;
 
 fn memory_hub() -> std::sync::Arc<crate::hub::Hub> {
     let mut cfg = Config::default();

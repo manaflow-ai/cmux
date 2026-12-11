@@ -50,6 +50,9 @@ mod auto_background;
 pub(crate) mod auto_evacuate;
 pub(crate) mod auto_resume;
 // Chats settle alone: a merged or closed PR, idle days
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "abi_hello_tests.rs"]
+mod abi_hello_tests;
 pub(crate) mod auto_settle;
 mod away_recap;
 mod background_cause;
@@ -76,6 +79,11 @@ pub(crate) mod capacity_wait;
 mod history_bytes;
 mod resume_gate;
 mod shared_row;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "base_seam_tests.rs"]
+mod base_seam_tests;
+
 #[cfg(all(test, acpmux_tests_hub))]
 pub(crate) use shared_row::MAX_HELD_ROWS;
 #[cfg(test)]

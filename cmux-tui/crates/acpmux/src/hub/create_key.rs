@@ -17,7 +17,7 @@
 use super::*;
 
 /// The `_meta.acpmux` field.
-pub(crate) const FIELD: &str = "createKey";
+pub(crate) const FIELD: &str = crate::protocol::CREATE_KEY_FIELD;
 
 /// Listed at initialize: this daemon keeps create keys, so a create sent again with one never
 /// makes a second session. A CLI resends an unnamed create only to a daemon that lists it, and
