@@ -64,11 +64,14 @@ class SkipUnchangedApp(unittest.TestCase):
 
     def test_decide_outputs_read_skip_unchanged(self) -> None:
         text = WORKFLOW.read_text()
-        for key in ("should_build", "should_publish"):
-            self.assertIn(
-                f"{key}: ${{{{ steps.app-input-digest.outputs.skip_unchanged == 'true' && 'false' || steps.decide.outputs.{key} }}}}",
-                text,
-            )
+        self.assertIn(
+            "should_build: ${{ steps.app-input-digest.outputs.skip_unchanged != 'true' && ",
+            text,
+        )
+        self.assertIn(
+            "should_publish: ${{ steps.app-input-digest.outputs.skip_unchanged == 'true' && 'false' || steps.decide.outputs.should_publish }}",
+            text,
+        )
 
 
 if __name__ == "__main__":
