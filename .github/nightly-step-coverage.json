@@ -166,6 +166,9 @@
         "Read the Node pins": {
           "plumbing": true
         },
+        "Hand this run's ci-infra/stable commit to later jobs": {
+          "plumbing": true
+        },
         "Shadow the app-input digest": {
           "nightly_only": "shadow-computes the app-input digest of the nightly's head and published commits for the nightly build manifest; continue-on-error, gates nothing, and pull requests publish no nightly"
         },
@@ -508,10 +511,6 @@
         },
         "Strip unsigned nightly app before transfer": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate release bundle stripping"
-        },
-        "Mint the tree request's dispatch token": {
-          "nightly_only": "mints a cmux bot App token to dispatch the nightly's tree request; continue-on-error, and a pull request holds no App secret",
-          "plumbing": true
         },
         "Report the embedded Chromium engine": {
           "pr": "cmux-next.yml:checks:Script tests (pin-cmux-tui, embed-cef, ensure-cef store)"
@@ -917,6 +916,9 @@
         }
       },
       "build-sign-notarize-nightly": {
+        "Check RC DMG aliases before deduplicating upload": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -1054,6 +1056,10 @@
         "Select the SDK of the selected Xcode": {
           "plumbing": true
         },
+        "Download signed app (parallel ranges)": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate the release signer scripts",
+          "note": "tests/test_fetch_run_artifact.py runs the ranged fetch against a fake artifact service and blob host"
+        },
         "Restore signed app": {
           "plumbing": true
         },
@@ -1078,6 +1084,9 @@
         }
       },
       "verify-final-dmg-nightly": {
+        "Restore RC DMG alias for verification": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },
@@ -1320,6 +1329,9 @@
         }
       },
       "publish-nightly": {
+        "Restore RC DMG aliases for publication": {
+          "plumbing": true
+        },
         "Hold .publish-tooling outside the workspace during the publish-ref checkout": {
           "plumbing": true
         },
@@ -1724,7 +1736,13 @@
           "plumbing": true
         },
         "Generate deltas and revised appcast": {
-          "nightly_only": "Sparkle key signs deltas on the nightly-only Mac pool (step env; generate-nightly-deltas.sh tested by tests/test_generate_nightly_deltas.sh)"
+          "nightly_only": "Sparkle key signs deltas (step env, after the claim; generate-nightly-deltas.sh tested by tests/test_generate_nightly_deltas.sh)"
+        },
+        "Hold the whole Mac before any credential": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain"
+        },
+        "Claim the whole Mac for signing": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain"
         }
       },
       "republish-nightly-deltas": {
@@ -1952,7 +1970,7 @@
           "note": "refuse_stray_processes.py before the signing key meets the post-feed delta build; tests/test_nightly_next_one_job.py"
         },
         "Build the nightly-next deltas after the feed": {
-          "nightly_only": "BinaryDelta from the nearest earlier DMGs and signing with the nightly-next Sparkle key on shared nightly build capacity after the feed write (docs/ci/nightly-workflow-notes.md#note-31; tests/test_nightly_next_delta_check.py, tests/test_nightly_next_one_job.py)"
+          "nightly_only": "BinaryDelta from the nearest earlier DMGs and signing with the nightly-next Sparkle key after the feed write (docs/ci/nightly-workflow-notes.md#note-31; tests/test_nightly_next_delta_check.py, tests/test_nightly_next_one_job.py)"
         },
         "Upload the deltas and give the live item its deltas": {
           "nightly_only": "uploads the deltas to the nightly-next R2 bucket and revises the live feed item only while it is still the newest (docs/ci/nightly-workflow-notes.md#note-31; republish-deltas-upload-next-appcasts.sh)"
@@ -1971,6 +1989,9 @@
         },
         "Remove this job's checkout, DMG and deltas": {
           "plumbing": true
+        },
+        "Claim the whole Mac for signing": {
+          "pr": "ci-guards.yml:workflow-guard-tests:Validate a signing job on an owned Mac holds the whole Mac and deletes its keychain"
         }
       },
       "nightly-next-hedge": {
@@ -2312,10 +2333,6 @@
         "Strip unsigned nightly app before transfer": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate release bundle stripping"
         },
-        "Mint the tree request's dispatch token": {
-          "nightly_only": "mints a cmux bot App token to dispatch the nightly's tree request; continue-on-error, and a pull request holds no App secret",
-          "plumbing": true
-        },
         "Bundle the cmux-tui client": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate cmux-tui client installation"
         },
@@ -2536,10 +2553,6 @@
         },
         "Strip unsigned nightly app before transfer": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate release bundle stripping"
-        },
-        "Mint the tree request's dispatch token": {
-          "nightly_only": "mints a cmux bot App token to dispatch the nightly's tree request; continue-on-error, and a pull request holds no App secret",
-          "plumbing": true
         },
         "Bundle the cmux-tui client": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate cmux-tui client installation"
@@ -2834,10 +2847,6 @@
         "Strip unsigned nightly app before transfer": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate release bundle stripping"
         },
-        "Mint the tree request's dispatch token": {
-          "nightly_only": "mints a cmux bot App token to dispatch the nightly's tree request; continue-on-error, and a pull request holds no App secret",
-          "plumbing": true
-        },
         "Bundle the cmux-tui client": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate cmux-tui client installation"
         },
@@ -2902,6 +2911,9 @@
         },
         "Wait for the nearest deltas and the notes fetch": {
           "plumbing": true
+        },
+        "Check whether this attempt skipped the macOS matrix DMG wait": {
+          "nightly_only": "reads the nightly's own Actions run attempt to decide whether to hand over its signed DMG; tests/test_ci_macos_matrix_gate.py exercises the API outcomes on fixtures"
         },
         "Wait for the macOS matrix job's verdict": {
           "nightly_only": "waits for this run's macos-matrix-nightly job, which launches the final notarized DMG in a VM of each supported macOS on the VM host, and fails closed on anything but its pass; only a release run has a DMG (tests/test_ci_macos_matrix_gate.py runs the wait on fixtures)"
@@ -3153,7 +3165,7 @@
           "plumbing": true
         },
         "Build the deltas without the key": {
-          "nightly_only": "diffs the published DMG against earlier releases' DMGs on the nightly-only Mac pool with BinaryDelta (tests/test_nightly_deltas_keyless_prebuild.py)"
+          "nightly_only": "diffs the published DMG against earlier releases' DMGs with BinaryDelta (tests/test_nightly_deltas_keyless_prebuild.py)"
         }
       },
       "published-in": {
@@ -3328,14 +3340,6 @@
         },
         "Open or update the nightly failure issue": {
           "nightly_only": "writes the nightly failure issue"
-        }
-      },
-      "close-nightly-failure-issue": {
-        "Record the job's deadline for rate-limit waits": {
-          "plumbing": true
-        },
-        "Close the nightly failure issue": {
-          "nightly_only": "closes the nightly failure issue"
         }
       },
       "route-visual-gate-nightly": {
@@ -3600,6 +3604,16 @@
         },
         "Delete scratch tag": {
           "nightly_only": "deletes the scratch tag with the App token; needs that secret token"
+        }
+      }
+    },
+    "nightly-close-failure-issue.yml": {
+      "close-nightly-failure-issue": {
+        "Record the job's deadline for rate-limit waits": {
+          "plumbing": true
+        },
+        "Close the nightly failure issue": {
+          "nightly_only": "closes the nightly failure issue"
         }
       }
     }
