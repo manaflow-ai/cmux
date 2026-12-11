@@ -158,6 +158,7 @@ jobs:
         /cmux-next-ios/**/Package.swift
         /cmux-next-ios/**/Package.resolved
         /scripts/ci/apt-retry.sh
+        /scripts/ci/ensure-swift.sh
         /scripts/ci/timeout.sh
         /scripts/ci/swift-linux-packages.txt
         /scripts/ci/swift-test-debug-info.sh
@@ -588,6 +589,11 @@ jobs:
         env:
           CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
           CMUX_CI_CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
+          # The controller refuses this owned cmux-linux container's submit by host identity (403 "admitted by
+          # tag:macbuilder alone", macbuilder_scope.go, 2026-12-06), and the client's auto reach falls to the public
+          # route only on no route, not on that 403 (cmuxterm-hq #53200 adds it), so every row failed before it was
+          # sent (run 48502269885). The run's OIDC token on the public route (RFD 0253) carries all of .
+          CMUX_CI_REACH: public
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           # This job's timeout-minutes (above); tests/test_ci_fleet_waits_fit_the_job.py keeps them equal.
           JOB_MINUTES: "40"
