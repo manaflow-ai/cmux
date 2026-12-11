@@ -90,6 +90,14 @@ public struct CloudMachineRequest: Equatable, Sendable {
     public var chatPlanMax: CloudChatSize?
     /// The bytes of the chat's folder, as its start counted them; nil: not counted.
     public var chatFolderBytes: Int64?
+    /// The size a projected folder's footprint wants, already within the plan. Nil when
+    /// the start did not project a footprint.
+    public var chatFootprint: CloudChatSize?
+    /// The size the person picked for this chat. A small pick keeps the warm spare's
+    /// 20 GiB disk so it can still claim one.
+    public var chatPick: CloudChatSize?
+    /// The warm spare disk used by a small picked machine.
+    static let spareDiskMb = 20_480
 
     /// The create's `size` axes for a chat's folder, never below the default machine's `cpu`, `memoryMb` and `diskMb`.
     /// The disk is at least ``chatSize``'s and ``chatDiskMb``. ``chatSize`` is picked for its disk, so its vCPUs and
@@ -97,6 +105,13 @@ public struct CloudMachineRequest: Equatable, Sendable {
     /// that needs a large disk never asks more vCPUs than the plan gives, which the server refuses. One case keeps the
     /// size's whole row: a folder the disk asked does not hold, whose create the server is to refuse with its upgrade.
     public func atLeast(cpu: Int, memoryMb: Int, diskMb: Int) -> (cpu: Int, memoryMb: Int, diskMb: Int) {
+        let base = chatPick.map { ($0.cpu, $0.memoryMb, $0 == .sm ? Self.spareDiskMb : $0.diskMb) } ?? (cpu, memoryMb, diskMb)
+        let sized = atLeastForFolder(cpu: base.0, memoryMb: base.1, diskMb: base.2)
+        guard let chatFootprint else { return sized }
+        return (max(sized.cpu, chatFootprint.cpu), max(sized.memoryMb, chatFootprint.memoryMb), max(sized.diskMb, chatFootprint.diskMb))
+    }
+
+    private func atLeastForFolder(cpu: Int, memoryMb: Int, diskMb: Int) -> (cpu: Int, memoryMb: Int, diskMb: Int) {
         guard let chatSize else { return (cpu, memoryMb, diskMb) }
         let disk = max(diskMb, chatSize.diskMb, chatDiskMb ?? 0)
         let floor = chatFolderBytes.map { CloudChatSize.floorDiskBytes($0) ?? .max } ?? 0

@@ -153,33 +153,17 @@ public final class CloudMachineWire {
                              clock: any Clock<Duration> = ContinuousClock(),
                              keepGoing: () -> Bool,
                              session: (_ onSubscribed: () -> Void) async throws -> Void) async {
-        var retry = cmux_retry_pacer_new(cmux_retry_policy_new(nanoseconds(initial), nanoseconds(maximum), 10, 0, true))
+        var retry = RetryPacer(RetryPolicy(initial: initial, maximum: maximum, timedRetries: 10, socketRetries: 0, keepsTrying: true))
         // wakeup-allow: one pass per connection; each pass awaits the socket and, after a failure, a Rust-paced delay or a network change.
         while !Task.isCancelled, keepGoing() {
             do {
-                try await session { cmux_retry_pacer_reset(&retry) }
+                try await session { retry.reset() }
             } catch is CancellationError {
                 return
             } catch {}
             guard !Task.isCancelled, keepGoing() else { return }
-            // Rust's spacing in nanoseconds; -1 (a spent budget, never under keeps-trying) waits for a network change only.
-            let spacing = cmux_retry_pacer_failed(&retry, random())
-            let cause = await wake.awaitWake(delay: spacing >= 0 ? .nanoseconds(spacing) : nil, clock: clock, socket: false)
-            switch cause {
-            case .cancelled: return
-            // A network change starts the spacing over (Rust's `woke` for an event under keeps-trying).
-            case .event: cmux_retry_pacer_woke(&retry, 0)
-            case .socket: cmux_retry_pacer_woke(&retry, 1)
-            case .timer: cmux_retry_pacer_woke(&retry, 2)
-            }
+            guard await retry.waitAfterFailure(wake: wake, clock: clock) else { return }
         }
-    }
-
-    /// `duration` in whole nanoseconds for the Rust pacer (negative is zero).
-    nonisolated static func nanoseconds(_ duration: Duration) -> UInt64 {
-        let (seconds, attoseconds) = duration.components
-        guard seconds >= 0 else { return 0 }
-        return UInt64(seconds) * 1_000_000_000 + UInt64(max(0, attoseconds) / 1_000_000_000)
     }
 
     /// `cmux cloud wire-watch`'s stdin: the API, the access token, the team and this build's version, encoded off the main actor.
