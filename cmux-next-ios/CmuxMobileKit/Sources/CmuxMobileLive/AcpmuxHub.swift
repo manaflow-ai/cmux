@@ -200,6 +200,17 @@ public final class AcpmuxHub {
     /// The connection a row gap already recovered (``rowGap(_:)``): the gaps after the first on
     /// it wait for that recovery, never start another.
     @ObservationIgnored private weak var rowGapRecovered: AcpmuxConnection?
+    /// The chats whose whole row was asked for after a gap (``rowGap(_:)``), until it comes: the
+    /// patches that come before it are gaps too and ask nothing more.
+    @ObservationIgnored private var rowResyncs: Set<String> = []
+    /// The refusal reasons the Mac's acpmux names (`initialize` `_meta.acpmux.reasons`): one that
+    /// names `device.replaced` says `device.revoked` only for a phone the person removed
+    /// (``mayBeRefusedChannel(_:)``). Empty until this connection initializes, and from an older Mac.
+    @ObservationIgnored private(set) var reasons: Set<String> = []
+    /// The Mac's refusal of the last channel bound (its `initialize` or first page refused with a
+    /// reason), nil once a bind starts: an older Mac's `device.revoked` read again on a fresh
+    /// channel the Mac refused the same way is the removal, not offline (``steady(_:stallWatch:_:)``).
+    @ObservationIgnored var refusedBind: AcpmuxConnection.RPCError?
     /// Catch-up attaches answered from the write beside `initialize` (``pipelineAttaches``).
     @ObservationIgnored var pipelinedAttachesRead = 0
 
@@ -294,7 +305,16 @@ public final class AcpmuxHub {
         purgedSinceWatch = []
         droppedSinceWatch = false
         listWhole = false
+        readingRest = false
+        // Reads by id under way belong to the old connection: this one reads its pins again.
+        if !resolvingIDs.isEmpty { resolvingIDs = [] }
+        // What the old connection found missing may have come back while the phone was away:
+        // this connection's list read (or a read by id) says again.
+        if !missingIDs.isEmpty { missingIDs = [] }
+        unreadSince = [:]
         deltas = AcpmuxDeltas()
+        rowResyncs = []
+        refusedBind = nil
         if let old = connection { Task { await old.close() } }
         connection = nil
         isReady = false
@@ -877,6 +897,8 @@ public final class AcpmuxHub {
                 rowGap(sessionID)
             }
         case "_acpmux/session_changed":
+            // A whole row: what a resync waited for, if one was asked.
+            if !rowResyncs.isEmpty, let key = AcpmuxDeltas.key(params) { rowResyncs.remove(key) }
             sessionChanged(deltas.changed(params))
         case "_acpmux/permission_pending":
             guard let sessionID, let permissionID = params["permissionId"]?.stringValue, let request = params["request"] else { return }
@@ -920,8 +942,14 @@ public final class AcpmuxHub {
         guard listCursor.admits(session.id, listSeq: AcpmuxListCursor.seq(params["listSeq"])) else { return }
         let kind = params["recordKind"]?.stringValue ?? params["kind"]?.stringValue ?? ""
         let changed = kind == "purged" || sessions[session.id] != session
+        let added = sessions[session.id] == nil
         setSession(session.id, session)
         toldSinceWatch.insert(session.id)
+        heard[session.id] = Date()
+        if missingIDs.contains(session.id) { missingIDs.remove(session.id) }
+        // A chat the hub did not hold (new, or one the cap let go): the oldest go past the cap.
+        // Not for a purge: its row leaves below, so the held rows did not grow.
+        if added, kind != "purged" { capSessions() }
         let seq = Int(params["seq"]?.numberValue ?? 0)
         if changed {
             // A title generated after the chat opened names it in the open chat too.
@@ -931,22 +959,50 @@ public final class AcpmuxHub {
             let facts = AgentFooterFacts(composerStatus: value["composerStatus"])
             for entry in sources[session.id] ?? [] { entry.source?.footerFactsChanged(facts) }
         }
-        if params["kind"]?.stringValue == "permission_resolved" { onWatchEvent?(.permissionResolved(sessionID: session.id)) }
-        if params["kind"]?.stringValue == "purged" {
+        // The mode the chat runs in, as its row says (what the Mac's composer shows): a pick from
+        // this phone, the Mac or a policy writes a `mode` record, which the chat's own stream never
+        // carries (acpmux leaves it out of `transcript`); its row comes here.
+        if let mode = Self.rowModeID(value) {
+            for entry in sources[session.id] ?? [] { entry.source?.follow(modeID: mode) }
+        }
+        if kind == "permission_resolved" { onWatchEvent?(.permissionResolved(sessionID: session.id)) }
+        if kind == "purged" {
             setSession(session.id, nil)
+            heard[session.id] = nil
             purgedSinceWatch.insert(session.id)
+            if kept.contains(session.id) { missingIDs.insert(session.id) }
         }
     }
 
-    /// A patch whose base is not the row held: the Mac and this phone no longer agree on what
-    /// the phone holds, and only a new connection resets the Mac's side (its rows go whole
-    /// again). The channel is recovered once, as for a stalled read (one recovery for every gap
-    /// that came on it); until then the row shown stays the last one applied. A hub with nothing
-    /// to recover its channel (``onStall`` nil) keeps that row until the
-    /// chat's next whole row (an attach, a detach).
+    /// A patch whose base is not the row held (one before it never came: acpmux dropped it for a
+    /// slow connection, or let the row go). The row shown stays the last one applied, and the
+    /// chat's row is asked for whole (`_acpmux/session_resync`, acpmux `server/session_patch.rs`):
+    /// one row, once per chat until it comes; the patches after it build on it. Nothing else on
+    /// the channel is read again.
+    ///
+    /// A Mac that cannot send it (one from before `session-changed-delta-v2` refuses the method;
+    /// or the ask fails) leaves only a new connection to reset its side, so the channel is
+    /// recovered once, as for a stalled read. The ask is made whatever the Mac said it serves:
+    /// a gap can come before this connection's `initialize` reply is read.
+    /// A hub with nothing to recover its channel (``onStall`` nil: Cloud chats, tests) keeps the
+    /// row until the chat's next whole one (an attach, a detach).
     private func rowGap(_ sessionID: String) {
+        guard let connection, !sessionID.isEmpty else { return }
+        guard !rowResyncs.contains(sessionID) else { return }
         ConnectivityTelemetry.shared.record(.hub, "row_patch_gap", outcome: .failure)
-        guard let connection, onStall != nil, rowGapRecovered !== connection else { return }
+        rowResyncs.insert(sessionID)
+        Task { [weak self] in
+            let reply = try? await connection.request("_acpmux/session_resync", .object(["sessionId": .string(sessionID)]))
+            guard let self, self.connection === connection else { return }
+            // Sent: the whole row came before this reply and took the chat out of `rowResyncs`.
+            if reply?["sent"] == .bool(true) { return }
+            self.rowResyncs.remove(sessionID)
+            self.recoverRowGap(on: connection)
+        }
+    }
+
+    private func recoverRowGap(on connection: AcpmuxConnection) {
+        guard onStall != nil, rowGapRecovered !== connection else { return }
         rowGapRecovered = connection
         Task { [weak self] in
             await self?.recover(from: connection, why: "row_gap", method: "_acpmux/session_patch")

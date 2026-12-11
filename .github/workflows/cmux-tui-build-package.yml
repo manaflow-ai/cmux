@@ -658,8 +658,27 @@ jobs:
       # The Go libtailscale's go.mod asks for (go >= 1.27.1), as cmux-tui.yml's macOS job pins it.
       # Not daemon/remote/go.mod: that is cmuxd-remote's exact Go (1.26.x), and setup-go
       # sets GOTOOLCHAIN=local, so cmux-tailnet's build.rs then refused it.
-      - name: Install Go for the embedded tailnet archive
+      - name: Check the local pinned Go toolchain
+        id: tailnet-go-local
         if: ${{ (runner.os == 'macOS' || matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin="$(tr -d '\r\n' < cmux-tui/crates/cmux-tailnet/go-version)"
+          case "$RUNNER_OS" in Linux) host_os=linux ;; macOS) host_os=darwin ;; *) exit 0 ;; esac
+          case "$RUNNER_ARCH" in X64) host_arch=amd64 ;; ARM64) host_arch=arm64 ;; *) exit 0 ;; esac
+          # Prevent the probe itself from auto-downloading a toolchain.
+          if version="$(GOTOOLCHAIN=local go version 2>/dev/null)" &&
+             [[ "$version" == "go version go$pin $host_os/$host_arch" ]] &&
+             compiler="$(GOTOOLCHAIN=local go tool compile -V 2>/dev/null)" &&
+             [[ "$compiler" == "compile version go$pin" ]]; then
+            echo 'hit=true' >> "$GITHUB_OUTPUT"
+            echo 'GOTOOLCHAIN=local' >> "$GITHUB_ENV"
+            echo "Using pinned Go $pin from the runner"
+          fi
+
+      - name: Install Go for the embedded tailnet archive
+        if: ${{ (runner.os == 'macOS' || matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true' && steps.tailnet-go-local.outputs.hit != 'true' }}
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: cmux-tui/crates/cmux-tailnet/go-version
