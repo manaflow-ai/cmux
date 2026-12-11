@@ -90,10 +90,10 @@ if ! awk '
   /^  refresh-compilation-cache:/ { job="refresh"; next }
   /^  build-nightly-app:/ { job="build"; next }
   /^  [a-zA-Z0-9_-]+:/ { job="" }
-  job && /^      - name: Restore Xcode compilation cache/ { in_cache=1; next }
+  job && /^      (- |  )name: Restore Xcode compilation cache/ { in_cache=1; next }
   in_cache && /^      - name:/ { in_cache=0 }
   in_cache && /path: build-universal\/CompilationCache\.noindex/ { saw_path[job]=1 }
-  in_cache && /key: xcode-compilation-release-/ { saw_key[job]=1 }
+  in_cache && /key: (&[a-zA-Z0-9_-]+ )?xcode-compilation-release-/ { saw_key[job]=1 }
   in_cache && /steps\.compilation-cache-key\.outputs\.toolchain/ { saw_toolchain[job]=1 }
   # The warmer keys by the tip it builds (the head_sha input decide resolves); the app build by the resolved build_sha.
   job == "refresh" && in_cache && /inputs\.head_sha/ { saw_head_sha[job]=1 }
