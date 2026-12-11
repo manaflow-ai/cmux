@@ -45,6 +45,12 @@ public enum IPhoneUseActions {
             let seconds = optionalNumber(invocation, "seconds") ?? 1.0
             try await phones.send(.longPress(try await point(invocation, phones, id), seconds: seconds), to: id)
         }
+        work("phone.swipe") { invocation, phones in
+            let from = PhonePoint(x: try number(invocation, "fromX"), y: try number(invocation, "fromY"))
+            let to = PhonePoint(x: try number(invocation, "toX"), y: try number(invocation, "toY"))
+            let seconds = invocation["seconds"]?.stringValue.flatMap(Double.init) ?? 0.3
+            try await phones.send(.swipe(from: from, to: to, seconds: seconds), to: try await device(invocation, phones).id)
+        }
         work("phone.drag") { invocation, phones in
             let from = PhonePoint(x: try number(invocation, "fromX"), y: try number(invocation, "fromY"))
             let to = PhonePoint(x: try number(invocation, "toX"), y: try number(invocation, "toY"))

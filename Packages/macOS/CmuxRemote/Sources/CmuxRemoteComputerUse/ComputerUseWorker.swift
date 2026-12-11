@@ -45,6 +45,9 @@ final class WorkerServices: @unchecked Sendable { // crash-allow: mutable state 
     private let lock = NSLock()
     /// iPhone Use's mirroring requests, one at a time, off the control thread.
     private let mirroringQueue = DispatchQueue(label: "remote-cu-iphone-mirroring")
+    /// iPhone Use's Bluetooth keyboard, pointer and screen capture (IPhoneBluetooth.swift): one per worker, kept for
+    /// its life, so the HID record is published once and the phone's link stays open between inputs.
+    let iphoneBluetooth = IPhoneBluetooth()
     private var engine: ComputerUseEngine?
     private var server: ServerHandle?
     private var flags = PolicyFlags()
@@ -184,6 +187,8 @@ final class WorkerServices: @unchecked Sendable { // crash-allow: mutable state 
                 }
                 if id != nil { channel.write(reply) }
             }
+        case .iphoneBluetooth(let id, let request):
+            answerBluetooth(id: id, request: request)
         case .unknown(let id, let type):
             if let id { channel.write(RemoteWire.failure(id: id, code: "unknown_method", message: "unknown control line \(type)")) }
         }

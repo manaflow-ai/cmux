@@ -1,33 +1,115 @@
+import CmuxNextCompat
 import Foundation
 import Testing
 @testable import CmuxNextPhone
 
-/// The bluetooth real-iPhone driver's Swift glue (plans/cmux-next/iphone-use.md): the HIDP control channel answers,
-/// the hex the Rust plans come in, and a failed `devicectl` display read. The report bytes, the plans and the
-/// display parsing are tested in `cmux-phone-core` (bluetooth_hid_tests.rs).
+/// The bluetooth real-iPhone driver's app side (plans/cmux-next/iphone-use.md): everything that needs a system grant
+/// (the HID link, the capture device) goes to the Computer Use helper through ``BluetoothHosting``, and the helper's
+/// refusals become one setup step. The report bytes, the plans and the display parsing are tested in
+/// `cmux-phone-core` (bluetooth_hid_tests.rs); the helper's side in CmuxRemote's IPhoneBluetoothTests.
 @Suite struct BluetoothIPhoneDriverTests {
-    @Test func controlChannelAnswersHandshakesAndReports() {
-        // SET_PROTOCOL (0x70), SET_IDLE (0x90), SET_REPORT (0x50): a successful handshake.
-        #expect(HIDPControl.reply(header: 0x70, reportID: nil) == [0x00])
-        #expect(HIDPControl.reply(header: 0x90, reportID: 0) == [0x00])
-        #expect(HIDPControl.reply(header: 0x52, reportID: 1) == [0x00])
-        // HID_CONTROL (suspend, exit suspend, unplug): no answer.
-        #expect(HIDPControl.reply(header: 0x13, reportID: nil).isEmpty)
-        // GET_REPORT for the pointer: its id and an empty 8-byte body.
-        #expect(HIDPControl.reply(header: 0x41, reportID: 2) == [0xA1, 2, 0, 0, 0, 0, 0, 0, 0, 0])
-        #expect(HIDPControl.reply(header: 0x41, reportID: 3) == [0xA1, 3, 0, 0])
+    static let wired = LockdownValues(bluetoothAddress: "AA:BB:CC:DD:EE:FF", deviceName: "iPhone")
+
+    static func driver(_ host: FakeBluetoothHost, runner: FakePhoneRunner = FakePhoneRunner(),
+                       wired: LockdownValues? = BluetoothIPhoneDriverTests.wired) -> BluetoothIPhoneDriver {
+        BluetoothIPhoneDriver(host: host, runner: runner, lockdown: { _ in wired })
     }
 
-    @Test func hexReadsEitherCaseAndSkipsJunk() {
-        #expect([UInt8](Data(hex: "a1020aFF")) == [0xA1, 0x02, 0x0A, 0xFF])
-        #expect([UInt8](Data(hex: "a1 02\n0")) == [0xA1, 0x02])
-        #expect(Data(hex: "").isEmpty)
+    @Test func aWiredPairedPhoneIsReadyThroughTheHelper() async throws {
+        let host = FakeBluetoothHost(connected: true)
+        #expect(await Self.driver(host).readiness("UDID") == .ready)
+        let requests = host.requests
+        #expect(requests.map { $0["op"] as? String } == ["start", "connect"])
+        // The record is cmux-phone-core's, as hex; the helper publishes it.
+        #expect((requests[0]["record"] as? String)?.isEmpty == false)
+        #expect(requests[1]["address"] as? String == "AA:BB:CC:DD:EE:FF")
+    }
+
+    @Test func eachMissingStepIsOneSentence() async {
+        #expect(await Self.driver(FakeBluetoothHost(connected: false)).readiness("UDID") == .needsSetup(BluetoothStrings.pair))
+        #expect(await Self.driver(FakeBluetoothHost(connected: true), wired: nil).readiness("UDID") == .needsSetup(BluetoothStrings.connectCable))
+        let permission = BluetoothHostError(code: "permission", message: "Bluetooth permission is not granted to cmux Remote")
+        #expect(await Self.driver(FakeBluetoothHost(refusal: permission)).readiness("UDID") == .needsSetup(BluetoothStrings.permission))
+        let off = BluetoothHostError.parse("this cmux has no cmux Remote (the daemon does not run it)")
+        #expect(off.code == BluetoothHostError.unavailable)
+        #expect(await Self.driver(FakeBluetoothHost(refusal: off)).readiness("UDID") == .unavailable(BluetoothStrings.helperOff))
+        let noRadio = BluetoothHostError.parse("remote host refused: bluetooth_unavailable: this Mac's Bluetooth cannot act as a keyboard")
+        #expect(noRadio.code == "bluetooth_unavailable")
+        #expect(await Self.driver(FakeBluetoothHost(refusal: noRadio)).readiness("UDID") == .unavailable(BluetoothStrings.unavailable))
+        for step in [BluetoothStrings.pair, BluetoothStrings.connectCable, BluetoothStrings.permission, BluetoothStrings.helperOff,
+                     BluetoothStrings.unavailable] {
+            #expect(!step.contains("\n") && step.count <= 120, "\(step)")
+        }
+    }
+
+    @Test func aScreenshotComesFromTheHelpersCaptureDevice() async throws {
+        let host = FakeBluetoothHost(connected: true)
+        let runner = FakePhoneRunner()
+        try await Self.driver(host, runner: runner).screenshot("UDID", to: URL(fileURLWithPath: "/tmp/shot.png"))
+        let capture = try #require(host.requests.last)
+        #expect(capture["op"] as? String == "capture")
+        #expect(capture["device_name"] as? String == "iPhone")
+        #expect(capture["path"] as? String == "/tmp/shot.png")
+        #expect(runner.runs.isEmpty, "no devicectl when the capture device answers")
+    }
+
+    @Test func aRefusedCaptureFallsBackToDevicectl() async {
+        let host = FakeBluetoothHost(connected: true, refuseCapture: true)
+        let runner = FakePhoneRunner()
+        runner.answer(["devicectl", "device", "info", "displays"], PhoneCommandResult(status: 1, stderr: "locked"))
+        await #expect(throws: PhoneError.self) {
+            try await Self.driver(host, runner: runner).screenshot("UDID", to: URL(fileURLWithPath: "/tmp/shot.png"))
+        }
+        #expect(runner.runs.contains { $0.starts(with: ["devicectl", "device", "info", "displays"]) })
+    }
+
+    @Test func inputWithNoLinkAsksToPair() async {
+        let driver = Self.driver(FakeBluetoothHost(connected: false))
+        await #expect(throws: PhoneError.driverNotReady(kind: .bluetooth, why: .needsSetup(BluetoothStrings.pair))) {
+            try await driver.send(.text("hi"), to: "UDID")
+        }
     }
 
     @Test func aFailedDisplayReadIsACommandFailure() async {
         let runner = FakePhoneRunner()
         runner.answer(["devicectl", "device", "info", "displays"], PhoneCommandResult(status: 1, stderr: "locked"))
-        let driver = BluetoothIPhoneDriver(runner: runner)
+        let driver = Self.driver(FakeBluetoothHost(connected: true), runner: runner)
         await #expect(throws: PhoneError.self) { try await driver.screenPoints("UDID") }
+    }
+}
+
+/// The Computer Use helper's Bluetooth side, as the driver sees it.
+final class FakeBluetoothHost: BluetoothHosting, Sendable {
+    private let state = Mutex<[Data]>([])
+    let connected: Bool
+    let refusal: BluetoothHostError?
+    let refuseCapture: Bool
+    init(connected: Bool = true, refusal: BluetoothHostError? = nil, refuseCapture: Bool = false) {
+        self.connected = connected
+        self.refusal = refusal
+        self.refuseCapture = refuseCapture
+    }
+
+    var requests: [[String: Any]] {
+        state.withLock { $0 }.compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+    }
+
+    func call(_ request: Data) async throws -> Data {
+        state.withLock { $0.append(request) }
+        if let refusal { throw refusal }
+        let fields = try JSONSerialization.jsonObject(with: request) as? [String: Any] ?? [:]
+        let answer: [String: Any]
+        switch fields["op"] as? String {
+        case "start": answer = ["started": true]
+        case "connect": answer = ["connected": connected]
+        case "capture":
+            if refuseCapture { throw BluetoothHostError(code: "capture_no_frame", message: "no frame") }
+            answer = ["path": fields["path"] ?? ""]
+        case "write":
+            if !connected { throw BluetoothHostError(code: "bluetooth_not_connected", message: "no channel") }
+            answer = ["written": (fields["steps"] as? [Any])?.count ?? 0]
+        default: throw BluetoothHostError(code: "bad_request", message: "unknown op")
+        }
+        return try JSONSerialization.data(withJSONObject: answer)
     }
 }

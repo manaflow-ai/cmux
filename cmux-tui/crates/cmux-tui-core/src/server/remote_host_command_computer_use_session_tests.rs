@@ -55,3 +55,19 @@ fn iphone_mirroring_is_the_verified_apps_only_and_names_a_known_op() {
         );
     }
 }
+
+#[test]
+fn iphone_bluetooth_is_the_verified_apps_only_and_names_a_known_op() {
+    for op in ["start", "connect", "write", "capture"] {
+        assert!(computer_use_iphone_bluetooth(&caller(true), &json!({ "op": op })).is_ok());
+    }
+    let connect = json!({"op": "connect", "address": "AA:BB:CC:DD:EE:FF"});
+    let refused = computer_use_iphone_bluetooth(&caller(false), &connect).unwrap_err();
+    assert_eq!(refused.code, ORIGIN_FORBIDDEN);
+    for params in [json!({}), json!({"op": "pair"}), json!({"op": "window"})] {
+        assert_eq!(
+            computer_use_iphone_bluetooth(&caller(true), &params).unwrap_err().code,
+            "bad_request"
+        );
+    }
+}

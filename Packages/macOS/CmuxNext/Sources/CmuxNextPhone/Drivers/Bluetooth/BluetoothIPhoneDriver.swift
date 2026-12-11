@@ -5,25 +5,24 @@ import os
 private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "phone.bluetooth")
 
 /// The `bluetooth` real-iPhone driver (plans/cmux-next/iphone-use.md): no Developer Mode and nothing installed on the
-/// phone. Input: the Mac presents itself to the phone as a Bluetooth keyboard and pointer (``ClassicHIDDevice``) over
-/// the Bluetooth pairing the Mac and the phone already share, and reconnects on its own (no prompt on the phone).
-/// The keyboard works at once; the pointer drives the touch screen once AssistiveTouch is on. Screen: the phone's
-/// capture device over USB (``IPhoneScreenCapture``), else `devicectl`'s screenshot. Which reports perform an input
-/// is `cmux-phone-core`'s `bluetooth_hid` plan; this type only moves bytes.
+/// phone. Input: the Mac presents itself to the phone as a Bluetooth keyboard and pointer over the Bluetooth pairing the
+/// Mac and the phone already share, and reconnects on its own (no prompt on the phone). The keyboard works at once; the
+/// pointer drives the touch screen once AssistiveTouch is on. Screen: the phone's capture device over USB, else
+/// `devicectl`'s screenshot. Which reports perform an input is `cmux-phone-core`'s `bluetooth_hid` plan.
 ///
 /// The keyboard and pointer layout is the one iOS caches per Mac (see `cmux-phone-core` bluetooth_hid::REPORT_MAP);
 /// a tap is an absolute pointer press, Home is the swipe up from the bottom edge.
 ///
-/// Process: the Bluetooth and Camera grants belong to the process this runs in. It is built to move into the
-/// Computer Use helper unchanged (plans/cmux-next/iphone-use.md, "bluetooth driver: the helper hook"); hosted in the
-/// app it asks for those grants itself.
+/// Process: the parts that need a system grant (the Bluetooth HID link, the Camera-class capture device) run in the
+/// Computer Use helper, which already holds Screen Recording and Accessibility, reached through ``BluetoothHosting``
+/// (cmux Remote's `IPhoneBluetooth`), so the person is never asked twice. This side plans every input, reads the
+/// phone's lockdown values and runs `devicectl`; it asks for no grant itself.
 public final class BluetoothIPhoneDriver: IPhoneDeviceDriver, Sendable {
     public let kind = IPhoneDriverKind.bluetooth
     private let runner: any PhoneCommandRunning
-    private let link: ClassicHIDDevice
-    private let capture = IPhoneScreenCapture()
+    private let host: any BluetoothHosting
+    private let readLockdown: @Sendable (String) async -> LockdownValues?
     private struct State {
-        var started: Task<Void, Error>?
         var phones: [String: LockdownValues] = [:]
         /// Measured pointer mappings per phone, as the JSON `bluetooth_hid_fit` answered.
         var pointer: [String: Data] = [:]
@@ -31,16 +30,26 @@ public final class BluetoothIPhoneDriver: IPhoneDeviceDriver, Sendable {
 
     private let state = Mutex(State())
 
-    public init(runner: any PhoneCommandRunning) {
+    /// `host`: the Computer Use helper's Bluetooth side. `lockdown`: how a wired phone's values are read (tests).
+    public convenience init(host: any BluetoothHosting, runner: any PhoneCommandRunning) {
+        self.init(host: host, runner: runner, lockdown: { udid in
+            await Task.detached(priority: .userInitiated) { LockdownValues.read(udid: udid) }.value
+        })
+    }
+
+    init(host: any BluetoothHosting, runner: any PhoneCommandRunning,
+         lockdown: @escaping @Sendable (String) async -> LockdownValues?) {
+        self.host = host
         self.runner = runner
-        link = ClassicHIDDevice()
+        readLockdown = lockdown
     }
 
     public func readiness(_ udid: String) async -> IPhoneDriverReadiness {
         do {
             try await startLink()
-        } catch ClassicHIDDevice.Failure.unavailable {
-            return .unavailable(BluetoothStrings.unavailable)
+        } catch let error as BluetoothHostError {
+            logger.info("HID link did not start: \(error.description, privacy: .public)")
+            return Self.readiness(for: error)
         } catch {
             logger.error("HID link did not start: \(String(describing: error), privacy: .public)")
             return .unavailable(BluetoothStrings.unavailable)
@@ -50,11 +59,20 @@ public final class BluetoothIPhoneDriver: IPhoneDeviceDriver, Sendable {
         return .needsSetup(BluetoothStrings.pair)
     }
 
+    /// The step a person takes for a helper refusal (the detail stays in the logs).
+    static func readiness(for error: BluetoothHostError) -> IPhoneDriverReadiness {
+        switch error.code {
+        case "permission": .needsSetup(BluetoothStrings.permission)
+        case BluetoothHostError.unavailable, "unknown_method", "worker_unavailable", "origin.forbidden":
+            .unavailable(BluetoothStrings.helperOff)
+        default: .unavailable(BluetoothStrings.unavailable)
+        }
+    }
+
     public func screenshot(_ udid: String, to file: URL) async throws {
         if let phone = await lockdown(udid) {
             do {
-                try await capture.start(udid: udid, deviceName: phone.deviceName)
-                try await capture.screenshot(udid: udid, to: file, wait: 3)
+                _ = try await call(["op": "capture", "udid": udid, "device_name": phone.deviceName, "path": file.path])
                 return
             } catch {
                 logger.info("capture device gave no frame, using devicectl: \(String(describing: error), privacy: .public)")
@@ -102,11 +120,14 @@ public final class BluetoothIPhoneDriver: IPhoneDeviceDriver, Sendable {
         } catch is PhoneRules.Refusal {
             throw PhoneError.unsupported(mode: .device, what: "\(input.kind) (bluetooth driver)")
         }
-        for step in plan.steps {
-            try link.write(step.bytes)
-            // wakeup-allow: the gap between two reports of one gesture (a press held, a swipe's path); it runs only
-            // while an input is being sent and is the gesture's timing, not a wait for an event.
-            if step.afterMS > 0 { try await Task.sleep(for: .milliseconds(step.afterMS)) }
+        // The helper writes the reports and keeps the gesture's timing (a press held, a swipe's path).
+        let steps: [[String: Any]] = plan.steps.map { ["report": $0.report, "after_ms": $0.afterMS] }
+        do {
+            _ = try await call(["op": "write", "steps": steps])
+        } catch let error as BluetoothHostError where error.code == "bluetooth_not_connected" {
+            throw PhoneError.driverNotReady(kind: .bluetooth, why: .needsSetup(BluetoothStrings.pair))
+        } catch let error as BluetoothHostError {
+            throw PhoneError.driverNotReady(kind: .bluetooth, why: Self.readiness(for: error))
         }
     }
 
@@ -118,45 +139,38 @@ public final class BluetoothIPhoneDriver: IPhoneDeviceDriver, Sendable {
 
     // MARK: -
 
+    /// Publishes the HID record in the helper (once per helper; a later start answers at once).
     private func startLink() async throws {
-        let task = state.withLock { state -> Task<Void, Error> in
-            if let started = state.started { return started }
-            let link = link
-            let task = Task {
-                let record = try PhoneRules.decode(String.self, "record", "bluetooth_hid_record", ["name": "cmux"],
-                                                   what: "the Bluetooth HID record")
-                try await link.start(record: Data(hex: record))
-            }
-            state.started = task
-            return task
-        }
-        do {
-            try await task.value
-        } catch {
-            state.withLock { $0.started = nil }
-            throw error
-        }
+        let record = try PhoneRules.decode(String.self, "record", "bluetooth_hid_record", ["name": "cmux"],
+                                           what: "the Bluetooth HID record")
+        _ = try await call(["op": "start", "record": record])
     }
 
     private func lockdown(_ udid: String) async -> LockdownValues? {
         if let known = state.withLock({ $0.phones[udid] }) { return known }
-        let values = await Task.detached(priority: .userInitiated) { LockdownValues.read(udid: udid) }.value
+        let values = await readLockdown(udid)
         if let values { state.withLock { $0.phones[udid] = values } }
         return values
     }
 
-    /// Connects the HID channels to `phone` when they are not open; true once the interrupt channel is open.
+    /// Opens the HID channels to `phone` in the helper when they are not open; true once the interrupt channel is open
+    /// (the helper waits at most 4 s).
     private func connected(to phone: LockdownValues) async -> Bool {
-        if link.isConnected { return true }
-        link.connect(address: phone.bluetoothAddress)
-        // wakeup-allow: a bounded wait (4 s) while one command is in flight: the phone accepts the HID channels about
-        // a second after the connect; the link's state is read again every 100 ms and the wait ends either way.
-        for _ in 0..<40 {
-            // wakeup-allow: see above; bounded to 40 reads.
-            try? await Task.sleep(for: .milliseconds(100))
-            if link.isConnected { return true }
+        do {
+            return try await call(["op": "connect", "address": phone.bluetoothAddress])["connected"] as? Bool ?? false
+        } catch {
+            logger.info("HID connect failed: \(String(describing: error), privacy: .public)")
+            return false
         }
-        return false
+    }
+
+    private func call(_ request: [String: Any]) async throws -> [String: Any] {
+        let data = try JSONSerialization.data(withJSONObject: request)
+        let reply = try await host.call(data)
+        guard let object = try JSONSerialization.jsonObject(with: reply) as? [String: Any] else {
+            throw PhoneError.unreadable(what: "the Bluetooth helper's answer")
+        }
+        return object
     }
 
     private struct ScreenSize: Decodable {
@@ -174,34 +188,8 @@ public final class BluetoothIPhoneDriver: IPhoneDeviceDriver, Sendable {
                 case report
                 case afterMS = "after_ms"
             }
-            var bytes: [UInt8] { [UInt8](Data(hex: report)) }
         }
         let steps: [Step]
-    }
-}
-
-extension Data {
-    /// Bytes from lowercase or uppercase hex (an odd trailing digit is dropped).
-    init(hex: String) {
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(hex.utf8.count / 2)
-        var high: UInt8?
-        for character in hex.utf8 {
-            let value: UInt8
-            switch character {
-            case UInt8(ascii: "0")...UInt8(ascii: "9"): value = character - UInt8(ascii: "0")
-            case UInt8(ascii: "a")...UInt8(ascii: "f"): value = character - UInt8(ascii: "a") + 10
-            case UInt8(ascii: "A")...UInt8(ascii: "F"): value = character - UInt8(ascii: "A") + 10
-            default: continue
-            }
-            if let first = high {
-                bytes.append(first << 4 | value)
-                high = nil
-            } else {
-                high = value
-            }
-        }
-        self.init(bytes)
     }
 }
 
@@ -212,6 +200,12 @@ enum BluetoothStrings {
     }
     static var connectCable: String {
         t("phone.bluetooth.connectCable", "Connect this iPhone to the Mac with a cable and unlock it.")
+    }
+    static var permission: String {
+        t("phone.bluetooth.permission", "Allow cmux Remote to use Bluetooth in System Settings > Privacy & Security.")
+    }
+    static var helperOff: String {
+        t("phone.bluetooth.helperOff", "Turn on Computer Use in cmux to drive this iPhone over Bluetooth.")
     }
     static var pair: String {
         t("phone.bluetooth.pair", "Turn on Bluetooth on the iPhone and the Mac, and pair them in the iPhone's Bluetooth settings.")

@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import CmuxNextPhone
 
@@ -39,6 +40,23 @@ import Testing
             let sentence = PhoneErrorCopy.sentence(error)
             #expect(!sentence.isEmpty && !sentence.contains("\n") && sentence.count <= 80, "\(error): \(sentence)")
         }
+    }
+
+    /// A helper's refusal or another raw error (multi-line, with the daemon's detail) never reaches the tab as is.
+    @Test func helperRefusalsAndRawErrorsAreOneSentence() {
+        let raw: [any Error] = [
+            BluetoothHostError.parse("remote host refused: failed: bluetoothd refused the HID record\n  domain = CBErrorDomain\n  code = 8"),
+            MirroringHostError.parse("permission: Screen Recording permission is not granted to cmux Remote"),
+            NSError(domain: "com.apple.dt.CoreDeviceError", code: 4016, userInfo: [NSLocalizedDescriptionKey: Self.locked]),
+        ]
+        for error in raw {
+            let sentence = PhoneErrorCopy.sentence(error)
+            #expect(sentence == PhoneStrings.errorGeneric)
+            #expect(!sentence.contains("\n") && !sentence.contains("4016") && !sentence.contains("CBErrorDomain"))
+        }
+        // A driver that is not ready says to set it up, never its helper's text.
+        let notReady = PhoneError.driverNotReady(kind: .bluetooth, why: .needsSetup(BluetoothStrings.permission))
+        #expect(PhoneErrorCopy.sentence(notReady) == PhoneStrings.errorDriverSetup)
     }
 
     @Test func unlockWordsAreRecognized() {

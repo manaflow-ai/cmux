@@ -7486,6 +7486,268 @@
           }
         }
       }
+    },
+    "phone.bluetooth.permission": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "اسمح لـcmux Remote باستخدام البلوتوث في إعدادات النظام > الخصوصية والأمن."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dozvolite cmux Remote da koristi Bluetooth u System Settings > Privacy & Security."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Giv cmux Remote adgang til Bluetooth i Systemindstillinger > Anonymitet og sikkerhed."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Erlaube cmux Remote Bluetooth in Systemeinstellungen > Datenschutz & Sicherheit."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow cmux Remote to use Bluetooth in System Settings > Privacy & Security."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Permite que cmux Remote use Bluetooth en Ajustes del Sistema > Privacidad y seguridad."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Autorisez cmux Remote à utiliser le Bluetooth dans Réglages Système > Confidentialité et sécurité."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Consenti a cmux Remote di usare il Bluetooth in Impostazioni di Sistema > Privacy e sicurezza."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "システム設定 >「プライバシーとセキュリティ」で、cmux RemoteにBluetoothの使用を許可してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "អនុញ្ញាតឱ្យ cmux Remote ប្រើ Bluetooth នៅក្នុង System Settings > Privacy & Security។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "시스템 설정 > 개인정보 보호 및 보안에서 cmux Remote에 Bluetooth 사용을 허용하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Gi cmux Remote tilgang til Bluetooth i Systeminnstillinger > Personvern og sikkerhet."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zezwól cmux Remote na używanie Bluetooth w Ustawieniach systemowych > Prywatność i ochrona."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Permita que o cmux Remote use o Bluetooth em Ajustes do Sistema > Privacidade e Segurança."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Разрешите cmux Remote использовать Bluetooth в Системных настройках > Конфиденциальность и безопасность."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "อนุญาตให้ cmux Remote ใช้บลูทูธในการตั้งค่าระบบ > ความเป็นส่วนตัวและความปลอดภัย"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sistem Ayarları > Gizlilik ve Güvenlik’te cmux Remote’un Bluetooth kullanmasına izin verin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Дозвольте cmux Remote використовувати Bluetooth у Системних параметрах > Приватність і безпека."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cho phép cmux Remote dùng Bluetooth trong Cài đặt hệ thống > Quyền riêng tư & bảo mật."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "请在“系统设置”>“隐私与安全性”中允许 cmux Remote 使用蓝牙。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "請在「系統設定」>「隱私權與安全性」中允許 cmux Remote 使用藍牙。"
+          }
+        }
+      }
+    },
+    "phone.bluetooth.helperOff": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "شغّل Computer Use في cmux للتحكم في هذا الـiPhone عبر البلوتوث."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Uključite Computer Use u cmuxu da biste upravljali ovim iPhoneom preko Bluetootha."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Slå Computer Use til i cmux for at styre denne iPhone via Bluetooth."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Schalte Computer Use in cmux ein, um dieses iPhone über Bluetooth zu steuern."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on Computer Use in cmux to drive this iPhone over Bluetooth."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Activa Computer Use en cmux para controlar este iPhone por Bluetooth."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Activez Computer Use dans cmux pour piloter cet iPhone en Bluetooth."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Attiva Computer Use in cmux per controllare questo iPhone via Bluetooth."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "BluetoothでこのiPhoneを操作するには、cmuxでComputer Useをオンにしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បើក Computer Use នៅក្នុង cmux ដើម្បីបញ្ជា iPhone នេះតាម Bluetooth។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bluetooth로 이 iPhone을 조작하려면 cmux에서 Computer Use를 켜세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Slå på Computer Use i cmux for å styre denne iPhonen over Bluetooth."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Włącz Computer Use w cmux, aby sterować tym iPhone’em przez Bluetooth."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ative o Computer Use no cmux para controlar este iPhone por Bluetooth."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Включите Computer Use в cmux, чтобы управлять этим iPhone по Bluetooth."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เปิด Computer Use ใน cmux เพื่อควบคุม iPhone เครื่องนี้ผ่านบลูทูธ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu iPhone’u Bluetooth üzerinden kullanmak için cmux’ta Computer Use’u açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Увімкніть Computer Use у cmux, щоб керувати цим iPhone через Bluetooth."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bật Computer Use trong cmux để điều khiển iPhone này qua Bluetooth."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在 cmux 中打开 Computer Use，即可通过蓝牙操作这台 iPhone。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在 cmux 中開啟 Computer Use，即可透過藍牙操作這支 iPhone。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

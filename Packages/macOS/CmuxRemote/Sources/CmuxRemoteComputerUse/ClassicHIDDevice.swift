@@ -1,10 +1,10 @@
-import CmuxNextCompat
+// SPDX-License-Identifier: GPL-3.0-or-later
 import CoreBluetooth
 import Darwin
 import Foundation
 import os
 
-private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "phone.bluetooth")
+private let logger = Logger(subsystem: "com.cmuxterm.remote", category: "iphone-bluetooth")
 
 /// The Mac as a classic Bluetooth HID device (keyboard and pointer) through CoreBluetooth's private
 /// `CBClassicManager`: it publishes the HID service record (from `cmux-phone-core`, in bluetoothd's own record form),
@@ -14,12 +14,15 @@ private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "phone
 /// screen. `CBPeripheralManager` refuses the HID-over-GATT service (0x1812: "The specified UUID is not allowed"),
 /// which is why this uses the classic profile.
 ///
-/// Needs the Bluetooth grant of the process it runs in (the Computer Use helper's, plans/cmux-next/iphone-use.md).
+/// Runs in the Computer Use worker so the Bluetooth grant is cmux Remote's, asked once in the existing setup
+/// (plans/cmux-next/iphone-use.md); the app's `bluetooth` driver reaches it through ``IPhoneBluetooth``.
 /// CoreBluetooth calls back on `queue`; every member is touched there.
 final class ClassicHIDDevice: NSObject, @unchecked Sendable { // crash-allow: every member is touched on `queue` only
     enum Failure: Error, Equatable {
-        /// CoreBluetooth has no classic manager (an OS without the private API).
+        /// CoreBluetooth has no classic manager (an OS without the private API), or Bluetooth is off.
         case unavailable
+        /// This process may not use Bluetooth (the person has not allowed it yet, or turned it off).
+        case unauthorized
         /// bluetoothd refused the HID record.
         case recordRefused
         /// No HID channel to a phone is open.
@@ -59,9 +62,9 @@ final class ClassicHIDDevice: NSObject, @unchecked Sendable { // crash-allow: ev
                 self.manager = manager
                 installCallbacks(manager)
                 // bluetoothd answers the classic check-in a moment later; the state then reads powered on.
-                waitPoweredOn(manager, tries: 40) { [self] powered in
-                    guard powered else {
-                        continuation.resume(throwing: Failure.unavailable)
+                waitPoweredOn(manager, tries: 40) { [self] state in
+                    guard state == .poweredOn else {
+                        continuation.resume(throwing: state == .unauthorized ? Failure.unauthorized : Failure.unavailable)
                         return
                     }
                     // The classic manager never runs CBManager's TCC check itself; bluetoothd already did (it
@@ -103,11 +106,14 @@ final class ClassicHIDDevice: NSObject, @unchecked Sendable { // crash-allow: ev
         }
     }
 
-    var isConnected: Bool { queue.blockingSync { interrupt != nil } }
+    // concurrency-allow: the callers are the worker's Bluetooth requests, never the main thread; `queue` only runs
+    // CoreBluetooth's short callbacks.
+    var isConnected: Bool { queue.sync { interrupt != nil } }
 
     /// Writes one report (HIDP header included) to the interrupt channel.
     func write(_ report: [UInt8]) throws {
-        try queue.blockingSync {
+        // concurrency-allow: see isConnected.
+        try queue.sync {
             guard let interrupt else { throw Failure.notConnected }
             let fd = ObjC.int32(interrupt, "socketFD")
             let written = report.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
@@ -197,10 +203,9 @@ final class ClassicHIDDevice: NSObject, @unchecked Sendable { // crash-allow: ev
         controlSource = source
     }
 
-    private func waitPoweredOn(_ manager: NSObject, tries: Int, _ done: @escaping (Bool) -> Void) {
+    private func waitPoweredOn(_ manager: NSObject, tries: Int, _ done: @escaping (CBManagerState) -> Void) {
         let state = (manager as? CBManager)?.state ?? .unknown
-        if state == .poweredOn { return done(true) }
-        if tries <= 0 || state == .unsupported || state == .unauthorized { return done(false) }
+        if state == .poweredOn || tries <= 0 || state == .unsupported || state == .unauthorized { return done(state) }
         // concurrency-allow: runs on this link's private Bluetooth queue, never the main thread; bluetoothd reports
         // the classic manager powered on a moment after check-in, and the retries are bounded by `tries`.
         queue.asyncAfter(deadline: .now() + 0.1) { [self] in waitPoweredOn(manager, tries: tries - 1, done) }

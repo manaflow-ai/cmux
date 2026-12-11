@@ -16,6 +16,8 @@ enum PhoneHandlers {
         IPhoneUseActions.wire(services.phones, mode: { [weak services] in
             CmuxNextPhone.IPhoneUseMode(rawValue: services?.settings?.snapshot.iphoneUse.mode.rawValue ?? "") ?? .approvedPhones
         }, activityChanged: { [weak services] in services?.menuBarExtra.iPhoneUseChanged() })
+        IPhoneDriverWiring.register(services.phones, bluetooth: { [remote = services.cmuxRemote] in try await remote.iphoneBluetooth($0) },
+                                    mirroring: { [remote = services.cmuxRemote] in try await remote.iphoneMirroring($0) })
 
         func work(_ id: ActionID, _ body: @escaping @MainActor (ActionInvocation, PhoneService) async throws -> Void) {
             PhoneActionBinding.work(id, into: registry, phones: { services.phones }, body)
@@ -62,12 +64,6 @@ enum PhoneHandlers {
         work("phone.tap") { invocation, phones in
             let id = try await device(invocation, phones).id
             try await phones.send(.tap(try await point(invocation, phones, id)), to: id)
-        }
-        work("phone.swipe") { invocation, phones in
-            let from = PhonePoint(x: try number(invocation, "fromX"), y: try number(invocation, "fromY"))
-            let to = PhonePoint(x: try number(invocation, "toX"), y: try number(invocation, "toY"))
-            let seconds = invocation["seconds"]?.stringValue.flatMap(Double.init) ?? 0.3
-            try await phones.send(.swipe(from: from, to: to, seconds: seconds), to: try await device(invocation, phones).id)
         }
         work("phone.type") { invocation, phones in
             try await phones.send(.text(invocation["text"]?.stringValue ?? ""), to: try await device(invocation, phones).id)

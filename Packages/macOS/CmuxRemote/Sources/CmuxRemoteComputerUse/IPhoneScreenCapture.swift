@@ -1,5 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 import AVFoundation
-import CmuxNextCompat
 import CoreImage
 import CoreMediaIO
 import Foundation
@@ -10,10 +10,10 @@ import UniformTypeIdentifiers
 /// devices (`kCMIOHardwarePropertyAllowScreenCaptureDevices`) make each wired, trusted phone an external muxed
 /// `AVCaptureDevice` named like the phone (its lockdown `DeviceName`). The latest frame is kept for screenshots.
 ///
-/// Needs the Camera grant of the process it runs in (the Computer Use helper's). On macOS 27 with iOS 27.2 the
+/// Runs in the Computer Use worker so the Camera grant is cmux Remote's, asked once in the existing setup. On macOS 27 with iOS 27.2 the
 /// stream setup was seen to fail inside Apple's capture assistant ("valeria connection not seen"); callers fall back
 /// to `devicectl`'s screenshot then.
-final class IPhoneScreenCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable { // crash-allow: `state` is a Mutex; AVCaptureSession is started and stopped on `queue`
+final class IPhoneScreenCapture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable { // crash-allow: `state` is behind `lock`; AVCaptureSession is started and stopped on `queue`
     enum Failure: Error, Equatable {
         case noCaptureDevice(String)
         case noFrame
@@ -25,7 +25,9 @@ final class IPhoneScreenCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
         var latest: [String: CGImage] = [:]
     }
 
-    private let state = Mutex(State())
+    private let lock = NSLock()
+    private var stateStorage = State()
+    private func withState<T>(_ body: (inout State) -> T) -> T { lock.withLock { body(&stateStorage) } }
     private let context = CIContext()
 
     /// Allows screen capture devices in this process (once; idempotent).
@@ -55,7 +57,7 @@ final class IPhoneScreenCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
 
     /// Starts streaming the phone `udid` (its capture device named `deviceName`); frames arrive as the screen changes.
     func start(udid: String, deviceName: String) async throws {
-        if state.withLock({ $0.sessions[udid] != nil }) { return }
+        if withState({ $0.sessions[udid] != nil }) { return }
         guard let device = await Self.device(named: deviceName) else { throw Failure.noCaptureDevice(deviceName) }
         let session = AVCaptureSession()
         let input = try AVCaptureDeviceInput(device: device)
@@ -67,12 +69,12 @@ final class IPhoneScreenCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
         if session.canAddOutput(output) { session.addOutput(output) }
         session.commitConfiguration()
         output.connections.first.map { $0.isEnabled = true }
-        state.withLock { $0.sessions[udid] = session }
+        withState { $0.sessions[udid] = session }
         queue.async { session.startRunning() }
     }
 
     func stop(udid: String) {
-        let session = state.withLock { $0.sessions.removeValue(forKey: udid) }
+        let session = withState { $0.sessions.removeValue(forKey: udid) }
         queue.async { session?.stopRunning() }
     }
 
@@ -82,7 +84,7 @@ final class IPhoneScreenCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
         // wakeup-allow: a bounded wait (4 s) for the stream's first frame while a screenshot is in flight; it ends at
         // the deadline.
         while true {
-            if let image = state.withLock({ $0.latest[udid] }) {
+            if let image = withState({ $0.latest[udid] }) {
                 guard let destination = CGImageDestinationCreateWithURL(file as CFURL, UTType.png.identifier as CFString, 1, nil)
                 else { throw Failure.noFrame }
                 CGImageDestinationAddImage(destination, image, nil)
@@ -99,7 +101,7 @@ final class IPhoneScreenCapture: NSObject, AVCaptureVideoDataOutputSampleBufferD
         guard let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let frame = CIImage(cvPixelBuffer: pixels)
         guard let image = context.createCGImage(frame, from: frame.extent) else { return }
-        state.withLock { state in
+        withState { state in
             guard let udid = state.sessions.first(where: { $0.value.outputs.contains(output) })?.key else { return }
             state.latest[udid] = image
         }

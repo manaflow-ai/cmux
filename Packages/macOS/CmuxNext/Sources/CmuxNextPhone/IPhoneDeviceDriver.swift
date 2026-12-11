@@ -3,9 +3,9 @@ import CmuxNextCompat
 
 // How a driver joins (one line, no other shared file): `registry.register(MyDriver())` in
 // ``IPhoneDriverRegistry/registerBuiltIns()`` below for a driver in this module, or, for a driver that lives
-// elsewhere (one that runs in the Computer Use helper, which holds the system grants), next to that call in
-// `IPhoneUseWiring.wire` (CmuxNextPhoneActions), which the app runs once at launch on the app's one registry
-// (`PhoneService.drivers`). The registry keeps the order of
+// elsewhere or needs the app's services (one that reaches the Computer Use helper, which holds the system grants),
+// in `IPhoneDriverWiring.register` (CmuxNextPhoneActions), which the app runs once at launch on the app's one registry
+// (`PhoneService.drivers`); xctest, bluetooth and mirroring register there. The registry keeps the order of
 // ``IPhoneDriverKind/allCases`` (the judged default order, plans/cmux-next/iphone-use.md "Judging"), whatever
 // order drivers register in; registering a kind again replaces the earlier driver. ``XcodePhoneBackend`` reads
 // the registry on every call, so a driver registered after launch is used at once.

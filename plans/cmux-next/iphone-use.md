@@ -76,8 +76,10 @@ booted one), `observe` (an acting tool returns a screenshot after it settles; de
 
 - Never take the Mac user's focus; no HID-level synthetic events on the Mac. iPhone Mirroring is driven by
   events posted to its pid, never by activating it.
-- Real-phone work uses only the foldable (`00008160-001074203A080036`, the owner's OK for this task). Hold
-  `mkdir /tmp/iphone-use-foldable.lock` while you drive it, remove it after; never touch other phones.
+- Real-phone work uses only two phones, the owner's OK for this task: the foldable (`00008160-001074203A080036`)
+  and the iPhone 16 Plus (`00008140-001E3C840E8B001C`). Each has its own lock: `mkdir
+  /tmp/iphone-use-<udid>.lock` before you drive it (if it exists, another agent holds it: use the other phone or
+  retry later), `rmdir` it when done, and hold it for minutes, not hours. Never touch any other phone.
 - No sending messages, purchases, or account changes on the real phone; test inside Settings, Notes drafts,
   Safari, and cmux's own app.
 
@@ -116,19 +118,37 @@ and `Packages/macOS/CmuxNext/Sources/CmuxNextPhone/Drivers/Bluetooth/` (Swift gl
   Accessibility > Touch > AssistiveTouch; the keyboard can drive this with VoiceOver on, which `devicectl device
   settings voiceover --enable` turns on). A phone that never met a HID app on this Mac reads cmux's own map.
 
-## bluetooth driver: the helper hook (not wired yet)
+## Driver registration and helper routing
 
-The driver core (`BluetoothIPhoneDriver`, `ClassicHIDDevice`, `IPhoneScreenCapture`, `LockdownValues`) has no
-AppKit or app dependency, so the Computer Use helper can host it unchanged. Remaining wiring, in the order it
-lands:
+`IPhoneDriverWiring.register` (`CmuxNextPhoneActions/IPhoneDriverWiring.swift`) registers all three drivers on the
+app's one registry at launch (from `PhoneHandlers.bind`); the registry keeps `IPhoneDriverKind` order (xctest,
+bluetooth, mirroring) whatever order they register in.
 
-1. Move `Drivers/Bluetooth/` into a small package both hosts link (or link `CmuxNextPhone` from `CmuxRemote`'s
-   `CmuxRemoteComputerUse` target in DEV and from `cmux-screen-sharing` in release).
-2. Add worker control lines beside `WorkerControl` (`CmuxRemoteWire`): `phone_readiness {udid}`, `phone_screenshot
-   {udid, path}`, `phone_send {udid, input: PhoneInput.wire}`, answered with `RemoteWire.answer`/`failure` like
-   `raiseWindow`; the helper runs the driver.
-3. In the app, an `IPhoneDeviceDriver` named `.bluetooth` whose methods send those lines the way the app reaches
-   Computer Use today (`remote-host-call` through the daemon, `computer_use_host.rs`), and joins
-   `IPhoneDrivers` in `PhoneService`.
-4. Bluetooth and Camera join `PermissionKind` and the Computer Use setup, asked by the helper
-   (`NSBluetoothAlwaysUsageDescription`, `NSCameraUsageDescription` in the helper's Info.plist).
+- **xctest** runs in the app (`IPhoneDriverKind.xctestDriver(developerDirectory:)`): devicectl and usbmux need no
+  TCC grant.
+- **mirroring** and **bluetooth** keep their planning in the app (geometry and gesture plans; `cmux-phone-core`'s
+  `bluetooth_hid_plan`, lockdown reads, devicectl) and send everything that needs a grant to the Computer Use worker,
+  the same way: app `CmuxRemoteService.iphoneMirroring` / `.iphoneBluetooth` -> daemon `remote-host-call
+  computer_use.iphone_mirroring` / `computer_use.iphone_bluetooth` (`remote_host_command.rs`: the verified app only,
+  known ops only) -> cmux Remote host (`RemoteHost.swift`) -> worker control line `iphone-mirroring` /
+  `iphone-bluetooth` (`WorkerWire.swift`) -> `IPhoneMirroring` / `IPhoneBluetooth` in `CmuxRemoteComputerUse`.
+- bluetooth ops: `start {record}` publishes the HID record once (`ClassicHIDDevice`), `connect {address}` opens the
+  HID channels (waits at most 4 s), `write {steps: [{report, after_ms}]}` writes a planned gesture's reports with its
+  timing (bounded: 4000 steps, 16-byte reports, 10 s per gap, 15 s in all, inside the daemon's 20 s host call), `capture {udid, device_name, path}` reads the phone's
+  capture device (`IPhoneScreenCapture`). The app falls back to `devicectl`'s screenshot when capture gives no frame.
+- The worker's refusal codes (`permission`, `bluetooth_unavailable`, `bluetooth_not_connected`, `capture_no_frame`,
+  `remote_host_unavailable`) become one setup sentence (`BluetoothIPhoneDriver.readiness(for:)`); the phone tab shows
+  only `PhoneErrorCopy`'s one sentence, the detail goes to the log.
+- The helper's Info.plist carries `NSBluetoothAlwaysUsageDescription` and `NSCameraUsageDescription`
+  (`build-cmux-remote-dev.sh`), so macOS asks for them once, for cmux Remote, like Screen Recording and
+  Accessibility.
+
+Still open:
+
+1. The pinned signed cmux Remote (`scripts/cmux-next/cmux-remote-dev.pin.json`) predates the mirroring and bluetooth
+   ops: a DEV build embeds the old helper, which answers `unknown_method` (the drivers read "Turn on Computer Use")
+   until the helper is rebuilt, signed and re-pinned (`build-cmux-remote-dev.sh`, `sign-cmux-remote-dev.sh`).
+2. Release builds run Computer Use in `cmux-screen-sharing __computer-use-worker` (`cmux-rd-host`), which has no
+   `iphone-mirroring` or `iphone-bluetooth` handler yet.
+3. Bluetooth and Camera do not yet show as rows in `PermissionKind` and the Computer Use setup; macOS asks the helper
+   on first use.
