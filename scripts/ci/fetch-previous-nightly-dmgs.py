@@ -9,7 +9,8 @@ build number, and the newest <count> below --exclude-build are chosen. Each
 --older-than-hours H adds the newest build uploaded at least H hours ago (when
 it is not chosen yet), so a Mac that was offline for a day still finds a delta.
 The chosen builds are downloaded by the asset API URL from that same listing,
-then checked against the listed digest.
+then checked against the listed digest. An existing output or a read-only --reuse-dir
+object named <sha256>.dmg can supply the exact same bytes without a download.
 --dates-out FILE writes {"<build>": "<upload time, ISO 8601>"} for every fetched
 build, and each DMG's modification time is set to that upload time:
 generate_appcast dates an item by its archive's mtime, so without this every
@@ -29,6 +30,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -49,6 +51,7 @@ def main() -> int:
     parser.add_argument("--older-than-hours", type=float, action="append", default=[])
     parser.add_argument("--out", required=True)
     parser.add_argument("--dates-out", help="JSON file mapping each fetched build to its upload time")
+    parser.add_argument("--reuse-dir", type=Path, help="read existing <sha256>.dmg objects without writing to the cache")
     args = parser.parse_args()
 
     pattern = re.compile(
@@ -85,8 +88,15 @@ def main() -> int:
     dates: dict[str, str] = {}
     for build, asset in chosen:
         name = asset["name"]
-        print(f"downloading previous {args.variant} build {build}: {name}")
-        if download_asset(asset, out / name):
+        destination = out / name
+        local = reuse_asset(asset, destination, args.reuse_dir)
+        if local:
+            print(f"reused previous {args.variant} build {build}: {name} ({destination.stat().st_size} bytes not downloaded)")
+        else:
+            # A failed fallback must not leave an old unverified archive in the output.
+            destination.unlink(missing_ok=True)
+            print(f"downloading previous {args.variant} build {build}: {name}")
+        if local or download_asset(asset, destination):
             fetched += 1
             uploaded = uploaded_at(asset)
             if uploaded:
@@ -103,6 +113,40 @@ def uploaded_at(asset: dict) -> datetime | None:
         return datetime.fromisoformat(asset["createdAt"].replace("Z", "+00:00"))
     except (KeyError, AttributeError, ValueError):
         return None
+
+
+def digest_of(path: Path) -> str:
+    hasher = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            hasher.update(block)
+    return "sha256:" + hasher.hexdigest()
+
+
+def reuse_asset(asset: dict, destination: Path, reuse_dir: Path | None) -> bool:
+    expected = asset.get("digest") or ""
+    match = re.fullmatch(r"sha256:([0-9a-f]{64})", expected)
+    if not match:
+        return False
+    partial = destination.with_name(f".{destination.name}.reuse.{os.getpid()}")
+    try:
+        if not destination.is_symlink() and destination.is_file() and digest_of(destination) == expected:
+            return True
+        if reuse_dir is None:
+            return False
+        cached = reuse_dir / (match.group(1) + ".dmg")
+        if cached.is_symlink() or not cached.is_file():
+            return False
+        # Verify the copied bytes; keep the cache inode and its mtime untouched.
+        shutil.copyfile(cached, partial)
+        if digest_of(partial) != expected:
+            return False
+        partial.replace(destination)
+        return True
+    except OSError:
+        return False
+    finally:
+        partial.unlink(missing_ok=True)
 
 
 def download_asset(asset: dict, destination: Path) -> bool:
@@ -127,11 +171,7 @@ def download_asset(asset: dict, destination: Path) -> bool:
             return False
         expected = asset.get("digest") or ""
         if expected.startswith("sha256:"):
-            hasher = hashlib.sha256()
-            with partial.open("rb") as stream:
-                for block in iter(lambda: stream.read(1 << 20), b""):
-                    hasher.update(block)
-            actual = "sha256:" + hasher.hexdigest()
+            actual = digest_of(partial)
             if actual != expected:
                 print(f"warning: skipping {name}: digest {actual} does not match listed {expected}", file=sys.stderr)
                 return False

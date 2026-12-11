@@ -7,7 +7,7 @@
 # Environment: CHANNEL_RELEASE_TAG, CHANNEL_DMG_PREFIX, NIGHTLY_VARIANT,
 # NIGHTLY_BUILD, GH_TOKEN, the key variables scripts/ci/nightly-sparkle-key.sh
 # reads, and optionally SPARKLE_CHANNEL, GITHUB_REPOSITORY, SPARKLE_PREBUILT_DELTAS_DIR
-# and NIGHTLY_DELTAS_PREBUILD_ONLY (below).
+# NIGHTLY_DELTA_BASE_REUSE_DIR (verified read-only objects), and NIGHTLY_DELTAS_PREBUILD_ONLY (below).
 #
 # A Mac downloads a delta only when its installed build is a delta base; any
 # other Mac downloads the full DMG. Macs check hourly and nightly-next ships
@@ -46,6 +46,10 @@ previous="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/nightly-delta-previous.XX
 previous_dates="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/nightly-delta-dates.XXXXXX")"
 trap 'rm -rf "$previous" "$previous_dates"' EXIT
 
+reuse_args=()
+if [[ -n "${NIGHTLY_DELTA_BASE_REUSE_DIR:-}" ]]; then
+  reuse_args+=(--reuse-dir "$NIGHTLY_DELTA_BASE_REUSE_DIR")
+fi
 python3 "$scripts_dir/ci/fetch-previous-nightly-dmgs.py" \
   --repo "${GITHUB_REPOSITORY:-manaflow-ai/cmux}" \
   --release-tag "$CHANNEL_RELEASE_TAG" \
@@ -55,7 +59,8 @@ python3 "$scripts_dir/ci/fetch-previous-nightly-dmgs.py" \
   --count "$RECENT_BASES" \
   $(printf -- '--older-than-hours %s ' "${OLDER_BASE_HOURS[@]}") \
   --out "$previous" \
-  --dates-out "$previous_dates"
+  --dates-out "$previous_dates" \
+  ${reuse_args[@]+"${reuse_args[@]}"}
 
 if ! compgen -G "$previous/*.dmg" >/dev/null; then
   echo "No previous $NIGHTLY_VARIANT archive; retaining the full-only appcast"

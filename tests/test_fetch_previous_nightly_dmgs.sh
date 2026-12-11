@@ -79,6 +79,27 @@ run_tool --release-tag nightly --variant arm64 --exclude-build 300 --count 2 --o
 [ "$(grep -c '^gh api' "$CMUX_TEST_CALL_LOG")" -eq 2 ] || fail "expected exactly two downloads"
 ! grep -q '^gh release download' "$CMUX_TEST_CALL_LOG" || fail "downloads must use the listed asset id, not a second name lookup"
 
+
+# A retry with verified bytes already at the destination needs no asset GET.
+: > "$CMUX_TEST_CALL_LOG"
+run_tool --release-tag nightly --variant arm64 --exclude-build 300 --count 2 --out "$TMP_DIR/prev" >/dev/null
+! grep -q '^gh api' "$CMUX_TEST_CALL_LOG" || fail "an exact retry downloaded the previous builds again"
+
+# A read-only directory can hold the exact same objects for multiple stages.
+mkdir -p "$TMP_DIR/reusable"
+good="$(digest 4)"; bad="$(digest 2)"
+printf 'fixture-4' > "$TMP_DIR/reusable/${good#sha256:}.dmg"
+printf 'bad-cache-bytes' > "$TMP_DIR/reusable/${bad#sha256:}.dmg"
+: > "$CMUX_TEST_CALL_LOG"
+run_tool --release-tag nightly --variant arm64 --exclude-build 300 --count 2 \
+  --out "$TMP_DIR/reused" --reuse-dir "$TMP_DIR/reusable" >/dev/null
+[ "$(cat "$TMP_DIR/reused/cmux-nightly-macos-arm64-200.dmg")" = fixture-4 ] || fail "local digest hit not copied"
+[ "$(cat "$TMP_DIR/reused/cmux-nightly-macos-arm64-100.dmg")" = fixture-2 ] || fail "corrupt cache did not fall back"
+[ "$(cat "$TMP_DIR/reusable/${bad#sha256:}.dmg")" = bad-cache-bytes ] || fail "reused store was mutated"
+[ "$(grep -c '^gh api' "$CMUX_TEST_CALL_LOG")" -eq 1 ] || fail "expected only one download for the corrupt object"
+! grep -q '/assets/4$' "$CMUX_TEST_CALL_LOG" || fail "digest hit still downloaded the exact object"
+[ -z "$(find "$TMP_DIR/reused" -name '.*.reuse.*')" ] || fail "local reuse left a temporary file"
+
 # First publish of a track: nothing to fetch, still exit 0 with an empty dir.
 : > "$CMUX_TEST_CALL_LOG"
 run_tool --release-tag nightly --variant x86_64 --exclude-build 200 --count 2 --out "$TMP_DIR/none" >/dev/null || fail "no previous build must not fail the job"
@@ -87,6 +108,8 @@ run_tool --release-tag nightly --variant x86_64 --exclude-build 200 --count 2 --
 # Deltas are optional. A digest mismatch or a failed download skips that build
 # instead of failing the publish, and never leaves a partial or unverified DMG.
 : > "$CMUX_TEST_CALL_LOG"
+mkdir -p "$TMP_DIR/universal"
+printf 'stale' > "$TMP_DIR/universal/cmux-nightly-macos-universal-230.dmg"
 run_tool --release-tag nightly --variant universal --exclude-build 300 --count 3 --out "$TMP_DIR/universal" >/dev/null 2>"$TMP_DIR/universal.err" \
   || fail "an unusable previous build must not fail the job"
 [ ! -e "$TMP_DIR/universal/cmux-nightly-macos-universal-250.dmg" ] || fail "a DMG with a mismatched digest was kept"

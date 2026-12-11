@@ -404,11 +404,12 @@ class EvaluateTests(unittest.TestCase):
         claim; the same build pinned to an online runner still is one."""
         gone = one("queued", labels=(SIGNER, f"{RUNNER_PREFIX}signer-x-{POOL}-1"))
         self.assertTrue(pick_mod.dead_pin(gone, fleet()))
-        live = one("queued", labels=(SIGNER, f"{RUNNER_PREFIX}{SIGNER_A}-{POOL}"))
+        live_runner = f"{SIGNER_A}-{POOL}"
+        live = one("queued", labels=(SIGNER, f"{RUNNER_PREFIX}{live_runner}"))
         self.assertFalse(pick_mod.dead_pin(live, fleet()))
-        self.assertFalse(pick_mod.dead_pin(one("in_progress", runner_name=f"{SIGNER_A}-{POOL}"), fleet()))
+        self.assertFalse(pick_mod.dead_pin(one("in_progress", runner_name=live_runner), fleet()))
         self.assertFalse(pick_mod.dead_pin(one("queued"), fleet()))
-        offline = fleet(primary_pool=runner(f"{SIGNER_A}-{POOL}", status="offline"))
+        offline = fleet(primary_pool=runner(live_runner, status="offline"))
         self.assertTrue(pick_mod.dead_pin(live, offline))
 
     def test_live_sibling_job_overrides_an_idle_census(self):

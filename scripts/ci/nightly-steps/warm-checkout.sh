@@ -73,7 +73,7 @@ fi
 write_borrow_record() {
   local dest_git="$1" ids dev ino birth=""
   if ids=$(stat -f '%d %i %B' "$mirror/objects" 2>/dev/null) && [[ "$ids" =~ ^[0-9]+\ [0-9]+\ [0-9]+(\.[0-9]+)?$ ]]; then
-    read -r dev ino birth <<<"$ids"
+    read -r dev ino birth < <(printf '%s\n' "$ids")
     printf '{"objects": "%s", "dev": %s, "ino": %s, "birth": %s}\n' "$mirror/objects" "$dev" "$ino" "$birth" > "$dest_git/.glaeda-mirror-borrow.json.tmp"
   elif ids=$(stat -c '%d %i' "$mirror/objects" 2>/dev/null || stat -f '%d %i' "$mirror/objects" 2>/dev/null) && [[ "$ids" =~ ^[0-9]+\ [0-9]+$ ]]; then
     printf '{"objects": "%s", "dev": %s, "ino": %s}\n' "$mirror/objects" "${ids% *}" "${ids#* }" > "$dest_git/.glaeda-mirror-borrow.json.tmp"

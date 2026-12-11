@@ -513,7 +513,15 @@
     "scripts/ci/toolchain-r2.sh",
     "scripts/cmux-next/build-screen-sharing-helper.sh",
     "scripts/cmux-next/build-optchat-chief.sh",
-    "scripts/cmux-next/build-mobile-host.sh"
+    "scripts/cmux-next/build-mobile-host.sh",
+    "scripts/ci/lib/compile-output-cache.sh",
+    "scripts/ci/lib/compile-output-execution.py",
+    "scripts/ci/timeout.sh",
+    "plans/cmux-next/spec-proposals/visuals/design-tokens.json",
+    "schemas/chief-profile/**",
+    "schemas/settings/**",
+    "schemas/theme/**",
+    "schemas/transcript-look/**"
    ],
    "affects": [
     "Packages/**",
@@ -548,7 +556,15 @@
     "scripts/ci/toolchain-r2.sh",
     "scripts/cmux-next/build-screen-sharing-helper.sh",
     "scripts/cmux-next/build-optchat-chief.sh",
-    "scripts/cmux-next/build-mobile-host.sh"
+    "scripts/cmux-next/build-mobile-host.sh",
+    "scripts/ci/lib/compile-output-cache.sh",
+    "scripts/ci/lib/compile-output-execution.py",
+    "scripts/ci/timeout.sh",
+    "plans/cmux-next/spec-proposals/visuals/design-tokens.json",
+    "schemas/chief-profile/**",
+    "schemas/settings/**",
+    "schemas/theme/**",
+    "schemas/transcript-look/**"
    ],
    "affects_why": "The Nightly's app compile reads the packages, vendored sources, resources, the Xcode project and the compile script with what it sources; the helpers read cmux-tui, cmux-next-ios/rust, Native/OptChat and DiffSidecar and the cargo config. nightly_pr_build.py route narrows it per build; nothing else changes what it builds."
   },
