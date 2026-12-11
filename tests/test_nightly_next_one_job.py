@@ -37,6 +37,7 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 JOB = "nightly-next-one"
 GATE_ON = "needs.decide.outputs.one_job == 'true'"
 GATE_OFF = "needs.decide.outputs.one_job != 'true'"
+PREBUILD_GATE = f" && ({GATE_OFF} || vars.NIGHTLY_NEXT_PREBUILD == 'on')"
 # The jobs that start the split pipeline: everything else on its path needs one of them to succeed.
 PIPELINE_ROOTS = (
     "pick-nightly-build-runner", "build-nightly-app", "build-nightly-remote-daemon", "build-nightly-inputs",
@@ -262,9 +263,12 @@ class NightlyNextOneJobTests(unittest.TestCase):
             condition = one_line(self.jobs[name].get("if"))
             if condition.startswith("${{") and condition.endswith("}}"):
                 condition = condition[3:-2].strip()
-            self.assertEqual(condition.count(f" && {GATE_OFF}"), 1, f"{name} if has no && {GATE_OFF}")
+            # pick-nightly-build-runner also runs in one-job mode when NIGHTLY_NEXT_PREBUILD is on (cmux#79788,
+            # tests/test_nightly_prebuild_sticky_builder.py); with that variable unset its gate is GATE_OFF.
+            gate = PREBUILD_GATE if name == "pick-nightly-build-runner" else f" && {GATE_OFF}"
+            self.assertEqual(condition.count(gate), 1, f"{name} if has no{gate}")
             # Unchanged with the variable unset: the gate is the only mention, one top-level conjunct.
-            before = condition.replace(f" && {GATE_OFF}", "")
+            before = condition.replace(gate, "")
             self.assertNotIn("one_job", before)
             self.assertNotIn("||", re.sub(r"\([^()]*\)", "", re.sub(r"\([^()]*\)", "", before)),
                              f"{name}: an `||` outside parentheses would bind looser than the appended gate")
@@ -455,7 +459,8 @@ class NightlyNextOneJobTests(unittest.TestCase):
             set(re.findall(r"secrets\.([A-Za-z0-9_]+)", blobs[read_r2])),
             {"NIGHTLY_NEXT_R2_ACCESS_KEY_ID", "NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY", "NIGHTLY_NEXT_R2_ACCOUNT_ID"},
         )
-        self.assertIn("deltas-dmg-from-r2.sh", run_body(steps[read_r2]))
+        self.assertIn("deltas-dmg-from-r2.sh", str(steps[read_r2].get("run")))
+        self.assertIn("--download-to", run_body(steps[read_r2]))
         self.assertEqual((steps[read_r2].get("env") or {}).get("DMG_SHA256"),
                          "${{ needs.nightly-next-one.outputs.deltas_dmg_sha256 }}")
         self.assertIs(steps[read_r2].get("continue-on-error"), True)
@@ -591,6 +596,22 @@ class NightlyNextOneJobTests(unittest.TestCase):
         # Before the stray-process check that guards the signing secrets, and before the certificate import.
         self.assertLess(join, names.index("Refuse stray processes before secrets"))
         self.assertLess(join, next(i for i, n in enumerate(names) if n.startswith("Import signing cert")))
+
+    def test_the_language_packs_upload_beside_the_download_and_land_before_the_feed(self) -> None:
+        steps = self.job.get("steps") or []
+        names = [str(step.get("name") or "") for step in steps]
+        start = names.index("Start the language packs beside the download publish")
+        download = names.index("Publish the nightly-next download to R2")
+        join = names.index("Publish the language packs")
+        feed = names.index("Upload nightly-next appcasts to R2")
+        self.assertLess(start, download)
+        self.assertLess(download, join)
+        self.assertLess(join, feed)
+        self.assertRegex(run_body(steps[start]), r'background_build\.py"? start .* language-packs -- ')
+        self.assertIn("publish-language-packs.sh", run_body(steps[start]))
+        self.assertRegex(run_body(steps[join]), r'background_build\.py"? join .* language-packs')
+        self.assertNotIn("continue-on-error", steps[join])
+        self.assertEqual(steps[start].get("if"), steps[join].get("if"))
 
     def test_keyless_deltas_start_before_the_notary_wait(self) -> None:
         steps = self.job.get("steps") or []
