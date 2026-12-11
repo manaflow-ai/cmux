@@ -95,7 +95,8 @@ export function JumpToLatest({
 }
 
 /// Jump up (jumpUp.ts): Jump to latest's companion in the bottom-center zone (overlayLayout.ts,
-/// jumpPair.css): the same glass, look, size and fade, its arrow up, never shown with Jump to latest.
+/// jumpPair.css): the same glass, look, size and fade, its arrow up, shown above Jump to latest when both
+/// controls are active.
 /// It goes to where the reader left off (the unread "New" line, else where they went idle once a
 /// screen of new content came in) while that place is off screen; pressed, it holds where the view
 /// was, and Esc goes back there.

@@ -7863,10 +7863,10 @@ function TranscriptView({
     topInset,
     dockSpace,
   });
-  // One control at a time: while Jump to latest shows, Jump up waits (Leo, 2026-11-12: the two stacked are
-  // "a bit extra"). A held way back is still Esc's, and Jump to latest goes there too.
+  // Keep Jump up available whenever its saved place is off screen. The paired controls have a stable stacked
+  // layout, so showing Jump to latest must not replace the control that returns to the reader's place.
   const latestShown = jumpButton && (behind || (needsYou?.elsewhere ?? 0) > 0);
-  const upShown = jumpUp && !latestShown && jumpUpShown(upOff, jumpBackHeld);
+  const upShown = jumpUp && jumpUpShown(upOff, jumpBackHeld);
   // Everything this render drew from the scroll offset, as one key, computed as the render above does it
   // (`ahead`, `view`, `onScreen`, `range`, `warmAt`, `flingMount`, `warm`, `history`, `standIns`, `behind`,
   // soft edges): a scroll frame with the same key commits nothing (`scrollUnchanged`). O(log rows). Jump up

@@ -11,3 +11,8 @@ test("an open transcript follows the Jump Up Settings switch", () => {
   expect(transcript).toContain("if (jumpUpEnabled) idle.sent(promptScan.current.found);");
   expect(transcript).not.toContain('const [jumpUpOn] = useState(() => experimentArm(jumpUpButton) === "on")');
 });
+
+test("Jump Up stays visible while Jump to latest is shown", () => {
+  expect(transcript).toContain("const upShown = jumpUp && jumpUpShown(upOff, jumpBackHeld);");
+  expect(transcript).not.toContain("const upShown = jumpUp && !latestShown");
+});
