@@ -414,6 +414,10 @@ class NeverSkipped(unittest.TestCase):
         block = job_block(text, "web")
         conditions = re.findall(r"^    if: (.*)$", block, re.M)
         self.assertEqual(conditions, ["${{ inputs.web != 'false' || inputs.force_web }}"], "web=false skips unless a bundle consumer forces it")
+        overlay = job_block(text, "ci-infra-overlay")
+        self.assertEqual(re.findall(r"^    if: (.*)$", overlay, re.M), conditions,
+                         "the overlay takes a runner only when its web consumer does")
+        self.assertIn("needs: ci-infra-overlay", block)
         self.assertIn('compile_preflight.py never-web-check "$WEB_SOURCE_ROOT"', block)
         router = job_block(ROUTER.read_text(), "compile-preflight")
         self.assertIn("web: ${{ needs.route.outputs.preflight_web || 'true' }}", router)
