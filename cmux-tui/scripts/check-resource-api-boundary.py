@@ -50,6 +50,14 @@ class ScanRule:
     private_identity_exceptions: frozenset[str] = frozenset()
 
 
+# The remote daemon's relay routing key (`--relay-slot`) belongs to its
+# separately versioned transport protocol, not to the resource-v2 selector
+# model. Every public CLI file may name the flag: `cmux ssh` forwards it from
+# cli/ssh_native.rs as well as main.rs, so exempting it in one CLI file and not
+# another turned a plain flag pass-through into a base red.
+CLI_TRANSPORT_IDENTITY_EXCEPTIONS = frozenset({"relay-slot"})
+
+
 # Every high-level package is scanned.  Tests, examples, generated manifest
 # members, and directories literally named raw/internal are outside this
 # public-boundary pass and have their own conformance coverage.
@@ -98,15 +106,14 @@ SCAN_RULES = (
         "crates/cmux-tui/src/main.rs",
         frozenset({".rs"}),
         cli_literals_only=True,
-        # The remote daemon's relay routing key belongs to its separately
-        # versioned transport protocol, not to the resource-v2 selector model.
-        private_identity_exceptions=frozenset({"relay-slot"}),
+        private_identity_exceptions=CLI_TRANSPORT_IDENTITY_EXCEPTIONS,
     ),
     ScanRule(
         "public CLI",
         "crates/cmux-tui/src/cli.rs",
         frozenset({".rs"}),
         cli_literals_only=True,
+        private_identity_exceptions=CLI_TRANSPORT_IDENTITY_EXCEPTIONS,
     ),
     ScanRule(
         "public CLI modules",
@@ -115,7 +122,7 @@ SCAN_RULES = (
         cli_literals_only=True,
         # `cmux live` reads web-overlay.sh's state folder, `~/Library/Caches/cmux-next/web-slot`:
         # a file path on this Mac, not a resource identity.
-        private_identity_exceptions=frozenset({"web-slot"}),
+        private_identity_exceptions=CLI_TRANSPORT_IDENTITY_EXCEPTIONS | frozenset({"web-slot"}),
     ),
 )
 
@@ -3568,6 +3575,11 @@ def _scan_region(
             # machine. The public resource vocabulary is still terminal and
             # browser; only the dash-prefixed compatibility flag is exempt.
             if match.group(0) == "surface" and region[max(0, match.start() - 2):match.start()] == "--":
+                continue
+            # `cmux welcome` resolves its shortcut rows from the action
+            # catalog, whose stable key-binding id for a new terminal tab is
+            # `newSurface` (a persisted config key, not public vocabulary).
+            if match.group(0) == "newSurface" and path.as_posix().endswith("crates/cmux-tui/src/cli/welcome.rs"):
                 continue
             # A terminal identity variable's name (`CMUX_SURFACE_ID`) is a
             # process-environment key the terminal carries, not vocabulary.

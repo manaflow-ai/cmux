@@ -72,6 +72,7 @@ extension WindowController {
     func followContentChanges() {
         root.onContentChange = { [weak self] in self?.services.locationTrail.pageHistoryDidChange() }
         root.willHideWorkspace = { [weak self] in self?.services.previews.chats.willHide($0, chats: self?.services.madeAgentTabs?.views.entries.map { ($0.key.key, $0.value) } ?? []) }
+        root.keepsVisible = { [weak self] view in self?.keepsWorkspaceViewVisible(view) ?? false }
     }
 
     /// The top page this window shows, if any.

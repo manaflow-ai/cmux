@@ -81,6 +81,13 @@ function click(selector: string) {
   doc().dispatchEvent(new dom.window.MouseEvent("pointerup", init));
 }
 
+function shiftClick(selector: string) {
+  under = doc().querySelector(selector);
+  const init = { bubbles: true, button: 0, clientX: 20, clientY: 20, shiftKey: true };
+  doc().dispatchEvent(new dom.window.MouseEvent("pointerdown", init));
+  doc().dispatchEvent(new dom.window.MouseEvent("pointerup", init));
+}
+
 function type(text: string) {
   field().value = text;
   field().dispatchEvent(new dom.window.Event("input", { bubbles: true, composed: true }));
@@ -171,6 +178,77 @@ test("Return on an empty comment adds the pick without one", () => {
   click("p");
   key("Enter");
   expect(added()).toEqual([[1, ""]]);
+});
+
+test("Shift-click selects several elements with no comment; the last one's bubble takes one; Shift-click on a pick takes it out", () => {
+  click("h1");
+  shiftClick("p");
+  // The open bubble's new pick stays with no comment; the Shift-clicked one is added at once.
+  expect(added()).toEqual([
+    [1, ""],
+    [2, ""],
+  ]);
+  expect(bubbleOpen()).toBe(true);
+  expect(bubble().getAttribute("data-mode")).toBe("edit");
+  type("Same color as the title");
+  key("Enter");
+  shiftClick("a");
+  expect(added()).toEqual([
+    [1, ""],
+    [2, "Same color as the title"],
+    [3, ""],
+  ]);
+  // A plain click away keeps the Shift-clicked pick, also with no comment.
+  click("h1");
+  key("Escape");
+  expect(added().length).toBe(3);
+  shiftClick("p");
+  expect(added()).toEqual([
+    [1, ""],
+    [2, ""],
+  ]);
+  expect(pins()).toEqual(["1", "2"]);
+  // A Shift-click on the open bubble's own new pick drops it, its typing too: nothing reaches the chat.
+  click("p");
+  type("Never mind");
+  const before = posted.length;
+  shiftClick("p");
+  expect(added().length).toBe(2);
+  expect(bubbleOpen()).toBe(false);
+  expect(
+    posted.slice(before).some((message) => message.snapshot?.selections.some((item) => item.comment === "Never mind")),
+  ).toBe(false);
+});
+
+test("the dock stays on the screen through a pinch zoom: its layer covers the visual viewport at its scale undone", () => {
+  const window = dom.window as unknown as {
+    visualViewport: unknown;
+    eval(source: string): unknown;
+    __cmuxDesignMode: Api;
+  };
+  const viewport = Object.assign(new dom.window.EventTarget(), {
+    scale: 2,
+    offsetLeft: 100,
+    offsetTop: 50,
+    width: 400,
+    height: 300,
+  });
+  (api as unknown as { destroy(): void }).destroy();
+  window.visualViewport = viewport;
+  window.eval(readFileSync(RUNTIME, "utf8"));
+  window.__cmuxDesignMode.enable();
+  const layer = roots.at(-1)!.querySelector(".screen") as HTMLElement;
+  expect(layer.querySelector(".dock")).not.toBeNull();
+  expect([layer.style.left, layer.style.top, layer.style.width, layer.style.height, layer.style.transform]).toEqual([
+    "100px",
+    "50px",
+    "800px",
+    "600px",
+    "scale(0.5)",
+  ]);
+  Object.assign(viewport, { scale: 1, offsetLeft: 0, offsetTop: 0, width: 800, height: 600 });
+  viewport.dispatchEvent(new dom.window.Event("resize"));
+  expect([layer.style.left, layer.style.top, layer.style.transform]).toEqual(["0px", "0px", "scale(1)"]);
 });
 
 test("clicking a pick again edits its comment; emptying it and pressing Delete removes it and renumbers", () => {

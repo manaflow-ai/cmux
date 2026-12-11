@@ -11,18 +11,28 @@
 //! `since` catch-up after the last page starts from (list_workspaces_delta.rs), for what changed
 //! after the snapshot.
 //!
-//! One snapshot per connection, held on its writer: a new one replaces it, and it goes when its
-//! last page is served, when the connection closes, or [`SNAPSHOT_IDLE`] after its last use. A
-//! page that names a snapshot the connection does not hold answers `snapshot_expired`, and the
-//! client starts again from the first page. A remote device that must not see some workspaces
-//! (incognito_remote.rs) is answered as before, with no snapshot.
+//! The daemon holds the last [`HELD_SNAPSHOTS`] snapshots, each until its last page is served or
+//! [`SNAPSHOT_IDLE`] after its last use; a connection that takes a new one drops the one it took
+//! before. A page that names a snapshot the daemon does not hold answers `snapshot_expired`, and
+//! the client starts again from the first page. A remote device that must not see some
+//! workspaces (incognito_remote.rs) is answered as before, with no snapshot.
+//!
+//! A snapshot is named by its id (64 random bits, told only to the connection that asked for
+//! it), not by its connection: a page on any connection that names it is cut from it. So a
+//! phone reads the pages on a channel of their own (the link's input lane, where they do not
+//! wait behind a chat's or a terminal's output), and a phone whose channel a slow relay stalled
+//! or whose link changed networks goes on from the page it stopped at on its next connection,
+//! instead of from the first: a list of 45 pages over a link that dropped every 30 s never
+//! finished from the first (cmux-next-ios link_list_bench.rs).
 //!
 //! The pages are in sidebar order; the whole tree the delta ring reads is in session order
 //! (sidebar_doc_order.rs). So the catch-up after the pages never carries the ring's `order`: it
 //! carries the sidebar order as it is then, and only when it is not the order the pages had
 //! ([`catch_up_order`]). A client that sorted its pages by the ring's `order` held the Mac's rows
 //! in the wrong order after any add, close or move, and missed a move the document alone made
-//! (a group move).
+//! (a group move). The order a snapshot's pages had is kept by the cursor it gave
+//! ([`PAGE_ORDERS`] of them), whichever connection asks the catch-up: the pages may have been
+//! read on another.
 
 use super::*;
 use crate::TreeDecorations;
@@ -34,8 +44,11 @@ use std::sync::LazyLock;
 /// the tree.
 pub const LIST_WORKSPACES_SNAPSHOT_CAPABILITY: &str = "list-workspaces-snapshot-v1";
 
-/// How long a snapshot stays after its last page request.
-pub(crate) const SNAPSHOT_IDLE: Duration = Duration::from_secs(60);
+/// How long a snapshot stays after its last page request. Long enough for a reader whose link
+/// dropped to dial again and ask its next page: over a relay of 25 KB/s shared with a chat's and
+/// a browser's streams a new link's first answer took 27 s, and with 60 s here the snapshot was
+/// gone before the next page was asked, so the read started over (link_list_bench, 2026-12-09).
+pub(crate) const SNAPSHOT_IDLE: Duration = Duration::from_secs(180);
 
 /// `snapshot` on `list-workspaces`: `true` to take one (the first page), or the id the first
 /// page named (every later page). `false` asks for none.
@@ -53,9 +66,14 @@ impl SnapshotParam {
     }
 }
 
+/// How many snapshots the daemon holds at once: the oldest goes for a new one.
+pub(crate) const HELD_SNAPSHOTS: usize = 4;
+
 /// The state one read's pages are cut from.
 struct ListSnapshot {
     id: String,
+    /// The mux it was copied from (its address): a process holds one, a test binary many.
+    mux: usize,
     state: State,
     decorations: TreeDecorations,
     /// The indices in `state.workspaces` of every workspace, in sidebar order.
@@ -67,95 +85,210 @@ struct ListSnapshot {
     /// taken moves the daemon past it.
     tree_revision: String,
     cursor: DeltaCursor,
-    used_at: Instant,
+    used_at: Mutex<Instant>,
 }
 
-/// A connection's snapshot (at most one), on its writer (message_writer.rs).
+impl ListSnapshot {
+    /// The ids of this snapshot's rows, in the order its pages have.
+    fn ids_in_order(&self) -> Vec<WorkspaceId> {
+        self.order
+            .iter()
+            .filter_map(|index| self.state.workspaces.get(*index).map(|workspace| workspace.id))
+            .collect()
+    }
+
+    fn idle(&self, now: Instant) -> bool {
+        now.duration_since(*self.used_at.lock().recover_poison()) >= SNAPSHOT_IDLE
+    }
+}
+
+/// The snapshots held, oldest first, and whether the expiry sweep runs.
 #[derive(Default)]
-pub(crate) struct ListSnapshots {
-    held: Mutex<Option<ListSnapshot>>,
-    /// The delta cursor the connection's last snapshot gave, and the digest of the ids its pages
-    /// have, in their order: what the catch-up from that cursor compares the order now with.
-    pages_order: Mutex<Option<(DeltaCursor, u64)>>,
-    /// In the expiry sweep's list.
-    swept: AtomicBool,
+struct Held {
+    snapshots: Vec<Arc<ListSnapshot>>,
+    sweeping: bool,
+    /// The delta cursor each of the last [`PAGE_ORDERS`] snapshots gave, its mux, and the digest
+    /// of the ids its pages have, in their order: what the catch-up from that cursor compares
+    /// the order now with. Kept past the snapshot (the catch-up comes after its last page).
+    orders: std::collections::VecDeque<(usize, DeltaCursor, u64)>,
 }
 
-impl ListSnapshots {
-    /// Drops the snapshot (the connection closed).
-    pub(crate) fn clear(&self) {
-        drop(self.held.lock().recover_poison().take());
-        drop(self.pages_order.lock().recover_poison().take());
-    }
+/// How many snapshots' page orders are remembered for their catch-ups.
+const PAGE_ORDERS: usize = 16;
 
-    /// Whether a snapshot is held.
-    #[cfg(test)]
-    pub(crate) fn holds(&self) -> bool {
-        self.held.lock().recover_poison().is_some()
-    }
+static HELD: LazyLock<Mutex<Held>> = LazyLock::new(Mutex::default);
 
-    /// Drops the snapshot when it is past [`SNAPSHOT_IDLE`] at `now`. True when none is left.
-    fn expire(&self, now: Instant) -> bool {
-        let mut held = self.held.lock().recover_poison();
-        if held
-            .as_ref()
-            .is_some_and(|snapshot| now.duration_since(snapshot.used_at) >= SNAPSHOT_IDLE)
-        {
-            drop(held.take());
-        }
-        held.is_none()
-    }
+/// Takes the snapshot named `id` out of the held ones. The copy is freed by the caller,
+/// outside the lock.
+fn release(id: &str) -> Option<Arc<ListSnapshot>> {
+    let mut held = HELD.lock().recover_poison();
+    let at = held.snapshots.iter().position(|snapshot| snapshot.id == id)?;
+    Some(held.snapshots.remove(at))
 }
 
-/// The snapshots that may expire while their connection is idle: a thread wakes every quarter
-/// of [`SNAPSHOT_IDLE`] while any is held, drops those past it, and ends when none is left.
-struct Sweep {
-    held: Mutex<Vec<Weak<ListSnapshots>>>,
-    running: AtomicBool,
+/// `mux`'s held snapshot named `id`, used now; `None` when there is none, or it is past
+/// [`SNAPSHOT_IDLE`] (it is dropped then).
+fn held(mux: usize, id: &str, now: Instant) -> Option<Arc<ListSnapshot>> {
+    let found = {
+        let held = HELD.lock().recover_poison();
+        held.snapshots.iter().find(|snapshot| snapshot.id == id && snapshot.mux == mux).cloned()
+    }?;
+    if found.idle(now) {
+        drop(release(id));
+        return None;
+    }
+    *found.used_at.lock().recover_poison() = now;
+    Some(found)
 }
 
-static SWEEP: LazyLock<Sweep> =
-    LazyLock::new(|| Sweep { held: Mutex::new(Vec::new()), running: AtomicBool::new(false) });
-
-fn sweep_later(snapshots: &Arc<ListSnapshots>) {
-    let mut held = SWEEP.held.lock().recover_poison();
-    if !snapshots.swept.swap(true, Ordering::AcqRel) {
-        held.push(Arc::downgrade(snapshots));
-    }
-    if SWEEP.running.swap(true, Ordering::AcqRel) {
+/// Holds `snapshot`; the oldest of its mux go when more than [`HELD_SNAPSHOTS`] are held. Starts the
+/// expiry sweep when it is not running: a thread that wakes every quarter of [`SNAPSHOT_IDLE`]
+/// while any snapshot is held, drops those past it, and ends when none is left.
+fn hold(snapshot: Arc<ListSnapshot>) {
+    let (dropped, start) = {
+        let mut held = HELD.lock().recover_poison();
+        let mux = snapshot.mux;
+        held.snapshots.push(snapshot);
+        let mut over = held
+            .snapshots
+            .iter()
+            .filter(|held| held.mux == mux)
+            .count()
+            .saturating_sub(HELD_SNAPSHOTS);
+        let mut dropped = Vec::new();
+        held.snapshots.retain(|held| {
+            let goes = over > 0 && held.mux == mux;
+            if goes {
+                over -= 1;
+                dropped.push(Arc::clone(held));
+            }
+            !goes
+        });
+        (dropped, !std::mem::replace(&mut held.sweeping, true))
+    };
+    drop(dropped);
+    if !start {
         return;
     }
-    drop(held);
     let started =
         std::thread::Builder::new().name("cmux-list-snapshot-expiry".into()).spawn(|| {
             loop {
                 std::thread::park_timeout(SNAPSHOT_IDLE / 4);
                 let now = Instant::now();
-                let mut held = SWEEP.held.lock().recover_poison();
-                held.retain(|weak| {
-                    let Some(snapshots) = weak.upgrade() else { return false };
-                    let empty = snapshots.expire(now);
-                    if empty {
-                        snapshots.swept.store(false, Ordering::Release);
+                let (gone, done) = {
+                    let mut held = HELD.lock().recover_poison();
+                    let (kept, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut held.snapshots)
+                        .into_iter()
+                        .partition(|snapshot| !snapshot.idle(now));
+                    held.snapshots = kept;
+                    let done = held.snapshots.is_empty();
+                    if done {
+                        held.sweeping = false;
                     }
-                    !empty
-                });
-                if held.is_empty() {
-                    SWEEP.running.store(false, Ordering::Release);
+                    (gone, done)
+                };
+                drop(gone);
+                if done {
                     return;
                 }
             }
         });
     if started.is_err() {
-        // No sweep: the snapshot still goes after its last page, with its connection, or at
-        // the connection's next page request past its age.
-        SWEEP.running.store(false, Ordering::Release);
+        // No sweep: a snapshot still goes after its last page, for a newer one, or at the
+        // next page request past its age.
+        HELD.lock().recover_poison().sweeping = false;
     }
 }
 
-/// `{"snapshot_expired": true}`: the connection holds no snapshot by that id (it expired, the
-/// connection is a new one, or a newer read replaced it). The client reads again from the first
-/// page.
+/// The snapshot a connection took last (its id), on its writer (message_writer.rs): the
+/// connection's next one replaces it.
+#[derive(Default)]
+pub(crate) struct ListSnapshots {
+    taken: Mutex<Option<String>>,
+}
+
+impl ListSnapshots {
+    /// Whether the snapshot this connection took last is still held.
+    #[cfg(test)]
+    pub(crate) fn holds(&self) -> bool {
+        let taken = self.taken.lock().recover_poison().clone();
+        let held = HELD.lock().recover_poison();
+        taken.is_some_and(|id| held.snapshots.iter().any(|snapshot| snapshot.id == id))
+    }
+
+    /// Drops the snapshot this connection took last.
+    #[cfg(test)]
+    pub(crate) fn clear(&self) {
+        let taken = self.taken.lock().recover_poison().take();
+        drop(taken.and_then(|id| release(&id)));
+    }
+
+    /// Makes this connection's snapshot `age` old, as if its last page was asked then.
+    #[cfg(test)]
+    pub(crate) fn age(&self, age: Duration) {
+        let taken = self.taken.lock().recover_poison().clone();
+        let held = HELD.lock().recover_poison();
+        for snapshot in
+            held.snapshots.iter().filter(|snapshot| Some(&snapshot.id) == taken.as_ref())
+        {
+            let now = Instant::now();
+            *snapshot.used_at.lock().recover_poison() = now.checked_sub(age).unwrap_or(now);
+        }
+    }
+}
+
+fn order_digest(ids: &[WorkspaceId]) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    ids.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Makes the `order` of a catch-up (`list-workspaces {since, limit}`, a `delta` reply) the order
+/// the pages have: the sidebar order now, and only when it is not the order the pages of the
+/// snapshot that gave `since` had. The ring's own `order` (the session order of the whole tree,
+/// set when that order changed) never goes out here. A cursor no remembered snapshot gave gets
+/// the order every time.
+///
+/// The order is read after the tree the delta was cut from, so it may name a workspace made
+/// since (the client holds no such row and skips it) or miss one closed since (the client keeps
+/// that row after the ordered ones): the reply's `tree_revision` was read before both, so the
+/// client's next list reads again.
+pub(in crate::server) fn catch_up_order(
+    mux: &Mux,
+    _snapshots: &ListSnapshots,
+    since: &DeltaCursor,
+    reply: &mut Value,
+) -> anyhow::Result<()> {
+    let Some(fields) =
+        reply.as_object_mut().filter(|fields| fields.get("delta") == Some(&json!(true)))
+    else {
+        return Ok(());
+    };
+    let order = SidebarOrder::read(mux)?;
+    let ids = mux.with_state(|state| {
+        let (indices, _) = order.page(state, 0, usize::MAX, None);
+        indices
+            .into_iter()
+            .filter_map(|index| state.workspaces.get(index).map(|workspace| workspace.id))
+            .collect::<Vec<_>>()
+    });
+    let digest_now = order_digest(&ids);
+    let of_mux = std::ptr::from_ref(mux) as usize;
+    let as_paged =
+        HELD.lock().recover_poison().orders.iter().rev().any(|(held_mux, cursor, digest)| {
+            *held_mux == of_mux && cursor == since && *digest == digest_now
+        });
+    if as_paged {
+        fields.remove("order");
+    } else {
+        fields.insert("order".into(), json!(ids));
+    }
+    Ok(())
+}
+
+/// `{"snapshot_expired": true}`: the daemon holds no snapshot by that id (it expired, its last
+/// page was served, or newer reads replaced it). The client reads again from the first page.
 fn expired_reply() -> Value {
     json!({"snapshot_expired": true, "workspaces": [], "total": 0})
 }
@@ -176,6 +309,7 @@ impl ListSnapshot {
         let (registry_id, generation) = mux.registry_identity();
         Ok(Self {
             id: crate::workspace_delta::random_epoch(),
+            mux: std::ptr::from_ref(mux) as usize,
             state,
             decorations,
             order,
@@ -184,16 +318,8 @@ impl ListSnapshot {
             terminal_revision: mux.terminal_registry_revision()?,
             tree_revision,
             cursor,
-            used_at: now,
+            used_at: Mutex::new(now),
         })
-    }
-
-    /// The ids of this snapshot's rows, in the order its pages have.
-    fn ids_in_order(&self) -> Vec<WorkspaceId> {
-        self.order
-            .iter()
-            .filter_map(|index| self.state.workspaces.get(*index).map(|workspace| workspace.id))
-            .collect()
     }
 
     /// The page of this snapshot from `after`: at most `limit` rows and
@@ -235,9 +361,10 @@ impl ListSnapshot {
 }
 
 /// A `list-workspaces` page with `snapshot` for a client that sees every workspace: with
-/// `true`, a new snapshot (replacing the connection's) and its page from `after`; with an id,
-/// the page of the connection's snapshot by that id, or `snapshot_expired`. The snapshot goes
-/// once a page reaches its end. True with the reply when it holds every workspace.
+/// `true`, a new snapshot (replacing the one this connection took before) and its page from
+/// `after`; with an id, the page of the held snapshot by that id, whichever connection took it,
+/// or `snapshot_expired`. The snapshot goes once a page reaches its end. True with the reply
+/// when it holds every workspace.
 pub(in crate::server) fn list_workspaces_snapshot_page(
     mux: &Mux,
     snapshots: &Arc<ListSnapshots>,
@@ -247,88 +374,37 @@ pub(in crate::server) fn list_workspaces_snapshot_page(
     shape: tree_json::RowShape,
 ) -> anyhow::Result<(Value, bool)> {
     let now = Instant::now();
-    let mut held = snapshots.held.lock().recover_poison();
-    let first = match snapshot {
+    let (current, first) = match snapshot {
         SnapshotParam::Start(_) => {
-            // The old copy goes before the new one is taken: one per connection at a time.
-            drop(held.take());
-            let taken = ListSnapshot::take(mux, now)?;
-            *snapshots.pages_order.lock().recover_poison() =
-                Some((taken.cursor.clone(), order_digest(&taken.ids_in_order())));
-            *held = Some(taken);
-            true
+            // The connection's old copy goes before the new one is taken. The copy is taken
+            // with no lock held: other connections' pages are not kept waiting for it.
+            let before = snapshots.taken.lock().recover_poison().take();
+            drop(before.and_then(|id| release(&id)));
+            let taken = Arc::new(ListSnapshot::take(mux, now)?);
+            *snapshots.taken.lock().recover_poison() = Some(taken.id.clone());
+            let digest = order_digest(&taken.ids_in_order());
+            {
+                let mut held = HELD.lock().recover_poison();
+                if held.orders.len() >= PAGE_ORDERS {
+                    held.orders.pop_front();
+                }
+                held.orders.push_back((taken.mux, taken.cursor.clone(), digest));
+            }
+            hold(Arc::clone(&taken));
+            (taken, true)
         }
         SnapshotParam::Id(id) => {
-            let Some(current) = held.as_ref().filter(|current| current.id == *id) else {
+            let Some(current) = held(std::ptr::from_ref(mux) as usize, id, now) else {
                 return Ok((expired_reply(), false));
             };
-            if now.duration_since(current.used_at) >= SNAPSHOT_IDLE {
-                drop(held.take());
-                return Ok((expired_reply(), false));
-            }
-            false
+            (current, false)
         }
     };
-    let Some(current) = held.as_mut() else { return Ok((expired_reply(), false)) };
-    current.used_at = now;
     let (reply, whole) = current.page(limit, after, shape, first);
     if reply.get("next").is_none() {
-        drop(held.take());
-    } else {
-        drop(held);
-        sweep_later(snapshots);
+        drop(release(&current.id));
     }
     Ok((reply, whole))
-}
-
-fn order_digest(ids: &[WorkspaceId]) -> u64 {
-    use std::hash::{Hash as _, Hasher as _};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    ids.hash(&mut hasher);
-    hasher.finish()
-}
-
-/// Makes the `order` of a catch-up (`list-workspaces {since, limit}`, a `delta` reply) the order
-/// the connection's pages have: the sidebar order now, and only when it is not the order the
-/// pages of the snapshot that gave `since` had. The ring's own `order` (the session order of the
-/// whole tree, set when that order changed) never goes out here. A cursor no snapshot of this
-/// connection gave gets the order every time.
-///
-/// The order is read after the tree the delta was cut from, so it may name a workspace made
-/// since (the client holds no such row and skips it) or miss one closed since (the client keeps
-/// that row after the ordered ones): the reply's `tree_revision` was read before both, so the
-/// client's next list reads again.
-pub(in crate::server) fn catch_up_order(
-    mux: &Mux,
-    snapshots: &ListSnapshots,
-    since: &DeltaCursor,
-    reply: &mut Value,
-) -> anyhow::Result<()> {
-    let Some(fields) =
-        reply.as_object_mut().filter(|fields| fields.get("delta") == Some(&json!(true)))
-    else {
-        return Ok(());
-    };
-    let order = SidebarOrder::read(mux)?;
-    let ids = mux.with_state(|state| {
-        let (indices, _) = order.page(state, 0, usize::MAX, None);
-        indices
-            .into_iter()
-            .filter_map(|index| state.workspaces.get(index).map(|workspace| workspace.id))
-            .collect::<Vec<_>>()
-    });
-    let as_paged = snapshots
-        .pages_order
-        .lock()
-        .recover_poison()
-        .as_ref()
-        .is_some_and(|(cursor, digest)| cursor == since && *digest == order_digest(&ids));
-    if as_paged {
-        fields.remove("order");
-    } else {
-        fields.insert("order".into(), json!(ids));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

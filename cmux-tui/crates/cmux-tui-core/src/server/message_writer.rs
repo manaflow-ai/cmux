@@ -197,8 +197,9 @@ pub(super) struct MessageWriter {
     /// The `list-workspaces` row shape this connection declared (server/list_workspaces_page.rs):
     /// 0 whole, 1 without empty fields, 2 slim.
     pub(super) row_shape: Arc<std::sync::atomic::AtomicU8>,
-    /// The connection's `list-workspaces` snapshot (`list-workspaces-snapshot-v1`,
-    /// server/list_workspaces_snapshot.rs), dropped when the connection closes.
+    /// The `list-workspaces` snapshot this connection took last (`list-workspaces-snapshot-v1`,
+    /// server/list_workspaces_snapshot.rs): its next one replaces it. It outlives the
+    /// connection until its age, for the reader's next connection to go on from.
     pub(super) list_snapshots:
         Arc<super::list_workspaces_page::list_workspaces_snapshot::ListSnapshots>,
     /// The connection declared `list-workspaces-snapshot-v1`: it reads a long list as snapshot
@@ -633,7 +634,6 @@ impl MessageWriter {
     }
 
     pub(super) fn close_with(&self, preserve_control: bool) {
-        self.list_snapshots.clear();
         if self.open.swap(false, Ordering::AcqRel) {
             let wakeups = std::mem::take(&mut *self.wait_wakeups.lock().recover_poison());
             for wake in wakeups.into_iter().filter_map(|wake| wake.upgrade()) {
@@ -649,7 +649,6 @@ impl MessageWriter {
     }
 
     pub(super) fn abort(&self) {
-        self.list_snapshots.clear();
         if self.open.swap(false, Ordering::AcqRel) {
             let wakeups = std::mem::take(&mut *self.wait_wakeups.lock().recover_poison());
             for wake in wakeups.into_iter().filter_map(|wake| wake.upgrade()) {
