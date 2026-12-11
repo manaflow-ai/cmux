@@ -74,14 +74,6 @@ SCRIPTS: dict[str, tuple[int, str]] = {
         "is NOT RUN, never a prompt, a hang or a pass (#64112)"),
 }
 
-# auto-journey.yml is retired (its v1 Auto store went with Cloud v1, cmux#76577): this entry holds only while cmux
-# still has the workflow, so the cmux deletion and this repository's pin land in either order. Drop it once cmux's
-# feat-cmux-next has no .github/workflows/auto-journey.yml.
-if (WORKFLOWS / "auto-journey.yml").is_file():
-    SCRIPTS["scripts/cmux-next/auto-journey.ts"] = (
-        1, "safe: `sudo -n journalctl` on the guest VM, falling back to log files")
-
-
 def scripts_run_by(text: str) -> list[Path]:
     found = []
     for match in RUN_PATH.finditer(text):

@@ -53,7 +53,6 @@ GATEWAY_MAC = frozenset({
     # The fleet controller is tailnet-only and the cmux-linux pool's VMs are not on the tailnet, so these fetch the client on
     # the gateway runner (a fleet-client job on the pool fails "runner NAME has no route to the controller").
     "bench-baselines-nightly.yml#record-mac-fleet",
-    "chat-move-nightly-readback.yml#readback-fleet",  # #65798; the bare `readback` was refused (run 46199736166)
     # #74952: a signed-in Cloud move matrix, one fleet step and a wait, the same shape as readback-fleet.
     "cloud-move-matrix.yml#matrix-fleet",
     # #78527: a stub Mac to Mac move matrix, two paired fleet steps and a wait, the same shape as cloud-move-matrix.
@@ -72,8 +71,6 @@ GATEWAY_MAC = frozenset({
     "cmux-next-ios-verify-auto.yml#verify-fleet",  # #63833 put it on the pool after #64245 moved the rest
     "nightly-interaction-latency.yml#benches-fleet",
     "rivals-nightly.yml#record-rivals-fleet",
-    # #65798: the NIGHTLY readbacks submit one fleet step and wait; cmux-linux timed out fetching the client.
-    "chat-move-nightly-readback.yml#readback-fleet",
     # Already on the gateway by vars.CI_EVAL_STEP_GATEWAY; linux-pickers-gone (host pins) froze them to the label.
     "cmux-next-ios-gestures.yml#gestures-fleet",
     "ios-review-gate.yml#gate-products-fleet",
@@ -291,7 +288,11 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertEqual(report["needs"], "swift-results")
         self.assertIn("!cancelled()", report["if"])
         self.assertIn("needs.swift-results.result != 'skipped'", report["if"])
-        fallback = report["steps"][-2]["with"]["sparse-checkout"].splitlines()
+        fallback_checkout = next(
+            step for step in report["steps"]
+            if "Packages/**/Tests/**/*.swift" in str(step.get("with", {}).get("sparse-checkout", ""))
+        )
+        fallback = fallback_checkout["with"]["sparse-checkout"].splitlines()
         self.assertIn("Packages/**/Tests/**/*.swift", fallback)
         self.assertIn("scripts/ci/display-suites.txt", fallback)
         self.assertEqual(report["runs-on"], "${{ needs.swift-results.outputs.verdict == 'unavailable' "

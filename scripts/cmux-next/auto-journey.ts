@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Auto mode's real journey against staging: one chat goes Mac -> Cloud -> Mac (.github/workflows/auto-journey.yml).
+ * Auto mode's real journey against staging: one chat goes Mac -> Cloud -> Mac.
  *
  * The script is the FakeAutoCloud journey (cmux-tui/crates/acpmux/tests/auto_journey, `journey.rs` and `steps.rs`)
  * run on real pieces: this Mac's acpmux daemon, built from the dispatched commit, is the laptop; a fresh Cloud

@@ -673,10 +673,6 @@
       "placement_followup": "Kept in the maintainers' notes."
     },
     "test-ios.yml#ios-simulator-build": "apple-ios",
-    "auto-journey.yml#journey": {
-      "class": "apple-gui",
-      "placement_followup": "Kept in the maintainers' notes."
-    },
     "cmux-next-pr-pipeline-mac-batch.yml#mac": {
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
@@ -759,15 +755,7 @@
       "class": "macos-runtime-tests",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "auto-journey.yml#nightly-journal-recovery": {
-      "class": "apple-gui",
-      "placement_followup": "Kept in the maintainers' notes."
-    },
     "bench-baselines-nightly.yml#record-mac-fleet": {
-      "class": "apple-gui",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
-    "chat-move-nightly-readback.yml#readback-fleet": {
       "class": "apple-gui",
       "picker_followup": "Kept in the maintainers' notes."
     },
