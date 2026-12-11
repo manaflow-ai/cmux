@@ -6,7 +6,8 @@ import UniformTypeIdentifiers
 /// the actual findr that's native." One folder (shuffled) or one picture or movie (used as a picked file is), a
 /// sheet on `window` when there is one; nil when the person cancels.
 @MainActor
-public enum BackdropFinderPanel {
+public struct BackdropFinderPanel {
+    public init() {}
     /// What the panel lets the person pick: folders always, and these files.
     static let fileTypes: [UTType] = [.image, .movie]
 
