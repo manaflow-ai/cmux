@@ -10,8 +10,15 @@ import Testing
 @Suite struct SameTreeBinarySkipTraitTests {
     static let testsRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
 
-    static let startsTheBinary = try! Regex(
-        #"BranchDaemonHarness\.(start|with)\b|PinnedPageTests\.withApp|#require\((RealBinary|SameTreeDaemonBinary)\.url\)"#)
+    /// The calls that start the binary (or fail without it).
+    static let binaryCalls = [
+        "BranchDaemonHarness.start(", "BranchDaemonHarness.with ", "BranchDaemonHarness.with(", "PinnedPageTests.withApp",
+        "#require(RealBinary.url)", "#require(SameTreeDaemonBinary.url)",
+    ]
+
+    static func startsTheBinary(_ text: String) -> Bool {
+        binaryCalls.contains { text.contains($0) }
+    }
 
     /// The test files (they declare an `@Test`) that start the binary and carry no `.enabled(if:)` trait.
     static func suitesWithoutTheTrait(under root: URL) -> [String] {
@@ -21,7 +28,7 @@ import Testing
         return files.compactMap { url -> String? in
             guard let text = try? String(contentsOf: url, encoding: .utf8),
                   text.contains("@Test"),
-                  text.contains(startsTheBinary),
+                  startsTheBinary(text),
                   !text.contains(".enabled(if:")
             else { return nil }
             return url.path.replacingOccurrences(of: root.path + "/", with: "")
@@ -41,7 +48,7 @@ import Testing
     /// The scan reads the tree it means to: the suites that already skip are found as users of the binary.
     @Test func theScanSeesTheSuitesThatAlreadySkip() throws {
         let sibling = try String(contentsOf: Self.testsRoot.appendingPathComponent("CmuxNextDaemonTests/BranchTeardownTests.swift"), encoding: .utf8)
-        #expect(sibling.contains(Self.startsTheBinary))
+        #expect(Self.startsTheBinary(sibling))
         #expect(sibling.contains(".enabled(if:"))
     }
 }
