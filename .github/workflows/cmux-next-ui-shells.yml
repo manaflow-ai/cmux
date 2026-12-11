@@ -2,12 +2,12 @@ name: ui shells build
 
 # Leo 2026-11-29: "if we do indeed have a swift shell then let's just build more swift shells and redirect 99% of
 # these ui things to, if they can't otherwise be hotswapped, do tiny builds". The UI shell hosts
-# (Prototypes/UiLayerHost: cmux-ui-layer and the heavy hosts, HOST_PRODUCTS in ui-shell-shoot.sh) are the tiny builds an agent
+# (Prototypes/UiLayerHost: cmux-ui-layer and the heavy hosts) are the tiny builds an agent
 # shoots a UI change with (scripts/ci/ui-shell-shoot.sh) instead of the app build. A pull request into
 # feat-cmux-next that touches a CmuxNext source or the shell (scripts/ci/pr_router.json `paths`) checks they still
 # build, so a module change never breaks the tiny build on the next agent:
 #   scenes       Linux: every scene in scripts/cmux-next/ui-preview-worker.py's tables is drawn by a host, and every
-#                host product is in ui-shell-shoot.sh's HOST_PRODUCTS (scripts/cmux-next/check-ui-shell-scenes.py)
+#                host product is discovered by ui-shell-shoot.sh (scripts/cmux-next/check-ui-shell-scenes.py)
 #   build-fleet  a fleet Mac builds every host product (ui-shell-shoot.sh --build-all)
 #
 # The Mac run is a fleet step submitted from a Linux runner by the cmux-ci client (as cmux-next-sidebar-bench.yml
@@ -99,6 +99,7 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: .ui-shells-scenes/scripts/ci
+
       - name: Check every scene has a host and every host is built
         working-directory: .ui-shells-scenes
         run: |

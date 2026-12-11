@@ -1,6 +1,6 @@
 import AppKit
-import CmuxNextPalette
 import Foundation
+import UiPaletteScenes
 import UiShellShootKit
 
 // The UI shell's CmuxNextPalette host: `cmux-ui-palette --shoot DIR [--scene palette-commands]`. It links the
@@ -11,17 +11,9 @@ import UiShellShootKit
 @MainActor
 struct UiPaletteHostMain {
     static func main() {
-        UiShellShooter.runIfAsked { _ in scenes() }
+        UiShellShooter.runIfAsked { _ in UiPaletteScenes.all() }
         let usage = "usage: cmux-ui-palette --shoot DIR [--scene S] [--variant V] [--appearance light,dark] | --list\n"
         FileHandle.standardError.write(Data(usage.utf8))
         exit(64)
-    }
-
-    static func scenes() -> [UiShellScene] {
-        #if DEBUG
-        [UiShellScene(name: "palette-commands", module: "CmuxNextPalette", keeping: PaletteUiScene.show)]
-        #else
-        []
-        #endif
     }
 }

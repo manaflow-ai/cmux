@@ -1,6 +1,6 @@
 title: Start a chat with no folder, on any machine
 category: improved
-docs: https://cmux.com/docs/next/agents
+docs: https://cmux.com/next/docs/agents
 gallery: agent-pane.no-folder-chip/no-folder-cloud
 before: agent-pane.no-folder-chip/choose-cloud
 

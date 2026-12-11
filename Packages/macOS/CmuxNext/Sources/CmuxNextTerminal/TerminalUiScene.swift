@@ -6,7 +6,8 @@ public import CmuxNextDesign
 /// terminal-chrome`). It exercises `TerminalHostView`'s real placement, background and overlay chrome around a fixed
 /// grid fixture, so Terminal changes get deterministic light and dark before/after shots without a live daemon or PTY.
 @MainActor
-public enum TerminalUiScene {
+public struct TerminalUiScene {
+    public init() {}
     public static func show() -> [AnyObject] {
         let view = TerminalPreviewView(frame: NSRect(x: 0, y: 0, width: 980, height: 620))
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable, .resizable], backing: .buffered,
@@ -24,7 +25,7 @@ public enum TerminalUiScene {
 private final class TerminalPreviewView: NSView {
     private let host: TerminalHostView
 
-    init(frame: NSRect) {
+    override init(frame: NSRect) {
         host = TerminalHostView(initialFrame: frame)
         super.init(frame: frame)
         wantsLayer = true
@@ -33,9 +34,10 @@ private final class TerminalPreviewView: NSView {
         host.autoresizingMask = [.width, .height]
         addSubview(host)
 
-        let grid = TerminalFixtureGridView(frame: .zero)
+        let toolbar = TerminalPreviewToolbar()
+        let grid = TerminalFixtureGridView(topInset: toolbar.intrinsicContentSize.height + 2 * Metrics.panelInset)
         host.installPreviewSurface(grid)
-        host.topOverlay = TerminalPreviewToolbar()
+        host.topOverlay = toolbar
         host.bottomAccessory = TerminalPreviewFooter()
         host.showStatus(.connected)
     }

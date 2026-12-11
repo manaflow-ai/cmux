@@ -8,7 +8,7 @@ final class TerminalPreviewToolbar: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        NSColor.controlBackgroundColor.withAlphaComponent(0.96).setFill()
+        NSColor.controlBackgroundColor.withAlphaComponent(0.96).setFill()  // glass-opaque-allow: DEBUG fixture chrome surface keeps toolbar text legible
         NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
         NSString(string: "demo  ·  zsh  ·  120 × 36").draw(at: CGPoint(x: 14, y: 9), withAttributes: [
             .font: Typography.system(.monospaced, size: TypeScale.caption, weight: TypeScale.emphasis),
