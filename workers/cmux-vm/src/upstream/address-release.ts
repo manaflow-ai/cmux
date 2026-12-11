@@ -1,7 +1,7 @@
 /**
  * Paused-VM address release (RFD 0250, gap 4; cmux-platform#2854): a mesh member VM paused longer than
  * `releaseAfterPausedMinutes` gives its private-network address back, and keeps its memory; a start or resume puts it
- * back on the network, at the same address, before the VM boots (src/handlers/vms.ts reattachMeshAddress).
+ * back on the network, at the same address, beside the provider's start (src/handlers/vms.ts reattachMeshAddress).
  *
  * Why: on 2026-11-28 a /24 on the provider (the Slack bot's) was 254/254 with 245 of them paused VMs, and nothing could
  * start for over 24 h. A paused VM holds its address until it is deleted; nothing gave one back. The provider applies
@@ -127,6 +127,12 @@ export interface AddressReleaseOptions<E = unknown, R = never> {
   readonly mode: AddressReleaseMode;
   /** The live mesh member row of each cmux VM id that has one (tenant, network, address); the others are absent. */
   readonly members: (cmuxIds: ReadonlyArray<string>) => Effect.Effect<ReadonlyMap<string, MemberNetwork>, E, R>;
+  /**
+   * Runs before each release, which is skipped (failed) when it fails: clears the member row's network_held
+   * (db/address-release.ts clearNetworkHeld), so the VM's next start reads the provider and re-attaches it
+   * (handlers/vms.ts reattachMeshAddress). Absent: nothing runs.
+   */
+  readonly beforeRelease?: (vm: ReleasedVm) => Effect.Effect<void, E, R>;
   /** List and report only. */
   readonly dryRun: boolean;
   /** Releases plus heals per pass (default 100): each is a re-read and a PUT, inside the cron's subrequest budget. */
@@ -255,6 +261,10 @@ export const releasePausedAddresses = <E, R>(config: UpstreamConfig, options: Ad
         const still = releasable(environment, now.right, members.get(vm.cmuxId), options.nowMs, after! * 60_000);
         if (still === null || still.cmuxId !== vm.cmuxId) {
           kept.push(vm.upstreamId);
+          continue;
+        }
+        if (options.beforeRelease !== undefined && (yield* Effect.either(options.beforeRelease(still)))._tag === "Left") {
+          failed.push(vm.upstreamId);
           continue;
         }
         const outcome = yield* Effect.either(http.json("releaseVmAddress", "PUT", `/v5/vms/${encodeURIComponent(vm.upstreamId)}/networks`, { networks: [] }));
