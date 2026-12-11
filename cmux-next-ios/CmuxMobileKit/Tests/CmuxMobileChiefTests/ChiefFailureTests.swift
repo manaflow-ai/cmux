@@ -268,7 +268,8 @@ final class ScriptedChiefMac: @unchecked Sendable {
         session.retryFailedTurn()
         #expect(session.store.messages.allSatisfy { $0.senderID != session.store.meID })
         #expect(mac.daemon.ops.allSatisfy { $0["kind"] as? String != "message.send" })
-        if session.failedTurnToRetry == nil { Issue.record("Retry was consumed without sending") }
+        // Nothing to send again: no Try Again is offered (its toast would go and send nothing).
+        #expect(session.failedTurnToRetry == nil)
     }
 
     @Test(arguments: ["text", "photo", "photo-only", "file", "file-only"])

@@ -329,11 +329,25 @@ public final class ChiefSession {
     /// The failed message whose Try Again was sent (its toast goes away).
     private var retriedFailureID: String?
 
-    /// Chief's newest turn failed and was not tried again yet, while Chief is connected: the
-    /// screen says so in the app's top toast with Try Again (``ChiefFailureToast``).
+    /// Chief's newest turn failed and was not tried again yet, while Chief is connected and the
+    /// message it answered is here to send again: the screen says so in the app's top toast with
+    /// Try Again (``ChiefFailureToast``). The toast goes when its button is tapped, so it is never
+    /// offered for a Try Again that would send nothing.
     public var failedTurnToRetry: ChiefFailedTurn? {
-        guard isConnected, let id = lastTurnFailureID, let failure = lastTurnFailure, id != retriedFailureID else { return nil }
-        return ChiefFailedTurn(id: id, failure: failure)
+        guard let found = retryableFailedTurn(), let failure = lastTurnFailure else { return nil }
+        return ChiefFailedTurn(id: found.id, failure: failure)
+    }
+
+    /// The failed newest turn's id and the message it answered, ready to send again; nil when
+    /// there is none or Try Again was already sent for it.
+    private func retryableFailedTurn() -> (id: String, retry: ChiefRetryMessage)? {
+        guard isConnected, let id = lastTurnFailureID, id != retriedFailureID,
+              let failed = store.messages.first(where: { $0.id == id }),
+              let asked = store.messages.last(where: { message in
+                  message.senderID == store.meID && !message.isUnsent && !message.isScheduled
+                      && message.seq != nil && (message.seq ?? 0) < (failed.seq ?? .max)
+              }), let retry = ChiefRetryMessage(asked) else { return nil }
+        return (id: id, retry: retry)
     }
 
     /// What the bar over the conversation shows: why Chief is unavailable, else the Mac away.
@@ -476,12 +490,8 @@ public final class ChiefSession {
     /// turn answered again, as a new message: Chief answers it once its
     /// model is back. Does nothing without a failed newest turn.
     public func retryFailedTurn() {
-        guard isConnected, let id = lastTurnFailureID, id != retriedFailureID,
-              let failed = store.messages.first(where: { $0.id == id }),
-              let asked = store.messages.last(where: { message in
-                  message.senderID == store.meID && !message.isUnsent && !message.isScheduled
-                      && message.seq != nil && (message.seq ?? 0) < (failed.seq ?? .max)
-              }), let retry = ChiefRetryMessage(asked) else { return }
+        guard let found = retryableFailedTurn() else { return }
+        let id = found.id, retry = found.retry
         // Set this before send: the store notifies observers synchronously.
         retriedFailureID = id
         if !retry.send(to: store) { retriedFailureID = nil }
