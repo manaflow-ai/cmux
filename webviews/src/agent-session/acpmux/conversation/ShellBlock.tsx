@@ -9,19 +9,18 @@
 // table keeps each printed row on its own line, columns aligned, its right edge fading while more
 // lies past (blockWrap.ts `outputWraps`); Wrap lines flips every output block the other way.
 import { cornerAction } from "./cornerActions";
-import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
 import { useT } from "../i18n";
 import { outputWraps, useBlockWrap } from "./blockWrap";
 import { Lines, WrapButton } from "./BlockParts";
-import { lineCount, PREVIEW_LINES, SIDEWAYS_SCROLLER, usePreview, useSidewaysEdge } from "./blockPartsModel";
-import { useLineWindow } from "./lineWindow";
+import { OUTPUT_SCROLL_BOX, SIDEWAYS_SCROLLER, useSidewaysEdge } from "./blockPartsModel";
 import { commandFolder } from "./commandFolder";
 import { CopyButton } from "./CopyButton";
 import { menuPartRef } from "./menuParts";
 import { moreBelow, useMoreBelowOn } from "./moreBelow";
 import { SHELL_ROLE_COLOR, shellTokens } from "./shellHighlight";
-import { OutputMore } from "./toolOutput";
 import { useOutput } from "./toolOutputModel";
+import "./outputScrollBox.css";
 
 export function ShellBlock({
   id,
@@ -70,11 +69,9 @@ export function ShellBlock({
   const shaped = useMemo(() => outputWraps(raw.text), [raw.text]);
   const [wrap] = useBlockWrap("output", shaped);
   const body = useRef<HTMLPreElement>(null);
-  // Wrapped, a few printed lines can still take more than eight rows (one 10,000-character line):
-  // they scroll in an eight-row box too, as a call's output does (outputViewport.ts).
-  const lines = whole ? 0 : lineCount(raw.text);
-  const tall = useWrappedRows(body, wrap && lines > 0 && lines <= PREVIEW_LINES);
-  const preview = usePreview(lines, reveal, tall);
+  // The box caps rows, not printed lines, so a long wrapped line scrolls the same way as any other
+  // output. `whole` remains for permission/background contexts that must draw every line.
+  const shown = raw;
   const marked = raw.cut || Boolean(cut && raw.shown);
   // `outputTail` returns a suffix, so keep the source line number alongside it. Without this,
   // every memoized chunk appears to start at line zero whenever the live 400-line lineWindow slides.
@@ -82,12 +79,9 @@ export function ShellBlock({
     raw.text && raw.shown && raw.shown !== raw.text
       ? raw.text.slice(0, raw.text.length - raw.shown.length).split("\n").length - 1
       : 0;
-  // Finished and cut to its box, it mounts only the lines in the box's view (lineWindow.ts).
-  const shownLines = useMemo(() => (raw.shown ? raw.shown.split("\n").length : 0), [raw.shown]);
-  const lineWindow = useLineWindow(body, shownLines, preview.cut && !live, t("shell.label"), lineCount(raw.shown));
   useSidewaysEdge(body);
   // Following first, so the fade reads where the box ends up, not where it was.
-  useFollowEnd(body, raw.shown, live && preview.cut);
+  useFollowEnd(body, shown.shown, live && !whole);
   useMoreBelowOn(body, raw.shown);
   return (
     <div className="cv-shell" id={id} ref={menuPartRef({ command, output: raw.text })}>
@@ -131,12 +125,14 @@ export function ShellBlock({
       {/* Empty (a command with no output yet), it draws nothing (conversation.css). */}
       <pre
         ref={body}
-        className="cv-shell__body selectable"
+        className={whole ? "cv-shell__body selectable" : `cv-shell__body ${OUTPUT_SCROLL_BOX} selectable`}
         data-wrap={wrap}
-        data-preview={preview.attribute}
         data-live={live || undefined}
         data-reserve={reserve || undefined}
         aria-busy={pending || undefined}
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focus the scroll box to read it with arrow keys.
+        tabIndex={0}
+        aria-label={t("handoff.tool_output")}
         {...SIDEWAYS_SCROLLER}
       >
         {marked && (
@@ -148,9 +144,8 @@ export function ShellBlock({
           <span className="cv-shell__output">
             <Lines
               text={raw.shown}
-              windowed={live && !raw.all}
+              windowed={live}
               startLine={shownStartLine}
-              lineWindow={preview.cut && !live ? lineWindow : undefined}
             />
           </span>
         ) : pending ? (
@@ -162,7 +157,6 @@ export function ShellBlock({
           </span>
         ) : null}
       </pre>
-      <OutputMore output={raw} />
       {footer}
     </div>
   );
@@ -212,47 +206,6 @@ export const ShellCommand = memo(function ShellCommand({ command }: { command: s
     </pre>
   );
 });
-
-/// Whether the output in `ref` takes more than `PREVIEW_LINES` rows, while `watching` (wrapped, with
-/// no more printed lines than the cap: more lines are cut by their count). It measures the output
-/// span, whose height the box's own cap never changes, once on mount and on each resize, so a reflow
-/// (the font loading, the pane narrowing) or a streamed chunk updates it.
-function useWrappedRows(ref: RefObject<HTMLElement | null>, watching: boolean): boolean {
-  const [tall, setTall] = useState(false);
-  useLayoutEffect(() => {
-    const box = ref.current;
-    if (!box || !watching) return;
-    const measure = () => {
-      const output = box.querySelector(".cv-shell__output");
-      const row = parseFloat(box.ownerDocument.defaultView?.getComputedStyle(box).lineHeight ?? "");
-      setTall(Boolean(output && row > 0 && output.getBoundingClientRect().height > PREVIEW_LINES * row + 1));
-    };
-    measure();
-    const view = box.ownerDocument.defaultView;
-    if (!view?.ResizeObserver) return;
-    // Everything that can throw runs before the observers exist, so the cleanup below always owns them.
-    const first = box.querySelector(".cv-shell__output");
-    const watched = new Set<Element>(first ? [first] : []);
-    const watchOutput = () => {
-      const output = box.querySelector(".cv-shell__output");
-      if (output && !watched.has(output)) {
-        watched.add(output);
-        sized.observe(output);
-      }
-      measure();
-    };
-    const sized = new view.ResizeObserver(measure);
-    const changed = new view.MutationObserver(watchOutput);
-    sized.observe(box);
-    if (first) sized.observe(first);
-    changed.observe(box, { childList: true });
-    return () => {
-      sized.disconnect();
-      changed.disconnect();
-    };
-  }, [ref, watching]);
-  return watching && tall;
-}
 
 /// While `following`, keeps the box scrolled to its newest line as `content` grows, unless the
 /// reader scrolled up from the end; scrolling back to the end follows again. A late reflow (the mono

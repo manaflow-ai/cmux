@@ -1,0 +1,19 @@
+/* Shared output and code-card viewport. Past the cap, the body scrolls in place instead of
+   creating a Show all row that moves the transcript. The TS token and this CSS token stay equal. */
+:root {
+  --cv-output-box-lines: 24;
+}
+
+.cv-scroll-box {
+  max-height: calc(
+    var(--cv-output-box-lines) * var(--cv-scroll-box-line, 1lh) + var(--cv-scroll-box-pad, 0px) +
+      var(--cv-lane, 0px)
+  );
+  overflow-y: auto;
+  overscroll-behavior-y: auto;
+}
+
+:where(.cv-scroll-box[data-more-below]) {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--cv-output-fade, 28px)), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--cv-output-fade, 28px)), transparent);
+}
