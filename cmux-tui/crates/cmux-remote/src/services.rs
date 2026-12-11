@@ -40,6 +40,11 @@ use crate::workspace::{
     ClientScope, PreparedRpcResponse, ProcessSubscriptionError, WorkspaceService,
 };
 
+/// Loopback forwards on resumable tunnel streams (`tunnel-resume-v1`).
+#[cfg(unix)]
+#[path = "services_loopback.rs"]
+mod loopback;
+
 const MAX_RPC_MESSAGE: usize = 16 * 1024 * 1024;
 #[cfg(unix)]
 const MAX_RENDERER_GRANT_LINE_BYTES: usize = 64 * 1024;
@@ -480,7 +485,14 @@ impl DaemonServices {
         authority: &ServiceAuthority,
         incoming: IncomingStream,
     ) -> Result<Option<IncomingStream>, ServicesError> {
-        if authority.allows(incoming.service) {
+        // A loopback tunnel replaces `loopback-open` on mux-control: it needs that authority too.
+        #[cfg(unix)]
+        let mux_needed = incoming.service == Service::TcpTunnel
+            && loopback::requested(&incoming.metadata)
+            && !authority.allows(Service::MuxControl);
+        #[cfg(not(unix))]
+        let mux_needed = false;
+        if authority.allows(incoming.service) && !mux_needed {
             return Ok(Some(incoming));
         }
         let message = if incoming.service == Service::Acpmux {
@@ -525,6 +537,10 @@ impl DaemonServices {
             }
             Service::TerminalBytes => {
                 Self::serve_terminal_bytes(mux_socket, incoming.stream, incoming.metadata).await
+            }
+            #[cfg(unix)]
+            Service::TcpTunnel if loopback::requested(&incoming.metadata) => {
+                loopback::serve(mux_socket, mux_role, incoming.stream, incoming.metadata).await
             }
             Service::TcpTunnel => {
                 Self::serve_tcp_tunnel(workspace, incoming.stream, incoming.metadata).await
