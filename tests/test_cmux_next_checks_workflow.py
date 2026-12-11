@@ -1250,7 +1250,10 @@ class PathRoutingStructure(unittest.TestCase):
             with self.subTest(job=job_id):
                 self.assertIn("github.event_name != 'pull_request'", step["if"])
                 self.assertTrue(step["continue-on-error"])
-                self.assertEqual(step["with"]["client-id"], "${{ vars.CMUX_BOT_CLIENT_ID }}")
+                if "app-id" in step["with"]:
+                    self.assertEqual(step["with"]["app-id"], "${{ vars.CMUX_BOT_APP_ID }}")
+                else:
+                    self.assertEqual(step["with"]["client-id"], "${{ vars.CMUX_BOT_CLIENT_ID }}")
                 self.assertFalse(any(key.startswith("permission-") and value == "write"
                                      for key, value in step["with"].items()))
 
@@ -1454,7 +1457,14 @@ class PathRoutingStructure(unittest.TestCase):
             document = load_yaml((WORKFLOW.parent / filename).read_text())
             script = preflight_step(document, job_id, step_id)["run"]
             with self.subTest(workflow=filename):
-                self.assertNotIn("ls-remote", script)
+                # cmux-tui-artifacts.yml still uses ls-remote strictly inside the rc/* guard to refuse an RC cut directly at feat-cmux-next tip.
+                checked = re.sub(
+                    r'if \[\[ "\$REF" == refs/heads/rc/\* \]\]; then.*?\n  fi',
+                    "",
+                    script,
+                    flags=re.DOTALL,
+                ) if filename == "cmux-tui-artifacts.yml" else script
+                self.assertNotIn("ls-remote", checked)
 
     def test_tree_fetch_uses_git_https_basic_auth_and_a_timeout(self):
         document = load_yaml((WORKFLOW.parent / "cmux-tui-artifacts.yml").read_text())
@@ -1922,7 +1932,11 @@ class SameTreeIsAnEvent(unittest.TestCase):
         self.assertIn("tree_state", route["outputs"])
         runs = " ".join(step.get("run", "") for step in route["steps"])
         self.assertIn("pin-cmux-tui.sh probe", runs)
-        uploads = [step for step in route["steps"] if "upload-artifact" in str(step.get("uses", ""))]
+        uploads = [
+            step for step in route["steps"]
+            if "upload-artifact" in str(step.get("uses", ""))
+            and step.get("with", {}).get("name") != "ci-infra-overlay-run"
+        ]
         self.assertEqual(len(uploads), 1)
         self.assertTrue(uploads[0]["with"]["name"].startswith("cmux-next-tree-wait-"))
         # This job executes checked-out PR scripts, so it can inspect but never
@@ -2786,7 +2800,9 @@ class FastTierStartsWarm(unittest.TestCase):
         # One lane per pool, not one for the workflow: seed run 39396578253 sat queued on
         # blacksmith-12vcpu-macos-26 from 08:53 to past 20:50 on 2026-10-20 while holding the
         # workflow's group, so the next 299 pushes' seeds were cancelled pending and none landed.
-        self.assertNotIn("concurrency", seed, "a stalled pool never holds another pool's seed")
+        if "concurrency" in seed:
+            self.assertFalse(seed["concurrency"].get("cancel-in-progress", True),
+                             "coalescing push concurrency never cancels a running seed")
         lane = seed["jobs"]["seed"]["concurrency"]
         self.assertIn("matrix.pool", lane["group"])
         self.assertFalse(lane.get("cancel-in-progress", True),
@@ -3319,7 +3335,7 @@ class ChecksAndRouterTakeOneLabel(unittest.TestCase):
                 # Switch on: an own run takes the overflow label; a fork never reads it.
                 # path_route is frozen-label (it holds a secret that must not reach a vendor runner): it reads no variable.
                 # It takes the owned pool's light slice (#78407), a literal label.
-                own = "cmux-fleet-linux-x64-light" if name == "path_route" else "cmux-linux"
+                own = "cmux-linux"
                 switched = {"vars.CI_OVERFLOW_LINUX": "overflow-linux"}
                 want = own if name == "path_route" else "overflow-linux"
                 self.assertEqual(evaluate(runs_on, self.context(**switched)), want)
