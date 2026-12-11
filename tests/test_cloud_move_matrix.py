@@ -33,58 +33,51 @@ class CloudMoveMatrixTests(unittest.TestCase):
                 cli.assert_not_called()
                 self.assertEqual(scenario.row["fail_step"], "observe the machine pause for inactivity")
 
-    def test_idle_pause_reads_the_same_machine_and_only_accepts_the_idle_reason(self):
+    def test_idle_pause_reads_the_v2_machine_list_and_accepts_only_a_pause(self):
+        """#80014: a move makes a Cloud v2 machine (m_...), read from the v2 machine list, never v1 cloud.machine.get."""
+        matrix = run_path(str(SCRIPT))
+        cli_type = matrix["Cli"]
+        machine = "m_chat"
+        row = {"machine_id": machine, "state": "ready", "keep": False, "pooled": False, "idle_pause_ms": None,
+               "last_active_at": 1}
+        for later, expected in (({"state": "paused"}, ""),
+                                ({"keep": True}, "is kept"),
+                                ({"pooled": True}, "pooled standby"),
+                                ({"state": "failed"}, "reached failed"),
+                                (None, "has no row")):
+            with self.subTest(later=later):
+                cli = cli_type.__new__(cli_type)
+                cli.cloud_url, cli.env = "https://cloud.example.test/v1/cloud/v2", {}
+                second = [] if later is None else [{**row, **later}]
+                cli.bridge = Mock(side_effect=[(0, {"machines": [row]}, ""), (0, {"machines": second}, "")])
+                with patch.object(matrix["time"], "sleep"):
+                    observed, failure = cli.wait_for_idle_pause(machine)
+                self.assertIn(expected, failure) if expected else self.assertEqual(failure, "")
+                cli.bridge.assert_called_with(["cloud", "machines", "list", "--json"], 60)
+                if later == {"state": "paused"}:
+                    self.assertEqual(observed["pause_reason"], "idle")
+                    self.assertEqual(observed["last_active_at"], [1])
+
+    def test_idle_pause_timeout_records_the_touches_and_the_idle_sweep(self):
         matrix = run_path(str(SCRIPT))
         cli_type = matrix["Cli"]
         cli = cli_type.__new__(cli_type)
-        origin = "https://cloud.example.test"
-        cli.cloud_url, cli.env = f"{origin}/v1/cloud/v2", {}
-        auth = {"api_origin": origin, "access_token": "fixture-credential", "team": "fixture-team"}
-        machine = "machine_chat"
-        globals_ = cli_type.wait_for_idle_pause.__globals__
-        for observed_machine, reason, expected in ((machine, "idle", ""),
-                                                    (machine, None, "no recorded reason"),
-                                                    (machine, "no_report", "machine paused for no_report"),
-                                                    ("different_machine", "idle", "returned no row")):
-            with self.subTest(observed_machine=observed_machine, reason=reason):
-                running = {"id": machine, "status": "running"}
-                paused = {"id": observed_machine, "status": "paused", "pause_reason": reason}
-                responses = [io.BytesIO(json.dumps({"value": row}).encode()) for row in (running, paused)]
-                read = Mock(side_effect=responses)
-                with patch.object(cli_type, "__call__", return_value=(0, auth, "")) as mint:
-                    with patch.dict(globals_, {"urlopen": read}), patch.object(globals_["time"], "sleep"):
-                        observed, failure = cli.wait_for_idle_pause(machine)
-                    mint.assert_called_once_with(["--json", "auth", "token", "--machine-routes"], 35)
-                requests = read.call_args_list
-                self.assertEqual(len(requests), 2)
-                for request_call in requests:
-                    request = request_call.args[0]
-                    self.assertEqual(request.full_url, f"{origin}/v1/read")
-                    self.assertEqual(request.get_method(), "POST")
-                    self.assertEqual(request.get_header("X-cmux-team"), auth["team"])
-                    self.assertEqual(json.loads(request.data), {"op": "cloud.machine.get", "params": {"machine": machine}})
-                self.assertEqual(bool(failure), bool(expected))
-                self.assertIn(expected, failure)
-                if not failure:
-                    self.assertEqual(observed["pause_reason"], "idle")
-
-    def test_idle_pause_records_only_known_http_error_codes(self):
-        cli_type = run_path(str(SCRIPT))["Cli"]
-        cli = cli_type.__new__(cli_type)
-        origin = "https://cloud.example.test"
-        cli.cloud_url, cli.env = f"{origin}/v1/cloud/v2", {}
-        auth = {"api_origin": origin, "access_token": "fixture-credential", "team": "fixture-team"}
-        for code, suffix in (("cloud.machine.not_found", " (cloud.machine.not_found)"), ("unknown", "")):
-            with self.subTest(code=code):
-                payload = json.dumps({"code": code, "message": "fixture-credential"}).encode()
-                error = HTTPError(f"{origin}/v1/read", 400, "Bad Request", {}, io.BytesIO(payload))
-                read = Mock(side_effect=error)
-                with patch.object(cli_type, "__call__", return_value=(0, auth, "")):
-                    with patch.dict(cli_type.wait_for_idle_pause.__globals__, {"urlopen": read}):
-                        observed, failure = cli.wait_for_idle_pause("machine_chat")
-                self.assertEqual(observed, {})
-                self.assertEqual(failure, f"cloud.machine.get answered HTTP 400{suffix}")
-                read.assert_called_once()
+        cli.cloud_url, cli.env = "https://cloud.example.test/v1/cloud/v2", {}
+        rows = iter([1, 2, 2, 3])
+        cli.bridge = Mock(side_effect=lambda *a, **k: (0, {"machines": [{"machine_id": "m_chat", "state": "ready",
+                                                                          "last_active_at": next(rows, 3)}]}, ""))
+        clock = iter(range(0, 100_000, 10))
+        sweep = {"defaultIdleMs": 60000, "machines": [{"id": "m_chat", "idleMs": 5, "lastWhy": "person"}]}
+        read = Mock(return_value=io.BytesIO(json.dumps(sweep).encode()))
+        with patch.object(matrix["time"], "monotonic", side_effect=lambda: next(clock)), \
+                patch.object(matrix["time"], "sleep"), \
+                patch.object(cli_type, "__call__", return_value=(0, {"access_token": "fixture"}, "")), \
+                patch.object(matrix["urllib"].request, "urlopen", read):
+            observed, failure = cli.wait_for_idle_pause("m_chat")
+        self.assertIn("no inactivity pause within", failure)
+        self.assertEqual(observed["last_active_at"], [1, 2, 3])
+        self.assertEqual(observed["idle_sweep"]["machine"]["lastWhy"], "person")
+        self.assertEqual(read.call_args.args[0].full_url, "https://cloud.example.test/v1/cloud/v2/v1/edge/idle")
 
     def test_paused_send_requires_the_new_turn_to_reply(self):
         matrix = run_path(str(SCRIPT))
@@ -101,6 +94,19 @@ class CloudMoveMatrixTests(unittest.TestCase):
                     thread, matrix["PAUSED_PROMPT"], expect_reply=matrix["PAUSED_REPLY"], machine=machine
                 )
                 self.assertEqual(scenario.row["steps"][0]["ok"], expected)
+
+    def test_send_here_takes_its_own_time_as_the_first_reply(self):
+        matrix = run_path(str(SCRIPT))
+        answer = {"placement": "here", "reply": "ok", "sent": True, "turn": {"seq": 89, "status": "completed"}}
+        for change, expected in (({}, True), ({"reply": ""}, False), ({"reply": "no"}, False)):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as out:
+                cli = Mock(return_value=(0, {**answer, **change}, ""))
+                scenario = matrix["Scenario"](cli, "claude", "twice", Path("repo"), Path(out), "cloud")
+                scenario.send("here", expect_reply="ok")
+                step = scenario.row["steps"][0]
+                self.assertEqual(step["ok"], expected)
+                if expected:
+                    self.assertIsInstance(step["first_output_ms"], int)
 
     def test_round_trip_sends_the_cloud_turn_to_the_thread_returned_by_move(self):
         matrix = run_path(str(SCRIPT))
@@ -137,6 +143,47 @@ class CloudMoveMatrixTests(unittest.TestCase):
             self.assertEqual(readme.read_text(), "original\n")
             scenario.move.assert_called_once_with("other-machine")
             self.assertEqual(scenario.row["fail_step"], "the Cloud agent edits README.md")
+
+    def test_both_edit_requires_conflict_then_checks_the_cloud_edit_and_mac_backup(self):
+        matrix = run_path(str(SCRIPT))
+        thread = "th_moved_chat"
+        backup_ref = "refs/cmux/move/before/20261210210000000"
+        for error_code, backed_up, fail_step in (
+            ("other_error", False, "bring back refuses to overwrite the Mac edit"),
+            ("conflict", False, "the returned backup holds the Mac edit"),
+            ("conflict", True, None),
+        ):
+            with self.subTest(error_code=error_code, backed_up=backed_up), tempfile.TemporaryDirectory() as directory:
+                folder = matrix["make_folder"](Path(directory), "both-edit", "clean")
+                readme = folder / "README.md"
+                original = readme.read_text()
+                git = matrix["git"]
+                observed = []
+
+                def move_cli(words, timeout, tag):
+                    observed.append(words)
+                    if tag == "move-cloud":
+                        return 0, {"moves": [{"answer": {"status": "moved", "threadId": thread}}]}, ""
+                    self.assertEqual(readme.read_text(), original + "mac side\n")
+                    if "--force" not in words:
+                        return 1, {}, json.dumps({"code": error_code, "message": "refusal"})
+                    self.assertEqual(error_code, "conflict")
+                    if backed_up:
+                        git(folder, "add", "README.md")
+                        tree = git(folder, "write-tree")
+                        backup = git(folder, "commit-tree", tree, "-p", "HEAD", "-m", "Mac edit")
+                        git(folder, "update-ref", backup_ref, backup)
+                    readme.write_text(original + "cloud side\n")
+                    return 0, {"moves": [{"answer": {"status": "moved", "backupRef": backup_ref}}]}, ""
+
+                cli = Mock(side_effect=move_cli)
+                cli.bridge.return_value = (0, {"thread_id": thread, "machine_id": "m_machine", "sent": True,
+                                               "state": "ended", "timed_out": False, "reply": "ok"}, "")
+                scenario = matrix["Scenario"](cli, "claude", "both-edit", folder, folder, "unused-machine")
+                matrix["sc_both_edit"](scenario)
+
+                self.assertEqual(scenario.row.get("fail_step"), fail_step)
+                self.assertEqual(sum("--force" in words for words in observed), int(error_code == "conflict"))
 
     def test_cli_keeps_only_the_selected_copys_acpmux_home(self):
         cli_type = run_path(str(SCRIPT))["Cli"]
