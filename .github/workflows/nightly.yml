@@ -4874,7 +4874,7 @@ jobs:
   macos-matrix-due:
     needs: [runner-preflight, decide, resolve-nightly-cmux-tui-client]
     if: "!cancelled() && github.repository == 'manaflow-ai/cmux' && needs.decide.result == 'success' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.should_publish == 'true' && needs.runner-preflight.outputs.vm_host != 'offline' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'"
-    runs-on: *shared-runs-on-3
+    runs-on: *nightly-control-runner
     timeout-minutes: 6
     permissions:
       contents: read
@@ -5026,7 +5026,7 @@ jobs:
     name: macos-matrix-nightly retry route
     needs: [runner-preflight, macos-matrix-vm]
     if: always() && !cancelled() && needs.macos-matrix-vm.result != 'skipped'
-    runs-on: *shared-runs-on-3
+    runs-on: *nightly-control-runner
     timeout-minutes: 10
     permissions:
       contents: read
@@ -5087,7 +5087,7 @@ jobs:
   macos-matrix-nightly:
     needs: [runner-preflight, decide, resolve-nightly-cmux-tui-client, macos-matrix-due, macos-matrix-vm, macos-matrix-retry-route, macos-matrix-vm-fallback]
     if: *macos-matrix-when
-    runs-on: *shared-runs-on-3
+    runs-on: *nightly-control-runner
     timeout-minutes: 10
     permissions:
       contents: read
@@ -6468,7 +6468,7 @@ jobs:
       (github.event_name == 'push' || inputs.nightly_next_loop_retry != '') && inputs.nightly_next_unsigned_run == '' &&
       needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' &&
       needs.decide.outputs.should_publish == 'true' && vars.NIGHTLY_NEXT_SUPERSEDE_QUEUED != 'off'
-    runs-on: *nightly-jit-runs-on
+    runs-on: *nightly-control-runner
     timeout-minutes: 10
     permissions:
       contents: read
