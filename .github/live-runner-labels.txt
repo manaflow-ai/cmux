@@ -13,6 +13,8 @@ cmux-need-gate-queue
 cmux-need-secret-repair
 cmux-need-secret
 cmux-has-netem
+# Docker word of the owned elastic reconciler (tests/ci_label_providers.json; one JIT runner per queued job, #76638).
+cmux-has-docker
 cmux-lane-host-linux
 cmux-lawrence-2
 cmux-linux
@@ -28,6 +30,8 @@ cmux-macos-vm-4
 cmux-macos-vm-5
 cmux-owned-build-x64
 glaeda-nightly-only-m4pro
+# The owned XL release builders (#80376): ultra2-glaeda-nightly-only-xl-1..3 online, 2026-12-11.
+glaeda-nightly-only-xl-builder
 glaeda-trusted-next-compile-guest
 glaeda-trusted-next-signing
 mac-gateway
