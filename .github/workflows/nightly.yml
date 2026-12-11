@@ -198,6 +198,7 @@ env:
 jobs:
   # Why: docs/ci/nightly-workflow-notes.md#note-29
   runner-preflight:
+    needs: nightly-handoff-gate
     permissions:
       issues: write # a failure opens or updates the nightly's failure incident (notify() in the script)
       contents: read # the preflight read's contents API fallback (tests/test_ci_contents_api_reads_have_contents_scope.py)
@@ -293,6 +294,7 @@ jobs:
             /.gitmodules
             /.github/macos-vm-pool.json
             /scripts/fuzz/macos-matrix/images.json
+            /scripts/ci/
           sparse-checkout-cone-mode: false
       - &ci-infra-scripts
         name: Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)
@@ -399,6 +401,30 @@ jobs:
           NIGHTLY_SCHEDULE: ${{ github.event.schedule }}
         run: python3 scripts/ci/nightly_runner_preflight.py
 
+  nightly-handoff-gate:
+    permissions:
+      contents: read
+    runs-on: *nightly-control-runner
+    timeout-minutes: 2
+    steps:
+      - *github-token-for-git
+      - name: Check out the handoff gate
+        uses: *a-checkout
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          sparse-checkout: /scripts/ci/nightly_handoff_gate.py
+          sparse-checkout-cone-mode: false
+      - name: Require the classic NIGHTLY handoff for publication-capable main events
+        env:
+          CLASSIC_NIGHTLY_HANDOFF: ${{ vars.CLASSIC_NIGHTLY_HANDOFF }}
+          NIGHTLY_SCHEDULE: ${{ github.event.schedule }}
+          NIGHTLY_BUILD_ONLY: ${{ inputs.build_only && 'true' || 'false' }}
+          NIGHTLY_SEED_ONLY: ${{ inputs.seed_only && 'true' || 'false' }}
+          NIGHTLY_FAST: ${{ inputs.fast && 'true' || 'false' }}
+        run: python3 scripts/ci/nightly_handoff_gate.py
+
   decide:
     needs: runner-preflight
     environment:
@@ -498,6 +524,7 @@ jobs:
             /.node-version
             /.node-version-22
             /.gitmodules
+            /scripts/ci/
           sparse-checkout-cone-mode: false
       - *ci-infra-scripts
 
@@ -657,6 +684,7 @@ jobs:
             scripts/ci/nightly_next_fix_forward.py
             scripts/ci/nightly-steps/inline-02-wipe-this-job-s-credentials-an.sh
             .gitmodules
+            /scripts/ci/
           sparse-checkout-cone-mode: false
       - *ci-infra-scripts
 
@@ -1656,7 +1684,12 @@ jobs:
         shell: bash
         env:
           SHA: ${{ github.sha }}
-        run: bash scripts/ci/nightly-steps/inline-04-bring-the-mirror-checkout-acti.sh
+        run: |
+          set -eo pipefail
+          cd "$GITHUB_WORKSPACE"
+          c="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
+          mkdir -p .github/actions/mirror-checkout
+          git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x && echo "ready=true" >> "$GITHUB_OUTPUT"
       - *ci-infra-scripts
       - &pub-tooling-from-mirror
         name: Checkout publication tooling at the workflow commit (host git mirror)
@@ -2168,7 +2201,7 @@ jobs:
         run: bash scripts/ci/nightly-steps/inline-10-strip-unsigned-nightly-app-bef.sh
       # Why: docs/ci/nightly-workflow-notes/2026-12-09-tree-request-fresh-dispatch-token.md
       - &x46-mint
-        name: Mint the tree request's dispatch token
+        name: Mint dispatch token
         id: tree-dispatch-token
         if: vars.CMUX_BOT_APP_ID != '' && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && !env.LEFT_SLOT
         continue-on-error: true
@@ -2829,23 +2862,7 @@ jobs:
         if: ${{ runner.environment == 'self-hosted' }}
         continue-on-error: true
         shell: bash
-        run: |
-          set -euo pipefail
-          if [[ -d cmux-tui/target/debug/deps && ! -L cmux-tui/target ]]; then
-            echo "shelf: this workspace already holds a build; kept"
-            exit 0
-          fi
-          # shellcheck disable=SC1091
-          source scripts/ci/fleet-rust-cache.sh
-          dir="$(fleet_rust_target_dir app-store-shelf "" "$PWD/cmux-tui")"
-          mkdir -p "$dir/target" "$dir/cargo-home"
-          # An empty target dir left in the workspace would take the link inside it.
-          if [[ -e cmux-tui/target && ! -L cmux-tui/target ]]; then
-            mv cmux-tui/target "$RUNNER_TEMP/shelf-target-empty-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          fi
-          ln -sfn "$dir/target" cmux-tui/target
-          echo "CARGO_HOME=$dir/cargo-home" >> "$GITHUB_ENV"
-          echo "shelf: warm target dir $dir ($(find "$dir/target" -maxdepth 3 -name deps -type d | wc -l) profile dirs)"
+        run: bash scripts/ci/nightly-steps/inline-15-keep-the-shelf-build-in-the-ru.sh
       # The seeded shelf build: 22.4 -> 15.8 min median (2026-12-01).
       - name: Restore the seeded shelf cargo build from R2
         timeout-minutes: 8
@@ -3364,6 +3381,7 @@ jobs:
           sparse-checkout: |
             /*
             !/cmux-next-ios/verify/
+            /scripts/ci/
           sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-checkout-build-ref.md
           submodules: false
@@ -4591,6 +4609,7 @@ jobs:
             scripts/ci/nightly-steps/visual-gate-pick-runner.sh
             scripts/ci/warm_distance.py
             .gitmodules
+            /scripts/ci/
           sparse-checkout-cone-mode: false
       - *ci-infra-scripts
 
@@ -4783,6 +4802,7 @@ jobs:
             scripts/ci/nightly-steps/visual-gate-await.sh
             scripts/ci/nightly-steps/visual-gate-fail-when-held.sh
             .gitmodules
+            /scripts/ci/
           sparse-checkout-cone-mode: false
       - *ci-infra-scripts
 
@@ -4990,7 +5010,7 @@ jobs:
           HOST: ${{ matrix.host }}
           LEG: ${{ matrix.leg }}
           MAJOR: ${{ matrix.major }}
-        run: bash scripts/ci/nightly-steps/inline-18-report-where-the-leg-stood.sh
+        run: bash .publish-tooling/scripts/ci/nightly-steps/inline-18-report-where-the-leg-stood.sh
       - name: Upload macOS matrix evidence
         if: always()
         continue-on-error: true
@@ -5252,6 +5272,7 @@ jobs:
           sparse-checkout: |
             /*
             !/cmux-next-ios/verify/
+            /scripts/ci/
           sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
 
       - name: Put .publish-tooling back
@@ -6205,7 +6226,7 @@ jobs:
       - name: Build the deltas without the key
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/ci/nightly-steps/inline-20-build-the-deltas-without-the-k.sh
+        run: bash .publish-tooling/scripts/ci/nightly-steps/inline-20-build-the-deltas-without-the-k.sh
       - name: Upload the prebuilt deltas
         id: upload-the-prebuilt-deltas
         continue-on-error: true
@@ -6278,6 +6299,7 @@ jobs:
           sparse-checkout: |
             scripts
 
+            /scripts/ci/
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-5.md
       - *ci-infra-scripts
       - &checkout-the-gh-token-wrapper
@@ -7905,10 +7927,10 @@ jobs:
         run: ./scripts/select-ci-xcode.sh
       - *select-xcode-sdk
       - name: Point the deltas job at the keyless prebuild
-        run: bash scripts/ci/nightly-steps/inline-29-point-the-deltas-job-at-the-ke.sh
+        run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/nightly-steps/inline-29-point-the-deltas-job-at-the-ke.sh
       - name: Isolate the downloaded artifact
         id: delta-input
-        run: bash scripts/ci/nightly-steps/inline-30-isolate-the-downloaded-artifac.sh
+        run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/nightly-steps/inline-30-isolate-the-downloaded-artifac.sh
       # RFD 0265 (GitHub Zero) cut (b): the published DMG from R2 by its tested digest; the artifact is the fallback.
       - name: Read the build's DMG from R2
         id: r2-dmg
@@ -8003,6 +8025,7 @@ jobs:
           sparse-checkout: |
             scripts/ci
             scripts/cmux-next/lib
+            /scripts/ci/
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-wake-nightly-next-tick-1.md
       - *ci-infra-scripts
       - &mint-dispatch-pools
@@ -8581,7 +8604,7 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           PROVENANCE: ${{ inputs.nightly_next_restore_notes }}
-        run: bash scripts/ci/nightly-steps/inline-35-restore-and-verify-the-public.sh
+        run: bash .publish-tooling/scripts/ci/nightly-steps/inline-35-restore-and-verify-the-public.sh
       - *release-the-nightly-next-publi
 
   publish-release-notes:
@@ -8744,6 +8767,7 @@ jobs:
           sparse-checkout: |
             scripts
             .github/actions/pr-media-publish
+            /scripts/ci/
       - *ci-infra-scripts
       - *download-artifact-step
       - name: Enable GitHub API retries for reel publication

@@ -3871,6 +3871,36 @@ class SameRepositoryPullRequestsRunTheirTiers(unittest.TestCase):
         same_tree["inputs.same_tree_origin"] = "push"
         self.assertFalse(evaluate(self.jobs()["daemon-test"]["if"], same_tree))
 
+    def test_pr_rescue_dispatch_requires_pull_request_same_tree_origin(self):
+        outputs = self.jobs()["macos-placement"]["outputs"]
+
+        def context(origin: str) -> dict:
+            values = self.context("workflow_dispatch", ref="refs/heads/topic",
+                                  same_tree_sha="a" * 40, same_tree_state="ready",
+                                  same_tree_tiers="daemon", same_tree_origin=origin)
+            values.update({
+                "github.run_attempt": 2,
+                "github.triggering_actor": "github-actions[bot]",
+                "vars.CI_BLACKSMITH_MACOS": "pr-rescue",
+                "vars.RUNNER_POOLS": json.dumps({"macos_26_large": "large", "macos_26": "small"}),
+                "env.CMUX_NEXT_PULL_DISPATCH": "true",
+                "steps.place.outputs.blacksmith_12_jobs": " daemon-test ",
+                "steps.place.outputs.blacksmith_6_jobs": "",
+                "steps.place.outputs.retry_jobs": "",
+                "steps.place.outputs.owned_jobs": "",
+            })
+            return values
+
+        for origin, expected_12, expected_6, expected_daemon in (
+            ("", "", "", ""),
+            ("pull_request", "large", "small", "large"),
+        ):
+            with self.subTest(origin=origin):
+                values = context(origin)
+                self.assertEqual(evaluate(outputs["rescue_runner_12"], values), expected_12)
+                self.assertEqual(evaluate(outputs["rescue_runner_6"], values), expected_6)
+                self.assertEqual(evaluate(outputs["daemon_rescue_runner"], values), expected_daemon)
+
     def test_web_bundles_run_only_for_a_tier_that_restores_them(self):
         only_fast = self.context()
         for tier in ("swift", "daemon", "generated"):
