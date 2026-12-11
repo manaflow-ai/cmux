@@ -1271,6 +1271,19 @@ channels of their own, but on the main stream too. Two more lanes:
   before the lane: `"lane":"input"` on the input lane (or the main stream at
   input priority), so a Mac or a phone from before `list` sees no change. With
   it, a list load is never in front of a keystroke's echo in the input stream.
+- **The terminal's lane (`terminal`).** Negotiated the same way; WireGuard
+  `overlayIP:7433`, tailnet hello `5`. A terminal's attach `daemon` channel
+  (its `vt-state` replay, `output`, `resized`; its resize and size-lease
+  requests) opens on it with `"lane":"terminal"`. Hidden terminals stream
+  nothing ("Hidden terminals stream nothing"), so the stream carries the
+  terminal on screen. Without the stream the opener sends what it sent before
+  the lane: a bulk channel on the main stream, so a Mac or a phone from before
+  `terminal` sees no change. With it, a key's echo and a redraw are never
+  behind what a chat, the list's deltas, a file or the Mac's events already put
+  into the main stream's TCP connection: on the measured-bad link with 2% loss
+  and a chat streaming beside the terminal, an echo took 3.8 s (median) in the
+  main stream and 0.10 s in a stream of its own (`verify/terminal-latency.md`).
+  Keystrokes stay on the input lane.
 - **Scheduling.** Inside each stream as before (control, then round robin
   across its channels, 16 KiB a turn). Across streams, on WireGuard, the
   tunnel's pacer (cmux-wg `pacing.rs`) orders the link's TCP connections:
@@ -1278,8 +1291,9 @@ channels of their own, but on the main stream too. Two more lanes:
      flight) leaves first, whatever it carries: a keystroke, a word, an ACK.
   2. Among connections with a backlog, each end ranks them (lower first):
      input 25 (by the phone's port of that connection), `list` 40, what is on
-     screen 50 (`chat`; one class for whichever tab has focus: a terminal's
-     output, an agent chat or Chief, with no order among them), main 100,
+     screen 50 (`chat` and `terminal`; one class for whichever tab has focus:
+     a terminal's output, an agent chat or Chief, with no order among them; a
+     terminal off screen streams nothing, so its stream has no backlog), main 100,
      `body` 200. The first three are strict: while one of them has a backlog
      queued, a worse rank sends no new data. The `list` stream carries only a
      full read of the Workspaces list (its pages); the list's deltas and the

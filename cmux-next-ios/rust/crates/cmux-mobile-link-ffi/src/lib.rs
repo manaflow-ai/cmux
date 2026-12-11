@@ -607,6 +607,7 @@ impl LinkHandle {
                 message: "args_json must be a JSON object".into(),
             });
         }
+        let (args, lane) = terminal_lane(args, lane);
         let link = self.link.clone();
         let channel = on_runtime(async move { link.open_on(&service, args, lane).await }).await?;
         let id = channel.id();
@@ -895,6 +896,29 @@ impl LinkHandle {
         })
         .await
     }
+}
+
+/// The key in `open_channel`'s args that names the channel's lane, and its one value: a
+/// terminal's attach channel asks for the terminal's stream (PROTOCOL.md "Lanes", `terminal`).
+const LANE_ARG: &str = "lane";
+const TERMINAL_LANE_ARG: &str = "terminal";
+
+/// A plain `open_channel` whose args say `"lane":"terminal"` opens on the terminal's lane (the
+/// main stream with a Mac or a carrier that has no such stream). The key stays on this side:
+/// the Mac reads the lane from the `open` frame, not from the service's args.
+fn terminal_lane(
+    mut args: serde_json::Value,
+    lane: cmux_mobile_link::Lane,
+) -> (serde_json::Value, cmux_mobile_link::Lane) {
+    if lane != cmux_mobile_link::Lane::Bulk
+        || args.get(LANE_ARG).and_then(serde_json::Value::as_str) != Some(TERMINAL_LANE_ARG)
+    {
+        return (args, lane);
+    }
+    if let Some(object) = args.as_object_mut() {
+        object.remove(LANE_ARG);
+    }
+    (args, cmux_mobile_link::Lane::Terminal)
 }
 
 /// One multiplexed channel.
@@ -1685,6 +1709,33 @@ const NETWORK_PROBE_FLOOR: Duration = Duration::from_millis(300);
 /// that never timed a pong keeps the full second.
 fn network_probe(rtt: Option<Duration>) -> Duration {
     rtt.map_or(NETWORK_PROBE, |rtt| (rtt * 4).clamp(NETWORK_PROBE_FLOOR, NETWORK_PROBE))
+}
+
+#[cfg(test)]
+mod terminal_lane_tests {
+    use super::terminal_lane;
+    use cmux_mobile_link::Lane;
+
+    #[test]
+    fn a_plain_open_that_names_the_terminal_lane_opens_on_it_and_keeps_the_key_here() {
+        let (args, lane) =
+            terminal_lane(serde_json::json!({"lane": "terminal", "compression": "x"}), Lane::Bulk);
+        assert_eq!(lane, Lane::Terminal);
+        assert_eq!(args, serde_json::json!({"compression": "x"}));
+    }
+
+    #[test]
+    fn other_opens_are_left_as_they_are() {
+        for (args, lane) in [
+            (serde_json::json!({}), Lane::Bulk),
+            (serde_json::json!({"lane": "other"}), Lane::Bulk),
+            (serde_json::json!({"lane": 5}), Lane::Bulk),
+            // A lane the caller chose (the input lane's `send` channel) is not replaced.
+            (serde_json::json!({"lane": "terminal"}), Lane::Input),
+        ] {
+            assert_eq!(terminal_lane(args.clone(), lane), (args, lane));
+        }
+    }
 }
 
 #[cfg(test)]

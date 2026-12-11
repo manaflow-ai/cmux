@@ -1243,7 +1243,9 @@ extension LiveCoordinator {
         let macID = owner.macID
         let terminal = DaemonTerminalSession(surface: surface, terminalID: terminalID, programName: program, clientInfo: info, open: { [weak self] in
             guard let link = await self?.session(macID: macID)?.servedLink else { throw LinkError(code: "no-link", message: "Not connected to the Mac") }
-            let channel = try await link.openChannel(service: "daemon", args: [:])
+            // The terminal's attach stream rides the link's `terminal` lane, a stream of its own
+            // (PROTOCOL.md "Lanes"); with a Mac or a carrier without it, the main stream as before.
+            let channel = try await link.openChannel(service: "daemon", args: MacLinkLane.terminalArgs)
             return DaemonClient(channel: channel, eventCapacity: BoundedDaemonEventBuffer.defaultCapacity)
         }, openInput: { [weak self] in
             // Keystrokes ride the link's input lane (PROTOCOL.md "Lanes"), another stream that
