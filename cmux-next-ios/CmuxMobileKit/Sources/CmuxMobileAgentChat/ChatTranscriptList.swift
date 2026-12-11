@@ -1823,6 +1823,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             }
         }
         heldReader = nil
+        // The controller keeps a reader's offset inside the content height it last heard of, and at a
+        // larger text size the reader's place can be past it: it hears the new height now.
+        collectionView.layoutIfNeeded()
     }
 
     private func environmentChanged() {
@@ -2482,6 +2485,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         #if DEBUG
         let rowsBefore = shownIDs.count
         var sprung = false
+        var sprungCells = 0
         #endif
         if ids != shownIDs {
             var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
@@ -2507,7 +2511,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             let goes = disclosed || seen.contains { !kept.contains($0) && $0 != "session-start" }
             let free = foldSprings == 0 || disclosed
             let folds = loaded && free && !ChatStreamPace.reducesMotion
-                && !store.lastChangeWasReplay && !collectionView.isDragging && !collectionView.isDecelerating
+                && (disclosed || !store.lastChangeWasReplay) && !collectionView.isDragging && !collectionView.isDecelerating
                 && goes && seen.contains { kept.contains($0) }
                 && (seen.contains("session-start") ? kept.contains("session-start") : true)
             shownIDs = ids
@@ -2534,6 +2538,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     layout.rowsSpring = false
                     UIView.setAnimationsEnabled(animationsWere)
                 }
+                #if DEBUG
+                sprungCells = collectionView.visibleCells.filter { cell in
+                    cell.layer.animationKeys()?.contains { $0.hasPrefix("position") || $0.hasPrefix("bounds") } ?? false
+                }.count
+                #endif
             } else {
                 // The reader's row is held inside the update (`ChatTranscriptLayout.updateShift`).
                 for held in steadyAnchors {
@@ -2588,7 +2597,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                                   anchorShift, layout.contentHeight, UIView.inheritedAnimationDuration))
         // What this reload did to the reader's rows, for a shift seen in its frame (`ChatShiftRecorder`).
         let heldBy = steadyAnchors.lazy.compactMap { held in self.layout.top(of: held.id).map { $0 - held.top } }.first ?? anchorShift
-        ChatShiftRecorder.cause(String(format: "reload %+d c%d held%.0f", ids.count - rowsBefore, changed.count, Double(heldBy)) + (sprung ? " spring" : ""))
+        ChatShiftRecorder.cause(String(format: "reload %+d c%d held%.0f", ids.count - rowsBefore, changed.count, Double(heldBy)) + (sprung ? " spring a\(sprungCells)" : ""))
         #endif
         loaded = true
         readFirstPageAheadOnce()
