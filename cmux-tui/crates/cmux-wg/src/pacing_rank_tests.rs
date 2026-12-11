@@ -1,6 +1,8 @@
 //! Ranks between bulk connections ([`Pacer::set_port_rank`]).
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use tokio::time::Instant;
 
 use super::{Pacer, STARVE_AFTER, segment};
 

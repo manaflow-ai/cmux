@@ -757,7 +757,7 @@ async fn wireguard_one_side_lane_without_the_other() {
 /// The list's lane: its own stream when both sides have it; with an older side the channel
 /// is the input-lane channel the list had before (never bulk).
 async fn list_lane(mac: DialOptions, phone_options: DialOptions, own: bool) {
-    let server = FakeSignaling::start().await;
+    let server = FakeSignaling::start(FakeOptions::default()).await;
     let phone_id = uuid::Uuid::new_v4().to_string();
     let mac_id = uuid::Uuid::new_v4().to_string();
     let mac_client = SignalingClient::connect(&server.base_url, "user:alice", "team", &mac_id).await.unwrap();
