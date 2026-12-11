@@ -76,6 +76,33 @@ states, `why_contains`; `violations`).
 `label-not-live` (with live runner labels). The reusable workflows nightly.yml calls are linted too. actionlint itself
 gates every workflow change in `workflow-file-lint.yml`; `--actionlint` shows its findings here as well.
 
+## The RC Intel dry run chain (`rc_dry.py`)
+
+Leo, 2026-12-11: "honestly these should probably be able to done in faster than real time too."
+
+`rc-intel-dry-run.yml` lives on main and moves `rc-dry/intel-check` to a feat-cmux-next commit; cmux-tui artifacts
+and then nightly.yml run on that ref as the publish-nothing RC. Live, a pass takes 15-40 min to its first signal.
+`rc_dry.py` walks the chain from a tree in about 25 s:
+
+```bash
+curl -fsSL -o /tmp/rc.yml https://raw.githubusercontent.com/manaflow-ai/cmux/main/.github/workflows/rc-intel-dry-run.yml
+python3 scripts/nightly-sim/rc_dry.py -v --workflow /tmp/rc.yml                  # this tree as the moved-to commit
+python3 scripts/nightly-sim/rc_dry.py --workflow /tmp/rc.yml --baseline-rev HEAD^1  # only breaks new over HEAD^1
+```
+
+- routes: each job's `if:` and the workflow_run name/branch filter for every event of the chain;
+- triggers: the workflow_run names are the dispatched files' `name:`; `gh workflow run` targets take a dispatch and
+  the `-f` inputs passed;
+- tokens: `git push` of the branch needs a token with contents and workflows write (github.token never has
+  workflows: run 48715017552), `gh workflow run` needs actions write;
+- the move step and both dispatch steps run under bash with `git`, `gh` and `sleep` stubbed from recorded answers
+  (`MOVE_SCENARIOS`: the workflows-scope refusal, the refs 5xx, a push that errors after moving, an API rate limit
+  that must not read as a refusal, a decide.cjs that predates rc-dry/), on a virtual clock held to the job's timeout;
+- the dispatched cmux-tui artifacts and nightly.yml runs go through `sim.py` with the ref and inputs the stubs saw:
+  decide reads the ref as the RC dry run, `build-nightly-app` builds, nothing publishes, the verdict job starts.
+
+A new live failure of the chain gets a scenario in `MOVE_SCENARIOS` before its fix.
+
 ## Limits
 
 The simulator does not run builds, signing or the publish steps' scripts; a scenario names their result. It runs the real
