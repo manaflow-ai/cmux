@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import CmuxNextDaemon
 import Foundation
 
@@ -28,8 +29,15 @@ struct RemoteSpaceWindows {
     }
 
     /// Closes an untouched provisional local workspace created while the Create a Space page was open,
-    /// after the person bound that space to a remote computer.
+    /// after the person bound that space to a remote computer. One still on its way (Create pressed while its create ran: only its claim
+    /// exists) arrives quiet and closes once listed; the wait ends then, or at the next change of This Mac's list once its create failed.
     func closeTemporaryLocalWorkspace(_ id: String) {
+        let windows = windows, local = windows.services.machines.local
+        if windows.services.machines.workspace(id: id) == nil, windows.claims.pending[id] != nil {
+            windows.claims.quiet.insert(id)
+            Task { for await count in ObservationStream({ local.store.workspace(id: id) != nil ? -1 : local.store.workspaces.count }) { // task-owner: ends when the page is listed (-1) or its claim is gone
+                if count < 0 { return RemoteSpaceWindows(windows: windows).closeTemporaryLocalWorkspace(id) }; if windows.claims.pending[id] == nil { return } } }; return
+        }
         guard let (workspace, daemon) = windows.services.machines.workspace(id: id), daemon.isLocal, let key = workspace.key else { return }
         let tabs = workspace.allTabs
         guard tabs.count <= 1, tabs.allSatisfy({ windows.services.agentTabs.isNewTabPage($0.id) }) else { return }
