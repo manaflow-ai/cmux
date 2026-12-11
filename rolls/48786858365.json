@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48786858365",
+  "recorded_at": "2026-12-11T14:08:03Z",
+  "reason": "cmux-tui 0da85e900b7a changes the image's cmux-tui (pinned ce87b3e41b48)",
+  "dry_run": false,
+  "cmux_tui": "0da85e900b7a18fa7db6f0463ec96ac2175bfce5",
+  "fixes": [
+    {
+      "sha": "0da85e900b7a18fa7db6f0463ec96ac2175bfce5",
+      "mergedAt": "2026-12-11T12:35:16Z",
+      "subject": "acpmux bridge: a send to an archived registered chat fails now instead of waiting a day (#79804)"
+    },
+    {
+      "sha": "f75e4dec8d8606025f764caefa5ba8bcf2045bb8",
+      "mergedAt": "2026-12-11T12:29:29Z",
+      "subject": "ci: repair cmux-tui spec inventory on feat-cmux-next (#80123)"
+    },
+    {
+      "sha": "1d20dd8d037fdbee484fc91c3068d0dcee9dd3f2",
+      "mergedAt": "2026-12-11T04:21:55-08:00",
+      "subject": "acpmux: retry a sign-in enroll with backoff while the hub does not answer (#80229)"
+    },
+    {
+      "sha": "999b7501d5090b293c29db02db9b83fcfdac63d6",
+      "mergedAt": "2026-12-11T12:08:52Z",
+      "subject": "fix(cookie-sync): held-newer check so a sync never overwrites a cookie cmux set later (step A, Rust) (#80339)"
+    },
+    {
+      "sha": "943caa746a7b4cd94f3977e97b0bbe548b189921",
+      "mergedAt": "2026-12-11T12:03:32Z",
+      "subject": "acpmux carrier: content_pause is cheap, slots sized to load, stream hold bounded, busy ping is not down (#79645)"
+    },
+    {
+      "sha": "dfd9627bd94e2691d8199dcc9cba19ea831f42d0",
+      "mergedAt": "2026-12-11T11:55:54Z",
+      "subject": "test(cmux-host): cover atomic pause metadata publication (#80253)"
+    },
+    {
+      "sha": "41f22ed949a1a5e81230388eb15e7025f408bc01",
+      "mergedAt": "2026-12-11T03:54:33-08:00",
+      "subject": "acpmux: take the checkout path out of the test binary's cache key (#78789)"
+    },
+    {
+      "sha": "1405e7eb43711360f5b72035022bf9f4dc97a26e",
+      "mergedAt": "2026-12-11T11:37:39Z",
+      "subject": "acpmux: a daemon and its chats never keep the starter's git context (#79340)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T14:08:03Z",
+    "snapshot_id": "sh-3fcae7d482ec4181b41572add8b93c68",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48786858365): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b33a763748c4842e2ecb01bff4cf98f6736b59d7",
+    "image": "cloud-native-auto-0da85e90-48786858365-1",
+    "revision": "ci-48786858365-1",
+    "at": "2026-12-11T14:08:03Z"
+  },
+  "rolled_back": false
+}
