@@ -983,8 +983,9 @@ def second_window_chat():
     # A new workspace of This Mac in that window, so its New Chat is beside a tab of This Mac: the Default Space's
     # workspace also holds C6's host terminal, and New Chat beside that goes to the host (rs-chatp-4 run 1).
     spaces_before = set(workspaces())
-    act("space.newWorkspace", {"space": "default"})  # the front window's (it takes a room target, not a window)
-    made = wait(lambda: sorted(set(workspaces()) - spaces_before), "a workspace of This Mac in the second window", 30) or []
+    new_ws = act("space.newWorkspace", {"space": "default"})  # the front window's (it takes a room target, not a window)
+    made = [c for c in new_ws.get("created") or [] if str(c).startswith("ws_")] or wait(
+        lambda: sorted(set(workspaces()) - spaces_before), "a workspace of This Mac in the second window", 30) or []
     # New Chat in that workspace's terminal pane (untargeted, run 3 put it in a column beside Home's dock, which no
     # pane of the window showed): the chat of this Mac is the focused tab of a pane of the second window.
     term_pane = next((t.get("pane") for m in made for t in tabs(workspaces().get(m))), None)
@@ -1021,10 +1022,14 @@ def second_window_judge():
         return
     space_chat = chat_state(S.get("chat_pane")) if S.get("chat_pane") else {}
     # The decoy is read with its window in front, then the run's window comes back for the steps after C8.
-    bring_to_front(c8["second"])
+    if not bring_to_front(c8["second"]):
+        bring_to_front(c8["main"])
+        record("chat", "C8", "UNVERIFIED", why="the second window did not come to the front", front=front_window(), **c8)
+        return
     decoy = wait(lambda: (lambda r: r if "error" not in r else None)(chat("chat_state", tab=c8["decoy"])),
                  "the second window's chat page", 30) or chat("chat_state", tab=c8["decoy"])
-    bring_to_front(c8["main"])
+    if not bring_to_front(c8["main"]):
+        raise RuntimeError(f"the run's window did not come back to the front after C8 (front {front_window()})")
     decoy_state = decoy.get("result") if isinstance(decoy.get("result"), dict) else decoy
     prompts = [r for r in (decoy_state or {}).get("transcript") or [] if r.get("kind") in ("user", "assistant")]
     origin = (space_chat.get("composerInputs") or {}).get("origin")
