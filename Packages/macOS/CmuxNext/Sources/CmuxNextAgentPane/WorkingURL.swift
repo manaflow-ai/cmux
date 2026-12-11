@@ -9,7 +9,7 @@ package struct WorkingURL {
     /// An agent's cwd comes from its page: use it only as an absolute path
     /// to a directory on this Mac (a remote agent's folder is not one). Reads the disk: off the main
     /// thread (``isDirectoryOffMain(_:)``), or ``FolderPresence/lastKnownDirectory(_:)`` on it.
-    package static func isDirectory(_ path: String, fileManager: FileManager = .default) -> Bool {
+    nonisolated package static func isDirectory(_ path: String, fileManager: FileManager = .default) -> Bool {
         // A seam of the main-thread blocking detector: this stat held the main thread for 0.7 to 6.8 s under load
         // (https://github.com/manaflow-ai/cmux/issues/79960).
         assertBlockingAllowed(.fileIO)
@@ -26,7 +26,7 @@ package struct WorkingURL {
 /// Whether local folders exist, as last read off the main thread, for the main actor, which never waits on
 /// the disk (https://github.com/manaflow-ai/cmux/issues/79960). The agent tab store owns one. The lock is held
 /// only for a dictionary read or write, never across the disk.
-package final class FolderPresence: Sendable {
+nonisolated package final class FolderPresence: Sendable {
     private struct State {
         var answers: [String: Bool] = [:]
         var reading: Set<String> = []
