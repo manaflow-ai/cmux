@@ -1447,6 +1447,28 @@ test("on a chat, another harness's accounts list every account of that harness, 
   expect(calls.routes).toEqual([]);
 });
 
+test("on a chat, another harness's accounts show only the loading row until its list arrives", async () => {
+  let arrive: (list: ChatAccountList) => void = () => {};
+  await openMenu([claude, codex], "medium", undefined, {
+    family: "claude",
+    listFamily: () => new Promise<ChatAccountList>((resolve) => (arrive = resolve)),
+  });
+  await click(tab("Codex"));
+  await openCard();
+  expect(accountsPanel()!.querySelector("[data-current]")).toBeNull();
+  expect(accountsPanel()!.querySelectorAll(".acpmux-cols-acct-row")).toHaveLength(0);
+  expect(accountsPanel()!.querySelector(".acpmux-cols-note")?.textContent).toBe("…");
+  await act(async () =>
+    arrive({
+      family: "codex",
+      active: "codex-5",
+      scope: "family",
+      accounts: [{ id: "codex-5", name: "ChatGPT", kind: "direct-subscription", email: "home@cmux.dev" }],
+    }),
+  );
+  expect(accountsPanel()!.querySelector("[data-current] .acpmux-cols-name")?.textContent).toBe("home@cmux.dev");
+});
+
 test("a bound route still names the account; the default row stays the harness login (#63167)", async () => {
   await openMenu(undefined, "medium", undefined, { signIn: "API key (ANTHROPIC_API_KEY, from route Max)" });
   await openCard();
