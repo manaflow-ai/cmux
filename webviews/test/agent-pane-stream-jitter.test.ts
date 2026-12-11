@@ -259,7 +259,7 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
     const { port } = vite!.httpServer!.address() as { port: number };
     const endpoint = `ws://127.0.0.1:${daemon!.port}/`;
     await page.goto(`http://127.0.0.1:${port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&session=${SESSION}`);
-    await page.getByText("Opening paragraph 19.").waitFor();
+    await page.getByText("History entry 60.").waitFor();
     // Do not begin motion sampling while the fallback font can still be replaced: a late font
     // reflow changes every row's height and looks like a follow jump even though no stream event ran.
     await page.evaluate(() => document.fonts.ready);
