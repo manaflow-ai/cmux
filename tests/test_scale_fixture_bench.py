@@ -159,10 +159,33 @@ class GateStep(unittest.TestCase):
             client = Path(d, "cmux-ci")
             client.write_text("#!/usr/bin/env bash\n" + client_body)
             client.chmod(0o755)
+            workspace = Path(d, "workspace")
+            fetcher = workspace / "scripts/ci/fleet_client_fetch.py"
+            fetcher.parent.mkdir(parents=True)
+            fetcher.write_text(
+                "import os, shutil, sys\n"
+                "from pathlib import Path\n"
+                "if sys.argv[1] != 'fetch': raise SystemExit('unexpected fetch command')\n"
+                "destination = Path(sys.argv[2]); destination.mkdir(parents=True, exist_ok=True)\n"
+                "shutil.copy2(os.environ['FETCHED_CLIENT_SOURCE'], destination / 'ci-client.py')\n"
+            )
+            fetched = Path(d, "fetched-client.py")
+            fetched.write_text(
+                "import os, sys\n"
+                "from pathlib import Path\n"
+                "if sys.argv[1:3] == ['run', '--help']:\n"
+                "    print('usage: run ... --report-check NAME --detach --build-first')\n"
+                "elif sys.argv[1:2] == ['run']:\n"
+                "    Path(os.environ['ARGS_FILE']).write_text(' '.join(sys.argv[1:]))\n"
+                "    print('cmux-ci: step 743efa36842a32ca8dfdeaca (exclusive) detached; check run posts later')\n"
+                "else:\n"
+                "    raise SystemExit('unexpected ' + ' '.join(sys.argv[1:]))\n"
+            )
             summary = Path(d, "summary")
             env = dict(os.environ, CMUX_CI_CLIENT=str(client), RUNNER_TEMP=d, RUNNER_NAME="t",
                        GITHUB_STEP_SUMMARY=str(summary), GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
                        SHA="a" * 40, WORKSPACES="1100", GITHUB_REPOSITORY="manaflow-ai/cmux",
+                       GITHUB_WORKSPACE=str(workspace), FETCHED_CLIENT_SOURCE=str(fetched),
                        DETACH="1", REPORT_CHECK="cmux-next scale fixture (fleet)", CONTROLLER="",
                        LOCAL_CLIENT_ONLY="0", BUILD_FIRST="1", ARGS_FILE=str(Path(d, "args")))
             env.update(extra)
@@ -229,6 +252,19 @@ class GateStep(unittest.TestCase):
         r, sent = self.sent_args(self.DETACHING)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("--build-first", sent)
+
+    def test_refreshes_a_client_that_lacks_build_first(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            old_called = Path(d, "old-called")
+            old = ('if [ "$1" = run ] && [ "$2" = --help ]; then echo "usage: run ... --detach"; exit 0; fi\n'
+                   'if [ "$1" = run ]; then touch "$OLD_CALLED"; exit 99; fi\n'
+                   'exit 3\n')
+            r, sent = self.sent_args(old, CONTROLLER="controller", OLD_CALLED=str(old_called))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("--build-first", sent)
+        self.assertFalse(old_called.exists(), r.stdout + r.stderr)
+        self.assertIn("using the controller's client", r.stdout)
 
     def test_build_first_off(self):
         r, sent = self.sent_args(self.BUILDING_FIRST, BUILD_FIRST="0")
