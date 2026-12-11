@@ -324,6 +324,10 @@
       "kind": "publish",
       "why": "the daily acpmux harness parity gate (cmux#65869): each harness raw and through acpmux on a quiet fleet Mac; the push on its own path only re-measures"
     },
+    "chat-move-nightly-readback.yml": {
+      "kind": "publish",
+      "why": "a probe of a published NIGHTLY: moves a chat Local/Cloud/AutoCloud by the CLI on the build fleet and times it"
+    },
     "cmux-next-web-perf.yml": {
       "kind": "publish",
       "why": "a manual measurement entry point; the push on its own path only registers it for dispatch"

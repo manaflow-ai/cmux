@@ -135,6 +135,7 @@
     "cloud-journey-pr.yml:journey": {"class": "linux-rust", "warm": ["actions-cache"]},
     "vault-e2e.yml:proof": {"class": "linux-rust", "warm": ["actions-cache"]},
     "acpmux-harness-parity-nightly.yml:parity-fleet": {"class": "fleet-dispatch", "warm": ["deriveddata-reuse"]},
+    "chat-move-nightly-readback.yml:readback-fleet": {"class": "fleet-dispatch", "warm": ["deriveddata-reuse"]},
     "cloud-vm-dogfood.yml:journey": {"class": "linux-rust", "warm": [], "exempt": "cold: cargo build --release of the headless cmux-vm CLI (workers/cmux-vm/cli) from an empty target directory, only on a manual lifecycle dispatch; no warm source wired yet"},
     "cloud-vm-guest-install.yml:guest-install": {"class": "linux-js", "warm": [], "exempt": "cold: bun or npm install and TypeScript checks or tests with no dependency cache; no warm source wired yet"},
     "cloud-vm-image-bake.yml:bake": {"class": "linux-js", "warm": ["actions-cache"]},
