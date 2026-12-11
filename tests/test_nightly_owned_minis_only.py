@@ -240,9 +240,8 @@ NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = ("${{ (startsWith(github.ref, 'refs/heads/
                                       "github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
                                       "github.run_attempt == 1 && (github.event_name == 'push' || "
                                       "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && "
-                                      "inputs.nightly_next_loop_retry == '') && (needs.decide.outputs.track == 'nightly-next' && "
-                                      "needs.decide.outputs.one_job == 'true' && 'cmux-need-secret-nightly' || 'cmux-need-xl') || "
-                                      "vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}")
+                                      "inputs.nightly_next_loop_retry == '') && 'cmux-need-xl' || "
+                                      "'cmux-need-secret-nightly' }}")
 # The macOS matrix's secret-free control jobs take the same route as the credentialed pinned ones: the reserved nightly
 # label on the first run, then the owned Linux control pool. The matrix cells themselves (macos-matrix-vm and its
 # fallback) run on the VM host the runner preflight (or the retry route) picked, one output per matrix index.
@@ -418,9 +417,9 @@ class EveryJobOnOurMinis(unittest.TestCase):
         for changes, expected in (
             ({"needs.decide.outputs.one_job": "false"}, JIT_LABEL),
             ({"needs.decide.outputs.track": "nightly"}, JIT_LABEL),
-            ({"github.run_attempt": 2}, "glaeda-nightly-override"),
-            ({"github.event_name": "workflow_dispatch", "inputs.nightly_next_loop_retry": "1"}, "glaeda-nightly-override"),
-            ({"github.run_attempt": 2, "vars.CI_NIGHTLY_ONLY_RUNNER": ""}, "glaeda-nightly-only-m4pro"),
+            ({"github.run_attempt": 2}, NIGHTLY_LINUX),
+            ({"github.event_name": "workflow_dispatch", "inputs.nightly_next_loop_retry": "1"}, NIGHTLY_LINUX),
+            ({"github.run_attempt": 2, "vars.CI_NIGHTLY_ONLY_RUNNER": ""}, NIGHTLY_LINUX),
             ({"github.repository_owner": "fork-owner"}, "ubuntu-24.04"),
         ):
             with self.subTest(changes=changes):

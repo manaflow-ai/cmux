@@ -20,11 +20,10 @@ VARIABLE = "vars.CI_NIGHTLY_ONLY_RUNNER"
 BUILDER = "glaeda-nightly-only-m4pro-builder"
 BUILDER_VARIABLE = "vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER"
 EARLY = ("build-nightly-ghostty-cli-helper",)
-# Portable routing controls use the isolated Linux pool. The cmux-tui client's first attempt
-# still takes the reserved nightly Linux label, then falls back to the isolated pool.
+# Portable routing controls use the isolated Linux pool and are covered by the Linux routing
+# suites, not by this dedicated Mac-mini inventory.
 RESERVED_CONTROLS = ()
-LINUX_CONTROLS = ("build-nightly-inputs", "find-nightly-next-recovery", "pick-nightly-build-runner",
-                  "resolve-nightly-ghostty-cli-helper", "resolve-nightly-cmux-tui-client")
+LINUX_CONTROLS = ()
 DOC = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
 
 
