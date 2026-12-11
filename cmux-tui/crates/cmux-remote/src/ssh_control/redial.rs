@@ -167,7 +167,15 @@ impl SshConnectionShare {
         // Dropping a master ends its ssh.
         *shared = None;
         let _clock = inner.clock.begin();
-        match open_master(target, open_args, inner.unattended, &inner.slow_banner).await? {
+        match open_master(
+            target,
+            open_args,
+            inner.unattended,
+            &inner.slow_banner,
+            &inner.last_login,
+        )
+        .await?
+        {
             Some(mut master) => {
                 // Counted when it authenticated: a master that authenticated after a change
                 // (the network came back while it dialed) reaches the host on the new network.

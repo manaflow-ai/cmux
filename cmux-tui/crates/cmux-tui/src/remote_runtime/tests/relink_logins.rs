@@ -63,6 +63,9 @@ if options.get("controlmaster", "no") == "yes":
     if cut:
         unreachable()
     note("login-master")
+    # A slow path: a login takes longer than a hedged open's 750 ms stagger.
+    if os.path.exists(os.path.join(here, "slow-login")):
+        time.sleep(1.2)
     listener = socket.socket(socket.AF_UNIX)
     listener.bind(path)
     listener.listen(64)
@@ -293,7 +296,7 @@ async fn await_ready(host: &StandInHost) {
 /// after it reaches the host on one new ssh connection, and the relink's new session rides it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cut_longer_than_the_resume_lease_costs_one_ssh_login() {
-    logins_after_a_long_cut(false).await;
+    logins_after_a_long_cut(Slow::Nothing).await;
 }
 
 /// The same on a slow host: each link's start takes 3 s, longer than a redial wave (750 ms).
@@ -301,11 +304,29 @@ async fn a_cut_longer_than_the_resume_lease_costs_one_ssh_login() {
 /// handshake in flight and cost one more login each wave.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_slow_link_start_after_a_long_cut_costs_one_ssh_login() {
-    logins_after_a_long_cut(true).await;
+    logins_after_a_long_cut(Slow::LinkStart).await;
 }
 
-async fn logins_after_a_long_cut(slow_link_start: bool) {
+/// On a path where a login takes 1.2 s, longer than a hedged open's 750 ms stagger, the open
+/// after a long cut waits for the login it started (the share knows the path's login time from
+/// the first connect) instead of starting a second login beside it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_login_after_a_long_cut_costs_one_ssh_login() {
+    logins_after_a_long_cut(Slow::Login).await;
+}
+
+#[derive(PartialEq)]
+enum Slow {
+    Nothing,
+    LinkStart,
+    Login,
+}
+
+async fn logins_after_a_long_cut(slow: Slow) {
     let host = StandInHost::new();
+    if slow == Slow::Login {
+        fs::write(host.path("slow-login"), b"").unwrap();
+    }
     let lease = Duration::from_millis(400);
     let (server, _clients) = host.serve("daemon.sock", lease).await;
     let runtime = start(host.options()).await;
@@ -319,7 +340,7 @@ async fn logins_after_a_long_cut(slow_link_start: bool) {
     // A fixed outage, four leases long: the daemon gives the session up meanwhile.
     tokio::time::sleep(lease * 4).await;
     let mark = host.log().len();
-    if slow_link_start {
+    if slow == Slow::LinkStart {
         fs::write(host.path("slow"), b"").unwrap();
     }
     host.restore();

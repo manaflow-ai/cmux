@@ -64,6 +64,8 @@ const STDERR_SETTLE: Duration = Duration::from_millis(250);
 /// A master open that no person can answer ([`ssh_can_prompt`]) starts another ssh beside the
 /// pending ones this often while none is ready ([`open_master`]).
 const MASTER_HEDGE_STAGGER: Duration = Duration::from_millis(750);
+/// The longest stagger a slow login stretches [`MASTER_HEDGE_STAGGER`] to ([`hedge_stagger`]).
+const MASTER_HEDGE_STAGGER_MAX: Duration = Duration::from_secs(3);
 /// The most ssh runs one master open keeps in flight.
 const MASTER_HEDGE_IN_FLIGHT: usize = 4;
 /// The most ssh runs one master open starts; then it fails with the last error.
@@ -270,6 +272,8 @@ struct ShareInner {
     /// The count of network changes, once the caller follows them
     /// ([`SshConnectionShare::follow_network`]).
     network: StdMutex<Option<tokio::sync::watch::Receiver<u64>>>,
+    /// How long the last master that opened took to authenticate ([`hedge_stagger`]).
+    last_login: StdMutex<Option<Duration>>,
 }
 
 impl fmt::Debug for SshConnectionShare {
@@ -294,6 +298,7 @@ impl SshConnectionShare {
                     slow_banner: AtomicBool::new(false),
                     unattended: false,
                     network: StdMutex::new(None),
+                    last_login: StdMutex::new(None),
                 })),
             }
         } else {
@@ -374,11 +379,33 @@ impl SshConnectionShare {
     }
 }
 
+/// How long a hedged master open waits before it starts another ssh beside the pending ones:
+/// [`MASTER_HEDGE_STAGGER`], or one and a half times the last login on this target's share when
+/// that is longer (at most [`MASTER_HEDGE_STAGGER_MAX`]). Each ssh that authenticates is one
+/// login: on a path where a login takes longer than the stagger, a fixed stagger would start a
+/// second login beside a first that is still on its way.
+fn hedge_stagger(last_login: Option<Duration>) -> Duration {
+    last_login.map_or(MASTER_HEDGE_STAGGER, |login| {
+        (login * 3 / 2).clamp(MASTER_HEDGE_STAGGER, MASTER_HEDGE_STAGGER_MAX)
+    })
+}
+
+/// Keeps how long a master's login took. A shorter one is taken as it is; a longer one only moves
+/// the kept time a quarter of the way: an ssh that started while the path was black-holed waited
+/// out TCP's backoff before it logged in, which says nothing of the path's login time.
+fn note_login(last_login: &StdMutex<Option<Duration>>, took: Duration) {
+    let mut last = last_login.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    *last = Some(match *last {
+        Some(kept) if took > kept => kept + (took - kept) / 4,
+        _ => took,
+    });
+}
+
 /// Opens a control master for `target`. When ssh can ask a person something, one run (a
 /// second would prompt again); one run too when the share does not allow unattended dials.
 /// Otherwise the open is hedged like a redial round: a new ssh,
 /// with its own TCP connection and a short ConnectTimeout, starts every
-/// [`MASTER_HEDGE_STAGGER`] while none is ready (at most [`MASTER_HEDGE_IN_FLIGHT`] at once and
+/// [`hedge_stagger`] while none is ready (at most [`MASTER_HEDGE_IN_FLIGHT`] at once and
 /// [`MASTER_HEDGE_ATTEMPTS`] in all), and the first that authenticates wins; dropping the others
 /// ends their ssh. A single ssh sent while the path was black-holed waits out TCP's SYN backoff
 /// (seconds between retransmits) after the path comes back; a fresh SYN every stagger connects
@@ -389,10 +416,13 @@ async fn open_master(
     open_args: &[String],
     unattended: bool,
     slow_banner: &AtomicBool,
+    last_login: &StdMutex<Option<Duration>>,
 ) -> Result<Option<ControlMaster>, SshConnectionError> {
     if !unattended || ssh_can_prompt() {
         return ControlMaster::open(target, open_args).await;
     }
+    let stagger =
+        hedge_stagger(*last_login.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
     let mut pending = FuturesUnordered::new();
     let mut started = 0_usize;
     let mut next_start = tokio::time::Instant::now();
@@ -401,17 +431,23 @@ async fn open_master(
         let can_start = started < MASTER_HEDGE_ATTEMPTS && pending.len() < MASTER_HEDGE_IN_FLIGHT;
         if can_start && tokio::time::Instant::now() >= next_start {
             let arguments = hedged_open_arguments(target, open_args, slow_banner);
-            pending.push(async move { ControlMaster::open(target, &arguments).await });
+            pending.push(async move {
+                let began = Instant::now();
+                (began, ControlMaster::open(target, &arguments).await)
+            });
             started += 1;
-            next_start = tokio::time::Instant::now() + MASTER_HEDGE_STAGGER;
+            next_start = tokio::time::Instant::now() + stagger;
             continue;
         }
         if pending.is_empty() && !can_start {
             return Err(last_error.unwrap_or(SshConnectionError::Timeout));
         }
         tokio::select! {
-            Some(result) = pending.next() => match result {
-                Ok(master) => return Ok(master),
+            Some((began, result)) = pending.next() => match result {
+                Ok(master) => {
+                    note_login(last_login, began.elapsed());
+                    return Ok(master);
+                }
                 Err(error) if error.is_transient() => {
                     if matches!(&error, SshConnectionError::Exited { stderr, .. }
                         if stderr.to_ascii_lowercase().contains(SSH_BANNER_TIMEOUT))

@@ -474,18 +474,63 @@ def still_running(pids: list[int], limit: float) -> list[int]:
     return left
 
 
+# The kinds of ssh run (`ssh-runs.log`) that log in to the host: a new control master, a run on its own
+# connection, a run whose control socket is gone (ssh then connects itself), a run with no sharing.
+LOGIN_KINDS = {"master", "own", "fallback", "plain"}
+
+
 def wrapper_ssh(workdir: Path, real_ssh: str) -> str:
-    """An ssh that refuses to dial while the cut flag exists: a network cut a non-root client can make."""
+    """The client's ssh: writes one line for each run to `ssh-runs.log` (its kind: a login, a run through a
+    live control master, or a run the cut refused), and refuses to dial while the cut flag exists (a network
+    cut a non-root client can make)."""
     path = workdir / "ssh-cut-wrapper"
+    runs = shlex.quote(str(workdir / "ssh-runs.log"))
     path.write_text(f"""#!/bin/sh
 if [ -e {shlex.quote(str(workdir / 'cut'))} ]; then
+  echo refused >> {runs}
   echo "ssh: connect to host: Network is unreachable" >&2
   exit 255
 fi
+master=; own=; control=; take=
+for a in "$@"; do
+  if [ -n "$take" ]; then control=$a; take=; continue; fi
+  case "$a" in
+    -M|*ControlMaster=yes*) master=1 ;;
+    *ControlPath=none*) own=1 ;;
+    *ControlPath=*) control=${{a#*ControlPath=}} ;;
+    -S) take=1 ;;
+  esac
+done
+case "$control" in *%%*) control=$(printf '%s' "$control" | sed 's/%%/%/g') ;; esac
+if [ -n "$master" ]; then kind=master
+elif [ -n "$own" ]; then kind=own
+elif [ -n "$control" ] && [ -S "$control" ]; then kind=mux
+elif [ -n "$control" ]; then kind=fallback
+else kind=plain
+fi
+echo $kind >> {runs}
 exec {shlex.quote(shutil.which(real_ssh) or real_ssh)} "$@"
 """)
     path.chmod(0o700)
     return str(path)
+
+
+def runs_mark(link: "Link", tag: str):
+    """Marks this moment in the client's ssh runs log."""
+    with open(link.workdir / "ssh-runs.log", "a") as runs:
+        runs.write(f"mark {tag}\n")
+
+
+def logins_since(link: "Link", tag: str) -> int:
+    """The client's ssh logins since `runs_mark(tag)`: ssh runs that started a login (a login refused by
+    the network counts too; the wrapper cut refuses before ssh starts)."""
+    try:
+        lines = (link.workdir / "ssh-runs.log").read_text().splitlines()
+    except OSError:
+        return 0
+    marks = [i for i, line in enumerate(lines) if line == f"mark {tag}"]
+    after = lines[marks[-1] + 1:] if marks else lines
+    return sum(1 for line in after if line in LOGIN_KINDS)
 
 
 def time_to_usable(link: Link, term: Terminal, tag: str, timeout=240.0) -> float:
@@ -925,8 +970,8 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
         cut_mode = "iptables" if sys.platform.startswith("linux") and subprocess.run(
             ["sudo", "-n", "iptables", "-S", "OUTPUT"], capture_output=True).returncode == 0 else "ssh-wrapper"
     link = Link(args, host, workdir)
-    if cut_mode == "ssh-wrapper":
-        link.ssh_binary = wrapper_ssh(workdir, args.ssh_binary)
+    # Every run of the client's ssh is counted (logins per recovery); it refuses only in ssh-wrapper cuts.
+    link.ssh_binary = wrapper_ssh(workdir, args.ssh_binary)
 
     # 1. First connect: probe, install if missing or stale, start the daemon, serve the local socket.
     t0 = mono()
@@ -1067,8 +1112,33 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
         else:
             link.cut_flag.unlink(missing_ok=True)
 
-    def budget(seconds: float, limit=1.0) -> str:
-        return "PASS" if seconds < limit else "FAIL"
+    # A plain `ssh host true` login on this path, five times: the recovery budget scales with it.
+    login_samples = []
+    for _ in range(5):
+        t_login = mono()
+        host.raw("true", timeout=60)
+        login_samples.append(mono() - t_login)
+    plain_login = statistics.median(login_samples)
+    limit = 1.0 if plain_login < 0.4 else plain_login + 0.3
+    res.add("PASS", "plain-ssh-login", f"median {plain_login:.2f}s of 5 (min {min(login_samples):.2f}, max "
+            f"{max(login_samples):.2f}); recovery budget {'1 s' if plain_login < 0.4 else f'{limit:.2f}s (login + 0.3 s)'}",
+            plain_ssh_login_s=round(plain_login, 2), recovery_budget_s=round(limit, 2))
+
+    # What the usable check itself costs on a link that is up (the terminal echo through the link):
+    # part of every "usable" time below, and of no plain ssh login.
+    probe_samples = [time_to_usable(link, t1, f"RSM-BASE{i}") for i in range(3)]
+    probe = statistics.median(probe_samples)
+    res.add("PASS", "usable-check-baseline", f"median {probe:.2f}s of 3 on a link that is up (terminal echo)",
+            usable_check_baseline_s=round(probe, 2))
+
+    def budget(seconds: float, logins: int = 0) -> str:
+        """Usable within the budget, at most one ssh login: below 1 s where a plain login takes below 0.4 s,
+        else within one plain login + 0.3 s."""
+        return "PASS" if seconds < limit and logins <= 1 else "FAIL"
+
+    def budget_words(seconds: float, logins: int) -> str:
+        return (f"{seconds:.2f}s ({max(0.0, seconds - probe):.2f}s without the {probe:.2f}s echo check), "
+                f"{logins} ssh login(s) (budget {limit:.2f}s, at most 1 login; plain login {plain_login:.2f}s)")
 
     def keys_once(tag: str, during) -> tuple[str, str]:
         """Type `echo TAG-$((2+3))` while `during` breaks the link; the output line TAG-5 must appear once."""
@@ -1089,11 +1159,14 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
 
     # 5. Carrier drop: the ssh transport dies; the link redials by itself.
     try:
+        runs_mark(link, "drop")
         killed = link.drop()
         dt = time_to_usable(link, t1, "RSM-DROP")
+        logins = logins_since(link, "drop")
         st, ev = survivors("drop")
-        res.add(st, "carrier-drop", f"killed ssh {killed}; usable again in {dt:.2f}s; {ev}", carrier_drop_to_usable_s=round(dt, 2))
-        res.add(budget(dt), "usable<1s-after-drop", f"{dt:.2f}s (budget 1 s)")
+        res.add(st, "carrier-drop", f"killed ssh {killed}; usable again in {dt:.2f}s; {ev}", carrier_drop_to_usable_s=round(dt, 2),
+                carrier_drop_logins=logins)
+        res.add(budget(dt, logins), "usable<1s-after-drop", budget_words(dt, logins))
     except Exception as e:
         res.add("FAIL", "carrier-drop", str(e)[:300])
 
@@ -1143,6 +1216,7 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
                 raise RuntimeError(f"link not connected before the cut: {link.log_tail()}")
             cut(True)
             time.sleep(seconds)  # the cut itself: a fixed outage, not a synchronization wait
+            runs_mark(link, f"cut{seconds}")
             cut(False)
             alive = link.proc.poll() is None
             if not alive:
@@ -1151,10 +1225,11 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
             else:
                 ev0 = ""
             dt = time_to_usable(link, t1, f"RSM-CUT{seconds}")
+            logins = logins_since(link, f"cut{seconds}")
             st, ev = survivors("cut")
             res.add(st if alive else "FAIL", row, f"{seconds}s cut ({cut_mode}); {ev0}usable {dt:.2f}s after restore; {ev}",
-                    **{f"cut{seconds}_restore_to_usable_s": round(dt, 2)})
-            res.add(budget(dt), f"usable<1s-after-{seconds}s-cut", f"{dt:.2f}s (budget 1 s)")
+                    **{f"cut{seconds}_restore_to_usable_s": round(dt, 2), f"cut{seconds}_logins": logins})
+            res.add(budget(dt, logins), f"usable<1s-after-{seconds}s-cut", budget_words(dt, logins))
         except Exception as e:
             cut(False)
             res.add("FAIL", row, str(e)[:300])
@@ -1169,6 +1244,7 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
                 link.cut_flag.touch()
             link.start(install=False)
             time.sleep(args.offline_seconds)  # the outage itself
+            runs_mark(link, "offline")
             cut(False)
             alive = link.proc.poll() is None
             if not alive:
@@ -1176,9 +1252,11 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
                         f"{args.offline_seconds}s outage at start: {link.log_tail()[-240:]}")
                 link.start(install=False)
             dt = time_to_usable(link, t1, "RSM-OFFLINE")
+            logins = logins_since(link, "offline")
             if alive:
                 res.add("PASS", "client-start-offline", f"client started during a {args.offline_seconds}s outage, kept trying, "
-                        f"usable {dt:.2f}s after restore", offline_start_to_usable_s=round(dt, 2))
+                        f"usable {dt:.2f}s after restore; {logins} ssh login(s) after restore",
+                        offline_start_to_usable_s=round(dt, 2), offline_logins=logins)
         except Exception as e:
             cut(False)
             res.add("FAIL", "client-start-offline", str(e)[:300])
@@ -1189,6 +1267,7 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
         sock = re.search(r"--socket (\S+)", argv)
         cmd = f'"{binary}" daemon restart --session {shlex.quote(args.session)}' + (f" --socket {sock.group(1)}" if sock else "")
         t0 = mono()
+        runs_mark(link, row)
         code, out = host.sh(cmd + " 2>&1", timeout=180)
         # The link's logical session lives in the host's sidecar, which ends with its daemon. The link opens
         # a new session by itself (`session-renewed` on its JSON stream); an older client reported
@@ -1215,13 +1294,19 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
         st, ev = survivors("daemon")
         ok = code == 0 and ident.get("pid") != before_pid and surface is not None and st == "PASS" and not relinked
         renewed = link.log_text().count('"session-renewed"')
+        logins = logins_since(link, row)
         back = f"{after_back:.2f}s after the daemon was back, " if after_back is not None else ""
         res.add("PASS" if ok else "FAIL", row,
                 f"exit {code}; daemon pid {before_pid} -> {ident.get('pid')}, build {str(ident.get('build_commit'))[:12]}; "
                 f"terminal {'kept' if surface is not None else 'GONE'}; {relinked}usable {back}{dt:.2f}s after the restart began; "
                 f"session-renewed events so far {renewed}; {ev}",
-                **{f"{row}_to_usable_s": round(dt, 2),
+                **{f"{row}_to_usable_s": round(dt, 2), f"{row}_logins": logins,
                    **({f"{row}_after_back_s": round(after_back, 2)} if after_back is not None else {})})
+        if after_back is not None:
+            res.add(budget(after_back, logins), f"usable-budget-after-{row}", budget_words(after_back, logins) +
+                    " from the daemon being back")
+        else:
+            res.add("FAIL", f"usable-budget-after-{row}", f"the link did not come back by itself; {logins} ssh login(s)")
         return ident
 
     # 8. (c) Daemon restart on the host.
