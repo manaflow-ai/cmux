@@ -299,8 +299,10 @@ pub(super) fn receive_listener(
         "generation": from.generation,
         "restart": true,
     });
-    if side.is_some() {
-        request["hand_listener_to"] = serde_json::json!(side_path);
+    if side.is_some()
+        && let Some(fields) = request.as_object_mut()
+    {
+        fields.insert("hand_listener_to".into(), serde_json::json!(side_path));
     }
     let mut line = serde_json::to_vec(&request)?;
     line.push(b'\n');

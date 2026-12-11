@@ -947,6 +947,10 @@ impl ClientConnection {
             match session.receive().await {
                 Ok(Some(frame)) => {
                     self.mark_received();
+                    if crate::session_close_notice::is_notice(frame.lane, frame.stream, frame.flags)
+                    {
+                        return Err(self.end_closed_session().await);
+                    }
                     if frame.flags.contains(FrameFlags::HEARTBEAT_RESPONSE) {
                         continue;
                     }
@@ -1004,6 +1008,14 @@ impl ClientConnection {
         match session.receive().await {
             Ok(Some(frame)) => {
                 self.mark_received();
+                if crate::session_close_notice::is_notice(frame.lane, frame.stream, frame.flags) {
+                    let ended = self.end_closed_session().await;
+                    *self
+                        .deferred_receive
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Err(ended));
+                    return true;
+                }
                 if frame.flags.contains(FrameFlags::HEARTBEAT_RESPONSE) {
                     return true;
                 }
@@ -1253,6 +1265,18 @@ impl ClientConnection {
         result
     }
 
+    /// The daemon said it ended this session (`crate::session_close_notice`): it is gone as
+    /// surely as one whose resume the daemon refused, so it ends the same way, with no redial
+    /// spent on a resume that cannot succeed. The answer for the reader that read the notice.
+    async fn end_closed_session(&self) -> ConnectionError {
+        self.session_unavailable.store(true, Ordering::Release);
+        if !self.closed.load(Ordering::Acquire) {
+            self.set_diagnostics_state(ConnectionState::Disconnected);
+        }
+        self.retire_gone_session().await;
+        ConnectionError::SessionUnavailable
+    }
+
     /// Close the carrier of a session the daemon no longer has, so a reader
     /// still blocked on it wakes and sees the typed end instead of waiting
     /// on a link nothing will answer. Bounded and detached, as retirement is.
@@ -1364,6 +1388,11 @@ impl ClientConnection {
         loop {
             if self.closed.load(Ordering::Acquire) {
                 return Err(ConnectionError::Closed);
+            }
+            // A reader took the daemon's notice that the session ended
+            // (`crate::session_close_notice`) after this recovery began: dial no resume.
+            if self.session_unavailable() {
+                return Err(ConnectionError::SessionUnavailable);
             }
             if recovery_deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
                 return Err(ConnectionError::ReconnectDeadlineExceeded { attempts: attempt });

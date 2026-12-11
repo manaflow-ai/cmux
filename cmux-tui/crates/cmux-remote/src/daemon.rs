@@ -209,6 +209,9 @@ pub struct ServerConnection {
     input_at_ms: AtomicU64,
     /// The session's tunnel mode, fixed for its life (`crate::tunnel_resume`).
     tunnel: TunnelReplay,
+    /// The session's hello asked for the notice that its session ends
+    /// (`crate::session_close_notice`).
+    close_notice: Option<crate::session_close_notice::Asked>,
 }
 
 #[derive(Clone, Debug)]
@@ -353,6 +356,7 @@ impl ServerConnection {
         service_authority: ServiceAuthority,
         session: ReliableSession,
         lane_bindings: Vec<Vec<Lane>>,
+        close_notice: Option<crate::session_close_notice::Asked>,
     ) -> Arc<Self> {
         let device_id = key.device_id.clone();
         let session_id = key.session;
@@ -391,6 +395,7 @@ impl ServerConnection {
             opened: Instant::now(),
             input_at_ms: AtomicU64::new(0),
             tunnel,
+            close_notice,
         })
     }
 
@@ -770,6 +775,32 @@ impl ServerConnection {
         self.close_if_disconnected_generation(None).await.map(|_| ())
     }
 
+    /// The daemon ends for good: tell a client whose hello asked that this session ends
+    /// (`crate::session_close_notice`), while its carrier is up, then close the session. A
+    /// held session (no carrier) gets no notice; its client's resume is refused as before.
+    async fn end_with_notice(&self, within: Duration) {
+        let connected =
+            self.diagnostics.lock().unwrap_or_else(std::sync::PoisonError::into_inner).state
+                == ConnectionState::Connected;
+        if let Some(_asked) = self.close_notice
+            && connected
+        {
+            let generation = self.current_generation();
+            let _ = tokio::time::timeout(
+                within,
+                self.send_in_generation(
+                    Some(generation),
+                    Lane::Control,
+                    0,
+                    Bytes::new(),
+                    crate::session_close_notice::FLAGS,
+                ),
+            )
+            .await;
+        }
+        let _ = tokio::time::timeout(within, self.close()).await;
+    }
+
     async fn close_if_disconnected_generation(
         &self,
         disconnected_generation: Option<u64>,
@@ -901,6 +932,8 @@ struct PendingLinks {
     client_resume: BTreeMap<Lane, u64>,
     /// The tunnel mode every link of the group was told in its link-ready.
     tunnel: TunnelReplay,
+    /// The first link's hello asked for the session close notice.
+    close_notice: Option<crate::session_close_notice::Asked>,
     grant_generation: u64,
     service_authority: ServiceAuthority,
     /// A new session's admission permit, moved to `client_permits` once it
@@ -1200,6 +1233,7 @@ impl RemoteDaemon {
                 assigned: BTreeSet::new(),
                 client_resume: accepted.resume.clone(),
                 tunnel,
+                close_notice: crate::session_close_notice::asked(accepted.session_close_notice),
                 grant_generation: accepted.grant.revocation_generation,
                 service_authority: accepted.grant.authority.clone(),
                 client_permit: None,
@@ -1294,6 +1328,7 @@ impl RemoteDaemon {
                 pending.service_authority,
                 reliable,
                 lane_bindings,
+                pending.close_notice,
             );
             let mut state = self.state.lock().await;
             if state.clients.contains_key(&key) {
@@ -1478,6 +1513,19 @@ impl RemoteDaemon {
 
     pub async fn connections(&self) -> Vec<Arc<ServerConnection>> {
         self.state.lock().await.clients.values().cloned().collect()
+    }
+
+    /// This daemon ends for good (its process exits; no session it holds outlives it): end
+    /// every session, telling each connected client whose hello asked that its session ended
+    /// (`crate::session_close_notice`), so it opens a new session at once instead of a
+    /// resume the next daemon must refuse. Each session gets at most `within` for its notice
+    /// and its close; they end side by side.
+    pub async fn end_sessions(&self, within: Duration) {
+        let mut ending = JoinSet::new();
+        for connection in self.connections().await {
+            ending.spawn(async move { connection.end_with_notice(within).await });
+        }
+        while ending.join_next().await.is_some() {}
     }
 
     pub async fn connection_snapshots(&self) -> Vec<ServerConnectionSnapshot> {

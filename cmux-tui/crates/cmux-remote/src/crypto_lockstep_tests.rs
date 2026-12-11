@@ -107,6 +107,7 @@ fn hello(early: Vec<String>, grant: Option<String>) -> ClientHello {
         early,
         tunnel_resume: false,
         link_probe: false,
+        session_close_notice: false,
     }
 }
 
@@ -139,6 +140,10 @@ fn hellos_read_across_early_data_in_both_directions() {
     assert_eq!(read.device_name, "c");
     // So is the ask for link probes.
     let asking = ClientHello { link_probe: true, ..hello(Vec::new(), None) };
+    let read: OldHello = serde_json::from_slice(&serde_json::to_vec(&asking).unwrap()).unwrap();
+    assert_eq!(read.device_name, "c");
+    // And the ask for the session close notice.
+    let asking = ClientHello { session_close_notice: true, ..hello(Vec::new(), None) };
     let read: OldHello = serde_json::from_slice(&serde_json::to_vec(&asking).unwrap()).unwrap();
     assert_eq!(read.device_name, "c");
 }
