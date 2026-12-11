@@ -144,7 +144,7 @@ open(os.path.join(d, "meta"), "w").write(f"{rc}\n{cli}\n{src}\n")
 PY
     rc="$(sed -n 1p "$d/meta")"; cli="$(sed -n 2p "$d/meta")"; src="$(sed -n 3p "$d/meta")"
   else
-    (eval "$("$side" cli-env "$name")"; cd / && perl -e 'alarm shift; exec @ARGV' 35 "$cli" --json auth token) \
+    (eval "$("$side" cli-env "$name")"; cd / && perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 35 "$cli" --json auth token) \
       >"$d/auth-token.out" 2>"$d/auth-token.err"; rc=$?
     src="copy cli-env (no daemon running yet)"
   fi
@@ -196,8 +196,8 @@ fi
 if [[ -x "$codex_bin" ]]; then
   # A move reads and restores the Codex transcript under $HOME/.codex/sessions (cloud-ts move-git.ts), so the stub's
   # Codex goes there unless that HOME holds a real login or config (a person's Mac), which it never touches.
-  codex_home="$work/codex-home"
-  if [[ ! -e "$HOME/.codex/auth.json" && ! -e "$HOME/.codex/config.toml" ]]; then codex_home="$HOME/.codex"; fi
+  # codex-stub-home.py pick-home: an earlier run's stub sign-in there is reused, a real one never touched.
+  codex_home="$(python3 -I scripts/measure/codex-stub-home.py pick-home "$HOME" "$work")" || codex_home="$work/codex-home"
   codex_home_arg=()
   if stub="$(python3 -I scripts/measure/codex-stub-home.py local "$codex_home" "$out" 2>"$out/codex-stub.err")"; then
     codex_stub_pid="${stub##* }"; codex_home_arg=(--home "$codex_home")
