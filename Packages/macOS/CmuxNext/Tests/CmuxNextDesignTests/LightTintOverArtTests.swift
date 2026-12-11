@@ -8,11 +8,27 @@ import CmuxNextDesignTokens
 /// colouring to dominate the background to much." A light theme lays a denser veil over a picture and its
 /// Settings cards lift off the art; a dark theme keeps what it had.
 @Suite struct LightTintOverArtTests {
+    static let lightThemes: [(String, ThemeInput)] = [
+        ("Claude Light", {
+            var input = ThemeInput.ghosttyDefault
+            input.background = ThemeRGB(hex: 0xFAF9F5)
+            input.foreground = ThemeRGB(hex: 0x141413)
+            return input
+        }()),
+        ("Catppuccin Latte", ThemeInput(background: ThemeRGB(hex: 0xEFF1F5), foreground: ThemeRGB(hex: 0x4C4F69))),
+        ("Solarized Light", ThemeInput(background: ThemeRGB(hex: 0xFDF6E3), foreground: ThemeRGB(hex: 0x657B83))),
+        ("black on white", ThemeInput(background: ThemeRGB(hex: 0xFFFFFF), foreground: ThemeRGB(hex: 0x000000))),
+    ]
+
+    static let darkThemes: [(String, ThemeInput)] = [
+        ("Ghostty Default", .ghosttyDefault),
+        ("Catppuccin Mocha", ThemeInput(background: ThemeRGB(hex: 0x1E1E2E), foreground: ThemeRGB(hex: 0xCDD6F4))),
+        ("Dracula", ThemeInput(background: ThemeRGB(hex: 0x282A36), foreground: ThemeRGB(hex: 0xF8F8F2))),
+        ("Solarized Dark", ThemeInput(background: ThemeRGB(hex: 0x002B36), foreground: ThemeRGB(hex: 0x839496))),
+    ]
+
     static let claudeLight: ThemeTokens = {
-        var input = ThemeInput.ghosttyDefault
-        input.background = ThemeRGB(hex: 0xFAF9F5)
-        input.foreground = ThemeRGB(hex: 0x141413)
-        return ThemeTokens.derive(from: input)
+        ThemeTokens.derive(from: Self.lightThemes[0].1)
     }()
     static let dark = ThemeTokens.derive(from: .ghosttyDefault)
     static let picture = BackdropSelection.art(.vanGoghStarryNight)
@@ -54,5 +70,38 @@ import CmuxNextDesignTokens
     @Test func otherCardsKeepTheirFilm() {
         #expect(WindowBackdrop(Self.claudeLight).cardFill(Self.claudeLight) == Self.claudeLight.cardFill)
         #expect(WindowBackdrop(Self.dark, selection: Self.picture).cardFill(Self.dark) == Self.dark.cardFill)
+    }
+
+    /// Leo, 2026-12-11: "i merged 80104 for you guys. but i think you guys should be testing it with other
+    /// themes too". Every representative light theme gets the same picture treatment and keeps its own colors.
+    @Test func otherLightThemesGetPictureTreatment() {
+        for (name, input) in Self.lightThemes {
+            let tokens = ThemeTokens.derive(from: input)
+            let backdrop = WindowBackdrop(tokens, selection: Self.picture)
+            #expect(!tokens.isDark, "\(name) should be a light theme")
+            #expect(backdrop.tintOpacity >= ThemeTokens.lightWallpaperTintFloor,
+                    "\(name) tint \(backdrop.tintOpacity) fell below the light-theme floor")
+            #expect(backdrop.cardLift(tokens) == WindowBackdrop.lightCardLift,
+                    "\(name) did not lift cards over the picture")
+            #expect(backdrop.cardFill(tokens) == tokens.surfaceBackground.withAlpha(WindowBackdrop.lightCardLift),
+                    "\(name) card fill did not use the lifted surface")
+            #expect(WindowBackdrop(tokens).cardLift(tokens) == 0,
+                    "\(name) lifted cards without a picture")
+        }
+    }
+
+    /// Dark themes keep their existing veil and card film while the light-theme treatment is applied to a picture.
+    @Test func otherDarkThemesKeepTheirTreatment() {
+        for (name, input) in Self.darkThemes {
+            let tokens = ThemeTokens.derive(from: input)
+            let backdrop = WindowBackdrop(tokens, selection: Self.picture)
+            #expect(tokens.isDark, "\(name) should be a dark theme")
+            #expect(backdrop.tintOpacity == tokens.wallpaperTintOpacity,
+                    "\(name) picture tint diverged from the theme tint")
+            #expect(backdrop.cardLift(tokens) == 0,
+                    "\(name) unexpectedly lifted cards over the picture")
+            #expect(backdrop.cardFill(tokens) == tokens.cardFill,
+                    "\(name) card film changed over the picture")
+        }
     }
 }
