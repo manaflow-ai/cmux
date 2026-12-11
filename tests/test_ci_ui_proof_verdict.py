@@ -1331,10 +1331,11 @@ python3() {
                     contextlib.redirect_stdout(out):
                 rc = u.main(["post-record", "--file", str(f), "--pr", "7"])
         self.assertEqual(rc, 0)
-        self.assertIn("::warning", out.getvalue())
+        self.assertIn("::warning title=cmux/ui-proof::" + u.POST_REFUSED, out.getvalue())
         state, desc, repo, sha, tokens = posts[0][:5]
         self.assertEqual((state, repo, sha, tokens), ("pending", "o/r", HEAD, ["gh"]))
         self.assertTrue(desc.startswith(u.POST_REFUSED + ": HTTPError"))
+        self.assertIn("the sweep reposts after", desc)
 
     def test_workflow_posts_the_record_on_trusted_apps_in_turn(self) -> None:
         import yaml
