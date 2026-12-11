@@ -147,10 +147,11 @@ class RcInputsLocalSource(unittest.TestCase):
         verify = next(s for s in steps if s.get("name") == "Confirm the exact RC input source")
         self.assertIn("rev-parse --verify HEAD", verify["run"])
         self.assertIn('[ "$actual" = "$EXPECTED_SHA" ]', verify["run"])
-        self.assertIn('"$GITHUB_OUTPUT"', verify["run"])
-        self.assertEqual(verify["id"], "rc-inputs-exact")
+        self.assertIn('"$GITHUB_ENV"', verify["run"])
+        self.assertIn("CMUX_RC_INPUTS_EXACT=1", verify["run"])
+        self.assertEqual(workflow["jobs"]["build-nightly-inputs"]["env"]["CMUX_RC_INPUTS_EXACT"], "")
         self.assertEqual([name for name, job in workflow["jobs"].items()
-                          if any(s.get("id") == "rc-inputs-exact" for s in job.get("steps", []))],
+                          if "CMUX_RC_INPUTS_EXACT" in job.get("env", {})],
                          ["build-nightly-inputs"])
         sha = "a" * 40
         for job, local_sha, pack, unpacked, expected_download, expected_checkout in (
@@ -167,9 +168,8 @@ class RcInputsLocalSource(unittest.TestCase):
                     "needs": {"resolve-nightly-cmux-tui-client": {"outputs": {
                         "build_sha": sha, "source_artifact": pack,
                     }}},
-                    "steps": {"nightly-source": {"outputs": {"ok": unpacked}},
-                              **({"rc-inputs-exact": {"outputs": {"ok": "true" if local_sha == sha else ""}}}
-                                 if job == "build-nightly-inputs" else {})},
+                    "env": {"CMUX_RC_INPUTS_EXACT": "1" if local_sha == sha else ""},
+                    "steps": {"nightly-source": {"outputs": {"ok": unpacked}}},
                 }
                 ev = expr.Evaluator(ctx, {})
                 self.assertEqual(expr.check_condition(by_id["nightly-source-get-first"]["if"], ev),
