@@ -50,6 +50,14 @@ pub(super) fn read_before(session: &str) -> String {
     )
 }
 
+/// The send exec's `@@{before}` section ([`read_before`]), or nothing. `steps` has just created this chat when
+/// `one_exec` is false, so its turn baseline is known to be zero: no Cloud exec reads an empty history before the
+/// first prompt. A send to a running chat keeps the read, since its prior turn sequence tells this send's reply from
+/// an older one.
+pub(super) fn baseline_read(one_exec: bool, before: &str, session: &str) -> String {
+    if one_exec { format!("echo @@{before}; {} ", read_before(session)) } else { String::new() }
+}
+
 /// The send's own wait ([`send_prompt`](super::send_prompt)): [`turn_wait_script`] for a turn not seen yet, ending at the send exec's
 /// `$e`, set by its first command, with `$s` the seconds left of it when the wait starts (at least one), and `$h`
 /// the history the exec read before the send.

@@ -2244,11 +2244,7 @@ fn send_prompt(
         )
     };
     let before = if then_wait.is_empty() { "history" } else { "before" };
-    // `steps` has just created this chat when `one_exec` is false, so its turn baseline is known to be zero: no
-    // Cloud exec reads an empty history before the first prompt. A send to a running chat keeps the read, since its
-    // prior turn sequence tells this send's reply from an older one.
-    let baseline_read =
-        if one_exec { format!("echo @@{before}; {} ", read_before(session)) } else { String::new() };
+    let baseline_read = baseline_read(one_exec, before, session);
     // The uploaded prompt's file, when the prompt went to a file.
     let mut uploaded = None;
     let send = if quoted.len() <= INLINE_PROMPT_BYTES {
@@ -3532,7 +3528,7 @@ pub(super) use globals::{forwarded_globals, fresh_machine_name};
 mod internal;
 mod link_send;
 mod wait_script;
-use wait_script::{read_before, sent_turn_wait_script};
+use wait_script::{baseline_read, sent_turn_wait_script};
 pub(super) use wait_script::{turn_wait_script, waited_for_start};
 mod make_room;
 use link_send::{link_send_landed, send_over_link};
