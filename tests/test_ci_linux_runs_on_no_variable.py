@@ -51,6 +51,9 @@ OVERFLOW_SWITCH = re.compile(
     # The owned control-job label (cmux-lane-host-linux) leaves the owned pool on a re-run: rescue's ATTEMPT_ROUTED
     # re-runs an attempt-1 job held past 120 s onto CI_GATE_LINUX (cmux#78052).
     r"(?:github\.run_attempt\s*>\s*1\s*&&\s*\(vars\.CI_GATE_LINUX\s*\|\|\s*fromJSON\(vars\.RUNNER_POOLS\)\.linux_4\)\s*\|\|\s*'cmux-lane-host-linux'|"
+    # The busiest switched jobs read their per-job CI_LINUX_SPLIT label first (cmux#79936), then the switch tail
+    # `|| vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}`: exactly that form, keyed 'WORKFLOW/JOB', and nothing looser.
+    r"fromJSON\(vars\.CI_LINUX_SPLIT\s*\|\|\s*'\{\}'\)\['[\w.-]+/[\w.-]+'\]\s*\|\|\s*vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'|"
     r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'(?:cmux-linux|cmux-has-docker|cmux-need-gate(?:-control)?)'|"
     r"github\.run_attempt\s*==\s*1\s*&&\s*'cmux-need-gate'\s*\|\|\s*'nscloud-ubuntu-[\w.-]+'|"
     r"fromJSON\('\[(?:\"cmux-(?:linux|fleet-linux-x64)\",\"cmux-has-(?:netem|docker)\"|\"cmux-has-(?:netem|docker)\",\"cmux-(?:linux|fleet-linux-x64)\")\]'\))"
@@ -240,6 +243,16 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
         self.assertFalse(is_linux(fork + "vars.MACOS_RUNNER_26 || 'cmux-mac' }}"))
         self.assertTrue(is_linux(fork + "vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}"))
         self.assertGreater(sum(linux_variable_lines().values()), 0)
+
+    def test_the_linux_split_reads_only_ahead_of_the_switch_tail(self) -> None:
+        fork = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+        split = "fromJSON(vars.CI_LINUX_SPLIT || '{}')['ci/tests'] || "
+        self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + split + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
+        # Any other tail, an unkeyed read, or a split without the switch still counts.
+        self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + split + "'cmux-linux' }}")))
+        self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + split + "vars.LINUX_RUNNER || 'cmux-linux' }}")))
+        self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + "fromJSON(vars.CI_LINUX_SPLIT || '{}').tests || "
+                                                       "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
 
     def test_a_matrix_runner_is_read_once_per_value(self) -> None:
         text = """jobs:
