@@ -682,6 +682,35 @@ git_q -C "$src" checkout -q --detach "$ffi_repinned"
 RUN_ID=42 request --sha "$ffi_repinned" --release-compile-green
 [[ "$status" == 0 ]] && dispatched "$ffi_repinned" \
   || fail "the re-pinned commit must be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"
+
+# A stale pin can change independently of the published TUI key. Five newer same-key
+# refusals exhaust the publisher's bounded search before it reaches the checked-out
+# candidate. The tick's exact request checks that candidate directly.
+old_tip="$(git -C "$src" rev-parse --verify refs/heads/feat-cmux-next)"
+git_q -C "$src" checkout -q -b ffi-fanout "$ffi_repinned"
+ffi_pin "$ffi_v1"
+for i in {1..5}; do
+  printf '%s\n' "$i" > "$src/AppOnly.swift"
+  git_q -C "$src" add -A
+  git_q -C "$src" commit -m "app change with stale FFI pin $i"
+done
+stale_tip="$(git -C "$src" rev-parse HEAD)"
+[[ "$(key "$stale_tip")" == "$(key "$ffi_repinned")" ]] || fail "fixture: the FFI pin changed the TUI tree key"
+branch "$stale_tip"
+git_q -C "$src" checkout -q --detach "$ffi_repinned"
+RUN_ID=420 request --tree-ready "$ffi_repinned"
+[[ "$status" == 0 ]] && ! dispatched "$ffi_repinned" && [[ "$out" == *"5 newest commits"* ]] \
+  || fail "fixture: the legacy walk did not exhaust its five refusals:" "$out"
+RUN_ID=421 request --tree-ready "$ffi_repinned" --exact-candidate
+[[ "$status" == 0 ]] && dispatched "$ffi_repinned" \
+  || fail "exact admission did not reach the checked-out candidate:" "$out" "$(cat "$TMP/gh.log")"
+git_q -C "$src" checkout -q --detach "$stale_tip"
+RUN_ID=422 request --tree-ready "$stale_tip" --exact-candidate
+[[ "$status" == 0 && "$out" == *"not promoting ${stale_tip:0:12}: its app FFI pin"* ]] \
+  && ! grep -q 'workflow run nightly.yml' "$TMP/gh.log" \
+  || fail "exact admission did not retain the stale pin refusal:" "$out" "$(cat "$TMP/gh.log")"
+branch "$old_tip"
+
 # An uncalled module in a crate the dispatcher mentions must not refuse promotion. Nightly runs
 # 47244232364 and 47252613940 (2026-12-03) failed stale-in-pin on every Swift-called op because the
 # dispatcher's crate closure attributed cmux-cloud-start-core's unused moves/ module to every op.

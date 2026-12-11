@@ -74,10 +74,12 @@ echo "golden swiftpm: seed $swiftpm_seed_state (key ${resolved_key:-none}, from 
 # the same way (nightly-steps/app-build-release.sh). Seeding links each artifact of the pinned graph from the
 # host's checksum-keyed store, downloading what the store lacks, and replaces any cache entry whose bytes are not
 # the pinned checksum. It never fails the step: the resolve fetches whatever it missed.
-if [[ "$(uname -s)" == Darwin && "${CMUX_GOLDEN_SKIP_SPM_SEED:-0}" != 1 && -d Packages/macOS/CmuxNext ]]; then
-  echo "==> Seeding SwiftPM's artifact cache with the pinned binary artifacts" | tee -a "$log"
-  python3 -I scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext 2>&1 \
-    | tee -a "$log" || true
+# It seeds -packageCachePath's own artifacts/: seeding the default cache, as this did before, left xcodebuild to
+# download every binary target on a seed miss (run 48471380662, scripts/ci/lib/swiftpm-seed.sh).
+if [[ "${CMUX_GOLDEN_SKIP_SPM_SEED:-0}" != 1 ]]; then
+  # shellcheck source=scripts/ci/lib/swiftpm-seed.sh
+  source scripts/ci/lib/swiftpm-seed.sh
+  swiftpm_seed_package_cache "$PWD" "$package_cache" 2>&1 | tee -a "$log" || true
 fi
 # The nightly's Swift defines and its size-optimization settings (the same two libraries).
 # shellcheck source=scripts/cmux-next/lib/nightly-swift-defines.sh
@@ -112,7 +114,10 @@ fi
 # Compile only: the Rust helper phases and the zig build are the nightly's own steps (deferred, as there). No web
 # bundles are built here, so the "Verify web bundles" phase is told so (CMUX_WEB_BUNDLES_OPTIONAL=1, the project's
 # knob for compile-only builds); without it run 47474858747 compiled for 51 min, then failed on that phase alone.
+# shellcheck source=scripts/ci/lib/compile-output-cache.sh
+source scripts/ci/lib/compile-output-cache.sh
 set +e
+cmux_compile_cache_run root-golden "$PWD" "$derived/Build/Products/Release" cmux.app -- \
 env CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 CMUX_WEB_BUNDLES_OPTIONAL=1 \
   ./scripts/ci/run-xcodebuild-with-diagnostics.sh -- \
   xcodebuild -skipPackagePluginValidation -scheme cmux -configuration Release -derivedDataPath "$derived" \

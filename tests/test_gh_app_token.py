@@ -19,6 +19,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
+import types
 import types
 import unittest
 import unittest.mock
@@ -159,6 +161,10 @@ class WrapperTests(unittest.TestCase):
             sys.path.insert(0, ci)
         golden = importlib.reload(importlib.import_module("nightly_golden"))
         sha = "a" * 40
+        # Patch only nightly_golden's time, not the shared module: subprocess.run(timeout=...) polls the
+        # child with time.sleep, and a global patch counted those polls (run 48440061079: 1374 calls).
+        nap = unittest.mock.Mock()
+        own_time = types.SimpleNamespace(**{**vars(time), "sleep": nap})
         # Only nightly_golden's own time.sleep: patching the shared time module also counted subprocess's own wait
         # polls (Python 3.12 on Linux sleeps 0.001 s doubling to 0.05 s in Popen.wait(timeout)), 157 calls in CI.
         nap = unittest.mock.Mock()

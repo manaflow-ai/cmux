@@ -151,9 +151,9 @@ final class BrowserPageRequests: BrowserTabDelegate {
         // A popup panel's page: the panel handles it (window.close closes
         // the panel), except links it opens in tabs (its opener's pane).
         if let services, services.popups.handle(page, intent) { return }
-        if case .close = intent, let services, services.cache.key(of: page) == nil {
-            // Not installed yet: its daemon tab is still being created.
-            return pageClosedBeforeAdoption(page)
+        if let services, services.cache.key(of: page) == nil {
+            if case .close = intent { return pageClosedBeforeAdoption(page) }
+            if case .rerouteStore(let url) = intent { (page as? CEFTab)?.rememberPendingReroute(url); return }
         }
         if runMenuRow(intent, of: page) { return }
         guard let services, let key = services.cache.key(of: page) ?? services.popups.openerKey(of: page),
@@ -211,12 +211,12 @@ final class BrowserPageRequests: BrowserTabDelegate {
                                                          entries: services.registry.browserPageAfterEngineMenu,
                                                          implied: .browserFocused)
             let extra = BrowserProfileLinkMenu.items(for: request.target.linkURL, target: ActionTargetRef(kind: .pane, id: pane.id), machineID: services.daemon(for: pane).machineID,
-                                                     services: services) + host.items + PageShareMenu.items(for: page.state.url)
+                                                     services: services) + ActionRegistry.foldersLast(host.items + PageShareMenu.items(for: page.state.url))
             host.removeAllItems()
             // The engine's menu holds the page rows: Customize Menu… ends it as it ends every whole menu.
             // The engine's menu puts a separator before the extra rows; one more only after rows of ours.
             let customize = services.registry.customizeMenuItem(for: .browserPage).map { extra.isEmpty ? [$0] : [NSMenuItem.separator(), $0] } ?? []
-            services.contextMenus.present(request, in: page.contentView, leading: leading, extra: extra + customize)
+            services.contextMenus.present(request, in: page.contentView, leading: leading, extra: extra + customize, leavingOut: BrowserContextMenuItem.leftOutChromiumRows)
         case .notice(let text):
             services.cache.existingBrowser(key)?.state.showNotice(text)
         case .download(let item):
@@ -252,11 +252,9 @@ final class BrowserPageRequests: BrowserTabDelegate {
             services.verificationAutofill.pageWaiting(page)
         case .designMode(let message):
             services.designMode.receive(message, from: page)
-        case .devTools, .goToHistoryEntry:
-            break // run above (`runMenuRow`)
         case .protectedMediaUnavailable(let media):
             drm.failed(page, media)
-        case .unhandledEscape, .resizePopup:
+        case .devTools, .goToHistoryEntry, .unhandledEscape, .resizePopup:
             break
         case .takeFocus:
             services.focusAddressBarAfterPage(key)

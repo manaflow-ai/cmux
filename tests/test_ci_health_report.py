@@ -22,15 +22,12 @@ from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import runs_on_labels  # noqa: E402  (the one Linux label, with or without the overflow switch read)
 SCRIPT = ROOT / "scripts/ci/ci_health_report.py"
 WORKFLOW = ROOT / ".github/workflows/ci-health-report.yml"
 DOC = ROOT / "docs/ci/health-report.md"
-FIXTURES = ROOT / "tests/fixtures/ci-health-report"  # carried here (cmux/tests/fixtures), so every tree has them
-# The workflow and its doc stay in cmux (GitHub reads workflow YAML only from its own repository): run_guards.py reads
-# them from the cmux checkout it overlays. In cmux-infra's own cmux/ folder (run_guards.py beside tests/) there is no
-# cmux tree, so only those two classes skip, by name; in any other tree a missing file still fails.
-IN_INFRA_TREE = (ROOT / "run_guards.py").is_file() and not WORKFLOW.exists()
-NEEDS_CMUX = "reads cmux's own workflow and doc: run it over a cmux checkout (cmux/run_guards.py --cmux PATH)"
+FIXTURES = ROOT / "tests/fixtures/ci-health-report"
 
 # Imported by name, never loaded by path: one module object per file, so a test that patches it
 # patches what every other test reads (tests/test_script_module_loads.py).
@@ -631,7 +628,6 @@ class IssueSectionTests(unittest.TestCase):
         self.assertEqual(client.created, [])
 
 
-@unittest.skipIf(IN_INFRA_TREE, NEEDS_CMUX)
 class WorkflowStructureTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -644,7 +640,10 @@ class WorkflowStructureTests(unittest.TestCase):
 
     def test_the_runner_is_the_one_linux_label(self):
         # scripts/ci/one_linux_label.py: no size picked in the workflow; a fork pull request takes its own variable.
-        self.assertIn("runs-on: " + ONE_LINUX_LABEL, self.text)
+        lines = [line for line in self.text.splitlines() if line.strip().startswith("runs-on:")]
+        self.assertTrue(lines)
+        for line in lines:
+            self.assertTrue(runs_on_labels.is_one_linux_label(line, ONE_LINUX_LABEL), line)
 
     def test_it_can_read_runs_and_write_issue_comments_but_not_cancel(self):
         self.assertIn("\npermissions: {}\n", self.text)
@@ -679,7 +678,6 @@ class WorkflowStructureTests(unittest.TestCase):
         self.assertIn("No issue is ever opened automatically", self.text)
 
 
-@unittest.skipIf(IN_INFRA_TREE, NEEDS_CMUX)
 class DocumentationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -697,7 +695,9 @@ class DocumentationTests(unittest.TestCase):
         self.assertIn(report.REPORT_TITLE_PREFIX, self.text)
 
     def test_it_draws_the_line_between_measuring_and_cancelling(self):
-        self.assertIn("cmux main's `queue_janitor.py`", self.text)
+        # The janitor runs from cmux main only since #78831 dropped feat-cmux-next's copy.
+        self.assertIn("It only measures.", self.text)
+        self.assertIn("cmux main's queue janitor", self.text)
 
     def test_it_explains_the_capacity_reading_of_the_queue_metric(self):
         self.assertIn("capacity, not builds", self.text)

@@ -87,24 +87,12 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 # (workflow, job id). OwnedPickClassificationTests fails on a job that reads the owned pick and is not in it.
 
 
-# A signing_runner.SIGNING_JOBS entry the cmux tree does not have yet, named with the cmux PR that adds it. cmux-infra
-# lists a new signer job before cmux adds it (cmux's own guard reads this list, so the job cannot land unlisted); while
-# it is absent it cannot run anywhere, so naming no job is accepted for these entries only. Once the job is in the
-# tree it is checked like every other entry: exactly one job, the claim gate first, the credential after the claim
-# (GlaedaExclusiveClassTests). Any other entry that names no job stays a failure, so a typo is still caught.
-PENDING_IN_CMUX = {
-    ("auto-resume-nightly-notarization.yml", "sign-recovery-feeds"): "cmux#79057",
-}
-
-
-def picker_signing_jobs(pending: dict | None = None) -> tuple[set[tuple[str, str]], list[str], list[tuple[str, str]]]:
+def picker_signing_jobs() -> tuple[set[tuple[str, str]], list[str]]:
     """signing_runner.SIGNING_JOBS as (workflow, job id), and each display name that names no job or more than one.
 
     A display name is the job's `name:` or its id, before any matrix suffix (" (...)"), as owned_signing_jobs()
-    compares it with a live job's name. A PENDING_IN_CMUX entry that names no job is skipped (not yet in the tree);
-    one that names more than one is still unresolved. The third value lists the skipped pending entries."""
-    pending = PENDING_IN_CMUX if pending is None else pending
-    found, unresolved, absent = set(), [], []
+    compares it with a live job's name."""
+    found, unresolved = set(), []
     for workflow, names in signing_runner.SIGNING_JOBS.items():
         path = WORKFLOWS / workflow
         jobs = workflow_jobs.jobs(path) if path.is_file() else {}
@@ -113,14 +101,12 @@ def picker_signing_jobs(pending: dict | None = None) -> tuple[set[tuple[str, str
                    and str(job.get("name") or job_id).split(" (", 1)[0] == name]
             if len(ids) == 1:
                 found.add((workflow, ids[0]))
-            elif not ids and (workflow, name) in pending:
-                absent.append((workflow, name))
             else:
                 unresolved.append(f"{workflow} {name!r}: names {len(ids)} jobs, not 1")
-    return found, unresolved, absent
+    return found, unresolved
 
 
-SIGNING_JOBS, UNRESOLVED_SIGNING_JOBS, ABSENT_PENDING_JOBS = picker_signing_jobs()
+SIGNING_JOBS, UNRESOLVED_SIGNING_JOBS = picker_signing_jobs()
 # glaeda's exclusive class, word for word (glaeda scripts/glaeda-cmux-runner-hook SIGNING_JOBS): the jobs above
 # and nightly.yml's promote-nightly-next, which holds the release App key, makes no keychain and so is not a
 # signing job here (signing_job()), yet takes a whole owned Mac under its promotion lease
@@ -135,7 +121,7 @@ BLACKSMITH_PICKER = "scripts/ci/nightly_sign_runner.py"
 # runner's label, or the signer label alone; read like OWNED_PICKER's owned output (test_the_signer_pick_never_widens).
 SIGNER_PICKER = "scripts/ci/nightly_next_signer_pick.py"
 CLAIM = "scripts/ci/signing-runner-claim.sh"
-CLAIM_GATE_NAME = "Hold the signing slot before any credential"
+CLAIM_GATE_NAME = "Hold the whole Mac before any credential"
 CLAIM_GATE_ID = "claim-gate"
 # The first step of an owned-routed signing job, word for word: it needs no checkout.
 CLAIM_GATE = f"""owned=""
@@ -143,7 +129,7 @@ case "${{RUNNER_NAME:-}}" in *-glaeda|*-glaeda-*) owned=1 ;; esac
 if [ "${{RUNNER_OS:-}}" = macOS ] && [ -d /Users/Shared/cmux-build-fleet ]; then owned=1; fi
 if [ -n "$owned" ]; then
   if [ "${{GLAEDA_JOB_CLAIM:-}}" != exclusive ]; then
-    echo "::error title=Signing runner::This owned Mac did not give the job its signing slot; this run's Blacksmith job signs instead."
+    echo "::error title=Signing runner::This owned Mac did not give the job the whole mini; this run's Blacksmith job signs instead."
     exit 1
   fi
   echo "claim=owned" >> "$GITHUB_OUTPUT"
@@ -152,8 +138,8 @@ fi
 # A nightly signing job has no Blacksmith twin (NIGHTLY_WORKFLOW, test_ci_nightly_off_blacksmith): its gate says a
 # refusal fails the job instead. Only the refusal message differs from CLAIM_GATE.
 NIGHTLY_CLAIM_GATE = (CLAIM_GATE
-                      .replace("its signing slot; this run's Blacksmith job signs instead.",
-                               "its signing slot, so this job fails; nightly signing runs only on a trusted signing runner, never on Blacksmith.")
+                      .replace("whole mini; this run's Blacksmith job signs instead.",
+                               "whole mini, so this job fails; nightly signing runs only on a trusted signing runner, never on Blacksmith.")
                       # nightly-next-one holds the reserved class (its units, no compile guest's): glaeda#3258.
                       .replace('!= exclusive ]; then', '!= exclusive ] && [ "${GLAEDA_JOB_CLAIM:-}" != reserved ]; then'))
 TWIN_SUFFIX = "-blacksmith"
@@ -679,7 +665,7 @@ def started(job: str, seconds_ago: float) -> dict:
 
 class SigningOwnedMacTests(unittest.TestCase):
     def test_owned_pool_label_drops_the_runner_pin(self) -> None:
-        self.assertEqual(signing_runner.owned_pool_label('["glaeda-nightly-std-xcode-26.6", "glaeda-runner-cmux112-glaeda-nightly"]'),
+        self.assertEqual(signing_runner.owned_pool_label('["glaeda-nightly-std-xcode-26.6", "glaeda-runner-cmux72-glaeda-nightly"]'),
                          "glaeda-nightly-std-xcode-26.6")
         self.assertEqual(signing_runner.owned_pool_label(""), "")
         self.assertEqual(signing_runner.owned_pool_label("not-json"), "")
@@ -703,7 +689,7 @@ class SigningOwnedMacTests(unittest.TestCase):
         import nightly_next_signer_pick as picker  # scripts/ci, on sys.path above
         rng = random.Random(17011)
         names = ["cmux75-glaeda", "cmux75-glaeda-1", "cloud-mac-1-glaeda", "cloud-mac-1-glaeda-1", "cloud-mac-2-glaeda",
-                 "cmux-67-mac-mini-glaeda", "cmux75-glaeda-nightly-only-4"]
+                 "cmux67-mini-glaeda", "cmux75-glaeda-nightly-only-4"]
         for _ in range(500):
             runners = []
             for index, name in enumerate(names):
@@ -855,19 +841,19 @@ class SigningOwnedMacTests(unittest.TestCase):
 
     def test_drained_runner_takes_only_a_mini_running_nothing(self) -> None:
         runners = [
-            runner("cmux72-glaeda", [SIDE, "glaeda-runner-cmux112-glaeda"]),
+            runner("cmux72-glaeda", [SIDE, "glaeda-runner-cmux72-glaeda"]),
             runner("cmux72-glaeda-2", ["glaeda-gui-std-xcode-26.6"], busy=True),  # a busy gui runner: not drained
-            runner("cmux73-glaeda-3", [SIDE, "glaeda-runner-cmux113-glaeda-3"]),
+            runner("cmux73-glaeda-3", [SIDE, "glaeda-runner-cmux73-glaeda-3"]),
             runner("cmux73-glaeda-nightly-next", ["glaeda-trusted-next-nightly"]),
             runner("cmux74-glaeda", [SIDE]),  # no runner label of its own: cannot be pinned
-            runner("cmux75-glaeda", [SIDE, "glaeda-runner-cmux115-glaeda"], status="offline"),
+            runner("cmux75-glaeda", [SIDE, "glaeda-runner-cmux75-glaeda"], status="offline"),
         ]
         labels, why = signing_runner.drained_runner(runners, [SIDE])
-        self.assertEqual(json.loads(labels), [SIDE, "glaeda-runner-cmux113-glaeda-3"], why)
+        self.assertEqual(json.loads(labels), [SIDE, "glaeda-runner-cmux73-glaeda-3"], why)
         # glaeda parks most of a mini's runners offline; an offline runner GitHub calls idle runs nothing.
         runners.append(runner("cmux73-glaeda-5", ["glaeda-gui-std-xcode-26.6"], status="offline"))
         labels, why = signing_runner.drained_runner(runners, [SIDE])
-        self.assertEqual(json.loads(labels), [SIDE, "glaeda-runner-cmux113-glaeda-3"],
+        self.assertEqual(json.loads(labels), [SIDE, "glaeda-runner-cmux73-glaeda-3"],
                          f"a parked offline slot must not keep its mini: {why}")
         runners[-1]["busy"] = True
         self.assertEqual(signing_runner.drained_runner(runners, [SIDE])[0], "",
@@ -879,8 +865,8 @@ class SigningOwnedMacTests(unittest.TestCase):
         self.assertEqual(signing_runner.drained_runner(runners, ["blacksmith-6vcpu-macos-26"])[0], "")
         slot = "glaeda-nightly-std-xcode-26.6"  # glaeda's nightly slot, which CI_NIGHTLY_NEXT_BUILD_RUNNER may name
         labels, why = signing_runner.drained_runner(
-            [runner("cmux80-glaeda-nightly", [slot, "glaeda-runner-cmux120-glaeda-nightly"])], [slot])
-        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux120-glaeda-nightly"], why)
+            [runner("cmux80-glaeda-nightly", [slot, "glaeda-runner-cmux80-glaeda-nightly"])], [slot])
+        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux80-glaeda-nightly"], why)
         self.assertEqual(signing_runner.member("cmux73-glaeda-nightly-next"), "cmux73")
 
     def test_with_no_drained_mini_a_nightly_slot_is_offered_to_drain(self) -> None:
@@ -892,21 +878,21 @@ class SigningOwnedMacTests(unittest.TestCase):
         runners = [
             runner("cmux72-glaeda", [SIDE], busy=True),
             runner("cmux72-glaeda-2", [SIDE], busy=True),
-            runner("cmux72-glaeda-nightly", [slot, "glaeda-runner-cmux112-glaeda-nightly"]),
+            runner("cmux72-glaeda-nightly", [slot, "glaeda-runner-cmux72-glaeda-nightly"]),
             runner("cmux73-glaeda", [SIDE], busy=True),
-            runner("cmux73-glaeda-3", [SIDE, "glaeda-runner-cmux113-glaeda-3"]),  # idle side runner, busy mini
-            runner("cmux73-glaeda-nightly", [slot, "glaeda-runner-cmux113-glaeda-nightly"]),
-            runner("cmux74-glaeda-nightly", [slot, "glaeda-runner-cmux114-glaeda-nightly"], busy=True),
+            runner("cmux73-glaeda-3", [SIDE, "glaeda-runner-cmux73-glaeda-3"]),  # idle side runner, busy mini
+            runner("cmux73-glaeda-nightly", [slot, "glaeda-runner-cmux73-glaeda-nightly"]),
+            runner("cmux74-glaeda-nightly", [slot, "glaeda-runner-cmux74-glaeda-nightly"], busy=True),
             runner("cmux74-glaeda", [SIDE]),
             runner("cmux75-glaeda", [SIDE], busy=True),
-            runner("cmux75-glaeda-nightly", [slot, "glaeda-runner-cmux115-glaeda-nightly"], status="offline"),
+            runner("cmux75-glaeda-nightly", [slot, "glaeda-runner-cmux75-glaeda-nightly"], status="offline"),
         ]
         # remaining_seconds is at least 60 s, so a fleet host's one runner (50 s, read as 60) ends before a fleet host's two.
         running = {"cmux72-glaeda": started("macOS / Shell regressions (1)", 200),  # 100 s left
                    "cmux72-glaeda-2": started("macOS / Shell regressions (2)", 210),  # 90 s left
                    "cmux73-glaeda": started("macOS / Shell regressions (3)", 250)}  # 50 s left
         labels, why = signing_runner.drained_runner(runners, [slot, SIDE], running=running, model=MODEL, now=NOW)
-        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux113-glaeda-nightly"],
+        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux73-glaeda-nightly"],
                          f"the mini whose busy runners finish first, and only through the nightly slot: {why}")
         self.assertIn("to drain", why)
         self.assertIn("1 busy runner(s)", why)
@@ -914,23 +900,23 @@ class SigningOwnedMacTests(unittest.TestCase):
             "", f"no mini with an idle `{SIDE}` runner is drained now"), "the DEV daily's side label never drains")
         running["cmux73-glaeda"] = started("macOS / Shell regressions (3)", 190)  # 110 s left: cmux72 is sooner
         labels, why = signing_runner.drained_runner(runners, [slot, SIDE], running=running, model=MODEL, now=NOW)
-        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux112-glaeda-nightly"],
+        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux72-glaeda-nightly"],
                          f"two busy runners that end sooner beat one that ends later: {why}")
         self.assertIn("2 busy runner(s)", why)
         runners[3]["busy"] = runners[4]["busy"] = True
         runners[0]["busy"] = runners[1]["busy"] = False
         labels, why = signing_runner.drained_runner(runners, [slot, SIDE], running=running, model=MODEL, now=NOW)
-        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux112-glaeda-nightly"], why)
+        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux72-glaeda-nightly"], why)
         self.assertNotIn("to drain", why, "a drained mini still comes first")
         tie = [runner("cmux81-glaeda", [SIDE], busy=True),
-               runner("cmux81-glaeda-nightly", [slot, "glaeda-runner-cmux121-glaeda-nightly"]),
+               runner("cmux81-glaeda-nightly", [slot, "glaeda-runner-cmux81-glaeda-nightly"]),
                runner("cmux80-glaeda", [SIDE], busy=True),
-               runner("cmux80-glaeda-nightly", [slot, "glaeda-runner-cmux120-glaeda-nightly"])]
+               runner("cmux80-glaeda-nightly", [slot, "glaeda-runner-cmux80-glaeda-nightly"])]
         both = {"cmux81-glaeda": started("macOS / Shell regressions", 250),
                 "cmux80-glaeda": started("macOS / Shell regressions", 250)}
         self.assertEqual(json.loads(signing_runner.drained_runner(tie, [slot], running=both, model=MODEL,
                                                                   now=NOW)[0])[1],
-                         "glaeda-runner-cmux120-glaeda-nightly", "a tie goes by name, so two pickers agree")
+                         "glaeda-runner-cmux80-glaeda-nightly", "a tie goes by name, so two pickers agree")
         self.assertEqual(signing_runner.member("blacksmith-runner"), "")
 
     def test_a_busy_runner_whose_remaining_time_is_unknown_keeps_its_mini_busy(self) -> None:
@@ -939,10 +925,10 @@ class SigningOwnedMacTests(unittest.TestCase):
         (no snapshot entry, an unmodelled job, one past its p90, no fresh snapshot) never lets its mini be drained."""
         slot = "glaeda-nightly-std-xcode-26.6"
         runners = [runner("cmux72-glaeda-2", [SIDE], busy=True),
-                   runner("cmux72-glaeda-nightly", [slot, "glaeda-runner-cmux112-glaeda-nightly"]),
+                   runner("cmux72-glaeda-nightly", [slot, "glaeda-runner-cmux72-glaeda-nightly"]),
                    runner("cmux73-glaeda", [SIDE], busy=True),
                    runner("cmux73-glaeda-2", [SIDE], busy=True),
-                   runner("cmux73-glaeda-nightly", [slot, "glaeda-runner-cmux113-glaeda-nightly"])]
+                   runner("cmux73-glaeda-nightly", [slot, "glaeda-runner-cmux73-glaeda-nightly"])]
         modelled = {"cmux73-glaeda": started("macOS / Shell regressions (1)", 260),
                     "cmux73-glaeda-2": started("macOS / Shell regressions (2)", 270)}
         for case, entry in (("an unmodelled job", started("macOS / swift-test", 30)),
@@ -950,7 +936,7 @@ class SigningOwnedMacTests(unittest.TestCase):
                             ("a job past its p90", started("macOS / Shell regressions", 900))):
             running = dict(modelled, **({"cmux72-glaeda-2": entry} if entry else {}))
             labels, why = signing_runner.drained_runner(runners, [slot, SIDE], running=running, model=MODEL, now=NOW)
-            self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux113-glaeda-nightly"],
+            self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux73-glaeda-nightly"],
                              f"{case}: the mini with one busy runner of unknown length is not the one drained: {why}")
         labels, why = signing_runner.drained_runner(runners, [slot, SIDE], running=None, model=MODEL, now=NOW)
         self.assertEqual(labels, "", why)
@@ -964,13 +950,13 @@ class SigningOwnedMacTests(unittest.TestCase):
         slot = "glaeda-nightly-std-xcode-26.6"
         self.assertEqual(signing_runner.DRAIN_HORIZON_SECONDS, 120.0)
         runners = [runner("cmux72-glaeda", [SIDE], busy=True),
-                   runner("cmux72-glaeda-nightly", [slot, "glaeda-runner-cmux112-glaeda-nightly"])]
+                   runner("cmux72-glaeda-nightly", [slot, "glaeda-runner-cmux72-glaeda-nightly"])]
         for ran, offered in ((180, True), (179, False), (0, False)):  # 120 s, 121 s and 300 s left
             labels, why = signing_runner.drained_runner(
                 runners, [slot], running={"cmux72-glaeda": started("macOS / Shell regressions", ran)}, model=MODEL,
                 now=NOW)
             if offered:
-                self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux112-glaeda-nightly"], why)
+                self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux72-glaeda-nightly"], why)
                 self.assertIn("about 120 s", why)
             else:
                 self.assertEqual(labels, "", f"{300 - ran} s left is past the horizon: {why}")
@@ -983,13 +969,13 @@ class SigningOwnedMacTests(unittest.TestCase):
         slot = "glaeda-nightly-std-xcode-26.6"
         runners = [runner("cmux72-glaeda", [SIDE], busy=True),
                    runner("cmux72-glaeda-2", [SIDE], busy=True),
-                   runner("cmux72-glaeda-nightly", [slot, "glaeda-runner-cmux112-glaeda-nightly"]),
+                   runner("cmux72-glaeda-nightly", [slot, "glaeda-runner-cmux72-glaeda-nightly"]),
                    runner("cmux73-glaeda", [SIDE], busy=True),
-                   runner("cmux73-glaeda-nightly", [slot, "glaeda-runner-cmux113-glaeda-nightly"])]
+                   runner("cmux73-glaeda-nightly", [slot, "glaeda-runner-cmux73-glaeda-nightly"])]
         self.assertEqual(signing_runner.drained_runner(runners, [slot], running=None, model=MODEL, now=NOW)[0], "")
         labels, why = signing_runner.drained_runner(runners, [slot], running=None, model=MODEL, now=NOW,
                                                     drain_anyway=True)
-        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux113-glaeda-nightly"],
+        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux73-glaeda-nightly"],
                          f"no estimate anywhere: the mini with the fewest busy runners: {why}")
         self.assertIn("to drain anyway", why)
         self.assertIn("remaining time unknown", why)
@@ -997,7 +983,7 @@ class SigningOwnedMacTests(unittest.TestCase):
                    "cmux72-glaeda-2": started("macOS / Shell regressions (2)", 0)}  # 300 s left
         labels, why = signing_runner.drained_runner(runners, [slot], running=running, model=MODEL, now=NOW,
                                                     drain_anyway=True)
-        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux112-glaeda-nightly"],
+        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux72-glaeda-nightly"],
                          f"a known wait past the horizon beats an unknown one: {why}")
         self.assertIn("about 300 s", why)
         self.assertEqual(signing_runner.drained_runner(runners, [SIDE], running=None, model=MODEL, now=NOW,
@@ -1007,7 +993,7 @@ class SigningOwnedMacTests(unittest.TestCase):
                "GITHUB_REPOSITORY": "o/r", "OWNED_LABELS": slot, "DRAIN_ANYWAY": "1"}
         labels, why = signing_runner.owned_pick(env, lambda token, repo: runners, lambda url: {"jobs": []},
                                                 lambda token, repo: {}, now=NOW, sleep=lambda seconds: None)
-        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux113-glaeda-nightly"], why)
+        self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux73-glaeda-nightly"], why)
         jobs = workflows()["nightly.yml"]["jobs"]
         step = next(s for s in jobs["find-nightly-next-recovery"]["steps"] if s.get("id") == "sign-owned")
         self.assertEqual(step["env"].get("DRAIN_ANYWAY"), "1", "the recovery sign drains a mini before Blacksmith")
@@ -1024,12 +1010,12 @@ class SigningOwnedMacTests(unittest.TestCase):
                    runner("ultra-glaeda-4", ["glaeda-nightly-std-xcode-26.6", "glaeda-runner-ultra-glaeda-4"]),
                    runner("cmux72-glaeda", [SIDE], busy=True),
                    runner("cmux72-glaeda-nightly", ["glaeda-nightly-std-xcode-26.6",
-                                                    "glaeda-runner-cmux112-glaeda-nightly"]),
-                   runner("cmux75-glaeda-1", [signing, "glaeda-runner-cmux115-glaeda-1"], busy=True),
-                   runner("cmux75-glaeda-2", [signing, "glaeda-runner-cmux115-glaeda-2"])]
+                                                    "glaeda-runner-cmux72-glaeda-nightly"]),
+                   runner("cmux75-glaeda-1", [signing, "glaeda-runner-cmux75-glaeda-1"], busy=True),
+                   runner("cmux75-glaeda-2", [signing, "glaeda-runner-cmux75-glaeda-2"])]
         labels, why = signing_runner.drained_runner(runners, [signing], running=None, model=MODEL, now=NOW,
                                                     drain_anyway=True, signer_only=True)
-        self.assertEqual(json.loads(labels), [signing, "glaeda-runner-cmux115-glaeda-2"], why)
+        self.assertEqual(json.loads(labels), [signing, "glaeda-runner-cmux75-glaeda-2"], why)
         self.assertEqual(signing_runner.owned_pool_label(labels), signing)
         # With the signer missing, nothing is offered: the job queues on the signer's label, never a shared slot.
         labels, why = signing_runner.drained_runner(runners[:4], [signing], running=None, model=MODEL, now=NOW,
@@ -1076,7 +1062,7 @@ class SigningOwnedMacTests(unittest.TestCase):
         unknown, so nothing is drained."""
         slot = "glaeda-nightly-std-xcode-26.6"
         runners = [runner("cmux72-glaeda", [SIDE], busy=True),
-                   runner("cmux72-glaeda-nightly", [slot, "glaeda-runner-cmux112-glaeda-nightly"])]
+                   runner("cmux72-glaeda-nightly", [slot, "glaeda-runner-cmux72-glaeda-nightly"])]
         env = {"ENABLED": "1", "GITHUB_RUN_ATTEMPT": "1", "ROUTE_TOKEN": "t", "SNAPSHOT_TOKEN": "t",
                "GITHUB_REPOSITORY": "o/r",
                "OWNED_LABELS": f"{slot} {SIDE}"}
@@ -1093,7 +1079,7 @@ class SigningOwnedMacTests(unittest.TestCase):
         signing_runner.warm_distance.load_model = lambda *a, **k: MODEL
         try:
             labels, why = pick(lambda token, repo: snap(5))
-            self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux112-glaeda-nightly"], why)
+            self.assertEqual(json.loads(labels), [slot, "glaeda-runner-cmux72-glaeda-nightly"], why)
             for stale in (lambda token, repo: snap(16), lambda token, repo: {}):
                 labels, why = pick(stale)
                 self.assertEqual(labels, "", why)
@@ -1102,7 +1088,7 @@ class SigningOwnedMacTests(unittest.TestCase):
             signing_runner.warm_distance.load_model = model
 
     def test_owned_pick_is_off_unless_enabled_on_attempt_one_with_a_token(self) -> None:
-        runners = [runner("cmux72-glaeda", [SIDE, "glaeda-runner-cmux112-glaeda"])]
+        runners = [runner("cmux72-glaeda", [SIDE, "glaeda-runner-cmux72-glaeda"])]
         env = {"ENABLED": "1", "ROUTE_TOKEN": "t", "GITHUB_REPOSITORY": "manaflow-ai/cmux", "OWNED_LABELS": SIDE,
                "GITHUB_RUN_ATTEMPT": "1"}
         read = lambda token, repo: runners  # noqa: E731
@@ -1140,7 +1126,7 @@ class SigningOwnedMacTests(unittest.TestCase):
         self.assertEqual(signing_runner.owned_pick(env, read, unreadable)[0], "", "an uncounted cap fails closed")
         # At most one mini is held for signing: a signing job already pinned to an owned runner leaves none.
         held.append({"name": "build-sign-notarize-nightly", "status": "in_progress",
-                     "labels": [SIDE, "glaeda-runner-cmux113-glaeda-3"]})
+                     "labels": [SIDE, "glaeda-runner-cmux73-glaeda-3"]})
         owned, why = signing_runner.owned_pick(env, read, jobs)
         self.assertEqual(owned, "", why)
         self.assertIn("already hold an owned Mac", why)
@@ -1148,7 +1134,7 @@ class SigningOwnedMacTests(unittest.TestCase):
         owned, why = signing_runner.owned_pick(env, read, jobs)
         self.assertEqual(owned, "", why)
         self.assertIn("already hold an owned Mac", why)
-        held[0]["labels"] = [SIDE, "glaeda-runner-cmux113-glaeda-3"]
+        held[0]["labels"] = [SIDE, "glaeda-runner-cmux73-glaeda-3"]
         for status in ("waiting", "pending", "requested"):  # every unfinished run status a started run can have
             with self.subTest(run_status=status):
                 run_status[0] = status
@@ -1187,7 +1173,7 @@ class SigningOwnedMacTests(unittest.TestCase):
 
         self.assertTrue(signing_runner.owned_pick(env, read, lagging)[0], "total_count is never trusted")
         pinned = {"name": "build-sign-notarize-nightly", "status": "in_progress",
-                  "labels": [SIDE, "glaeda-runner-cmux113-glaeda-3"]}
+                  "labels": [SIDE, "glaeda-runner-cmux73-glaeda-3"]}
 
         def short_then_runs(path: str) -> dict:  # a short first page of runs, the held one on page 2
             if "/runs?" in path and "nightly.yml" in path and "status=in_progress" in path:
@@ -1221,7 +1207,7 @@ class SigningOwnedMacTests(unittest.TestCase):
         self.assertEqual(order[0], "runners", "the runners are read before the signing jobs are counted")
         held[0]["labels"] = ["blacksmith-6vcpu-macos-26"]  # on Blacksmith: it holds no mini
         self.assertTrue(signing_runner.owned_pick(env, read, jobs)[0])
-        held[0].update({"name": "verify-signed-nightly", "labels": [SIDE, "glaeda-runner-cmux113-glaeda-3"]})
+        held[0].update({"name": "verify-signed-nightly", "labels": [SIDE, "glaeda-runner-cmux73-glaeda-3"]})
         self.assertTrue(signing_runner.owned_pick(env, read, jobs)[0], "only a signing job counts")
         held[0].update({"name": "build-sign-notarize-nightly (arm64)", "status": "completed"})
         self.assertTrue(signing_runner.owned_pick(env, read, jobs)[0], "a finished one holds nothing")
@@ -1275,48 +1261,13 @@ class SigningOwnedMacTests(unittest.TestCase):
 
 
     def test_the_cap_counts_every_signing_job_glaeda_holds_the_mini_for(self) -> None:
-        """signing_runner.SIGNING_JOBS names the jobs by display name; each names exactly one job (or, for a
-        PENDING_IN_CMUX entry, none yet), and this file's SIGNING_JOBS is read from it rather than kept beside it."""
+        """signing_runner.SIGNING_JOBS names the jobs by display name; each names exactly one job, and this file's
+        SIGNING_JOBS is read from it rather than kept beside it."""
         self.assertEqual(UNRESOLVED_SIGNING_JOBS, [])
-        listed = sum(len(names) for names in signing_runner.SIGNING_JOBS.values())
-        self.assertEqual(len(SIGNING_JOBS), listed - len(ABSENT_PENDING_JOBS))
+        self.assertEqual(len(SIGNING_JOBS), sum(len(names) for names in signing_runner.SIGNING_JOBS.values()))
         # Sanity: a parser regression that emptied the derived set would empty every check that reads it.
         self.assertLessEqual({("release.yml", "build-sign-notarize"), ("nightly.yml", "build-sign-notarize-nightly"),
                               ("cmux-next-dev-daily.yml", "sign")}, SIGNING_JOBS)
-
-
-class PendingInCmuxTests(unittest.TestCase):
-    """A pending entry may be absent from the tree; nothing else may, and a present one is held to every rule."""
-
-    def _resolve(self, extra: dict, pending: dict) -> tuple[set, list, list]:
-        saved = dict(signing_runner.SIGNING_JOBS)
-        try:
-            for workflow, names in extra.items():
-                signing_runner.SIGNING_JOBS[workflow] = tuple(signing_runner.SIGNING_JOBS.get(workflow, ())) + names
-            return picker_signing_jobs(pending)
-        finally:
-            signing_runner.SIGNING_JOBS.clear()
-            signing_runner.SIGNING_JOBS.update(saved)
-
-    def test_an_absent_unpended_entry_is_still_unresolved(self) -> None:
-        _, unresolved, _ = self._resolve({"nightly.yml": ("no-such-signer-job",)}, {})
-        self.assertIn("nightly.yml 'no-such-signer-job': names 0 jobs, not 1", unresolved)
-
-    def test_an_absent_pending_entry_is_skipped_not_admitted(self) -> None:
-        found, unresolved, absent = self._resolve({"nightly.yml": ("no-such-signer-job",)},
-                                                  {("nightly.yml", "no-such-signer-job"): "cmux#0"})
-        self.assertNotIn("nightly.yml 'no-such-signer-job': names 0 jobs, not 1", unresolved)
-        self.assertEqual(absent[-1:], [("nightly.yml", "no-such-signer-job")])
-        self.assertNotIn(("nightly.yml", "no-such-signer-job"), found)
-
-    def test_a_present_pending_entry_is_checked_like_any_other(self) -> None:
-        """Pending only excuses absence: a pended job in the tree joins SIGNING_JOBS, so the claim-gate checks run."""
-        pended = {("release.yml", "build-sign-notarize"): "cmux#0"}
-        found, unresolved, absent = self._resolve({}, pended)
-        self.assertIn(("release.yml", "build-sign-notarize"), found)
-        self.assertIn(("release.yml", "build-sign-notarize"), GLAEDA_EXCLUSIVE_JOBS)
-        self.assertNotIn(("release.yml", "build-sign-notarize"), absent)
-        self.assertEqual(unresolved, UNRESOLVED_SIGNING_JOBS)
 
 
 class GlaedaExclusiveClassTests(unittest.TestCase):
@@ -1880,7 +1831,7 @@ class ClaimScriptTests(unittest.TestCase):
                 with self.subTest(env):
                     refused = self.run_claim(tmp, **env)
                     self.assertEqual(refused.returncode, 1, refused.stdout)
-                    self.assertIn("did not give the job its signing slot", refused.stdout)
+                    self.assertIn("did not give the job the whole mini", refused.stdout)
             # A Linux runner that has the fleet dir (a git mirror) is not an owned Mac.
             linux = self.run_claim(tmp, RUNNER_NAME="linux-jit-1", CMUX_FLEET_DIR=raw, RUNNER_OS="Linux")
             self.assertEqual(linux.returncode, 0, linux.stdout + linux.stderr)
@@ -1898,7 +1849,7 @@ class ClaimScriptTests(unittest.TestCase):
             legacy.write_text("another job may still use this keychain")
             claimed = self.run_claim(tmp, RUNNER_NAME="mini-glaeda-3", GLAEDA_JOB_CLAIM="exclusive")
             self.assertEqual(claimed.returncode, 0, claimed.stdout + claimed.stderr)
-            self.assertIn("holds the signing slot", claimed.stdout)
+            self.assertIn("holds the whole mini", claimed.stdout)
             self.assertIn("kept build.keychain: it is recent", claimed.stdout)
             self.assertTrue(legacy.exists())
             # The shared legacy name is safe to clean only after every signing job using it has ended.
@@ -2159,7 +2110,7 @@ class ClaimGateTests(unittest.TestCase):
                 with self.subTest(env):
                     refused = gate(**env)
                     self.assertEqual(refused.returncode, 1, refused.stdout)
-                    self.assertIn("did not give the job its signing slot", refused.stdout)
+                    self.assertIn("did not give the job the whole mini", refused.stdout)
                     self.assertEqual(output.read_text(), "", "a refused owned attempt leaves claim empty: the twin signs")
             # A new glaeda hook release never fails a signing job: whichever hook wrote the exclusive claim, it passes.
             owned = {"RUNNER_NAME": "cmux72-glaeda-3", "GLAEDA_JOB_CLAIM": "exclusive"}

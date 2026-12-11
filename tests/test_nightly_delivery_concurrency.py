@@ -11,10 +11,27 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 
+def pull_request_check(path: Path) -> bool:
+    """A workflow that runs only on pull requests (and by hand) checks a change and delivers nothing, so a newer
+    push may cancel it: nightly-sim.yml simulates nightly.yml's job graph for the pull request's own tree."""
+    import yaml
+
+    document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    on = document.get("on", document.get(True))
+    triggers = set(on) if isinstance(on, dict) else set([on] if isinstance(on, str) else on or [])
+    return "pull_request" in triggers and triggers <= {"pull_request", "workflow_dispatch"}
+
+
 def delivery_workflows() -> list[Path]:
     paths = sorted(WORKFLOWS.glob("nightly*.yml"))
     paths += sorted(WORKFLOWS.glob("cmux-next-dev-daily*.yml"))
-    return sorted(set(paths))
+    return sorted(path for path in set(paths) if not pull_request_check(path))
+
+
+def test_pull_request_checks_are_not_delivery() -> None:
+    delivery = {path.name for path in delivery_workflows()}
+    assert "nightly-sim.yml" not in delivery
+    assert {"nightly.yml", "nightly-sign.yml", "cmux-next-dev-daily.yml"} <= delivery, delivery
 
 
 def test_delivery_workflows_never_cancel_in_progress_work() -> None:
@@ -54,6 +71,9 @@ SHARED_NIGHTLY_GROUPS = {
     # A newer run's pending matrix job replacing an older one only withholds the older build (its waits fail closed);
     # the newer build is the one checked, so no backlog of stale checks builds up on the one host.
     "macos-matrix-nightly": "macos-matrix-vm-host",
+    # Reserves one build source in R2 (nightly_next_signer_admission.py) and builds nothing; its group is keyed
+    # by the source sha with queue: max, so two runs of one sha admit it in turn and none is replaced.
+    "admit-nightly-next-source": "nightly-next-source-admission-",
 }
 
 

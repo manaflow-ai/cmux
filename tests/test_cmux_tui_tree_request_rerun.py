@@ -112,7 +112,7 @@ class CompileErrorTest(unittest.TestCase):
 # for the release. These are that attempt's job records (trimmed).
 NEVER_STARTED = [
     {"id": 148709945909, "name": "build-linux / select binary targets", "conclusion": "success",
-     "runner_name": "pool-1-el-89dbdfc1", "steps": [{}]},
+     "runner_name": "pool-host-1-el-89dbdfc1", "steps": [{}]},
     {"id": 148710352149, "name": "build-linux / build aarch64-unknown-linux-musl", "conclusion": "cancelled",
      "runner_name": "", "runner_id": 0, "steps": []},
     {"id": 148710352163, "name": "build-linux / build x86_64-unknown-linux-musl", "conclusion": "cancelled",
@@ -132,7 +132,7 @@ class NeverStartedTest(unittest.TestCase):
 
     def test_a_leg_that_ran_is_kept(self):
         # A leg a runner took and that failed or timed out keeps the failed-jobs re-run: the passed legs are not rebuilt.
-        ran = [{"name": LEG, "conclusion": c, "runner_name": "pool-2-el-1d44f55f", "steps": [{}]}
+        ran = [{"name": LEG, "conclusion": c, "runner_name": "pool-host-2-el-1d44f55f", "steps": [{}]}
                for c in ("failure", "cancelled", "timed_out")]
         self.assertEqual(rerun.never_started_legs(ran), [])
         self.assertEqual(rerun.never_started_legs([{"name": LEG, "conclusion": "success", "runner_name": ""}]), [])

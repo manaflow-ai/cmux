@@ -7,7 +7,7 @@
     CI_POOL_TOKENS='ghs_... ghs_...'           tokens the key home already minted (secrets.CI_POOL_TOKEN_1, _2)
     python3 scripts/ci/ci_pool_tokens.py
 
-Each token is masked, then written to $GITHUB_ENV: CI_POOL_GH_TOKEN (the first pool, chosen by run id so runs spread
+Each token is masked, then written to $GITHUB_ENV: CI_POOL_GH_TOKEN (the first pool, drawn by headroom so runs spread
 over the pools) and CI_POOL_GH_TOKEN_SPARES (the rest, space-separated). A job's step reads them as
 
     GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
@@ -31,6 +31,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import random
 import re
 import subprocess
 import sys
@@ -87,7 +88,37 @@ def core_left(token: str) -> int:
         "X-GitHub-Api-Version": "2022-11-28"})
     # Asked again on a passing refusal (gh_http); a 401 (a dead token) raises at once.
     _, body, _ = gh_http.request(req, 10, raise_errors=True)
-    return int(json.loads(body)["resources"]["core"]["remaining"])
+    core = json.loads(body)["resources"]["core"]
+    left = int(core["remaining"])
+    try:
+        RATE[token] = left / max(60.0, float(core.get("reset") or 0) - time.time())
+    except (TypeError, ValueError):
+        pass
+    return left
+
+
+# Each probed token's headroom: core calls left per second until its reset. A token with many calls left but an hour
+# that resets in seconds is worth less than its count; one that just reset is worth its whole hour.
+RATE: dict[str, float] = {}
+
+
+def spread(tokens: list[tuple[str, str]], seed: int) -> list[tuple[str, str]]:
+    """Order tokens for this run: a draw weighted by headroom (RATE), so runs land on each App in proportion to what it
+    has left and no App is drained while another sits idle. A token without a reading (a fresh mint) or equal readings:
+    the run-id rotation."""
+    if not tokens:
+        return tokens
+    rates = [RATE.get(t) for _, t in tokens]
+    if None in rates or len(set(rates)) == 1:
+        start = seed % len(tokens)
+        return tokens[start:] + tokens[:start]
+    rng = random.Random(seed)
+    rest, out = list(tokens), []
+    while rest:
+        weights = [max(RATE[t], 1e-9) for _, t in rest]
+        pick = rng.choices(range(len(rest)), weights=weights)[0]
+        out.append(rest.pop(pick))
+    return out
 
 
 def given_tokens() -> tuple[list[tuple[str, str]], list[str]]:
@@ -114,11 +145,24 @@ def given_tokens() -> tuple[list[tuple[str, str]], list[str]]:
 def write_env(tokens: list[tuple[str, str]]) -> None:
     env = os.environ.get("GITHUB_ENV")
     if tokens and env:
-        start = int(os.environ.get("GITHUB_RUN_ID") or 0) % len(tokens)
-        tokens = tokens[start:] + tokens[:start]
+        tokens = spread(tokens, int(os.environ.get("GITHUB_RUN_ID") or 0))
         with open(env, "a", encoding="utf-8") as f:
             f.write(f"CI_POOL_GH_TOKEN={tokens[0][1]}\n")
             f.write(f"CI_POOL_GH_TOKEN_SPARES={' '.join(t for _, t in tokens[1:])}\n")
+
+
+def announce(minted: int, given: list[tuple[str, str]], said: list[str]) -> None:
+    """A workflow annotation, not only a log line, when a pool token is dead or the job is left on github.token alone.
+    RC cmux-tui run 48672197751 on rc/v2.0.0 (2026-12-11): all 5 CI_POOL_TOKENs answered 401 (the key home's refresh had
+    failed for an hour), the job fell back to github.token, whose hour was spent, and nothing on the run said so."""
+    dead = [s for s in said if "HTTP 401" in s]
+    if dead:
+        print(f"::warning title=CI pool tokens expired::{', '.join(dead)}: the key home's Actions-secrets refresh "
+              "(gh-app-token-secrets) did not renew them; NOW shows secret-refresh-failing or secret-expiring")
+    if not minted and not given:
+        print("::warning title=CI on github.token::no CI pool token is live"
+              + (f" ({', '.join(said)})" if said else "")
+              + "; this job's gh calls run on github.token, the repository's one shared hour")
 
 
 def main() -> int:
@@ -132,6 +176,7 @@ def main() -> int:
         why = ("no pool App here (CMUX_CI_POOL_APPS or CMUX_CI_POOL_KEYS unset)" if not apps or not pems
                or not isinstance(apps, list) else f"{len(apps)} Apps but {len(pems)} keys")
         write_env(given)
+        announce(0, given, given_said)
         print(f"ci pool: {why}; {len(given)} pool tokens live ({', '.join(n for n, _ in given) or 'none'})"
               + (f"; left out: {', '.join(given_said)}" if given_said else "")
               + ("; github.token is the last fallback" if given else "; the job keeps github.token"))
@@ -158,6 +203,7 @@ def main() -> int:
         print(f"::add-mask::{token}")
         tokens.append((name, token))
     write_env(tokens + given)
+    announce(len(tokens), given, given_said + said)
     print(f"ci pool: {len(tokens)} of {len(apps)} pools minted ({', '.join(n for n, _ in tokens) or 'none'})"
           + (f"; not minted: {', '.join(said)}" if said else "")
           + f"; {len(given)} pool tokens live" + (f" (left out: {', '.join(given_said)})" if given_said else "")

@@ -76,6 +76,15 @@ final class AllUIStatesWorkspacesCaptureUITests: UIStateCaptureCase {
                     { C.tap(C.any(app, "workspaces.openRecent"), "Open Recent") },
                 ])
             },
+            // Open Recent at a large text size runs past the panel's tallest (Aziz, 2026-12-10): the list
+            // stays in view above it to tap out on, and its options scroll with no indicator.
+            Scene(group: g, id: "new-workspace-menu-open-recent-xxxl",
+                  args: Self.list + ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"]) { app in
+                C.steps([
+                    { C.tap(C.any(app, "workspaces.new"), "New Workspace compose button") },
+                    { C.tap(C.any(app, "workspaces.openRecent"), "Open Recent") },
+                ])
+            },
             Scene(group: g, id: "new-workspace-menu-agent-workspace", args: Self.list) { app in
                 C.steps([
                     { C.tap(C.any(app, "workspaces.new"), "New Workspace compose button") },
@@ -90,10 +99,19 @@ final class AllUIStatesWorkspacesCaptureUITests: UIStateCaptureCase {
             },
             Scene(group: g, id: "workspace-new-demo", args: ["-cmux-mobile-demo", "workspace-new"], settle: 0,
                   frames: [("new-workspace-pushed", 4.5), ("new-menu-held", 8.5), ("refused-toast", 22.5)]),
-            Scene(group: g, id: "open-folder-alert", args: Self.list) { app in
+            // Open Folder… is a row only on a Mac whose folders can't be browsed; elsewhere it is
+            // Browse Folders…'s Go to Folder….
+            Scene(group: g, id: "open-folder-alert", args: Self.list + ["-cmux-mobile-folders-older"]) { app in
                 C.steps([
                     { C.tap(C.any(app, "workspaces.new"), "New Workspace compose button") },
                     { C.tap(C.any(app, "workspaces.openFolder"), "Open Folder…") },
+                ])
+            },
+            Scene(group: g, id: "go-to-folder-alert",
+                  args: Self.list + ["-cmux-mobile-reset-folder-access", "-cmux-mobile-folders-choice", "allow", "-cmux-mobile-folders-open"]) { app in
+                C.steps([
+                    { C.tap(C.any(app, "folders.more"), "More") },
+                    { C.tap(C.any(app, "folders.goTo"), "Go to Folder…") },
                 ])
             },
             Scene(group: g, id: "new-group-alert", args: Self.list) { app in

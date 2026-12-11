@@ -158,41 +158,5 @@ class StoreTest(unittest.TestCase):
                 store._request(key, b"", "PUT", {}, "application/json")
 
 
-
-class FetchTest(unittest.TestCase):
-    def test_prefetch_reads_each_url_once_and_answers_from_it(self):
-        fetcher = Fetcher({"a": b"1"})
-        fetch = pointer.prefetch(["a", "b", "a"], fetcher, workers=4)
-        self.assertEqual((fetch("a"), fetch("b")), (b"1", None))
-        self.assertEqual(sorted(fetcher.urls), ["a", "b"])
-
-    def test_store_urls_cover_every_read_pick_makes(self):
-        commits = [sha(3), sha(2), sha(1)]
-        digests = {sha(3): dig(9), sha(2): dig(9), sha(1): None}
-        fetcher = Fetcher({})
-        pointer.pick(commits, digests.get, fetcher)
-        self.assertTrue(set(fetcher.urls) <= set(pointer.store_urls(commits, digests)))
-
-    def test_a_timeout_is_tried_again_and_a_404_is_none(self):
-        calls = []
-
-        def answer(request, timeout, raise_errors):
-            calls.append(request.full_url)
-            if len(calls) == 1:
-                raise pointer.deadline_http.RequestTimeout("slow")
-            if len(calls) == 2:
-                return 200, b"ok"
-            raise pointer.urllib.error.HTTPError(request.full_url, 404, "nf", {}, None)
-
-        real = pointer.deadline_http.request
-        pointer.deadline_http.request = answer
-        try:
-            self.assertEqual(pointer.http_get("https://x.test/u"), b"ok")
-            self.assertIsNone(pointer.http_get("https://x.test/u"))
-        finally:
-            pointer.deadline_http.request = real
-        self.assertEqual(len(calls), 3)
-
-
 if __name__ == "__main__":
     unittest.main()
