@@ -176,6 +176,7 @@ import { folder, promptSuggestion, type LivePullRequest, type PromptSuggestion }
 import { useHeaderState } from "./header/headerState";
 import { queuePauseReason } from "./queuePause";
 import { HostFoot } from "./HostFoot";
+import { SessionPulse } from "./SessionPulse";
 import { MachineLinkStatus } from "./MachineLinkStatus";
 import { stopTurnFromAction } from "./stopTurnAction";
 import {
@@ -3875,6 +3876,8 @@ function ComposerFrame({
             <MachineLinkStatus link={machineLink} look="bare" onReconnect={onReconnectMachine} />
             {/* This Mac's agent service, in words beside it, never over the transcript (HostFoot.tsx). */}
             <HostFoot />
+            {/* Subagents running and messages queued, as acpmux marks them live; nothing at zero (SessionPulse.tsx). */}
+            <SessionPulse status={snapshot.summary?.composerStatus} />
           </PromptFocusProvider>
         }
         // Context ring sits left of the model chip (composerLocation.css; Lucas 2026-11-11).
