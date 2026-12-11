@@ -781,6 +781,20 @@ class PlanTest(unittest.TestCase):
         self.assertFalse(fleet({"Swift, resources or manifests": ["Native/OptChat/optchat-chief/inspector/x.sh"]}))
         self.assertFalse(fleet({"Swift, resources or manifests": [page, "Resources/Info.plist"]}))
 
+    def test_a_fleet_app_covers_the_app_packages_it_bundles(self):
+        def fleet(build):
+            return hv.can_build_swift_app({"needs_build": True, "build": build})
+
+        # 2026-12-10, cmux#79316's plan: a STORE widget's source, dist and preview beside web; every app build copies
+        # the package into the bundle (sync-app-runtime.sh --store), so a fleet app of the head carries it.
+        self.assertTrue(fleet({"Swift, resources or manifests": [
+            "first-party-apps/widget-projects/dist/main.js", "first-party-apps/widget-projects/preview/scenes.json",
+            "first-party-apps/widget-projects/src/main.ts", "first-party-apps/widget-projects/src/projects.ts"]}))
+        self.assertTrue(fleet({"Swift, resources or manifests": ["samples/apps/hello/cmux-app.json"]}))
+        # A script in a package, or a file beside the packages, still needs a build.
+        self.assertFalse(fleet({"Swift, resources or manifests": ["first-party-apps/widget-projects/run.sh"]}))
+        self.assertFalse(fleet({"Swift, resources or manifests": ["first-party-apps/build.ts"]}))
+
     def test_fleet_zip_fallback_preserves_app_archive_with_ditto(self):
         for code in (3, 1):
             with self.subTest(bundle_exit=code):
@@ -2064,6 +2078,106 @@ class GoldenCopyTest(unittest.TestCase):
                 (tree / "webviews/page.ts").write_text("one\n")
                 self.assertIsNone(hv.head_web_key(tree))
 
+    def test_an_unshipped_edit_reads_the_last_bundle_input_commits_key(self):
+        """team-dev-build-swap probe run 48491866490, 2026-12-10: a webviews benchmark fixture edited on the Nightly's
+        commit (which changed no bundle input, so CI wrote no head pointer for it) hashed the tree, found no manifest
+        and cold-started a dev server: apply 18.5 s. The newest first-parent commit that changed a bundle input is
+        read instead, when the tree differs from it only in tests, benchmarks and their fixtures."""
+        tree = self.root / "unshipped"
+        (tree / "scripts/cmux-next").mkdir(parents=True)
+        (tree / ".github/workflows").mkdir(parents=True)
+        counter = self.root / "unshipped-runs"
+        (tree / "scripts/cmux-next/web-bundle-key.py").write_text(
+            f"with open({str(counter)!r}, 'a') as f: f.write('x')\nprint('{'e' * 64}')\n")
+        (tree / hv.WEB_PUBLISH_WORKFLOW).write_text(
+            "on:\n  push:\n    branches: [feat-cmux-next]\n    paths:\n      - \"webviews/**\"\n"
+            "      # a comment\n\n      - \"schemas/settings/**\"\n  workflow_dispatch:\n")
+        (tree / "webviews/bench").mkdir(parents=True)
+        (tree / "webviews/page.ts").write_text("one\n")
+        (tree / "webviews/bench/fixture.json").write_text("{}\n")
+        (tree / "README.md").write_text("one\n")
+        git_fixture_env.init_repo(tree)
+
+        def commit(message):
+            subprocess.run(["git", "-C", str(tree), "add", "-A"], check=True)
+            subprocess.run(["git", "-C", str(tree), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm",
+                            message], check=True)
+            return subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True, text=True,
+                                  check=True).stdout.strip()
+        base = commit("web")
+        (tree / "README.md").write_text("two\n")
+        head = commit("not web")
+        runs = lambda: len(counter.read_text()) if counter.exists() else 0
+        asked = []
+
+        def published(url, timeout=60):
+            asked.append(url)
+            if url.endswith(f"/head/{base}.json"):
+                return {"schema": 1, "head": base, "key": "f" * 64}
+            return None
+        with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(self.root / "cache")}), \
+                unittest.mock.patch.object(hv, "fetch_json", side_effect=published):
+            self.assertEqual(hv.tree_web_key(tree), "f" * 64, "a clean commit that changed no bundle input")
+            self.assertEqual(runs(), 0)
+            self.assertIn(f"{hv.WEB_BASE}/head/{head}.json", asked)
+            (tree / "webviews/bench/fixture.json").write_text('{"marker": 1}\n')
+            (tree / "webviews/bench/new.json").write_text("{}\n")
+            (tree / "webviews/page.test.ts").write_text("test\n")
+            self.assertEqual(hv.tree_web_key(tree), "f" * 64, "benchmark and test edits ship nothing")
+            self.assertEqual(runs(), 0)
+            (tree / "webviews/page.ts").write_text("two\n")
+            self.assertIsNone(hv.tree_web_key(tree), "a shipped edit takes the hashed key")
+            self.assertEqual(runs(), 1)
+            (tree / "webviews/page.ts").write_text("one\n")
+            (tree / "webviews/shipped.ts").write_text("new\n")
+            self.assertIsNone(hv.unshipped_edit_key(tree), "an untracked shipped file")
+            (tree / "webviews/shipped.ts").unlink()
+            with unittest.mock.patch.dict(os.environ, {"CMUX_WEB_BUN_VERSION": "9.9.9"}):
+                self.assertIsNone(hv.unshipped_edit_key(tree))
+            (tree / hv.WEB_PUBLISH_WORKFLOW).write_text(
+                "on:\n  push:\n    paths:\n      - \"webviews/**\"\n      - \"!webviews/x/**\"\n")
+            commit("a negation")
+            self.assertIsNone(hv.unshipped_edit_key(tree), "a path list this reader does not know trusts nothing")
+
+    def test_a_squash_merged_commit_with_no_head_pointer_reads_its_pr_layer(self):
+        """team-dev-build-swap 23:40Z 2026-12-09: 0a84d075c9db (#78374) landed before head/<sha>.json existed, so
+        its re-try hashed the tree (about 5 s of a 7.2 s apply). Its PR's merged layer, pr/78374/latest.json, names
+        it as head with its key: that is read instead. A layer naming another commit is not trusted."""
+        tree = self.root / "squashed"
+        (tree / "scripts/cmux-next").mkdir(parents=True)
+        counter = self.root / "squashed-runs"
+        (tree / "scripts/cmux-next/web-bundle-key.py").write_text(
+            f"with open({str(counter)!r}, 'a') as f: f.write('x')\nprint('{'e' * 64}')\n")
+        (tree / "webviews").mkdir()
+        (tree / "webviews/page.ts").write_text("one\n")
+        git_fixture_env.init_repo(tree)
+        subprocess.run(["git", "-C", str(tree), "add", "-A"], check=True)
+        subprocess.run(["git", "-C", str(tree), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm",
+                        "Update NEXT WebView esbuild (#78374)"], check=True)
+        head = subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+        runs = lambda: len(counter.read_text()) if counter.exists() else 0
+        asked = []
+        layer = {"head": head}
+
+        def published(url, timeout=60):
+            asked.append((url, timeout))
+            if url.endswith("/pr/78374/latest.json"):
+                return {"schema": 1, "head": layer["head"], "merge": layer["head"], "key": "d" * 64,
+                        "state": "merged"}
+            if "/head/" in url:
+                return None
+            return {"published": True}
+        with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(self.root / "cache")}), \
+                unittest.mock.patch.object(hv, "fetch_json", side_effect=published):
+            self.assertEqual(hv.tree_web_key(tree), "d" * 64)
+            self.assertEqual(runs(), 0, "a squash-merged commit with a published PR layer was hashed")
+            self.assertEqual(sorted(asked), sorted([(f"{hv.WEB_BASE}/head/{head}.json", hv.HEAD_KEY_SECONDS),
+                                                    (f"{hv.WEB_BASE}/pr/78374/latest.json", hv.HEAD_KEY_SECONDS)]))
+            layer["head"] = "0" * 40
+            self.assertEqual(hv.tree_web_key(tree), "e" * 64)
+            self.assertEqual(runs(), 1, "a PR layer naming another commit was trusted")
+
     def test_a_look_of_a_checkout_keeps_its_dev_server_first(self):
         tree = self.root / "tree"
         (tree / "webviews").mkdir(parents=True)
@@ -2728,6 +2842,105 @@ class LookKitErrorTest(unittest.TestCase):
         self.assertIn("RuntimeError: window 7; CuaDriver: daemon is not running", written["errors"])
 
 
+class LookBeforeCopyTest(unittest.TestCase):
+    def test_a_nightly_copy_that_cannot_be_driven_does_not_end_a_built_look(self):
+        """cmux#78225's look (2026-12-10): NIGHTLY's copy never connected its settings writer, so the before
+        shots failed and the look ended with no record, though the head's own built app was never tried. The
+        before failure is recorded and the head's copy still makes the after shots."""
+        class FakeSide:
+            name = "look-test"
+            launches = 0
+
+            def exists(self):
+                return False
+
+            def run(self, *args, **kwargs):
+                if args[0] == "launch":
+                    FakeSide.launches += 1
+                    return f"look-test: pid {100 + FakeSide.launches}"
+                return ""
+
+            def env(self):
+                return {"CMUX_NEXT_CONFIG_FILE": "/nonexistent/config.json"}
+
+            def socket(self):
+                return "/tmp/look-test.sock"
+
+            def app(self):
+                return Path("/nonexistent/copy.app")
+
+            def remember(self, **fields):
+                pass
+
+            def stop(self):
+                return []
+
+        def shooter(kit):
+            def shoot(pid, dest):
+                Path(dest).parent.mkdir(parents=True, exist_ok=True)
+                Path(dest).write_bytes(b"png")
+            return shoot
+
+        def theme(sock, mode, side=None, pid=None):
+            if pid == 101:
+                raise hv.LookError("settings.set appearance.theme: unavailable (after 56 tries, 60.6 s)")
+
+        args = type("Args", (), {"kit": None, "state": None, "watch": False, "no_video": True, "source": "sha:x",
+                                 "prebuilt_fleet_app": "/nonexistent/head.app", "head_app": None})()
+        planned = {"layers": [], "head": "x"}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out"
+            receipt = {"errors": [], "app": {}}
+            with unittest.mock.patch.object(hv, "prepare_kit_home",
+                                            return_value=({}, unittest.mock.Mock(notes={}))), \
+                    unittest.mock.patch.object(hv, "kit_launch_args", return_value=[]), \
+                    unittest.mock.patch.object(hv, "load_kit", return_value=unittest.mock.Mock(__file__="/kit/nightly_steps.py")), \
+                    unittest.mock.patch.object(hv, "load_steps", return_value=[]), \
+                    unittest.mock.patch.object(hv, "steps_engine", return_value="webkit"), \
+                    unittest.mock.patch.object(hv, "Shooter", side_effect=shooter), \
+                    unittest.mock.patch.object(hv, "Repaint"), \
+                    unittest.mock.patch.object(hv, "rules_for", return_value=None), \
+                    unittest.mock.patch.object(hv, "resolve_tree", return_value=None), \
+                    unittest.mock.patch.object(hv, "real_app", side_effect=lambda p: Path(p)), \
+                    unittest.mock.patch.object(hv, "commit_time", return_value=None), \
+                    unittest.mock.patch.object(hv, "run_kit_steps", return_value=[]), \
+                    unittest.mock.patch.object(hv, "set_browser_engine"), \
+                    unittest.mock.patch.object(hv, "set_theme", side_effect=theme), \
+                    unittest.mock.patch.object(hv, "control_socket", return_value="/tmp/look-test.sock"), \
+                    unittest.mock.patch.object(hv, "copy_socket", return_value="/tmp/look-test.sock"), \
+                    unittest.mock.patch.object(hv.time, "sleep"):
+                code = hv.look(args, None, planned, FakeSide(), Path(tmp) / "app", out, receipt,
+                               hv.hot().Phases(), 0.0, built=True)
+            written = json.loads((out / "receipt.json").read_text())
+            self.assertEqual(code, hv.EXIT_LOOKED, written["errors"])
+            self.assertTrue((out / "after" / "dark.png").is_file())
+            self.assertFalse((out / "before" / "light.png").exists())
+        self.assertIn("settings.set appearance.theme", written["before_skipped"])
+        self.assertTrue(any(e.startswith("before (NIGHTLY's copy, not the change)") for e in written["errors"]))
+
+
+class SetThemeTest(unittest.TestCase):
+    UNAVAILABLE = {"error": {"code": "unavailable", "message": "settings are not available"}}
+
+    def test_a_build_that_takes_debug_appearance_keeps_its_shots_when_settings_never_connect(self):
+        """cmux#78469's gesture look (2026-12-10): bench builds of the base and the head answered every settings.set
+        with "unavailable"; debug.appearance had already put the copy in the mode, so the look goes on."""
+        def rpc(sock, method, params=None, timeout=0):
+            return {"ok": True} if method == "debug.appearance" else self.UNAVAILABLE
+        with unittest.mock.patch.object(hv, "rpc", side_effect=rpc), \
+                unittest.mock.patch.object(hv.control_settings, "settings_set",
+                                           return_value={**self.UNAVAILABLE, "attempts": 3, "waited_s": 60.0}):
+            hv.set_theme("/tmp/s.sock", "dark")
+
+    def test_a_release_build_still_fails_when_settings_never_connect(self):
+        def rpc(sock, method, params=None, timeout=0):
+            return {"error": {"code": "method_not_found"}} if method == "debug.appearance" else self.UNAVAILABLE
+        with unittest.mock.patch.object(hv, "rpc", side_effect=rpc), \
+                unittest.mock.patch.object(hv.control_settings, "settings_set",
+                                           return_value={**self.UNAVAILABLE, "attempts": 3, "waited_s": 60.0}):
+            with self.assertRaises(hv.LookError):
+                hv.set_theme("/tmp/s.sock", "dark")
+
 
 class IsolatedHarnessTest(unittest.TestCase):
     def test_watched_copy_restores_preparation_from_its_saved_kit(self):
@@ -2781,6 +2994,40 @@ class IsolatedHarnessTest(unittest.TestCase):
                              env=env, prepared=prepared)
             self.assertEqual(seen["env"], env)
             self.assertIs(seen["prepared"], prepared)
+
+    def test_kit_ocr_compiles_the_kits_reader_once_and_hands_it_to_the_runner(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "ocr.swift").write_text("print(1)\n")
+            kit = SimpleNamespace(__file__=str(root / "nightly_steps.py"))
+            calls = []
+
+            def run(argv, **_):
+                calls.append(argv)
+                Path(argv[-1]).write_text("#!/bin/sh\n")
+                Path(argv[-1]).chmod(0o755)
+                return SimpleNamespace(returncode=0, stderr="")
+
+            with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(root / "cache")}):
+                first = hv.kit_ocr(kit, run=run)
+                second = hv.kit_ocr(kit, run=run)
+            self.assertNotEqual(first, hv.NO_OCR)
+            self.assertTrue(first.startswith(str(root / "cache" / "ocr-")))
+            self.assertEqual(first, second)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][:2], ["swiftc", "-O"])
+
+    def test_kit_ocr_without_a_source_or_a_compile_is_the_missing_reader(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            kit = SimpleNamespace(__file__=str(root / "nightly_steps.py"))
+            with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(root / "cache")}):
+                self.assertEqual(hv.kit_ocr(kit), hv.NO_OCR)
+                (root / "ocr.swift").write_text("x\n")
+                failed = hv.kit_ocr(kit, run=lambda argv, **_: SimpleNamespace(returncode=1, stderr="error: x"))
+            self.assertEqual(failed, hv.NO_OCR)
 
     def test_fake_harness_needs_a_kit_instead_of_silently_using_a_real_model(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2838,6 +3085,13 @@ class IsolatedHarnessTest(unittest.TestCase):
                 with self.assertRaisesRegex(OSError, "config unavailable"):
                     hv.prepare_kit_home(kit, str(state), root, "exact-head", side, "webkit")
             prepared.finish.assert_called_once()
+
+
+class KitLookSkipsOnboarding(unittest.TestCase):
+    def test_the_kit_launch_passes_skip_onboarding_to_the_app(self):
+        self.assertIn("--skip-onboarding", hv.KIT_APP_ARGS)
+        source = Path(hv.__file__).read_text()
+        self.assertIn('launch_args = ["--shown", *kit_launch_args(step_env), "--", *KIT_APP_ARGS]', source)
 
 
 class LaunchBound(unittest.TestCase):
@@ -2919,7 +3173,9 @@ class LaunchFailureTest(unittest.TestCase):
             side.dir.return_value = root
             gave_up = {"error": {"code": "unavailable", "message": "settings are not available"},
                        "attempts": 57, "waited_s": 60.4, "daemon": "debug.daemon: method_not_found"}
-            with unittest.mock.patch.object(hv, "rpc", return_value={"result": {}}), \
+            # A release build (the published NIGHTLY): no debug.appearance either, so the give-up fails the look.
+            release = {"error": {"code": "method_not_found", "message": "debug.appearance"}}
+            with unittest.mock.patch.object(hv, "rpc", return_value=release), \
                     unittest.mock.patch.object(hv.control_settings, "settings_set", return_value=gave_up):
                 with self.assertRaises(hv.LookError) as caught:
                     hv.set_theme("/tmp/look.sock", "light", side, os.getpid())

@@ -60,7 +60,7 @@ jobs:
     with:
       name: chat-open-perf-report
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # CI cut (goal ci-runner-min-per-day-10k; Leo, 2026-11-21: "de facto, im asking for 99% fewer minutes of ci time,
   # period."): 18.0k runner-min on 11-23T18..11-24T18, 1,349 of 1,380 runs on pull requests, 2.3 runs a PR. The
