@@ -306,11 +306,28 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
     /// How far the rows the reader sees move in the update being applied (an older page going in
     /// above them): the offset moves with them inside the update. Moved after it, the list first laid
     /// out the old offset, a screen of the new page's rows, made their cells and let them go again.
-    var updateShift: CGFloat = 0
+    var updateShift: CGFloat = 0 {
+        didSet { if updateShift == 0 { shiftGiven = nil } }
+    }
+
+    /// `chat.landing` at `whole`: the shift is given once in an update. UIKit asks twice inside one
+    /// (`_updateWithItems`), the second time from the first answer, and wrote the offset the shift
+    /// further each time. A page as tall as all that was loaded then put the offset, for a moment
+    /// inside the update, on the newest row: the rows there were made and sized, and a reader at
+    /// rest was taken to be following (`ChatTranscriptController.scrollViewDidScroll`).
+    var givesShiftOnce = false
+    private var shiftGiven: CGFloat?
 
     override func targetContentOffset(forProposedContentOffset proposed: CGPoint) -> CGPoint {
         guard updateShift != 0 else { return super.targetContentOffset(forProposedContentOffset: proposed) }
         ChatPerfSignal.count("chat.shiftInUpdate")
+        #if DEBUG
+        ChatMotionLog.note(String(format: "agent target proposed=%.2f shift=%.2f given=%.2f", proposed.y, updateShift, shiftGiven ?? -1))
+        #endif
+        if givesShiftOnce {
+            if let shiftGiven, abs(proposed.y - shiftGiven) < 0.5 { return proposed }
+            shiftGiven = proposed.y + updateShift
+        }
         return CGPoint(x: proposed.x, y: proposed.y + updateShift)
     }
 
@@ -940,7 +957,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     /// `devswitch.chat.landing = whole`, read when the list is made: a page of older turns is made
     /// ready before its turns go into the chat (`stageEarlier`) and goes in with one reload.
-    private let landsWhole: Bool
+    let landsWhole: Bool
+    /// `chat.landing` at `whole`: the list is inside its own update with the reader's row held (a
+    /// page going in above them). The offsets UIKit writes inside the update are not the reader's:
+    /// the controller takes up no following from them (`ChatTranscriptController.scrollViewDidScroll`).
+    private(set) var holdsReaderInUpdate = false
     /// The longest a page is held back while its rows are made ready. Past it the page goes in as it
     /// is, and the list takes what is not ready in over later reloads, as with the switch off.
     static let stageSeconds: Double = 1.5
@@ -1105,6 +1126,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         if source.pagesHistory { store.shown(by: self) }
         if landsWhole {
             store.stager = self
+            layout.givesShiftOnce = true
             warmHostedSizing()
         }
         if let steady {
@@ -2615,6 +2637,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     if abs(top - held.top) > 0.5 { layout.updateShift = top - held.top }
                     break
                 }
+                if landsWhole, layout.updateShift != 0 { holdsReaderInUpdate = true }
                 dataSource.apply(snapshot, animatingDifferences: false)
                 layout.updateShift = 0
             }
@@ -2655,6 +2678,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             }
             break
         }
+        holdsReaderInUpdate = false
         #if DEBUG
         noteEdgeBlockChange()
         let anchorShift = anchor.flatMap { held in layout.top(of: held.id).map { $0 - held.top } } ?? 0

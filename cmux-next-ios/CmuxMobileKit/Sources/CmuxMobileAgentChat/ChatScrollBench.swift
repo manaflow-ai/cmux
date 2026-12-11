@@ -1,5 +1,6 @@
 // DEBUG and Demo builds only (compiled out of Release): the agent chat transcript's scroll bench.
 #if DEBUG && os(iOS)
+import CmuxMobileSupport
 import Darwin
 import Foundation
 import QuartzCore
@@ -366,6 +367,28 @@ final class ChatScrollBench: NSObject {
     private let logURL: URL?
     private let jsonURL: URL?
     private let liveLog: String?
+    /// `CMUX_MOBILE_CHAT_MOTION_LOG=1`: the transcript's motion log (`ChatMotionLog`, otherwise on
+    /// only with the launch argument `-cmux-mobile-kbd-pin-trace`) is kept, its last lines, and
+    /// written beside a grab (a `motionLog` line): the lines name what moved the reader and what
+    /// took up following. `2`: beside a page that went in above a reader at rest too (`topwait`).
+    private let motionLogs: Bool
+    private let motionLogsPages: Bool
+    private var grabLogWhy = ""
+    /// `CMUX_MOBILE_CHAT_BENCH_TOP_SPEED=N` (points a second): the finger that takes the page to the
+    /// top of what is loaded in the `topwait` passes (a quarter of the bench's speed otherwise). A
+    /// page is asked for four screens before its top shows, and at the slow finger a page of rich
+    /// rows takes longer to cross than a slow page takes to come (`CMUX_MOBILE_STRESS_PAGE_MS`): the
+    /// next page was in before the reader reached the top, and the pass saw no wait at rest. A fast
+    /// finger reaches the top first, so every page goes in above a reader at rest.
+    private let topSpeed: CGFloat?
+    private var motionRing: [String] = []
+    private var grabLogs = 0
+    private var grabLogIn = 0
+
+    private func motion(_ line: String) {
+        motionRing.append("\(stepFrames) " + line)
+        if motionRing.count > 240 { motionRing.removeFirst(motionRing.count - 200) }
+    }
 
     private init(port: Port) {
         self.port = port
@@ -377,12 +400,18 @@ final class ChatScrollBench: NSObject {
         logURL = documents?.appending(path: "chat-bench.log")
         jsonURL = documents?.appending(path: "chat-bench.json")
         liveLog = environment["CMUX_LIVE_CODE_DIR"].map { $0 + "/live-code.log" }
+        motionLogsPages = environment["CMUX_MOBILE_CHAT_MOTION_LOG"] == "2"
+        motionLogs = motionLogsPages || environment["CMUX_MOBILE_CHAT_MOTION_LOG"] == "1"
+        topSpeed = environment["CMUX_MOBILE_CHAT_BENCH_TOP_SPEED"].flatMap(Double.init).map { CGFloat($0) }
         super.init()
     }
 
     private func begin() {
         if let logURL { try? Data().write(to: logURL) }
         if let jsonURL { try? FileManager.default.removeItem(at: jsonURL) }
+        if motionLogs, ChatMotionLog.sink == nil {
+            ChatMotionLog.sink = { [weak self] line in self?.motion(line) }
+        }
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(perfGauge(_:)), name: ChatPerfSignal.gaugeName, object: nil)
         center.addObserver(self, selector: #selector(perfCount(_:)), name: ChatPerfSignal.countName, object: nil)
@@ -999,6 +1028,18 @@ final class ChatScrollBench: NSObject {
         if watchesGrab, stepFrames > 0, surface.following, !lastFollowing, lastFromBottom > 80, !list.endsBeforeNewest {
             stats.grabs += 1
             stats.grabWorstPt = max(stats.grabWorstPt, Double(lastFromBottom))
+            if motionLogs, grabLogs < 3, grabLogIn == 0 {
+                grabLogIn = 8
+                grabLogWhy = "grab"
+            }
+        }
+        if grabLogIn > 0 {
+            grabLogIn -= 1
+            if grabLogIn == 0 {
+                grabLogs += 1
+                emit(Self.line(["motionLog": ["why": grabLogWhy, "pass": step.pass, "step": step.name, "frame": stepFrames,
+                                              "lines": motionRing] as [String: Any]]))
+            }
         }
         lastFollowing = surface.following
         lastFromBottom = maxOffset - offset
@@ -1055,7 +1096,7 @@ final class ChatScrollBench: NSObject {
             if !topResting {
                 // The finger takes the page up to the top of what is loaded, and lifts there.
                 if !scrollView.benchTracking { beginDrag(scrollView, list) }
-                velocity = -speed / 4
+                velocity = -(topSpeed ?? speed / 4)
                 if offset <= minOffset + 0.5 {
                     release(scrollView, list, decelerate: band)
                     velocity = 0
@@ -1068,7 +1109,13 @@ final class ChatScrollBench: NSObject {
                 if offset > minOffset + 40 {
                     // A page went in above (the list held the reader's rows by its height), or the
                     // follow took them down: half a second to see where they are left.
-                    if topStill == 0 { stats.restPages += 1 }
+                    if topStill == 0 {
+                        stats.restPages += 1
+                        if motionLogsPages, grabLogs < 3, grabLogIn == 0 {
+                            grabLogIn = 8
+                            grabLogWhy = "page"
+                        }
+                    }
                     topStill += 1
                     if topStill >= 30 {
                         topResting = false

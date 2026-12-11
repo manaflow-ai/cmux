@@ -735,6 +735,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // it settles back).
             if !scrollView.isTracking, !scrollView.isDecelerating, positionedInitially, abs(distanceFromBottom) < 2,
                surface.find?.currentMatch == nil {
+                #if DEBUG
+                noteFollowOn("insets-rest")
+                #endif
                 surface.following = true
             }
             #if DEBUG
@@ -745,7 +748,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         }
         #if DEBUG
         let offsetBefore = scrollView.contentOffset.y
-        defer { if scrollView.contentOffset.y != offsetBefore { noteMotion("offset", detail: String(format: "%.2f->%.2f", offsetBefore, scrollView.contentOffset.y)) } }
+        defer {
+            if scrollView.contentOffset.y != offsetBefore {
+                noteMotion("offset", detail: String(format: "%.2f->%.2f", offsetBefore, scrollView.contentOffset.y))
+                if ChatMotionLog.isOn, abs(scrollView.contentOffset.y - offsetBefore) > 200 {
+                    ChatMotionLog.note("agent offset-by " + ChatMotionLog.callers(skip: 1, count: 10))
+                }
+            }
+        }
         #endif
         var y = scrollView.contentOffset.y
         if let placedY, abs(placedY - y) <= 0.5 / max(1, view.traitCollection.displayScale) + 0.001 { y = placedY }
@@ -779,7 +789,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             let bouncing = bottomDelta == 0 && (scrollView.isDecelerating || scrollView.isDragging)
                 && (y < -top - 0.5 || y > max(-top, bottomOffset.y) + 0.5)
             if !bouncing {
-                y = ChatBottomPin.offset(y, insetDelta: bottomDelta, minOffset: -top, maxOffset: bottomOffset.y)
+                var maxOffset = bottomOffset.y
+                // `chat.landing` at `whole`: this pass runs before the transcript's own
+                // (`transcriptLaidOut`), on the content height from before a page went in above
+                // the reader. The page is one change, as tall as all that was loaded or taller, and
+                // the reader's held place is then past that height's end: kept inside it, they
+                // were put a page above the row they were reading.
+                if list.landsWhole { maxOffset = max(maxOffset, list.layout.liveContentHeight + bottom - view.bounds.height) }
+                y = ChatBottomPin.offset(y, insetDelta: bottomDelta, minOffset: -top, maxOffset: maxOffset)
             }
         }
         place(y, headerBottom: headerBottom, overFinger: keyboardAnimates)
@@ -1097,6 +1114,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // button shows (as the Mac transcript does, foldAnchor.ts). Snapping back here would
         // move the line the reader just opened.
         if abs(distanceFromBottom) < 2 {
+            #if DEBUG
+            noteFollowOn("fold-rest")
+            #endif
             surface.following = true
         }
     }
@@ -1261,6 +1281,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     #if DEBUG
     private var lastLaidOutSize = CGSize.zero
+
+    /// `ChatMotionLog`: the line that took up following, and where the reader was when it did.
+    private func noteFollowOn(_ site: String) {
+        guard ChatMotionLog.isOn, !surface.following else { return }
+        ChatMotionLog.note(String(format: "agent follow-on %@ off=%.2f ch=%.1f list=%.1f dfb=%.1f tracking=%d dec=%d by ", site,
+                                  scrollView.contentOffset.y, contentHeight, list.layout.contentHeight, distanceFromBottom,
+                                  scrollView.isTracking ? 1 : 0, scrollView.isDecelerating ? 1 : 0) + ChatMotionLog.callers(skip: 2, count: 8))
+    }
 
     /// `ChatMotionLog`: what moved the transcript, with the animation it ran in (`inh`, the
     /// inherited duration; 0 outside one) and the state the next frame is drawn from.
@@ -1497,8 +1525,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         if placing { return }
         placedY = nil
         if scrollView.isTracking || scrollView.isDecelerating {
+            #if DEBUG
+            if !away { noteFollowOn("scroll-moving") }
+            #endif
             surface.following = !away
-        } else if !away, surface.find?.currentMatch == nil, !topIntent, !topOwed {
+        } else if !away, surface.find?.currentMatch == nil, !topIntent, !topOwed, !list.holdsReaderInUpdate {
+            #if DEBUG
+            noteFollowOn("scroll-rest")
+            #endif
             // A Find jump that lands near the bottom keeps the reader on its match: only the
             // person's own scroll resumes following while a match is shown.
             // Nor while the reader's ask for the top stands: a page that goes in above them moves

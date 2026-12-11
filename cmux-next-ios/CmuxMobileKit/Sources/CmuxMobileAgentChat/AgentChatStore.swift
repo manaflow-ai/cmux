@@ -2276,6 +2276,10 @@ public final class AgentChatStore {
     /// the first page is kept: the window becomes the first page. Whether it did.
     @discardableResult
     public func showFirstPage() -> Bool {
+        // A page a list is making ready goes in first, as it is (as in `collapseToOldest`): held
+        // back until it was ready, the jump found a page still loading and waited on an empty
+        // page with a spinner for as long as the rows took to make ready.
+        if firstPageHeld, sourceHasEarlier, !startJoined, !isSeeking, gapFiller == nil { landStagedNow() }
         guard firstPageHeld, sourceHasEarlier, !startJoined, !isLoadingEarlier, !isLoadingNewer, !isSeeking,
               gapFiller == nil else { return false }
         if onFirstPage {
@@ -2428,6 +2432,8 @@ public final class AgentChatStore {
             loadNewer()
             return newerOnDisk > 0
         }
+        // A page a list is making ready goes in first, as it is: the seek does not wait for it.
+        if !isSeeking, gapFiller == nil { landStagedNow() }
         guard !isLoadingEarlier, !isLoadingNewer, !isSeeking, gapFiller == nil else { return false }
         var edge = newerEdge ?? turns.count
         let older = turnsOnDisk
