@@ -55,6 +55,8 @@ extension AgentTabStore {
 /// One acpmux host is shared by every tab, so opening several at once starts one daemon.
 final class AgentTabStore {
     let host: any AgentPaneHostProviding
+    /// Whether a chat's folder exists, read off the main thread (``terminalFolder(of:machine:on:)``, #79960).
+    let folderPresence = FolderPresence()
     /// The app-wide objects every agent pane view shares (``AgentPaneShared``: the made-ahead open panel, the posting-process table).
     let paneShared: AgentPaneShared
     private let attentionTabs: AgentPaneAttentionTabs?

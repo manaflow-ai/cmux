@@ -46,6 +46,7 @@ public final class AgentPaneFinishSound {
     /// Each kind's sound is kept on ``SoundLane`` under this player's key and the kind, loaded once: a copy
     /// of the shared named sound, so its volume stays ours.
     private let key = "finish." + UUID().uuidString
+    private let lane = SoundLane()
 
     /// A player that has played nothing yet.
     public init() {}
@@ -77,10 +78,10 @@ public final class AgentPaneFinishSound {
         guard outranks || Self.admits(now: now, last: lastPlayed), Self.systemAllowsUISounds else { return }
         lastPlayed = now
         lastKind = kind
-        SoundLane.play(key + "." + kind.rawValue, volume: Self.volume) { NSSound(named: kind.soundName)?.copy() as? NSSound }
+        lane.play(key + "." + kind.rawValue, volume: Self.volume) { NSSound(named: kind.soundName)?.copy() as? NSSound }
     }
 
     nonisolated deinit {
-        for kind in [Kind.turn, .ci, .merged] { SoundLane.forget(key + "." + kind.rawValue) }
+        for kind in [Kind.turn, .ci, .merged] { lane.forget(key + "." + kind.rawValue) }
     }
 }

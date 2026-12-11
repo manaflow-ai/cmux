@@ -49,20 +49,17 @@ struct AgentPaneMainThreadFileChecksTests {
     /// The home folder and the agent-home anchors are read once, off the main thread (at launch), then
     /// answered from memory: ``AgentHome/standard`` and a pane's root read no disk on the main actor.
     @Test func theAgentHomeAndAPanesRootReadNoDiskOnTheMainActor() async throws {
-        let folder = try Self.folder()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let home = folder.appendingPathComponent("home", isDirectory: true)
-        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        await Task.detached { AcpmuxPathPolicy.warmStableFolders([home.path]) }.value
-        await Task.detached { AcpmuxPathPolicy.warmStableFolders(AgentHome.anchors.flatMap { [$0, ($0 as NSString).standardizingPath] }) }.value
+        // What the app reads at launch (``AgentHome/warmInBackground()``).
+        let folders = await Task.detached { AccountFolders.current }.value
+        #expect(folders.canonical[NSHomeDirectory()] != nil, "the home folder is in the snapshot")
 
         var root: String?
         let sites = await Self.sites {
             _ = AgentHome.standard
-            root = AgentPanePrimaryRoot(answered: false, candidates: [home.path, "/project"], home: home.path).resolve()
+            root = AgentPanePrimaryRoot(answered: false, candidates: [NSHomeDirectory(), "/", "/project"]).resolve()
         }
         #expect(sites.isEmpty, "\(sites)")
-        #expect(root == "/project", "the home folder is never a pane's root")
+        #expect(root == "/project", "the home folder and above are never a pane's root")
     }
 
     /// A session's folder is made canonical where the daemon's reply is read (off the main thread), so the chat's
@@ -75,10 +72,7 @@ struct AgentPaneMainThreadFileChecksTests {
         try Data("hi".utf8).write(to: worktree.appendingPathComponent("notes.md"))
         let model = AgentPaneModel(host: NoHost())
         // What the app reads at launch (``AgentHome/warmInBackground()``): the home folder and its sensitive folders.
-        await Task.detached {
-            AcpmuxPathPolicy.warmStableFolders([NSHomeDirectory()])
-            _ = AgentPaneTransport.isSensitiveHomeFolder("/", home: NSHomeDirectory())
-        }.value
+        _ = await Task.detached { AccountFolders.current }.value
         let sessions = model.transport.sessions
         await Task.detached {
             sessions.observeFolder(["result": ["session": ["sessionId": "s", "cwd": worktree.path]]], replyTo: "_acpmux/attach")
@@ -108,10 +102,11 @@ struct AgentPaneMainThreadFileChecksTests {
         let folder = try Self.folder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let gone = folder.appendingPathComponent("gone-\(UUID().uuidString)").path
-        _ = await WorkingURL.isDirectoryOffMain(gone)
+        let presence = FolderPresence()
+        #expect(await presence.isDirectoryOffMain(gone) == false)
         var answers: [Bool] = []
         let sites = await Self.sites {
-            answers = [WorkingURL.lastKnownDirectory(folder.path), WorkingURL.lastKnownDirectory(gone), WorkingURL.lastKnownDirectory("relative")]
+            answers = [presence.lastKnownDirectory(folder.path), presence.lastKnownDirectory(gone), presence.lastKnownDirectory("relative")]
         }
         #expect(sites.isEmpty, "\(sites)")
         #expect(answers == [true, false, false])

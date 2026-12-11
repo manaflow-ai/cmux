@@ -5,7 +5,7 @@ extension AgentPaneTransport {
     /// un-gestured local `session/new` must never enter without an explicit gesture or workspace root.
     /// Includes parent folders `Library` and `.config` so starting in a parent cannot promote
     /// sensitive descendants (`Library/Keychains`, `.config/cmux`, `.config/gh`, etc.) into roots.
-    private nonisolated static let sensitiveHomeSubfolders: [String] = [
+    nonisolated static let sensitiveHomeSubfolders: [String] = [
         "Library", ".config",
         ".ssh", ".gnupg", ".aws", ".kube", ".azure", ".docker",
         ".acpmux", ".cmux", ".claude", ".codex",

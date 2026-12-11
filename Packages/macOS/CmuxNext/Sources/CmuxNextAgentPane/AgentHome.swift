@@ -188,16 +188,13 @@ public nonisolated struct AgentHome: Sendable, Equatable {
         }
     }
 
-    /// Reads ``anchors`` and the home folder into ``AcpmuxPathPolicy/stableCanonical(_:)``'s memory off the
-    /// main thread, at launch: after it, ``standard``, ``AgentPanePrimaryRoot/resolve()`` and the reply links'
-    /// home read no disk on the main actor (https://github.com/manaflow-ai/cmux/issues/79960).
+    /// Reads the account's folders (``AccountFolders``: the home folder, ``anchors``, the home folder's
+    /// sensitive folders) off the main thread, at launch: after it, ``standard``,
+    /// ``AgentPanePrimaryRoot/resolve()`` and a chat's roots read no disk on the main actor
+    /// (https://github.com/manaflow-ai/cmux/issues/79960).
     public static func warmInBackground() {
         // task-owner: one read of a few folders at launch; nothing waits for it
-        Task.detached(priority: .userInitiated) {
-            AcpmuxPathPolicy.warmStableFolders(anchors.flatMap { [$0, ($0 as NSString).standardizingPath] } + [NSHomeDirectory()])
-            // Reads the home folder's sensitive folders too (`/` is inside none of them, so each is read).
-            _ = AgentPaneTransport.isSensitiveHomeFolder("/", home: NSHomeDirectory())
-        }
+        Task.detached(priority: .userInitiated) { _ = AccountFolders.current }
     }
 
     /// Whether `path` is a folder itself (lstat: a symlink is not), owned by this user.

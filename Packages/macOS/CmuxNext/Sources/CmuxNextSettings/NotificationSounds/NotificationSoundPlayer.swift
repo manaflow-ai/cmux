@@ -19,6 +19,8 @@ public final class NotificationSoundPlayer: NotificationSoundPlaying {
     private let clock: any Clock<Duration>
     private let load: Loader
     private let alertSound: @MainActor () -> String?
+    /// Where ``nsSound(_:_:on:)`` sounds load and play, off the main thread.
+    private let lane: SoundLane
 
     /// - Parameters:
     ///   - clock: The stop deadlines' clock; tests pass their own.
@@ -26,11 +28,13 @@ public final class NotificationSoundPlayer: NotificationSoundPlaying {
     ///   - alertSound: The file of the person's alert sound, which `"default"` plays when no banner
     ///     carries it; nil falls back to `NSSound.beep()`.
     public init(clock: any Clock<Duration> = ContinuousClock(),
-                load: @escaping Loader = NotificationSoundPlayer.nsSound,
+                load: Loader? = nil,
                 alertSound: @escaping @MainActor () -> String? = NotificationSoundPlayer.systemAlertSound) {
         self.clock = clock
         self.alertSound = alertSound
-        self.load = load
+        let lane = SoundLane()
+        self.lane = lane
+        self.load = load ?? { name, file in NotificationSoundPlayer.nsSound(name, file, on: lane) }
     }
 
     public func play(_ name: String, volume: Double, banner: Bool) {
@@ -94,9 +98,9 @@ public final class NotificationSoundPlayer: NotificationSoundPlaying {
     /// (https://github.com/manaflow-ai/cmux/issues/79960). A kept file or a path loads by reference
     /// (NSSound reads the file when it plays); a name is the system's cached lookup, copied so this
     /// instance's volume never changes another player's.
-    public static func nsSound(_ name: String, _ file: URL?) -> (any NotificationSoundOutput)? {
+    public static func nsSound(_ name: String, _ file: URL?, on lane: SoundLane) -> (any NotificationSoundOutput)? {
         let path = (name as NSString).expandingTildeInPath
-        return LaneSound {
+        return LaneSound(lane: lane) {
             if let file { return NSSound(contentsOf: file, byReference: true) }
             return path.hasPrefix("/") ? NSSound(contentsOfFile: path, byReference: true) : NSSound(named: NSSound.Name(name))?.copy() as? NSSound
         }
@@ -107,25 +111,27 @@ public final class NotificationSoundPlayer: NotificationSoundPlaying {
 /// waits on the main thread. Its calls run on the lane in the order they were made.
 final class LaneSound: NotificationSoundOutput {
     private let key = "notification." + UUID().uuidString
+    private let lane: SoundLane
     private let load: @Sendable () -> NSSound?
 
     var volume: Float = 1 {
-        didSet { SoundLane.setVolume(key, volume) }
+        didSet { lane.setVolume(key, volume) }
     }
 
-    init(load: @escaping @Sendable () -> NSSound?) {
+    init(lane: SoundLane, load: @escaping @Sendable () -> NSSound?) {
+        self.lane = lane
         self.load = load
     }
 
-    deinit { SoundLane.forget(key) }
+    deinit { lane.forget(key) }
 
     @discardableResult func play() -> Bool {
-        SoundLane.play(key, volume: volume, load: load)
+        lane.play(key, volume: volume, load: load)
         return true
     }
 
     @discardableResult func stop() -> Bool {
-        SoundLane.stop(key)
+        lane.stop(key)
         return true
     }
 }

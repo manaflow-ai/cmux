@@ -412,63 +412,49 @@ nonisolated enum AcpmuxPathPolicy {
         return stat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFDIR
     }
 
-    /// ``canonical(_:)`` of a folder the account names (the home folder, the state root, a sensitive folder in
-    /// home): read from the disk the first time (off the main thread when ``warmStableFolders(_:)`` ran first),
-    /// then answered from memory, and read again off the main thread when the answer is older than
-    /// ``stableFolderRefresh`` seconds. The main actor asks for these on every New Tab page, reply link and
-    /// chat root (``AgentHome/standard``, ``AgentPanePrimaryRoot/resolve()``, a chat's roots), where the read
-    /// waited up to 10.9 s on `getattrlist` under load (https://github.com/manaflow-ai/cmux/issues/79960).
-    /// Not for a folder that moves or goes as work goes on (a project, a session's cwd).
+    /// ``canonical(_:)`` of a folder the account names (``AccountFolders``: the home folder, the agent-home
+    /// anchors, the home folder's sensitive folders) from the launch's snapshot, read off the main thread
+    /// (``AgentHome/warmInBackground()``); any other path is read now. The main actor asks for these on every
+    /// New Tab page, reply link and chat root (``AgentHome/standard``, ``AgentPanePrimaryRoot/resolve()``, a
+    /// chat's roots), where the read waited up to 10.9 s on `getattrlist` under load
+    /// (https://github.com/manaflow-ai/cmux/issues/79960).
     public static func stableCanonical(_ path: String) -> String? {
-        let now = ProcessInfo.processInfo.systemUptime
-        let known = stableFolders.withLock { state -> String?? in
-            guard let entry = state.answers[path] else { return nil }
-            if now - entry.read > stableFolderRefresh, state.reading.insert(path).inserted {
-                // task-owner: one realpath of an account folder whose answer aged; it lands in the map, nothing waits for it
-                Task.detached(priority: .utility) {
-                    readStable(path)
-                    _ = stableFolders.withLock { $0.reading.remove(path) }
-                }
-            }
-            return .some(entry.canonical)
-        }
-        if let known { return known }
-        return readStable(path)
+        if let known = AccountFolders.current.canonical[path] { return known }
+        return canonical(path)
     }
-
-    /// Reads `paths` into ``stableCanonical(_:)``'s memory; call it off the main thread.
-    public static func warmStableFolders(_ paths: [String]) {
-        for path in paths { readStable(path) }
-    }
-
-    /// How old (seconds) a ``stableCanonical(_:)`` answer may be before it is read again, off the main thread.
-    static let stableFolderRefresh: TimeInterval = 30
-
-    @discardableResult
-    private static func readStable(_ path: String) -> String? {
-        let canonical = canonical(path)
-        let read = ProcessInfo.processInfo.systemUptime
-        stableFolders.withLock { state in
-            if state.answers.count >= 128, state.answers[path] == nil { state.answers.removeAll() }
-            state.answers[path] = (canonical, read)
-        }
-        return canonical
-    }
-
-    private struct StableFolders {
-        /// path -> its canonical form (nil: none) and when it was read (`systemUptime`).
-        var answers: [String: (canonical: String?, read: TimeInterval)] = [:]
-        /// The paths being read again off the main thread.
-        var reading: Set<String> = []
-    }
-
-    /// Held only for a dictionary read or write, never across the disk.
-    private static let stableFolders = Mutex(StableFolders())
 
     /// Whether canonical `path` is canonical `root` or under it, by components.
     static func contains(root: String, path: String) -> Bool {
         let rootParts = root.split(separator: "/", omittingEmptySubsequences: true)
         let pathParts = path.split(separator: "/", omittingEmptySubsequences: true)
         return pathParts.count >= rootParts.count && zip(rootParts, pathParts).allSatisfy { $0 == $1 }
+    }
+}
+
+/// The account's own folders in canonical form, read once per launch, off the main thread
+/// (``AgentHome/warmInBackground()`` touches ``current`` first): the home folder, the agent-home anchors
+/// (``AgentHome/anchors``) and the home folder's sensitive folders
+/// (``AgentPaneTransport/sensitiveHomeSubfolders``). They do not move while the app runs; a sensitive folder
+/// made after launch is still refused by its spelled path, and by its link target from the next launch.
+nonisolated struct AccountFolders: Sendable {
+    /// path as spelled -> its canonical form (nil: it does not exist).
+    let canonical: [String: String?]
+
+    static let current = AccountFolders(home: NSHomeDirectory(), anchors: AgentHome.anchors)
+
+    init(home: String, anchors: [String]) {
+        var canonical: [String: String?] = [:]
+        func read(_ path: String) -> String? {
+            if let known = canonical[path] { return known }
+            let found = AcpmuxPathPolicy.canonical(path)
+            canonical[path] = found
+            return found
+        }
+        for anchor in anchors { _ = read(anchor); _ = read((anchor as NSString).standardizingPath) }
+        let homes = [home, read(home)].compactMap { $0 }
+        for base in homes {
+            for relative in AgentPaneTransport.sensitiveHomeSubfolders { _ = read(base + "/" + relative) }
+        }
+        self.canonical = canonical
     }
 }
