@@ -23,6 +23,7 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
+SCRIPT = ".github/scripts/nightly/admit-nightly-next-source.sh"
 
 
 def admit_step() -> dict:
@@ -35,6 +36,8 @@ class AdmissionStopsWhenPublished(unittest.TestCase):
         self.tmp = pathlib.Path(tempfile.mkdtemp())
         ci = self.tmp / "scripts/ci"
         ci.mkdir(parents=True)
+        (self.tmp / SCRIPT).parent.mkdir(parents=True)
+        shutil.copy(ROOT / SCRIPT, self.tmp / SCRIPT)
         (ci / "timeout.sh").write_text('#!/bin/bash\nshift\nexec "$@"\n')
         # acquire: never returns unless ACQUIRE_RETURNS says so; release: records that it ran.
         (ci / "nightly_next_signer_admission.py").write_text(
@@ -113,9 +116,9 @@ class AdmissionStopsWhenPublished(unittest.TestCase):
             self.assertEqual(run.stdout.strip(), "adopted")
 
     def test_the_step_cites_rfd_0021_and_keeps_the_6_h_bound(self) -> None:
-        self.assertIn("acquire --wait-seconds 21600 --public-owner-status", admit_step()["run"])
-        note = ROOT / "docs/ci/nightly-workflow-notes/2026-12-10-admission-stops-once-published.md"
-        self.assertIn("RFD 0021", note.read_text(encoding="utf-8"))
+        self.assertEqual(admit_step()["run"].strip(), f"bash {SCRIPT}")
+        self.assertIn("acquire --wait-seconds 21600 --public-owner-status", (ROOT / SCRIPT).read_text(encoding="utf-8"))
+        self.assertIn("RFD 0021", (ROOT / SCRIPT).read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
