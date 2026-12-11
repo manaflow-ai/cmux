@@ -356,14 +356,14 @@ final class TabContentCache {
     @discardableResult
     func install(_ page: any BrowserTab, for key: String) -> BrowserEntry {
         page.delegate = pageRequests
-        if page.engineKind == .cef { page.keyRouter = keyRouter }
-        (page as? CEFTab)?.devToolsObserver = self
+        if let cef = page as? CEFTab { cef.keyRouter = keyRouter; cef.devToolsObserver = self }
         browserRouting.adopt(page, for: key)
         let incognito = cef.stores.offTheRecord.isOffTheRecord(page.profileID) ? incognitoMemory : nil
         let history = browserTabs.privacy.historySource(for: key, incognito?.history ?? history(for: page.profileID))
         let entry = BrowserEntry(tab: page, suggestionEngine: suggestionEngine(forPage: page), history: history)
         pageRequests.routeOmnibarOpens(of: entry.state, page: page)
         mount(entry, as: key)
+        if let rerouteURL = (page as? CEFTab)?.takePendingRerouteURL() { reroute(key, to: rerouteURL) }
         return entry
     }
 

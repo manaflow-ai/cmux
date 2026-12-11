@@ -1290,8 +1290,12 @@ class Worker:
         if freed := cap_build_out(pkg):
             log(f"removed {pkg / '.build/out'}: {freed / 1024**3:.1f} GiB, over its {BUILD_OUT_CAP_BYTES // 1024**3} GiB cap")
             cold = True
+        bound = COLD_BUILD_SECONDS if cold else BUILD_SECONDS
+        log(f"swift build {product}{' (cold)' if cold else ''}: starting, bound {bound} s")
+        began = time.monotonic()
         run(["swift", "build", *SWIFT_BUILD_FLAGS, "--product", product], cwd=pkg,
-            timeout=COLD_BUILD_SECONDS if cold else BUILD_SECONDS, what=f"the {product} swift build")
+            timeout=bound, what=f"the {product} swift build")
+        log(f"swift build {product}: done in {time.monotonic() - began:.1f} s")
 
     def ensure_ghosttykit(self) -> None:
         """The prebuilt GhosttyKit.xcframework for the tree's ghostty pin (the sparse tree has no submodule): kept
@@ -1833,13 +1837,22 @@ class Worker:
             except LookError as err:
                 errors.append(f"swift: {err}")
             # The heavy scene hosts warm too (the app library's cold build is minutes), so a push to their module
-            # finds an incremental build; one that fails here leaves the leaf shell warm.
+            # finds an incremental build; one that fails here leaves the leaf shell warm. A build that runs past its
+            # bound skips the hosts after it (2026-12-10): each shares the app library's cold build, so the next one
+            # would run as long, and a gallery push step sat 37 min in these builds, silent, until the fleet's
+            # run-time limit killed it.
+            slow = None
             for product in dict.fromkeys(HEAVY_SCENES.values()):
+                if slow:
+                    errors.append(f"swift {product}: skipped: {slow}")
+                    continue
                 try:
                     with stages(f"swift_{product}"):
                         self.build_shell(cold=True, product=product)
                 except LookError as err:
                     errors.append(f"swift {product}: {err}")
+                    if " ran past " in str(err):
+                        slow = f"the {product} build ran past its bound"
         if web:
             try:
                 g = self.web
