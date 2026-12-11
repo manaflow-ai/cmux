@@ -3569,6 +3569,9 @@ jobs:
       - name: Validate every job packs by cores and RAM, signing included (WHOLE_MAC_CLAIM)
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_ci_no_whole_mac_claim.py
+      - name: Validate Sparkle delta signing uses a trusted signer
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_generate_stays_on_signer.py
 
       # PR-time twin of glaeda's runner-hook admission (Leo: "if it stops the nightly it should've stoped the merge"):
       # a job routed to the signer Macs that glaeda main would refuse at Set up runner fails here (cmux#63757's hedge).
