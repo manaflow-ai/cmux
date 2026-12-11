@@ -461,7 +461,7 @@ public final class DesktopWallpaperWatch {
     /// one with the key window). The screens and the appearance are read here; the pictures and
     /// the wallpaper store's index on `queue`.
     private static func readScreens(on queue: DispatchQueue, cache: DesktopStoreCache) async -> Readings {
-        guard let main = NSScreen.main ?? NSScreen.screens.first else { return Readings() }
+        guard let main = WindowlessScreen({ $0 }).value else { return Readings() }
         let dark = NSApp?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let mainID = displayID(main)
         let handles = NSScreen.screens.compactMap { screen in displayID(screen).map { ScreenHandle(screen: screen, id: $0) } }

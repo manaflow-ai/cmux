@@ -8,9 +8,9 @@ import Testing
 /// the search icon"): a tab's height, the tab icon's side at the tab icon's inset, and the text one tab gap after the
 /// icon. Helium's spacing between the toolbar buttons and its edge inset stay.
 @MainActor @Suite(.serialized) struct HeliumOmnibarLeadingTests {
-    /// Each built-in's tab height and tab icon side.
+    /// Each built-in's tab height and 45%-ink chip box side.
     nonisolated static let tabs: [DensityPreset: (height: CGFloat, icon: CGFloat)] =
-        [.ultraCompact: (24, 13), .compact: (28, 15), .cozy: (30, 16.5), .comfortable: (32, 18), .spacious: (36, 20)]
+        [.ultraCompact: (24, 15.0), .compact: (28, 17.0), .cozy: (30, 18.5), .comfortable: (32, 20.0), .spacious: (36, 22.0)]
 
     @Test(arguments: DensityPreset.allCases)
     func everyDensityKeepsTheTabsColumn(preset: DensityPreset) throws {
@@ -19,11 +19,11 @@ import Testing
             let t = CGFloat(preset.omnibarScaleFactor) // Default's omnibar spacing is Compact's
             func half(_ value: CGFloat) -> CGFloat { (value * 2).rounded() / 2 }
             let edge = half(2 * t)
-            // The chip is the icon's hover plate: Helium's icon view, with a whole count of points around the icon.
-            let view = min(half(25 * t), tab.height - 2 * edge)
+            // The chip is the icon's hover plate: the bar less its edge inset on each side, with a whole count of points around the icon.
+            let view = min(tab.height, max(tab.height - 2 * edge, tab.icon))
             let chip = tab.icon + (view - tab.icon).rounded(.down), plate = (chip - tab.icon) / 2
             #expect(OmnibarStyle.barHeight == tab.height && Metrics.tabHeight == tab.height, "\(preset): the bar is \(OmnibarStyle.barHeight) pt")
-            #expect(OmnibarStyle.iconSide == tab.icon && Metrics.tabIconSize == tab.icon, "\(preset): the icon is \(OmnibarStyle.iconSide) pt")
+            #expect(OmnibarStyle.iconSide == tab.icon, "\(preset): the icon is \(OmnibarStyle.iconSide) pt, want \(tab.icon)")
             #expect(OmnibarStyle.chipSize == chip, "\(preset): the chip is \(OmnibarStyle.chipSize) pt, want \(chip)")
             #expect(abs(OmnibarStyle.chipLeading + plate - Metrics.tabContentLeadingInset) <= 0.25,
                     "\(preset): the icon starts \(OmnibarStyle.chipLeading + plate) pt in, a tab's \(Metrics.tabContentLeadingInset)")

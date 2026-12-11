@@ -31,10 +31,17 @@ extension AddressBarView {
         let hidden = starButton.state == .hidden || state.phase == .editing
         // Annotate Page sits left of the star: on any web page, and hidden while you type, as the star.
         let annotateHidden = !annotatePageAvailable || state.phase == .editing
+        // The egress switch sits left of Annotate Page: in a Cloud browser tab, hidden while you type.
+        let egressHidden = egressButton.shown == nil || state.phase == .editing
+        // The zoom pill sits left of Annotate Page / Star whenever the page zoom is not 100%, hidden while you type.
+        let zoomHidden = !zoomButton.isZoomed || state.phase == .editing
         updateQuietIcons(fade: nil)
-        guard starButton.isHidden != hidden || annotateButton.isHidden != annotateHidden else { return }
+        guard starButton.isHidden != hidden || annotateButton.isHidden != annotateHidden
+            || egressButton.isHidden != egressHidden || zoomButton.isHidden != zoomHidden else { return }
         starButton.isHidden = hidden
         annotateButton.isHidden = annotateHidden
+        egressButton.isHidden = egressHidden
+        zoomButton.isHidden = zoomHidden
         updateBadgeSpace()
     }
 
@@ -50,5 +57,18 @@ extension AddressBarView {
     public var onAnnotatePage: (() -> Void)? {
         get { annotateButton.onPress }
         set { annotateButton.onPress = newValue }
+    }
+
+    /// Updates the omnibar zoom pill (`140%`), shown whenever zoom is not 100% and hidden while typing.
+    public func setZoom(_ zoom: Double) {
+        let wasZoomed = zoomButton.isZoomed
+        zoomButton.setZoom(zoom)
+        if wasZoomed != zoomButton.isZoomed { updateStarVisibility() }
+    }
+
+    /// The zoom pill was pressed; the argument is the pill itself (anchor for the Zoom popover).
+    public var onZoomPress: ((NSView) -> Void)? {
+        get { zoomButton.onPress }
+        set { zoomButton.onPress = newValue }
     }
 }

@@ -307,6 +307,8 @@ struct LinuxHost {
     daemon_unit: Option<&'static str>,
     /// That daemon is still up after `daemon shutdown`.
     survives_shutdown: bool,
+    /// `acpmux.service` is masked (`is-enabled` says `masked`).
+    masked: bool,
 }
 
 const LINGERING: LinuxHost = LinuxHost {
@@ -323,6 +325,7 @@ const LINGERING: LinuxHost = LinuxHost {
     need_reload: false,
     daemon_unit: None,
     survives_shutdown: false,
+    masked: false,
 };
 
 struct LinuxRun {
@@ -360,8 +363,9 @@ fn linux_restart_run(tag: &str, install: bool, host: LinuxHost) -> LinuxRun {
     fake(
         "systemctl",
         &format!(
-            "case \"$2\" in show-environment) {};; cat) test -f \"$HOME/.config/systemd/user/$3\";; is-active) {};; enable) {};; restart) {};; daemon-reload) {};; show) case \"$5\" in LoadState) echo not-found;; *) echo {};; esac;; *) exit 0;; esac",
+            "case \"$2\" in show-environment) {};; cat) test -f \"$HOME/.config/systemd/user/$3\";; is-enabled) {};; is-active) {};; enable) {};; restart) {};; daemon-reload) {};; show) case \"$5\" in LoadState) echo not-found;; *) echo {};; esac;; *) exit 0;; esac",
             code(host.manager),
+            if host.masked { "echo masked; exit 1" } else { "echo disabled; exit 1" },
             if host.active { "exit 0" } else { "exit 3" },
             code(host.enables),
             code(host.restarts),
@@ -454,8 +458,11 @@ fn linux_setup_installs_the_unit_and_hands_a_detached_daemon_to_it() {
             !c.starts_with("systemctl --user show")
                 && !c.starts_with("loginctl")
                 && *c != "acpmux --json daemon status"
+                // UNIT_MASKED's read: a masked unit stays masked.
+                && *c != "systemctl --user is-enabled acpmux.service"
         })
         .collect();
+    assert!(run.calls.iter().any(|c| c == "systemctl --user is-enabled acpmux.service"));
     assert_eq!(
         steps,
         [
@@ -727,4 +734,47 @@ fn a_restart_keeps_agents_and_falls_back_only_for_a_cli_without_the_flag() {
     // Any other failure (no daemon answered) is not retried.
     let down = "echo 'acpmux: runtime: daemon not running' >&2; exit 1";
     assert_eq!(remote_shutdown_calls("down", down), ["daemon shutdown --keep-agents --restart"]);
+}
+
+#[test]
+#[cfg(unix)]
+fn a_masked_unit_stays_masked_and_a_running_daemon_restarts_in_place() {
+    // A Linux host, 2026-12-08: the unit masked on purpose, the daemon started by a client.
+    let host = LinuxHost {
+        installed: true,
+        masked: true,
+        daemon_unit: Some("transcripts-index.service"),
+        ..LINGERING
+    };
+    for (tag, install) in [("masked-setup", true), ("masked-update", false)] {
+        let run = linux_restart_run(tag, install, host);
+        assert_eq!(run.code, Some(0), "{tag}: {}", run.err);
+        assert!(run.out.lines().any(|l| l == format!("{IN_PLACE}unitMasked")), "{}", run.out);
+        assert!(run.detached_start() && !run.started_by_systemd(), "{:?}", run.calls);
+        assert!(
+            !run.calls.iter().any(|c| c.starts_with("systemctl --user enable")
+                || c.starts_with("systemctl --user restart")
+                || c.starts_with("systemctl --user unmask")),
+            "{tag}: the masked unit is never enabled, restarted or unmasked: {:?}",
+            run.calls
+        );
+        assert!(!run.calls.iter().any(|c| c.starts_with("loginctl")), "{:?}", run.calls);
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_masked_unit_with_no_daemon_refuses_before_it_starts_one() {
+    let host = LinuxHost { installed: true, masked: true, ..LINGERING };
+    let run = linux_restart_run("masked-none", false, host);
+    assert_eq!(run.code, Some(3), "{}", run.err);
+    assert!(run.out.lines().any(|l| l == format!("{REFUSED}unitMasked")), "{}", run.out);
+    assert!(run.err.contains("masked"), "{}", run.err);
+    assert!(
+        !run.detached_start()
+            && !run.calls.iter().any(|c| c.starts_with("acpmux daemon shutdown")
+                || c.starts_with("systemctl --user enable")),
+        "{:?}",
+        run.calls
+    );
 }

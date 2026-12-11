@@ -22,7 +22,9 @@ SHA256_IMAGE = re.compile(r"^[^@\s]+@sha256:[0-9a-f]{64}$")
 # Blacksmith Linux size (an ephemeral VM, never a persistent runner).
 OVERFLOW_FAILOVER = re.compile(r"vars\.CI_CLOUD_OVERFLOW_SAVED && fromJSON\(vars\.RUNNER_POOLS\)\.linux(?:_\d+)? \|\| "
     # A fork pull request's branch of the one Linux label (scripts/ci/one_linux_label.py): fork runs only.
-    r"|github\.event\.pull_request\.head\.repo\.full_name != github\.repository && 'ubuntu-[^']+'")
+    r"|github\.event\.pull_request\.head\.repo\.full_name != github\.repository && 'ubuntu-[^']+'"
+    # The Linux overflow switch (#75392): another Linux label for the same runner, never a persistent one.
+    r"|vars\.CI_OVERFLOW_LINUX \|\| ")
 
 def workflow(name: str) -> dict:
     return yaml.load((WORKFLOWS / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
@@ -130,11 +132,10 @@ def test_dispatchable_jobs_with_external_credentials_use_environments() -> None:
             )
     assert checked >= 50, "dispatchable credential consumers were not comprehensively inspected"
 
+    # ci-macos.yml admission-placement and late-placement left with cmux#75170 (RFD 0106 steps 8-9).
     secretless_pr_jobs = (
         ("ci.yml", "changes", "ci-routing-agent", True),
-        ("ci-macos.yml", "admission-placement", "ci-routing-agent", True),
         ("ci-macos.yml", "macos-compile-admission", "ci-build-cache-reader", True),
-        ("ci-macos.yml", "late-placement", "ci-routing-agent", True),
         ("cmux-next.yml", "macos-placement", "ci-routing-agent", False),
         ("cmux-next.yml", "release-compile", "ci-build-cache-reader", False),
         ("test-ios.yml", "runner", "ci-routing-agent", True),
@@ -164,7 +165,8 @@ def test_cloud_dogfood_keeps_the_public_installer_out_of_the_secret_job() -> Non
     assert any("actions/upload-artifact@" in str(step.get("uses", "")) for step in smoke["steps"])
 
     assert workflow_jobs.resolve(installer).environment is None
-    assert installer.get("needs") == "public-installer-smoke"
+    # cmux#78543 (RFD 0284) adds the overlay job every scripts/ci reader needs; the installer still waits for the public smoke.
+    assert sorted(installer.get("needs") or []) == ["ci-infra-overlay", "public-installer-smoke"]
     assert (installer.get("permissions") or {}).get("attestations") == "read"
     assert not workflow_jobs.secret_names(installer)
     assert not re.search(r"vars\.(?!RUNNER_POOLS)", OVERFLOW_FAILOVER.sub("", runs_on_text(installer)))
@@ -199,6 +201,12 @@ def test_cloud_dogfood_keeps_the_public_installer_out_of_the_secret_job() -> Non
     ]
     assert len(secret_steps) == 1
     assert secret_steps[0].get("name") == "Journey"
+
+
+def test_cloud_dogfood_cli_passes_the_selected_team_scope() -> None:
+    journey = (ROOT / "scripts/cmux-next/cloud-vm-dogfood-journey.ts").read_text()
+    assert 'const cliTeam = sessionAuth?.team ?? (useService ? serviceTeam : "");' in journey
+    assert 'CMUX_VM_TEAM_ID: cliTeam' in journey
 
 
 def test_environment_secret_rollout_keeps_untrusted_jobs_secretless() -> None:
@@ -277,10 +285,30 @@ def test_vendored_stack_auth_records_origin_patch_and_license_status() -> None:
         assert f"`{changed}`" in text
 
 
+def test_ios_archives_hold_no_secret_and_the_signer_holds_sentry() -> None:
+    """The iOS archive jobs build a dispatched sha's code on a shared Mac with no environment: no secret reaches them.
+
+    Base run 48436483849 (2026-12-10): ios-cmux-testflight.yml's archive (and INTERNAL's, its twin) read the Sentry DSN
+    and auth token. The signer, behind the release environment, stamps the DSN and uploads the dSYMs instead.
+    """
+    for name in ("ios-cmux-testflight.yml", "ios-internal-nightly.yml", "ios-beta-testflight.yml"):
+        jobs = workflow(name)["jobs"]
+        archive = jobs["archive"]
+        assert not workflow_jobs.resolve(archive).environment, f"{name} archive must not name an environment"
+        assert "secrets." not in str(archive), f"{name} archive builds a dispatched sha's code and holds no secret"
+    for name in ("ios-cmux-testflight.yml", "ios-internal-nightly.yml"):
+        upload = workflow(name)["jobs"]["upload"]
+        assert environment_name(upload) == "release", f"{name} signer holds the release environment"
+        assert {"CMUX_IOS_SENTRY_DSN", "CMUX_IOS_SENTRY_AUTH_TOKEN"} <= workflow_jobs.secret_names(upload), (
+            f"{name} signer stamps the Sentry DSN and uploads the dSYMs"
+        )
+
+
 if __name__ == "__main__":
     test_secret_dispatch_jobs_use_branch_restricted_environments_and_ephemeral_runners()
     test_pull_request_target_jobs_never_receive_oidc()
     test_dispatchable_jobs_with_external_credentials_use_environments()
+    test_ios_archives_hold_no_secret_and_the_signer_holds_sentry()
     test_cloud_dogfood_keeps_the_public_installer_out_of_the_secret_job()
     test_environment_secret_rollout_keeps_untrusted_jobs_secretless()
     test_ci_and_deployment_container_images_are_digest_pinned()

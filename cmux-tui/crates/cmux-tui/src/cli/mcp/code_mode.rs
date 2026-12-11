@@ -15,6 +15,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::mem::ManuallyDrop;
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -189,6 +190,10 @@ pub(super) fn descriptors(tools: &[Value], computer_use_only: bool) -> Vec<Value
              {{workspace}}. Several opens with where: right share one column. To make an \
              existing column sticky: column_update {{screen, column, dock: true, edge}} \
              (column: its column_id in screen_layout_export).\n\
+             - render {{html, title?, id?}}: show a self-contained HTML page live as a card above \
+             your answer (inline styles/scripts, --cmux-* theme vars; add action buttons with \
+             <button data-cmux-run='...'> or <button data-cmux-open='...'> — cmux always confirms \
+             natively before running).\n\
              - workspace_status_set {{workspace, key, text}} (a sidebar status pill); \
              workspace_status_clear {{workspace, key}} removes it (an empty text leaves an empty \
              pill); \
@@ -646,6 +651,9 @@ fn exec_mode(
                     Request::Call { name, arguments } if name.as_str() == WRAP_UP => {
                         acpmux::acpmux_mcp::wrap_up_box(&Value::Object(arguments.clone()))
                     }
+                    Request::Call { name, arguments } if name.as_str() == super::render_tool::NAME => {
+                        super::render_tool::shown(arguments)
+                    }
                     _ => None,
                 };
                 let name = match &request {
@@ -966,6 +974,31 @@ fn block_end(text: &str, open: usize) -> Option<usize> {
     None
 }
 
+/// One script's engine. It is freed on drop unless its interrupt fired: QuickJS's error paths
+/// are not all sound when an interrupt lands inside a builtin (an interrupted
+/// `Array.prototype.find` frees an element twice, fixed upstream after the release rquickjs
+/// ships), and freeing such a runtime aborts the whole process in `JS_RunGC`
+/// (cmuxterm-hq#15405). A leaked engine costs at most its memory limit.
+struct Engine {
+    context: ManuallyDrop<Context>,
+    runtime: ManuallyDrop<Runtime>,
+    stopped: Arc<Mutex<bool>>,
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        if self.stopped.lock().map(|stopped| *stopped).unwrap_or(true) {
+            return;
+        }
+        // SAFETY: each field is dropped once, here, the context before its runtime, and the
+        // engine is not used afterwards.
+        unsafe {
+            ManuallyDrop::drop(&mut self.context);
+            ManuallyDrop::drop(&mut self.runtime);
+        }
+    }
+}
+
 /// Runs one script on this (the engine) thread.
 fn run_script(
     script: &str,
@@ -1006,6 +1039,12 @@ fn run_script(
         Ok(context) => context,
         Err(error) => return failed(format!("engine: {error}")),
     };
+    let engine = Engine {
+        context: ManuallyDrop::new(context),
+        runtime: ManuallyDrop::new(runtime),
+        stopped: stopped.clone(),
+    };
+    let (runtime, context) = (&*engine.runtime, &*engine.context);
     let mut workflow_poll: Option<Persistent<Function<'static>>> = None;
     let evaluated = context.with(|ctx| -> Result<(), String> {
         let native = Object::new(ctx.clone()).map_err(|e| e.to_string())?;

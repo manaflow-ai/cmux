@@ -36,11 +36,10 @@ public nonisolated struct PopupAnchor: Sendable, Equatable {
     /// - Parameters:
     ///   - rect: The control's rect.
     ///   - edge: The control edge the popup lines up with.
-    ///   - gap: The space between the control and the popup; `Metrics.space1` by default, the
-    ///     gap every sidebar popup kept.
+    ///   - gap: The space between the control and the popup; ``PopupPlacement/defaultGap`` by default.
     ///   - margin: The least space a card keeps from the screen's edges; `Metrics.space2` by default.
     @MainActor
-    public init(rect: CGRect, edge: Edge, gap: CGFloat = Metrics.space1, margin: CGFloat = Metrics.space2) {
+    public init(rect: CGRect, edge: Edge, gap: CGFloat = PopupPlacement.defaultGap, margin: CGFloat = Metrics.space2) {
         self.rect = rect
         self.edge = edge
         self.gap = gap

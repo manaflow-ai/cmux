@@ -31,11 +31,8 @@ WORKFLOWS_DIR = ROOT / ".github" / "workflows"
 CI_WORKFLOW = WORKFLOWS_DIR / "ci.yml"
 CI_GUARDS_WORKFLOW = WORKFLOWS_DIR / "ci-guards.yml"
 
-spec = importlib.util.spec_from_file_location("check_reusable_workflow_permissions", CHECKER)
-assert spec and spec.loader
-module = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = module
-spec.loader.exec_module(module)
+sys.path.insert(0, str(CHECKER.parent))
+import check_reusable_workflow_permissions as module  # noqa: E402
 
 # The manaflow-ai/cmux Actions setting "Workflow permissions" is "Read and write" (verified via
 # `gh api repos/manaflow-ai/cmux/actions/permissions/workflow` on 2026-09-08). It only matters for
@@ -610,11 +607,6 @@ def test_every_pull_request_head_runs_the_check_over_every_workflow() -> None:
     assert route.index("check_reusable_workflow_permissions.py --workflows-dir") < route.index("pr_router.py route")
 
 
-if __name__ == "__main__":
-    for name, value in sorted(globals().items()):
-        if name.startswith("test_") and callable(value):
-            value()
-    print("PASS: reusable workflow permission guard")
 
 
 GATE = ROOT / "scripts" / "cmux-next" / "prepush-gate.py"
@@ -685,3 +677,46 @@ def test_prepush_gate_refuses_a_push_that_adds_a_startup_failure() -> None:
     subprocess.run([*env_git, "add", "-A"], check=True)
     subprocess.run([*env_git, "commit", "-qm", "readme"], check=True)
     assert gate.reusable_perms_drift(repo, again, "HEAD") == []
+
+
+def test_prepush_gate_does_not_follow_workflow_symlinks() -> None:
+    """The permission verdict depends on committed blobs, never on a host file."""
+    gate = _gate()
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = Path(tmp) / "repo"
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        env_git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        workflows = repo / ".github" / "workflows"
+        workflows.mkdir(parents=True)
+        (workflows / "ordinary.yml").write_text("on: push\njobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true\n")
+        subprocess.run([*env_git, "add", "-A"], check=True)
+        subprocess.run([*env_git, "commit", "-qm", "base"], check=True)
+        base = subprocess.run([*env_git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+        outside = Path(tmp) / "outside.yml"
+        outside.write_text("on: push\njobs: {}\n")
+        (workflows / "linked.yml").symlink_to(outside)
+        subprocess.run([*env_git, "add", "-A"], check=True)
+        subprocess.run([*env_git, "commit", "-qm", "link"], check=True)
+        found = gate.reusable_perms_drift(repo, base, "HEAD")
+        assert any("linked.yml: workflow is not a regular file" in f for f in found), found
+        outside.write_text("not valid workflow YAML: [")
+        assert gate.reusable_perms_drift(repo, base, "HEAD") == found
+        (workflows / "linked.yml").unlink()
+        (workflows / "linked.yml").write_text("on: push\njobs: {}\n")
+        subprocess.run([*env_git, "add", "-A"], check=True)
+        subprocess.run([*env_git, "commit", "-qm", "replace link"], check=True)
+        assert gate.reusable_perms_drift(repo, base, "HEAD") == []
+
+
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
+    import unittest
+    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
+if __name__ == "__main__":
+    import unittest
+
+    unittest.main()

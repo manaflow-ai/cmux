@@ -43,7 +43,7 @@
   "appearance.wallpaperTint": true,
 
   // Floating glass panes; an icy-blue sidebar of cards.
-  "appearance.chromeStyle": "floating",
+  "appearance.chromeStyle": "shell",
   "appearance.sidebarSurface": "separate",
   "appearance.surfaces.sidebar.color": "#ebf6ff",
   "appearance.surfaces.sidebar.opacity": 0.62,

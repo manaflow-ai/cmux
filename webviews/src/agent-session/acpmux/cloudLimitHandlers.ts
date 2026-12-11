@@ -4,8 +4,7 @@
 import { callChipHost } from "./chips/host";
 import type { CloudLimit } from "./cloudLimit";
 import { cloudInference, type CloudInferenceStore } from "./cloudV2Inference";
-import { translate } from "./i18n";
-import { settingsLink } from "./links";
+import { settingsLink, openAppLink } from "./links";
 
 /// Where each of the card's own buttons goes: a page of Settings, opened by the app from the person's click on a
 /// link in this build's scheme (links.ts), as Set up Cloud does. Credits and the cap are on Settings > Accounts >
@@ -28,11 +27,7 @@ export type CloudLimitHandlers = {
   run(action: AppAction, limit: CloudLimit): Promise<{ changed?: boolean } | unknown>;
 };
 
-const openSettings = (action: AppAction) => {
-  const link = document.createElement("a");
-  link.href = settingsLink(CLOUD_LIMIT_SETTINGS[action]);
-  link.click();
-};
+const openSettings = (action: AppAction) => openAppLink(settingsLink(CLOUD_LIMIT_SETTINGS[action]));
 
 /// The app's own buttons. `store`: included inference as the page knows it (cloudV2Inference.ts); `openURL`: the
 /// host's way to open a web page (the sign-in pages' own).
@@ -60,9 +55,13 @@ export function cloudLimitAppHandlers(
         return { changed: true };
       }
       if (action === "buy-credits") {
-        const url = await store.checkout(limit.credits?.kind).catch(() => {
-          throw new Error(translate("cloudLimit.purchasesUnavailable"));
-        });
+        // The pack's payment page where the backend sells credits here; else the billing page, which has the
+        // packs and the plan (never a button that does nothing).
+        const url = limit.credits?.canBuy ? await store.checkout(limit.credits.kind).catch(() => undefined) : undefined;
+        if (!url) {
+          settings(action);
+          return {};
+        }
         openURL(url);
         return { changed: true };
       }
