@@ -135,7 +135,6 @@ python3 scripts/cmux-next/tests/test_hot_apply.py --shard 4/4
 python3 tests/test_app_symbol_map.py
 python3 tests/test_base_autofix_pushed_exports.py
 python3 tests/test_base_merge_warning.py
-python3 tests/test_base_red_excuse.py
 python3 tests/test_car_guards.py
 python3 tests/test_cargo_target_strip.py
 python3 tests/test_check_pool_whole_baseline.py

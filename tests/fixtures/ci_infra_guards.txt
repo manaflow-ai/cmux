@@ -45,6 +45,7 @@ tests/test_base_autofix_pushed_exports.py
 tests/test_base_coalesce_direct_push.py
 tests/test_base_coalesce_record_dir.py
 tests/test_base_merge_warning.py
+tests/test_base_red_excuse.py
 tests/test_base_red_excuse_gate_moved_need.py
 tests/test_base_red_excuse_property.py
 tests/test_base_red_fast_gates.py

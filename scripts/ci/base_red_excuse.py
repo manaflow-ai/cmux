@@ -660,9 +660,9 @@ def jobless_settled(found, state: tuple) -> bool:
 # Detector: cmux/tests/test_base_red_excuse_base_window.py (cmux-infra).
 BASE_WINDOW_ENV = "BASE_RED_EXCUSE_BASE_WINDOW"
 BASE_WINDOW_KEEP_SECONDS = 600
-BASE_WINDOW_ROUTE = re.compile(rf"{_SETTLED_REPO}/actions/workflows/(?P<workflow>[^/?]+)/runs\?branch=(?P<base>[^&]+)"
+BASE_WINDOW_ROUTE = re.compile(rf"^{_SETTLED_REPO}/actions/workflows/(?P<workflow>[^/?]+)/runs\?branch=(?P<base>[^&]+)"
                          r"&per_page=(?P<per_page>\d+)")
-BRANCH_COMPARE = re.compile(rf"{_SETTLED_REPO}/compare/(?P<base>[^.]+)\.\.\.(?P<sha>[0-9a-f]{{40}})(?:\?.*)?")
+BRANCH_COMPARE = re.compile(rf"^{_SETTLED_REPO}/compare/(?P<base>[^.]+)\.\.\.(?P<sha>[0-9a-f]{{40}})(?:\?.*)?")
 SHA40 = re.compile(r"[0-9a-f]{40}")
 
 
@@ -9268,7 +9268,7 @@ def compare_window(repo: str, base: str, name: str, head: tuple, head_view: Fail
 # sank the whole verdict, including the Skill policy reds that main shared. A unit stopped at its budget with under
 # a tenth of the budget in CPU is a hang, not a failure: a re-run says which (a PR that makes a test hang hangs
 # again, and the second red is judged as before: the land re-runs once). Any other red of the job keeps it a verdict.
-BUDGET_STOP = re.compile(r"##\[error\](?P<unit>.+?) ran past its (?P<budget>\d+) s budget and was stopped \(exit -?\d+\)")
+BUDGET_STOP = re.compile(r"##\[error\](?P<unit>(?:(?!##\[error\]).)+?) ran past its (?P<budget>\d+) s budget and was stopped \(exit -?\d+\)")
 UNIT_FAIL_ROW = re.compile(r"^\S+Z\s+FAIL\s+(?P<wall>[\d.]+) s\s+(?P<cpu>[\d.]+) s CPU\s+(?P<unit>.+?)\s*$", re.M)
 UNIT_FAIL_ANY = re.compile(r"^\S+Z\s+FAIL\s+[\d.]+ s\s+[\d.]+ s CPU\s", re.M)
 
@@ -9297,7 +9297,7 @@ def idle_budget_hang(log: str | None) -> str | None:
 # sank the whole verdict, including the Skill policy reds that main shared. A unit stopped at its budget with under
 # a tenth of the budget in CPU is a hang, not a failure: a re-run says which (a PR that makes a test hang hangs
 # again, and the second red is judged as before: the land re-runs once). Any other red of the job keeps it a verdict.
-BUDGET_STOP = re.compile(r"##\[error\](?P<unit>.+?) ran past its (?P<budget>\d+) s budget and was stopped \(exit -?\d+\)")
+BUDGET_STOP = re.compile(r"##\[error\](?P<unit>(?:(?!##\[error\]).)+?) ran past its (?P<budget>\d+) s budget and was stopped \(exit -?\d+\)")
 UNIT_FAIL_ROW = re.compile(r"^\S+Z\s+FAIL\s+(?P<wall>[\d.]+) s\s+(?P<cpu>[\d.]+) s CPU\s+(?P<unit>.+?)\s*$", re.M)
 UNIT_FAIL_ANY = re.compile(r"^\S+Z\s+FAIL\s+[\d.]+ s\s+[\d.]+ s CPU\s", re.M)
 
