@@ -1049,9 +1049,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         collectionView.delegate = self
         collectionView.selfSizingInvalidation = .enabledIncludingConstraints
         collectionView.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { [weak self] (_: ChatTranscriptCollectionView, _: UITraitCollection) in
-            self?.layout.forgetHeights()
-            self?.placeMeasure?.forget()
-            self?.environmentChanged()
+            guard let self else { return }
+            self.keepingReader {
+                self.layout.forgetHeights()
+                self.placeMeasure?.forget()
+                self.environmentChanged()
+            }
         }
         MemoryPressure.shared.register(self) { [weak self] in self?.relieveMemoryPressure() }
         // This list keeps the store's window while it shows it (`spillIfResting`); the store
@@ -1785,8 +1788,41 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         layout.columnCap = cap
         // On a screen narrower than the cap the column keeps its width: nothing to measure again.
         guard layout.columnWidth != width else { return }
-        layout.forgetHeights()
-        environmentChanged()
+        keepingReader {
+            layout.forgetHeights()
+            environmentChanged()
+        }
+    }
+
+    /// `devswitch.chat.relayoutHold` is `reader`: when every row is laid out again (a new text size,
+    /// a new width), the reader's first row is back where it was on screen once the rows are in at
+    /// their new heights. `none`: the reload holds the row it finds at the reader's offset after the
+    /// old heights were forgotten (`ChatTranscriptLayout.forgetHeights` puts every row back at its
+    /// estimate), which is another row, so the reader's own moved by what the rows above it were off.
+    static var holdsReaderOnRelayout: Bool {
+        #if DEBUG
+        if let bench = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_RELAYOUT_HOLD"] { return bench == "reader" }
+        #endif
+        return UserDefaults.standard.string(forKey: DevSwitches.key("chat.relayoutHold")) == "reader"
+    }
+
+    /// The reader's first row and where it is on screen, while `keepingReader` lays the rows out again.
+    private var heldReader: (id: String, y: CGFloat)?
+
+    /// Runs `relayout` (every row laid out again) and puts the reader's first row back where it was.
+    private func keepingReader(_ relayout: () -> Void) {
+        guard heldReader == nil, Self.holdsReaderOnRelayout, steady != nil, loaded, !surface.following,
+              let first = steadyAnchorRows().first else { return relayout() }
+        heldReader = (first.id, first.top - collectionView.contentOffset.y)
+        relayout()
+        if let held = heldReader, let top = layout.top(of: held.id) {
+            let off = top - held.y - collectionView.contentOffset.y
+            if abs(off) > 0.5 {
+                collectionView.contentOffset.y += off
+                ChatPerfSignal.count("chat.relayoutHeldPt", Double(abs(off)))
+            }
+        }
+        heldReader = nil
     }
 
     private func environmentChanged() {
@@ -1798,13 +1834,15 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // Native rows are laid out again for the new environment. Chosen before it is installed
         // (at an accessibility size no row is native any more), and with the rows whose cell type
         // the new environment changes (native to SwiftUI and back), which `reload` reloads.
-        let wereNative = shownIDs.filter { lookup.isNativeCandidate($0) }
-        lookup.layouts.environment = environment
-        steady?.reset()
-        shownTurns = [:]
-        forced.formUnion(wereNative)
-        forced.formUnion(lookup.shownNative.compactMap { id, native in native != lookup.isNativeCandidate(id) ? id : nil })
-        reload()
+        keepingReader {
+            let wereNative = shownIDs.filter { lookup.isNativeCandidate($0) }
+            lookup.layouts.environment = environment
+            steady?.reset()
+            shownTurns = [:]
+            forced.formUnion(wereNative)
+            forced.formUnion(lookup.shownNative.compactMap { id, native in native != lookup.isNativeCandidate(id) ? id : nil })
+            reload()
+        }
     }
 
     /// Whether the row is drawn natively (its layout can be made here).
@@ -2872,10 +2910,15 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             if opens, fromTop {
                 nearFrom = 0
                 (reachUp, reachDown) = (0, 2 * screen)
-            } else if !opens, !surface.following, let anchor = steadyAnchorRows().first, let at = flat.firstIndex(where: { $0.id == anchor.id }) {
-                let y = max(0, anchor.top - (collectionView.contentOffset.y + collectionView.adjustedContentInset.top))
-                nearFrom = at
-                (reachUp, reachDown) = (screen + y, 2 * screen - y)
+            } else if !opens, !surface.following {
+                let inset = collectionView.adjustedContentInset.top
+                let reader = heldReader.map { (id: $0.id, y: $0.y - inset) }
+                    ?? steadyAnchorRows().first.map { (id: $0.id, y: $0.top - collectionView.contentOffset.y - inset) }
+                if let reader, let at = flat.firstIndex(where: { $0.id == reader.id }) {
+                    let y = max(0, reader.y)
+                    nearFrom = at
+                    (reachUp, reachDown) = (screen + y, 2 * screen - y)
+                }
             }
             // By their estimates first: these are the layouts to make.
             around { at in

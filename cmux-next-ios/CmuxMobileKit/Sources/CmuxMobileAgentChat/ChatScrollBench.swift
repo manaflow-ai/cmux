@@ -292,6 +292,7 @@ final class ChatScrollBench: NSObject {
         var followBack = 0, followBackWorst = 0.0, followSmall = 0, followMid = 0, followLarge = 0
         var followMoved = 0.0, followGrew = 0.0
         var followBig: [[String: Any]] = []
+        var followBacks: [[String: Any]] = []
         /// The streaming answer's size in the store (UTF-8 bytes) when the step began, and the
         /// time on the wall then (`ChatFrameSampler` reads the step's samples by it).
         var bytesStart = 0
@@ -567,7 +568,7 @@ final class ChatScrollBench: NSObject {
         frameCounts[name, default: 0] += by
         if name.hasPrefix("chat.seed") || name.hasPrefix("chat.sized") || name.hasPrefix("chat.resized") || name.hasPrefix("chat.shift.")
             || name.hasPrefix("chat.late") || name.hasPrefix("chat.near") || name == "chat.forcedIn" || name == "chat.opens"
-            || name == "chat.measuredNow" || name == "chat.foldSpring" {
+            || name == "chat.measuredNow" || name == "chat.foldSpring" || name == "chat.relayoutHeldPt" || name == "chat.planted" {
             runCounts[String(name.dropFirst(5)), default: 0] += by
         }
         switch name {
@@ -1705,6 +1706,8 @@ final class ChatScrollBench: NSObject {
             "roomEdge": ChatListLength.glidesBack ? "glide" : "snap", "cellFit": ChatListEngine.fitsCell ? "cell" : "content", "openLand": ChatListEngine.landsOpenTogether ? "together" : "apart",
             "steer": Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_STEER"] ?? "") ?? 0,
             "lateRows": ChatTranscriptList.measuresNear ? "near" : "budget", "syncRows": ChatTranscriptList.steadySyncRows,
+            "discloseRows": ChatTranscriptList.springsDisclosedRows ? "spring" : "cut",
+            "relayoutHold": ChatTranscriptList.holdsReaderOnRelayout ? "reader" : "none",
             "systemReduceMotion": UIAccessibility.isReduceMotionEnabled,
             "truth": ChatShiftRecorder.isWanted,
         ]
@@ -1834,6 +1837,12 @@ final class ChatScrollBench: NSObject {
                 if moved > 0.5 {
                     stats.followBack += 1
                     stats.followBackWorst = max(stats.followBackWorst, moved)
+                    // The first ones, and what the list said in their frames.
+                    if stats.followBacks.count < 8 {
+                        stats.followBacks.append(["pt": num(moved, 1), "grewPt": num(Double(contentDelta), 1), "atMs": num((now - stepStart) * 1000, 0),
+                                                  "tail": rows.max { $0.frame.minY < $1.frame.minY }.flatMap { port.list?.row($0.id)?.costKind } ?? "?",
+                                                  "row": String(lowest.id.prefix(3)), "why": String(ChatShiftRecorder.recentCauses().prefix(160))])
+                    }
                 }
                 stats.followMoved += abs(moved)
                 stats.followGrew += Double(max(contentDelta, 0))
@@ -2041,6 +2050,7 @@ final class ChatScrollBench: NSObject {
                                         "to12": stats.followMid, "over12": stats.followLarge, "movedPt": num(stats.followMoved, 0),
                                         "grewPt": num(stats.followGrew, 0)]
             if !stats.followBig.isEmpty { moves["big"] = stats.followBig }
+            if !stats.followBacks.isEmpty { moves["backs"] = stats.followBacks }
             line["followMoves"] = moves
         }
         line["upS"] = [num(stats.upStart, 3), num(ProcessInfo.processInfo.systemUptime, 3)]
