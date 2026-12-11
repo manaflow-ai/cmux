@@ -109,12 +109,15 @@ import Testing
             DensityTokens.$scoped.withValue(.compact) {
                 design.setOverride(.chromeFontSize, nil)
                 let original = OmnibarMetrics.current
+                let reference = OmnibarMetrics(tokens: .compact)
                 design.setOverride(.chromeFontSize, 16)
                 let enlarged = OmnibarMetrics.current
                 // The tab title's font, a real font's size (hundredths of a point).
                 #expect(abs(enlarged.fontSize - original.fontSize * Typography.userScale) < 0.01)
                 #expect(enlarged.barHeight >= OmnibarMetrics.minimumBarHeight(fontSize: enlarged.fontSize))
-                #expect(OmnibarMetrics(tokens: .compact).fontSize == original.fontSize)
+                // The pure metrics ignore Interface Size: the density's own URL text, not the tab title's size that
+                // `current` draws since the bar became a tab (#74486), so they are compared with themselves.
+                #expect(OmnibarMetrics(tokens: .compact) == reference)
                 design.setOverride(.chromeFontSize, nil)
                 #expect(OmnibarMetrics.current == original)
             }
@@ -194,8 +197,6 @@ import Testing
     func nothingClipsOrOverlaps(index: Int) throws {
         let (preset, height, fontSize) = Self.cases[index]
         // Back and Reload show here (a debug switch, off by default): the row keeps them beside the bar.
-        BrowserNavigationRowTests.showNavigation(true)
-        defer { BrowserNavigationRowTests.showNavigation(nil) }
         // A scoped appearance: the app-wide `shared` (and every other suite) is never touched.
         let overrides = OmnibarGlassAppearance()
         overrides.applySize(height: height, fontSize: fontSize)

@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import fs from "node:fs";
 import path from "node:path";
 import { chromium, webkit, type BrowserType } from "playwright";
+import { PNG } from "pngjs";
 import { readWebThemeBootstrap } from "../dev-server/galleryHost";
 import { parseGhosttyTheme } from "../src/gallery/theme/ghostty";
 import { themeTokens, webThemePayload } from "../src/gallery/theme/web";
@@ -121,4 +122,53 @@ await requireBrowserLane("agent-pane-chromium-theme.test.ts", async () => {
       });
     });
   }
+
+  // A Chromium page in the app is see-through, and Chromium keeps the root background color a document
+  // reports before its first paint as the fill under the page, for the life of the tab. A chat or New Tab
+  // page first painted in an opaque window kept the opaque theme color there: a window picture picked
+  // later stayed hidden behind it, and a theme change left the old color wherever the document is clear.
+  // The page host marks the document first (WebTheme.seeThroughPageScript, PageChromiumDocumentScripts);
+  // with the mark the bootstrap paints the same page color as an image layer and the root color stays
+  // transparent, so there is no color for Chromium to keep.
+  describe("chromium: a see-through page (the page host's mark before the bootstrap)", () => {
+    /** The root's computed background and the pixels the root alone paints (the page's content hidden). */
+    const rootPaint = async (marked: boolean) => {
+      const browser = await chromium.launch({ headless: true });
+      try {
+        const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+        if (marked) await page.addInitScript({ content: newDocument("window.cmuxSeeThroughPage = true;") });
+        await page.addInitScript({ content: newDocument(readWebThemeBootstrap()) });
+        await page.addInitScript({ content: newDocument(applyScript) });
+        await page.goto(`http://127.0.0.1:${server!.port}/index.html`);
+        await page.waitForSelector(".acpmux-composer");
+        const computed = await page.evaluate(() => {
+          document.body.style.display = "none";
+          const root = getComputedStyle(document.documentElement);
+          return { color: root.backgroundColor, image: root.backgroundImage };
+        });
+        await page.evaluate(
+          () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        );
+        const png = PNG.sync.read(await page.screenshot({ clip: { x: 0, y: 0, width: 24, height: 24 } }));
+        const pixels = new Set<string>();
+        for (let i = 0; i < png.data.length; i += 4)
+          pixels.add(`rgb(${png.data[i]}, ${png.data[i + 1]}, ${png.data[i + 2]})`);
+        return { ...computed, pixels: [...pixels] };
+      } finally {
+        await browser.close();
+      }
+    };
+
+    test("paints the page color with no opaque root background color to report", async () => {
+      const plain = await rootPaint(false);
+      const seeThrough = await rootPaint(true);
+      // Without the mark (WebKit, the gallery): the root's own color, as before.
+      expect(plain.color).toMatch(/^rgb\(\d+, \d+, \d+\)$/);
+      expect(plain.pixels).toEqual([plain.color]);
+      // With it: a transparent root color, and the same pixels from the image layer.
+      expect(seeThrough.color).toBe("rgba(0, 0, 0, 0)");
+      expect(seeThrough.image).toContain("linear-gradient(");
+      expect(seeThrough.pixels).toEqual([plain.color]);
+    });
+  });
 });
