@@ -5700,8 +5700,7 @@ jobs:
           run-id: ${{ steps.source.outputs.language_packs_run || github.run_id }}
           github-token: ${{ steps.source.outputs.language_packs_run != '' && github.token || '' }}
 
-      - &x92b
-        name: Publish the language packs
+      - name: Publish the language packs
         if: needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.track == 'nightly-next' && steps.source.outputs.language_packs == 'true' && steps.recheck.outputs.already_published != 'true' && steps.gate.outputs.refused != 'true' && !env.LEFT_SLOT
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
