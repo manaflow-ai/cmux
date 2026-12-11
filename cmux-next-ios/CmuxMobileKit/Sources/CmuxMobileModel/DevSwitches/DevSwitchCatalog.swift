@@ -68,5 +68,6 @@ extension DevSwitches {
         .chiefTapbackRender,
         .workspacesPageReads,
         .resourcesDiskRead,
+        .tabsOverviewRest,
     ]
 }

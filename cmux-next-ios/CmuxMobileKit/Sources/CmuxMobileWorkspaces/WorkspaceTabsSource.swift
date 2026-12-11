@@ -366,6 +366,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
             MainActor.assumeIsolated {
                 guard let self, self.listGeneration == generation else { return }
                 self.listStale = true
+                #if DEBUG
+                WorkspacePageProbe.note("tabs.stale.list")
+                #endif
             }
             Task { @MainActor [weak self] in
                 guard let self, self.listGeneration == generation, self.listStale else { return }
@@ -424,7 +427,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
         }
         // The phone-side Screen Sharing tab (Open as Tab), after the Mac's tabs.
         if isScreenSharingTabListed { next.append(screenSharingKitTab) }
-        if next != listedTabs { listedTabs = next }
+        if next != listedTabs {
+            #if DEBUG
+            WorkspacePageProbe.changed(from: listedTabs, to: next, active: selectedTabID ?? openingTabID)
+            #endif
+            listedTabs = next
+        }
         if isSingleTab != (next.count == 1) { isSingleTab = next.count == 1 }
         if preparingCards { prepareTerminalCards(workspace.tabs) }
         noteUsage()
@@ -460,7 +468,12 @@ public final class WorkspaceTabsSource: TabsDataSource {
               let index = listedTabs.firstIndex(where: { $0.id == id }) else { return }
         let key = WorkspaceKey(macID: workspace.macID, title: workspace.title, directory: workspace.directory)
         let kit = trackTab(tab, key: key, in: workspace)
-        if listedTabs[index] != kit { listedTabs[index] = kit }
+        if listedTabs[index] != kit {
+            #if DEBUG
+            WorkspacePageProbe.changed(from: [listedTabs[index]], to: [kit], active: selectedTabID ?? openingTabID)
+            #endif
+            listedTabs[index] = kit
+        }
     }
 
     /// New terminal tabs' cards get their host before any card shows them
