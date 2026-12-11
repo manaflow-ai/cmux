@@ -9,6 +9,10 @@ CMUX_MOBILE_ACCESS_TOKEN(_FILE).
 A dev build also sets CMUX_BUILD_SPACE=dev:<slug> (sent as X-Cmux-Build-Space; the older
 CMUX_MOBILE_BUILD_SPACE still works). A malformed value stops the host at start.
 
+With CMUX_MOBILE_LOCAL_LINK=1 hostd also serves phones on this network with no account
+(port CMUX_MOBILE_LOCAL_PORT, default 7431; the ticket a phone scans is in
+<state dir>/local-link/ticket); with no token set it serves only them and needs no base URL or team.
+
   --print-device-id   print this Mac's device id and exit
   standby --bundle-id ID [--dir DIR]
                       the standby helper the app installs as a login item when the person turns on

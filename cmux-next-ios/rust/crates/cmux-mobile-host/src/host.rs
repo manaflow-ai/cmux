@@ -173,6 +173,28 @@ impl Stopped {
 /// Run until the process is stopped, reconnecting with backoff. Returns only when
 /// retrying cannot help ([`Stopped`]).
 pub async fn run(config: HostConfig) -> Result<Stopped> {
+    // Phones on this network, with or without an account (local_link.rs; CMUX_MOBILE_LOCAL_LINK=1).
+    let local = crate::local_link::from_env().map(|settings| {
+        crate::local_link::run(
+            crate::config::default_state_dir(),
+            settings,
+            config.device_name.clone(),
+            Arc::new(config.services.clone()),
+            config.session_exposure.clone(),
+        )
+    });
+    if config.local_only() {
+        tracing::info!("no account: serving only phones on this network");
+        local.context("local_only needs the local link")?.await?;
+        anyhow::bail!("local link stopped");
+    }
+    let _local = local.map(|serve| {
+        AbortTask(tokio::spawn(async move {
+            if let Err(error) = serve.await {
+                tracing::warn!(%error, "local link stopped");
+            }
+        }))
+    });
     run_with_changes(config, crate::netwatch::changes(), control::going_offline_requests()).await
 }
 

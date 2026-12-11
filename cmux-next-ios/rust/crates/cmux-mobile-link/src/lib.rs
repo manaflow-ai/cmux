@@ -11,6 +11,7 @@
 //!   trait, selected by [`TransportKind`].
 //! - [`hybrid`]: the phone's WebRTC media session beside a WireGuard link.
 //! - [`keepalive`]: the phone's one keepalive clock (Align Keepalives).
+//! - [`local`]: a link to a Mac on the same network with no account (a pairing ticket, TLS pinned to it).
 //! - [`link_stat`]: the phone's path report (`link_stat` on the signaling socket).
 //! - [`link_proof`]: what a transport change should move, measured on the link for the app's
 //!   latency records and the person's report.
@@ -27,6 +28,7 @@ pub mod link;
 pub mod link_proof;
 pub mod link_report;
 pub mod link_stat;
+pub mod local;
 pub mod media;
 mod send_queue;
 pub mod signaling;
