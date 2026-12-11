@@ -2158,8 +2158,10 @@ def seed_github_refs_wasm(tree: Path, run=subprocess.run) -> None:
         env = {**os.environ, **GITHUB_REFS_PROFILE, "CARGO_TARGET_DIR": str(target)}
         triple = "wasm32-unknown-unknown"
         if shutil.which("rustup"):
-            run(["rustup", "target", "add", triple], cwd=scratch, env=env, capture_output=True, text=True,
-                timeout=APPLY_SECONDS)
+            # The helper reads the installed list first: a target already there reaches no network.
+            helper = Path(__file__).resolve().parents[2] / "scripts/lib/rust-targets.sh"
+            run(["bash", "-c", 'source "$1" && ensure_rust_targets "$2"', "_", str(helper), triple],
+                cwd=scratch, env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
         done = run(["cargo", "build", "--manifest-path", str(scratch / "Cargo.toml"), "--release", "--target", triple],
                    cwd=scratch, env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
         if done.returncode != 0:
