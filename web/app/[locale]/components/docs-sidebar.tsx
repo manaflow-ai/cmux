@@ -27,7 +27,7 @@ function SidebarLink({
   onNavigate?: () => void;
   t: (key: string) => string;
 }) {
-  const active = docsChannelUrl("release", pathname) === docsChannelUrl("release", item.href);
+  const active = docsChannelUrl("release", pathname) === item.href;
   return (
     <ContentLocaleLink
       href={docsChannelUrl(channel, item.href)}

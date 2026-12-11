@@ -1,10 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { NextRequest } from "next/server";
-import { unstable_getResponseFromNextConfig } from "next/experimental/testing/server";
-import nextConfig from "../next.config";
 import middleware from "../proxy";
 import {
   docsLinkFallback,
@@ -14,49 +12,36 @@ import {
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const docsRoot = path.join(webRoot, "app/[locale]/(landing)/docs");
 
-function request(pathname: string) {
-  return middleware(new NextRequest(`https://cmux.com${pathname}`, {
-    headers: { host: "cmux.com" },
-  }));
+function locationFor(pathname: string): string | null {
+  const response = middleware(
+    new NextRequest(`https://cmux.com${pathname}`, {
+      headers: { host: "cmux.com" },
+    }),
+  );
+  return response.status === 307 ? response.headers.get("location") : null;
 }
 
-describe("published docs links after the NEXT cutover", () => {
+describe("docs links with no page", () => {
   test.each([
-    ["/docs/mobile", "/classic/docs/ios"],
-    ["/docs/mobile/?ref=whats-new", "/classic/docs/ios?ref=whats-new"],
-    ["/ja/docs/mobile", "/ja/classic/docs/ios"],
-  ])("cmux.com%s redirects to %s", (from, to) => {
-    const response = request(from);
-    expect(response.status).toBe(307);
-    expect(response.headers.get("location")).toBe(`https://cmux.com${to}`);
+    ["/docs/agents", "/docs/getting-started"],
+    ["/docs/agents/", "/docs/getting-started"],
+    ["/docs/cli", "/docs/api"],
+    ["/docs/mobile", "/docs/ios"],
+    ["/docs/next", "/docs/getting-started"],
+    ["/docs/next/agents", "/docs/getting-started"],
+    ["/docs/next/cli", "/docs/api"],
+    ["/docs/next/settings", "/docs/configuration"],
+  ])("cmux.com%s goes to %s", (from, to) => {
+    expect(locationFor(from)).toBe(`https://cmux.com${to}`);
   });
 
-  test.each([
-    ["/docs/agents", "/en/next/docs/agents"],
-    ["/docs/cli", "/en/next/docs/cli"],
-  ])("%s serves the NEXT page at %s", (from, to) => {
-    const response = request(from);
-    expect(response.status).toBe(200);
-    expect(response.headers.get("location")).toBeNull();
-    expect(new URL(response.headers.get("x-middleware-rewrite") ?? "").pathname).toBe(to);
-  });
+  test.each(["/docs/getting-started", "/docs/api", "/docs/ios", "/docs/agents/x", "/docs/nightly/next/agents"])(
+    "%s keeps the normal docs route",
+    (pathname) => {
+      expect(locationFor(pathname)).toBeNull();
+    },
+  );
 
-  test.each([
-    ["/docs/next", "/docs/nightly/next"],
-    ["/en/docs/next/agents", "/docs/nightly/next/agents"],
-    ["/docs/next/cli", "/docs/nightly/next/cli"],
-    ["/docs/next/settings", "/docs/nightly/next/settings"],
-  ])("%s keeps its nightly redirect to %s", async (from, to) => {
-    const response = await unstable_getResponseFromNextConfig({
-      url: `https://cmux.com${from}`,
-      nextConfig,
-    });
-    expect(response.status).toBe(307);
-    expect(response.headers.get("location")).toBe(`https://cmux.com${to}`);
-  });
-});
-
-describe("classic fallback targets", () => {
   test("every target is a docs page", () => {
     const sources = [...fixedDocsLinkFallbackPaths, "/docs/next", "/docs/next/cli", "/docs/next/remote"];
     for (const source of sources) {
@@ -68,10 +53,18 @@ describe("classic fallback targets", () => {
   });
 
   // A fallback must never shadow a real page: remove it when the page is added.
-  test("no fixed fallback path has a classic docs page", () => {
+  test("no fixed fallback path has a docs page", () => {
     for (const source of fixedDocsLinkFallbackPaths) {
       const dir = path.join(docsRoot, source.replace(/^\/docs\//u, ""));
       expect(existsSync(dir)).toBe(false);
     }
+  });
+
+  // When the cmux-next track reaches main, next.config.ts must redirect it
+  // (Next.js runs config redirects before this middleware), so its pages win.
+  test("a cmux-next docs track in the tree is redirected before the fallback", () => {
+    if (!existsSync(path.join(docsRoot, "next"))) return;
+    const config = readFileSync(path.join(webRoot, "next.config.ts"), "utf8");
+    expect(config).toContain('source: "/docs/next/:slug"');
   });
 });

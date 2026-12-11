@@ -55,12 +55,11 @@ describe("cmux-next docs", () => {
   test("keeps NEXT pages in the nightly channel", () => {
     expect(docsPathAvailableInChannel("nightly", "/docs/next/start")).toBe(true);
     expect(docsPathAvailableInChannel("release", "/docs/next/start")).toBe(false);
-    // cmux.com serves these classic docs under /classic once cmux NEXT is the root.
     expect(docsChannelUrl("nightly", "/docs/next/start")).toBe(
-      "/classic/docs/nightly/next/start",
+      "/docs/nightly/next/start",
     );
     expect(docsChannelUrl("release", "/docs/nightly/next/start")).toBe(
-      "/classic/docs/getting-started",
+      "/docs/getting-started",
     );
   });
 });

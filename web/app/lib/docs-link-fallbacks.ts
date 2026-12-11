@@ -1,8 +1,9 @@
 /**
  * Docs links that shipped in cmux What's New entries but have no page in the
- * Classic release docs: /docs/agents, /docs/cli and /docs/mobile were never
- * Classic page slugs. The fallbacks keep links from shipped builds working,
- * unless the requested path has a real page on the current site.
+ * release docs: /docs/agents, /docs/cli and /docs/mobile never existed, and the
+ * cmux-next track (/docs/next/<slug>) is not on main yet. The main site sends
+ * each one to the nearest live page so a click from a shipped build is not a
+ * 404.
  *
  * These are fallbacks, never overrides:
  * - tests/docs-link-fallbacks.test.ts fails when a docs page is added at one of
@@ -33,11 +34,6 @@ const nextTrackPattern = /^\/docs\/next(?:\/([^/]+))?$/u;
 /** The fixed paths, for the test that keeps them free of real pages. */
 export const fixedDocsLinkFallbackPaths = Object.keys(fixedFallbacks);
 
-/** A Classic fallback for an exact published docs path, without its locale or trailing slash. */
-export function fixedDocsLinkFallback(pathname: string): string | undefined {
-  return fixedFallbacks[pathname];
-}
-
 /**
  * The live page for a docs path that has none, or undefined for every other
  * path. A cmux-next page with no close release page goes to Getting Started,
@@ -45,7 +41,7 @@ export function fixedDocsLinkFallback(pathname: string): string | undefined {
  */
 export function docsLinkFallback(pathname: string): string | undefined {
   const path = pathname.length > 1 ? pathname.replace(/\/+$/u, "") : pathname;
-  const fixed = fixedDocsLinkFallback(path);
+  const fixed = fixedFallbacks[path];
   if (fixed) return fixed;
   const next = nextTrackPattern.exec(path);
   if (!next) return undefined;

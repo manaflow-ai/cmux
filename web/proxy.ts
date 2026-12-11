@@ -4,9 +4,10 @@ import { preferredLocaleFromAcceptLanguage } from "./i18n/accept-language";
 import { routing } from "./i18n/routing";
 import { isAgentPageVariantPath } from "./app/lib/agent-page-paths";
 import { isDocsPathname, isDocsZoneDeployment } from "./app/lib/docs-channel";
-import { docsLinkFallback } from "./app/lib/docs-link-fallbacks";
-import { nextEditionRoute, nextEditionLaunched } from "./app/lib/next-edition";
+import { docsLinkFallback, fixedDocsLinkFallbackPaths } from "./app/lib/docs-link-fallbacks";
+import { classicDocSlugs } from "./app/[locale]/components/docs-nav-items";
 import { nextDocSections } from "./data/next-docs/sections";
+import { nextEditionRoute, nextEditionLaunched } from "./app/lib/next-edition";
 import {
   fallbackContentRequestForPathname,
   featureWorkflowContentLocales,
@@ -39,7 +40,7 @@ export default function middleware(incomingRequest: NextRequest) {
     routing.locales,
     routing.defaultLocale,
   );
-  if ((edition.kind === "pass" || edition.kind === "rewrite") && edition.noindex) {
+  if (edition.kind !== "redirect" && edition.noindex) {
     response.headers.set("X-Robots-Tag", "noindex");
   }
   return response;
@@ -133,11 +134,22 @@ function routeRequest(incomingRequest: NextRequest) {
 
 /**
  * The cmux NEXT copy of the site (app/lib/next-edition.ts): /next/<path> serves
- * the shared page at <path> until launch, and after launch /next URLs redirect
- * and the root serves cmux NEXT's own pages.
+ * the shared page at <path> until launch. After launch / serves cmux NEXT's home,
+ * /classic serves classic cmux's, cmux NEXT's docs and pricing stay under /next,
+ * and every other URL is unchanged.
  */
-/** The slugs cmux NEXT has docs pages for; other /docs/<slug> links go to the classic docs. */
-const nextDocSlugs: ReadonlySet<string> = new Set(nextDocSections.flatMap((section) => section.slugs));
+/**
+ * Docs slugs only cmux NEXT has a page for: classic docs (and the fallbacks for links shipped
+ * classic builds carry) keep every slug they serve today.
+ */
+const nextOnlyDocSlugs: ReadonlySet<string> = (() => {
+  const classic = classicDocSlugs();
+  return new Set(
+    nextDocSections
+      .flatMap((section) => section.slugs)
+      .filter((slug) => !classic.has(slug) && !fixedDocsLinkFallbackPaths.includes(`/docs/${slug}`)),
+  );
+})();
 
 function handleNextEditionRoutes(
   request: NextRequest,
@@ -151,11 +163,8 @@ function handleNextEditionRoutes(
     routing.locales,
     routing.defaultLocale,
     nextEditionLaunched,
-    nextDocSlugs,
+    nextOnlyDocSlugs,
   );
-  // next.config.ts rewrites /classic/docs to the classic docs zone; locale handling belongs to
-  // that zone, as for /docs today.
-  if (edition.kind === "classic-docs") return NextResponse.next();
   if (edition.kind === "redirect") {
     // A plain URL: NextURL would put back the request's trailing slash.
     const url = new URL(request.url);
@@ -177,14 +186,20 @@ function handleNextEditionRoutes(
 
 /**
  * Whether the public site hands this docs path to the release/nightly docs
- * origin. After cmux NEXT launches, its own docs serve from this deployment
- * (handleNextEditionRoutes) instead.
+ * origin. After cmux NEXT launches, a docs page only cmux NEXT has goes to
+ * /next/docs (handleNextEditionRoutes) instead.
  */
 function servesFromReleaseDocsZone(pathname: string): boolean {
   return (
     !isDocsZoneDeployment() &&
     isDocsPathname(pathname) &&
-    nextEditionRoute(pathname, routing.locales, routing.defaultLocale).kind !== "rewrite"
+    nextEditionRoute(
+      pathname,
+      routing.locales,
+      routing.defaultLocale,
+      nextEditionLaunched,
+      nextOnlyDocSlugs,
+    ).kind === "pass"
   );
 }
 

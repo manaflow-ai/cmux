@@ -2,16 +2,16 @@ import { describe, expect, test } from "bun:test";
 import { nextDocPages } from "../data/next-docs/pages";
 import { nextDocSections, nextEditionDocHref } from "../data/next-docs/sections";
 
-describe("cmux NEXT docs at /docs (launched)", () => {
+describe("cmux NEXT docs at /next/docs", () => {
   test("every cmux-next page is in exactly one sidebar section", () => {
     const listed = nextDocSections.flatMap((section) => section.slugs);
     expect(new Set(listed).size).toBe(listed.length);
     expect([...listed].sort()).toEqual(nextDocPages.map((page) => page.slug).sort());
   });
 
-  test("pages link inside /docs", () => {
-    expect(nextEditionDocHref("getting-started")).toBe("/docs");
-    expect(nextEditionDocHref("layout")).toBe("/docs/layout");
+  test("pages link inside /next/docs", () => {
+    expect(nextEditionDocHref("getting-started")).toBe("/next/docs");
+    expect(nextEditionDocHref("layout")).toBe("/next/docs/layout");
   });
 
   test("the layout and notification pages lead the docs after Getting started", () => {

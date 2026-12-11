@@ -52,7 +52,7 @@ const WELCOME: Line[] = [
   [{ text: "    ::::", color: C[5] }],
   [{ text: "  ::", color: C[6] }],
   plain(""),
-  link("Docs", "https://cmux.com/docs"),
+  link("Docs", "https://cmux.com/next/docs"),
   link(
     "GitHub",
     "https://github.com/manaflow-ai/cmux (please leave a star ⭐)",

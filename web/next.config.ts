@@ -162,23 +162,6 @@ const nextConfig: NextConfig = {
           source: "/_docs-search/nightly/:path*",
           destination: `${nightlyDocsOrigin}/pagefind/:path*`,
         },
-        // Classic cmux's docs after launch: cmux.com/classic/docs is the classic docs zone, the
-        // same pages /docs served before cmux NEXT took the root (app/lib/next-edition.ts).
-        ...["", "/:locale"].flatMap((loc) => [
-          {
-            source: `${loc}/classic/docs/nightly`,
-            destination: `${nightlyDocsOrigin}${loc}/docs/getting-started`,
-          },
-          {
-            source: `${loc}/classic/docs/nightly/:path*`,
-            destination: `${nightlyDocsOrigin}${loc}/docs/:path*`,
-          },
-          { source: `${loc}/classic/docs`, destination: `${releaseDocsOrigin}${loc}/docs` },
-          {
-            source: `${loc}/classic/docs/:path*`,
-            destination: `${releaseDocsOrigin}${loc}/docs/:path*`,
-          },
-        ]),
         {
           source: "/docs/nightly",
           destination: `${nightlyDocsOrigin}/docs/getting-started`,

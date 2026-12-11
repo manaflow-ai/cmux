@@ -1,7 +1,7 @@
 import { routing } from "@/i18n/routing";
 import {
   classicEditionHref,
-  isClassicEditionPath,
+  isNextEditionPath,
   nextEditionHref,
   nextEditionLaunched,
 } from "@/app/lib/next-edition";
@@ -22,10 +22,10 @@ export interface SiteHrefs {
 
 /**
  * The header links for a page. Before launch, cmux NEXT's own pages (edition "next") link to
- * /next/..., and every other page is classic cmux at the root. After launch cmux NEXT is the root
- * and classic cmux lives under /classic: a page is classic when it says so or its path is under
- * /classic, and its home and docs links stay there; pricing, blog, community and the changelog
- * keep their root URLs (classicEditionHref). cmux NEXT's pricing is /next/pricing.
+ * /next/..., and every other page is classic cmux at the root. After launch only the home page
+ * changes hands: cmux NEXT's home is / and its other pages stay under /next (/next/docs,
+ * /next/pricing); classic cmux's home is /classic and every other classic page keeps its root URL.
+ * A page without its own edition is cmux NEXT's only at / or under /next.
  *
  * @param edition the page's own copy, when it has one.
  * @param pathname the page's path without its locale, for shared pages.
@@ -36,7 +36,7 @@ export function siteHrefs(
   launched: boolean = nextEditionLaunched,
 ): SiteHrefs {
   const resolved: SiteEdition =
-    edition ?? (launched && !isClassicEditionPath(pathname, launched) ? "next" : "classic");
+    edition ?? (isNextEditionPath(pathname, launched) ? "next" : "classic");
   if (resolved === "next") {
     return {
       edition: "next",

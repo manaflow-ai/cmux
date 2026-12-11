@@ -128,9 +128,9 @@ describe("nightly and NEXT landing pages", () => {
       expect(html).toContain(entry.q.replace(/'/g, "&#x27;"));
     }
     // The FAQ and docs links stay in the cmux NEXT copy of the site.
-    // cmux NEXT is the root site now, so its docs live at /docs.
-    expect(html).toContain('href="/docs"');
-    expect(html).toContain('href="/docs/layout"');
+    // /docs stays classic cmux's after launch, so cmux NEXT's docs keep /next/docs.
+    expect(html).toContain('href="/next/docs"');
+    expect(html).toContain('href="/next/docs/layout"');
     expect(html).toContain('"@type":"FAQPage"');
   });
 
