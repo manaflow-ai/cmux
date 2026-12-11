@@ -9,7 +9,7 @@ import type { AcpmuxUsageLimits } from "../../agent-session/acpmux/model";
 import type { InferenceTiers } from "../../agent-session/acpmux/inferenceConsent";
 import type { GhosttyTheme } from "../../theme/ghosttyTheme";
 import type { WorktreeRecipe } from "../../worktreeRecipe";
-import type { AccountFamily, AccountRowWire, SignInFinishWire, SignInStartWire } from "../shared/signIn/accountSignIn";
+import type { AccountRowWire, SignInFamily, SignInFinishWire, SignInStartWire } from "../shared/signIn/accountSignIn";
 import { OWNER_SENTENCE } from "../shared/userMessage";
 
 /** A museum search result (cmux.settings.art.search); thumbnail at `museum/<key>`. */
@@ -1166,7 +1166,7 @@ export type AccountsRun = {
   /** In-place sign-in gestures (ACCOUNT_ACTIONS): login, pasted code, new account's family. */
   loginId?: string;
   code?: string;
-  family?: AccountFamily;
+  family?: SignInFamily;
 };
 
 /** Answer of `cmux.settings.accounts.run`. A sign-in gesture adds `signIn` (start), `finished` (finish), `reason` (refusal, SignInFailure). */
