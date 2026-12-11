@@ -717,6 +717,7 @@ describe("the reader's place", () => {
     rig.engine.listen({ rested: (place) => places.push(place) });
     rig.render();
     rig.scroll(-500);
+    rig.scroll(-500);
     expect(places).toEqual([]);
 
     rig.engine.destroy();
