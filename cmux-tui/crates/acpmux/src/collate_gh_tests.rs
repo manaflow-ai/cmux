@@ -118,6 +118,19 @@ fn an_included_response_splits_into_status_etag_and_body() {
 }
 
 #[test]
+fn truncated_included_responses_return_none_without_indexing() {
+    for out in [
+        &b""[..],
+        &b"HTTP/"[..],
+        &b"HTTP/2.0"[..],
+        &b"HTTP/2.0 200 OK"[..],
+        &b"HTTP/2.0 200 OK\nEtag: \"abc\"\n"[..],
+    ] {
+        assert!(split_included(out).is_none(), "{out:?}");
+    }
+}
+
+#[test]
 fn revalidating_args_go_right_after_api() {
     let a = revalidating_args(&words("api repos/o/r --jq .x"), Some("\"e\""));
     assert_eq!(a, vec!["api", "-i", "-H", "If-None-Match: \"e\"", "repos/o/r", "--jq", ".x"]);
