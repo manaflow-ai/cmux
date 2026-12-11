@@ -96,6 +96,9 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
     /// Attaches answered with an error before one is served (a timed-out or refused attach).
     refuseAttaches: 0,
     attaches: 0,
+    /// A daemon just restarted at load (12-08: exit 72, "run no task for too long"): its list lacks
+    /// the chat and its attach answers `no_session` until the chat is restored.
+    chatMissing: false,
   };
   const sockets = new Set<ServerWebSocket<unknown>>();
 
@@ -104,7 +107,10 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
       case "initialize":
         return { protocolVersion: 1, _meta: { acpmux: { origin: "local", extensions: [], operations: [] } } };
       case "_acpmux/watch":
-        return { sessions: [session] };
+        return { sessions: knobs.chatMissing ? [] : [session] };
+      case "_acpmux/sessions":
+      case "_acpmux/list":
+        return { sessions: knobs.chatMissing ? [] : [session] };
       case "_acpmux/attach":
         return { session, lastSeq: steps.length, events };
       case "_acpmux/events":
@@ -139,6 +145,10 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
           };
           if (message.method === "_acpmux/attach") {
             knobs.attaches += 1;
+            if (knobs.chatMissing) {
+              reply({ error: { code: -32602, message: "no such session", data: { reason: "no_session" } } });
+              return;
+            }
             const refuse = knobs.refuseAttaches > 0;
             if (refuse) knobs.refuseAttaches -= 1;
             setTimeout(
@@ -177,6 +187,7 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
     knobs.eventsDelayMs = 0;
     knobs.refuseAttaches = 0;
     knobs.attaches = 0;
+    knobs.chatMissing = false;
   });
 
   const goto = async (): Promise<Page> => {
@@ -249,6 +260,30 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
     dropSockets();
     for (let n = 0; n < 400 && knobs.attaches < before + 2; n += 1) await Bun.sleep(50);
     await Bun.sleep(2_500);
+    await showsSubagent(page);
+    expect(await parentFrames(page)).toEqual([]);
+    await page.close();
+  });
+
+  test("the daemon restarts at load and the chat is missing for a while: the pane comes back on its subagent", async () => {
+    const page = await goto();
+    await revealAndWatch(page);
+    await showsSubagent(page);
+    knobs.chatMissing = true;
+    const before = knobs.attaches;
+    dropSockets();
+    for (let n = 0; n < 400 && knobs.attaches === before; n += 1) await Bun.sleep(50);
+    // The page read the chat as missing; the restored daemon lists it again and says so.
+    await Bun.sleep(1_500);
+    const missingTimeAttaches = knobs.attaches;
+    knobs.chatMissing = false;
+    for (const ws of sockets)
+      ws.send(
+        JSON.stringify({ jsonrpc: "2.0", method: "_acpmux/session_changed", params: { kind: "updated", session } }),
+      );
+    for (let n = 0; n < 200 && knobs.attaches === missingTimeAttaches; n += 1) await Bun.sleep(50);
+    await Bun.sleep(1_500);
+    expect(knobs.attaches).toBeGreaterThan(missingTimeAttaches);
     await showsSubagent(page);
     expect(await parentFrames(page)).toEqual([]);
     await page.close();

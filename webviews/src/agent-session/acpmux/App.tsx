@@ -6386,7 +6386,10 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   useShownSubagent(
     callNative,
     ownSubagentPane,
-    subagentView,
+    // The subagent the pane waits to show again counts as shown: a chat that left and came back at
+    // load never tells the app this tab shows the chat (AgentPaneModel shownSubagent), so a page
+    // built again later still opens on the subagent.
+    subagentView ?? (ownSubagentPane ? requestedSubagent : undefined),
     shownSubagentTitle,
     shownFacts,
     subagentRowMark(shownAgent, chatMark, senderBadge),
