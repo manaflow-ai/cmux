@@ -97,24 +97,39 @@ impl PromptDedupeIndex {
         let mut seen_prompts = HashSet::new();
         let mut seen_turns = HashSet::new();
         let mut selected = HashSet::new();
-        let mut inspect = VecDeque::new();
+        let mut direct = HashSet::new();
 
         while let Some(id) = prompts.pop_front() {
             if !seen_prompts.insert(id.clone()) {
                 continue;
             }
             for seq in self.by_prompt.get(&id).into_iter().flatten() {
-                add_record(&mut selected, &mut inspect, *seq);
+                self.seed_direct(
+                    *seq,
+                    &mut selected,
+                    &mut direct,
+                    &mut turns,
+                    &mut prompts,
+                    &mut seen_turns,
+                );
             }
             for seq in self.by_name.get(&id).into_iter().flatten() {
-                add_record(&mut selected, &mut inspect, *seq);
+                self.seed_direct(
+                    *seq,
+                    &mut selected,
+                    &mut direct,
+                    &mut turns,
+                    &mut prompts,
+                    &mut seen_turns,
+                );
             }
-            self.expand_records(&mut inspect, &mut turns, &mut prompts, &mut seen_turns);
-            while let Some(id) = turns.pop_front() {
-                for seq in self.by_turn.get(&id).into_iter().flatten() {
-                    add_record(&mut selected, &mut inspect, *seq);
+            // A turn is part of the prompt's history, but records reached through that turn do
+            // not expose other prompts' digest keys. This avoids a shared turn becoming a
+            // transitive graph walk across unrelated prompt histories.
+            while let Some(turn_id) = turns.pop_front() {
+                for seq in self.by_turn.get(&turn_id).into_iter().flatten() {
+                    selected.insert(*seq);
                 }
-                self.expand_records(&mut inspect, &mut turns, &mut prompts, &mut seen_turns);
             }
         }
         let mut records: Vec<EventRecord> = selected
@@ -127,32 +142,89 @@ impl PromptDedupeIndex {
         records
     }
 
-    fn expand_records(
+    fn seed_direct(
         &self,
-        inspect: &mut VecDeque<u64>,
+        seq: u64,
+        selected: &mut HashSet<u64>,
+        direct: &mut HashSet<u64>,
         turns: &mut VecDeque<String>,
         prompts: &mut VecDeque<String>,
         seen_turns: &mut HashSet<String>,
     ) {
-        while let Some(seq) = inspect.pop_front() {
-            let Some(record) = self.records.get(&seq) else { continue };
-            for key in ["turnId", "joinedTurnId"] {
-                if let Some(id) = record.msg.get(key).and_then(Value::as_str)
-                    && seen_turns.insert(id.to_owned())
-                {
-                    turns.push_back(id.to_owned());
-                }
+        selected.insert(seq);
+        if !direct.insert(seq) {
+            return;
+        }
+        let Some(record) = self.records.get(&seq) else { return };
+        for key in ["turnId", "joinedTurnId"] {
+            if let Some(id) = record.msg.get(key).and_then(Value::as_str)
+                && seen_turns.insert(id.to_owned())
+            {
+                turns.push_back(id.to_owned());
             }
-            if let Some(id) = record.msg.get("digestPromptId").and_then(Value::as_str) {
-                prompts.push_back(id.to_owned());
-            }
+        }
+        // Only a direct record may name the digest prompt whose history belongs to this lookup.
+        if let Some(id) = record.msg.get("digestPromptId").and_then(Value::as_str) {
+            prompts.push_back(id.to_owned());
         }
     }
 }
 
-fn add_record(selected: &mut HashSet<u64>, inspect: &mut VecDeque<u64>, seq: u64) {
-    if selected.insert(seq) {
-        inspect.push_back(seq);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(seq: u64, kind: &str, msg: Value) -> EventRecord {
+        EventRecord {
+            seq,
+            at: 0,
+            dir: "mux".to_owned(),
+            kind: kind.to_owned(),
+            msg,
+            host_seq: None,
+        }
+    }
+
+    #[test]
+    fn records_for_ignores_unrelated_stops_and_shared_turn_digest_keys() {
+        let mut index = PromptDedupeIndex::default();
+        index.observe(&record(
+            1,
+            "user_message",
+            json!({"promptId": "prompt-a", "turnId": "turn-a"}),
+        ));
+        index.observe(&record(
+            2,
+            "turn_stop_requested",
+            json!({"promptId": "prompt-a", "turnId": "turn-a"}),
+        ));
+        index.observe(&record(
+            3,
+            "turn_stop_requested",
+            json!({"promptId": "unrelated", "turnId": "turn-unrelated"}),
+        ));
+        index.observe(&record(
+            4,
+            "user_message",
+            json!({
+                "promptId": "prompt-b",
+                "turnId": "turn-a",
+                "digestPromptId": "prompt-c"
+            }),
+        ));
+        index.observe(&record(
+            5,
+            "turn_result",
+            json!({"promptId": "prompt-c", "turnId": "turn-c", "status": "completed"}),
+        ));
+
+        let records = index.records_for(
+            "prompt-a",
+            &["turn_stop_requested", "turn_result", "user_message"],
+        );
+        let seqs: Vec<u64> = records.into_iter().map(|record| record.seq).collect();
+        assert_eq!(seqs, vec![1, 2, 4]);
     }
 }
 
