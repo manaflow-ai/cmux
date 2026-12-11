@@ -36,6 +36,8 @@ import unittest
 import yaml
 from pathlib import Path
 
+from workflow_jobs import without_ci_infra_overlay
+
 ROOT = Path(__file__).resolve().parents[1]
 HEAVY_CRATES = ("cmux-tui", "cmux-tui-core", "acpmux")
 
@@ -186,13 +188,15 @@ class ChannelOnlyThinTest(unittest.TestCase):
             self.assertIn("needs.plan.outputs.from_run != ''", job["if"])
             self.assertIn(f"needs.{twin} != ''", job["if"])
             self.assertIn("github.event_name == 'push'", job["if"])
-            run_ids = [step["with"].get("run-id") for step in job["steps"]
-                       if "download-artifact" in str(step.get("uses", ""))]
+            # The thin binaries' download, not the ci-infra overlay's lay step (RFD 0284), which reads this
+            # run's own ci-infra-overlay-* artifact.
+            downloads = [step for step in without_ci_infra_overlay(job["steps"])
+                         if "download-artifact" in str(step.get("uses", ""))]
+            run_ids = [step["with"].get("run-id") for step in downloads]
             self.assertEqual(run_ids, ["${{ needs.plan.outputs.from_run || needs.%s || %sgithub.run_id }}" % (twin, own)])
             # This run's own artifacts take no token (the runtime service, not REST: run 45730730942);
             # the merged PR head's or the twin's run takes the App token.
-            tokens = [step["with"].get("github-token") for step in job["steps"]
-                      if "download-artifact" in str(step.get("uses", ""))]
+            tokens = [step["with"].get("github-token") for step in downloads]
             self.assertEqual(tokens, ["${{ (needs.plan.outputs.from_run != '' || needs.%s != '') && steps.app.outputs.token || '' }}" % twin])
         both = jobs["point-linux"]
         self.assertIn("build-x86_64", both["needs"])
