@@ -1,0 +1,225 @@
+{
+  "kind": "timeline_event",
+  "version": 1,
+  "description": "One step of a verbose session timeline, from the phone or the Mac's phone host. Accepted only from an account whose verified email is at manaflow.ai (telemetry.ts timelineAllowed). Fixed words, numbers and flags only: never a workspace name, path, chat or terminal content, key or token. Ids are SHA-256 prefixes (trace, peer, mac), random per session (launch, link_id) or the service's own request id.",
+  "fields": {
+    "side": {
+      "type": "code",
+      "values": [
+        "phone",
+        "mac"
+      ]
+    },
+    "area": {
+      "type": "code",
+      "values": [
+        "app",
+        "net",
+        "signal",
+        "dial",
+        "link",
+        "channel",
+        "request",
+        "list",
+        "ui",
+        "backend",
+        "traffic",
+        "hub",
+        "meta"
+      ]
+    },
+    "name": {
+      "type": "code"
+    },
+    "seq": {
+      "type": "number"
+    },
+    "t_ms": {
+      "type": "number"
+    },
+    "launch": {
+      "type": "code"
+    },
+    "trace": {
+      "type": "code"
+    },
+    "peer": {
+      "type": "code"
+    },
+    "mac": {
+      "type": "code"
+    },
+    "link_id": {
+      "type": "code"
+    },
+    "outcome": {
+      "type": "code",
+      "values": [
+        "info",
+        "success",
+        "failure"
+      ]
+    },
+    "reason": {
+      "type": "code"
+    },
+    "error_code": {
+      "type": "code"
+    },
+    "reason_code": {
+      "type": "code"
+    },
+    "state": {
+      "type": "code"
+    },
+    "phase": {
+      "type": "code"
+    },
+    "from": {
+      "type": "code"
+    },
+    "to": {
+      "type": "code"
+    },
+    "rule": {
+      "type": "code"
+    },
+    "trigger": {
+      "type": "code"
+    },
+    "path": {
+      "type": "code",
+      "values": [
+        "direct",
+        "lan",
+        "tailnet",
+        "turn",
+        "turn_tls",
+        "relay",
+        "none",
+        "unknown"
+      ]
+    },
+    "network": {
+      "type": "code",
+      "values": [
+        "wifi",
+        "cellular",
+        "wired",
+        "other",
+        "none"
+      ]
+    },
+    "transport": {
+      "type": "code",
+      "values": [
+        "wireguard",
+        "webrtc",
+        "tailscale",
+        "websocket",
+        "unknown"
+      ]
+    },
+    "route": {
+      "type": "code"
+    },
+    "service": {
+      "type": "code"
+    },
+    "lane": {
+      "type": "code",
+      "values": [
+        "bulk",
+        "input",
+        "unknown"
+      ]
+    },
+    "op": {
+      "type": "code"
+    },
+    "request_id": {
+      "type": "code"
+    },
+    "ms": {
+      "type": "number"
+    },
+    "queued_ms": {
+      "type": "number"
+    },
+    "first_byte_ms": {
+      "type": "number"
+    },
+    "ttfb_ms": {
+      "type": "number"
+    },
+    "rtt_ms": {
+      "type": "number"
+    },
+    "retry_in_ms": {
+      "type": "number"
+    },
+    "bytes": {
+      "type": "number"
+    },
+    "bytes_in": {
+      "type": "number"
+    },
+    "bytes_out": {
+      "type": "number"
+    },
+    "wire_bytes": {
+      "type": "number"
+    },
+    "rows": {
+      "type": "number"
+    },
+    "page": {
+      "type": "number"
+    },
+    "pages": {
+      "type": "number"
+    },
+    "total_rows": {
+      "type": "number"
+    },
+    "rows_per_s": {
+      "type": "number"
+    },
+    "attempt": {
+      "type": "number"
+    },
+    "status": {
+      "type": "number"
+    },
+    "channel": {
+      "type": "number"
+    },
+    "count": {
+      "type": "number"
+    },
+    "dropped": {
+      "type": "number"
+    },
+    "max_ms": {
+      "type": "number"
+    },
+    "vpn": {
+      "type": "flag"
+    },
+    "expensive": {
+      "type": "flag"
+    },
+    "constrained": {
+      "type": "flag"
+    },
+    "resumed": {
+      "type": "flag"
+    },
+    "own_stream": {
+      "type": "flag"
+    },
+    "ok": {
+      "type": "flag"
+    }
+  }
+}
