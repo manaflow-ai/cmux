@@ -11,7 +11,7 @@ import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Input } from "../../../ui/Input";
 import { AgentMark } from "../../../agent-session/shared/AgentMark";
-import { useStore } from "../context";
+import { useCardMemory, useStore } from "../context";
 import { Switch } from "../editors/ToggleEditor";
 import type { AgentSkillRow, AgentSkillsRun, AgentSkillsState } from "../ops";
 import { t } from "../strings";
@@ -243,7 +243,7 @@ function SkillRow({
 
 export function AgentSkillsCard() {
   const store = useStore();
-  const [state, setState] = useState<AgentSkillsState | null>(null);
+  const [state, setState] = useCardMemory<AgentSkillsState>("agentSkills");
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState("");
   const refresh = useCallback(async () => {

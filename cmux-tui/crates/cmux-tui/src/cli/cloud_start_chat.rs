@@ -199,12 +199,23 @@ pub(super) enum Parsed {
     Run(Box<Request>),
 }
 
+/// Cloud v1 is off: Cloud is cloud-ts (2026-12-04). `cloud start-chat` and the direct `cloud resume-machine` make and
+/// wake no machine.
+pub(in crate::cli) const CLOUD_V1_OFF: bool = !cfg!(test); // this crate's own tests still run the kept code
+
 /// `Some(exit code)` when `args` is `cloud start-chat …`.
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let (mut global, command_args) = super::parse_globals(args).ok()?;
     let [cloud, verb, rest @ ..] = command_args.as_slice() else { return None };
     if cloud != "cloud" || verb != "start-chat" {
         return None;
+    }
+    // Cloud v1 is off: Cloud is cloud-ts (2026-12-04).
+    if CLOUD_V1_OFF {
+        eprintln!(
+            "cmux cloud start-chat is not available: start a Cloud chat from the chat composer"
+        );
+        return Some(1);
     }
     if let Some(code) = fault::run_if_requested(&global, rest) {
         return Some(code);
@@ -1558,7 +1569,7 @@ fn machine_gone(error: &Value) -> bool {
 
 fn run_once(runner: &mut dyn Runner, request: &Request) -> Outcome {
     let deadline = Deadline::of(request, runner.now());
-    let mut progress = Progress::default();
+    let (mut progress, began) = (Progress::default(), stage_marks::Began::now());
     let mut timed = Timed::new(runner);
     let mut outcome = steps(&mut timed, request, deadline, &mut progress);
     // Rollback follows a definitive refusal. Its receipt must survive a deadline crossed
@@ -1596,16 +1607,7 @@ fn run_once(runner: &mut dyn Runner, request: &Request) -> Outcome {
     // The stage trace (cmuxterm-hq#7415): each step's start and length, on a reply and on a failure alike.
     let stages = timed.stages();
     match &mut outcome {
-        Outcome::Done(answer) => {
-            // The named marks, as cloud-journey.ts names them (start_stages.rs); `reply` once a turn's end was read.
-            let mut marks = super::start_stages::chat(&stages, &timed.marks, answer);
-            let now = timed.now();
-            if answer.get("turn").is_some() || answer.get("reply").is_some() {
-                marks.mark("reply", now);
-            }
-            answer.set("stages", marks.finish(now));
-            answer.set("stages_ms", stages);
-        }
+        Outcome::Done(answer) => stage_marks::finish(&mut timed, request, answer, stages, &began),
         Outcome::Failed { error, .. } => {
             if let Some(details) = error.get_mut("details").and_then(Value::as_object_mut) {
                 details.insert("stages_ms".to_owned(), stages);
@@ -2192,7 +2194,12 @@ fn send_prompt(
                     }
                 }
             }
-            Err(link_wait::SendFailure::NotSent(_)) => progress.sending = false,
+            // Why the link did not take it, in the answer (cmux#73990: every Cloud start's link send was refused and
+            // nothing said why; the exec route then cost 2-12 s more).
+            Err(link_wait::SendFailure::NotSent(reason)) => {
+                answer.set("link_unsent", json!(super::wire::sanitize_remote_text(&reason)));
+                progress.sending = false;
+            }
         }
     }
     // Settings the link did not set (no tab, a refusal) or a prompt too long for it: set before the exec send.
@@ -2237,11 +2244,12 @@ fn send_prompt(
         )
     };
     let before = if then_wait.is_empty() { "history" } else { "before" };
-    // The uploaded prompt's file words, when the prompt went to a file.
+    let read_before = read_before(session);
+    // The uploaded prompt's file, when the prompt went to a file.
     let mut uploaded = None;
     let send = if quoted.len() <= INLINE_PROMPT_BYTES {
         format!(
-            "{clock}{GUEST_PRELUDE}echo @@{before}; \"$c\" acp history {sid} --json -n 1 2>&1; echo @@send; \
+            "{clock}{GUEST_PRELUDE}echo @@{before}; {read_before} echo @@send; \
              printf '%s' {quoted} | \"$c\" acp send --no-wait {sid} - 2>&1; x=$?; echo \"@@exit $x\"; \
              {SESSION_CWD}{then_wait}",
             sid = shell_quote(session),
@@ -2270,7 +2278,7 @@ fn send_prompt(
         }
         uploaded = Some(file.clone());
         format!(
-            "{clock}{GUEST_PRELUDE}{file}echo @@{before}; \"$c\" acp history {sid} --json -n 1 2>&1; \
+            "{clock}{GUEST_PRELUDE}{file}echo @@{before}; {read_before} \
              echo @@send; \"$c\" acp send --no-wait {sid} - < \"$f\" 2>&1; x=$?; echo \"@@exit $x\"; \
              rm -f \"$f\"; {SESSION_CWD}{then_wait}",
             sid = shell_quote(session),
@@ -2494,7 +2502,8 @@ fn wait_turn(
             if slice == 0 {
                 return wait_timeout(request, machine_id, session, Some(baseline), answer);
             }
-            let poll = format!("{GUEST_PRELUDE}{}", turn_wait_script(session, slice, seen));
+            let poll =
+                format!("{GUEST_PRELUDE}{}", turn_wait_script(session, slice, seen, baseline));
             match exec(runner, machine_id, &poll) {
                 Ok(stdout) => sections(&stdout),
                 Err(error)
@@ -2619,62 +2628,6 @@ fn resumed(outcome: Outcome) -> Outcome {
 
 /// A script's `@@name` sections ([`sections`]).
 type Sections = std::collections::HashMap<String, String>;
-
-/// One wait for the turn a send started, inside one `cloud exec` (after [`GUEST_PRELUDE`]), in at most `slice`
-/// seconds, then its `@@history` and `@@last`.
-///
-/// `acp wait` resolves at once while the session is `ready`, and a `--no-wait` send returns before its turn
-/// starts (its delivery runs in the daemon's background), so a plain wait right after the send answered the turn
-/// before it. Until a read showed the sent turn (`seen`), the script first blocks on `acp wait --until running`,
-/// which resolves when the session's next turn is accepted, then waits for its end in what is left of `slice`.
-/// That first wait's output (`@@started`: a status line when it resolved) and exit (`@@startedexit`) tell
-/// [`waited_for_start`] whether the machine's CLI serves it; an older one refuses `--until running` at once and
-/// the caller falls back to pausing between reads. Each `acp wait` blocks on the daemon's events, never a poll.
-pub(super) fn turn_wait_script(session: &str, slice: u64, seen: bool) -> String {
-    if seen {
-        turn_end_script(session, &slice.to_string())
-    } else {
-        format!(
-            "e=$(( $(date +%s) + {slice} )); {}",
-            start_then_end_script(session, &slice.to_string())
-        )
-    }
-}
-
-/// The send's own wait ([`send_prompt`]): [`turn_wait_script`] for a turn not seen yet, ending at the send exec's
-/// `$e`, set by its first command, with `$s` the seconds left of it when the wait starts (at least one).
-fn sent_turn_wait_script(session: &str) -> String {
-    start_then_end_script(session, "\"$s\"")
-}
-
-/// The wait for the sent turn to start in at most `first` seconds, then for its end before `$e`.
-fn start_then_end_script(session: &str, first: &str) -> String {
-    let sid = shell_quote(session);
-    format!(
-        "o=$(\"$c\" acp wait {sid} --timeout {first} --until running 2>/dev/null); \
-         echo \"@@startedexit $?\"; echo @@started; printf '%s\\n' \"$o\" | head -c 512; \
-         s=$(( e - $(date +%s) )); [ \"$s\" -ge 1 ] || s=1; {}",
-        turn_end_script(session, "\"$s\"")
-    )
-}
-
-/// The wait for the turn's end in at most `timeout` seconds, then its `@@history` and `@@last`.
-fn turn_end_script(session: &str, timeout: &str) -> String {
-    let sid = shell_quote(session);
-    format!(
-        "\"$c\" acp wait {sid} --timeout {timeout} >/dev/null 2>&1; \
-         echo \"@@wait $?\"; echo @@history; \"$c\" acp history {sid} --json -n 1 2>&1; \
-         echo @@last; \"$c\" acp last {sid} --json 2>&1; echo \"@@lastexit $?\""
-    )
-}
-
-/// Whether the read's `acp wait --until running` ([`turn_wait_script`]) blocked until a turn was accepted or its
-/// own timeout: it printed the session's status line, or exited 3 (timeout). An older CLI that refuses the state
-/// exits 2 (a usage error) with nothing on stdout; a read without the step (the turn already seen) has no section.
-pub(super) fn waited_for_start(polled: &Sections) -> bool {
-    let printed = polled.get("started").is_some_and(|out| !out.trim().is_empty());
-    printed || polled.get("startedexit").map(|code| code.trim()) == Some("3")
-}
 
 fn permission_waiting(answer: Value) -> Outcome {
     failed(
@@ -2855,7 +2808,7 @@ fn turn_failure_message(turn: &Turn) -> String {
         message.push_str(if message.ends_with(['.', '!', '?']) { " " } else { ". " });
         message.push_str(&super::wire::sanitize_remote_text(recovery));
     }
-    message
+    direct::with_login_hint(message)
 }
 
 /// Stop reasons of a turn that ended without its reply (as the history's failed statuses).
@@ -2920,8 +2873,7 @@ fn pushed_turn(
     }
 }
 
-/// The turn outlived `--timeout`: wait on with `cloud chat status`, after `baseline` (the newest turn before the
-/// send) when the send answered it.
+/// The turn outlived `--timeout`: wait on with `cloud chat status`, after `baseline`.
 fn wait_timeout(
     request: &Request,
     machine_id: &str,
@@ -2933,7 +2885,7 @@ fn wait_timeout(
     failed(
         "chat.wait_timeout",
         format!(
-            "the turn is still running after {}s; wait on with: cmux cloud chat status \
+            "the turn is still running after {}s of --timeout (machine start counts); wait on with: cmux cloud chat status \
              --target machine:{machine_id} --session {}{after} --wait {WAIT_SLICE_SECONDS}",
             request.timeout.as_secs(),
             shell_quote(session)
@@ -3575,6 +3527,9 @@ mod globals;
 pub(super) use globals::{forwarded_globals, fresh_machine_name};
 mod internal;
 mod link_send;
+mod wait_script;
+use wait_script::{read_before, sent_turn_wait_script};
+pub(super) use wait_script::{turn_wait_script, waited_for_start};
 mod make_room;
 use link_send::{link_send_landed, send_over_link};
 use make_room::make_room;
@@ -3600,6 +3555,7 @@ use chat_name::{name_refused, name_script};
 mod start_fault;
 use folder::local_folder;
 use internal::link_wait;
+mod stage_marks;
 mod support;
 mod timed;
 use timed::Timed;

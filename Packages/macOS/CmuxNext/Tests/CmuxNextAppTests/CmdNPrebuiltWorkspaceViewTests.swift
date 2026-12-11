@@ -2,7 +2,9 @@ import AppKit
 import CmuxNextActions
 @testable import CmuxNextApp
 @testable import CmuxNextAppCore
+import CmuxNextCompat
 @testable import CmuxNextDaemon
+import CmuxNextHibernation
 import Foundation
 import Testing
 
@@ -60,11 +62,20 @@ struct CmdNPrebuiltWorkspaceViewTests {
     }
 
     /// Memory pressure at warning lets the reservation go: the window's view and the daemon's reserved workspace. The
-    /// next Cmd-N builds its view in its own turn (the path before the reservation) and shows a new workspace.
+    /// level comes through the app's real events (a source the test drives) to browser hibernation and the app's fan-out,
+    /// as in the app. While the level holds, nothing reserves again: the next Cmd-N builds its view in its own turn (the
+    /// path before the reservation) and shows a new workspace, and its refill and the window's ask the level again and
+    /// find warning. The kernel then goes back to normal with no event: the next refill reads normal, and that one
+    /// reading brings the reservation back.
     @Test func memoryPressureReleasesTheReservedWorkspace() async throws {
-        try await PasswordManagerRouteTests.withApp { services, _ in
+        let source = ManualMemoryPressureSource()
+        source.level = .normal
+        try await PasswordManagerRouteTests.withApp(memoryPressureSource: source) { services, _ in
             services.agentTabs.localHost = AgentSessionRef.host(installID: "cn-cmdn-prebuilt-pressure")
             try #require(services.agentTabs.canHostChat, "this build has no New Tab page")
+            let hibernation = services.makeBrowserHibernation()
+            hibernation.start()
+            defer { hibernation.stop(); services.workspaceHibernation.stop() }
             let controller = try #require(services.windows.active, "no window")
             controller.reservedContent.fill()
             let store = services.daemon.store
@@ -73,23 +84,34 @@ struct CmdNPrebuiltWorkspaceViewTests {
             let reserved = try #require(store.reservedWorkspace)
             let reservedView = try #require(controller.reservedContent.ready?.contentView)
 
-            services.memoryPressureDidChange(.warning)
-            defer { services.memoryPressureDidChange(.normal) }
+            source.level = .warning
+            source.send(.warning)
             #expect(store.reservedWorkspace == nil, "memory pressure kept the daemon's reserved workspace")
             #expect(controller.reservedContent.ready == nil, "memory pressure kept the window's reserved view")
             #expect(reservedView.superview == nil, "the reserved view stayed in the window")
 
-            let workspacesBefore = Set(store.workspaces.map(\.id))
+            let workspacesBefore = Set(store.workspaces.map(\.id)), reads = source.reads
             let work = services.registry.capturingWork {
                 _ = services.registry.perform("newTab", invocation: ActionInvocation(origin: .user))
             }
             let key = try #require(store.workspaces.first { !workspacesBefore.contains($0.id) }?.id, "Cmd-N showed no workspace in its turn")
             #expect(key != reserved.provisional.key.rawValue, "Cmd-N used the released reservation")
-            #expect(store.reservedWorkspace == nil, "a workspace was reserved under memory pressure")
             try await PasswordManagerRouteTests.until({ services.windows.active?.workspaceContent?.workspace.id == key },
                                                       within: .seconds(2), report: { "the window does not show Cmd-N's workspace" })
             for task in work { _ = await task.value }
             #expect(store.workspaces.contains { $0.id == key }, "Cmd-N's workspace is gone after its create")
+            // The Cmd-N's refill (after its frame) and a refill the window asks for: each asks the level, which holds.
+            controller.reservedContent.fill()
+            // Conditions that must stay false: the wait runs its whole bound, past the refills' frame and idle steps.
+            await NewTabSparePressureTests.until({ store.reservedWorkspace != nil || controller.reservedContent.ready != nil }, within: .seconds(3))
+            #expect(store.reservedWorkspace == nil && controller.reservedContent.ready == nil, "a workspace was reserved while the level held warning")
+            #expect(source.reads > reads, "no refill asked the level while it held")
+
+            source.level = .normal // and no event: the kernel's normal event never comes
+            controller.reservedContent.fill()
+            try await PasswordManagerRouteTests.until({ controller.reservedContent.ready != nil && store.reservedWorkspace != nil }, within: .seconds(10),
+                                                      report: { "the reservation did not come back after a normal reading (level \(String(describing: services.memoryPressure.level)))" })
+            #expect(hibernation.pressure == .normal && services.workspaceHibernation.pressure == .normal, "a holder kept the warning")
         }
     }
 

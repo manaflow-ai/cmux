@@ -2,9 +2,10 @@
 # The checkout's (HEAD's) app with an older published cmux-tui tree. Leo, 2026-11-26: "man the tui thing is
 # always so flakey / cant we just accept the nightly using an older tui version". When HEAD's own v2 tree is a
 # confirmed 404 (pin-cmux-tui.sh verify-key exit 1), this finds the newest published, manifest-verified tree
-# within CMUX_TUI_TREE_MAX_AGE_HOURS (24) and CMUX_TUI_TREE_TIP_SEARCH_COMMITS (400) commits whose
-# plans/cmux-next/daemon-capabilities.json is HEAD's (the bundle checks the daemon serves every capability
-# listed there), the pairing cmux-next-media.yml already uses for an unpublished base. Never waits, writes no
+# within CMUX_TUI_TREE_MAX_AGE_HOURS (24) and CMUX_TUI_TREE_TIP_SEARCH_COMMITS (400) commits that serves
+# HEAD's app (nightly_fallback_covers.py below, the bundle's own check). It no longer also demands a
+# byte-identical plans/cmux-next/daemon-capabilities.json: Leo, 2026-12-06: "What about literally the dozens
+# of successful runs that were otherwise waiting for some bullshit 'cmux-tui'". Never waits, writes no
 # summary, starts no publisher.
 # Two callers ask the same question: nightly.yml's resolver (scripts/ci/resolve-cmux-tui-client-commit.sh in
 # nightly-steps) builds HEAD's app and bundles that tree's client by key, and request-nightly-next.sh promotes a
@@ -47,17 +48,16 @@ signed_pointer_tree() {
   if [[ "$(git rev-parse --is-shallow-repository)" != true ]]; then git merge-base --is-ancestor "$commit" "$tip" || return 1; fi
   rev_time="$(git log -1 --format=%ct "$commit")" tip_time="$(git log -1 --format=%ct "$tip")"
   (( tip_time - rev_time <= ${CMUX_TUI_TREE_MAX_AGE_HOURS:-24} * 3600 )) || return 1
-  git diff --quiet "$commit" "$tip" -- plans/cmux-next/daemon-capabilities.json || return 1
   key="$(python3 "$root/scripts/ci/cmux_tui_tree_key.py" --version v2 "$commit" 2>/dev/null)" || return 1
   env -u CMUX_TUI_TREE_KEY bash "$here/pin-cmux-tui.sh" verify-key "$key" >/dev/null 2>&1 || return 1
   behind="$(git rev-list --count "$commit..$tip" 2>/dev/null || echo 0)" hours=$(( (tip_time - rev_time) / 3600 ))
   printf 'commit=%s\nkey=%s\nsource_commit=%s\nbehind=%s\nbehind_hours=%s\n' "$commit" "$key" "$commit" "$behind" "$hours"
 }
 [[ -n "$out" ]] || out="$(signed_pointer_tree)" || {
-  echo "older-tree: no published cmux-tui tree within ${CMUX_TUI_TREE_MAX_AGE_HOURS:-24} h of ${tip:0:12} has its daemon-capabilities.json (window and signed pointer)" >&2
+  echo "older-tree: no published cmux-tui tree within ${CMUX_TUI_TREE_MAX_AGE_HOURS:-24} h of ${tip:0:12} (window and signed pointer)" >&2
   exit 1
 }
-field() { sed -n "s/^$1=//p" <<<"$out" | head -1; }
+field() { sed -n "s/^$1=//p" < <(printf '%s\n' "$out") | head -1; }
 commit="$(field commit)" key="$(field key)" from="$(field source_commit)" behind="$(field behind)" hours="$(field behind_hours)"
 [[ "$commit" =~ ^[0-9a-f]{40}$ && "$key" =~ ^[0-9a-f]{40}$ && "$from" =~ ^[0-9a-f]{40}$ ]] \
   || { echo "older-tree: the resolver printed no tree" >&2; exit 1; }
@@ -75,12 +75,12 @@ fits_rc=0 fits_why=""
 if [[ -f "$root/scripts/ci/nightly_fallback_covers.py" ]]; then
   fits_why="$(python3 -I "$root/scripts/ci/nightly_fallback_covers.py" --repo "$root" --app-commit "$tip" \
     --client-commit "$from" --app-references "$root" 2>&1 >/dev/null)" || fits_rc=$?
-  fits_why="$(tail -n 1 <<<"$fits_why")"
+  fits_why="$(tail -n 1 < <(printf '%s\n' "$fits_why"))"
 fi
 if (( fits_rc == 1 || fits_rc == 3 )); then
   echo "older-tree: tree $key of ${from:0:12} does not fit ${tip:0:12}'s app (nightly_fallback_covers exit $fits_rc): $fits_why" >&2
   exit 1
 fi
-echo "older-tree: ${tip:0:12}'s tree $tip_key is not published; its app takes tree $key of ${from:0:12} (${behind:-?} commits, ${hours:-?} h behind; same daemon-capabilities.json), published by ${commit:0:12}" >&2
+echo "older-tree: ${tip:0:12}'s tree $tip_key is not published; its app takes tree $key of ${from:0:12} (${behind:-?} commits, ${hours:-?} h behind), published by ${commit:0:12}" >&2
 printf 'commit=%s\nkey=%s\nsource_commit=%s\ntip_key=%s\nbehind=0\nbehind_hours=0\ntree_from=%s %s %s\n' \
   "$commit" "$key" "$tip" "$tip_key" "$from" "${behind:-0}" "${hours:-0}"

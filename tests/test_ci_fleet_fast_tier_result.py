@@ -191,23 +191,20 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("gateway_runner", str(job.get("if", "")))
 
     def test_mac_fallback_runs_only_on_unavailable(self):
-        job = self.jobs["fast-tier-fleet-mac"]
+        job = self.jobs["fast-tier-mac-fleet"]
         self.assertNotEqual(job["name"], "cmux-next fast tier (build fleet)")
         self.assertIn("fast-tier-fleet", job["needs"])
         self.assertIn("needs.fast-tier-fleet.outputs.verdict == 'unavailable'", job["if"])
-        self.assertIn("gateway_runner", str(job["runs-on"]))
+        self.assertIn("mac-gateway", str(job["runs-on"]))
         text = "\n".join(step_run(s) for s in job["steps"])
         self.assertIn("::warning title=mac fallback::", text)
         self.assertIn("verdict", job["outputs"])
 
     def test_consumers_read_the_combined_verdict(self):
-        for name in ("fast-tier-handback-placement",):
-            self.assertIn("fast-tier-fleet-mac", self.jobs[name]["needs"])
-            self.assertIn("needs.fast-tier-fleet-mac.outputs.verdict", str(self.jobs[name]))
         consumer = [j for j in self.jobs.values() if j.get("name") == "cmux-next fast tier"]
         self.assertEqual(len(consumer), 1)
-        self.assertIn("fast-tier-fleet-mac", consumer[0]["needs"])
-        self.assertIn("needs.fast-tier-fleet-mac.outputs.verdict", str(consumer[0]))
+        self.assertIn("fast-tier-mac-fleet", consumer[0]["needs"])
+        self.assertIn("needs.fast-tier-mac-fleet.outputs.verdict", str(consumer[0]))
 
 
 if __name__ == "__main__":

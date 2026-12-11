@@ -19,6 +19,9 @@ passes when
      covers Home, the tab has no selection: the mark
      first_run.history_import_shown stands in, so this path proves the frame
      and that the page opened, not Home's first-run view behind it.
+     A fresh launch now opens the first agent chat in its own workspace
+     (#48416) and writes no such mark: an agent chat tab selected on a
+     visible window's stage passes with the frame mark too.
 
 The app keeps its defaults in the account's preferences whatever HOME says
 (cfprefsd), so the run holds a per-bundle lock, sets the domain aside
@@ -71,6 +74,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 import plistlib
@@ -94,6 +98,9 @@ PASS, FAIL, USAGE, CANNOT_RUN = 0, 1, 2, 3
 AFTER_RENDER = None
 # A caller's preparation of the fresh home before the app starts: prepare(env) (None for the nightly smoke).
 PREPARE_HOME = None
+# A caller's extra launch arguments for the first arm's app (scripts/ci/stable_next_ui_journey.py passes
+# -CMUXPageProfiler YES: a launch argument reaches UserDefaults' argument domain, so nothing is written).
+LAUNCH_ARGS: list = []
 # A caller whose ready state is not Home (scripts/cmux-next/idle_cpu.py: any visible window) sets this to
 # ready(snapshot) -> bool; it replaces only the Home-tab check, never the first_window_frame_committed mark.
 # None (the nightly smoke): home_rendered, Home's tab selected or covered by the first-run page.
@@ -315,6 +322,15 @@ def stopped_by_live_copy(bundle_id: str, status: int | None, elapsed: float, cra
 def copy_app(source: Path, root: Path) -> Path:
     dest = root / "app" / source.name
     dest.parent.mkdir(exist_ok=True)
+    # Fleet captures can stage just this validator. Use the clone fast path
+    # when its sibling ships with it and the regular copy in either layout.
+    script_dir = Path(__file__).resolve().parent
+    if (script_dir / "apfs_clone.py").is_file():
+        sys.path.insert(0, str(script_dir))
+        import apfs_clone
+
+        if apfs_clone.clone_directory(source, dest):
+            return dest
     if shutil.which("ditto"):
         subprocess.run(["ditto", str(source), str(dest)], check=True, timeout=600)
     else:
@@ -391,6 +407,23 @@ UPDATER_OFF_VARIABLE = "CMUX_DISABLE_AUTO_UPDATE"
 LAUNCH_SHELL_VARIABLE = "CMUX_NEXT_LAUNCH_SHELL"
 
 
+# A bench arm's own app variables (scripts/measure/beachball-long-chat.sh arm-env=): CMUX_FRESH_HOME_ARM_ENV="K=V+K=V"
+# names them, and only the names here may reach the app; every other runner variable stays out, as below.
+ARM_ENV_VARIABLE = "CMUX_FRESH_HOME_ARM_ENV"
+ARM_ENV_ALLOWED = frozenset({"CMUX_NEXT_LARGE_CHAT_RENDERERS"})
+
+
+def arm_env(text: str | None) -> dict[str, str]:
+    """TEXT's K=V+K=V pairs; ValueError for a name outside ARM_ENV_ALLOWED or an item with no '='."""
+    pairs: dict[str, str] = {}
+    for item in filter(None, (text or "").split("+")):
+        name, sep, value = item.partition("=")
+        if not sep or name not in ARM_ENV_ALLOWED:
+            raise ValueError(f"arm env {item!r}: only {sorted(ARM_ENV_ALLOWED)} may reach the app, as NAME=VALUE")
+        pairs[name] = value
+    return pairs
+
+
 def fresh_env(root: Path, socket_path: Path, marks_fd: int, updater: bool = False,
               launch_shell: bool = False) -> dict[str, str]:
     """No runner variable reaches the app (no token, no key, no CMUX_* routing): only these. The app's updater is
@@ -419,6 +452,7 @@ def fresh_env(root: Path, socket_path: Path, marks_fd: int, updater: bool = Fals
         env[UPDATER_OFF_VARIABLE] = "1"
     if launch_shell:
         env[LAUNCH_SHELL_VARIABLE] = "1"
+    env.update(arm_env(os.environ.get(ARM_ENV_VARIABLE)))
     return env
 
 
@@ -604,7 +638,31 @@ def snapshot(socket_path: Path, timeout: float = 5.0, request: int = 1) -> dict 
     except (OSError, ValueError):
         return None
     result = reply.get("result")
-    return result if isinstance(result, dict) else None
+    if not isinstance(result, dict):
+        return None
+    docks = control_call(socket_path, "docks.state", timeout, request + 1)
+    if isinstance(docks, dict):
+        result["window_docks"] = docks.get("window_docks") or []
+    return result
+
+
+def control_call(socket_path: Path, method: str, timeout: float, request: int) -> object:
+    """One control-socket call's result, None while it does not answer or answers an error."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect(str(socket_path))
+            sock.sendall(json.dumps({"id": request, "method": method, "params": {}}).encode() + b"\n")
+            buffer = b""
+            while b"\n" not in buffer:
+                chunk = sock.recv(1 << 20)
+                if not chunk:
+                    return None
+                buffer += chunk
+        reply = json.loads(buffer.split(b"\n", 1)[0])
+    except (OSError, ValueError):
+        return None
+    return reply.get("result") if isinstance(reply, dict) else None
 
 
 def app_daemons(app: Path) -> tuple[list[str], list[str]]:
@@ -700,13 +758,27 @@ def visible_windows(snap: dict | None) -> int:
     return sum(1 for window in windows if isinstance(window, dict) and window.get("visible"))
 
 
-def home_tab(snap: dict | None) -> dict | None:
-    """Home's page tab, selected in a pane of a workspace a visible window shows; None otherwise."""
+def shown_workspaces(snap: dict | None) -> set:
+    """Workspaces a visible window shows: its stage's, and each of its unhidden edge docks' (`docks.state`
+    `window_docks`, which `snapshot()` folds in). Home is the store's home workspace docked at the window's
+    left edge (HomeService.ensureHomeWorkspace, then windowHomes.ensureDocks), so it is never a window's
+    `workspace`: a fresh install revealed Home in about 4 s while a stage-only check missed it for 150 s."""
     topology = (snap or {}).get("topology") or {}
-    shown = {window.get("workspace") for window in topology.get("windows") or []
-             if isinstance(window, dict) and window.get("visible")}
+    visible = [window for window in topology.get("windows") or [] if isinstance(window, dict) and window.get("visible")]
+    shown = {window.get("workspace") for window in visible}
+    windows = {window.get(field) for window in visible for field in ("id", "key")} - {None}
+    for dock in (snap or {}).get("window_docks") or []:
+        if isinstance(dock, dict) and not dock.get("hidden") and dock.get("window") in windows:
+            shown.add(dock.get("workspace"))
+    return shown - {None}
+
+
+def home_tab(snap: dict | None) -> dict | None:
+    """Home's page tab, selected in a pane of a workspace a visible window shows (stage or dock); None otherwise."""
+    topology = (snap or {}).get("topology") or {}
+    shown = shown_workspaces(snap)
     for workspace in topology.get("workspaces") or []:
-        if not isinstance(workspace, dict) or workspace.get("id") not in shown:
+        if not isinstance(workspace, dict) or not {workspace.get("id"), workspace.get("key")} & shown:
             continue
         for screen in workspace.get("screens") or []:
             for pane in (screen or {}).get("panes") or []:
@@ -723,10 +795,9 @@ def first_run_home_tab(snap: dict | None) -> dict | None:
     its first-run page is what covers Home.
     """
     topology = (snap or {}).get("topology") or {}
-    shown = {window.get("workspace") for window in topology.get("windows") or []
-             if isinstance(window, dict) and window.get("visible")}
+    shown = shown_workspaces(snap)
     for workspace in topology.get("workspaces") or []:
-        if not isinstance(workspace, dict) or workspace.get("id") not in shown:
+        if not isinstance(workspace, dict) or not {workspace.get("id"), workspace.get("key")} & shown:
             continue
         for screen in workspace.get("screens") or []:
             for pane in (screen or {}).get("panes") or []:
@@ -738,11 +809,34 @@ def first_run_home_tab(snap: dict | None) -> dict | None:
     return None
 
 
+def first_chat_tab(snap: dict | None) -> dict | None:
+    """An agent chat tab selected on a visible window's stage; None otherwise.
+
+    A fresh launch opens the first agent chat in its own workspace (OnboardingService.openFirstChat, #48416), so
+    the window shows that chat, not Home, and the app writes no first-run mark: every such launch failed as
+    "Home did not render ... first_run.history_import_shown missing" with the chat up.
+    """
+    topology = (snap or {}).get("topology") or {}
+    staged = {window.get("workspace") for window in topology.get("windows") or []
+              if isinstance(window, dict) and window.get("visible")} - {None}
+    for workspace in topology.get("workspaces") or []:
+        if not isinstance(workspace, dict) or not {workspace.get("id"), workspace.get("key")} & staged:
+            continue
+        for screen in workspace.get("screens") or []:
+            for pane in (screen or {}).get("panes") or []:
+                for tab in (pane or {}).get("tabs") or []:
+                    if isinstance(tab, dict) and tab.get("kind") == "agent" and tab.get("id") == pane.get("selected_tab"):
+                        return tab
+    return None
+
+
 def home_rendered(snap: dict | None, marks: dict[str, float]) -> bool:
-    """A visible window committed a frame showing Home, or the first-run page the app opened over Home."""
+    """A visible window committed a frame showing Home, the first-run page the app opened over Home, or the first
+    agent chat the app opens on a fresh launch."""
     if RENDER_MARK not in marks:
         return False
-    return bool(home_tab(snap)) or (FIRST_RUN_MARK in marks and bool(first_run_home_tab(snap)))
+    return (bool(home_tab(snap)) or (FIRST_RUN_MARK in marks and bool(first_run_home_tab(snap)))
+            or bool(first_chat_tab(snap)))
 
 
 def host_load() -> float | None:
@@ -1165,8 +1259,39 @@ def system_log_errors(pid: int, since: float, limit: int = 40) -> list[str]:
     return (keyed or lines)[:limit]
 
 
-def screenshot(out: Path) -> str | None:
+# The capture gate the measure scripts share (scripts/measure/unattended_capture.py). A checkout without it is treated
+# as unattended: the smoke's CI jobs check out only the scripts they name (a scheduled run uses main's workflow and
+# its list), and none of them is watched; the shot is only a diagnostic, and a prompt left on a screen nobody answers
+# costs more than its loss.
+UNATTENDED_CAPTURE = Path(__file__).resolve().parents[1] / "measure" / "unattended_capture.py"
+
+
+def screenshot_refusal(gate: Path = UNATTENDED_CAPTURE) -> str | None:
+    """Why this run takes no screenshot, or None when it may. `screencapture` here runs as a child of the job (the
+    runner's bash is its responsible process), so on a screen nobody watches macOS shows '"bash" is requesting to
+    bypass the system private window picker' (Allow / Open System Settings only) and leaves it up for days: on
+    2026-11-30 and 2026-12-01 the nightly launch smoke's shot left one on two shared Macs, and every later run there
+    met it. A person's run (no CI or fleet env, or CMUX_CAPTURE_ATTENDED=1) shoots as before."""
+    try:
+        spec = importlib.util.spec_from_file_location("unattended_capture", gate)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    except (OSError, ImportError, AttributeError):
+        return f"no capture gate at {gate} (a sparse checkout): not shot, as on any screen nobody watches"
+    except Exception as error:  # a broken gate never fails a good launch, and never shoots
+        return f"the capture gate at {gate} did not load ({type(error).__name__}): not shot"
+    try:
+        return module.capture_refusal()
+    except Exception as error:
+        return f"the capture gate failed ({type(error).__name__}): not shot"
+
+
+def screenshot(out: Path, refusal: Callable[[], str | None] = screenshot_refusal) -> str | None:
     if shutil.which("screencapture") is None:
+        return None
+    refused = refusal()
+    if refused:
+        print(f"fresh-home smoke: no screenshot: {refused}", file=sys.stderr)
         return None
     path = out / "fresh-home.png"
     try:
@@ -1614,7 +1739,8 @@ def run(args: argparse.Namespace, root: Path, report: dict, launch: dict | None 
         report["live_copies"] = live_copies(bundle_id)
         launched_wall = time.time() - 1
         with open(root / "app.log", "wb") as app_log:
-            process = subprocess.Popen([str(app / "Contents" / "MacOS" / executable), "-ApplePersistenceIgnoreState", "YES"],
+            process = subprocess.Popen([str(app / "Contents" / "MacOS" / executable), "-ApplePersistenceIgnoreState", "YES",
+                                        *LAUNCH_ARGS],
                                        env=env, cwd=env["HOME"], stdin=subprocess.DEVNULL, stdout=app_log,
                                        stderr=subprocess.STDOUT, pass_fds=(marks_write,), start_new_session=True)
         report["pid"] = process.pid

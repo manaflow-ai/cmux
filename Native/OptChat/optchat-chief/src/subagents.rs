@@ -286,7 +286,23 @@ pub fn family_preset(preset: &str, family: crate::acpmux::Family) -> Option<Stri
     match family {
         crate::acpmux::Family::Claude => Some(format!("{preset}-claude")),
         crate::acpmux::Family::Codex => Some(format!("{preset}-codex")),
-        crate::acpmux::Family::Other => None,
+        crate::acpmux::Family::Other => Some(format!("{preset}-other")),
+    }
+}
+
+/// The family whose subagent preset (`family_preset`) a spawn on `engine`
+/// takes beside the default subagent harness `default`; None: the default
+/// subagent preset.
+pub fn preset_family(
+    families: &BTreeMap<String, crate::acpmux::Family>,
+    default: &str,
+    engine: &SpawnEngine,
+) -> Option<crate::acpmux::Family> {
+    match (families.get(&engine.harness), families.get(default)) {
+        (Some(turn), Some(sub)) if turn == sub => None,
+        (Some(turn), Some(_)) => Some(*turn),
+        // Families unknown: the brain's answer stands.
+        _ => engine.other_family,
     }
 }
 
@@ -912,7 +928,7 @@ impl Spawner {
     }
 
     fn machine_table(&self) -> Vec<crate::place_route::Machine> {
-        use crate::place_route::{Kind, login_families, machine};
+        use crate::place_route::{Kind, PeerHarnesses, login_families, machine};
         let status = self.agents.machine_status().unwrap_or_else(|e| {
             (self.log)(&format!("machine placement: {e}"));
             json!({"here": {"os": std::env::consts::OS, "pressure": {"ok": true}}})
@@ -929,7 +945,7 @@ impl Spawner {
                 .map(|(row, name)| {
                     scope.spawn(move || {
                         let connected = row["connected"].as_bool() == Some(true);
-                        let logins = if connected
+                        let (logins, harnesses) = if connected
                             && row.pointer("/health/pressure/ok").and_then(Value::as_bool)
                                 == Some(true)
                         {
@@ -937,13 +953,17 @@ impl Spawner {
                                 self.agents.harness_catalog_on(Some(name)),
                                 self.agents.harness_health_on(Some(name)),
                             ) {
-                                (Ok(catalog), Ok(health)) => login_families(&catalog, &health),
-                                _ => Vec::new(),
+                                (Ok(catalog), Ok(health)) => (
+                                    login_families(&catalog, &health),
+                                    Some(PeerHarnesses { catalog, health }),
+                                ),
+                                _ => (Vec::new(), None),
                             }
                         } else {
-                            Vec::new()
+                            (Vec::new(), None)
                         };
                         let mut m = machine(name, Kind::Paired, &row["health"], logins);
+                        m.harnesses = harnesses;
                         m.connected = connected;
                         m
                     })
@@ -1000,24 +1020,30 @@ impl Spawner {
                 " ({} unavailable: {why}; using default {default})",
                 launch.harness
             );
+            let family_of = |h: &str| {
+                self.families.get(h).copied().unwrap_or_else(|| {
+                    if self.families.is_empty() && h == self.settings.harness {
+                        crate::acpmux::Family::Claude
+                    } else {
+                        crate::acpmux::Family::from_name(h.split('-').next().unwrap_or(h))
+                    }
+                })
+            };
+            let old_family = family_of(&launch.harness);
             launch.harness = default.into();
             launch.model = None;
+            let family = family_of(default);
+            if family != old_family || family == crate::acpmux::Family::Other {
+                launch.effort = crate::effort::turn_effort(None, family);
+            }
             if peer.is_none() {
-                let family = self
-                    .families
-                    .get(default)
-                    .copied()
-                    .unwrap_or(crate::acpmux::Family::Claude);
-                let base = self
-                    .families
-                    .get(&self.settings.harness)
-                    .copied()
-                    .unwrap_or(crate::acpmux::Family::Claude);
+                let base = family_of(&self.settings.harness);
                 launch.preset = self.settings.preset.as_ref().and_then(|p| {
                     if family == base {
                         Some(p.clone())
                     } else {
                         family_preset(p, family)
+                            .filter(|name| self.agents.preset_installed(name) != Some(false))
                     }
                 });
             }
@@ -1134,11 +1160,18 @@ impl Spawner {
         };
         if e.harness == s.harness {
             s.model = s.model.or_else(|| e.model.clone());
+            s.effort = e.effort.clone().or(s.effort);
             return s;
         }
-        let preset = match e.other_family {
+        let other_family = preset_family(&self.families, &s.harness, e);
+        let preset = match other_family {
             None => s.preset.clone(),
-            Some(family) => match s.preset.as_deref().and_then(|p| family_preset(p, family)) {
+            Some(family) => match s
+                .preset
+                .as_deref()
+                .and_then(|p| family_preset(p, family))
+                .filter(|p| self.agents.preset_installed(p) != Some(false))
+            {
                 Some(preset) => Some(preset),
                 None => {
                     (self.log)(&format!(
@@ -1149,13 +1182,20 @@ impl Spawner {
                 }
             },
         };
-        if e.other_family.is_some() {
+        if other_family.is_some() {
             // The family preset carries its own instructions (a Claude
-            // preset's system prompt, AGENTS.md for codex).
+            // preset's system prompt, AGENTS.md for codex and other harnesses).
             s.claude_md = None;
         }
         s.harness = e.harness.clone();
         s.model = e.model.clone();
+        s.effort = match e.other_family {
+            Some(family) => e
+                .effort
+                .clone()
+                .or_else(|| crate::effort::turn_effort(None, family)),
+            None => e.effort.clone().or(s.effort),
+        };
         s.preset = preset;
         s
     }
@@ -1797,9 +1837,7 @@ impl Spawner {
             floor,
             launch: SubagentSettings {
                 cwd: dir,
-                effort: saved
-                    .effort
-                    .or_else(|| queued.engine.as_ref().and_then(|e| e.effort.clone())),
+                effort: saved.effort.or_else(|| run.effort.clone()),
                 // The model its spawn chose (#31164), else the engine's.
                 model: saved.model.or(run.model.clone()),
                 ..run
@@ -1814,11 +1852,20 @@ impl Spawner {
             id: id.to_owned(),
             reply,
         })?;
-        let session = answer
+        let (session, daemon) = answer
             .recv()
             .map_err(|_| "the Chief host is stopping".to_owned())?
             .ok_or_else(|| format!("no subagent {id} with a session"))?;
-        let events = self.agents.events(&session, 0)?;
+        // Made on another daemon of this Chief home: read there.
+        let here = self.agents.daemon();
+        let elsewhere = |d: &String| {
+            here.as_ref()
+                .is_some_and(|h| *h != *d && *h != crate::acpmux::same_daemon_key(d))
+        };
+        let events = match daemon.filter(elsewhere) {
+            Some(daemon) => self.agents.events_on(&daemon, &session, 0)?,
+            None => self.agents.events(&session, 0)?,
+        };
         let text = crate::agent_chat::render(&crate::agent_chat::entries(&events));
         Ok(crate::agent_chat::page(id, &text, at, page))
     }
@@ -1967,9 +2014,7 @@ impl Spawner {
         // How hard they think: as asked, else as hard as the calling turn.
         let mut launch = SubagentSettings {
             cwd: dir.clone(),
-            effort: effort
-                .or_else(|| plan.engine.as_ref().and_then(|e| e.effort.clone()))
-                .or_else(|| run.effort.clone()),
+            effort: effort.or_else(|| run.effort.clone()),
             ..run.clone()
         };
         // A subagent that runs here when others of the spawn run on peers.
@@ -2289,7 +2334,7 @@ impl Spawner {
             .map(|n| format!("\nDirectory: {n}."))
             .unwrap_or_default();
         Ok(format!(
-            "{}{head}{dir_note}\n{}\nTell the user only what these lines say about workspaces. Write the user text this turn (your reply or send) that says in a line each what you started: Home shows each one only as a chip beside your words, and a spawn turn with no text gets a [no text] note. Name a subagent by its id (a1): the user's app shows each id as a link to its chat. Each one's report reaches you as a message, \"[id] report\", when it finishes; never wait or poll for them. tell(id, message) sends one more instructions.",
+            "{}{head}{dir_note}\n{}\nTell the user only what these lines say about workspaces. Write the user text this turn (your reply or send) that says in a line each what you started: Home shows each one only as a chip beside your words, and a spawn turn with no text gets a [no text] note. Name each one by its work (\"the Shift+Enter fix\"), not its id: its chip already links its chat. Each one's report reaches you as a message, \"[id] report\", when it finishes; never wait or poll for them. tell(id, message) sends one more instructions.",
             routed_note.map(|n| format!("{n}\n")).unwrap_or_default(),
             lines.join("\n")
         ))
@@ -2901,6 +2946,51 @@ fn now_ms() -> u64 {
 mod tests {
     use super::*;
     use optchat_core::Kind;
+
+    /// 12-06: the turns' default harness is not the subagents' family, so
+    /// the brain called a claude-sr2 turn "another family" and the spawn
+    /// asked acpmux for `optchat-sub-<id>-claude`, a preset setup never
+    /// installs (it installs `optchat-sub-<id>` for the subagents' own
+    /// family and `-codex` for the other). The suffix is relative to the
+    /// subagents' default harness, not the turns'.
+    #[test]
+    fn spawn_preset_family_is_relative_to_the_subagent_harness() {
+        use crate::acpmux::Family;
+        let families = BTreeMap::from([
+            ("codex".to_owned(), Family::Codex),
+            ("claude-sr2".to_owned(), Family::Claude),
+            ("claude-sr2-pipe".to_owned(), Family::Claude),
+        ]);
+        let turn = SpawnEngine {
+            harness: "claude-sr2".into(),
+            model: None,
+            effort: None,
+            other_family: Some(Family::Claude),
+        };
+        assert_eq!(preset_family(&families, "claude-sr2-pipe", &turn), None);
+        let codex = SpawnEngine {
+            harness: "codex".into(),
+            other_family: None,
+            ..turn.clone()
+        };
+        assert_eq!(
+            preset_family(&families, "claude-sr2-pipe", &codex),
+            Some(Family::Codex)
+        );
+        let sub = "optchat-sub-6b68ac4a";
+        assert_eq!(
+            preset_family(&families, "claude-sr2-pipe", &codex)
+                .and_then(|f| family_preset(sub, f))
+                .as_deref(),
+            Some("optchat-sub-6b68ac4a-codex")
+        );
+        // Families unknown (a brain made without acpmux's metadata): the
+        // brain's answer stands.
+        assert_eq!(
+            preset_family(&BTreeMap::new(), "claude-sr2-pipe", &turn),
+            Some(Family::Claude)
+        );
+    }
 
     #[test]
     fn peer_directory_defaults_to_daemon_scratch_and_keeps_an_explicit_folder() {

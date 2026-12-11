@@ -446,7 +446,7 @@ test("Account preserves the selected legacy route while hiding other unknown rou
   expect(cardRows(card).map(nameOf)).toEqual(["CLI login"]);
 });
 
-// Leo 2026-10-29: "Why the fuck did you remove the fucking account switcher?" #27151 renamed the
+// Leo 2026-10-29: "Why did you remove the account switcher?" #27151 renamed the
 // composer's Account row to Provider. The account switcher stays; Cmux routers in it say Provider,
 // so Leo's "change provider to cmux" still reads as a provider choice.
 test("the composer keeps its Account switcher, with Cmux routers named Provider", async () => {
@@ -529,7 +529,7 @@ test("a row's star stars and unstars its model, and ⌘D is left to Split Right"
 });
 
 test("every harness tab on the rail is a mark with no visible text, its name only its label", async () => {
-  // Leo 2026-10-31: "NOBODY FUCKING ASKED FOR THE HARNESSES TO HAVE FUCKING LABELED FUCKING TEXT ON
+  // Leo 2026-10-31: "Nobody asked for the harnesses to have labeled text on
   // THEM THAT'S THE POINT". A glyph-only harness (no brand mark behind it) draws its initial.
   const { rememberHarnessIcons } = await import("../src/agent-session/shared/harnessIcons");
   rememberHarnessIcons([{ id: "glyph-harness", iconSpec: { kind: "glyph", name: "terminal", source: "default" } }]);
@@ -1041,82 +1041,47 @@ test.each([
   expect(menu()).toBeNull();
 });
 
+// Add account opens Settings > Models, where every account and provider is added. The chat draws no
+// sign-in sheet and sends no account.add of its own.
 test.each(["claude", "codex"])(
-  "Add account submits a local native request and refreshes the picker without switching routes (%s)",
+  "Add account opens Settings > Models and adds nothing from the chat (%s)",
   async (family) => {
-    const { postNative, setNativeHost } = await import("../src/agent-session/acpmux/native");
-    const calls: { method: string; params: Record<string, unknown> }[] = [];
-    const listed = {
-      family,
-      routes: [{ id: "personal", name: "Personal", kind: "direct-subscription", serves: true }],
-      active: { routeId: "personal", scope: "chat" },
-    };
-    setNativeHost(async (method, params) => {
-      if (method !== "account.add") return undefined;
-      calls.push({ method, params });
-      listed.routes.push({
-        id: String(params.id),
-        name: String(params.name),
-        kind: String(params.kind),
-        serves: true,
-      });
-      return { id: params.id };
+    const { setNativeHost } = await import("../src/agent-session/acpmux/native");
+    const calls: string[] = [];
+    setNativeHost(async (method) => {
+      if (method === "account.add") calls.push(method);
+      return undefined;
     });
-    const addDialog = () => doc().querySelector<HTMLElement>(".acpmux-add-account");
+    const opened: string[] = [];
+    const hear = (event: Event) => {
+      const link = event.composedPath().find((node) => node instanceof dom.window.HTMLAnchorElement);
+      if (!link) return;
+      opened.push((link as HTMLAnchorElement).href);
+      event.preventDefault();
+    };
+    dom.window.addEventListener("click", hear);
     try {
-      const state = await mount(listed, {
-        addAccount: async (params) => {
-          await postNative("account.add", params);
+      const state = await mount(
+        {
+          family,
+          routes: [{ id: "personal", name: "Personal", kind: "direct-subscription", serves: true }],
+          active: { routeId: "personal", scope: "chat" },
         },
-      });
+        { addAccount: async () => undefined },
+      );
       await open();
       const add = (await openCard()).querySelector<HTMLElement>('.acpmux-cols-add[role="button"]');
       expect(add?.textContent).toContain("Add account…");
       await click(add!);
-      // The menu gives way to the dialog.
+      expect(opened).toHaveLength(1);
+      expect(opened[0]).toMatch(/^[a-z][a-z0-9+.-]*:\/\/settings\/models$/);
+      // The menu closes; no sheet opens in its place.
       expect(cols()).toBeNull();
-      const dialog = addDialog()!;
-      expect(dialog).not.toBeNull();
-      const fill = async (name: string, value: string) => {
-        const input = dialog.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
-        await act(async () => {
-          Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
-          input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-        });
-      };
-      // No id or folder to type: the new login's id comes from its name, its folder from the id.
-      expect(dialog.querySelector('input[name="id"], input[name="accountHome"]')).toBeNull();
-      await fill("name", "Work login");
-      await act(async () =>
-        dialog
-          .querySelector("form")!
-          .dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })),
-      );
-      await settle();
-      expect(calls).toEqual([
-        {
-          method: "account.add",
-          params: {
-            id: "work-login",
-            name: "Work login",
-            kind: "direct-subscription",
-            family,
-            accountHome: "~/.cmux/accounts/work-login",
-            ...(family === "codex" ? { shadow: true } : {}),
-          },
-        },
-      ]);
+      expect(doc().querySelector(".acpmux-add-account")).toBeNull();
+      expect(calls).toEqual([]);
       expect(state.sent.filter((item) => item.method === "route")).toEqual([]);
-      expect(addDialog()).toBeNull();
-      // The menu comes back with the new account in the card; the chat stays on its own.
-      if (!cols()) await open();
-      const card = await openCard();
-      expect(cardName(card)).toBe("Personal");
-      const work = cardRows(card).find((row) => nameOf(row) === "Work login");
-      expect(work).toBeDefined();
-      expect(work!.getAttribute("aria-disabled")).not.toBe("true");
-      expect(state.asked.length).toBeGreaterThanOrEqual(2);
     } finally {
+      dom.window.removeEventListener("click", hear);
       setNativeHost(undefined);
     }
   },
@@ -1134,4 +1099,22 @@ test("a search that names a level checks and lights that level in the Effort col
   expect(checked && nameOf(checked)).toBe("High");
   expect(checked?.hasAttribute("data-named")).toBe(true);
   expect(levels().filter((level) => level.hasAttribute("data-named"))).toHaveLength(1);
+});
+
+// Regression (2026-12-01): a chat running a newer Claude release with [1m] that the catalog does not
+// list drew "Fable 5.2 · 1M context" on the closed chip, then switched to the raw id
+// "claude-fable-5-2[1m]" once the menu opened. Both the chip and the open menu name it readably.
+test("an uncatalogued running Claude model is named readably in the open menu, never as its raw id", async () => {
+  await mount({ routes: [] }, { model: "claude-fable-5-9[1m]" });
+  expect(chipButton().textContent ?? "").toContain("Fable 5.9 · 1M context");
+  await open();
+  const names = modelNames(cols()!);
+  expect(
+    names.some((name) => name.includes("Fable 5.9 · 1M context")),
+    names.join(" | "),
+  ).toBe(true);
+  expect(
+    names.some((name) => name.includes("claude-fable-5-9")),
+    names.join(" | "),
+  ).toBe(false);
 });

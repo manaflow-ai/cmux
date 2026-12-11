@@ -7,7 +7,7 @@ import CmuxNextTabs
 import CmuxNextTestSupport
 import Testing
 
-/// Leo 2026-10-20: "when I'm switching to and from workspaces, we shouldn't be having these wild-ass
+/// Leo 2026-10-20: "when I'm switching to and from workspaces, we shouldn't be having these wild
 /// layout shifts ... Already cached things just load immediately." A parked workspace keeps its size
 /// while hidden; when the window or the sidebar changed meanwhile, its chats showed their last
 /// frames at the old size on the first frame back, then jumped to the new one. The window keeps the
@@ -85,8 +85,23 @@ import Testing
     }
 
     /// Shows `view` and lets the window lay it out, its page filling it.
+    ///
+    /// A workspace shown for the first time is made at the main pane's size first, as the app makes one for its window:
+    /// since #75150 a first show at another size than the pane's waits for its drawn pages to redraw there too
+    /// (`WorkspaceContentView.awaitsFirstPaint`), and these fixtures' pages redraw only when a test says so. The one
+    /// hold each test reads is then the one it sets up: a parked workspace shown again after the window changed size.
     static func show(_ view: WorkspaceContentView, in root: WindowRootView) {
+        let first = view.superview == nil
+        if first {
+            view.frame = root.contentHost.bounds
+            view.layoutView.frame = view.bounds
+            view.layoutView.subviews.first?.frame = view.layoutView.bounds
+            #expect(view.frame.width >= 1 && view.frame.height >= 1, "the main pane has no size yet: \(view.frame)")
+        }
         root.show(view)
+        // The guard: a first show at the pane's size swaps at once, so no hold of the fixture's own making stands under
+        // a test's reads (base red until this fixture sized its workspaces: every read ran on a held first show).
+        if first { #expect(root.paintHold.kept == nil, "a first show at the pane's size held the switch") }
         settle(root)
         // The shown workspace fills the main pane, as a window's later passes leave it.
         if let host = view.superview { view.frame = host.bounds }

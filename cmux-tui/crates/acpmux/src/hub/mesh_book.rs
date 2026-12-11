@@ -14,6 +14,18 @@ use std::collections::BTreeMap;
 /// The most hub rows kept: a person's machines list far fewer, and the list stays bounded.
 const MAX_BOOK_ROWS: usize = 2048;
 
+/// How long a machine a read stopped listing counts as dropped a moment ago, not never listed:
+/// the hub's 30 s row TTL, plus a heartbeat backoff's 60 s cap, plus room for one more read.
+#[cfg(feature = "hub-carrier")]
+pub(crate) const RELIST_GRACE: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// How long `resolve` waits for a machine dropped a moment ago to be listed again: past a
+/// backoff's 60 s cap less the stall itself, with this daemon reading the book every 10 s.
+/// Gates wait at most [`GATE_RELIST_WAIT`] (inside the dialer's answer wait); the move's own
+/// resolve on the source takes the long wait first.
+#[cfg(feature = "hub-carrier")]
+pub(crate) const DROPPED_RELIST_WAIT: std::time::Duration = std::time::Duration::from_secs(45);
+
 #[derive(Default)]
 pub(crate) struct MeshBook {
     /// `HOST/ID` to the hub's fields of it (`row_of`) and its row.
@@ -27,6 +39,9 @@ pub(crate) struct MeshBook {
     left: BTreeMap<String, Bare>,
     /// Each machine listed, with its newest heartbeat (ms since the epoch).
     hosts: BTreeMap<String, u64>,
+    /// The machines listed that the hub knows as Cloud machines (`BookDaemon::cloud`): their
+    /// rows say `where: "cloud"`, every other hub machine's `where: "device"`.
+    cloud_hosts: std::collections::BTreeSet<String>,
     /// The health each machine's daemon pushed on its heartbeat (RFD 0181 T1), with when the hub
     /// took it (ms): placement weighs a hub-only machine from it with no ask.
     pushed: BTreeMap<String, (u64, Value)>,
@@ -39,6 +54,15 @@ pub(crate) struct MeshBook {
     /// (`mesh_book_route_machines`).
     #[cfg(feature = "hub-carrier")]
     machines: BTreeMap<String, String>,
+    /// Each machine an earlier read listed and the newest read does not, by `daemonId`, to its
+    /// host and when a read last listed it (ms). Not a listing: a gate never admits from it.
+    /// Its one use is to tell "dropped a moment ago" from "never listed" (`mesh_book_machine_settled`).
+    /// A hub stall longer than the 30 s row TTL expires every machine's row; the first read after
+    /// it lists only the machines whose heartbeat the hub took since, while the rest sit in their
+    /// backoff (up to 60 s). Two lane VMs were each unlisted for the other then, and a move
+    /// between them was refused both ways (session-move-gcp, 2026-12-01 04:48Z).
+    #[cfg(feature = "hub-carrier")]
+    dropped: BTreeMap<String, (String, u64)>,
     /// Each of this person's machines the hub lists, ssh peers too, with its newest heartbeat
     /// (ms since the epoch). `hosts` leaves ssh peers out; this is the second signal a watch
     /// needs before it calls an ssh peer offline (`peer_link::offline_verdict`).
@@ -74,6 +98,27 @@ fn is_mine(
         || own_daemon == Some(d.daemon_id.as_str())
         || super::mesh_rows::is_own_host(&d.host)
         || skip(&d.host))
+}
+
+/// The hosts of this person's machines in `book` that the hub knows as Cloud machines.
+fn cloud_hosts(
+    book: &AddressBook,
+    own_user: &str,
+    own_daemon: Option<&str>,
+    skip: &dyn Fn(&str) -> bool,
+) -> std::collections::BTreeSet<String> {
+    book.daemons
+        .iter()
+        .filter(|d| d.cloud && is_mine(d, own_user, own_daemon, skip))
+        .take(MAX_BOOK_ROWS)
+        .map(|d| d.host.clone())
+        .collect()
+}
+
+/// Where a hub machine runs, as a listing says it: `cloud` for a Cloud machine, `device` for a
+/// person's own computer or server. This machine's own rows carry no `where`.
+pub(crate) fn where_of(cloud: bool) -> &'static str {
+    if cloud { "cloud" } else { "device" }
 }
 
 /// The machines of `book` [`mine`] lists, by hub `daemonId`, to their host. A machine with no
@@ -402,7 +447,12 @@ impl Hub {
             book.machines_changed.notify_waiters();
         }
         let beats = beats(&book, own_user, own_daemon);
-        self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).beats = beats;
+        let cloud = cloud_hosts(&book, own_user, own_daemon, &skip);
+        {
+            let mut held = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
+            held.beats = beats;
+            held.cloud_hosts = cloud;
+        }
         let pushed = pushed_health(&book, own_user, own_daemon, &skip);
         let (hosts, sessions) = mine(book, own_user, own_daemon, &skip);
         self.set_mesh_book_with_health(hosts, sessions, pushed);
@@ -413,6 +463,26 @@ impl Hub {
     #[cfg(feature = "hub-carrier")]
     pub fn set_mesh_book_machines(&self, machines: BTreeMap<String, String>) {
         let mut book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
+        let now = crate::store::now_ms();
+        let gone: Vec<(String, String)> = book
+            .machines
+            .iter()
+            .filter(|(key, _)| !machines.contains_key(*key))
+            .map(|(k, h)| (k.clone(), h.clone()))
+            .collect();
+        for (key, host) in gone {
+            book.dropped.insert(key, (host, now));
+        }
+        book.dropped.retain(|key, (_, at)| {
+            !machines.contains_key(key) && now.saturating_sub(*at) < RELIST_GRACE.as_millis() as u64
+        });
+        while book.dropped.len() > MAX_BOOK_ROWS {
+            let oldest = book.dropped.iter().min_by_key(|(_, (_, at))| *at).map(|(k, _)| k.clone());
+            match oldest {
+                Some(key) => book.dropped.remove(&key),
+                None => break,
+            };
+        }
         book.machines = machines;
         // A set book is a read one: a move that resolves a name must not wait for a heartbeat.
         book.machines_read = true;
@@ -443,6 +513,98 @@ impl Hub {
     #[cfg(feature = "hub-carrier")]
     pub(crate) fn mesh_book_machine(&self, key: &str) -> Option<String> {
         self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).machines.get(key).cloned()
+    }
+
+    /// Whether `key` (a `daemonId` or a host) is a machine a read listed within
+    /// [`RELIST_GRACE`] that the newest read does not: dropped a moment ago, not "never listed".
+    #[cfg(feature = "hub-carrier")]
+    pub(crate) fn mesh_book_dropped_lately(&self, key: &str) -> bool {
+        let now = crate::store::now_ms();
+        let book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
+        book.dropped.iter().any(|(k, (host, at))| {
+            (k == key || host.eq_ignore_ascii_case(key))
+                && now.saturating_sub(*at) < RELIST_GRACE.as_millis() as u64
+        })
+    }
+
+    /// The host of machine `key` (a `daemonId`) once the book lists it, within
+    /// [`GATE_RELIST_WAIT`] ([`Self::mesh_book_find_settled`]). Every gate that admits another
+    /// machine's circuit by the book asks this, never the bare lookup, and its bound stays inside
+    /// the dialer's 10 s answer wait. It admits only what a read lists.
+    #[cfg(feature = "hub-carrier")]
+    pub(crate) async fn mesh_book_machine_settled(&self, key: &str) -> Option<String> {
+        self.mesh_book_find_settled(key, false, GATE_RELIST_WAIT).await.map(|(_, host)| host)
+    }
+
+    /// The `(daemonId, host)` the book lists for `name` (a `daemonId`, or a host when `by_host`),
+    /// within one bound `within`: a hit at once; on a miss, a fresh read asked for
+    /// ([`Self::mesh_book_find_fresh`]: a machine that restarted or joined since the last read);
+    /// then, for a machine a read dropped within [`RELIST_GRACE`] or while the hub is failing,
+    /// the reads until the bound ([`Self::mesh_book_listed_within`]). The fresh read alone misses
+    /// the case of a hub stall past the 30 s row TTL: the read after it lists only the machines
+    /// the hub heard from since, and a live one still in its heartbeat backoff (up to 60 s) is
+    /// missing from that read and the next (2026-12-01 04:48Z, refused both ways). A machine no
+    /// read ever listed is refused after the fresh read, never waited for.
+    #[cfg(feature = "hub-carrier")]
+    pub(crate) async fn mesh_book_find_settled(
+        &self,
+        name: &str,
+        by_host: bool,
+        within: std::time::Duration,
+    ) -> Option<(String, String)> {
+        let deadline = tokio::time::Instant::now() + within;
+        let named = |machines: &BTreeMap<String, String>| {
+            machines
+                .iter()
+                .find(|(k, h)| *k == name || (by_host && h.eq_ignore_ascii_case(name)))
+                .map(|(k, h)| (k.clone(), h.clone()))
+        };
+        if let Some(hit) = self.mesh_book_find_fresh(within, named).await {
+            return Some(hit);
+        }
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        self.mesh_book_listed_within(name, by_host, left).await
+    }
+
+    /// The `(daemonId, host)` the book lists for `name` (a `daemonId`, or a host when `by_host`),
+    /// waiting up to `wait` for the reads to list it again when it was dropped within
+    /// [`RELIST_GRACE`] or the hub is failing; at once otherwise.
+    #[cfg(feature = "hub-carrier")]
+    pub(crate) async fn mesh_book_listed_within(
+        &self,
+        name: &str,
+        by_host: bool,
+        wait: std::time::Duration,
+    ) -> Option<(String, String)> {
+        let find = |book: &MeshBook| {
+            book.machines
+                .iter()
+                .find(|(k, h)| *k == name || (by_host && h.eq_ignore_ascii_case(name)))
+                .map(|(k, h)| (k.clone(), h.clone()))
+        };
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            let changed = {
+                let book = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(hit) = find(&book) {
+                    return Some(hit);
+                }
+                book.machines_changed.clone()
+            };
+            if !self.mesh_book_dropped_lately(name) && self.mesh_hub_failure().is_none() {
+                return None;
+            }
+            let notified = changed.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            // A read between the check and `enable` would be missed: look once more.
+            if let Some(hit) = find(&self.mesh_book.lock().unwrap_or_else(|e| e.into_inner())) {
+                return Some(hit);
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return find(&self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()));
+            }
+        }
     }
 
     /// Each of this person's other machines the book lists: `(daemonId, host)`.
@@ -539,14 +701,6 @@ impl Hub {
         }
     }
 
-    /// The host of the machine whose hub `daemonId` is `key` ([`Self::mesh_book_machine`]),
-    /// asking for a fresh read on a miss ([`Self::mesh_book_find_fresh`]): what a gate that
-    /// admits another machine's circuit checks, within [`GATE_RELIST_WAIT`].
-    #[cfg(feature = "hub-carrier")]
-    pub(crate) async fn mesh_book_machine_fresh(&self, key: &str) -> Option<String> {
-        self.mesh_book_find_fresh(GATE_RELIST_WAIT, |machines| machines.get(key).cloned()).await
-    }
-
     /// The machines of [`Self::mesh_book_machines`] no ssh peer of this daemon already names:
     /// the app's workspace targets (`_acpmux/machine_routes`), where an ssh peer's machine is
     /// listed by its ssh row, not twice.
@@ -600,6 +754,8 @@ impl Hub {
                 let bare = Bare::of(&fields, read, updated_at);
                 let mut fields = row_of(&s.session_id, &fields);
                 fields.set("updatedAt", json!(updated_at));
+                // Where it runs: another Cloud machine of this person, or one of their devices.
+                fields.set("where", json!(where_of(book.cloud_hosts.contains(&s.host))));
                 let summary = Self::remote_summary(&s.host, fields);
                 let row = PeerRow::new(&summary);
                 changed.push((s.host.clone(), summary));
@@ -749,6 +905,7 @@ impl Hub {
                         "connected": true,
                         "state": "connected",
                         "via": "hub",
+                        "where": where_of(book.cloud_hosts.contains(host)),
                         "lastSeen": seen,
                         "sessions": count,
                     });

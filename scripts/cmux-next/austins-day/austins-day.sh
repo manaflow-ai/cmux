@@ -185,8 +185,8 @@ run_arm() {
   acquired=$(date +%s)  # the lease's 10 minutes start now
   local info
   info=$(capture-host slot-info "$lease")
-  host=$(sed -n 's/.*host=\([^ ]*\).*/\1/p' <<<"$info")
-  slot=$(sed -n 's/.*slot=\([^ ]*\).*/\1/p' <<<"$info")
+  host=$(sed -n 's/.*host=\([^ ]*\).*/\1/p' < <(printf '%s\n' "$info"))
+  slot=$(sed -n 's/.*slot=\([^ ]*\).*/\1/p' < <(printf '%s\n' "$info"))
   preferred_host=${preferred_host:-$host}
   echo "[$arm round $round] lease $lease host $host slot $slot (job $job, $commit)"
   printf '{"arm": "%s", "sha": "%s", "job": "%s", "round": %s, "position": %s, "host": "%s", "lease": "%s", "harness": "%s"}\n' \

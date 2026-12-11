@@ -192,6 +192,28 @@ pub const VERIFICATION_URI: &str = "https://github.com/login/device";
 /// code, inside `action.run`'s 40 s result deadline.
 pub const TIMEOUT_MS: u64 = 25_000;
 
+/// How long Set Up keeps asking while the machine is still coming up. The exec route waits for a
+/// starting machine within the exec's own time (cmux-platform#2326); a boot slower than that
+/// answers `vm_not_running`, and Set Up asks again rather than failing for "starting" (Leo,
+/// 2026-12-01: "expect that new VMs on creation already have that sort of thing there").
+pub const BOOT_WAIT_MS: u64 = 180_000;
+
+/// The wait before Set Up's next try after the exec route refused it with `code`, `elapsed_ms`
+/// after the first try, on the `attempt`th refusal (1 for the first): 2 s, 4 s, then 8 s each.
+/// `None` for any other refusal, or once the next try would come past [`BOOT_WAIT_MS`]. These
+/// refusals come before the command runs (the route's admission), so the next try runs it once.
+pub fn retry_after_ms(code: &str, attempt: u32, elapsed_ms: u64) -> Option<u64> {
+    let coming_up = matches!(
+        code,
+        "vm_not_running" | "vm_busy" | "cloud.machine.not_running" | "cloud.exec.pending"
+    );
+    if !coming_up || attempt == 0 {
+        return None;
+    }
+    let delay = (1_000u64 << attempt.min(3)).min(8_000);
+    (elapsed_ms.saturating_add(delay) <= BOOT_WAIT_MS).then_some(delay)
+}
+
 /// The longest value passed on (in characters as a person counts them); a real name or address
 /// is far shorter.
 pub const MAX_VALUE_LENGTH: usize = 256;

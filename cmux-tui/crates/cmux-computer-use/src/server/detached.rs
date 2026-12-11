@@ -4,7 +4,10 @@
 //! their state (the element ids they were shown, their last looks) would
 //! otherwise live as long as the worker. A session here ends once it made no
 //! call for [`DETACHED_IDLE`], and the least recently used ones end first
-//! when more than [`DETACHED_MAX`] are kept.
+//! when more than [`DETACHED_MAX`] are kept. The idle check runs on each call
+//! ([`Detached::touch`]) and on the server's own clock ([`Detached::expire`],
+//! every [`SWEEP_EVERY`]), so a session whose app quit, with no call after it,
+//! still ends (its cursor and its menu bar row go).
 //!
 //! A session with an open attach is never ended here: its attach's close
 //! ends it.
@@ -16,6 +19,8 @@ use std::time::{Duration, Instant};
 pub const DETACHED_IDLE: Duration = Duration::from_secs(30 * 60);
 /// The most detached sessions kept at once.
 pub const DETACHED_MAX: usize = 32;
+/// How often the server checks for idle detached sessions with no call coming.
+pub const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
 /// Detached sessions and when each last called.
 #[derive(Default)]
@@ -39,13 +44,34 @@ impl Detached {
     ) -> Vec<(String, u64)> {
         self.pending.remove(session);
         self.last.insert(session.to_string(), now);
+        self.sweep(Some(session), now, is_attached)
+    }
+
+    /// The sessions idle past [`DETACHED_IDLE`] at `now`, with no call coming
+    /// (the server's clock); never an attached one.
+    pub fn expire(
+        &mut self,
+        now: Instant,
+        is_attached: impl Fn(&str) -> bool,
+    ) -> Vec<(String, u64)> {
+        self.sweep(None, now, is_attached)
+    }
+
+    /// The sessions that end at `now`, never `keep` (the caller) and never an
+    /// attached one, each with its expiry ticket.
+    fn sweep(
+        &mut self,
+        keep: Option<&str>,
+        now: Instant,
+        is_attached: impl Fn(&str) -> bool,
+    ) -> Vec<(String, u64)> {
         // One that attached since its last call is its attach's to end.
         self.last.retain(|s, _| !is_attached(s));
         let mut ended: Vec<String> = self
             .last
             .iter()
             .filter(|(s, at)| {
-                s.as_str() != session && now.saturating_duration_since(**at) >= DETACHED_IDLE
+                Some(s.as_str()) != keep && now.saturating_duration_since(**at) >= DETACHED_IDLE
             })
             .map(|(s, _)| s.clone())
             .collect();
@@ -57,7 +83,7 @@ impl Detached {
                 self.last.iter().map(|(s, at)| (s.clone(), *at)).collect();
             by_age.sort_by_key(|(_, at)| *at);
             let over = self.last.len() - DETACHED_MAX;
-            for (s, _) in by_age.into_iter().filter(|(s, _)| s != session).take(over) {
+            for (s, _) in by_age.into_iter().filter(|(s, _)| Some(s.as_str()) != keep).take(over) {
                 self.last.remove(&s);
                 ended.push(s);
             }

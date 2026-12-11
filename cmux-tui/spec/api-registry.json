@@ -1,6 +1,7 @@
 {
   "about": "One row per daemon surface cmux serves: its spec, its method lists, and the method that describes it over its own socket (null: it does not yet). hq RFD versioned-method-registry. Counts and digests are written by `cargo run -p cmux-api-compat --bin api-compat-check --locked -- --registry --write` from cmux-tui/; CI fails when they drift or a method-list spec has no row.",
   "not_api": {
+    "cmux-tui/spec/app-client-contract.json": "the `cmux` subcommands the Mac app spawns from its bundled client (argv lines, scripts/ci/app_client_contract.py), not a served surface; the client prints it with `cmux --contract`",
     "cmux-tui/spec/inventory.json": "derived index of the mux protocol's command names per profile, not a served surface; sdk-schema.json is the source"
   },
   "registry": "cmux.api-registry/1",
@@ -8,11 +9,11 @@
     {
       "compat": "cmux-tui/spec/api-compat.json",
       "counts": {
-        "commands": 318,
+        "commands": 319,
         "events": 102
       },
       "daemon": "cmux-tui daemon (Mac, Linux, and the session host on every Cloud machine)",
-      "digest": "fnv1a64:7dd69953a1a8d111",
+      "digest": "fnv1a64:0666699313f58abe",
       "gap": "identify {\"revisions\": true} reports the revision range and capability names, not schemas",
       "id": "mux",
       "lists": {
@@ -27,10 +28,10 @@
       "compat": null,
       "counts": {
         "errors": 29,
-        "operations": 399
+        "operations": 401
       },
       "daemon": "cmux-tui daemon (public cmux.protocol/2 boundary for the CLI and SDKs)",
-      "digest": "fnv1a64:b8cb74a4807ed0e7",
+      "digest": "fnv1a64:21f0b62117ac6158",
       "gap": "only settings.schema is served; operations are not",
       "id": "resource-api-v2",
       "lists": {
@@ -44,10 +45,10 @@
     {
       "compat": "cmux-tui/crates/acpmux/spec/acpmux-abi.compat.json",
       "counts": {
-        "methods": 538
+        "methods": 549
       },
       "daemon": "acpmux (agent sessions, Mac, Linux, Cloud)",
-      "digest": "fnv1a64:68bed40d9677ab1d",
+      "digest": "fnv1a64:780b03b7d04a491e",
       "id": "acpmux",
       "lists": {
         "methods": "/methods"
@@ -59,10 +60,10 @@
     {
       "compat": "cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.compat.json",
       "counts": {
-        "methods": 301
+        "methods": 300
       },
       "daemon": "hostd, the Mac's phone host (cmux-mobile-host)",
-      "digest": "fnv1a64:323d4b22b26c6c8e",
+      "digest": "fnv1a64:d6f42154f8c0480f",
       "id": "hostd-phone",
       "lists": {
         "methods": "/methods"

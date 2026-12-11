@@ -84,10 +84,19 @@ pub(super) fn admit(
 
 /// The origin and proof a paired machine's connection is served with:
 /// `client` as a peer daemon, `read-only` as Web with the read-only gate,
-/// `phone` as Web with its own id (what its Full-access setting reads).
-pub(super) fn origin_of(device: &DeviceAuth) -> (Origin, ConnAuth) {
+/// `phone` as the Mac app's own pane (`LocalApp`) with its own id while its Full-access setting is
+/// on (a phone's default): a paired phone is the person's own device, approved on the Mac at
+/// pairing, and gets what the app gets there, no Web folder roots or asking modes. With the
+/// setting off (the person's switch on the Mac, kept by T45) it is served as the Web under its own
+/// id, held to the Web's rules. A change of the setting ends the connection
+/// (`Pairing::ended`), and the phone connects again.
+pub(super) fn origin_of(
+    pairing: &crate::pairing::Pairing,
+    device: &DeviceAuth,
+) -> (Origin, ConnAuth) {
     match device.role {
         Role::ReadOnly => (Origin::Web, ConnAuth::ReadOnlyDevice),
+        Role::Phone if pairing.full_access(&device.id) => (Origin::LocalApp, ConnAuth::Device),
         Role::Phone => (Origin::Web, ConnAuth::Device),
         _ => (Origin::Peer, ConnAuth::Device),
     }
@@ -102,7 +111,19 @@ pub async fn serve_connection_device(
     out: tokio::sync::mpsc::Sender<String>,
     device: crate::pairing::DeviceAuth,
 ) {
-    let (origin, auth) = origin_of(&device);
+    let served = origin_of(&hub.pairing, &device);
+    serve_device_as(hub, inbound, out, device.id, served).await
+}
+
+/// [`serve_connection_device`] with the origin and proof its caller read once
+/// (`origin_of`), for the close watcher it set up on the same reading.
+pub(super) async fn serve_device_as(
+    hub: Arc<Hub>,
+    inbound: tokio::sync::mpsc::Receiver<String>,
+    out: tokio::sync::mpsc::Sender<String>,
+    device: String,
+    (origin, auth): (Origin, ConnAuth),
+) {
     super::serve_connection_from(
         hub,
         inbound,
@@ -112,7 +133,7 @@ pub async fn serve_connection_device(
         None,
         super::Transport::Messages,
         crate::sender_harness::SocketPeer::Unknown,
-        Some(device.id),
+        Some(device),
         None,
         None,
         None,
@@ -122,9 +143,16 @@ pub async fn serve_connection_device(
     .await
 }
 
-/// The read-only gate, before any dispatcher: a refusal, or the params the
-/// request runs with.
-pub(super) fn gate(conn: &Conn, m: &str, params: Value) -> Result<Value, RpcError> {
+/// The paired-device gate, before any dispatcher: a refusal, or the params the
+/// request runs with. A phone served as the app's pane (`origin_of`) that was removed, or whose
+/// Full access the person turned off, since it connected runs nothing more: removing a phone ends
+/// its access at once (T45), and the listener closes its connection as it closes any paired
+/// machine's (`server/mod.rs`, `Pairing::ended`), so it connects again served as the Web. A
+/// read-only machine reads, nothing else.
+pub(super) fn gate(hub: &Hub, conn: &Conn, m: &str, params: Value) -> Result<Value, RpcError> {
+    if let Some(refusal) = device_refusal(hub, conn) {
+        return Err(refusal);
+    }
     if conn.auth != ConnAuth::ReadOnlyDevice {
         return Ok(params);
     }
@@ -136,6 +164,86 @@ pub(super) fn gate(conn: &Conn, m: &str, params: Value) -> Result<Value, RpcErro
         .with_data(json!({"reason": "read_only"})));
     }
     Ok(crate::pairing::read_only_scrub(m, params))
+}
+
+/// A phone credential the Mac app replaced with a newer one ([`device_refusal`]).
+const REPLACED: &str = "device.replaced";
+/// A phone's daemon lane before the Mac app issued the phone its record ([`pending_phone`]).
+const PENDING: &str = "device.pending";
+/// A phone no longer served as it was: its Full access changed ([`device_refusal`]).
+const FULL_ACCESS_CHANGED: &str = "device.full_access_changed";
+
+/// The reasons a phone's refusal carries here beyond `device.revoked`, which every connection's
+/// `initialize` names (`_meta.acpmux.reasons`): a phone told none of them is on an acpmux from
+/// before them, whose `device.revoked` may also be a credential the Mac app replaced.
+pub(super) const REASONS: [&str; 3] = [REPLACED, PENDING, FULL_ACCESS_CHANGED];
+
+/// The refusal of a request from a phone the person removed from this Mac.
+pub(super) fn removed_phone() -> RpcError {
+    RpcError::new(-32003, "this phone was removed from this Mac: pair it again")
+        .with_data(json!({"reason": "device.revoked"}))
+}
+
+/// The refusal of a phone's daemon lane before the Mac app issued the phone its record: the
+/// person's pairing is still landing, and the lane is tried again (`retryable`), never served
+/// under other rules meanwhile, which a chat it started then would keep.
+pub(super) fn pending_phone() -> RpcError {
+    RpcError::new(-32003, "this phone's access on this Mac is still being set up")
+        .with_data(json!({"reason": PENDING, "retryable": true}))
+}
+
+/// Why a paired phone's connection runs nothing more, its requests (`gate`) and its
+/// notifications (`requests.rs` `handle_notification`) alike, or None:
+///
+/// - a phone credential the Mac app replaced with a newer one (`Pairing::issue_phone`): it is
+///   closing, though what the phone sent under it before reads as its record now
+///   (`Pairing::current_phone`). Its own reason, `device.replaced`: the phone connects again on
+///   the new one, and is not told it was removed;
+/// - a phone served as the app's pane whose own credential (`Pairing::phone_credential`, never a
+///   replaced one) was removed, or whose Full access went off: it was served by the setting it
+///   had, and connects again served as the one it has;
+/// - a phone's daemon lane (`phone_lane.rs`) its record no longer serves as it was served: read by
+///   the record's name, so a new credential alone is no change, and the lane's old id reads as the
+///   phone's record now (`Pairing::current_phone`). The change also ends the lane, and cmux-tui
+///   connects again.
+pub(super) fn device_refusal(hub: &Hub, conn: &Conn) -> Option<RpcError> {
+    if let super::Transport::PhoneLane { name, served, .. } = &conn.transport {
+        let now = hub.pairing.phone_lane(name);
+        if now == crate::pairing::PhoneLane::Removed {
+            return Some(removed_phone());
+        }
+        return (!now.served_as(served)).then(|| {
+            RpcError::new(-32003, "this phone's access on this Mac changed: connect again")
+                .with_data(json!({"reason": FULL_ACCESS_CHANGED}))
+        });
+    }
+    if conn.auth != ConnAuth::Device {
+        return None;
+    }
+    let phone = conn.device.as_deref().unwrap_or_default();
+    if hub.pairing.replaced_phone(phone) {
+        return Some(
+            RpcError::new(
+                -32003,
+                "this phone's credential on this Mac was replaced by a newer one: connect again",
+            )
+            .with_data(json!({"reason": REPLACED})),
+        );
+    }
+    if conn.origin != Origin::LocalApp {
+        return None;
+    }
+    match hub.pairing.phone_credential(phone) {
+        None => Some(removed_phone()),
+        Some(false) => Some(
+            RpcError::new(
+                -32003,
+                "Full access for this phone was turned off on the Mac: connect again",
+            )
+            .with_data(json!({"reason": FULL_ACCESS_CHANGED})),
+        ),
+        Some(true) => None,
+    }
 }
 
 /// How long a redeeming connection may take to send its one request.
@@ -255,6 +363,7 @@ pub(super) async fn dispatch(
             | method::MUX_MACHINE_ENROLL
             | method::MUX_MACHINE_LEAVE_IF_AUTO
             | method::MUX_MACHINE_SIGNED_IN
+            | method::MUX_MACHINE_JOIN_APPLY
     ) {
         return None;
     }
@@ -273,17 +382,17 @@ pub(super) async fn dispatch(
             if !matches!(surface, "screen" | "control") {
                 Err(RpcError::invalid_params("surface must be screen or control"))
             } else {
-                crate::cli::cloud_join::record_consent_refusal(surface)
+                crate::cloud_join::record_consent_refusal(surface)
                     .map(|_| serde_json::json!({"recorded":true}))
                     .map_err(|_| RpcError::internal("consent refusal could not be recorded"))
             }
         }
         method::MUX_MACHINE_CONSENT_GET => {
-            let own = crate::cli::consent_grant::OwnGrantor::of(&hub.person.macs.view(&json!({})));
+            let own = crate::consent_grant::OwnGrantor::of(&hub.person.macs.view(&json!({})));
             let params = params.clone();
             // The store's reads (and its lock) stay off the async thread.
             tokio::task::spawn_blocking(move || {
-                crate::cli::cloud_join::consent_status_with_grants(&params, own.as_ref())
+                crate::cloud_join::consent_status_with_grants(&params, own.as_ref())
             })
             .await
             .map_err(|_| RpcError::internal("consent store unavailable"))
@@ -293,6 +402,7 @@ pub(super) async fn dispatch(
             super::machine_enroll::leave_if_auto(hub, conn, params).await
         }
         method::MUX_MACHINE_SIGNED_IN => super::sign_in_follow::signed_in(hub, conn, params).await,
+        method::MUX_MACHINE_JOIN_APPLY => super::machine_enroll::join_apply(hub, conn).await,
         _ => issue(hub, conn, params).await,
     })
 }
@@ -303,7 +413,7 @@ fn machine_consent(conn: &Conn, params: &Value) -> Result<Value, RpcError> {
     let surface = params
         .get("surface")
         .and_then(Value::as_str)
-        .filter(|surface| crate::cli::cloud_join::is_consent_surface(surface))
+        .filter(|surface| crate::cloud_join::is_consent_surface(surface))
         .ok_or_else(|| {
             RpcError::invalid_params("surface must be screen, control or signedInMachines")
         })?;
@@ -316,11 +426,9 @@ fn machine_consent(conn: &Conn, params: &Value) -> Result<Value, RpcError> {
     // elsewhere decide again (`consent_grant.rs`).
     let consent = match params.get("granted") {
         Some(Value::Null) if matches!(surface, "screen" | "control") => {
-            crate::cli::cloud_join::clear_consent_for_person(surface)
+            crate::cloud_join::clear_consent_for_person(surface)
         }
-        Some(Value::Bool(granted)) => {
-            crate::cli::cloud_join::set_consent_for_person(surface, *granted)
-        }
+        Some(Value::Bool(granted)) => crate::cloud_join::set_consent_for_person(surface, *granted),
         _ => {
             return Err(RpcError::invalid_params(
                 "granted must be true or false (or null for screen or control)",
@@ -329,7 +437,7 @@ fn machine_consent(conn: &Conn, params: &Value) -> Result<Value, RpcError> {
     }
     .map_err(|_| RpcError::internal("local consent store unavailable"))?;
     // As the account this machine is joined as now reads it (`for_account`), like the get.
-    Ok(crate::cli::cloud_join::for_this_account(json!({"consent":consent})))
+    Ok(crate::cloud_join::for_this_account(json!({"consent":consent})))
 }
 
 /// `_acpmux/pair_set {id, fullAccess}`: on only from the person, since it
@@ -352,7 +460,9 @@ async fn set(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value, RpcEr
     let held_again = if on { 0 } else { hub.hold_policies_again().await };
     // A turn the phone started on a peer through this daemon is held there too.
     if !on && device.role == Role::Phone {
-        super::remote_guard::tell_peers_owner_phone_changed(hub, &device.id, Some(false)).await;
+        let name = Some(device.name.as_str());
+        super::remote_guard::tell_peers_owner_phone_changed(hub, &device.id, Some(false), name)
+            .await;
     }
     tracing::info!(device = %device.id, name = %device.name, on, "a machine's Full-access setting changed");
     Ok(json!({
@@ -447,7 +557,8 @@ async fn revoke(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
         && reply.pointer("/revoked/role").and_then(Value::as_str) == Some(Role::Phone.as_str())
         && let Some(id) = reply.pointer("/revoked/id").and_then(Value::as_str)
     {
-        super::remote_guard::tell_peers_owner_phone_changed(hub, id, None).await;
+        let name = reply.pointer("/revoked/name").and_then(Value::as_str);
+        super::remote_guard::tell_peers_owner_phone_changed(hub, id, None, name).await;
     }
     // A machine this daemon drove (role daemon) is also no longer its peer.
     if reply.pointer("/revoked/kind").and_then(Value::as_str) == Some("device")
@@ -481,7 +592,7 @@ async fn issue(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value, Rpc
     // The phone's old credential ends here (the app issues a new one each launch): on every
     // peer it reached through this daemon too.
     if let Some(old) = replaced.filter(|old| *old != device.id) {
-        super::remote_guard::tell_peers_owner_phone_changed(hub, &old, None).await;
+        super::remote_guard::tell_peers_owner_phone_changed(hub, &old, None, None).await;
     }
     Ok(json!({"deviceId": device.id, "name": device.name, "role": role.as_str(), "token": token}))
 }

@@ -165,6 +165,11 @@ class SizeColumnTest(unittest.TestCase):
         self.assertEqual(len(keys), 1)
         self.assertIn("size", result_key.UNKEYED_FIELDS)
 
+    def test_the_step_table_leaves_out_the_same_fields(self):
+        # ci_steps.step_key and the keys built on result_key (crate_results, app_input_digest) agree on what a step's
+        # key leaves out; the step table also leaves out pr_scope and remote (where a step runs, not what it does).
+        self.assertEqual(set(ci_steps.UNKEYED_FIELDS), set(result_key.UNKEYED_FIELDS) | {"pr_scope", "remote"})
+
     def test_a_bad_size_is_refused(self):
         path = ROOT / "ci/steps.toml"
         doc = ci_steps.merge_entries(ci_steps.tomllib.loads(path.read_text(encoding="utf-8")),

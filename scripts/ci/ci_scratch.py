@@ -4,7 +4,7 @@ ci_receipt.py, cmux_next_fast_gates.py and fast_gate_webviews_checks.py each mak
 (0.5 to 2 GB each: ci-receipt-*, fast-gates-base-*, fast-gate-webviews-base-*). They used to sit in $TMPDIR, which on a
 lane VM is a per-session acpmux folder on the small root disk while checkouts are on the big volume, and each run's
 sweep only looked in its own session's $TMPDIR: a run killed by SIGKILL, OOM or a timeout left its holder where no
-later run (another session) ever looked. scw-1, 2026-12-01 04:00-05:00Z: the 96 GB root disk hit 100% twice in an hour.
+later run (another session) ever looked. On one Linux host, 2026-12-01 04:00-05:00Z: the 96 GB root disk hit 100% twice in an hour.
 
 So the scratch is now under the repo's git common dir (same volume as the checkout, shared by every session using it),
 unless CMUX_CI_SCRATCH names a folder; inside GitHub Actions nothing changes ($TMPDIR). The sweep looks in that folder and
@@ -57,12 +57,14 @@ def make_holder(prefix: str, repo: Path | str | None = None) -> Path:
 
 
 def term_runs_cleanup() -> None:
-    """SIGTERM (a timeout, `wt push`'s group kill, a closed session) raises SystemExit so finally blocks remove the
-    worktrees. Only from the main thread; a no-op elsewhere."""
-    try:
-        signal.signal(signal.SIGTERM, lambda _signo, _frame: (_ for _ in ()).throw(SystemExit(143)))
-    except ValueError:
-        pass
+    """SIGTERM (a timeout, `wt push`'s group kill, a cancelled job) and SIGHUP (a closed session or terminal) raise
+    SystemExit so finally blocks remove the worktrees; Python's default for both dies with no cleanup. Only from the
+    main thread; a no-op elsewhere. SIGKILL still leaks: sweep() below."""
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        try:
+            signal.signal(number, lambda signo, _frame: (_ for _ in ()).throw(SystemExit(128 + signo)))
+        except ValueError:
+            return
 
 
 def sweep(prefix: str, repo: Path | str | None = None, grace_seconds: float = 600.0,

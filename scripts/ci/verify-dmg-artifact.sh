@@ -63,15 +63,26 @@ if [ -n "$EXPECTED" ] && [ "$actual" != "$expected_lower" ]; then
 fi
 
 "$XCRUN_TOOL" stapler validate "$DMG"
-MOUNT_DIR="$(mktemp -d)"
-detach() {
-  "$HDIUTIL_TOOL" detach "$MOUNT_DIR" >/dev/null 2>&1 \
-    || "$HDIUTIL_TOOL" detach -force "$MOUNT_DIR" >/dev/null 2>&1 || true
-  rmdir "$MOUNT_DIR" 2>/dev/null || true
-}
-trap detach EXIT
-"$HDIUTIL_TOOL" attach "$DMG" -nobrowse -readonly -mountpoint "$MOUNT_DIR"
-APP="$(find "$MOUNT_DIR" -maxdepth 1 -name '*.app' -type d -print -quit)"
+# The job's one mount of this DMG (nightly-steps/final-dmg-mount.sh), when it has one: the same bytes, already
+# attached (and checksummed by hdiutil) once for every check, so this attaches nothing and detaches nothing.
+APP=""
+if [ -n "${CMUX_FINAL_DMG_MOUNT:-}" ] && [ -f "$ROOT_DIR/scripts/ci/nightly-steps/final-dmg-mount.sh" ]; then
+  APP="$(bash "$ROOT_DIR/scripts/ci/nightly-steps/final-dmg-mount.sh" app "$DMG" 2>/dev/null || true)"
+fi
+if [ -n "$APP" ]; then
+  echo "reading the job's one mount of $DMG: $APP"
+  detach() { :; }
+else
+  MOUNT_DIR="$(mktemp -d)"
+  detach() {
+    "$HDIUTIL_TOOL" detach "$MOUNT_DIR" >/dev/null 2>&1 \
+      || "$HDIUTIL_TOOL" detach -force "$MOUNT_DIR" >/dev/null 2>&1 || true
+    rmdir "$MOUNT_DIR" 2>/dev/null || true
+  }
+  trap detach EXIT
+  "$HDIUTIL_TOOL" attach "$DMG" -nobrowse -readonly -mountpoint "$MOUNT_DIR"
+  APP="$(find "$MOUNT_DIR" -maxdepth 1 -name '*.app' -type d -print -quit)"
+fi
 [ -n "$APP" ] || { echo "No app found in $DMG" >&2; exit 1; }
 if [ -n "$STAPLED_APP_FALLBACK_ID" ]; then
   if ! "$XCRUN_TOOL" stapler validate "$APP"; then
@@ -83,7 +94,7 @@ fi
 if [ "$REQUIRE_STAPLED_APP" = online ]; then
   assessment="$("$SPCTL_TOOL" -a -vv --type execute "$APP" 2>&1)" || { printf '%s\n' "$assessment"; exit 1; }
   printf '%s\n' "$assessment"
-  grep -Fq 'source=Notarized Developer ID' <<<"$assessment" \
+  grep -Fq 'source=Notarized Developer ID' < <(printf '%s\n' "$assessment") \
     || { echo "Gatekeeper accepted $APP, but not as notarized (an app without its own ticket must be)" >&2; exit 1; }
 else
   "$SPCTL_TOOL" -a -vv --type execute "$APP"
