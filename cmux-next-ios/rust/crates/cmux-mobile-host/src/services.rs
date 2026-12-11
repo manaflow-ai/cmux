@@ -1462,6 +1462,11 @@ async fn acpmux(
                         let methodless = match &value { Value::Array(items) => items.iter().all(|item| item.get("method").is_none()), other => other.get("method").is_none() };
                         if methodless { for id in crate::acpmux_policy::response_ids(&text) { server_reply_ids.remove(&id); } }
                     }
+                    // A phone draws no time breakdown: its rows come without one (`acpmux_lean.rs`).
+                    let text = match (machine, crate::acpmux_lean::initialize(&text)) {
+                        (false, Some(lean)) => lean,
+                        _ => text,
+                    };
                     rows.note_request(&text);
                     if ws_sink.send(Message::Text(text.into())).await.is_err() {
                         break;
