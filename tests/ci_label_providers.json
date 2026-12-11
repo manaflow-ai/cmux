@@ -67,6 +67,16 @@
         "owned Macs: the CI controller's asker on each Mac"
       ]
     },
+    "ci-controller-owned-linux-jit": {
+      "kind": "reconciler",
+      "serves": [
+        "cmux-owned-ci-x64"
+      ],
+      "what": "The CI controller's owned-Linux JIT mint: it registers one-job JIT runners on the owned Linux container slots with the labels cmux-linux, cmux-fleet-linux-x64 and cmux-owned-ci-x64. Only owned slots carry cmux-owned-ci-x64, and they reach the controller, so jobs that call the controller (the Swift packages Mac fallback) route here instead of plain cmux-linux.",
+      "runs_on": [
+        "the CI controller (owned Linux container slots)"
+      ]
+    },
     "gha-runners": {
       "kind": "reconciler",
       "serves": [

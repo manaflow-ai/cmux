@@ -127,6 +127,24 @@ public final class NetworkPathMonitor: @unchecked Sendable {
         }
     }
 
+    private static let log = Logger(subsystem: "dev.cmux.mobile", category: "connectivity")
+}
+
+private final class FilterBox: @unchecked Sendable {
+    var filter = NetworkPathFilter()
+    var lastIgnored: String?
+    /// What the session timeline last said of the path (``NetworkPathMonitor/timeline(_:last:)``).
+    var timelineWord = ""
+}
+#endif
+
+#if !canImport(Network)
+/// Where `Network` is absent (the Linux build) there is no path monitor, only the
+/// signature it reduces a path to, so its tests run there too.
+enum NetworkPathMonitor {}
+#endif
+
+extension NetworkPathMonitor {
     /// One available interface, reduced to what the signature needs.
     struct PathInterface: Equatable, Sendable {
         var name: String
@@ -147,14 +165,4 @@ public final class NetworkPathMonitor: @unchecked Sendable {
         let throughTunnel = interfaces.first.map { !$0.carriesTheRoute } ?? false
         return "\(carriers) via \(gateways.joined(separator: ","))" + (throughTunnel ? " vpn" : "")
     }
-
-    private static let log = Logger(subsystem: "dev.cmux.mobile", category: "connectivity")
 }
-
-private final class FilterBox: @unchecked Sendable {
-    var filter = NetworkPathFilter()
-    var lastIgnored: String?
-    /// What the session timeline last said of the path (``NetworkPathMonitor/timeline(_:last:)``).
-    var timelineWord = ""
-}
-#endif
