@@ -92,9 +92,7 @@ HOSTED_SECRET_JOBS = ('sentry-dsyms-nightly', 'sign-release-notes', 'publish-rel
                       # (test_nightly_owned_minis_only.HOSTED_RESTORE_JOBS).
                       'restore-historical-notes',
                       # #76134: test_nightly_owned_minis_only.HOSTED_TAIL_JOBS names it (the reserved label since #75351).
-                      'republish-nightly-deltas',
-                      # #80259: the retry dispatch mints the release App token (test_nightly_owned_minis_only.HOSTED_DISPATCH_JOBS).
-                      'retry-nightly-next')
+                      'republish-nightly-deltas')
 # supersede-queued-nightly-next (#78082) holds no secret, only its job's actions: write token; it left RESERVED_LINUX
 # for the nightly-only Mac pool after it sat 7 min in that label's queue (tests/test_nightly_light_jobs_not_xl.py).
 # Leo, 2026-11-19 (ask-b3e8183722): "why isn't nightly getting priority then? on the linux things". These hosted
@@ -1331,6 +1329,8 @@ CONTROL_ROUTE_EXEMPT = {
 RESERVED_LINUX_CONTROLS: dict[str, str] = {
     # republish-nightly-deltas moved to HOSTED_SECRET_JOBS (#76134 lists it in HOSTED_TAIL_JOBS): every attempt
     # resolves to RESERVED_LINUX there (hosted_route).
+    # #80259: retry-nightly-next mints the release App token on the reserved Linux control route, never a shared mini.
+    'retry-nightly-next': 'dispatches the nightly-next retry with CMUX_RELEASE_APP_ID/KEY on the reserved Linux control pool',
 }
 CONTROL_SCOPES = {
     'attest-nightly-remote-daemon': ('permissions', {'contents': 'read', 'attestations': 'write', 'id-token': 'write'}),
