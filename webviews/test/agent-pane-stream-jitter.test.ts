@@ -529,9 +529,9 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
       const marker = `Received message stream ${turn}`;
       const message = "The reviewer found one more retry loop in the upload queue.";
       const sender = "acp:0190a000-0000-7000-8000-0000000000e3";
-      const name = "Reviewer";
+      const senderName = "Reviewer";
       const finalFinding = "The last retry should hand the error back to the caller.";
-      const row = page.locator('.cv-received[data-direction="received"]').filter({ hasText: "Reviewer" });
+      const row = page.locator('.cv-received[data-direction="received"]').filter({ hasText: senderName });
       const expand = async () => {
         // These controls move as the reply streams. Click the mounted controls without a stability wait.
         await row.locator(".cv-agentmsg__line").evaluate((line: HTMLElement) => line.click());
@@ -550,7 +550,7 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
               id,
               thread: id,
               sender,
-              name,
+              name: senderName,
               body: [
                 message,
                 ...Array.from(
@@ -565,7 +565,7 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
               provenance: {
                 kind: "agent_message",
                 from: sender,
-                fromName: name,
+                fromName: senderName,
                 to: `acp:${SESSION}`,
                 msgId: id,
                 threadId: id,
