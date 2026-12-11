@@ -1,5 +1,7 @@
 import CmuxNextAgentPane
 import CmuxNextBridge
+import CmuxNextDaemon
+import CmuxNextControl
 @testable import CmuxNextApp
 import CmuxNextTabs
 import Foundation
