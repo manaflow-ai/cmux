@@ -4,7 +4,7 @@ import CmuxNextDesign
 
 @MainActor
 final class TerminalFixtureGridView: NSView {
-    private let topInset: CGFloat
+    var topInset: CGFloat = 0
     private let rows = [
         "~/Projects/cmux  ·  feat-cmux-next",
         "$ git status --short",
@@ -14,14 +14,6 @@ final class TerminalFixtureGridView: NSView {
         "  14 tests, 0 failures",
         "$ ",
     ]
-
-    init(topInset: CGFloat) {
-        self.topInset = topInset
-        super.init(frame: .zero)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)

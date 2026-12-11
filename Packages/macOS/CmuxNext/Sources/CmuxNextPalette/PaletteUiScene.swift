@@ -16,6 +16,13 @@ public struct PaletteUiScene {
     /// alive for the shot.
     public static func show() -> [AnyObject] {
         let registry = ActionRegistry.standard()
+        let fixtureActions: [ActionID] = [
+            "newWindow", "newTab", "openBrowser", "splitRight", "toggleSidebar",
+            "terminal.increaseFontSize", "globalSearch", "openSettings",
+        ]
+        for action in fixtureActions {
+            registry.bindEffect(action, effect: { _ in .done })
+        }
         let palette = PaletteController(registry: registry, frecencyPersistence: nil)
         let scope = ThemeScope(level: .room)
         let isDark = NSApplication.shared.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
@@ -32,7 +39,7 @@ public struct PaletteUiScene {
             // existing Reduce Transparency material with the same content and layout.
             content.glass.materialOverride = .opaque
             panel.backgroundColor = .windowBackgroundColor
-            content.focusField()
+            FocusRoute(.system, "End editing for the Palette capture").moveKeyboard(in: panel, to: nil)
         }
         return [registry, palette, scope]
     }
