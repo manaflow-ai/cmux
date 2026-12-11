@@ -142,7 +142,7 @@ check_build_flags() { # <cef folder>
 }
 # Whether a cached framework's code seal is broken (prints codesign's complaint; nothing when it
 # holds). The .verified mark records the archive's sha256 at extraction, so a file changed or lost
-# in the cache since then still reads as verified: cmux17's hot-verify copy failed codesign with
+# in the cache since then still reads as verified: one build host's hot-verify copy failed codesign with
 # "invalid Info.plist (plist or signature have been modified)" on 2026-12-04. An unsigned fixture
 # (tests) or a host without codesign is not a broken seal. CMUX_CEF_CODESIGN overrides the tool.
 seal_broken() { # <framework dir>

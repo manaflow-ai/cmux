@@ -60,7 +60,7 @@ grep -q 'controller artifact store' < <(printf '%s\n' "$out") || { printf 'no st
 [[ "$(cat "$TMP/cache1/$version/.verified")" == "$sha" ]] || { echo "cache entry not verified" >&2; exit 1; }
 
 # A cached framework whose code seal is broken is fetched again even though .verified still
-# matches (cmux17, 2026-12-04: "invalid Info.plist (plist or signature have been modified)").
+# matches (a build host, 2026-12-04: "invalid Info.plist (plist or signature have been modified)").
 # A fake codesign stands in for /usr/bin/codesign, which Linux runners lack.
 printf '#!/bin/sh\necho "$2: invalid Info.plist (plist or signature have been modified)" >&2\nexit 1\n' > "$TMP/codesign-broken"
 printf '#!/bin/sh\nexit 0\n' > "$TMP/codesign-ok"
