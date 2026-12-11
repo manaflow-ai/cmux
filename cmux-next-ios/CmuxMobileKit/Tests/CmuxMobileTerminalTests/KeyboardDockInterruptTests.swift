@@ -159,7 +159,8 @@ import UIKit
     /// back up. The stack must carry on down from where it is drawn and never pass rest.
     @Test func aShowReversedIntoAHideOutsideAnyAnimationNeverDrawsTheStackPastRest() async throws {
         let center = NotificationCenter()
-        let tracker = MobileKeyboardFrameTracker(notificationCenter: center)
+        // A still clock: the hide comes inside the show's 0.383 s however slow the host is.
+        let tracker = MobileKeyboardFrameTracker(notificationCenter: center, now: { 100 })
         let controller = UIViewController()
         let screen = UIScreen.main.bounds
         let window = UIWindow(frame: screen)
@@ -200,6 +201,8 @@ import UIKit
         try await Task.sleep(for: .milliseconds(100))
         let beforeReversal = drawn()
         #expect(beforeReversal < bottom - 1, "the show has started up: \(beforeReversal)")
+        try #require(!(stack.layer.animationKeys() ?? []).isEmpty && beforeReversal > shown.minY + 1,
+                     "the show still moves when the hide comes (a host too slow to reverse it tests nothing): \(beforeReversal)")
 
         // iOS 27.2: the show's did with a 0-high frame, then the hide with a duration and no animation.
         center.post(name: UIResponder.keyboardDidChangeFrameNotification, object: nil, userInfo: info(gone, 0))
