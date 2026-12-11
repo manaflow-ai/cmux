@@ -240,6 +240,8 @@ def swift_draws(texts, path: str = "", modules: "SwiftModules | None" = None) ->
     when SwiftModules.file_draws says so: it imports a framework that draws, or names something in our modules (its
     own included) that can draw. Without MODULES, or for a file outside every target, any such import draws."""
     own = modules.module_of(path) if modules is not None and path else None
+    if len(texts) == 2 and same_code(*texts):
+        return False
     for text in texts:
         mods = {m.group("mod") for m in SWIFT_IMPORT.finditer(re.sub(r"/\*.*?\*/", "", text, flags=re.S))}
         if mods and mods <= NON_UI_IMPORTS:
@@ -325,6 +327,15 @@ _PKG_PATH = re.compile(r"\bpath:\s*\"([^\"]+)\"")
 
 
 _CODE: dict[str, str] = {}  # a file's text -> swift_code(text), for a process that judges many heads (a replay)
+
+
+def same_code(head: str, base: str) -> bool:
+    """Whether HEAD and BASE (one Swift file's two texts) differ only in comments and trailing spaces: no pixel can
+    change. cmux#80531 added only trailing `// timeout:` reasons to five CmuxNext files; the gate read them as a visual
+    change, a look shot Chief Home and failed, and the red held the PR and the PRs queued behind it (2026-12-11)."""
+    def norm(text: str) -> list[str]:
+        return [line.rstrip() for line in swift_code(text).splitlines()]
+    return head != base and norm(head) == norm(base)
 
 
 def swift_code(text: str) -> str:
