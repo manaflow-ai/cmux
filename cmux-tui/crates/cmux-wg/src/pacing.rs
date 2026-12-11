@@ -41,13 +41,22 @@
 //!
 //! Ranks between bulk connections ([`Pacer::set_port_rank`], off unless a
 //! caller sets them): a caller that runs several streams to one peer gives
-//! each stream's port a rank. While a connection of a better rank has a
-//! backlog here, one of a worse rank sends no fresh data: the path's rate is
-//! the better one's, instead of an even share each (every delay window
-//! takes about the same share of a slow path). Two exceptions keep the
-//! worse one alive: what is not fresh data (ACKs, resends, probes) still
-//! leaves, and after [`STARVE_AFTER`] without sending data it sends one
-//! packet, so its TCP sees progress and it is never starved forever.
+//! each stream's port a rank, lower first. Without them every delay window
+//! takes about the same share of a slow path.
+//!
+//! - Ranks up to [`STRICT_RANKS`] are strict. While a connection of such a
+//!   rank has a backlog here, every connection of a worse rank sends no
+//!   fresh data.
+//! - Ranks past [`STRICT_RANKS`] share what the strict ones leave, by weight
+//!   ([`weight_of`]: 600 / rank, so ranks 75, 100 and 200 share 8 : 6 : 3).
+//!   Each has a virtual time, its bytes sent over its weight; the one that
+//!   is ahead of another that could send now waits for it. A connection
+//!   that had nothing to send banks no credit, and one its own delay window
+//!   holds does not hold the others (the path is not left idle for it).
+//! - Two things keep every held connection alive: what is not fresh data
+//!   (ACKs, resends, probes) still leaves, and after [`STARVE_AFTER`]
+//!   without sending data it sends one packet, so its TCP sees progress and
+//!   it is never starved forever.
 
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};
@@ -97,6 +106,27 @@ pub const UNRANKED: u8 = 100;
 /// How long a connection a better rank holds goes without sending data
 /// before it sends one packet anyway (about 38 kbit/s at 1200 bytes).
 pub(crate) const STARVE_AFTER: Duration = Duration::from_millis(250);
+/// Ranks up to this one are strict; the ranks past it share by weight.
+pub const STRICT_RANKS: u8 = 50;
+/// Virtual time per byte at weight 1.
+const VTIME_SCALE: u64 = 64;
+/// How far ahead in virtual time a connection may be of one that could send: about one
+/// packet at the smallest weight in use.
+const VTIME_SLACK: u64 = 1500 * VTIME_SCALE / 3;
+
+/// The weight of a rank past [`STRICT_RANKS`] among its like.
+fn weight_of(rank: u8) -> u64 {
+    (600 / u64::from(rank.max(1))).max(1)
+}
+
+/// What may hold a connection for its rank at one moment ([`Pacer::holders`]).
+#[derive(Debug, Clone, Copy, Default)]
+struct Holders {
+    /// The best strict rank with a backlog.
+    strict: Option<u8>,
+    /// The least virtual time among the weighted connections with a backlog that could send.
+    vtime: Option<u64>,
+}
 const TCP: u8 = 6;
 
 /// Local address and port, remote address and port.
@@ -276,6 +306,8 @@ struct Connection {
     rank: u8,
     /// When data last left on it (its creation before any did).
     data_left: Instant,
+    /// Its bytes sent over its weight, for a rank past [`STRICT_RANKS`].
+    vtime: u64,
 }
 
 impl Connection {
@@ -283,6 +315,7 @@ impl Connection {
         Self {
             rank: UNRANKED,
             data_left: now,
+            vtime: 0,
             queue: VecDeque::new(),
             next_free: now,
             snd_emitted: None,
@@ -336,10 +369,20 @@ impl Connection {
         (head.len > 0 && self.snd_max.is_none_or(|max| after(end, max))).then_some(head.len)
     }
 
-    /// Whether a bulk connection of rank `best` holds this one's head now: this one ranks
-    /// worse, its head is fresh data, and it sent data within [`STARVE_AFTER`].
-    fn outranked(&self, best: Option<u8>, now: Instant) -> bool {
-        best.is_some_and(|best| self.rank > best)
+    /// Whether this one's rank has it wait now: a strict rank better than its own has a
+    /// backlog, or it shares by weight and is ahead of one that could send.
+    fn held_by(&self, holders: Holders) -> bool {
+        if holders.strict.is_some_and(|strict| self.rank > strict) {
+            return true;
+        }
+        self.rank > STRICT_RANKS
+            && holders.vtime.is_some_and(|least| self.vtime > least.saturating_add(VTIME_SLACK))
+    }
+
+    /// Whether its rank holds this one's head now ([`Self::held_by`]): its head is fresh data
+    /// and it sent data within [`STARVE_AFTER`].
+    fn outranked(&self, holders: Holders, now: Instant) -> bool {
+        self.held_by(holders)
             && !self.interactive()
             && self.fresh_head().is_some()
             && now.saturating_duration_since(self.data_left) < STARVE_AFTER
@@ -445,13 +488,13 @@ impl Connection {
     /// ends wait on each other and only retransmissions move (the
     /// upload-under-duress stall: smoltcp ignores a retransmission below
     /// its window and the ACK it carries, and the link times out).
-    fn ack_held(&self, now: Instant, best: Option<u8>) -> bool {
+    fn ack_held(&self, now: Instant, holders: Holders) -> bool {
         let Some((ack, _)) = self.ack_out else { return false };
         !self.queue.is_empty()
             && self.ack_left.is_none_or(|left| after(ack, left))
             && (!self.window_open()
                 || self.next_free > now + MAX_ACK_HOLD
-                || self.outranked(best, now))
+                || self.outranked(holders, now))
     }
 
     /// Bring a departing segment's ACK and window up to the newest the stack
@@ -624,6 +667,9 @@ pub(crate) struct Pacer {
     /// Ranks by TCP port, either end's ([`Pacer::set_port_rank`]). Empty: every connection
     /// is [`UNRANKED`], and nothing is held for rank.
     port_ranks: Vec<(u16, u8)>,
+    /// The virtual time of the weighted connection that sent last: where one that had
+    /// nothing to send starts from.
+    vclock: u64,
 }
 
 impl Pacer {
@@ -640,16 +686,27 @@ impl Pacer {
         }
     }
 
-    /// The best rank among the bulk connections with a backlog here, when ranks are set.
-    fn best_rank(&self) -> Option<u8> {
+    /// What holds connections for rank now; nothing when no rank is set.
+    fn holders(&self) -> Holders {
+        let mut holders = Holders::default();
         if self.port_ranks.is_empty() {
-            return None;
+            return holders;
         }
-        self.connections
-            .values()
-            .filter(|connection| !connection.queue.is_empty() && !connection.interactive())
-            .map(|connection| connection.rank)
-            .min()
+        for connection in self.connections.values() {
+            if connection.queue.is_empty() || connection.interactive() {
+                continue;
+            }
+            if connection.rank <= STRICT_RANKS {
+                holders.strict =
+                    Some(holders.strict.map_or(connection.rank, |best| best.min(connection.rank)));
+            } else if connection.window_open() {
+                // One its own delay window holds waits for an ACK: the others go on meanwhile.
+                holders.vtime = Some(
+                    holders.vtime.map_or(connection.vtime, |least| least.min(connection.vtime)),
+                );
+            }
+        }
+        holders
     }
 
     /// Trace only (`CMUX_WG_STALL_TRACE`): what the pacer holds, one line.
@@ -809,11 +866,16 @@ impl Pacer {
             });
         }
         let rank = rank_of(&self.port_ranks, flow.1, flow.3);
+        let vclock = self.vclock;
         let connection = self.connections.entry(flow).or_insert_with(|| {
             let mut connection = Connection::new(now);
             connection.rank = rank;
             connection
         });
+        // One that had no backlog banks no credit for the time it sent nothing.
+        if connection.queue.is_empty() || connection.interactive() {
+            connection.vtime = connection.vtime.max(vclock);
+        }
         if opens_again(&segment, connection.snd_emitted) {
             connection.restart();
         }
@@ -1016,7 +1078,7 @@ impl Pacer {
         }
         let bulk_free = self.bulk_next_free.filter(|_| !self.bulk.is_empty());
         let full = !self.has_room();
-        let best = self.best_rank();
+        let holders = self.holders();
         let earliest = self
             .connections
             .values()
@@ -1026,7 +1088,7 @@ impl Pacer {
             // One a better rank holds waits for its one packet of the starve rule (or for
             // the better one's backlog to leave, which is a pop).
             .map(|connection| {
-                if !full && connection.outranked(best, now) {
+                if !full && connection.outranked(holders, now) {
                     connection.next_free.max(connection.data_left + STARVE_AFTER)
                 } else {
                     connection.next_free
@@ -1089,7 +1151,7 @@ impl Pacer {
     /// sat at 4096 packets with nothing leaving for 60 s).
     fn pop_connection(&mut self, now: Instant, interactive: bool) -> Option<Vec<u8>> {
         let full = !self.has_room();
-        let best = if interactive { None } else { self.best_rank() };
+        let holders = if interactive { Holders::default() } else { self.holders() };
         let flow = self
             .connections
             .iter()
@@ -1097,16 +1159,26 @@ impl Pacer {
                 !connection.queue.is_empty()
                     && connection.interactive() == interactive
                     && connection.next_free <= now
-                    && (full || (connection.window_open() && !connection.outranked(best, now)))
+                    && (full || (connection.window_open() && !connection.outranked(holders, now)))
             })
-            // A worse rank that may leave (the starve rule, or no fresh head) goes first: it
-            // is one packet, and behind a better rank that is always ready it would never go.
+            // One its rank holds that may leave all the same (the starve rule, or a head
+            // that is not fresh data) goes first: it is one packet. Then the strict ranks in
+            // order, then the weighted ones by virtual time, then the shortest queue.
             .min_by_key(|(_, connection)| {
-                (std::cmp::Reverse(connection.rank), connection.queue.len())
+                let tier = connection.rank.min(STRICT_RANKS.saturating_add(1));
+                let vtime = if connection.rank > STRICT_RANKS { connection.vtime } else { 0 };
+                (!connection.held_by(holders), tier, vtime, connection.queue.len())
             })
             .map(|(flow, _)| *flow)?;
+        let ranked = !self.port_ranks.is_empty();
         let connection = self.connections.get_mut(&flow)?;
         let mut packet = connection.queue.pop_front()?;
+        if ranked && !interactive && connection.rank > STRICT_RANKS {
+            self.vclock = connection.vtime;
+            connection.vtime = connection
+                .vtime
+                .saturating_add(packet.len() as u64 * VTIME_SCALE / weight_of(connection.rank));
+        }
         // Only packets `segment` parsed are queued on a connection.
         if let Some(segment) = segment(&packet) {
             connection.sent(&segment, packet.len(), now);
@@ -1120,9 +1192,9 @@ impl Pacer {
     /// that cannot leave soon ([`Connection::ack_held`]); it leaves with
     /// the interactive class, unpaced (one per new ACK).
     fn pop_held_ack(&mut self, now: Instant) -> Option<Vec<u8>> {
-        let best = self.best_rank();
+        let holders = self.holders();
         let connection =
-            self.connections.values_mut().find(|connection| connection.ack_held(now, best))?;
+            self.connections.values_mut().find(|connection| connection.ack_held(now, holders))?;
         connection.held_ack()
     }
 }

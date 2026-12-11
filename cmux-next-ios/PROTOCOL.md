@@ -1278,12 +1278,17 @@ channels of their own, but on the main stream too. Two more lanes:
      flight) leaves first, whatever it carries: a keystroke, a word, an ACK.
   2. Among connections with a backlog, each end ranks them (lower first):
      input 25 (by the phone's port of that connection), `chat` 50, `list` 75,
-     main 100, `body` 200. While a better rank has a backlog queued, a worse
-     rank sends no new data.
-  3. No rank is starved: a held connection still sends its ACKs and resends
-     at once, and one data packet each 250 ms (about 38 kbit/s), and all of
-     its backlog as soon as the better ranks' is gone.
-  4. Equal ranks: shortest queue first, each under its own delay window.
+     main 100, `body` 200. Input and `chat` are strict: while one of them has
+     a backlog queued, a worse rank sends no new data.
+  3. The ranks after `chat` share what the strict ones leave, by weight
+     600/rank: `list` 8, main 6, `body` 3. With all three busy that is about
+     47%, 35% and 18% of the rest; with two busy, the two weights' ratio (main
+     and `body`: two thirds and one third). A rank with nothing to send banks
+     no credit: it joins at the others' current share when it starts.
+  4. No rank is starved: a connection held by a strict rank still sends its
+     ACKs and resends at once, and one data packet each 250 ms (about
+     38 kbit/s), and its weighted share as soon as the strict backlog is gone.
+  5. Equal ranks: shortest queue first, each under its own delay window.
   So the unit a higher class can wait behind is one packet across streams and
   one 16 KiB frame inside a stream. The tailnet carrier has the streams but no
   ranks (each is a TCP connection of the system's tunnel). `Link::lane_stats`

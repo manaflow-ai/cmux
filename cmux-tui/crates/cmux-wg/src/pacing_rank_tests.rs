@@ -15,6 +15,8 @@ const SEGMENT: u32 = 1200;
 const CHAT: u16 = 7430;
 const BODY: u16 = 7431;
 const PLAIN: u16 = 7420;
+/// A stream ranked between the strict ranks and the unranked one.
+const LIST: u16 = 7432;
 
 fn local(port: u16) -> u16 {
     40_000 + port % 100
@@ -37,6 +39,7 @@ fn ranked() -> Pacer {
     let mut pacer = Pacer::default();
     pacer.set_port_rank(CHAT, 50);
     pacer.set_port_rank(BODY, 200);
+    pacer.set_port_rank(LIST, 75);
     pacer
 }
 
@@ -98,18 +101,63 @@ fn without_ranks_the_shorter_queue_goes_first() {
     assert!(last_of(&order, BODY) < first_of(&order, CHAT), "{order:?}");
 }
 
-/// A port no rank names sits between the two: it waits for the better and holds the worse.
+/// A port no rank names sits between the two: it waits for the strict rank, and then
+/// shares with the worse one by weight (6 to 3), neither waiting for the other to be done.
 #[test]
-fn an_unranked_port_ranks_between() {
+fn an_unranked_port_waits_for_a_strict_rank_and_shares_with_a_worse_one() {
     let now = Instant::now();
     let mut pacer = ranked();
-    push(&mut pacer, BODY, 0, 20, now);
-    push(&mut pacer, PLAIN, 0, 20, now);
+    push(&mut pacer, BODY, 0, 300, now);
+    push(&mut pacer, PLAIN, 0, 300, now);
     push(&mut pacer, CHAT, 0, 20, now);
     let order = drain(&mut pacer, now);
-    assert_eq!(order.len(), 60, "everything left");
-    assert!(last_of(&order, CHAT) < first_of(&order, PLAIN), "{order:?}");
-    assert!(last_of(&order, PLAIN) < first_of(&order, BODY), "{order:?}");
+    assert_eq!(order.len(), 620, "everything left");
+    let chat_done = last_of(&order, CHAT);
+    assert!(chat_done < first_of(&order, PLAIN) && chat_done < first_of(&order, BODY), "{order:?}");
+    // While both have a backlog: two of the unranked for one of the worse.
+    let both = &order[chat_done + 1..chat_done + 1 + 300];
+    let plain = both.iter().filter(|port| **port == PLAIN).count();
+    assert!((190..=210).contains(&plain), "{plain} of 300 were the unranked stream's");
+}
+
+/// The weighted ranks share by weight while each has a backlog: 8 to 6 to 3 for ranks 75,
+/// 100 and 200, whichever queued first and however long each queue is.
+#[test]
+fn weighted_ranks_share_by_weight() {
+    let now = Instant::now();
+    let mut pacer = ranked();
+    push(&mut pacer, BODY, 0, 1500, now);
+    push(&mut pacer, PLAIN, 0, 1000, now);
+    push(&mut pacer, LIST, 0, 900, now);
+    let order: Vec<u16> =
+        (0..1700).filter_map(|_| pop_data(&mut pacer, now)).map(|(port, _)| port).collect();
+    assert_eq!(order.len(), 1700);
+    let count = |port: u16| order.iter().filter(|left| **left == port).count();
+    assert!((780..=820).contains(&count(LIST)), "list {}", count(LIST));
+    assert!((580..=620).contains(&count(PLAIN)), "unranked {}", count(PLAIN));
+    assert!((280..=320).contains(&count(BODY)), "body {}", count(BODY));
+    // Evenly, not in runs: in any 100 packets in a row the worst-off stream has its share.
+    for window in order.windows(100).step_by(50) {
+        let body = window.iter().filter(|left| **left == BODY).count();
+        assert!((12..=24).contains(&body), "{body} of 100 were the body stream's");
+    }
+}
+
+/// A stream that had nothing to send banks no credit: when its backlog comes it gets its
+/// share from then on, not the bytes it did not send before.
+#[test]
+fn a_weighted_rank_that_was_idle_banks_no_credit() {
+    let now = Instant::now();
+    let mut pacer = ranked();
+    push(&mut pacer, PLAIN, 0, 2000, now);
+    for _ in 0..900 {
+        assert_eq!(pop_data(&mut pacer, now).map(|(port, _)| port), Some(PLAIN));
+    }
+    push(&mut pacer, BODY, 0, 600, now);
+    let order: Vec<u16> =
+        (0..300).filter_map(|_| pop_data(&mut pacer, now)).map(|(port, _)| port).collect();
+    let body = order.iter().filter(|left| **left == BODY).count();
+    assert!((90..=112).contains(&body), "{body} of 300 were the late stream's");
 }
 
 /// A port named again takes its new rank, for the connections open now too (the phone link
