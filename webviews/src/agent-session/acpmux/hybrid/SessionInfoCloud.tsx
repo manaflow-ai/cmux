@@ -212,7 +212,7 @@ export function SessionInfoCloudRows({
   const help = view.waiting ? t("hybrid.waiting") : t(view.lit ? "hybrid.keepRunning.help" : "hybrid.auto.help");
   const count = t("hybrid.slots", { used: view.used, total: view.total });
   const setLit = control.setLit;
-  // Runs On's choices: no Auto while AutoCloud's feature flag (`labs.autoCloud`, autoCloudLab.ts) is off.
+  // Runs On's choices come from the app's offered list. AutoCloud is a normal placement choice.
   const pins = gatedPlaceModes(PINS, useAutoCloudLab());
   return (
     <>
