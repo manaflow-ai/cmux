@@ -1171,12 +1171,41 @@ jobs:
     timeout-minutes: ${{ 30 }}
     steps:
       - *github-token-for-git
+
+      - name: Bring the trusted mirror action for nightly inputs
+        id: inputs-mirror-action
+        if: github.repository == 'manaflow-ai/cmux' && runner.environment == 'self-hosted'
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          set -eo pipefail
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$GITHUB_SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+
+      - name: Check out exact nightly inputs from the host mirror
+        id: inputs-source-mirror
+        if: steps.inputs-mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          persist-credentials: false
+
       # Why: docs/ci/nightly-workflow-notes/2026-11-28-build-nightly-inputs-comments.md
       - &nightly-source-download-first
         name: Download the build source
         id: nightly-source-get-first
         # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-name-is-the-one-the-upload-used-pass-l1120.md
-        if: env.PREPARE_REUSED != 'true' && env.CMUX_SRC_LOCAL != '1' && needs.resolve-nightly-cmux-tui-client.outputs.source_artifact != ''
+        if: (steps.inputs-source-mirror.outputs.served != 'true' || steps.inputs-source-mirror.outputs.sha != needs.resolve-nightly-cmux-tui-client.outputs.build_sha) && env.PREPARE_REUSED != 'true' && env.CMUX_SRC_LOCAL != '1' && needs.resolve-nightly-cmux-tui-client.outputs.source_artifact != ''
         continue-on-error: true
         timeout-minutes: 5
         uses: &a-download actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -1204,7 +1233,7 @@ jobs:
       - &checkout-build-ref
         name: Checkout build ref
         id: checkout-build-ref
-        if: steps.nightly-source.outputs.ok != 'true'
+        if: (steps.inputs-source-mirror.outputs.served != 'true' || steps.inputs-source-mirror.outputs.sha != needs.resolve-nightly-cmux-tui-client.outputs.build_sha) && steps.nightly-source.outputs.ok != 'true'
         # Why: docs/ci/nightly-workflow-notes/2026-12-10-a-failed-checkout-gets-one-clean-retry-b-l1141.md
         continue-on-error: true
         uses: *a-checkout
@@ -1329,6 +1358,13 @@ jobs:
           if-no-files-found: error
           retention-days: 1  # retention-class: handoff
           overwrite: true
+
+      - name: Drop the nightly inputs mirror-borrowing git store
+        if: always() && steps.inputs-mirror-action.outputs.ready == 'true'
+        shell: bash
+        run: |
+          d="$GITHUB_WORKSPACE"
+          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
 
   # Why: docs/ci/nightly-workflow-notes.md#note-37
   pick-nightly-build-runner:

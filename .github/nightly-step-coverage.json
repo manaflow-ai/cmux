@@ -611,6 +611,15 @@
         }
       },
       "build-nightly-inputs": {
+        "Bring the trusted mirror action for nightly inputs": {
+          "plumbing": true
+        },
+        "Check out exact nightly inputs from the host mirror": {
+          "plumbing": true
+        },
+        "Drop the nightly inputs mirror-borrowing git store": {
+          "plumbing": true
+        },
         "Check out the build source from this run's pack": {
           "plumbing": true
         },

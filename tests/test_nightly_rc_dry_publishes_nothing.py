@@ -507,5 +507,34 @@ class UniversalPublisherWaitTests(unittest.TestCase):
                 self.assertTrue(runner.stdout.startswith(expected), runner.stdout)
 
 
+class NightlyInputsSourceRoutingTests(unittest.TestCase):
+    def test_exact_local_source_skips_transfer_but_a_miss_keeps_fallback(self) -> None:
+        doc = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text(encoding="utf-8"))
+        steps = doc["jobs"]["build-nightly-inputs"]["steps"]
+        by_id = {step.get("id"): step for step in steps}
+        mirror = by_id["inputs-source-mirror"]
+        resolved = "needs.resolve-nightly-cmux-tui-client.outputs.build_sha"
+        self.assertEqual(mirror["with"]["ref"], "${{ " + resolved + " }}")
+        self.assertLess(steps.index(mirror), steps.index(by_id["nightly-source-get-first"]))
+        for step_id in ("nightly-source-get-first", "checkout-build-ref"):
+            self.assertIn("steps.inputs-source-mirror.outputs.served != 'true'", by_id[step_id]["if"])
+            self.assertIn("steps.inputs-source-mirror.outputs.sha != " + resolved, by_id[step_id]["if"])
+        self.assertIn("steps.nightly-source-get-first.outcome == 'failure'", by_id["nightly-source-get"]["if"])
+        self.assertIn("steps.nightly-source.outputs.ok != 'true'", by_id["checkout-build-ref"]["if"])
+        values = {resolved: "a" * 40, "env.PREPARE_REUSED": "", "env.CMUX_SRC_LOCAL": "",
+                  "needs.resolve-nightly-cmux-tui-client.outputs.source_artifact": "source-pack",
+                  "steps.nightly-source.outputs.ok": ""}
+        for served, sha, fallback in (("true", "a" * 40, False), ("true", "b" * 40, True),
+                                      ("", "", True), ("false", "a" * 40, True)):
+            with self.subTest(served=served, sha=sha):
+                values.update({"steps.inputs-source-mirror.outputs.served": served,
+                               "steps.inputs-source-mirror.outputs.sha": sha})
+                for step_id in ("nightly-source-get-first", "checkout-build-ref"):
+                    self.assertEqual(Evaluator(values.__getitem__).evaluate(by_id[step_id]["if"]), fallback)
+        cleanup = next(step for step in steps if step.get("name") == "Drop the nightly inputs mirror-borrowing git store")
+        self.assertIn("always()", cleanup["if"])
+        self.assertIn(".git/objects/info/alternates", cleanup["run"])
+
+
 if __name__ == "__main__":
     unittest.main()
