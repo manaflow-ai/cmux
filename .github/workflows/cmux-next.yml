@@ -886,12 +886,11 @@ concurrency:
 jobs:
   ci-infra-overlay:
     # Why: 2026-12-11-overlay-inline.md
-    if: ${{ github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
     # Leo, 2026-12-10 11:17Z: "Keep up the workflow simplification and optimization and consolidation". A foreign label
     # event (neither full-ci nor ready-to-land) or an unlabel starts no check below (pure-checks-coalesce and path routing
     # skip on this same clause), so its overlay fetch uploaded an artifact nothing read and took a hosted runner. It
     # skips on the same clause. Its dependents carry `!cancelled()` or `always()`, which a skipped need does not stop.
-    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || contains(github.event.pull_request.labels.*.name, 'full-ci')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next
