@@ -16,12 +16,9 @@ public struct PaletteUiScene {
     /// alive for the shot.
     public static func show() -> [AnyObject] {
         let registry = ActionRegistry.standard()
-        let fixtureActions: [ActionID] = [
-            "newWindow", "newTab", "openBrowser", "splitRight", "toggleSidebar",
-            "terminal.increaseFontSize", "globalSearch", "openSettings",
-        ]
-        for action in fixtureActions {
-            registry.bindEffect(action, effect: { _ in .done })
+        registry.context = ActionContext(rawValue: .max)
+        for descriptor in registry.descriptors {
+            registry.bindEffect(descriptor.id, effect: { _ in .done })
         }
         let palette = PaletteController(registry: registry, frecencyPersistence: nil)
         let scope = ThemeScope(level: .room)
