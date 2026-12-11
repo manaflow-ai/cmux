@@ -3013,6 +3013,661 @@
           }
         }
       }
+    },
+    "phone.mirroring.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "افتح «انعكاس iPhone» على هذا الـMac ووصّل هذا الـiPhone."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otvorite iPhone Mirroring na ovom Macu i povežite ovaj iPhone."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Åbn iPhone-spejling på denne Mac, og forbind denne iPhone."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Öffne iPhone-Synchronisierung auf diesem Mac und verbinde dieses iPhone."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open iPhone Mirroring on this Mac and connect this iPhone."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Abre Duplicación del iPhone en este Mac y conecta este iPhone."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ouvrez Recopie de l’iPhone sur ce Mac et connectez cet iPhone."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Apri Duplicazione iPhone su questo Mac e collega questo iPhone."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "このMacで「iPhoneミラーリング」を開き、このiPhoneを接続してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បើក iPhone Mirroring នៅលើ Mac នេះ ហើយភ្ជាប់ iPhone នេះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 Mac에서 iPhone 미러링을 열고 이 iPhone을 연결하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Åpne iPhone-speiling på denne Macen og koble til denne iPhonen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otwórz Odbicie iPhone’a na tym Macu i połącz ten iPhone."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Abra o Espelhamento do iPhone neste Mac e conecte este iPhone."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Откройте «Видеоповтор iPhone» на этом Mac и подключите этот iPhone."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เปิดการสะท้อน iPhone บน Mac เครื่องนี้แล้วเชื่อมต่อ iPhone เครื่องนี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu Mac’te iPhone Yansıtma’yı açın ve bu iPhone’u bağlayın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Відкрийте «Дублювання iPhone» на цьому Mac і підключіть цей iPhone."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mở Phản chiếu iPhone trên máy Mac này và kết nối iPhone này."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在这台 Mac 上打开“iPhone 镜像”并连接这台 iPhone。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在這台 Mac 上打開「iPhone 鏡像輸出」並連接這支 iPhone。"
+          }
+        }
+      }
+    },
+    "phone.mirroring.connect": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "افتح قفل هذا الـiPhone ووصّله في «انعكاس iPhone»."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otključajte ovaj iPhone i povežite ga u iPhone Mirroringu."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Lås denne iPhone op, og forbind den i iPhone-spejling."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Entsperre dieses iPhone und verbinde es in iPhone-Synchronisierung."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unlock this iPhone and connect it in iPhone Mirroring."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Desbloquea este iPhone y conéctalo en Duplicación del iPhone."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Déverrouillez cet iPhone et connectez-le dans Recopie de l’iPhone."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sblocca questo iPhone e collegalo in Duplicazione iPhone."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "このiPhoneのロックを解除し、「iPhoneミラーリング」で接続してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ដោះសោ iPhone នេះ ហើយភ្ជាប់វានៅក្នុង iPhone Mirroring។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 iPhone의 잠금을 해제하고 iPhone 미러링에서 연결하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Lås opp denne iPhonen og koble den til i iPhone-speiling."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Odblokuj ten iPhone i połącz go w Odbiciu iPhone’a."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Desbloqueie este iPhone e conecte-o no Espelhamento do iPhone."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Разблокируйте этот iPhone и подключите его в «Видеоповторе iPhone»."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ปลดล็อก iPhone เครื่องนี้และเชื่อมต่อในการสะท้อน iPhone"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu iPhone’un kilidini açın ve iPhone Yansıtma’da bağlayın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Розблокуйте цей iPhone і підключіть його в «Дублюванні iPhone»."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mở khóa iPhone này và kết nối trong Phản chiếu iPhone."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "解锁这台 iPhone，并在“iPhone 镜像”中连接它。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "解鎖這支 iPhone，並在「iPhone 鏡像輸出」中連接它。"
+          }
+        }
+      }
+    },
+    "phone.mirroring.otherPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "تم إعداد «انعكاس iPhone» مع جهاز iPhone آخر. اختر هذا الجهاز من إعدادات النظام > سطح المكتب وDock."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "iPhone Mirroring je podešen s drugim iPhoneom. Odaberite ovaj u System Settings > Desktop & Dock."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "iPhone-spejling er indstillet med en anden iPhone. Vælg denne i Systemindstillinger > Skrivebord og Dock."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "iPhone-Synchronisierung ist mit einem anderen iPhone eingerichtet. Wähle dieses in Systemeinstellungen > Schreibtisch & Dock."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone Mirroring is set up with another iPhone. Choose this one in System Settings > Desktop & Dock."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Duplicación del iPhone está configurada con otro iPhone. Elige este en Ajustes del Sistema > Escritorio y Dock."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Recopie de l’iPhone est configurée avec un autre iPhone. Choisissez celui-ci dans Réglages Système > Bureau et Dock."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Duplicazione iPhone è configurata con un altro iPhone. Scegli questo in Impostazioni di Sistema > Scrivania e Dock."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "「iPhoneミラーリング」は別のiPhoneで設定されています。システム設定 >「デスクトップとDock」でこのiPhoneを選んでください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "iPhone Mirroring ត្រូវបានរៀបចំជាមួយ iPhone ផ្សេង។ ជ្រើស iPhone នេះនៅក្នុង System Settings > Desktop & Dock។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "iPhone 미러링이 다른 iPhone으로 설정되어 있습니다. 시스템 설정 > 데스크탑 및 Dock에서 이 iPhone을 선택하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "iPhone-speiling er satt opp med en annen iPhone. Velg denne i Systeminnstillinger > Skrivebord og Dock."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Odbicie iPhone’a jest skonfigurowane z innym iPhone’em. Wybierz ten w Ustawieniach systemowych > Biurko i Dock."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "O Espelhamento do iPhone está configurado com outro iPhone. Escolha este em Ajustes do Sistema > Mesa e Dock."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "«Видеоповтор iPhone» настроен на другой iPhone. Выберите этот в Системных настройках > Рабочий стол и Dock."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "การสะท้อน iPhone ตั้งค่าไว้กับ iPhone เครื่องอื่น เลือกเครื่องนี้ในการตั้งค่าระบบ > เดสก์ท็อปและ Dock"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "iPhone Yansıtma başka bir iPhone ile ayarlanmış. Bunu Sistem Ayarları > Masaüstü ve Dock’ta seçin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "«Дублювання iPhone» налаштовано з іншим iPhone. Виберіть цей у Системних параметрах > Робочий стіл і Dock."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Phản chiếu iPhone đang được thiết lập với iPhone khác. Chọn iPhone này trong Cài đặt hệ thống > Màn hình nền & Dock."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "“iPhone 镜像”已设置为另一台 iPhone。请在“系统设置”>“桌面与程序坞”中选择这台。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "「iPhone 鏡像輸出」已設定為另一支 iPhone。請在「系統設定」>「桌面與 Dock」中選擇這支。"
+          }
+        }
+      }
+    },
+    "phone.mirroring.permission": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "اسمح لـcmux Remote بتسجيل الشاشة وتسهيلات الاستخدام في إعدادات النظام > الخصوصية والأمن."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dozvolite cmux Remote snimanje ekrana i pristupačnost u System Settings > Privacy & Security."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Giv cmux Remote adgang til skærmoptagelse og tilgængelighed i Systemindstillinger > Anonymitet og sikkerhed."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Erlaube cmux Remote Bildschirmaufnahme und Bedienungshilfen in Systemeinstellungen > Datenschutz & Sicherheit."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow cmux Remote Screen Recording and Accessibility in System Settings > Privacy & Security."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Permite a cmux Remote la grabación de pantalla y la accesibilidad en Ajustes del Sistema > Privacidad y seguridad."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Autorisez l’enregistrement de l’écran et l’accessibilité pour cmux Remote dans Réglages Système > Confidentialité et sécurité."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Consenti a cmux Remote registrazione schermo e accessibilità in Impostazioni di Sistema > Privacy e sicurezza."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "システム設定 >「プライバシーとセキュリティ」で、cmux Remoteに画面収録とアクセシビリティを許可してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "អនុញ្ញាតឱ្យ cmux Remote ថតអេក្រង់ និង Accessibility នៅក្នុង System Settings > Privacy & Security។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "시스템 설정 > 개인정보 보호 및 보안에서 cmux Remote에 화면 기록과 손쉬운 사용을 허용하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Gi cmux Remote skjermopptak og tilgjengelighet i Systeminnstillinger > Personvern og sikkerhet."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zezwól cmux Remote na nagrywanie ekranu i dostępność w Ustawieniach systemowych > Prywatność i ochrona."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Permita a gravação de tela e a acessibilidade ao cmux Remote em Ajustes do Sistema > Privacidade e Segurança."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Разрешите cmux Remote запись экрана и универсальный доступ в Системных настройках > Конфиденциальность и безопасность."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "อนุญาตการบันทึกหน้าจอและการช่วยการเข้าถึงให้ cmux Remote ในการตั้งค่าระบบ > ความเป็นส่วนตัวและความปลอดภัย"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sistem Ayarları > Gizlilik ve Güvenlik’te cmux Remote’a Ekran Kaydı ve Erişilebilirlik izni verin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Дозвольте cmux Remote запис екрана й Доступність у Системних параметрах > Приватність і безпека."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cho phép cmux Remote ghi màn hình và trợ năng trong Cài đặt hệ thống > Quyền riêng tư & bảo mật."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "请在“系统设置”>“隐私与安全性”中允许 cmux Remote 录屏和辅助功能。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "請在「系統設定」>「隱私權與安全性」中允許 cmux Remote 螢幕錄製和輔助使用。"
+          }
+        }
+      }
+    },
+    "phone.mirroring.helperOff": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "شغّل Computer Use في cmux للتحكم في «انعكاس iPhone»."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Uključite Computer Use u cmuxu da biste upravljali iPhone Mirroringom."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Slå Computer Use til i cmux for at styre iPhone-spejling."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Schalte Computer Use in cmux ein, um iPhone-Synchronisierung zu steuern."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on Computer Use in cmux to drive iPhone Mirroring."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Activa Computer Use en cmux para controlar Duplicación del iPhone."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Activez Computer Use dans cmux pour piloter Recopie de l’iPhone."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Attiva Computer Use in cmux per controllare Duplicazione iPhone."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "「iPhoneミラーリング」を操作するには、cmuxでComputer Useをオンにしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បើក Computer Use នៅក្នុង cmux ដើម្បីបញ្ជា iPhone Mirroring។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "iPhone 미러링을 조작하려면 cmux에서 Computer Use를 켜세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Slå på Computer Use i cmux for å styre iPhone-speiling."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Włącz Computer Use w cmux, aby sterować Odbiciem iPhone’a."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ative o Computer Use no cmux para controlar o Espelhamento do iPhone."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Включите Computer Use в cmux, чтобы управлять «Видеоповтором iPhone»."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เปิด Computer Use ใน cmux เพื่อควบคุมการสะท้อน iPhone"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "iPhone Yansıtma’yı kullanmak için cmux’ta Computer Use’u açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Увімкніть Computer Use у cmux, щоб керувати «Дублюванням iPhone»."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bật Computer Use trong cmux để điều khiển Phản chiếu iPhone."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在 cmux 中打开 Computer Use 以操控“iPhone 镜像”。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在 cmux 中開啟 Computer Use 以操控「iPhone 鏡像輸出」。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

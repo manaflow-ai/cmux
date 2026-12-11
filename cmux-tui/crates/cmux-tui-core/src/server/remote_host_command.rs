@@ -5,6 +5,7 @@
 //! - `remote-host-call {method, params}`: one host request (`status`,
 //!   `refresh`, `request`, `open_settings`, `restart`, `screen.share`,
 //!   `screen.access`, `screen.stop_session`, `computer_use.session`,
+//!   `computer_use.iphone_mirroring` (the verified app only),
 //!   `computer_use.preview`: where a live preview card sits and whether it
 //!   shows, kept by the daemon and never sent to the host;
 //!   `restart {worker: computer-use}` restarts the daemon's own Computer Use
@@ -228,6 +229,7 @@ pub(super) fn call(mux: &Mux, client: u64, method: &str, params: Value) -> anyho
                     });
             }
         }
+        "computer_use.iphone_mirroring" => computer_use_iphone_mirroring(&caller, &params)?,
         // The preview card's place lives in the daemon: it never reaches the host.
         "computer_use.preview" => {
             let event = host
@@ -331,6 +333,25 @@ fn computer_use_session(caller: &Caller, params: &Value) -> Result<(), RemoteRef
                 .into(),
         }),
     }
+}
+
+/// `computer_use.iphone_mirroring {op, ...}`: iPhone Use's mirroring driver, run by the
+/// Computer Use worker under the grants it already holds (it captures the iPhone Mirroring
+/// window, posts input to it and may write a screenshot file). It drives a real phone and
+/// writes files, so only the verified app asks; the app applies iPhone Use's own policy first.
+fn computer_use_iphone_mirroring(caller: &Caller, params: &Value) -> Result<(), RemoteRefused> {
+    let op = params.get("op").and_then(Value::as_str).unwrap_or_default();
+    if !matches!(op, "window" | "screenshot" | "perform" | "launch") {
+        return Err(RemoteRefused {
+            code: "bad_request",
+            message: "computer_use.iphone_mirroring op is window, screenshot, perform or launch"
+                .into(),
+        });
+    }
+    if !caller.verified_app {
+        return Err(forbidden("drives iPhone Mirroring for the cmux app only"));
+    }
+    Ok(())
 }
 
 pub(super) fn config(

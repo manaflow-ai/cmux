@@ -37,3 +37,21 @@ fn a_session_and_a_known_action_are_required() {
         assert_eq!(computer_use_session(&caller(true), &params).unwrap_err().code, "bad_request");
     }
 }
+
+#[test]
+fn iphone_mirroring_is_the_verified_apps_only_and_names_a_known_op() {
+    let window = json!({"op": "window"});
+    assert!(computer_use_iphone_mirroring(&caller(true), &window).is_ok());
+    assert!(
+        computer_use_iphone_mirroring(&caller(true), &json!({"op": "perform", "steps": []}))
+            .is_ok()
+    );
+    let refused = computer_use_iphone_mirroring(&caller(false), &window).unwrap_err();
+    assert_eq!(refused.code, ORIGIN_FORBIDDEN);
+    for params in [json!({}), json!({"op": "delete"})] {
+        assert_eq!(
+            computer_use_iphone_mirroring(&caller(true), &params).unwrap_err().code,
+            "bad_request"
+        );
+    }
+}
