@@ -334,6 +334,9 @@ pub(super) struct ProfileMetric {
     pub value: Option<f64>,
     pub better: Better,
     pub budget: Option<f64>,
+    /// How many samples a percentile came from. Low-n percentiles have no budget verdict.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub samples: Option<usize>,
     pub source: String,
 }
 
@@ -347,6 +350,7 @@ impl ProfileMetric {
             value: None,
             better: Better::Lower,
             budget: None,
+            samples: None,
             source: source.into(),
         }
     }
@@ -362,12 +366,26 @@ impl ProfileMetric {
         self
     }
 
+    /// The percentile came from this many samples.
+    pub fn samples(mut self, samples: Option<usize>) -> Self {
+        self.samples = samples;
+        self
+    }
+
+    /// Too few samples for the percentile to say much (see [`super::stats::LOW_N`]).
+    pub fn low_n(&self) -> bool {
+        self.samples.is_some_and(super::stats::low_n)
+    }
+
     pub fn higher_is_better(mut self) -> Self {
         self.better = Better::Higher;
         self
     }
 
     pub fn within(&self, value: Option<f64>) -> Option<bool> {
+        if self.low_n() {
+            return None;
+        }
         within(self.better, self.budget, value)
     }
 }
@@ -446,8 +464,9 @@ pub(super) fn profile_human(report: &ProfileReport) -> String {
             Some(false) => messages.status_over,
             None => "",
         };
-        let release = report.sources.get(&metric.source).is_some_and(|source| source.release);
-        let source = format!("{}{}", metric.source, if release { "" } else { " (Debug)" });
+        let source_info = report.sources.get(&metric.source);
+        let debug = source_info.is_some_and(|source| source.available && !source.release);
+        let source = format!("{}{}", metric.source, if debug { " (Debug)" } else { "" });
         let _ = writeln!(
             out,
             "  {} {} {} {} {}",

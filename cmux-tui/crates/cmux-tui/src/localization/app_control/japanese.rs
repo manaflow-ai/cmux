@@ -134,6 +134,8 @@ pub(in super::super) const JAPANESE: AppControlMessages = AppControlMessages {
         debug_only: "デバッグビルドのみ",
         src_probe: "メインスレッドのプローブ",
         src_no_chat: "表示中のチャットページなし",
+        src_chat_snapshot_failed: "表示中のチャットページをスナップショットできませんでした",
+        src_chat_failed: "表示中のチャットページからプロファイルを取得できませんでした",
         src_missing: "agent.chat.perf は利用できません",
         src_action: "アプリ経由の操作",
         src_needs_probe: "操作を計測するには --probe を指定してください",

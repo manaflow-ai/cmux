@@ -159,13 +159,16 @@ pub(super) fn frame_metrics(frames: Option<&Value>) -> Vec<ProfileMetric> {
             .value(pick(summary.map(|s| s.count as f64), "frames")),
         m("frames.p50_ms", "frame p50", "ms")
             .budget(FRAME_BUDGET_MS)
-            .value(pick(summary.map(|s| s.p50), "p50_ms")),
+            .value(pick(summary.map(|s| s.p50), "p50_ms"))
+            .samples(summary.map(|s| s.count)),
         m("frames.p95_ms", "frame p95", "ms")
             .budget(FRAME_BUDGET_MS)
-            .value(pick(summary.map(|s| s.p95), "p95_ms")),
+            .value(pick(summary.map(|s| s.p95), "p95_ms"))
+            .samples(summary.map(|s| s.count)),
         m("frames.p99_ms", "frame p99", "ms")
             .budget(FRAME_BUDGET_MS)
-            .value(pick(summary.map(|s| s.p99), "p99_ms")),
+            .value(pick(summary.map(|s| s.p99), "p99_ms"))
+            .samples(summary.map(|s| s.count)),
         m("frames.over_budget_pct", "frames over 8.33 ms", "%")
             .budget(1.0)
             .value(summary.map(|s| s.over_pct())),
@@ -174,7 +177,8 @@ pub(super) fn frame_metrics(frames: Option<&Value>) -> Vec<ProfileMetric> {
             .value(pick(summary.map(|s| s.max), "max_ms")),
         m("frames.main_p95_ms", "main thread per frame p95", "ms")
             .budget(FRAME_BUDGET_MS / 2.0)
-            .value(pick(main_summary.map(|s| s.p95), "main_p95_ms")),
+            .value(pick(main_summary.map(|s| s.p95), "main_p95_ms"))
+            .samples(main_summary.map(|s| s.count)),
     ]
 }
 
@@ -264,13 +268,16 @@ pub(super) fn stall_metrics(probes: &[Probe], hangs: Option<&Value>) -> Vec<Prof
     vec![
         p("probe.main_p50_ms", "main thread wait p50", "ms")
             .budget(FRAME_BUDGET_MS)
-            .value(probe.map(|s| s.p50)),
+            .value(probe.map(|s| s.p50))
+            .samples(probe.map(|s| s.count)),
         p("probe.main_p95_ms", "main thread wait p95", "ms")
             .budget(FRAME_BUDGET_MS)
-            .value(probe.map(|s| s.p95)),
+            .value(probe.map(|s| s.p95))
+            .samples(probe.map(|s| s.count)),
         p("probe.main_p99_ms", "main thread wait p99", "ms")
             .budget(RESPONSE_BUDGET_MS)
-            .value(probe.map(|s| s.p99)),
+            .value(probe.map(|s| s.p99))
+            .samples(probe.map(|s| s.count)),
         p("probe.stalls", "probe stalls (>50 ms)", "")
             .budget(0.0)
             .value(probe.map(|s| s.over as f64)),
@@ -577,13 +584,10 @@ fn collect_in<'scope, 'env>(
         && call(&mut stream, "debug.workspace_switch", json!({ "action": "start" })).is_some();
 
     let sampler = host::Sampler::start(scope, pid);
-    let chats = if has("agent.chat.perf") {
-        call(&mut stream, "snapshot.get", json!({}))
-            .map(|s| visible_chat_tabs(&s))
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
+    let chat_snapshot =
+        if has("agent.chat.perf") { call(&mut stream, "snapshot.get", json!({})) } else { None };
+    let chat_snapshot_ok = chat_snapshot.is_some();
+    let chats = chat_snapshot.map(|snapshot| visible_chat_tabs(&snapshot)).unwrap_or_default();
     let chat_seconds = seconds.min(CHAT_MAX_SECONDS);
     let chat_threads: Vec<_> = chats
         .iter()
@@ -718,7 +722,15 @@ fn collect_in<'scope, 'env>(
         source(
             !chat_reports.is_empty(),
             true,
-            if has("agent.chat.perf") { messages.src_no_chat } else { messages.src_missing },
+            if !has("agent.chat.perf") {
+                messages.src_missing
+            } else if !chat_snapshot_ok {
+                messages.src_chat_snapshot_failed
+            } else if chats.is_empty() {
+                messages.src_no_chat
+            } else {
+                messages.src_chat_failed
+            },
         ),
     );
     sources.insert(
