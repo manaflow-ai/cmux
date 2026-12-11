@@ -12,7 +12,7 @@ set -euo pipefail
 # digests belong to this run. This lets nightly-next publish Intel when its
 # optional leg passes while retaining the previous Intel feed when it fails.
 if [ -n "${NIGHTLY_PUBLISH_VARIANTS:-}" ]; then
-  read -ra variants <<< "$NIGHTLY_PUBLISH_VARIANTS"
+  read -ra variants < <(printf '%s\n' "$NIGHTLY_PUBLISH_VARIANTS")
 elif [ "${NIGHTLY_TRACK:-}" = rc ]; then
   variants=(arm64 x86_64 universal)
 else
