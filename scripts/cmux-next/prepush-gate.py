@@ -2748,6 +2748,16 @@ def job_bounds_drift(repo: Path, base: str, head: str) -> list[str]:
 REUSABLE_PERMS_CHECK = "Reusable-workflow calls stay within the caller's permissions (else startup_failure)"
 
 
+def extract_tar(tar: tarfile.TarFile, dest: str) -> None:
+    """Extract TAR (a `git archive` of our own tree) into DEST. The hook accepts Python 3.9 (hook_python.sh), and
+    tarfile's `filter=` exists only from 3.12 and the 3.9.17+ backports: on 3.9.6 the bare keyword raised
+    TypeError and refused every push that touched a workflow. Use the data filter where tarfile has it."""
+    if hasattr(tarfile, "data_filter"):
+        tar.extractall(dest, filter="data")
+    else:
+        tar.extractall(dest)  # noqa: S202 - our own git archive
+
+
 def reusable_perms_drift(repo: Path, base: str, head: str) -> list[str]:
     """What head adds to REUSABLE_PERMS_CHECK: a local `uses: ./.github/workflows/...` call that GitHub would reject at
     startup, when base..head changes a workflow file. A failure base already had is not the push's. The reader is the
@@ -2776,7 +2786,7 @@ def reusable_perms_drift(repo: Path, base: str, head: str) -> list[str]:
             if archive.returncode != 0:
                 return None
             with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
-                tar.extractall(tmp, filter="data")
+                extract_tar(tar, tmp)
             workflows = Path(tmp) / MAIN_TWIN_DIR
             try:
                 return perms.check_workflows_dir(workflows, "write")[1]
