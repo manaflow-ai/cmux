@@ -98,6 +98,33 @@ class ScriptTests(unittest.TestCase):
         self.assertIn("stale part, cmux-mobile-host: failed to build", self.summary.read_text())
         self.assertEqual((self.tmp / "nightly-stale-parts").read_text(), "cmux-mobile-host\tfailed to build\n")
 
+    def test_publishable_next_package_requires_mobile_host(self) -> None:
+        app = self.tmp / "build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin"
+        app.mkdir(parents=True)
+        out = run(["bash", str(STEPS / "prepare-package-app.sh")], self.tmp,
+                  {"CHANNEL_RELEASE_TAG": "nightly-next"})
+        self.assertNotEqual(out.returncode, 0)
+        self.assertIn("cmux-mobile-host", out.stderr)
+
+        host = app / "cmux-mobile-host"
+        host.write_text("host")
+        host.chmod(0o755)
+        out = run(["bash", str(STEPS / "prepare-package-app.sh")], self.tmp,
+                  {"CHANNEL_RELEASE_TAG": "nightly-next"})
+        self.assertEqual(out.returncode, 0, out.stderr)
+        archive = self.tmp / "prepared-app-handoff/cmux-prepared-app.tar.gz"
+        self.assertTrue(archive.exists())
+        listed = subprocess.run(["tar", "-tzf", str(archive)], capture_output=True, text=True, check=False)
+        self.assertEqual(listed.returncode, 0, listed.stderr)
+        self.assertIn("cmux.app/Contents/Resources/bin/cmux-mobile-host", listed.stdout)
+
+    def test_classic_package_does_not_require_mobile_host(self) -> None:
+        app = self.tmp / "build-universal/Build/Products/Release/cmux.app/Contents/Resources"
+        app.mkdir(parents=True)
+        out = run(["bash", str(STEPS / "prepare-package-app.sh")], self.tmp,
+                  {"CHANNEL_RELEASE_TAG": "nightly"})
+        self.assertEqual(out.returncode, 0, out.stderr)
+
     def make_host(self, key: str, arch: str, age: int) -> Path:
         path = self.tmp / "cache" / key / arch / "cmux-mobile-host"
         path.parent.mkdir(parents=True)

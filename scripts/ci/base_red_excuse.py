@@ -9167,6 +9167,64 @@ def compare_window(repo: str, base: str, name: str, head: tuple, head_view: Fail
             f"fails the same way ({url}): {what[:400]}")
 
 
+# A unit of a step-table job that sat idle until the step's budget stopped it is no test result: its unittest run
+# printed no `Ran N tests` line, which the classifier reads as a cut-short run, "the head's whatever the base shows",
+# and the land stopped own_red. cmuxterm-hq#53580 at 892f6add (2026-12-10, run 48640030163, job 149502084160):
+# 'Fleet Linux VMs fill each Mac and yield to its own work' hung 600 s on 1.2 s of CPU inside
+# test_without_container_it_refuses_and_installs_nothing (a test of build-fleet/mini-ops/linux-vm, a tree the PR did
+# not touch; the same unit passed in 26-88 s on main's three runs after it), while every other unit passed. Main's
+# Tooling tests reds that day were other units, so the base had nothing to excuse it with, and the hung unit then
+# sank the whole verdict, including the Skill policy reds that main shared. A unit stopped at its budget with under
+# a tenth of the budget in CPU is a hang, not a failure: a re-run says which (a PR that makes a test hang hangs
+# again, and the second red is judged as before: the land re-runs once). Any other red of the job keeps it a verdict.
+BUDGET_STOP = re.compile(r"##\[error\](?P<unit>.+?) ran past its (?P<budget>\d+) s budget and was stopped \(exit -?\d+\)")
+UNIT_FAIL_ROW = re.compile(r"^\S+Z\s+FAIL\s+(?P<wall>[\d.]+) s\s+(?P<cpu>[\d.]+) s CPU\s+(?P<unit>.+?)\s*$", re.M)
+UNIT_FAIL_ANY = re.compile(r"^\S+Z\s+FAIL\s+[\d.]+ s\s+[\d.]+ s CPU\s", re.M)
+
+
+def idle_budget_hang(log: str | None) -> str | None:
+    """The unit named when LOG's only failed unit was stopped at its budget on under a tenth of it in CPU."""
+    if not log:
+        return None
+    rows = UNIT_FAIL_ROW.findall(log)
+    if len(rows) != 1 or len(UNIT_FAIL_ANY.findall(log)) != 1:
+        return None
+    wall, cpu, unit = rows[0]
+    stops = {m["unit"] for m in BUDGET_STOP.finditer(log)}
+    if stops != {unit} or float(cpu) * 10 > float(wall):
+        return None
+    return f"{unit} ran past its step budget and was stopped on {cpu} s of CPU in {wall} s"
+
+
+# A unit of a step-table job that sat idle until the step's budget stopped it is no test result: its unittest run
+# printed no `Ran N tests` line, which the classifier reads as a cut-short run, "the head's whatever the base shows",
+# and the land stopped own_red. cmuxterm-hq#53580 at 892f6add (2026-12-10, run 48640030163, job 149502084160):
+# 'Fleet Linux VMs fill each Mac and yield to its own work' hung 600 s on 1.2 s of CPU inside
+# test_without_container_it_refuses_and_installs_nothing (a test of build-fleet/mini-ops/linux-vm, a tree the PR did
+# not touch; the same unit passed in 26-88 s on main's three runs after it), while every other unit passed. Main's
+# Tooling tests reds that day were other units, so the base had nothing to excuse it with, and the hung unit then
+# sank the whole verdict, including the Skill policy reds that main shared. A unit stopped at its budget with under
+# a tenth of the budget in CPU is a hang, not a failure: a re-run says which (a PR that makes a test hang hangs
+# again, and the second red is judged as before: the land re-runs once). Any other red of the job keeps it a verdict.
+BUDGET_STOP = re.compile(r"##\[error\](?P<unit>.+?) ran past its (?P<budget>\d+) s budget and was stopped \(exit -?\d+\)")
+UNIT_FAIL_ROW = re.compile(r"^\S+Z\s+FAIL\s+(?P<wall>[\d.]+) s\s+(?P<cpu>[\d.]+) s CPU\s+(?P<unit>.+?)\s*$", re.M)
+UNIT_FAIL_ANY = re.compile(r"^\S+Z\s+FAIL\s+[\d.]+ s\s+[\d.]+ s CPU\s", re.M)
+
+
+def idle_budget_hang(log: str | None) -> str | None:
+    """The unit named when LOG's only failed unit was stopped at its budget on under a tenth of it in CPU."""
+    if not log:
+        return None
+    rows = UNIT_FAIL_ROW.findall(log)
+    if len(rows) != 1 or len(UNIT_FAIL_ANY.findall(log)) != 1:
+        return None
+    wall, cpu, unit = rows[0]
+    stops = {m["unit"] for m in BUDGET_STOP.finditer(log)}
+    if stops != {unit} or float(cpu) * 10 > float(wall):
+        return None
+    return re.sub(r"[()]", " ", f"{unit} ran past its step budget and was stopped on {cpu} s of CPU in {wall} s")
+
+
 class Infra(Refused):
     """A red that is the infrastructure's (test_reds.lost_runner: the runner was lost), not a verdict: never the
     pull request's own red, never excused, and it needs a re-run, like a cancelled job."""
@@ -10740,6 +10798,14 @@ def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_
         own = owned_unnamed(own, view, test_reds.unjudged(head_log) if view is UNPLACED else None)
     if name == GUARD_GROUP_JOB:
         own.truncated = guard_group_truncated(own.truncated, view)
+    if (not own.crashes and own.truncated and not chromium_without_diagnostics
+            and (hung := idle_budget_hang(head_log)) is not None):
+        raise Refused(f"'{name}' gave no verdict ({hung[:300]}): nothing it summarizes was judged, so it is neither a "
+                      "pass nor this PR's own red; re-run it")
+    if (not own.crashes and own.truncated and not chromium_without_diagnostics
+            and (hung := idle_budget_hang(head_log)) is not None):
+        raise Refused(f"'{name}' gave no verdict ({hung[:300]}): nothing it summarizes was judged, so it is neither a "
+                      "pass nor this PR's own red; re-run it")
     if own.crashes or (own.truncated and not chromium_without_diagnostics):
         raise Refused(f"'{name}': " + "; ".join(own.crashes + own.truncated[:1])[:800]
                       + " (a crash, a cut-short run or a failure no parser names is never a base red)")
