@@ -136,6 +136,7 @@ TERMINAL_IDENTITY_ENV_SOURCE = "crates/cmux-daemon-launch-core/src/terminal_env.
 TERMINAL_IDENTITY_ENV_TABLE_RE = re.compile(
     r"pub\s+const\s+EXCLUDED_KEYS\s*:\s*\[\s*&str\s*;\s*\d+\s*\]\s*=\s*\[(?P<body>[^\]]*)\]"
 )
+ACTION_CATALOG_SOURCE = "plans/cmux-next/action-catalog.json"
 
 
 def terminal_identity_env_names(tui: Path) -> frozenset[str]:
@@ -149,6 +150,22 @@ def terminal_identity_env_names(tui: Path) -> frozenset[str]:
         return frozenset()
     return frozenset(
         name for name in re.findall(r'"([^"]+)"', match.group("body")) if name.startswith("CMUX_")
+    )
+
+
+def action_catalog_ids(tui: Path) -> frozenset[str]:
+    """The checked-in action IDs, or none when the catalog is unavailable."""
+    try:
+        catalog = json.loads((tui.parent / ACTION_CATALOG_SOURCE).read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return frozenset()
+    actions = catalog.get("actions") if isinstance(catalog, dict) else None
+    if not isinstance(actions, list):
+        return frozenset()
+    return frozenset(
+        action["id"]
+        for action in actions
+        if isinstance(action, dict) and isinstance(action.get("id"), str)
     )
 
 
@@ -3553,6 +3570,7 @@ def _scan_region(
     end: int,
     private_identity_exceptions: frozenset[str] = frozenset(),
     terminal_env_names: frozenset[str] = frozenset(),
+    action_catalog_ids: frozenset[str] = frozenset(),
     ui_fields: set[int] | frozenset[int] = frozenset(),
     customize_docs: bool = False,
 ) -> list[Diagnostic]:
@@ -3570,6 +3588,9 @@ def _scan_region(
     for match in IDENTIFIER_RE.finditer(region):
         parts = _identifier_parts(match.group(0))
         if "surface" in parts or "surfaces" in parts:
+            # Action IDs are app-catalog identifiers, not public resource vocabulary.
+            if match.group(0) in action_catalog_ids:
+                continue
             # `cmux notify --surface` keeps the macOS CLI's flag name so a
             # script written for a local terminal runs unchanged inside a
             # machine. The public resource vocabulary is still terminal and
@@ -3667,6 +3688,7 @@ def scan_public_boundaries(tui: Path) -> tuple[list[Diagnostic], int]:
     diagnostics: list[Diagnostic] = []
     generated = _generated_manifest_paths(tui, diagnostics)
     terminal_env_names = terminal_identity_env_names(tui)
+    catalog_action_ids = action_catalog_ids(tui)
     scanned: set[Path] = set()
     for rule in SCAN_RULES:
         for path in _files_for_rule(tui, rule):
@@ -3697,6 +3719,7 @@ def scan_public_boundaries(tui: Path) -> tuple[list[Diagnostic], int]:
                         end,
                         rule.private_identity_exceptions,
                         terminal_env_names,
+                        catalog_action_ids,
                         ui_fields,
                         relative in CUSTOMIZE_DOCS_FILES,
                     )

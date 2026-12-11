@@ -294,6 +294,27 @@ impl ResourceOperation {{
 
 
 class PublicBoundaryScanTests(unittest.TestCase):
+    def test_catalog_action_ids_with_surface_are_exempt_but_unregistered_ids_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tui = root / "cmux-tui"
+            write(
+                root / CHECKER.ACTION_CATALOG_SOURCE,
+                json.dumps({"actions": [{"id": "newSurface"}]}) + "\n",
+            )
+            path = tui / "crates/cmux-tui/src/cli/welcome.rs"
+            write(
+                path,
+                'const KNOWN: &str = "newSurface";\nconst UNKNOWN: &str = "fakeSurface";\n',
+            )
+
+            diagnostics, _ = CHECKER.scan_public_boundaries(tui)
+
+            self.assertEqual(len(diagnostics), 1)
+            self.assertEqual(diagnostics[0].path, path)
+            self.assertEqual(diagnostics[0].line, 2)
+            self.assertEqual(diagnostics[0].code, "boundary.surface")
+
     def test_rust_test_modules_are_not_public_boundaries(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             tui = Path(directory)
