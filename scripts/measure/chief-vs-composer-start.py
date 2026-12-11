@@ -215,6 +215,11 @@ def ab_run(path, a, k, size):
     acp = {"harness": a.harness, "model": a.model, "effort": a.effort,
            "name": f"bench74099-{size}-{path}-{k}-{uuid.uuid4().hex[:6]}"}
     row = {"size": size, "path": path, "run": k}
+    if path == "chief":
+        # `cmux agents chat new` asks acpmux to open the chat for the person even though
+        # the Chief's caller token proves an agent. This production signal selects the
+        # warm person-shaped pool.
+        acp["openedForPerson"] = True
     if path == "composer":
         t = time.time()
         c.call("_acpmux/prewarm", {"harness": a.harness, "cwd": a.cwd, "model": a.model, "wait": True, "immediate": True})

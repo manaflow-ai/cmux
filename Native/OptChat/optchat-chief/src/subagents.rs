@@ -1330,17 +1330,6 @@ impl Spawner {
         // (cx-7gs9r), but not a harness that exited. Up to three tries,
         // with a pause, before the subagent counts as failed.
         let trust_ms = trust_began.elapsed().as_millis() as u64;
-        // Chief-sent local chats follow the same warm-start path as a person's
-        // composer chat. The hint is deliberately before every session/new so
-        // acpmux can hand this exact harness/preset shape a live process. Peer
-        // sessions use the peer daemon's pool and must not prewarm this host.
-        if peer.is_none()
-            && let Err(e) = self
-                .agents
-                .prewarm(&spec.harness, spec.preset.as_deref(), &spec.cwd)
-        {
-            (self.log)(&format!("prewarming subagent {id}: {e}"));
-        }
         let session_began = Instant::now();
         let mut tries = 0;
         let session = loop {
