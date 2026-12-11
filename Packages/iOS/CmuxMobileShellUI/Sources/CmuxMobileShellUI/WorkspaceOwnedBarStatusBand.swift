@@ -72,8 +72,19 @@ struct WorkspaceOwnedBarStatusBand: Equatable {
         )
     }
 
-    /// Places the bar inside the system's top bar region.
-    /// - Returns: `nil` until region-based placement is available.
+    /// Places the bar inside the system's top bar region (UIKit's
+    /// `.bar(onEdge: .top, extent:)`, iOS 27.1), so its controls share the
+    /// status items' centre line and stop where the corner content begins.
+    /// - Parameters:
+    ///   - barRegion: The region for one control's height, in window coordinates.
+    ///   - row: The row's unraised top and horizontal span, in window coordinates.
+    ///   - rowHeight: The row's full height, including its vertical padding
+    ///     and the ``sidebarRowControlOutset`` rim this placement adds.
+    ///   - rowHorizontalPadding: The row's own padding on each side, which
+    ///     already provides that much of the region's inset.
+    ///   - isRightToLeft: Whether the row lays out right to left; the region's
+    ///     physical edges then map to the opposite leading and trailing sides.
+    /// - Returns: The placement, or `nil` without a usable region.
     static func placement(
         barRegion: CGRect,
         row: WorkspaceOwnedBarRowSpan,
@@ -81,7 +92,23 @@ struct WorkspaceOwnedBarStatusBand: Equatable {
         rowHorizontalPadding: CGFloat,
         isRightToLeft: Bool
     ) -> WorkspaceOwnedBarStatusBand? {
-        nil
+        guard !barRegion.isNull, barRegion.width > 0, barRegion.height > 0 else {
+            return nil
+        }
+        let left = max(0, barRegion.minX - row.minX - rowHorizontalPadding)
+        let right = max(0, row.maxX - barRegion.maxX - rowHorizontalPadding)
+        // A region that leaves the controls no width is not one to sit in.
+        guard row.maxX - row.minX - 2 * rowHorizontalPadding - left - right > 0 else {
+            return nil
+        }
+        return WorkspaceOwnedBarStatusBand(
+            raise: row.top - (barRegion.midY - rowHeight / 2),
+            trailingClearance: isRightToLeft ? left : right,
+            leadingClearance: isRightToLeft ? right : left,
+            // The system toolbar draws its glass group with this rim, so the
+            // bar keeps one height whether or not the sidebar is shown.
+            controlOutset: sidebarRowControlOutset
+        )
     }
 
     /// Centers the bar on the sidebar's toolbar row.

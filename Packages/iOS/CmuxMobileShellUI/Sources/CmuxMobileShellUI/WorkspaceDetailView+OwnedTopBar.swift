@@ -44,7 +44,7 @@ extension WorkspaceDetailView {
                 .fixedSize()
         }
         .frame(maxWidth: .infinity, minHeight: rowHeight, maxHeight: rowHeight)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, Self.ownedBarHorizontalPadding)
         .padding(.vertical, 3)
         .background(alignment: .top) {
             store.activeTerminalTheme.terminalBackgroundColor
@@ -60,6 +60,9 @@ extension WorkspaceDetailView {
 
     /// The owned bar's height: one 44 pt control plus its vertical padding.
     nonisolated static let ownedBarHeight = WorkspaceRootToolbarSizing.controlHeight + 6
+
+    /// The owned bar's padding on each side of its controls.
+    nonisolated static let ownedBarHorizontalPadding: CGFloat = 16
 
     /// Only the phone split layout's sidebar-hidden bar rises into the status
     /// band; iPad and the sidebar-visible detail keep the safe-area layout.
@@ -84,11 +87,23 @@ extension WorkspaceDetailView {
         )
     }
 
-    /// Where the owned bar sits: raised into the status band when the sidebar
-    /// is hidden and the band allows it, otherwise lined up with the sidebar's
-    /// toolbar row so the bar keeps one height as the sidebar opens and closes.
+    /// Where the owned bar sits: with the sidebar hidden, inside the system's
+    /// top bar region where the system reports one (iOS 27.1), else raised
+    /// into the status band when the band allows it; otherwise lined up with
+    /// the sidebar's toolbar row so the bar keeps one height as the sidebar
+    /// opens and closes.
     var ownedBarPlacement: WorkspaceOwnedBarStatusBand {
         if raisesOwnedBarIntoStatusBand {
+            if let reading = ownedBarRegionReading,
+               let band = WorkspaceOwnedBarStatusBand.placement(
+                   barRegion: reading.region,
+                   row: reading.rowSpan,
+                   rowHeight: Self.ownedBarHeight + 2 * WorkspaceOwnedBarStatusBand.sidebarRowControlOutset,
+                   rowHorizontalPadding: Self.ownedBarHorizontalPadding,
+                   isRightToLeft: layoutDirection == .rightToLeft
+               ) {
+                return band
+            }
             let band = WorkspaceOwnedBarStatusBand.placement(
                 topInset: ownedBarContainerTop.topInset,
                 topTrailingCorner: ownedBarContainerTop.topTrailingCorner,

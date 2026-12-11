@@ -75,6 +75,11 @@ struct WorkspaceDetailView: View {
     /// Drives the destructive close-workspace confirmation dialog.
     /// The detail container's top-edge geometry, read for the owned top bar's placement.
     @State var ownedBarContainerTop = WorkspaceOwnedBarContainerTop.zero
+    #if os(iOS)
+    /// The system's top bar region and the container's safe frame (iOS 27.1+).
+    @State var ownedBarRegionReading: WorkspaceOwnedBarRegionReading?
+    @Environment(\.layoutDirection) var layoutDirection
+    #endif
     @State var isConfirmingClose = false
     /// The question that dialog asks, resolved from the store when the close
     /// is requested.
@@ -376,8 +381,17 @@ struct WorkspaceDetailView: View {
                 .toolbar(.hidden, for: .navigationBar)
                 .safeAreaInset(edge: .top, spacing: 0) {
                     workspaceOwnedTopBar
+                        .padding(.leading, band.leadingClearance)
                         .padding(.trailing, band.trailingClearance)
                         .padding(.top, -band.raise)
+                }
+                // Read behind the whole container, safe area included, so the
+                // region covers the status band the bar may rise into.
+                .background {
+                    WorkspaceOwnedBarRegionReader(extent: WorkspaceRootToolbarSizing.controlHeight) { reading in
+                        ownedBarRegionReading = reading
+                    }
+                    .ignoresSafeArea()
                 }
                 // Measured outside the bar's inset so the reading reflects the
                 // container's own safe area, not the bar it positions.

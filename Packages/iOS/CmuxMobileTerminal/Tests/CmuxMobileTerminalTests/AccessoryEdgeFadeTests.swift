@@ -36,6 +36,15 @@ struct AccessoryEdgeFadeTests {
         #expect(AccessoryEdgeFadeScrollView.fadeBandFraction(viewportWidth: 0, fadeWidth: 24) == 0)
     }
 
+    @Test("trailing fade releases over the last band of scroll")
+    func trailingRamp() {
+        #expect(AccessoryEdgeFadeScrollView.trailingEdgeAlpha(remainingOffsetX: 360, fadeWidth: 24) == 0)
+        #expect(abs(AccessoryEdgeFadeScrollView.trailingEdgeAlpha(remainingOffsetX: 6, fadeWidth: 24) - 0.75) < 0.0001)
+        #expect(AccessoryEdgeFadeScrollView.trailingEdgeAlpha(remainingOffsetX: 0, fadeWidth: 24) == 1)
+        // Trailing bounce and content that fits stay fully opaque.
+        #expect(AccessoryEdgeFadeScrollView.trailingEdgeAlpha(remainingOffsetX: -30, fadeWidth: 24) == 1)
+    }
+
     @Test("held glass gets vertical mask overscan")
     func heldGlassMaskOverscan() {
         let rowBounds = CGRect(x: 0, y: 0, width: 240, height: 28)
