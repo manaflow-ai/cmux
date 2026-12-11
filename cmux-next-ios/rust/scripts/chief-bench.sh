@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Chief over shaped links (link_chief_bench): one `CELL profile {json}` line per profile and policy.
 # Run from the repo root. POLICIES (default "before trips deflate lanes"), RUNS (default 1),
+# CELLS (a regex of profile names), CELL_LIMIT (seconds per run, default 240),
 # EXTRA (more flags for every run, such as "--images 0").
 set -uo pipefail
 (cd cmux-next-ios/rust && cargo build --release -p cmux-mobile-link --features testing --example link_chief_bench 2>&1 | tail -3) || exit 1
@@ -10,10 +11,12 @@ read -r -a policies <<<"${POLICIES:-before trips deflate lanes}"
 read -r -a extra <<<"${EXTRA:-}"
 cell() { # name flags...
   local name="$1"; shift
+  [[ "$name" =~ ^(${CELLS:-.*})$ ]] || return 0
   for _ in $(seq 1 "${RUNS:-1}"); do
     for policy in "${policies[@]}"; do
-      out="$(timeout "${CELL_LIMIT:-240}" "$bench" --policy "$policy" "$@" "${extra[@]}" 2>/tmp/chief-bench.err | tail -1)"
-      echo "CELL $name ${out:-{\"policy\":\"$policy\",\"failed\":true\}}" | tee -a "${OUT:-/dev/null}"
+      out="$(timeout "${CELL_LIMIT:-240}" "$bench" --policy "$policy" "$@" "${extra[@]}" 2>/tmp/chief-bench.err | tail -1)" || true
+      [ -n "$out" ] || out="{\"policy\":\"$policy\",\"failed\":true}"
+      echo "CELL $name $out" | tee -a "${OUT:-/dev/null}"
     done
   done
 }
