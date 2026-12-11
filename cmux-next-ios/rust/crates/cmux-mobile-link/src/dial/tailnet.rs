@@ -146,6 +146,15 @@ fn same_token(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+/// The lanes offered on the tailnet: input, chat and body.
+fn with_side_lanes(options: &super::DialOptions) -> Vec<String> {
+    let mut lanes = offered_lanes(options, false, false);
+    lanes.extend(super::offered_side_lanes(options));
+    lanes
+}
+
+type SideLanes<T> = Vec<(crate::link::Lane, T)>;
+
 fn hello(lane: u8, token: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(MAGIC.len() + 1 + token.len());
     bytes.extend_from_slice(MAGIC);
@@ -236,6 +245,7 @@ async fn serve(
     include_loopback: bool,
     main: oneshot::Sender<(TcpStream, SocketAddr)>,
     lane: Option<oneshot::Sender<Box<dyn LinkStream>>>,
+    mut sides: SideLanes<oneshot::Sender<Box<dyn LinkStream>>>,
 ) {
     let (tx, mut rx) = mpsc::unbounded_channel::<(TcpStream, SocketAddr)>();
     let accepts: Vec<_> = listeners
@@ -259,7 +269,7 @@ async fn serve(
     // Until the main stream comes, then for the lane: never longer.
     let mut deadline = tokio::time::Instant::now() + MAIN_WAIT;
     loop {
-        if main.is_none() && lane.is_none() {
+        if main.is_none() && lane.is_none() && sides.is_empty() {
             break;
         }
         if main.as_ref().is_some_and(oneshot::Sender::is_closed) {
@@ -299,6 +309,17 @@ async fn serve(
                         let _ = lane.send(Box::new(stream));
                     }
                 }
+                // The chat and body lanes say which they are (the lane's stream index).
+                Some((index, mut stream, _))
+                    if main.is_none() && sides.iter().any(|(lane, _)| lane.stream_index() == index) =>
+                {
+                    let at = sides.iter().position(|(lane, _)| lane.stream_index() == index);
+                    if stream.write_all(&[1]).await.is_ok() && stream.set_nodelay(true).is_ok()
+                        && let Some(at) = at {
+                        let (_, tx) = sides.swap_remove(at);
+                        let _ = tx.send(Box::new(stream));
+                    }
+                }
                 _ => {
                     bad += 1;
                     tracing::warn!(bad, "tailnet: a connection with a wrong hello");
@@ -320,6 +341,7 @@ fn dialed(
     stream: TcpStream,
     peer: SocketAddr,
     lane: Option<oneshot::Receiver<Box<dyn LinkStream>>>,
+    side_lanes: SideLanes<oneshot::Receiver<Box<dyn LinkStream>>>,
 ) -> Dialed {
     let (path_tx, path) = watch::channel(LinkPath::Direct);
     let (peer_tx, peer_rx) = watch::channel(Some(peer.ip()));
@@ -335,6 +357,7 @@ fn dialed(
         // read as "changed" to whoever follows the path.
         guard: Box::new((path_tx, peer_tx, route_tx)),
         lane,
+        side_lanes,
         media: None,
         webrtc_media: false,
         // The tailnet's keys belong to Tailscale, not to this link.
@@ -368,10 +391,7 @@ impl Dialer for TailnetDialer {
                 .send_signal(
                     mac,
                     session_id,
-                    SignalPayload::TailnetInit {
-                        token: hex(&token),
-                        lanes: offered_lanes(options, false, false),
-                    },
+                    SignalPayload::TailnetInit { token: hex(&token), lanes: with_side_lanes(options) },
                 )
                 .map_err(|error| DialError::Signaling(error.to_string()))?;
             let (endpoints, peer_lanes) = tokio::time::timeout(options.answer_timeout, async {
@@ -417,7 +437,21 @@ impl Dialer for TailnetDialer {
                 });
                 rx
             });
-            Ok(dialed(stream, addr, lane))
+            let mut side_lanes = Vec::new();
+            for name in super::side_lanes_agreed(options, &peer_lanes) {
+                let (tx, rx) = oneshot::channel::<Box<dyn LinkStream>>();
+                let token = token.to_vec();
+                tokio::spawn(async move {
+                    match connect_one(addr, name.stream_index(), &token).await {
+                        Ok(stream) => {
+                            let _ = tx.send(Box::new(stream));
+                        }
+                        Err(error) => tracing::debug!(%error, lane = ?name, "tailnet lane did not open"),
+                    }
+                });
+                side_lanes.push((name, rx));
+            }
+            Ok(dialed(stream, addr, lane, side_lanes))
         })
     }
 
@@ -453,7 +487,7 @@ impl Dialer for TailnetDialer {
                 .send_signal(
                     &first.from,
                     &first.session_id,
-                    SignalPayload::TailnetResp { endpoints, lanes: offered_lanes(options, false, false) },
+                    SignalPayload::TailnetResp { endpoints, lanes: with_side_lanes(options) },
                 )
                 .map_err(|error| DialError::Signaling(error.to_string()))?;
             let (main_tx, main_rx) = oneshot::channel();
@@ -463,11 +497,18 @@ impl Dialer for TailnetDialer {
             } else {
                 (None, None)
             };
-            tokio::spawn(serve(listeners, token, options.include_loopback, main_tx, lane_tx));
+            let mut side_txs = Vec::new();
+            let mut side_lanes = Vec::new();
+            for name in super::side_lanes_agreed(options, lanes) {
+                let (tx, rx) = oneshot::channel();
+                side_txs.push((name, tx));
+                side_lanes.push((name, rx));
+            }
+            tokio::spawn(serve(listeners, token, options.include_loopback, main_tx, lane_tx, side_txs));
             let (stream, peer) = main_rx
                 .await
                 .map_err(|_| DialError::Transport("no phone connected over the tailnet".into()))?;
-            Ok(dialed(stream, peer, lane_rx))
+            Ok(dialed(stream, peer, lane_rx, side_lanes))
         })
     }
 }
@@ -539,7 +580,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let token = vec![3u8; TOKEN_LEN];
         let (main_tx, main_rx) = oneshot::channel();
-        tokio::spawn(serve(vec![listener], token.clone(), true, main_tx, None));
+        tokio::spawn(serve(vec![listener], token.clone(), true, main_tx, None, Vec::new()));
         let wrong = connect_one(addr, 0, &[4u8; TOKEN_LEN]).await;
         assert!(wrong.is_err(), "a wrong token must not get the ack");
         let mut phone = connect_one(addr, 0, &token).await.expect("the right token is served");
@@ -557,7 +598,7 @@ mod tests {
         let token = vec![9u8; TOKEN_LEN];
         let (main_tx, main_rx) = oneshot::channel();
         let (lane_tx, lane_rx) = oneshot::channel();
-        tokio::spawn(serve(vec![listener], token.clone(), true, main_tx, Some(lane_tx)));
+        tokio::spawn(serve(vec![listener], token.clone(), true, main_tx, Some(lane_tx), Vec::new()));
         let _main = connect_one(addr, 0, &token).await.unwrap();
         let _ = main_rx.await.unwrap();
         let mut lane = connect_one(addr, 1, &token).await.unwrap();

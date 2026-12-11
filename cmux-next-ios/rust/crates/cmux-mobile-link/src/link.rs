@@ -95,6 +95,15 @@ pub enum Lane {
     #[default]
     Bulk,
     Input,
+    /// The chat the person has open: its words, row patches, tool-call
+    /// updates and permission prompts, on a stream of its own so nothing
+    /// another chat or a file sends can queue ahead of them. Without the
+    /// stream (an older peer, a carrier without it) the channel is bulk.
+    Chat,
+    /// Large bodies (images, video, attachments, file previews) on a stream
+    /// of their own, so they wait behind nothing and nothing waits behind
+    /// them. Without the stream the channel is bulk.
+    Body,
 }
 
 impl Lane {
@@ -106,6 +115,50 @@ impl Lane {
 /// The name both sides advertise in signaling when they support the input
 /// lane (`lanes: ["input"]`).
 pub const INPUT_LANE: &str = "input";
+
+/// The name both sides advertise when they support the open chat's stream.
+pub const CHAT_LANE: &str = "chat";
+
+/// The name both sides advertise when they support the stream for large
+/// bodies. Not `media` (PROTOCOL.md "Media lane" is browser video as RTP).
+pub const BODY_LANE: &str = "body";
+
+impl Lane {
+    /// The lanes that have a stream of their own, in the order the phone
+    /// opens them.
+    pub const OWN_STREAMS: [Lane; 3] = [Lane::Input, Lane::Chat, Lane::Body];
+
+    /// The name in signaling's `lanes`; `None` for bulk.
+    pub fn signal_name(self) -> Option<&'static str> {
+        match self {
+            Self::Bulk => None,
+            Self::Input => Some(INPUT_LANE),
+            Self::Chat => Some(CHAT_LANE),
+            Self::Body => Some(BODY_LANE),
+        }
+    }
+
+    /// The lane's stream index (0 is the main stream).
+    pub fn stream_index(self) -> u8 {
+        match self {
+            Self::Bulk => 0,
+            Self::Input => 1,
+            Self::Chat => 2,
+            Self::Body => 3,
+        }
+    }
+
+    /// The lane whose stream has `index`.
+    pub fn of_stream_index(index: u8) -> Option<Self> {
+        match index {
+            0 => Some(Self::Bulk),
+            1 => Some(Self::Input),
+            2 => Some(Self::Chat),
+            3 => Some(Self::Body),
+            _ => None,
+        }
+    }
+}
 
 /// Whether the input lane exists on this link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -209,15 +262,24 @@ enum Class {
 impl From<Lane> for Class {
     fn from(lane: Lane) -> Self {
         match lane {
-            Lane::Bulk => Self::Bulk,
+            // A chat or body channel has a stream of its own (or, without
+            // one, is an ordinary bulk channel): its channels take turns.
+            Lane::Bulk | Lane::Chat | Lane::Body => Self::Bulk,
             Lane::Input => Self::Input,
         }
     }
 }
 
-/// Main stream and input lane.
+/// Main stream, input lane, the open chat's stream, the stream for bodies.
 const MAIN: usize = 0;
 const INPUT: usize = 1;
+const CHAT: usize = 2;
+const BODY: usize = 3;
+const STREAMS: usize = 4;
+
+fn stream_of(lane: Lane) -> usize {
+    usize::from(lane.stream_index())
+}
 
 #[derive(Default)]
 struct Queues {
@@ -527,11 +589,14 @@ impl PingStats {
 
 struct Inner {
     role: Role,
-    /// Per stream: [`MAIN`] and [`INPUT`].
-    outboxes: [Outbox; 2],
+    /// Per stream: [`MAIN`], [`INPUT`], [`CHAT`], [`BODY`].
+    outboxes: [Outbox; STREAMS],
     lane: watch::Sender<LaneState>,
     /// The lane's stream was attached (at most once).
     lane_attached: AtomicBool,
+    /// The same pair for [`CHAT`] and [`BODY`].
+    side_lanes: [watch::Sender<LaneState>; 2],
+    side_attached: [AtomicBool; 2],
     /// When the reader last received a frame. Any inbound frame proves the
     /// peer is alive, so a busy link never times out on a slow pong.
     last_rx: Mutex<Instant>,
@@ -646,13 +711,15 @@ impl Inner {
         for outbox in &self.outboxes {
             outbox.shut();
         }
-        self.lane.send_if_modified(|state| {
-            let changed = *state == LaneState::Pending;
-            if changed {
-                *state = LaneState::Unavailable;
-            }
-            changed
-        });
+        for stream in [INPUT, CHAT, BODY] {
+            self.lane_of(stream).send_if_modified(|state| {
+                let changed = *state == LaneState::Pending;
+                if changed {
+                    *state = LaneState::Unavailable;
+                }
+                changed
+            });
+        }
         self.media.lock().unwrap_or_else(PoisonError::into_inner).take();
         // Dropping the transport tears down the peer connection or tunnel.
         let transport = self.transport.lock().unwrap_or_else(PoisonError::into_inner).take();
@@ -682,6 +749,25 @@ impl std::fmt::Debug for Link {
     }
 }
 
+impl Inner {
+    /// The state of the lane whose stream is `stream` (never [`MAIN`]).
+    fn lane_of(&self, stream: usize) -> &watch::Sender<LaneState> {
+        match stream {
+            CHAT => &self.side_lanes[0],
+            BODY => &self.side_lanes[1],
+            _ => &self.lane,
+        }
+    }
+
+    fn attached_of(&self, stream: usize) -> &AtomicBool {
+        match stream {
+            CHAT => &self.side_attached[0],
+            BODY => &self.side_attached[1],
+            _ => &self.lane_attached,
+        }
+    }
+}
+
 impl Link {
     /// Run a link over `stream`. `transport` is kept alive until the link
     /// closes (a peer connection, a tunnel, a task guard).
@@ -692,9 +778,11 @@ impl Link {
         let (incoming_tx, incoming_rx) = mpsc::channel(64);
         let inner = Arc::new(Inner {
             role,
-            outboxes: [Outbox::default(), Outbox::default()],
+            outboxes: std::array::from_fn(|_| Outbox::default()),
             lane: watch::channel(LaneState::Unavailable).0,
             lane_attached: AtomicBool::new(false),
+            side_lanes: std::array::from_fn(|_| watch::channel(LaneState::Unavailable).0),
+            side_attached: std::array::from_fn(|_| AtomicBool::new(false)),
             last_rx: Mutex::new(Instant::now()),
             last_traffic: Mutex::new(Instant::now()),
             channels: Mutex::new(HashMap::new()),
@@ -784,8 +872,14 @@ impl Link {
     /// [`Link::attach_input_lane`] (or [`Link::input_lane_failed`]), opening
     /// an input-lane channel waits briefly for it.
     pub fn expect_input_lane(&self) {
-        if !self.is_closed() {
-            self.inner.lane.send_if_modified(|state| {
+        self.expect_lane(Lane::Input);
+    }
+
+    /// [`Link::expect_input_lane`] for any lane with a stream of its own.
+    pub fn expect_lane(&self, lane: Lane) {
+        let stream = stream_of(lane);
+        if stream != MAIN && !self.is_closed() {
+            self.inner.lane_of(stream).send_if_modified(|state| {
                 let changed = *state == LaneState::Unavailable;
                 if changed {
                     *state = LaneState::Pending;
@@ -798,7 +892,16 @@ impl Link {
     /// The negotiated input lane could not be opened: input-lane channels
     /// ride the main stream.
     pub fn input_lane_failed(&self, why: &str) {
-        let changed = self.inner.lane.send_if_modified(|state| {
+        self.lane_failed(Lane::Input, why);
+    }
+
+    /// [`Link::input_lane_failed`] for any lane with a stream of its own.
+    pub fn lane_failed(&self, lane: Lane, why: &str) {
+        let stream = stream_of(lane);
+        if stream == MAIN {
+            return;
+        }
+        let changed = self.inner.lane_of(stream).send_if_modified(|state| {
             let changed = *state == LaneState::Pending;
             if changed {
                 *state = LaneState::Unavailable;
@@ -806,7 +909,7 @@ impl Link {
             changed
         });
         if changed {
-            tracing::info!(why, "input lane unavailable; input rides the main stream");
+            tracing::info!(why, ?lane, "lane unavailable; its channels ride the main stream");
         }
     }
 
@@ -816,7 +919,17 @@ impl Link {
     where
         S: AsyncRead + AsyncWrite + Send + 'static,
     {
-        if self.is_closed() || self.inner.lane_attached.swap(true, Ordering::AcqRel) {
+        self.attach_lane(Lane::Input, stream);
+    }
+
+    /// Run `lane` over `stream` (one more data channel or TCP stream of the
+    /// same transport). A second attach of a lane, and bulk, are ignored.
+    pub fn attach_lane<S>(&self, lane: Lane, stream: S)
+    where
+        S: AsyncRead + AsyncWrite + Send + 'static,
+    {
+        let index = stream_of(lane);
+        if index == MAIN || self.is_closed() || self.inner.attached_of(index).swap(true, Ordering::AcqRel) {
             return;
         }
         let (read_half, write_half) = tokio::io::split(stream);
@@ -828,12 +941,12 @@ impl Link {
         };
         let writer = tokio::spawn(write_loop(
             Arc::clone(&self.inner),
-            INPUT,
+            index,
             FramedWrite::new(write_half, FrameCodec),
         ));
         let reader = tokio::spawn(read_loop(
             Arc::clone(&self.inner),
-            INPUT,
+            index,
             FramedRead::new(read_half, FrameCodec),
             incoming,
         ));
@@ -841,7 +954,7 @@ impl Link {
         // says hello (a ping) when it attaches, and the first frame that
         // arrives on the lane confirms it. A lane only one side attached
         // (one side's 10 s wait ran out) is never used.
-        self.inner.lane.send_if_modified(|state| {
+        self.inner.lane_of(index).send_if_modified(|state| {
             let changed = *state == LaneState::Unavailable;
             if changed {
                 *state = LaneState::Pending;
@@ -849,27 +962,36 @@ impl Link {
             changed
         });
         let _ = self.inner.push(
-            INPUT,
+            index,
             Class::Control,
             Frame::new(0, FrameType::Ping, 0u64.to_be_bytes().to_vec()),
         );
         let link = self.clone();
         let confirm = tokio::spawn(async move {
-            let mut state = link.inner.lane.subscribe();
+            let mut state = link.inner.lane_of(index).subscribe();
             let confirmed =
                 tokio::time::timeout(LANE_CONFIRM, state.wait_for(|state| *state != LaneState::Pending))
                     .await;
             if confirmed.is_err() {
-                link.input_lane_failed("the peer never answered on the lane");
+                link.lane_failed(lane, "the peer never answered on the lane");
             }
         });
         self.inner.tasks.lock().unwrap_or_else(PoisonError::into_inner).extend([writer, reader, confirm]);
-        tracing::debug!(role = ?self.inner.role, "input lane attached");
+        tracing::debug!(role = ?self.inner.role, ?lane, "lane attached");
     }
 
     /// The input lane's state.
     pub fn input_lane(&self) -> LaneState {
         *self.inner.lane.borrow()
+    }
+
+    /// The state of `lane`'s own stream ([`LaneState::Unavailable`] for bulk,
+    /// which has none).
+    pub fn lane_state(&self, lane: Lane) -> LaneState {
+        match stream_of(lane) {
+            MAIN => LaneState::Unavailable,
+            stream => *self.inner.lane_of(stream).borrow(),
+        }
     }
 
     /// Open a channel to `service` on the main stream. A refusal arrives as
@@ -888,19 +1010,23 @@ impl Link {
         args: serde_json::Value,
         lane: Lane,
     ) -> Result<Channel, LinkError> {
-        let stream = match lane {
-            Lane::Bulk => MAIN,
-            Lane::Input => {
-                let mut state = self.inner.lane.subscribe();
+        let stream = match stream_of(lane) {
+            MAIN => MAIN,
+            own => {
+                let mut state = self.inner.lane_of(own).subscribe();
                 let settled =
                     tokio::time::timeout(LANE_WAIT, state.wait_for(|state| *state != LaneState::Pending))
                         .await;
                 match settled {
-                    Ok(Ok(state)) if *state == LaneState::Ready => INPUT,
+                    Ok(Ok(state)) if *state == LaneState::Ready => own,
                     _ => MAIN,
                 }
             }
         };
+        // A chat or body channel without its stream is an ordinary bulk
+        // channel, and says so: a peer that does not know the lane (the only
+        // way the stream is missing after a negotiation) must still parse it.
+        let lane = if stream == MAIN && lane != Lane::Input { Lane::Bulk } else { lane };
         let class = Class::from(lane);
         let id = self.inner.next_channel.fetch_add(2, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel(CHANNEL_DEPTH);
@@ -1250,13 +1376,13 @@ async fn read_loop<R>(
         if frame.kind == FrameType::Data {
             if stream == MAIN {
                 inner.meter.on_output(now);
-            } else {
+            } else if stream == INPUT {
                 inner.proof.on_lane_in(now);
             }
         }
-        if stream == INPUT {
+        if stream != MAIN {
             // The peer is heard on the lane: use it.
-            inner.lane.send_if_modified(|state| {
+            inner.lane_of(stream).send_if_modified(|state| {
                 let changed = *state == LaneState::Pending;
                 if changed {
                     *state = LaneState::Ready;
@@ -1414,7 +1540,18 @@ impl ChannelSender {
 
     /// The lane this channel rides.
     pub fn lane(&self) -> Lane {
-        if self.class == Class::Input { Lane::Input } else { Lane::Bulk }
+        match (self.stream, self.class) {
+            (CHAT, _) => Lane::Chat,
+            (BODY, _) => Lane::Body,
+            (_, Class::Input) => Lane::Input,
+            _ => Lane::Bulk,
+        }
+    }
+
+    /// Whether this channel's frames travel on a stream of its lane's own
+    /// (not the main stream).
+    pub fn on_own_stream(&self) -> bool {
+        self.stream != MAIN
     }
 
     /// Whether this channel's frames travel on the input lane's own stream

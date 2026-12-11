@@ -65,6 +65,19 @@ pub use roam::{
 
 /// The link's TCP port inside the tunnel (PROTOCOL.md).
 pub const LINK_PORT: u16 = 7420;
+/// Overlay TCP port of the open chat's stream (PROTOCOL.md "Lanes", `chat`).
+pub const CHAT_PORT: u16 = 7430;
+/// Overlay TCP port of the stream for large bodies (PROTOCOL.md "Lanes", `body`).
+pub const BODY_PORT: u16 = 7431;
+
+/// The overlay TCP port of a lane that is told apart by its port.
+fn side_port(lane: crate::link::Lane) -> Option<u16> {
+    match lane {
+        crate::link::Lane::Chat => Some(CHAT_PORT),
+        crate::link::Lane::Body => Some(BODY_PORT),
+        crate::link::Lane::Bulk | crate::link::Lane::Input => None,
+    }
+}
 /// How long the input lane's second connection may take before input stays
 /// on the main stream.
 const LANE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -2535,7 +2548,12 @@ impl Dialer for WireGuardDialer {
                         public_key: b64(&public_key),
                         endpoints,
                         overlay_ip: DIALER_OVERLAY.to_string(),
-                        lanes: super::offered_lanes(options, options.video_lane, options.webrtc_media),
+                        lanes: {
+                            let mut lanes =
+                                super::offered_lanes(options, options.video_lane, options.webrtc_media);
+                            lanes.extend(super::offered_side_lanes(options));
+                            lanes
+                        },
                         relayed,
                         relayed_tls,
                         version: WG_VERSION,
@@ -2545,6 +2563,7 @@ impl Dialer for WireGuardDialer {
                 .map_err(|e| DialError::Signaling(e.to_string()))?;
             options.timeline.mark("wg_init_sent");
             let agreed;
+            let side_agreed;
             let video_agreed;
             let webrtc_media_agreed;
             // This side's relay ticket comes stamped on the Mac's answer (`relayTicket`).
@@ -2567,6 +2586,7 @@ impl Dialer for WireGuardDialer {
                                 .parse()
                                 .map_err(|_| DialError::Unexpected("wg-resp overlayIP is not IPv4".into()))?;
                             agreed = super::input_lane_agreed(options, &lanes);
+                            side_agreed = super::side_lanes_agreed(options, &lanes);
                             video_agreed = options.video_lane && super::video_lane_listed(&lanes);
                             webrtc_media_agreed =
                                 video_agreed && options.webrtc_media && super::webrtc_media_listed(&lanes);
@@ -2660,19 +2680,61 @@ impl Dialer for WireGuardDialer {
             // after the main one so the Mac tells them apart by order. Its
             // own socket buffers keep keystrokes out of the main stream's
             // 256 KiB send buffer.
-            let lane = agreed.then(|| {
+            // The chat and body lanes: a stream each, to a port of its own,
+            // so the Mac tells them apart whatever order they arrive in.
+            let (input_tx, lane) = if agreed {
                 let (tx, rx) = oneshot::channel();
+                (Some(tx), Some(rx))
+            } else {
+                (None, None)
+            };
+            let mut side_txs = Vec::new();
+            let mut side_lanes = Vec::new();
+            for lane in side_agreed {
+                if let Some(port) = side_port(lane) {
+                    let (tx, rx) = oneshot::channel();
+                    side_txs.push((lane, SocketAddr::new(IpAddr::V4(peer_ip), port), tx));
+                    side_lanes.push((lane, rx));
+                }
+            }
+            if input_tx.is_some() || !side_txs.is_empty() {
                 tokio::spawn(async move {
-                    match tokio::time::timeout(LANE_TIMEOUT, net.connect(link_addr)).await {
-                        Ok(Ok(stream)) => {
-                            let _ = tx.send(Box::new(stream) as Box<dyn super::LinkStream>);
+                    let open =
+                        |name: String, addr: SocketAddr, tx: oneshot::Sender<Box<dyn super::LinkStream>>| {
+                            let net = &net;
+                            async move {
+                                match tokio::time::timeout(LANE_TIMEOUT, net.connect(addr)).await {
+                                    Ok(Ok(stream)) => {
+                                        let _ = tx.send(Box::new(stream) as Box<dyn super::LinkStream>);
+                                    }
+                                    Ok(Err(error)) => {
+                                        tracing::info!(%error, lane = %name, "lane did not connect");
+                                    }
+                                    Err(_) => tracing::info!(lane = %name, "lane did not connect in time"),
+                                }
+                            }
+                        };
+                    let mut sides = side_txs.into_iter();
+                    let input = async {
+                        if let Some(tx) = input_tx {
+                            open("input".to_owned(), link_addr, tx).await;
                         }
-                        Ok(Err(error)) => tracing::info!(%error, "input lane did not connect"),
-                        Err(_) => tracing::info!("input lane did not connect in time"),
-                    }
+                    };
+                    let first = sides.next();
+                    let second = sides.next();
+                    let first = async {
+                        if let Some((lane, addr, tx)) = first {
+                            open(format!("{lane:?}"), addr, tx).await;
+                        }
+                    };
+                    let second = async {
+                        if let Some((lane, addr, tx)) = second {
+                            open(format!("{lane:?}"), addr, tx).await;
+                        }
+                    };
+                    tokio::join!(input, first, second);
                 });
-                rx
-            });
+            }
             // A media session needs the tunnel's lane as its floor.
             let webrtc_media = webrtc_media_agreed && media.is_some();
             Ok(Dialed {
@@ -2683,6 +2745,7 @@ impl Dialer for WireGuardDialer {
                 route: tunnel.route,
                 guard: Box::new(guard),
                 lane,
+                side_lanes,
                 media,
                 webrtc_media,
             })
@@ -2715,6 +2778,7 @@ impl Dialer for WireGuardDialer {
                 return Err(DialError::Unexpected("expected wg-init".into()));
             };
             let agreed = super::input_lane_agreed(options, &lanes);
+            let side_wanted = super::side_lanes_agreed(options, &lanes);
             let video_wanted = options.video_lane && super::video_lane_listed(&lanes);
             let webrtc_media_wanted =
                 video_wanted && options.webrtc_media && super::webrtc_media_listed(&lanes);
@@ -2787,6 +2851,16 @@ impl Dialer for WireGuardDialer {
                 tunnel.session.retry_missing_turn();
             }
             let mut listener = net.listen(LINK_PORT).await.map_err(transport_error)?;
+            // The chat and body lanes: each listed back only once its port is
+            // bound, as the media lane is.
+            let mut side_listeners = Vec::new();
+            for lane in side_wanted {
+                let Some(port) = side_port(lane) else { continue };
+                match net.listen(port).await {
+                    Ok(listener) => side_listeners.push((lane, listener)),
+                    Err(error) => tracing::info!(%error, ?lane, "lane port did not bind; lane left out"),
+                }
+            }
             // The media lane: listed back only once its port is bound, so a
             // phone never expects a lane this side cannot serve.
             let media = if video_wanted {
@@ -2823,7 +2897,17 @@ impl Dialer for WireGuardDialer {
                         public_key: b64(&own_public),
                         endpoints,
                         overlay_ip: own_ip.to_string(),
-                        lanes: super::offered_lanes(options, media.is_some(), webrtc_media_wanted),
+                        lanes: {
+                            let mut lanes =
+                                super::offered_lanes(options, media.is_some(), webrtc_media_wanted);
+                            lanes.extend(
+                                side_listeners
+                                    .iter()
+                                    .filter_map(|(lane, _)| lane.signal_name())
+                                    .map(str::to_owned),
+                            );
+                            lanes
+                        },
                         relayed: own_relayed,
                         relayed_tls: own_relayed_tls,
                         version: WG_VERSION,
@@ -2845,6 +2929,21 @@ impl Dialer for WireGuardDialer {
                 });
                 rx
             });
+            let side_lanes = side_listeners
+                .into_iter()
+                .map(|(lane, mut listener)| {
+                    let (tx, rx) = oneshot::channel();
+                    tokio::spawn(async move {
+                        if let Ok(Some(stream)) = tokio::time::timeout(LANE_TIMEOUT, listener.accept()).await
+                        {
+                            let _ = tx.send(Box::new(stream) as Box<dyn super::LinkStream>);
+                        } else {
+                            tracing::info!(?lane, "lane was not opened in time");
+                        }
+                    });
+                    (lane, rx)
+                })
+                .collect();
             let webrtc_media = webrtc_media_wanted && media.is_some();
             Ok(Dialed {
                 tunnel_keys: Some(tunnel_keys),
@@ -2854,6 +2953,7 @@ impl Dialer for WireGuardDialer {
                 route: tunnel.route,
                 guard: Box::new(guard),
                 lane,
+                side_lanes,
                 webrtc_media,
                 media: media.map(|carrier| {
                     options.timeline.mark("video_lane");
