@@ -63,5 +63,7 @@ extension DevSwitches {
         .workspacesOmitEmpty,
         .workspacesSlim,
         .tabsStillsOnOpen,
+        .chatOpenWarm,
+        .chatComposerLayout,
     ]
 }

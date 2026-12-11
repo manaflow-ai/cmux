@@ -13,7 +13,7 @@ import QuartzCore
 @MainActor
 public enum ChatOpenTrace {
     /// The start of a span: `let mark = ChatOpenTrace.mark()`, then `defer { ChatOpenTrace.end("name", mark) }`.
-    public struct Mark {
+    public struct Mark: Sendable {
         #if DEBUG && os(iOS)
         fileprivate var cpu: Double
         fileprivate var wall: Double
@@ -26,6 +26,7 @@ public enum ChatOpenTrace {
     private static var spans: [String: (cpu: Double, wall: Double, runs: Int)] = [:]
     private static var frameSpans: [String: Double] = [:]
     private static var counts: [String: Double] = [:]
+    private static var frameCounts: [String: Double] = [:]
     private static var depth = 0
     private static var outermostCPU = 0.0
     /// The chat on screen (the open bench's composer steps drive its composer).
@@ -71,6 +72,21 @@ public enum ChatOpenTrace {
         #if DEBUG && os(iOS)
         guard isOn else { return }
         counts[name, default: 0] += by
+        frameCounts[name, default: 0] += by
+        #endif
+    }
+
+    /// A step that timed itself (it may run off the main actor's sight, in a layout or a cache):
+    /// `cpu` milliseconds of the main thread go to `name`, one run.
+    @inline(__always)
+    public static func add(_ name: String, cpu: Double) {
+        #if DEBUG && os(iOS)
+        guard isOn else { return }
+        var entry = spans[name] ?? (0, 0, 0)
+        entry.cpu += cpu
+        entry.runs += 1
+        spans[name] = entry
+        frameSpans[name, default: 0] += cpu
         #endif
     }
 
@@ -79,18 +95,20 @@ public enum ChatOpenTrace {
         spans = [:]
         frameSpans = [:]
         counts = [:]
+        frameCounts = [:]
         depth = 0
         outermostCPU = 0
         isOn = true
     }
 
     /// The spans that ended since the last call (CPU ms by name), and the CPU of the outermost ones.
-    static func takeFrame() -> (spans: [String: Double], named: Double) {
+    static func takeFrame() -> (spans: [String: Double], named: Double, counts: [String: Double]) {
         defer {
             frameSpans.removeAll(keepingCapacity: true)
+            frameCounts.removeAll(keepingCapacity: true)
             outermostCPU = 0
         }
-        return (frameSpans, outermostCPU)
+        return (frameSpans, outermostCPU, frameCounts)
     }
 
     /// Ends the trace: each span as `[cpu ms, wall ms, runs]`, and the counts.
