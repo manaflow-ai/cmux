@@ -83,7 +83,8 @@ public struct AgentChatDriveControl: Sendable {
         /// Drive a chat whose turn is running.
         public var allowBusy: Bool
 
-        static let keys: Set<String> = ["tab", "target", "wheel", "type", "hold_ms", "seconds", "allow_busy"]
+        /// `after` is the CLI's read barrier (cmux-tui `with_read_barrier`), sent with every app request: accepted and unused here.
+        static let keys: Set<String> = ["tab", "target", "wheel", "type", "hold_ms", "seconds", "allow_busy", "after"]
 
         public init(_ params: [String: JSONValue]) throws {
             if let unknown = params.keys.sorted().first(where: { !Self.keys.contains($0) }) {

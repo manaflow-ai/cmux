@@ -31,6 +31,10 @@ import Testing
         #expect(params.target == nil && params.wheel == nil && params.type == nil)
     }
 
+    @Test func theCLIsReadBarrierIsAccepted() throws {
+        #expect(try Params(["tab": "t", "after": "sync"]).tab == "t")
+    }
+
     @Test func aFullRun() throws {
         let params = try Params([
             "tab": "tab_x", "target": ["test_id": "tool-card_2"], "seconds": 30, "hold_ms": 0, "allow_busy": true,
