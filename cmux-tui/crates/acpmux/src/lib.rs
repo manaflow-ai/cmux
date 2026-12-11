@@ -85,6 +85,7 @@ pub mod consent_grant;
 pub mod daemon_service;
 #[path = "cli/errors.rs"]
 pub mod errors;
+pub mod gh_shim_path;
 #[path = "cli/harness_login.rs"]
 pub mod harness_login;
 #[path = "cli/harness_registry.rs"]
@@ -272,6 +273,8 @@ pub mod hand;
 pub mod happy_dial;
 pub mod harness_admin;
 pub mod harness_config;
+/// Shipped harness profile examples (`cmux harness add --example`): base layer, so the hub reads them.
+pub mod harness_examples;
 pub mod harness_fixture;
 pub mod harness_health;
 pub mod harness_icon_set;
