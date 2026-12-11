@@ -101,25 +101,34 @@ public enum ChatOpenWarmUp {
     // MARK: The page, on the main thread at rest
 
     @MainActor
-    private static func pageWhenIdle(turns: Bool) {
+    private static func pageWhenIdle(turns: Bool, tries: Int = 0) {
         // The default mode only: while a finger scrolls, the run loop is in its tracking mode and this waits.
         RunLoop.main.perform(inModes: [.default]) {
             MainActor.assumeIsolated {
-                page(turns: turns)
-                if turns { isDone = true } else { pageWhenIdle(turns: true) }
+                if page(turns: turns) {
+                    if turns { isDone = true } else { pageWhenIdle(turns: true) }
+                } else if tries < 80 {
+                    // The app is not active yet (the launch is still going, or it went to the back): later.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        MainActor.assumeIsolated { pageWhenIdle(turns: turns, tries: tries + 1) }
+                    }
+                } else {
+                    isDone = true
+                }
             }
         }
     }
 
     /// One chat page built and laid out off screen: empty with the composer's field (a chat
     /// whose history has not come), or with a turn and the composer's capsule (a chat reopened).
+    /// False when the app is not active (nothing was built).
     @MainActor
-    private static func page(turns: Bool) {
-        guard UIApplication.shared.applicationState == .active else { return }
+    private static func page(turns: Bool) -> Bool {
+        guard UIApplication.shared.applicationState == .active else { return false }
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) else { return }
+        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) else { return false }
         let size = scene.windows.first(where: \.isKeyWindow)?.bounds.size ?? scene.screen.bounds.size
-        guard size.width >= 1, size.height >= 1 else { return }
+        guard size.width >= 1, size.height >= 1 else { return false }
         let began = CACurrentMediaTime()
         let cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
         let summary = AgentSessionSummary(id: "open-warm-up", name: "", harness: "", agentName: "Agent", cwd: "", workspaceTitle: "",
@@ -158,6 +167,8 @@ public enum ChatOpenWarmUp {
         report["pageCpuMs", default: 0] += spent
         report["pageMaxMs"] = max(report["pageMaxMs"] ?? 0, spent)
         report["pageWallMs", default: 0] += (CACurrentMediaTime() - began) * 1000
+        report[turns ? "pageTurnCpuMs" : "pageEmptyCpuMs"] = spent
+        return true
     }
 }
 #endif
