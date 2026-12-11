@@ -316,7 +316,8 @@ jobs:
         run: |
           set -euo pipefail
           work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/ci-infra-local.XXXXXXXX") || exit 0
-          trap 'rm -rf "$work"' EXIT
+          # Why: docs/ci/nightly-workflow-notes/2026-12-11-ci-infra-overlay-cleanup-never-fails.md
+          trap 'rm -rf "$work" 2>/dev/null || rm -rf "$work" 2>/dev/null || echo "::warning::cmux-infra overlay: could not remove $work (a process still writes in it); left for the runner hook"' EXIT
           find "$GITHUB_WORKSPACE" -maxdepth 4 -type d -path '*/scripts/ci' -not -path '*/node_modules/*' -prune > "$work/checkouts" 2>/dev/null || exit 0
           [ -s "$work/checkouts" ] || { echo "cmux-infra local overlay: no scripts/ci checkout yet"; exit 0; }
           src="" sha="" how="" pin="${CI_INFRA_PIN:-}"
@@ -744,7 +745,8 @@ jobs:
           CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
         run: |
           set -euo pipefail
-          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=0
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=gc.auto GIT_CONFIG_VALUE_0=0 \
+            GIT_CONFIG_KEY_1=maintenance.auto GIT_CONFIG_VALUE_1=false
           ref=refs/heads/ci-infra/stable how=ci-infra/stable
           if [ -n "${CI_INFRA_PIN:-}" ]; then
             if [[ "$CI_INFRA_PIN" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN how="frozen by vars.CI_INFRA_PIN"
@@ -757,7 +759,8 @@ jobs:
           # Why: docs/ci/nightly-workflow-notes/fail-echo-warning-1-this-job-runs-its-in-tree-sc.md
           fail() { echo "::warning::$1: this job runs its in-tree scripts/ci"; exit 0; }
           work=$(mktemp -d "$RUNNER_TEMP/ci-infra.XXXXXXXX") || fail "no room for the cmux-infra tree"
-          trap 'rm -rf "$work"' EXIT
+          # Why: docs/ci/nightly-workflow-notes/2026-12-11-ci-infra-overlay-cleanup-never-fails.md
+          trap 'rm -rf "$work" 2>/dev/null || rm -rf "$work" 2>/dev/null || echo "::warning::cmux-infra overlay: could not remove $work (a process still writes in it); left for the runner hook"' EXIT
           # Why: docs/ci/nightly-workflow-notes/find-github-workspace-maxdepth-4-type-d-path-scr.md
           find "$GITHUB_WORKSPACE" -maxdepth 4 -type d -path '*/scripts/ci' -not -path '*/node_modules/*' -prune \
             > "$work/checkouts" || fail "could not find cmux checkouts for the CI script overlay"
