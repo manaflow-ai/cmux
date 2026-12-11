@@ -118,6 +118,8 @@ class AppCrateLicenseGate(unittest.TestCase):
                     "cmux-build-space",
                     # Which imported Chrome cookie domains changed (cmux-cookie-sync).
                     "cmux-cookie-sync",
+                    # A browser profile root's on-disk lifecycle: lock, stamp, plan, snapshots (cmux-browser-profile).
+                    "cmux-browser-profile",
                     # The key style and keyboard layout matcher (cmux-keymap, schemas/keymap).
                     "cmux-keymap",
                     # The control connection rules (cmux-daemon-conn-core).
