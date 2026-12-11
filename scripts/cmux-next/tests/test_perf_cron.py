@@ -1382,8 +1382,8 @@ class WebUiTests(unittest.TestCase):
         self.assertEqual(part["run_seconds"], 3000)
         self.assertIn("--scale", part["args"])
         self.assertIn("--vdisplay-hold=3600", part["args"])
-        self.assertEqual(cron.part_for_row("workspace_scale.switch.ratio_5000@cmux20-bench"), "workspace-scale")
-        self.assertEqual(cron.part_for_row("workspace_scaling.switch.1000@cmux20-bench"), "workspace-scaling")
+        self.assertEqual(cron.part_for_row("workspace_scale.switch.ratio_5000@mac-bench"), "workspace-scale")
+        self.assertEqual(cron.part_for_row("workspace_scaling.switch.1000@mac-bench"), "workspace-scaling")
         report = {"rows": [
             {"name": "workspace_scale.switch.ratio_5000", "unit": "x", "p50": 4.0, "p95": 4.0, "budget": 1.1, "floor": 0.1},
             {"name": "workspace_scale.new_workspace.ratio_1000", "unit": "x", "p50": 1.02, "p95": 1.02, "budget": 1.1,
@@ -1393,19 +1393,19 @@ class WebUiTests(unittest.TestCase):
             {"name": "workspace_scale.switch.5000", "unit": "ms", "p50": 40.0, "p95": 40.0, "budget": None, "floor": 1.0}]}
         rows = cron.rows_of_part(part, report, budgets_mod, {})
         self.assertEqual(set(rows), {r["name"] for r in report["rows"]})
-        self.assertTrue(cron.over_target("workspace_scale.switch.ratio_5000@cmux20-bench",
+        self.assertTrue(cron.over_target("workspace_scale.switch.ratio_5000@mac-bench",
                                          rows["workspace_scale.switch.ratio_5000"], 8.33))
-        self.assertFalse(cron.over_target("workspace_scale.new_workspace.ratio_1000@cmux20-bench",
+        self.assertFalse(cron.over_target("workspace_scale.new_workspace.ratio_1000@mac-bench",
                                           rows["workspace_scale.new_workspace.ratio_1000"], 8.33))
-        self.assertEqual(cron.target_of("workspace_scale.sidebar_cpu_active.5000@cmux20-bench",
+        self.assertEqual(cron.target_of("workspace_scale.sidebar_cpu_active.5000@mac-bench",
                                         rows["workspace_scale.sidebar_cpu_active.5000"], 8.33), 10.0)
-        self.assertEqual(cron.target_of("workspace_scale.switch.5000@cmux20-bench",
+        self.assertEqual(cron.target_of("workspace_scale.switch.5000@mac-bench",
                                          rows["workspace_scale.switch.5000"], 8.33), cron.LATENCY_TARGET_MS,
                          "a latency row at one count keeps the 10 ms action budget")
         scroll = {"unit": "ms", "p50": 8.3, "p95": 8.4, "budget": None, "floor": 1.0}
-        self.assertEqual(cron.target_of("workspace_scale.sidebar_scroll.5000.frame@cmux20-bench", scroll, 8.33),
+        self.assertEqual(cron.target_of("workspace_scale.sidebar_scroll.5000.frame@mac-bench", scroll, 8.33),
                          round(8.33 * 1.25, 2), "the scroll row is a frame interval: one refresh, not 10 ms")
-        self.assertTrue(cron.frame_sensitive("workspace_scale.sidebar_scroll.5000.frame@cmux20-bench", scroll))
+        self.assertTrue(cron.frame_sensitive("workspace_scale.sidebar_scroll.5000.frame@mac-bench", scroll))
         self.assertFalse(cron.REPORT_ONLY_ROW_RE.match("workspace_scale.switch.ratio_5000"), "judged, not shown only")
 
     def test_the_hot_swap_part_owns_its_rows_and_stays_due_without_a_p95(self):
