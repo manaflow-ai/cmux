@@ -74,6 +74,7 @@ for (const family of ["claude", "codex"]) {
       ],
       family,
     );
+    console.log("DEBUG running", running.map((each) => ({ id: each.id, kind: each.kind, doingCall: each.doingCall, items: each.items?.map((item) => item.tool?.id) })));
     expect(running.at(-1)!.id).toBe(LIVE_THINKING);
     expect(running.at(-1)!.doingCall).toBe("c-1");
     expect(ids(running).indexOf("u-2")).toBe(running.length - 2);
@@ -144,6 +145,37 @@ for (const family of ["claude", "codex"]) {
     const recorded = ids(view([...body, steer("waiting", { promptId: "p-2", delivery })], family));
     expect(sending.indexOf(`${SUPERSEDED}-p-2`)).toBe(sending.indexOf("local-p-2") - 1);
     expect(recorded.slice(0, recorded.indexOf("u-2"))).toEqual(sending.slice(0, sending.indexOf("local-p-2")));
+  });
+
+  test(`${family}: the pane's sent row anchors post-send rows before acpmux records the steer`, () => {
+    const delivery = { state: "sending", promptId: "p-3", sessionId: "s", sentAt: at(10), queued: true } as const;
+    const postSendReply = row("a-after-send", "assistant", 11, { text: "I kept working after your steer." });
+    const postSendRun = row("act-after-send", "activity", 12, {
+      items: [call("c-after-send", "Read queue.ts", "read", 12, 13)],
+    });
+    const local = row("local-p-3", "user", 10, {
+      text: "Also check the queue",
+      pending: true,
+      delivery,
+    });
+    const shaped = view([prompt, postSendReply, postSendRun, local], family);
+    const list = ids(shaped);
+    expect(list.indexOf("local-p-3")).toBeGreaterThanOrEqual(0);
+    expect(list.indexOf("a-after-send")).toBeGreaterThan(list.indexOf("local-p-3"));
+    expect(list.indexOf("act-after-send")).toBeGreaterThan(list.indexOf("local-p-3"));
+
+    // Acpmux's recorded row replaces the pane row at the same fixed point. The later rows keep
+    // their place below it when the delivery mark changes.
+    const recorded = ids(
+      view([
+        prompt,
+        postSendReply,
+        postSendRun,
+        steer("waiting", { promptId: "p-3", delivery: { ...delivery, state: "read" } }),
+      ], family),
+    );
+    expect(recorded.indexOf("a-after-send")).toBeGreaterThan(recorded.indexOf("u-2"));
+    expect(recorded.indexOf("act-after-send")).toBeGreaterThan(recorded.indexOf("u-2"));
   });
 }
 
