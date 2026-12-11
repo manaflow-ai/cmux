@@ -1290,6 +1290,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_wait_for_run_artifact.py
 
+      - name: Validate the RC Intel dry run's ref-move token may write workflows
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_rc_intel_move_token_can_write_workflows.py
+
       - name: Validate every workflow guard is wired
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflow_guards_are_wired.py
@@ -1898,6 +1902,10 @@ jobs:
       - name: Validate the cmux NEXT share extension is signed with the App Sandbox
         if: ${{ matrix.group == 'release-notary' }}
         run: python3 tests/test_sign_cmux_bundle_share_extension.py
+
+      - name: Validate the cmux NEXT Chromium engine and helpers are signed as NIGHTLY signs them
+        if: ${{ matrix.group == 'release-notary' }}
+        run: python3 tests/test_sign_cmux_bundle_next_parts.py
 
       - name: Validate that no Sparkle private key reaches a command line
         if: ${{ matrix.group == 'release-notary' }}

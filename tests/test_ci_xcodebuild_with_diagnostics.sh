@@ -24,6 +24,42 @@ fi
 grep -Fq 'xcodebuild exit status: 0' "$TMP_DIR/success.log"
 grep -Fq 'fake xcodebuild args: -scheme cmux' "$TMP_DIR/success.log"
 
+cat >"$TMP_DIR/fake-swiftpm.sh" <<'EOF'
+#!/usr/bin/env bash
+printf 'attempt\n' >> "$FAKE_ATTEMPTS"
+if [[ "$FAKE_FAILURE" == recover ]] && [[ "$(wc -l < "$FAKE_ATTEMPTS")" -eq 2 ]]; then
+  exit 0
+fi
+case "$FAKE_FAILURE" in
+  recover|persistent)
+    echo "    fatal: unable to access 'https://github.com/example/package.git/': Recv failure: Connection reset by peer"
+    ;;
+  missing-revision)
+    echo 'error: revision not found'
+    ;;
+esac
+echo 'xcodebuild: error: Could not resolve package dependencies:' >&2
+exit 74
+EOF
+chmod +x "$TMP_DIR/fake-swiftpm.sh"
+
+check_resolve() {
+  local failure="$1" expected_status="$2" expected_attempts="$3"
+  local attempts="$TMP_DIR/$failure.attempts" status=0
+  FAKE_ATTEMPTS="$attempts" FAKE_FAILURE="$failure" \
+    "$WRAPPER" -- "$TMP_DIR/fake-swiftpm.sh" >"$TMP_DIR/$failure.log" 2>&1 || status=$?
+  if [[ "$status" -ne "$expected_status" || "$(wc -l < "$attempts")" -ne "$expected_attempts" ]]; then
+    grep -E '^(xcodebuild: error:|xcodebuild exit status:|.*fatal: unable to access)' \
+      "$TMP_DIR/$failure.log" >&2 || true
+    echo "FAIL: $failure must return $expected_status after $expected_attempts attempt(s)" >&2
+    exit 1
+  fi
+}
+
+check_resolve recover 0 2
+check_resolve persistent 74 2
+check_resolve missing-revision 74 1
+
 set +e
 FAKE_XCODEBUILD_STATUS=137 "$WRAPPER" -- "$TMP_DIR/fake-xcodebuild.sh" -scheme cmux >"$TMP_DIR/failure.log" 2>&1
 status=$?

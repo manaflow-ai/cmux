@@ -596,8 +596,6 @@ SIDE_WORKFLOW_PATHS = frozenset({
     ".github/workflows/relay-tls.yml",
     ".github/workflows/remote-daemon.yml",
     ".github/workflows/terminal-hang-diagnostics.yml",
-    # Its full-text job takes the side label on attempt 1 (on both branches).
-    ".github/workflows/test-feed-reply-providers.yml",
     # feat-cmux-next's manual Cloud chat proof: both proof jobs take the owned gui pool on attempt 1 while
     # CI_PR_POOL_OWNED is 1, and a re-run takes pick-proof-runner's Blacksmith label or the macos_26 pool
     # (feat-cmux-next twin: cmux#58158).
