@@ -119,7 +119,32 @@ pub struct Sidebar {
     /// the first frame. Capped at `MAX_ROWS`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub open_folds: Vec<String>,
+    /// The sidebar document's blocks above the list's first row (Home's `sec_top`) and where that row
+    /// started: a relaunch's first layout holds their place until the document is back, so its blocks
+    /// arrive without pushing the rows down (`cmux-layout-reducer` `sidebar_rules::lead_capture`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lead: Option<SidebarLead>,
 }
+
+/// A block of the sidebar's lead, where it drew.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SidebarLeadBlock {
+    pub id: String,
+    pub y: f64,
+    pub height: f64,
+}
+
+/// The sidebar's lead (`Sidebar::lead`). Capped at `MAX_LEAD_BLOCKS` blocks.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SidebarLead {
+    pub blocks: Vec<SidebarLeadBlock>,
+    pub rows_start: f64,
+}
+
+/// Blocks above the list's first row are a handful at most.
+pub const MAX_LEAD_BLOCKS: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -360,6 +385,9 @@ impl LayoutCache {
         for w in &mut self.windows {
             w.sidebar.row_heights.truncate(MAX_ROWS);
             w.sidebar.open_folds.truncate(MAX_ROWS);
+            if let Some(lead) = &mut w.sidebar.lead {
+                lead.blocks.truncate(MAX_LEAD_BLOCKS);
+            }
             w.tab_strip.truncate(MAX_TABS);
             for l in w.panes.leaves_mut() {
                 if let Some(c) = &mut l.chat {

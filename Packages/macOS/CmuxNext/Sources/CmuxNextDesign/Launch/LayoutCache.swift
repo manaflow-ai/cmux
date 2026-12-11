@@ -73,22 +73,18 @@ public nonisolated struct LayoutCacheTheme: Codable, Hashable, Sendable {
     public var backdropOpacity: Double? { backgroundRgba.count == 4 ? Double(backgroundRgba[3]) / 255 : nil }
 }
 
-public nonisolated struct LayoutCacheRowHeight: Codable, Hashable, Sendable {
-    public var id: String
-    public var height: Double
-
-    public init(id: String, height: Double) { self.id = id; self.height = height }
-}
-
 public nonisolated struct LayoutCacheSidebar: Codable, Hashable, Sendable {
     public var width: Double
     public var collapsed: Bool
     public var scrollY: Double
     public var rowHeights: [LayoutCacheRowHeight]
     public var openFolds: [String]? // open fold rows (SidebarDoneFoldID.cacheKey); nil in an older file
+    public var lead: LayoutCacheSidebarLead? // the document's blocks above the first row (LayoutCacheSidebarLead); nil: none
 
-    public init(width: Double, collapsed: Bool, scrollY: Double = 0, rowHeights: [LayoutCacheRowHeight] = [], openFolds: [String]? = nil) {
+    public init(width: Double, collapsed: Bool, scrollY: Double = 0, rowHeights: [LayoutCacheRowHeight] = [], openFolds: [String]? = nil,
+                lead: LayoutCacheSidebarLead? = nil) {
         self.width = width; self.collapsed = collapsed; self.scrollY = scrollY; self.rowHeights = rowHeights; self.openFolds = openFolds
+        self.lead = lead
     }
 }
 

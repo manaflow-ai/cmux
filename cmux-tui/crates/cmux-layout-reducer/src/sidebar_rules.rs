@@ -8,6 +8,8 @@
 //!   machine headers keep quiet about a link that redials on its own.
 //! - [`seed_merge`] and [`seed_ready`] (`SidebarSeed.swift`): what a window's sidebar shows while its
 //!   machines are still loading (saved rows, placeholder bars, saved sections kept in place).
+//! - [`lead_capture`] and [`lead_shown`] (`SidebarView+LaunchLayout.swift`): the document's blocks above
+//!   the list's rows (Home's `sec_top`) in a relaunch's first layout, before the document is back.
 //! - [`needs_you`] and [`needs_you_refresh`] (`SidebarNeedsYou.swift`): the session tree's needs-you tray.
 //! - [`Folds`] (`SidebarRowEdits.swift`): pending group folds held over the live rows until their echo.
 //!
@@ -413,6 +415,97 @@ pub fn seed_ready(launching: bool, saved_has_rows: bool, shown_has_real_rows: bo
     !launching || !saved_has_rows || shown_has_real_rows
 }
 
+// MARK: launch lead
+
+/// The most rows a lead is read from: blocks above the list's first row are a handful at most.
+pub const LEAD_ROWS: usize = 16;
+
+/// One drawn list row, as the lead reads it (`kind` is the row key's kind: `block`, `workspace`, ...).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct LeadRow {
+    pub kind: String,
+    #[serde(default)]
+    pub id: String,
+    pub y: f64,
+    pub height: f64,
+}
+
+/// A document block drawn above the list's first row, where it drew.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct LeadBlock {
+    pub id: String,
+    pub y: f64,
+    pub height: f64,
+}
+
+/// The document's blocks above the list's rows at the quit (Home's `sec_top`, the pins under it) and where the
+/// first row below them started. A relaunch draws the saved rows before the document is back; without the lead
+/// its blocks arrived a moment later above the first row and pushed every row down by their height (the
+/// relaunch bench: `insert block("sec_top")`, then each workspace row 32 pt lower, in every window). With it the
+/// first layout already holds their place, so the document's blocks take it and no row moves (Leo, 2026-12-09:
+/// "there's also a decent amount of layout shift on the sidebar when it comes back").
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Lead {
+    pub blocks: Vec<LeadBlock>,
+    /// Where the list's first row below the blocks starts.
+    pub rows_start: f64,
+}
+
+/// The lead of a drawn list (rows top first): its block rows before its first other row. None when the list
+/// starts with a row (nothing to hold), or a block has a frame no layout gives (not finite, not positive height,
+/// above the list's top, or out of order).
+pub fn lead_capture(rows: &[LeadRow]) -> Option<Lead> {
+    let mut blocks = Vec::new();
+    let mut rows_start = None;
+    let mut bottom = 0.0_f64;
+    for row in rows.iter().take(LEAD_ROWS) {
+        if row.kind != "block" {
+            rows_start = Some(row.y);
+            break;
+        }
+        let sane =
+            row.y.is_finite() && row.height.is_finite() && row.height > 0.0 && row.y >= bottom;
+        if !sane || row.id.is_empty() {
+            return None;
+        }
+        bottom = row.y + row.height;
+        blocks.push(LeadBlock { id: row.id.clone(), y: row.y, height: row.height });
+    }
+    if blocks.is_empty() {
+        return None;
+    }
+    let rows_start = rows_start.unwrap_or(bottom);
+    if !rows_start.is_finite() || rows_start < bottom {
+        return None;
+    }
+    Some(Lead { blocks, rows_start })
+}
+
+/// What one layout does with a saved lead.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct LeadVerdict {
+    /// The lead this layout draws (its blocks' places, empty until the document fills them).
+    pub shown: Option<Lead>,
+    /// The lead is done with: forget it (the document's blocks drew, or the launch ended without the document).
+    pub spent: bool,
+}
+
+/// Whether this layout draws the saved `lead`: while the document's blocks are not drawn yet and the document
+/// is awaited (the saved sidebar drew it) or back but its blocks not given to the list. The layout that gets the
+/// blocks drops the lead: the blocks take the lead's keys and places, so it moves nothing.
+pub fn lead_shown(
+    lead: Option<Lead>,
+    awaits_document: bool,
+    has_document: bool,
+    has_blocks: bool,
+) -> LeadVerdict {
+    let Some(lead) = lead else { return LeadVerdict { shown: None, spent: true } };
+    if has_blocks || !(awaits_document || has_document) {
+        return LeadVerdict { shown: None, spent: true };
+    }
+    LeadVerdict { shown: Some(lead), spent: false }
+}
+
 // MARK: needs you
 
 /// A row's agent state (`SidebarAgentState`).
@@ -709,6 +802,19 @@ pub enum Request {
         #[serde(default)]
         quiet_resume: bool,
     },
+    LeadCapture {
+        rows: Vec<LeadRow>,
+    },
+    LeadShown {
+        #[serde(default)]
+        lead: Option<Lead>,
+        #[serde(default)]
+        awaits_document: bool,
+        #[serde(default)]
+        has_document: bool,
+        #[serde(default)]
+        has_blocks: bool,
+    },
     SeedMerge {
         #[serde(default)]
         state: SeedState,
@@ -814,6 +920,10 @@ pub fn respond(request: Request) -> Value {
         }),
         Request::LabelPlan { statuses, quiet_resume } => {
             json!({ "verdicts": label_plan(&statuses, quiet_resume) })
+        }
+        Request::LeadCapture { rows } => json!({ "lead": lead_capture(&rows) }),
+        Request::LeadShown { lead, awaits_document, has_document, has_blocks } => {
+            json!(lead_shown(lead, awaits_document, has_document, has_blocks))
         }
         Request::SeedMerge { state, live, launching, failed, unloaded } => {
             json!(seed_merge(state, &live, launching, &failed, &unloaded))

@@ -135,7 +135,7 @@ extension SidebarListViewComponents {
             o.gap = DropPosition(section: section, group: group, index: index)
             o.gapHeight = metrics.rowHeight
         }
-        o.blockHeights = blockHeights(includeGap: includeGap)
+        launch.setBlocks(&o, heights: blockHeights(includeGap: includeGap), model: model, hasBlocks: blocks != nil) // + held lead
         // A band whose groups sit between its items draws one block row per run (`SidebarBandRuns`).
         if let blocks, !blocks.bands.isEmpty { o.blockRuns = blocks.blockRuns }
         o.collapsedDocSections = Set(model.collapsedLayoutSections.map(\.rawValue))

@@ -4,6 +4,8 @@ import AppKit
 /// which stands in for the first viewport's selection reveal, and the first seconds' shift count.
 struct SidebarListLaunch {
     var restoredScrollY: CGFloat?
+    /// The document's blocks above the first row at the quit, held until the document draws them (SidebarListLaunch+Lead).
+    var lead: SidebarLaunchLead?
     /// Row frame and scroll changes in the launch's first seconds (SidebarLaunchShift, `debug.sidebar_rows`).
     var shift = SidebarLaunchShift()
     /// The clip's last top, for the scroll count.
