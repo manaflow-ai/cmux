@@ -2086,7 +2086,7 @@ final class ChatScrollBench: NSObject {
         stats.upStart = ProcessInfo.processInfo.systemUptime
         stepFrames = 0
         watch = nil
-        Self.tracesFollow = stepIndex >= 0 && stepIndex < steps.count && ["followfine", "firstblock"].contains(steps[stepIndex].pass)
+        Self.tracesFollow = stepIndex >= 0 && stepIndex < steps.count && ["followfine", "firstblock", "stream4kburst"].contains(steps[stepIndex].pass)
         Self.backWrites = []
         Self.chaseStep = 0
         Self.chaseTicks = 0

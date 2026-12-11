@@ -229,6 +229,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// The follow lands at once until the list says each row has its height (`relayoutEnded`): by
     /// what the list still owes, not by a time, so a busy main thread does not end it early.
     private var relayoutLands = false
+    /// `chat.followSteps` at `frame` or `even`: the most a following page moves in a 60 Hz frame,
+    /// points, and the share of the way left it may move instead when that is more.
+    static let followStepMost: CGFloat = 48
+    static let followStepShare: CGFloat = 1.0 / 15
     private var lastBoundsSize = CGSize.zero
     /// The last chase frame's motion (`chatPinMotion`).
     private var lastChaseMotion: ChatFollowMotion = .none
@@ -1015,9 +1019,19 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         if ChatTranscriptList.followsByFrame { dt = min(dt, max(link.targetTimestamp - link.timestamp, 1.0 / 120)) }
         chaseTime = link.targetTimestamp
         let target = bottomOffset.y
-        let maxLag = chase.mode == .jump ? CGFloat.infinity : view.bounds.height * ChatFollowChase.maxLagShare
+        // `devswitch.chat.followSteps` at `frame` or `even`: no part of the way is moved at once (rows
+        // more than `ChatFollowChase.maxLagShare` of the screen under the stack, a 2,000-character
+        // delta, had the excess cut in their frame: 230 pt), and a frame's step is bounded:
+        // `followStepMost` points a 60 Hz frame, or `followStepShare` of the way left when that is
+        // more, so a follow far behind still catches up, on a curve.
+        let bounded = ChatTranscriptList.followsByFrame && chase.mode != .jump
+        let maxLag = chase.mode == .jump || bounded ? CGFloat.infinity : view.bounds.height * ChatFollowChase.maxLagShare
         let from = scrollView.contentOffset.y
-        let y = chase.step(from: from, toward: target, dt: dt, maxLag: maxLag)
+        var y = chase.step(from: from, toward: target, dt: dt, maxLag: maxLag)
+        if bounded {
+            let most = max(Self.followStepMost, abs(target - from) * Self.followStepShare) * CGFloat(min(max(dt, 0), ChatFollowChase.maxFrameSeconds) * 60)
+            if abs(y - from) > most { y = from + (y > from ? most : -most) }
+        }
         chaseStepped?(min(max(dt, 0), ChatFollowChase.maxFrameSeconds), y - from)
         #if DEBUG
         ChatScrollBench.noteChaseStep(y - from, seconds: sinceLastTick)
