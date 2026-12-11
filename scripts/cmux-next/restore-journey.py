@@ -1859,6 +1859,7 @@ def snapshot(label):
         raw["page_loads"] = list(PAGE_LOADS)
     items = {}
     shown_terminal = {}  # pane id -> its selected terminal tab's row prefix (its view rows when its workspace is shown)
+    pane_tabs = {}  # pane id -> {tab id: its row prefix for a terminal, None for another kind} (rj_rows.shown_terminal_tab)
     ws_by_id = {w.get("id"): w for w in topo.get("workspaces", [])}
     rj = lambda name: (name or "").startswith("rj-")
     # Windows that hold rj-* workspaces, in topology order.
@@ -1939,9 +1940,13 @@ def snapshot(label):
                         items[f"{tp}.url"] = tab.get("url")
                     elif kind == "conversation":
                         items[f"{tp}.agent_session"] = tab.get("agent_session")
-                    if kind == "terminal" and tab.get("id") == pane.get("selected_tab"):
-                        shown_terminal[pane.get("id")] = tp
-                    if kind == "terminal" and tab.get("id") == pane.get("selected_tab") and pane.get("id") in views:
+                    pane_tabs.setdefault(pane.get("id"), {})[tab.get("id")] = tp if kind == "terminal" else None
+                # The terminal the pane shows, by its drawn view: the topology's selected_tab is null for a workspace no
+                # window shows (rj_rows.shown_terminal_tab).
+                tp = rj_rows.shown_terminal_tab(views.get(pane.get("id")), pane.get("selected_tab"), pane_tabs.get(pane.get("id"), {}))
+                if tp:
+                    shown_terminal[pane.get("id")] = tp
+                    if pane.get("id") in views:
                         view = views[pane.get("id")]
                         items[f"{tp}.view.attach"] = view.get("attach")
                         items[f"{tp}.view.font_scale"] = view.get("font_scale")
@@ -2133,7 +2138,8 @@ def snapshot(label):
                 # window) gets its view rows here, where it is shown.
                 # A view listed at the start but not drawn yet reports no attach or font scale: each is taken here
                 # once it is (2026-12-10: the counter's zoom read as missing on every --record-launch run).
-                tp = shown_terminal.get(pid_)
+                # Its shown terminal as the view drawn now names it (a workspace hidden at the start had no selection).
+                tp = (rj_rows.shown_terminal_tab(v, None, pane_tabs.get(pid_, {})) if v else None) or shown_terminal.get(pid_)
                 for field in ("attach", "font_scale") if tp else ():
                     if items.get(f"{tp}.view.{field}") is None and v.get(field) is not None:
                         items[f"{tp}.view.{field}"] = v.get(field)

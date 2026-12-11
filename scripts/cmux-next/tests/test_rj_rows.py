@@ -50,5 +50,27 @@ class ReportError(unittest.TestCase):
         self.assertIsNone(rj_rows.report_error({"windows": []}))
 
 
+
+class ShownTerminalTab(unittest.TestCase):
+    """2026-12-10 (#78485): the seed row "the counter's terminal zoomed in by 2 Cmd-+ steps" failed "missing before the
+    quit" on every --record-launch run while the counter drew at font_scale 1.15: rj-term was hidden at the snapshot,
+    the topology's selected_tab is null for a workspace no window shows, so no tab got its view rows."""
+    TABS = {"tab_counter": "ws[rj-term].s0.pane1.tab0"}
+
+    def test_a_hidden_workspace_s_pane_takes_the_tab_its_drawn_view_selects(self):
+        view = {"pane": "pane_1", "selected_tab": "tab_counter", "shown_tab": "tab_counter", "font_scale": 1.1538}
+        self.assertEqual(rj_rows.shown_terminal_tab(view, None, self.TABS), "ws[rj-term].s0.pane1.tab0")
+
+    def test_a_pane_of_one_tab_with_no_selection_shows_that_tab(self):
+        self.assertEqual(rj_rows.shown_terminal_tab(None, None, self.TABS), "ws[rj-term].s0.pane1.tab0")
+        self.assertEqual(rj_rows.shown_terminal_tab({"selected_tab": None}, None, self.TABS), "ws[rj-term].s0.pane1.tab0")
+
+    def test_the_view_s_selection_wins_and_a_page_tab_is_no_terminal(self):
+        tabs = {"tab_term": "ws[x].s0.pane0.tab0", "tab_page": None}
+        self.assertIsNone(rj_rows.shown_terminal_tab({"selected_tab": "tab_page"}, "tab_term", tabs))
+        self.assertEqual(rj_rows.shown_terminal_tab({}, "tab_term", tabs), "ws[x].s0.pane0.tab0")
+        self.assertIsNone(rj_rows.shown_terminal_tab({}, None, tabs), "two tabs and no selection name neither")
+
+
 if __name__ == "__main__":
     unittest.main()
