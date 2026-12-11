@@ -76,6 +76,36 @@ states, `why_contains`; `violations`).
 `label-not-live` (with live runner labels). The reusable workflows nightly.yml calls are linted too. actionlint itself
 gates every workflow change in `workflow-file-lint.yml`; `--actionlint` shows its findings here as well.
 
+## The step graph of one job (`stepgraph.py`)
+
+Leo, 2026-12-11: "we should keep investigating these/be able to rapidly simulate and test correctness for these. in
+fact, almost all of our ci should continue to pursue these".
+
+`stepgraph.py` reads a job's steps, the scripts they run (one level deep, the dispatcher branch they name) and its
+background work: a step that starts work (`background_build.py start`, `signed-app-checks.sh start`, `*-start`) and
+the step that joins or stops it. For every change to step order or the critical path, it checks four things:
+
+- `publish-before-staple`: no step that publishes (R2, the feed, a release) runs before the notarized DMG is stapled.
+  With notarization in the background, that means after its join.
+- `shared-resource`: no two pieces of work that run at once share a Cargo target dir, DerivedData, a lock file, a
+  keychain or a host build root.
+- `never-joined`: background work that no later step joins or stops.
+- `resume-unsafe`: a strict join of work that a resume (`nom_runner.py --resume`) inside its window never started.
+  A join that tolerates missing work (`[ -d state ] || exit 0`, `if ... join; then`, `|| stop`) is safe.
+
+```bash
+python3 scripts/nightly-sim/stepgraph.py show -v                       # steps, windows, resources
+python3 scripts/nightly-sim/stepgraph.py check --baseline-rev HEAD^1   # only new violations fail
+python3 scripts/nightly-sim/stepgraph.py check --overlay FILE --overlay-bin DIR   # the one-Mac runner's overlay
+python3 scripts/nightly-sim/stepgraph.py compare --workflow NEW.yml --base-workflow OLD.yml --durations FILE
+```
+
+`--durations` takes recorded per-step times (`{"jobs": {JOB: {step: {p50, p90}}}, "runs": {JOB: [{"steps":
+{step: s}}]}}`). Each recorded run is replayed through the new graph: a step moved to the background costs 2 s to
+start, and its join waits for whatever the foreground did not cover. `compare` fails when p90 wall time or p90 time
+to the first publish grows past max(10 %, 120 s). The recorded times are fleet data and live in private repos; the
+one-Mac runner's tests run this with them.
+
 ## The RC Intel dry run chain (`rc_dry.py`)
 
 Leo, 2026-12-11: "honestly these should probably be able to done in faster than real time too."
