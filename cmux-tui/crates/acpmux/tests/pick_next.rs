@@ -183,3 +183,44 @@ async fn a_restarted_daemon_still_brings_each_harness_back_on_its_last_pick() {
     drop(before);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn concurrent_picks_persist_every_harness_account() {
+    const PICKS: usize = 24;
+    let dir = home("concurrent");
+    let daemon = hub(&dir);
+    let start = std::sync::Barrier::new(PICKS);
+    std::thread::scope(|scope| {
+        for index in 0..PICKS {
+            let daemon = &daemon;
+            let start = &start;
+            scope.spawn(move || {
+                let harness = format!("fixture-harness-{index}");
+                let account = format!("fixture-account-{index}");
+                start.wait();
+                let result = daemon
+                    .next_pick(&json!({
+                        "current": {"harness": harness},
+                        "change": {"kind": "account", "account": account},
+                        "offers": []
+                    }))
+                    .unwrap();
+                assert_eq!(result["pick"]["account"], json!(account));
+            });
+        }
+    });
+
+    let path = dir.join("pick-memory.json");
+    let saved: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let accounts = saved["accounts"].as_array().unwrap();
+    assert_eq!(accounts.len(), PICKS, "a stale snapshot omitted a pick: {saved}");
+    for index in 0..PICKS {
+        let row = json!([
+            "this-mac",
+            format!("fixture-harness-{index}"),
+            format!("fixture-account-{index}")
+        ]);
+        assert!(accounts.contains(&row), "missing {row}: {saved}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
