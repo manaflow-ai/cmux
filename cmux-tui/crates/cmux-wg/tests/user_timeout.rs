@@ -1,5 +1,5 @@
 //! TCP user timeouts (transport.md section 12a): a link connection (overlay
-//! port 4100) survives up to 10 minutes of a silent peer, for example a
+//! port 4100, or the phone link's 7420 and 7422) survives up to 10 minutes of a silent peer, for example a
 //! phone in the background; every other connection keeps the 60 s timeout.
 //! Keepalive probes stay at 15 s. Paused clock: durations are simulated.
 
@@ -15,6 +15,8 @@ const CLIENT: &str = "192.0.2.90:51820";
 const SERVER: &str = "192.0.2.91:51820";
 const LINK_PORT: u16 = 4100;
 const OTHER_PORT: u16 = 7000;
+/// The phone link's main stream and LAN input lane (cmux-mobile-link).
+const PHONE_LINK_PORTS: [u16; 2] = [7420, 7422];
 
 fn addr(text: &str) -> SocketAddr {
     text.parse().expect("literal address")
@@ -83,4 +85,28 @@ async fn another_connection_ends_after_two_silent_minutes() {
     assert!(!alive(&mut dialed, &mut accepted).await, "a non-link connection outlived 60 s");
     client.shutdown().await;
     server.shutdown().await;
+}
+
+/// An iPhone the OS suspends stops answering at once; the Mac parks its
+/// link for up to 10 minutes, so the tunnel's TCP must wait as long. With
+/// the 60 s timeout every phone link died a minute into the background.
+#[tokio::test(start_paused = true)]
+async fn a_phone_link_connection_survives_five_silent_minutes() {
+    for port in PHONE_LINK_PORTS {
+        let (client, server, mut dialed, mut accepted) =
+            silent_for(port, Duration::from_secs(5 * 60)).await;
+        assert!(
+            alive(&mut dialed, &mut accepted).await,
+            "the phone link connection on {port} ended"
+        );
+        client.shutdown().await;
+        server.shutdown().await;
+    }
+}
+
+#[test]
+fn the_phone_link_ports_are_link_ports() {
+    for port in [LINK_PORT].into_iter().chain(PHONE_LINK_PORTS) {
+        assert!(cmux_wg::LINK_PORTS.contains(&port), "{port} would get the 60 s timeout");
+    }
 }

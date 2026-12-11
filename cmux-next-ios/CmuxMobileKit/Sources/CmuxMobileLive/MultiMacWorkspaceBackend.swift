@@ -8,8 +8,9 @@ import Foundation
 /// connected.
 @MainActor
 public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, WorkspaceArrangementBackend, NotificationClearing, WorkspaceGroupBackend,
-    AgentChatsBackend, WorkspacePaneBackend, TerminalChatBackend {
-    private weak var coordinator: LiveCoordinator?
+    AgentChatsBackend, WorkspacePaneBackend, TerminalChatBackend, FolderTrustRecording {
+    /// Internal so this backend's other files (LiveMacFolders.swift) reach the Macs' links.
+    weak var coordinator: LiveCoordinator?
 
     public init(coordinator: LiveCoordinator) {
         self.coordinator = coordinator
@@ -33,6 +34,12 @@ public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, Workspace
         return backend
     }
 
+    /// The person's Trust Folder for a start `macID` refused for its folder's trust (`homeConfirmed`:
+    /// they chose to start in the home folder itself first).
+    public func trustFolder(_ folder: String, on macID: String, homeConfirmed: Bool) async throws {
+        try await backend(macID).trustFolder(folder, on: macID, homeConfirmed: homeConfirmed)
+    }
+
     // MARK: WorkspaceCreationBackend
 
     public func canCreate(on macID: String) -> Bool { on(macID)?.canCreate(on: macID) ?? false }
@@ -54,6 +61,16 @@ public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, Workspace
     public func tabKinds(on macID: String) -> [NewTabKind] { on(macID)?.tabKinds(on: macID) ?? [] }
     public func unavailableTabKinds(on macID: String) -> [(kind: NewTabKind, reason: String)] {
         on(macID)?.unavailableTabKinds(on: macID) ?? []
+    }
+    /// Asked from a (+) tap that made nothing: a Mac whose link is not up is dialed now, as a
+    /// surface of it opening is (`openSurface`), so "Reconnecting…" is what happens.
+    public func newTabBlock(on macID: String) -> NewTabBlock? {
+        guard let backend = on(macID) else { return .notConnected }
+        let block = backend.newTabBlock(on: macID)
+        guard let block, block != .signedOut, block != .loading else { return block }
+        coordinator?.openSurface(macID: macID)
+        // The link that idled closed is dialing now.
+        return block == .notConnected && coordinator?.session(macID: macID) != nil ? .reconnecting : block
     }
     public func agentCatalog(on macID: String) async throws -> AgentCatalog { try await backend(macID).agentCatalog(on: macID) }
     public func sendTask(_ task: AgentTask, in workspace: Workspace, failed: @escaping @MainActor (TaskDeliveryFailure) -> Void) throws {
@@ -249,6 +266,12 @@ public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, Workspace
                                  in workspace: Workspace) async throws -> WorkspaceTab {
         try await backend(workspace.macID).launchAgentTeams(teams, beside: tab, folder: folder, in: workspace)
     }
+    // The Mac's own session only (no idle stand-in): what its acpmux told this phone.
+    public func agentChatsRevision(on macID: String) -> Int { linked(macID)?.agentChatsRevision(on: macID) ?? 0 }
+    public func agentChatChanges(on macID: String, since revision: Int) -> AgentChatChanges {
+        linked(macID)?.agentChatChanges(on: macID, since: revision) ?? AgentChatChanges(revision: revision, ids: [])
+    }
+    public func liveAgentChat(_ id: String, on macID: String) -> AgentChatLive? { linked(macID)?.liveAgentChat(id, on: macID) }
 
     // MARK: TerminalChatBackend
 
@@ -293,6 +316,9 @@ public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, Workspace
     }
     public func updateGroup(_ group: MacWorkspaceGroup, on macID: String, name: String?, color: WorkspaceColor?, collapsed: Bool?) async throws {
         try await backend(macID).updateGroup(group, on: macID, name: name, color: color, collapsed: collapsed)
+    }
+    public func clearGroupColor(_ group: MacWorkspaceGroup, on macID: String) async throws {
+        try await backend(macID).clearGroupColor(group, on: macID)
     }
     public func deleteGroup(_ group: MacWorkspaceGroup, on macID: String) async throws {
         try await backend(macID).deleteGroup(group, on: macID)

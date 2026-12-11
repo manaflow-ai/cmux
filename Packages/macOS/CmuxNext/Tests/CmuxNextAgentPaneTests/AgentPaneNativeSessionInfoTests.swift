@@ -239,8 +239,8 @@ struct AgentPaneNativeSessionInfoTests {
     }
 
     /// It ends after its last section: as tall as its content, up to the room above the foot, top
-    /// anchored under the header in either coordinate system (Leo, 2026-11-02: "IT IS TAKING THIS
-    /// STUPID FUCKING SPACE FOR NO REASON").
+    /// anchored under the header in either coordinate system (Leo, 2026-11-02: "It is taking this
+    /// stupid space for no reason").
     @Test func panelHugsItsContentWithNoEmptySpaceUnderIt() throws {
         let page = CGRect(x: 0, y: 0, width: 1000, height: 800)
         let info = try Self.model(Self.info(top: 28))
@@ -665,7 +665,7 @@ struct AgentPaneNativeSessionInfoTests {
     /// six-dot grip in the gutter left of the header's icon or title that shows only on hover (Lawrence,
     /// 2026-11-15: "move the grabber dots to left, we have space on the left of the text"). At rest neither glyph draws, no
     /// `line.3.horizontal` grip sits over the icons, and hovering moves no title (Leo, 2026-11-02: "WE
-    /// FUCKING HAD THESE" and, on the always-on grips, "THESE ARE JUST SO INSANELY STUPID LOOKING").
+    /// HAD THESE" and, on the always-on grips, "These are just so insanely stupid looking").
     @Test func sectionHeadersShowTheirChevronAndLeftGutterGripOnlyOnHover() throws {
         let ink = SessionInfoInk(colors: AgentPaneSessionInfoColors(), act: { _, _ in }, rect: { _ in nil })
         func view(_ line: SessionInfoLine) -> SessionInfoLineView {
@@ -889,7 +889,7 @@ struct AgentPaneNativeSessionInfoTests {
 
     /// No section header ever draws a fill behind it, hovered or not, and a lit row that leaves the
     /// panel (a refresh re-adds every line) comes back unlit instead of keeping its fill at rest (Leo,
-    /// 2026-11-02: "we still HAVE AN ASININE FUCKIGN BACKGROUND").
+    /// 2026-11-02: "we still have an asinine background").
     @Test func headersNeverDrawAFillAndARowsHoverEndsWithTheRow() throws {
         let ink = SessionInfoInk(colors: AgentPaneSessionInfoColors(), act: { _, _ in }, rect: { _ in nil })
         let enter = try #require(NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0,

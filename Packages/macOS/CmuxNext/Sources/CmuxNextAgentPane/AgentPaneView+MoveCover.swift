@@ -27,19 +27,19 @@ extension AgentPaneView {
         }
     }
 
-    /// A New Tab page in Chromium that has not painted, over the pane's picture of the New Tab page: Chromium draws in
-    /// its own window over the pane, so the page lies outside the window until it reports its first frame and comes
-    /// back in that turn, with the picture's clearing (``AgentPaneModel/whenPainted(_:)``). It never draws over the
-    /// picture in pieces (the composer row drawn twice, 2026-10-24) and the picture is what the pane shows meanwhile.
-    public func holdChromiumPageUntilPainted() {
-        guard pageDrawsOverCovers, model.newTab != nil, !model.hasPainted, !holdsPageAway else { return }
-        holdPageAway(moved: { [weak self] in self?.page?.chromiumWindowMoved() })
+    /// Holds any unpainted Chromium page outside the window over `launchImageView` until painted so see-through text never overlaps the saved picture.
+    public func holdChromiumPageUntilPainted(rebuilt: Bool = false) {
+        guard pageDrawsOverCovers, !model.hasPainted, !(model.newTab != nil && !rebuilt && model.hasBootPainted) else { return }
+        // A page its pane's paint hold has drawing out of sight (``drawUnseenForPaintHold()``) stays there for this picture:
+        // the hold's end leaves it where it is (``endDrawingUnseen()``), and it comes back when it painted.
+        if drawsUnseenForHold, holdsPageAway, chromiumMove == nil, chromiumMoveWait == nil { drawsUnseenForHold = false } else if holdsPageAway { return }
+        holdPageAway(moved: { [weak self] in self?.page?.chromiumWindowMoved() }, bootReveals: model.newTab != nil && !rebuilt)
     }
 
     /// Shows a page ``hideMovedPage(until:)`` keeps clear.
     public func revealMovedPage() {
-        ground.isHidden = false
-        guard model.hasPainted else { return }
+        if !ground.standsOverPicture { ground.isHidden = false }
+        guard model.hasPainted || (model.newTab != nil && model.hasBootPainted) else { return }
         pageContent.alphaValue = 1
         PageWebView.syncChromiumVisibility(in: pageContent)
     }
@@ -125,24 +125,58 @@ extension AgentPaneView {
                 // The pane rests at another size now: the page is laid out there (``layout()``) and the wait follows it.
                 // The hold's first deadline stays, so a size that changes in every frame cannot keep the page away.
                 askFrame(of: wait, at: rest.size)
-            } else if wait.drewAtRest, landed {
+            } else if wait.drewAtRest, landed, !owesFrame(wait) {
                 showMovedChromiumPage(wait)
             }
             return
         }
         guard let move = chromiumMove, window != nil, frame.width > 0, frame.height > 0, page?.showsChromium == true else { return }
         chromiumMove = nil
-        let drawn = !move.requiresFrame && Self.near(rest.size, move.parkedSize, within: 0.5)
+        let drawn = !move.requiresFrame && Self.near(rest.size, move.parkedSize, within: 1)
         guard !(drawn && landed) else {
-            pageContent.layoutSubtreeIfNeeded()
-            move.moved()
-            return
+            if holdsPageAway { pageContent.frame = frame; holdsPageAway = false; applyNativeRects() }
+            pageContent.layoutSubtreeIfNeeded(); move.moved(); return movedPageShown()
         }
         holdsPageAway = true
         pageContent.frame = Self.awayFrame(of: rest)
         pageContent.layoutSubtreeIfNeeded()
         move.moved()
+        // Keep Chromium visible while it renders at the new resting size so `afterFrame` is not throttled.
+        page?.setChromiumVisibility(true)
         waitForChromiumMove(move, at: rest.size, drawn: drawn)
+    }
+
+    /// A Chromium page moved here waits outside the window for its frame at the size its pane rests at
+    /// (``placeChromiumMove(at:)``), or will at its next layout: a pane that showed another tab keeps it until then
+    /// (``PanePaintHold``), not its bare ground (Leo 2026-11-22: "the content within neeeds to be ... settling ...
+    /// instantly"). False for a page that shows in the layout it lands in (laid out at its pane's size already).
+    public var movedPageWaits: Bool {
+        guard pageDrawsOverCovers, model.hasPainted else { return false }
+        if chromiumMoveWait != nil { return holdsPageAway }
+        guard let move = chromiumMove, page?.showsChromium == true, !bounds.isEmpty else { return false }
+        let frame = topBar.pageFrame(in: bounds)
+        let rest = restingFrame(of: frame)
+        return move.requiresFrame || !Self.near(rest.size, move.parkedSize, within: 1) || !Self.near(frame.size, rest.size, within: 0.5)
+    }
+
+    /// Runs `body` once the Chromium page moved here shows in place (``placeChromiumMove(at:)``); false when no move
+    /// is pending or waits, and the caller waits as for any page.
+    public func whenMovedPageShows(_ body: @escaping () -> Void) -> Bool {
+        guard chromiumMove != nil || chromiumMoveWait != nil else { return false }
+        movedPageWaiters.append(body)
+        return true
+    }
+
+    /// Runs `body` once the page drew at the size it shows at: a moved Chromium page once it shows in place
+    /// (``whenMovedPageShows(_:)``), else after its redraw there (``AgentPageRedraw/when(_:_:)``).
+    public func whenDrawnAtItsSize(_ body: @escaping () -> Void) {
+        if !whenMovedPageShows(body) { redraw.when(self, body) }
+    }
+
+    func movedPageShown() {
+        let waiting = movedPageWaiters
+        movedPageWaiters = []
+        waiting.forEach { $0() }
     }
 
     private static func near(_ a: CGSize, _ b: CGSize, within limit: CGFloat) -> Bool {
@@ -168,7 +202,7 @@ extension AgentPaneView {
     private func askFrame(of wait: ChromiumMoveWait, at size: CGSize) {
         (wait.size, wait.drewAtRest) = (size, false)
         page?.afterFrame(at: size) { [weak self, weak wait] in
-            guard let self, let wait, chromiumMoveWait === wait, wait.size == size else { return }
+            guard let self, let wait, chromiumMoveWait === wait, wait.size == size, !owesFrame(wait) else { return }
             // Still on its spring: the page keeps its one size outside the window and shows in the layout the pane
             // lands in (``placeChromiumMove(at:)``), not at a size of the spring.
             let frame = topBar.pageFrame(in: bounds)
@@ -186,17 +220,78 @@ extension AgentPaneView {
         }
     }
 
+    /// Whether the page of `wait` still owes the frame its move waits for (``oweNewTabFrame()``). The move's own frame
+    /// at its pane's size does not pay it: that frame can be the one the page drew before it took its context, and in
+    /// place it showed the screen before for a refresh (the film of 2026-12-08, Cmd-T from a terminal tab: the picture
+    /// of "No folder", one refresh of the page with the folder it waited in, then "No folder").
+    private func owesFrame(_ wait: ChromiumMoveWait) -> Bool { wait.move.requiresFrame && owesNewTabFrame }
+
+    /// The page drew the frame it owed: a move that kept it out for that frame asks for its frame at its pane's size
+    /// once more, and that one shows it. The hold's deadline shows a page that never draws it, as before.
+    func owedFrameDrew() {
+        guard let wait = chromiumMoveWait, wait.move.requiresFrame, holdsPageAway else { return }
+        askFrame(of: wait, at: wait.size)
+    }
+
     /// Brings the page of `wait` back in place; nothing for a wait another one replaced.
+    /// Under a paint hold that waits for it, the page stays away: the hold ends, and brings it back in its transaction
+    /// (``endDrawingUnseen()``), with the tab it kept going.
     private func showMovedChromiumPage(_ wait: ChromiumMoveWait) {
         guard chromiumMoveWait === wait else { return }
         chromiumMoveWait = nil
         wait.deadline.cancel()
-        guard holdsPageAway else { return }
-        holdsPageAway = false
+        guard holdsPageAway, !(drawsUnseenForHold && !movedPageWaiters.isEmpty) else { return movedPageShown() }
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        pageContent.frame = topBar.pageFrame(in: bounds); holdsPageAway = false; applyNativeRects()
+        pageContent.layoutSubtreeIfNeeded(); wait.move.moved(); needsLayout = true; movedPageShown()
+        CATransaction.commit()
+    }
+}
+
+/// A chat or New Tab page in Chromium shown under a pane's paint hold: one that drew before, at another size than it
+/// drew at (its tab moved to another pane, or back into the pane it came from), and one that has not drawn at all (a new
+/// chat, a New Tab page no spare was ready for). The hold keeps the tab before it on screen until this page drew. In
+/// place the page's window is hidden for the hold and draws no frame, so the first frame the hold waits for could not
+/// come and the hold lasted its whole limit: the tab before it, with its address row, for 500 ms whatever the page took
+/// (Aziz 2026-12-07: "cmd + t from a browser tab shows the previous browser tab's omnibar state for too long"). The page
+/// lies outside the window for the hold, at the size its pane rests at, where it draws; the hold's end puts it back in
+/// the transaction that shows it.
+///
+/// A page moved here that waits for its frame at its new pane's size (``movedPageWaits``: a chat that waited drawn
+/// while its tab moved to a pane that showed another chat) lies outside the window for that wait already: the hold
+/// keeps the tab before it until the wait is over, and brings the page back as it ends.
+extension AgentPaneView: PanePaintHoldUnseen {
+    public func drawUnseenForPaintHold() -> Bool {
+        guard pageDrawsOverCovers, !drawsUnseenForHold else { return false }
+        if movedPageWaits {
+            drawsUnseenForHold = true
+            guard !holdsPageAway else { return true }
+            // Away now, before the hold clears its pane: a page in place under a clear pane is hidden to Chromium.
+            holdsPageAway = true
+            pageContent.frame = heldPageFrame(of: topBar.pageFrame(in: bounds))
+            page?.chromiumWindowMoved()
+            needsLayout = true
+            return true
+        }
+        guard !holdsPageAway, chromiumMove == nil, chromiumMoveWait == nil else { return false }
+        holdsPageAway = true
+        drawsUnseenForHold = true
+        pageContent.frame = heldPageFrame(of: topBar.pageFrame(in: bounds))
+        page?.chromiumWindowMoved()
+        needsLayout = true
+        return true
+    }
+
+    public func endDrawingUnseen() {
+        guard drawsUnseenForHold else { return }
+        drawsUnseenForHold = false
+        // A move's wait that is not over (the hold's limit passed): the page shows when it drew, as without a hold.
+        guard holdsPageAway, chromiumMoveWait == nil else { return }
         pageContent.frame = topBar.pageFrame(in: bounds)
+        holdsPageAway = false
         applyNativeRects() // the tab row's holes, taken while it was away, follow it back
         pageContent.layoutSubtreeIfNeeded()
-        wait.move.moved()
+        page?.chromiumWindowMoved()
         needsLayout = true
     }
 }

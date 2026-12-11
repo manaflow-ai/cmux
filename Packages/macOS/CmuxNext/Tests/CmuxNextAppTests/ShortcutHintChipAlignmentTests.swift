@@ -13,8 +13,8 @@ import Testing
 ///
 /// Every sidebar chip now ends on the rows' one trailing content edge (the trailing mark column's right edge: since
 /// #27598 the control slot around the trailing line, `SidebarStyle.trailingCenterFromEdge` from the sidebar's right
-/// edge) and centers on its row; titlebar chips keep the traffic lights' own gap
-/// between each other, twice that after the lights, and center on the lights' line.
+/// edge) and centers on its row. Titlebar chips draw as classic's titlebar pills, under their buttons
+/// (Lucas 2026-12-03: copy classic's Cmd-hold titlebar hints exactly).
 @MainActor @Suite(.closesItsWindows, .serialized)
 struct ShortcutHintChipAlignmentTests {
     static let home = LayoutItemID("itm_chip_home")
@@ -154,9 +154,9 @@ struct ShortcutHintChipAlignmentTests {
         }
     }
 
-    /// The ⌘B ⌘[ ⌘] chips keep the traffic lights' own gap between each other, twice it after the lights, never
-    /// overlap, and center on the lights' line.
-    @Test func titlebarChipsClearTheTrafficLightsAndEachOther() throws {
+    /// A titlebar row too tight for its chips (ultra compact's 24 pt pitch under ⌥⌘, and ⌥⌘.) takes tight chips 3 pt
+    /// apart, grouped on their buttons, after the traffic lights: before, they touched and their glass ran together.
+    @Test func tightTitlebarRowKeepsChipsApart() throws {
         let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 800, height: 500),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
@@ -169,22 +169,68 @@ struct ShortcutHintChipAlignmentTests {
         overlay.frame = root.bounds
         root.addSubview(overlay)
         let lights = overlay.convert(try #require(WindowTitlebar.trafficLightsFrame(in: window), "no traffic lights"), from: nil)
-        let close = try #require(window.standardWindowButton(.closeButton)), mini = try #require(window.standardWindowButton(.miniaturizeButton))
-        let lightsGap = mini.convert(mini.bounds, to: nil).minX - close.convert(close.bounds, to: nil).maxX
-        // The toolbar band's buttons as the app lays them out: 24 pt squares right after the lights.
-        let side: CGFloat = 24
-        let controls = (0..<3).map { CGRect(x: lights.maxX + 4 + CGFloat($0) * side, y: lights.midY - side / 2, width: side, height: side) }
-        overlay.hints = zip(["⌘B", "⌘[", "⌘]"], controls).map { .init(text: $0, rect: $1, row: .titlebar) }
-        let chips = overlay.subviews.compactMap { $0 as? ShortcutHintChipView }.sorted { $0.frame.minX < $1.frame.minX }.map(\.frame)
-        try #require(chips.count == 3, "drew \(chips.count) titlebar chips")
-        #expect(chips[0].minX - lights.maxX >= lightsGap * 2 - Self.tolerance,
-                "the first chip starts \(chips[0].minX - lights.maxX) pt after the lights; their own gap is \(lightsGap) pt")
+        let side: CGFloat = 20, pitch: CGFloat = 24
+        let controls = (0..<4).map { CGRect(x: lights.maxX + 8 + CGFloat($0) * pitch, y: lights.midY - side / 2, width: side, height: side) }
+        overlay.hints = zip(["⌘B", "⌥⌘,", "⌥⌘.", "⌘N"], controls).map { .init(text: $0, rect: $1, row: .titlebar) }
+        let chipViews = overlay.subviews.compactMap { $0 as? ShortcutHintChipView }.sorted { $0.frame.minX < $1.frame.minX }
+        try #require(chipViews.count == 4, "drew \(chipViews.count) titlebar chips")
+        let chips = chipViews.map(\.frame)
+        #expect(chipViews.allSatisfy { $0.size == .titlebarTight })
+        #expect(chips[0].minX >= lights.maxX + ShortcutHintOverlayView.titlebarTightGap - Self.tolerance,
+                "the first chip starts \(chips[0].minX - lights.maxX) pt after the lights")
         for (left, right) in zip(chips, chips.dropFirst()) {
-            #expect(right.minX - left.maxX >= lightsGap - Self.tolerance, "chips \(left) and \(right) are \(right.minX - left.maxX) pt apart; the lights' gap is \(lightsGap) pt")
+            #expect(right.minX - left.maxX >= ShortcutHintOverlayView.titlebarTightGap - Self.tolerance, "chips \(left) and \(right) are \(right.minX - left.maxX) pt apart")
         }
-        for chip in chips {
-            #expect(abs(chip.midY - lights.midY) <= Self.tolerance, "a chip centers at y \(chip.midY), the lights at \(lights.midY)")
-            #expect(chip.height == chips[0].height, "chips differ in height: \(chips.map(\.height))")
+        for (chip, control) in zip(chips, controls) {
+            #expect(abs(chip.midX - control.midX) <= 10, "a chip centers at x \(chip.midX), \(chip.midX - control.midX) pt off its button")
+        }
+    }
+
+    /// The tight row's groups: chips that fit stay on their buttons; colliding ones share one group centered on
+    /// their buttons; no group starts before the floor.
+    @Test func tightTitlebarGroupsCenterOnTheirButtons() {
+        let alone = ShortcutHintOverlayView.titlebarChipMinXs(centers: [50, 100], widths: [20, 20], gap: 3, floor: 0)
+        #expect(alone == [40, 90])
+        let pair = ShortcutHintOverlayView.titlebarChipMinXs(centers: [50, 60], widths: [20, 20], gap: 3, floor: 0)
+        #expect(pair == [33.5, 56.5])
+        let floored = ShortcutHintOverlayView.titlebarChipMinXs(centers: [50, 60], widths: [20, 20], gap: 3, floor: 40)
+        #expect(floored == [40, 63])
+    }
+
+    /// The ⌘B ⌘[ ⌘] ⌘N chips draw as classic's titlebar pills: 8 pt rounded text at least 14 pt tall, centered on
+    /// their buttons, the top edge 2 pt under the button's center; none starts before the traffic lights end or
+    /// overlaps the chip before it.
+    @Test func titlebarChipsHangUnderTheirButtonsAsInClassic() throws {
+        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 800, height: 500),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.titlebarAppearsTransparent = true
+        window.orderFrontRegardless()
+        defer { window.close() }
+        let root = try #require(window.contentView)
+        let overlay = ShortcutHintOverlayView(fader: InstantFader())
+        overlay.frame = root.bounds
+        root.addSubview(overlay)
+        let lights = overlay.convert(try #require(WindowTitlebar.trafficLightsFrame(in: window), "no traffic lights"), from: nil)
+        // The toolbar band's buttons as the app lays them out (26 pt squares after the lights), and the sidebar's + further right.
+        let side: CGFloat = 26
+        var controls = (0..<3).map { CGRect(x: lights.maxX + 6 + CGFloat($0) * (side + 4), y: lights.midY - side / 2, width: side, height: side) }
+        controls.append(CGRect(x: 220, y: lights.midY - side / 2, width: side, height: side))
+        overlay.hints = zip(["⌘B", "⌘[", "⌘]", "⌘N"], controls).map { .init(text: $0, rect: $1, row: .titlebar) }
+        let chipViews = overlay.subviews.compactMap { $0 as? ShortcutHintChipView }.sorted { $0.frame.minX < $1.frame.minX }
+        try #require(chipViews.count == 4, "drew \(chipViews.count) titlebar chips")
+        let chips = chipViews.map(\.frame)
+        #expect(chips[0].minX >= lights.maxX - Self.tolerance, "the first chip starts at \(chips[0].minX), before the lights end at \(lights.maxX)")
+        for (left, right) in zip(chips, chips.dropFirst()) {
+            #expect(right.minX >= left.maxX - Self.tolerance, "chips \(left) and \(right) overlap")
+        }
+        for (chip, (view, control)) in zip(chips, zip(chipViews, controls)) {
+            #expect(view.size == .titlebar)
+            #expect(chip.height >= 14, "a titlebar chip is \(chip.height) pt tall, under classic's 14")
+            #expect(abs(chip.midX - control.midX) <= Self.tolerance, "a chip centers at x \(chip.midX), its button at \(control.midX)")
+            #expect(abs(chip.maxY - (control.midY - ShortcutHintOverlayView.titlebarChipDrop)) <= Self.tolerance,
+                    "a chip's top is at y \(chip.maxY), 2 pt under its button's center is \(control.midY - ShortcutHintOverlayView.titlebarChipDrop)")
         }
     }
 }

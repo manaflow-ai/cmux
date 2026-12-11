@@ -37,8 +37,9 @@ export function newChatFolder({ cwd, inherited, startFolder, fresh }: NewChatFol
   return fresh ? (startFolder ?? null) : undefined;
 }
 
-/// A picked folder that waits for the user: `home` asks (Use Home Folder), `root` is refused.
-export type FolderAsk = { cwd: string; reason: "home" | "root" };
+/// A picked folder that waits for the user: `home` asks (Use Home Folder), `root` asks (Trust
+/// folder) when `confirmable` is true or shows the refusal on older hosts that return `refused`.
+export type FolderAsk = { cwd: string; reason: "home" | "root"; confirmable?: boolean };
 
 type Answer = { status?: unknown; reason?: unknown; cwd?: unknown };
 
@@ -84,7 +85,12 @@ export async function pickFolder(
     use(answer.cwd);
     return undefined;
   }
-  return { cwd: answer.cwd, reason: answer.status === "confirm" && answer.reason === "home" ? "home" : "root" };
+  const isHome = answer.status === "confirm" && answer.reason === "home";
+  return {
+    cwd: answer.cwd,
+    reason: isHome ? "home" : "root",
+    ...(answer.status === "confirm" && !isHome ? { confirmable: true } : {}),
+  };
 }
 
 /// New Worktree (cx-lyqio.2, Codex/Conductor style): the host makes a worktree of the new chat's
@@ -98,10 +104,17 @@ export async function newWorktree(
   callNative: Native,
   cwd: string,
   use: (cwd: string) => void,
+  /// A GitHub repository (`owner/name`) to start in instead of `cwd`: the host finds this Mac's checkout of
+  /// it, or clones it, then makes the worktree of that (`github.repos.checkout`, the same reply). `candidates`:
+  /// the folders this page knows for that repository.
+  github?: { repo: string; candidates: string[] },
 ): Promise<{ root: string; branch?: string; ask?: FolderAsk; setup?: WorktreeSetupStart }> {
   let reply: { value?: { root?: unknown; branch?: unknown; setup?: unknown } } | undefined;
   try {
-    reply = (await callNative("git.worktree.create", { cwd, idempotency_key: crypto.randomUUID() })) as typeof reply;
+    const key = crypto.randomUUID();
+    reply = (await (github
+      ? callNative("github.repos.checkout", { repo: github.repo, candidates: github.candidates, idempotency_key: key })
+      : callNative("git.worktree.create", { cwd, idempotency_key: key }))) as typeof reply;
   } catch (error) {
     // The session host's own words (`details.extra.message`: a base that names nothing, not a
     // repository) say more than the pane's generic failure.
@@ -124,6 +137,16 @@ export async function newWorktree(
     ...(ask ? { ask } : {}),
     ...(setup ? { setup } : {}),
   };
+}
+
+/// Clone a credential-free HTTPS remote via the local page host.
+export async function cloneRepository(callNative: Native, url: string): Promise<string> {
+  const reply = (await callNative("repo.clone", { url, idempotency_key: crypto.randomUUID() })) as
+    | { cwd?: unknown }
+    | undefined;
+  const cwd = reply?.cwd;
+  if (typeof cwd !== "string" || !cwd.startsWith("/")) throw new Error(translate("source.url.failed"));
+  return cwd;
 }
 
 /// A new chat in `folder`, a worktree New Worktree made, for a chat that started while it was being
