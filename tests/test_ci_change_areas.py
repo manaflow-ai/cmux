@@ -3200,9 +3200,9 @@ def test_trusted_router_stages_pbx_reader_only_from_base() -> None:
             (trusted / "scripts/ci").mkdir(parents=True)
             parser = repo / "scripts/ci/xcode_pbx.py"
             parser.parent.mkdir(parents=True, exist_ok=True)
-            (repo / "scripts/ci/router.py").write_text("# base router\\n")
+            (repo / "scripts/ci/router.py").write_text("# base router\n")
             if has_parser:
-                parser.write_text("# base parser\\n")
+                parser.write_text("# base parser\n")
 
             def git(*args: str) -> str:
                 return subprocess.check_output(["git", *args], cwd=repo, env=env, text=True).strip()
@@ -3210,11 +3210,11 @@ def test_trusted_router_stages_pbx_reader_only_from_base() -> None:
             git("add", ".")
             git("-c", "user.name=CI", "-c", "user.email=ci@example.test", "commit", "-qm", "base")
             base = git("rev-parse", "HEAD")
-            parser.write_text("# head parser\\n")
+            parser.write_text("# head parser\n")
             git("add", ".")
             git("-c", "user.name=CI", "-c", "user.email=ci@example.test", "commit", "-qm", "head")
             result = subprocess.run(
-                ["bash", "-eu", "-c", stage + '\\nprintf "%s" "$trusted_ok"'],
+                ["bash", "-eu", "-c", stage + '\nprintf "%s" "$trusted_ok"'],
                 cwd=repo, env={**env, "trusted_ok": "true", "trusted_base": base,
                                "trusted_root": str(trusted)},
                 check=True, capture_output=True, text=True,
@@ -3223,7 +3223,7 @@ def test_trusted_router_stages_pbx_reader_only_from_base() -> None:
             staged = trusted / "scripts/ci/xcode_pbx.py"
             assert staged.exists() == has_parser
             if has_parser:
-                assert staged.read_text() == "# base parser\\n"
+                assert staged.read_text() == "# base parser\n"
 
 
 def test_pbx_reader_only_change_is_routing_policy() -> None:
