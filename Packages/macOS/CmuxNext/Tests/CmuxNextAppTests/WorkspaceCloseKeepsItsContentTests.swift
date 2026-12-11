@@ -188,6 +188,24 @@ import Testing
         page.close(); through.close()
     }
 
+    /// At the hold's end the gone-tab watchers let a's tabs go while a is still in the window, before its teardown takes
+    /// it out. A chat page let go then is parked in the window with its drawn frame and kept for Reopen Closed. Let go
+    /// after the teardown (the watchers woke a turn later), it had left the window: an Undo brought it back with no frame
+    /// drawn though it counted as painted, so the window's hold ended at once and the reopened chat showed an empty body
+    /// for a few refreshes.
+    @Test func theHoldsEndLetsTheTabsGoBeforeTheTeardown() async throws {
+        let clock = ManualClock()
+        let fixture = try await Self.open(clock)
+        defer { fixture.close() }
+        let seen = Released(), watch = GoneTabWatch()
+        watch.track(fixture.tab, in: fixture.store) { [seen, content = fixture.shown.contentView] _ in seen.tabs.append(content.window != nil ? "in" : "out") }
+        try Self.closeA(fixture)
+        await Self.turns()
+        fixture.bPage.paint()
+        try await PinnedPageTests.until({ !seen.tabs.isEmpty }, report: { "the watcher never let the closed workspace's tab go" })
+        #expect(seen.tabs == ["in"], "the closed workspace's tab was let go after its teardown took it out of the window: \(seen.tabs)")
+    }
+
     /// Could break: Undo of the close during the hold brings a back (the daemon lists it again): its tab is listed once,
     /// and the hold's end lets nothing go and holds nothing.
     @Test func undoDuringTheHoldKeepsTheTabOnce() async throws {
