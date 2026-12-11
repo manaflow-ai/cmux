@@ -7,8 +7,9 @@
 //! Every cell counts, against the Mac's list after the read: rows missing that existed before the
 //! read and still exist (gaps), rows read twice (duplicates), rows out of the Mac's order (the rows
 //! off its longest in-order run), rows closed or holding older values (stale), and whether the list
-//! is the Mac's, row for row (mismatch), and whether the catch-up was `since_stale` (a batch past
-//! the delta ring) so the list was read again. The snapshot path must be zero in every cell; the control
+//! is the Mac's, row for row (mismatch), and whether the catch-up was `since_stale` so the list was
+//! read again (before the ring kept a held snapshot's cursor, every batch past its 256 ids was).
+//! The snapshot path must be zero in every cell, that count included; the control
 //! shows what the snapshot removes (the phone's old path also replays the events it received while
 //! it read, which this daemon-side control does not; the phone's own matrix covers that).
 //!
@@ -386,7 +387,6 @@ fn read_once(
         }
         break (first, joined);
     };
-    assert!(!writer.list_snapshots.holds(), "the snapshot went with its last page");
     let catch_up = run_on(
         &mac.mux,
         writer,
@@ -474,12 +474,20 @@ fn the_volatility_matrix_is_zero_on_the_snapshot_path() {
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(600);
+    // `CMUX_LIST_MATRIX_ROUNDS=0,1` runs only those changes (by their place in `Change::ALL`):
+    // a 3,500-workspace Mac takes minutes to build per cell, so the big matrix runs in parts.
+    let only: Option<Vec<usize>> = std::env::var("CMUX_LIST_MATRIX_ROUNDS")
+        .ok()
+        .map(|value| value.split(',').filter_map(|part| part.trim().parse().ok()).collect());
     let mut failures = Vec::new();
     let mut control_hits = 0;
     eprintln!(
         "LIST-MATRIX | change | point | path | pages | gaps | duplicates | order errors | stale | mismatch | read again after a stale catch-up |"
     );
     for (round, change) in Change::ALL.into_iter().enumerate() {
+        if only.as_ref().is_some_and(|rounds| !rounds.contains(&round)) {
+            continue;
+        }
         for point in Point::ALL {
             for snapshot in [false, true] {
                 // A fresh Mac for every cell: each starts from the same list.
@@ -506,6 +514,11 @@ fn the_volatility_matrix_is_zero_on_the_snapshot_path() {
                     cell.stale,
                     cell.mismatch
                 );
+                // A batch past the unpinned ring (500 closes, 500 renames, the mixed 2,000) is
+                // held for the snapshot's cursor: the catch-up answers it, the list is read once.
+                if snapshot && reread > 0 {
+                    failures.push(format!("{change:?} {point:?}: the list was read again"));
+                }
                 if snapshot && !cell.clean() {
                     eprintln!("LIST-MATRIX differs: {}", first_difference(&held, &now));
                     failures.push(format!("{change:?} {point:?}: {cell:?}"));
@@ -520,7 +533,10 @@ fn the_volatility_matrix_is_zero_on_the_snapshot_path() {
     eprintln!("LIST-MATRIX control cells with an error: {control_hits} of 24");
     assert!(failures.is_empty(), "snapshot cells not zero: {failures:#?}");
     // The control is a real control: live pages break under these changes.
-    assert!(control_hits > 0, "no change broke the live pages: the matrix tests nothing");
+    assert!(
+        control_hits > 0 || only.is_some(),
+        "no change broke the live pages: the matrix tests nothing"
+    );
 }
 
 /// A rig, not a check: serves a Mac of `CMUX_LIST_MATRIX_WORKSPACES` workspaces (default 3,000)
