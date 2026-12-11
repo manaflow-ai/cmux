@@ -65,7 +65,7 @@ impl Hub {
 pub(in crate::hub) const STOP_WAIT: std::time::Duration =
     std::time::Duration::from_secs(bg_run::GRACE.as_secs() * 2 + START_WAIT.as_secs());
 /// How often that wait looks at the lock.
-const STOP_LOOK: std::time::Duration = std::time::Duration::from_millis(50);
+const STOP_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// Whether the task's runner is surely gone: its lock is free or missing. A lock that cannot be
 /// probed proves nothing, so it never counts. Counts and lists ask the folder's look instead
@@ -86,14 +86,14 @@ pub(in crate::hub) fn bg_gone(dir: &std::path::Path, id: &str) -> bool {
 }
 
 /// Waits until the task's runner exited (nothing holds its lock), at most [`STOP_WAIT`]: a
-/// non-blocking look every [`STOP_LOOK`], so no thread or descriptor outlives the wait.
+/// non-blocking look every [`STOP_POLL_INTERVAL`], so no thread or descriptor outlives the wait.
 pub(in crate::hub) async fn bg_wait_gone(dir: &std::path::Path, id: &str) -> bool {
     let deadline = tokio::time::Instant::now() + STOP_WAIT;
     while !bg_gone(dir, id) {
         if tokio::time::Instant::now() >= deadline {
             return false;
         }
-        tokio::time::sleep(STOP_LOOK).await;
+        tokio::time::sleep(STOP_POLL_INTERVAL).await;
     }
     true
 }
