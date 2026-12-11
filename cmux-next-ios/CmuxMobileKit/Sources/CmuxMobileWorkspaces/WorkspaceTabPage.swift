@@ -25,6 +25,7 @@ struct WorkspaceTabPage: View {
     var body: some View {
         let _ = chatToggleOn
         let _ = ChatOpenTrace.count("body.tabPage")
+        let _ = Self.traceInputs(context)
         // The tab's own entry, not the workspace: a Mac publish re-runs the
         // page only when this tab changed.
         if tabID == WorkspaceTabsSource.screenSharingTabID {
@@ -47,6 +48,15 @@ struct WorkspaceTabPage: View {
                     source.remember(insets, pageSize: context.pageSize)
                 }
         }
+    }
+
+    /// The open bench: which of the page's inputs each run of its body saw (DEBUG and Demo builds).
+    private static func traceInputs(_ context: TabsKitContentContext) {
+        #if DEBUG
+        guard ChatOpenTrace.isOn else { return }
+        let insets = context.safeAreaInsets
+        ChatOpenTrace.count("tabPage.in top\(Int(insets.top)) bottom\(Int(insets.bottom)) h\(Int(context.pageSize.height)) active\(context.isActivePage ? 1 : 0) inter\(context.isInteractive ? 1 : 0)")
+        #endif
     }
 
     @ViewBuilder

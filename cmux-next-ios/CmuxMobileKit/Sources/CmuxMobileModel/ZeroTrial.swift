@@ -14,6 +14,8 @@ public enum ZeroTrial {
         ("chat.rowText", "picture"),
         ("chat.cellFit", "cell"),
         ("chat.roomEdge", "glide"),
+        ("chat.streamTail", "ahead"),
+        ("chat.streamEnd", "ahead"),
     ]
 
     static let appliedKey = "cmuxMobile.zeroTrial.applied"
