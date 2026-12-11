@@ -23,13 +23,12 @@ use acpmux::server::{Origin, serve_connection_with};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::Mutex;
 use std::time::Duration;
-use tokio::sync::mpsc;
+use tokio::sync::{Mutex, mpsc};
 
 const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
 
-static ROUTES_TEST_LOCK: Mutex<()> = Mutex::new(());
+static ROUTES_TEST_LOCK: Mutex<()> = Mutex::const_new(());
 
 fn scratch() -> daemon_env::Scratch {
     let root = daemon_env::Scratch::new("acpmux-routes");
@@ -141,7 +140,7 @@ fn hub(root: &Path) -> Arc<Hub> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_chat_switches_from_proxy_a_to_proxy_b_without_a_restart() {
-    let _lock = ROUTES_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let _lock = ROUTES_TEST_LOCK.lock().await;
     let scratch = scratch();
     let root = scratch.path();
     // SAFETY: ROUTES_TEST_LOCK serializes the process-wide environment used by these tests.
@@ -465,13 +464,12 @@ notes = "The work account"
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_fork_uses_the_account_selected_after_a_429() {
-    let _lock = ROUTES_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let _lock = ROUTES_TEST_LOCK.lock().await;
     let scratch = scratch();
     let root = scratch.path();
     unsafe {
         std::env::set_var("ACPMUX_HOME", root.join("home"));
         std::env::set_var("ROUTES_TEST_KEY", "zzroutekey");
-        std::env::remove_var("FAKE_RATE_LIMIT_FILE");
     }
     let hub = hub(root);
     let mut local = client(&hub, Origin::Local);
@@ -500,24 +498,15 @@ async fn a_fork_uses_the_account_selected_after_a_429() {
         "ANTHROPIC_BASE_URL=http://127.0.0.1:9/a"
     );
 
-    let rate_limit = root.join("rate-limit");
-    std::fs::write(&rate_limit, b"429").unwrap();
-    unsafe {
-        std::env::set_var("FAKE_RATE_LIMIT_FILE", &rate_limit);
-    }
     let (failed, _) = local
         .call_text(
             "session/prompt",
-            json!({"sessionId": parent, "prompt": [{"type": "text", "text": "429"}]}),
+            json!({"sessionId": parent, "prompt": [{"type": "text", "text": "rate-fail-n:1:API Error: Request rejected (429) · This request would exceed your account's rate limit"}]}),
         )
         .await;
     assert!(failed["error"]["message"].as_str().unwrap_or("").contains("429"), "{failed}");
 
     local.ok("_acpmux/chat/route.set", json!({"sessionId": parent, "routeId": "proxy-b"})).await;
-    std::fs::remove_file(&rate_limit).unwrap();
-    unsafe {
-        std::env::remove_var("FAKE_RATE_LIMIT_FILE");
-    }
 
     let child = local
         .ok("session/fork", json!({"sessionId": parent, "cwd": std::env::temp_dir()}))
