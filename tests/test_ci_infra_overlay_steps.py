@@ -155,10 +155,11 @@ jobs:
                      "      - run: scripts")
         self.assertEqual(findings("w.yml", laid, {"scripts/ci"}), [])
 
-    def test_router_and_dispatch_download_one_overlay_per_step(self) -> None:
+    def test_workflows_download_one_overlay_per_step(self) -> None:
         # The router and its compile-preflight callee can both upload in one run.
         # A wildcard can extract both archives into the same directory concurrently.
-        callers = ("pr-router", "ios-fast-verdict-dispatch", "cmux-next-compile-preflight")
+        callers = ("pr-router", "ios-fast-verdict-dispatch", "cmux-next-compile-preflight",
+                   "cmux-next-pr-pipeline-linux-batch")
         pipeline = "./.github/workflows/pr-pipeline.yml"
 
         for workflow in (*callers, "pr-pipeline"):
