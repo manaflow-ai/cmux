@@ -757,7 +757,14 @@ jobs:
           # Why: docs/ci/nightly-workflow-notes/fail-echo-warning-1-this-job-runs-its-in-tree-sc.md
           fail() { echo "::warning::$1: this job runs its in-tree scripts/ci"; exit 0; }
           work=$(mktemp -d "$RUNNER_TEMP/ci-infra.XXXXXXXX") || fail "no room for the cmux-infra tree"
-          trap 'rm -rf "$work"' EXIT
+          # Why: docs/ci/nightly-workflow-notes/2026-12-11-ci-infra-overlay-cleanup-waits.md
+          cleanup() {
+            local rc=$? i
+            for i in 1 2 3 4 5 6 7 8 9 10; do rm -rf "$work" 2>/dev/null && exit "$rc"; sleep 1; done
+            echo "::warning::cmux-infra overlay: $work still written to 10 s after the step; the runner's temp sweep removes it"
+            exit "$rc"
+          }
+          trap cleanup EXIT
           # Why: docs/ci/nightly-workflow-notes/find-github-workspace-maxdepth-4-type-d-path-scr.md
           find "$GITHUB_WORKSPACE" -maxdepth 4 -type d -path '*/scripts/ci' -not -path '*/node_modules/*' -prune \
             > "$work/checkouts" || fail "could not find cmux checkouts for the CI script overlay"
@@ -767,7 +774,7 @@ jobs:
           fi
           # Why: docs/ci/nightly-workflow-notes/t-work-tree.md
           t="$work/tree"
-          g() { git -C "$t" -c http.extraheader= -c http.lowSpeedLimit=1 -c http.lowSpeedTime=40 "$@"; }
+          g() { git -C "$t" -c http.extraheader= -c gc.auto=0 -c maintenance.auto=false -c http.lowSpeedLimit=1 -c http.lowSpeedTime=40 "$@"; }
           git init -q "$t" && g remote add origin https://github.com/manaflow-ai/cmux.git \
             && g sparse-checkout set --no-cone /scripts/ci/ /.cmux-infra-sha || fail "no room for the cmux-infra tree"
           # Why: docs/ci/nightly-workflow-notes/what-manaflow-ai-cmux-ref-credential-none-an-ano.md
@@ -794,7 +801,7 @@ jobs:
           fi
           while [ -z "$got" ] && [ "$try" -lt 2 ]; do
             try=$((try + 1))
-            if perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 50 git -C "$t" -c http.extraheader= fetch -q --no-tags --depth=1 \
+            if perl -e '$t=shift; defined($p=fork) or die "fork $!"; if(!$p){setpgrp; exec @ARGV or die "exec $ARGV[0] $!\n"} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 50 git -C "$t" -c http.extraheader= -c gc.auto=0 -c maintenance.auto=false fetch -q --no-tags --depth=1 \
               --filter=blob:none origin "$ref" 2> "$work/fetch.err" && g checkout -q --detach FETCH_HEAD; then
               got=git; break
             fi
