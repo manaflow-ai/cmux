@@ -19,19 +19,28 @@ final class AccountSignOutUITests: XCTestCase {
 
     @MainActor
     func testAccountPageSignsOutWithTheSettingsConfirmation() throws {
+        // The Account page in both looks first, before any check, so a build without the row
+        // still leaves both frames.
+        for look in ["light", "dark"] {
+            let app = launch(look, page: "account")
+            let delete = app.buttons["settings.deleteAccount"]
+            XCTAssertTrue(delete.waitForExistence(timeout: 40), "\(look): Settings > Account shows Delete Account\n\(app.debugDescription)")
+            for _ in 0..<6 where !delete.isHittable { app.windows.firstMatch.swipeUp(velocity: .slow) }
+            capture("account", look)
+            app.terminate()
+        }
         for look in ["light", "dark"] {
             let app = launch(look, page: "account")
             defer { app.terminate() }
             XCTAssertTrue(app.navigationBars["Account"].waitForExistence(timeout: 40), "\(look): Settings > Account\n\(app.debugDescription)")
             let delete = app.buttons["settings.deleteAccount"]
             XCTAssertTrue(delete.waitForExistence(timeout: 30), "\(look): Account shows Delete Account")
+            for _ in 0..<6 where !delete.isHittable { app.windows.firstMatch.swipeUp(velocity: .slow) }
             let signOut = app.buttons["settings.logout"]
             XCTAssertTrue(signOut.waitForExistence(timeout: 10), "\(look): Account shows Sign out\n\(app.debugDescription)")
-            for _ in 0..<6 where !(signOut.isHittable && delete.isHittable) { app.windows.firstMatch.swipeUp(velocity: .slow) }
             XCTAssertTrue(signOut.isHittable, "\(look): Sign out on Account can be tapped")
             XCTAssertLessThan(signOut.frame.maxY, delete.frame.minY, "\(look): Sign out sits above Delete Account")
             XCTAssertTrue(signOut.label.contains("Sign out"), "\(look): the row reads Sign out, not \(signOut.label)")
-            capture("account", look)
 
             // Cancel keeps the account.
             signOut.tap()
