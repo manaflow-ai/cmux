@@ -640,6 +640,11 @@ fn acpmux_restarting(
     (path, seen)
 }
 
+/// The daemon's own link to `socket`.
+fn own(socket: &std::path::Path) -> AcpmuxSocket {
+    AcpmuxSocket::local(socket.to_path_buf())
+}
+
 fn creates(seen: &Mutex<Vec<(String, Option<String>)>>) -> Vec<Option<String>> {
     seen.lock()
         .unwrap()
@@ -660,7 +665,7 @@ fn a_create_acpmux_closed_under_is_sent_again_with_its_key() {
     let mut link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
     let new = json!({"cwd": "/w", "mcpServers": [], "_meta": {"acpmux": {}}});
     let until = Instant::now() + Duration::from_secs(30);
-    let created = create_session(&socket, &mut link, new, until).expect("created");
+    let created = create_session(&own(&socket), &mut link, new, until).expect("created");
     assert_eq!(created, json!({"sessionId": "s1"}));
     let keys = creates(&seen);
     assert_eq!(keys.len(), 2, "{keys:?}");
@@ -677,7 +682,7 @@ fn a_create_without_create_keys_is_not_sent_again() {
     let mut link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
     let new = json!({"cwd": "/w", "mcpServers": [], "_meta": {"acpmux": {}}});
     let until = Instant::now() + Duration::from_secs(30);
-    let created = create_session(&socket, &mut link, new, until);
+    let created = create_session(&own(&socket), &mut link, new, until);
     assert_eq!(created, Err(LinkError::Closed));
     assert_eq!(creates(&seen), vec![None]);
     let _ = std::fs::remove_file(&socket);
@@ -690,7 +695,7 @@ fn a_check_acpmux_closed_under_is_asked_again() {
     let (socket, seen) = restarting_acpmux(json!([]), "_acpmux/web_modes", 1);
     let mut link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
     let until = Instant::now() + Duration::from_secs(30);
-    let table = ask_again(&socket, &mut link, until, "_acpmux/web_modes", json!({}));
+    let table = ask_again(&own(&socket), &mut link, until, "_acpmux/web_modes", json!({}));
     assert_eq!(table, Ok(json!({"ok": true})));
     let asked = seen.lock().unwrap().iter().filter(|(m, _)| m == "_acpmux/web_modes").count();
     assert_eq!(asked, 2);
@@ -706,7 +711,7 @@ fn a_create_acpmux_stop_answered_restarting_is_sent_again_with_its_key() {
     let mut link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
     let new = json!({"cwd": "/w", "mcpServers": [], "_meta": {"acpmux": {}}});
     let until = Instant::now() + Duration::from_secs(30);
-    let created = create_session(&socket, &mut link, new, until).expect("created");
+    let created = create_session(&own(&socket), &mut link, new, until).expect("created");
     assert_eq!(created, json!({"sessionId": "s1"}));
     let keys = creates(&seen);
     assert_eq!(keys.len(), 2, "{keys:?}");
@@ -722,7 +727,7 @@ fn a_create_stop_answered_restarting_without_keys_is_not_sent_again() {
     let mut link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
     let new = json!({"cwd": "/w", "mcpServers": [], "_meta": {"acpmux": {}}});
     let until = Instant::now() + Duration::from_secs(30);
-    let created = create_session(&socket, &mut link, new, until);
+    let created = create_session(&own(&socket), &mut link, new, until);
     assert!(matches!(created, Err(LinkError::Rpc(..))), "{created:?}");
     assert_eq!(creates(&seen), vec![None]);
     let _ = std::fs::remove_file(&socket);
@@ -734,7 +739,7 @@ fn a_check_stop_answered_restarting_is_asked_again() {
     let (socket, seen) = acpmux_restarting(json!([]), "_acpmux/web_modes", 1, true);
     let mut link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
     let until = Instant::now() + Duration::from_secs(30);
-    let table = ask_again(&socket, &mut link, until, "_acpmux/web_modes", json!({}));
+    let table = ask_again(&own(&socket), &mut link, until, "_acpmux/web_modes", json!({}));
     assert_eq!(table, Ok(json!({"ok": true})));
     let asked = seen.lock().unwrap().iter().filter(|(m, _)| m == "_acpmux/web_modes").count();
     assert_eq!(asked, 2);
