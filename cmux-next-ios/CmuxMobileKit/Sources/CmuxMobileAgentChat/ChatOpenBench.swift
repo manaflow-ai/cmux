@@ -1,6 +1,7 @@
 // DEBUG and Demo builds only (compiled out of Release): what the main thread does while a chat opens.
 #if DEBUG && os(iOS)
 import CmuxMobileDesign
+import CmuxMobileModel
 import Darwin
 import Foundation
 import QuartzCore
@@ -56,6 +57,19 @@ public final class ChatOpenBench: NSObject {
     /// `CMUX_MOBILE_CHAT_OPEN_BENCH_STRAIGHT=1`: the first open starts at once, as a launch that
     /// restores into a chat does: no wait for the launch or the warm-up, whose line comes last.
     private let straight: Bool
+    /// `CMUX_MOBILE_CHAT_OPEN_BENCH_MEM=S`: after each chat is left, once the main thread is quiet
+    /// and S seconds later (the same wait every time), one `CHATOPEN mem {json}` line: the app's
+    /// footprint, its malloc heap, and how many of the chat's own objects are alive (`LiveCount`).
+    private let memSeconds: Double
+    /// `CMUX_MOBILE_CHAT_OPEN_BENCH_ONE=1`: every cycle opens the first chat (the `other` step, the second).
+    private let one: Bool
+    /// `CMUX_MOBILE_CHAT_OPEN_BENCH_AFTER=step;step`: after the last cycle, each with its own `mem`
+    /// line: `warning` (a memory warning; the bench waits for one from outside, `CHATOPEN await
+    /// warning`, and posts its own if none comes), `restN` (N seconds on the Workspaces list),
+    /// `other` (the second chat opened and left), `reopen` (the first again), `background` (waits
+    /// for the app to be sent to the background and brought back, `CHATOPEN await background`).
+    private let after: [String]
+    private var warned = false
     private weak var navigation: UINavigationController?
     private weak var pushed: UIView?
     private var push: [[Double]] = []
@@ -82,6 +96,9 @@ public final class ChatOpenBench: NSObject {
         under = (environment["CMUX_MOBILE_CHAT_OPEN_BENCH_UNDER"] ?? "").split(separator: ";").map(String.init)
         probesPush = environment["CMUX_MOBILE_CHAT_OPEN_BENCH_PUSH"] == "1"
         straight = environment["CMUX_MOBILE_CHAT_OPEN_BENCH_STRAIGHT"] == "1"
+        memSeconds = Double(environment["CMUX_MOBILE_CHAT_OPEN_BENCH_MEM"] ?? "") ?? 0
+        one = environment["CMUX_MOBILE_CHAT_OPEN_BENCH_ONE"] == "1"
+        after = (environment["CMUX_MOBILE_CHAT_OPEN_BENCH_AFTER"] ?? "").split(separator: ";").map(String.init)
         super.init()
         if let first = logPaths.first { FileManager.default.createFile(atPath: first, contents: Data()) }
     }
@@ -93,6 +110,7 @@ public final class ChatOpenBench: NSObject {
         center.addObserver(self, selector: #selector(perfEvent(_:)), name: ChatPerfSignal.eventName, object: nil)
         center.addObserver(self, selector: #selector(keyboard(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
         center.addObserver(self, selector: #selector(keyboard(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
+        center.addObserver(self, selector: #selector(memoryWarning(_:)), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         link.add(to: .main, forMode: .common)
         self.link = link
@@ -108,7 +126,7 @@ public final class ChatOpenBench: NSObject {
         for cycle in 0..<Self.cycles {
             var before = await quiet()
             var name: String?
-            await measure(seconds: openSeconds) { name = self.open(cycle) }
+            await measure(seconds: openSeconds) { name = self.open(self.one ? 0 : cycle) }
             guard let name else {
                 emit("error no chat to open (CMUX_MOBILE_STRESS_MOCK unset?)")
                 break
@@ -134,7 +152,9 @@ public final class ChatOpenBench: NSObject {
             before = await quiet()
             await measure(seconds: 1.2) { self.close() }
             report("close", base, before)
+            if memSeconds > 0 { await mem("pop", cycle) }
         }
+        for step in after { await runAfter(step) }
         if ChatReopenKeep.isOn {
             // What the kept page holds: the app's footprint before and after it is let go.
             _ = await quiet()
@@ -158,9 +178,72 @@ public final class ChatOpenBench: NSObject {
         emit("done")
     }
 
+    /// The app's memory once a chat was left: after the main thread went quiet and `memSeconds`
+    /// more (the same wait every time). The footprint, the malloc heap (a footprint that grows
+    /// while the heap in use stays is not the heap's objects), the instances alive and ever made
+    /// of the chat's own classes, and the turns each store alive holds.
+    private func mem(_ step: String, _ cycle: Int) async {
+        let before = await quiet()
+        try? await Task.sleep(for: .seconds(memSeconds > 0 ? memSeconds : 2))
+        let heap = LiveCount.heap
+        var out: [String: Any] = ["step": step, "cycle": cycle, "quiet": before, "footMB": Self.round(ChatOpenWarmUp.footprintMB),
+                                  "heapMB": Self.round(heap.inUseMB), "heapHeldMB": Self.round(heap.heldMB), "blocks": heap.blocks,
+                                  "live": LiveCount.counts, "made": LiveCount.totals, "planted": LiveCount.plantedCount]
+        out["stores"] = AgentChatStore.debugLive.allObjects.map { $0.turns.count }.sorted()
+        if ChatReopenKeep.isOn { out["keep"] = ChatReopenKeep.shared.counts }
+        emit("mem " + Self.line(out))
+    }
+
+    @objc private func memoryWarning(_ note: Notification) { warned = true }
+
+    /// One step after the last cycle and its `mem` line: what frees what the reopens left.
+    private func runAfter(_ step: String) async {
+        let app = UIApplication.shared
+        func wait(_ seconds: Double, until done: () -> Bool) async {
+            let start = CACurrentMediaTime()
+            while !done(), CACurrentMediaTime() - start < seconds { try? await Task.sleep(for: .milliseconds(100)) }
+        }
+        switch step {
+        case "warning":
+            warned = false
+            emit("await warning")
+            await wait(90) { warned }
+            let how = warned ? "system" : "posted"
+            if !warned { NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: app) }
+            await mem("warning-" + how, Self.cycles)
+        case "background":
+            emit("await background")
+            await wait(180) { app.applicationState == .background }
+            let left = app.applicationState == .background
+            if left { await wait(600) { app.applicationState == .active } }
+            await mem(left ? "background" : "background-missed", Self.cycles)
+        case "other", "reopen":
+            var name: String?
+            var before = await quiet()
+            await measure(seconds: openSeconds) { name = self.open(step == "other" ? 1 : 0) }
+            let base: [String: Any] = ["cycle": Self.cycles, "chat": name ?? "-", "cold": name.map { seen.insert($0).inserted } ?? false, "step": step]
+            report("open", base, before)
+            before = await quiet()
+            await measure(seconds: 1.2) { self.close() }
+            report("close", base, before)
+            await mem(step, Self.cycles)
+        default:
+            guard step.hasPrefix("rest"), let seconds = Double(step.dropFirst(4)) else {
+                emit("error unknown step \(step)")
+                return
+            }
+            try? await Task.sleep(for: .seconds(seconds))
+            await mem(step, Self.cycles)
+        }
+    }
+
     /// What the launch made ready for the first open, and what that cost.
     private func emitWarm(_ waitStart: CFTimeInterval) {
         var warm: [String: Any] = ChatOpenWarmUp.report.mapValues(Self.round)
+        // The switches this launch runs with, as the app reads them (the arm, read back), and the trial's gauge.
+        warm["switches"] = UserDefaults.standard.dictionaryRepresentation()
+            .filter { $0.key.hasPrefix("devswitch.") || $0.key == "cmuxMobile.zeroTrial.applied" }.mapValues { "\($0)" }
+        warm["zeroFixes"] = ZeroTrial.fixesOn()
         warm["mode"] = ChatOpenWarmUp.mode.rawValue
         warm["done"] = ChatOpenWarmUp.isDone
         warm["waitedMs"] = Self.round((CACurrentMediaTime() - waitStart) * 1000)

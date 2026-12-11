@@ -24,6 +24,9 @@ let tabsLog = Logger(subsystem: "dev.cmux.mobile", category: "tabs")
 @MainActor
 @Observable
 public final class WorkspaceTabsSource: TabsDataSource {
+    #if DEBUG
+    private let liveToken = LiveCount.Token("WorkspaceTabsSource")
+    #endif
     public let workspaceID: String
     /// The tab chosen on this screen. When it disappears (a new workspace
     /// whose placeholder tab became the Mac's real tab), the active tab

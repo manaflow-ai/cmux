@@ -76,6 +76,9 @@ final class RestingStackMemory {
 @MainActor
 @Observable
 public final class AgentChatSurface {
+    #if DEBUG
+    private let liveToken = LiveCount.Token("AgentChatSurface")
+    #endif
     public var text = "" {
         didSet { if text != oldValue { onTextChange?(text) } }
     }

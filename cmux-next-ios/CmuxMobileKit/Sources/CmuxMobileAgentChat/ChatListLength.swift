@@ -71,6 +71,9 @@ enum ChatIndicatorMode: String {
 /// (`AgentSessionSource.earlierShare`), once, and counted down as pages are read.
 @MainActor
 final class ChatListLength {
+    #if DEBUG
+    private let liveToken = LiveCount.Token("ChatListLength")
+    #endif
     static let switchName = ChatIndicatorMode.switchName
 
     /// `chat.roomEdge` at `glide` (`CMUX_MOBILE_CHAT_ROOM_EDGE` says it for one launch): a pull past

@@ -29,6 +29,9 @@ struct ChatNativeActions {
 /// it never sizes itself (its height came with the layout) and reuses its views.
 @MainActor
 final class ChatNativeRowCell: UICollectionViewCell {
+    #if DEBUG
+    private let liveToken = LiveCount.Token("ChatNativeRowCell")
+    #endif
     private var layout: ChatNativeLayout?
     /// The row's revision and disclosures this cell draws (set when configured): what its
     /// measurements are of, as a SwiftUI row's (`ChatRowCell.shown`). Without it the layout kept
@@ -564,6 +567,9 @@ final class ChatNativeRowCell: UICollectionViewCell {
 /// with a trailing fade while more is off screen, and "Show all N lines" over a fade when capped.
 @MainActor
 final class ChatCodeCardView: UIView, UIScrollViewDelegate {
+    #if DEBUG
+    private let liveToken = LiveCount.Token("ChatCodeCardView")
+    #endif
     private let glyph = UIImageView()
     private let title = UILabel()
     private let copy = UIButton(type: .system)

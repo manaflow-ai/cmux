@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 import CmuxMobileModel
 import QuartzCore
 import SwiftUI
@@ -149,6 +150,9 @@ enum ChatPerfSignal {
 ///   on the main thread, a few milliseconds per frame.
 @MainActor
 final class ChatSteadyHeights {
+    #if DEBUG
+    private let liveToken = LiveCount.Token("ChatSteadyHeights")
+    #endif
     /// What a height was measured for: the row's content revision and its disclosures.
     struct State: Equatable {
         var revision: Int

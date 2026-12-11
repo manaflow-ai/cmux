@@ -221,6 +221,9 @@ public struct QueuedPrompt: Hashable, Sendable, Identifiable {
 @MainActor
 @Observable
 public final class AgentChatStore {
+    #if DEBUG
+    private let liveToken = LiveCount.Token("AgentChatStore")
+    #endif
     public let source: any AgentSessionSource
     public private(set) var summary: AgentSessionSummary
     public private(set) var turns: [AgentTurn] = []
@@ -447,6 +450,11 @@ public final class AgentChatStore {
         linkGrace.update(down: summary.status == .disconnected)
     }
 
+    #if DEBUG
+    /// The stores alive now (the open bench's `mem` line: how many there are and the turns each holds).
+    static let debugLive = NSHashTable<AgentChatStore>.weakObjects()
+    #endif
+
     public init(source: any AgentSessionSource, quietStatus: QuietStatusGate = QuietStatusGate(),
                 linkGrace: QuietStatusGate = QuietStatusGate(delay: LinkNoticeGrace.delay)) {
         self.source = source
@@ -457,6 +465,9 @@ public final class AgentChatStore {
         self.linkGrace = linkGrace
         quietStatus.update(down: source.summary.status == .disconnected || source.loadsHistory)
         linkGrace.update(down: source.summary.status == .disconnected)
+        #if DEBUG
+        Self.debugLive.add(self)
+        #endif
         let openMark = ChatOpenTrace.mark()
         let (held, stream) = source.openEvents()
         // What the source holds now (a reopened chat's kept turns) is applied here, so the
@@ -2966,6 +2977,9 @@ extension AgentChatStore {
 /// another store or goes away), and the rule for when a person reads a chat.
 @MainActor
 final class ChatReader {
+    #if DEBUG
+    private let liveToken = LiveCount.Token("ChatReader")
+    #endif
     private weak var store: AgentChatStore?
 
     /// A person reads the chat: its view is on screen and is the page they look at (not a

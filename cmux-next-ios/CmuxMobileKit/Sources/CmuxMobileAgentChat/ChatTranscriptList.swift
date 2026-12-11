@@ -16,6 +16,9 @@ import UIKit
 /// re-sums only the rows below the one that grew.
 @MainActor
 final class ChatTranscriptLayout: UICollectionViewLayout {
+    #if DEBUG
+    private let liveToken = LiveCount.Token("ChatTranscriptLayout")
+    #endif
     struct Item: Equatable {
         var id: String
         var revision: Int
@@ -631,6 +634,9 @@ final class ChatRowAttributes: UICollectionViewLayoutAttributes {
 /// changed the content height).
 @MainActor
 final class ChatTranscriptCollectionView: UICollectionView {
+    #if DEBUG
+    private let liveToken = LiveCount.Token("ChatTranscriptCollectionView")
+    #endif
     var didLayout: (() -> Void)?
     /// The content is about to take a new height (before UIKit clamps the offset to it): a following
     /// transcript keeps its offset in range there (`ChatTranscriptController`).
@@ -776,6 +782,9 @@ final class ChatTranscriptCollectionView: UICollectionView {
 /// A transcript row's cell: SwiftUI content (`ChatRowView`) that measures its own height.
 @MainActor
 final class ChatRowCell: UICollectionViewCell {
+    #if DEBUG
+    private let liveToken = LiveCount.Token("ChatRowCell")
+    #endif
     /// The row's revision and disclosures this cell draws (set when configured): what its
     /// measurements are of.
     var shown: ChatRowAttributes.Shown?
@@ -933,6 +942,9 @@ enum ChatRowCost {
 /// only the rows whose content changed (the streaming block, a finished tool call).
 @MainActor
 final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollectionViewDataSourcePrefetching {
+    #if DEBUG
+    private let liveToken = LiveCount.Token("ChatTranscriptList")
+    #endif
     let collectionView: ChatTranscriptCollectionView
     let layout: ChatTranscriptLayout
     private(set) var store: AgentChatStore
@@ -1153,6 +1165,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             return hosted.dequeue(view, indexPath, id)
         }
         super.init()
+        #if DEBUG
+        // `CMUX_MOBILE_LIVE_PLANT=ChatTranscriptList`: a list that is never freed, on purpose (the open bench's `mem` line must show it).
+        LiveCount.plant("ChatTranscriptList", self)
+        #endif
         lookup.showAll = { [weak self] id in self?.showAll(id) }
         // More of the streaming answer is shown: the same reload a store change makes (none while held).
         pace?.onReveal = { [weak self] in
@@ -4028,6 +4044,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 /// One SwiftUI cell registration per row kind (separate reuse pools).
 @MainActor
 final class ChatHostedRegistrations {
+    #if DEBUG
+    private let liveToken = LiveCount.Token("ChatHostedRegistrations")
+    #endif
     private var registrations: [String: UICollectionView.CellRegistration<ChatRowCell, String>] = [:]
     private let fallback: UICollectionView.CellRegistration<ChatRowCell, String>
     /// Native cells, one reuse pool per kind: a reused cell already has the views its kind draws.
@@ -4070,6 +4089,9 @@ final class ChatHostedRegistrations {
 /// The rows by id and their environment, read by the cell registration.
 @MainActor
 final class ChatRowLookup {
+    #if DEBUG
+    private let liveToken = LiveCount.Token("ChatRowLookup")
+    #endif
     var rows: [String: ChatRow] = [:]
     var revisions = ChatRowRevisions()
     var context: ChatRowContext

@@ -55,6 +55,9 @@ protocol ChatTranscriptScrolling: AnyObject {
 /// instead (user report, iOS 27 device).
 @MainActor
 final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, ChatTranscriptScrolling {
+    #if DEBUG
+    private let liveToken = LiveCount.Token("ChatTranscriptController")
+    #endif
     let placement: ChatDockPlacement
     let surface: AgentChatSurface
     var topInset: CGFloat? { didSet { if oldValue != topInset { view.setNeedsLayout() } } }

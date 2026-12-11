@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 import CmuxMobileModel
 import QuartzCore
 import UIKit
@@ -213,6 +214,9 @@ struct ChatTextPicture: @unchecked Sendable {
 /// changed) it draws the same picture on the spot, so a row is never blank.
 @MainActor
 final class ChatPictureLabel: UILabel {
+    #if DEBUG
+    private let liveToken = LiveCount.Token("ChatPictureLabel")
+    #endif
     /// The picture, on its own layer: its frame is the picture's, whatever layers the label keeps.
     private let shown = CALayer()
     private var ref: ChatRowPictures.Ref?
@@ -525,6 +529,9 @@ enum ChatTextProbe {
 /// state and look, one picture per text run in `ChatNativeLayout.pictureTexts`' order.
 @MainActor
 final class ChatRowPictures {
+    #if DEBUG
+    private let liveToken = LiveCount.Token("ChatRowPictures")
+    #endif
     struct Key: Hashable, Sendable {
         var id: String
         var revision: Int

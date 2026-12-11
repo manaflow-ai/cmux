@@ -548,6 +548,9 @@ struct WorkspaceGridTitle: View {
 /// (not observable): building the source here is never a change to observe.
 @MainActor
 final class SourceHolder {
+    #if DEBUG
+    private let liveToken = LiveCount.Token("SourceHolder")
+    #endif
     private var built: WorkspaceTabsSource?
 
     func source(_ make: () -> WorkspaceTabsSource) -> WorkspaceTabsSource {

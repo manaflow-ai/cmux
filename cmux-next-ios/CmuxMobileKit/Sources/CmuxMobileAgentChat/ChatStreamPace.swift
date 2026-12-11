@@ -17,6 +17,9 @@ import UIKit
 /// tool call, has its answer's rest out within ``drain``, the items after it waiting until then.
 @MainActor
 final class ChatStreamPace {
+    #if DEBUG
+    private let liveToken = LiveCount.Token("ChatStreamPace")
+    #endif
     static let switchName = "chat.pace"
     /// How far behind the stream the shown text aims to be, in seconds.
     static let lag = 0.6

@@ -490,6 +490,9 @@ enum ChatInlineText {
 /// screen before its batch lands is laid out on the spot.
 @MainActor
 final class ChatNativeLayouts {
+    #if DEBUG
+    private let liveToken = LiveCount.Token("ChatNativeLayouts")
+    #endif
     struct Job: Sendable {
         var id: String
         var revision: Int

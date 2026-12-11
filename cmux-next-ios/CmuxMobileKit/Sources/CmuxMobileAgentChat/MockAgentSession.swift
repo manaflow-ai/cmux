@@ -1,6 +1,7 @@
 // DEBUG and Demo builds only: mock content is never compiled into Production.
 #if DEBUG
 import CmuxAgentQuestion
+import CmuxMobileDesign
 import CmuxMobileModel
 import Foundation
 
@@ -11,6 +12,9 @@ import Foundation
 /// Timing goes through an injected `sleep` so tests can run it instantly.
 @MainActor
 public final class MockAgentSession: AgentSessionSource {
+    #if DEBUG
+    private let liveToken = LiveCount.Token("MockAgentSession")
+    #endif
     public let summary: AgentSessionSummary
     let sleep: @Sendable (Duration) async throws -> Void
     private var continuation: AsyncStream<AgentSessionEvent>.Continuation?

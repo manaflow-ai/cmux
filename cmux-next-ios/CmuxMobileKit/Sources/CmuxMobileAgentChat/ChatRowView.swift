@@ -12,6 +12,9 @@ import UIKit
 /// environment the old single-view transcript set on its rows.
 @MainActor
 final class ChatRowContext {
+    #if DEBUG
+    private let liveToken = LiveCount.Token("ChatRowContext")
+    #endif
     let store: AgentChatStore
     let surface: AgentChatSurface
     /// The turns the transcript shows (the store's, or a subagent's transcript).

@@ -1,4 +1,5 @@
 import CmuxAgentQuestion
+import CmuxMobileDesign
 import CmuxMobileDiff
 import CmuxMobileMarkdown
 import CmuxMobileModel
@@ -137,6 +138,9 @@ struct ChatTurnRows: Sendable {
 /// and re-parses one or two blocks; every other turn is a comparison.
 @MainActor
 final class ChatTranscriptBuilder {
+    #if DEBUG
+    private let liveToken = LiveCount.Token("ChatTranscriptBuilder")
+    #endif
     private struct Memo {
         var turn: AgentTurn
         var context: ChatTurnContext
