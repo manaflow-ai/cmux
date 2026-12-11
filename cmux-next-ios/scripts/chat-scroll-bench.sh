@@ -195,7 +195,7 @@ while :; do
   fi
   grep -q '^CHATBENCH done' < <(printf '%s\n' "$lines") && break
   # The app's own crash line (`ChatScrollBench.logCrashes`): nothing more comes.
-  if grep -q '^CHATBENCH {"crash"' < <(printf '%s\n' "$lines"); then
+  if grep -q '^CHATBENCH {.*"crash":"NS' < <(printf '%s\n' "$lines"); then
     echo "chat-scroll-bench: the app crashed ($seen lines came)" >&2
     lines="$lines"$'\nTIMEOUT'
     break

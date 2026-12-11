@@ -4743,7 +4743,9 @@ final class ChatHostedRegistrations {
             reuses[reuse] = pool
             ChatScrollBench.say("{\"poolReuse\":{\"pool\":\"\(pool)\",\"reuse\":\"\(reuse)\"}}")
         }
-        if reconfiguring.contains(id), let was = stamp(of: cell), was.id != id {
+        let reconfigured = inReconfigure
+        inReconfigure = false
+        if reconfigured, reconfiguring.contains(id), let was = stamp(of: cell), was.id != id {
             others += 1
             ChatPerfSignal.count("chat.poolOtherRow")
             if others <= 60 {
@@ -4767,6 +4769,8 @@ final class ChatHostedRegistrations {
     /// Where each cell's last dequeue came from (`note`), and the clock its `t=` counts from.
     private let madeAt = NSMapTable<UICollectionViewCell, NSString>.weakToStrongObjects()
     private static let started = CACurrentMediaTime()
+    /// The provider's running call came from the collection view's reconfigure (`probe`), read after the dequeue (`note`).
+    private var inReconfigure = false
     private let censusSaid = NSMapTable<UICollectionViewCell, NSString>.weakToStrongObjects()
     private let unlistedSince = NSMapTable<UICollectionViewCell, NSNumber>.weakToStrongObjects()
     private var censusLines = 0
@@ -4806,6 +4810,16 @@ final class ChatHostedRegistrations {
 
     private func probe(_ view: UICollectionView, _ indexPath: IndexPath, _ id: String, _ pool: String) -> String {
         guard Self.probes > 0, reconfiguring.contains(id) else { return pool }
+        // Only the collection view's own reconfigure hands an existing cell back. While an apply puts rows in
+        // or takes rows out, the provider is also asked for a NEW cell for a row coming into view, and any
+        // registration is right for that one: the cell at its path then is still the row's that was there
+        // before the update (counted apart, `chat.poolFresh`; taken for a mismatch it was a false one, and the
+        // probe's own answer to it then made a real one).
+        inReconfigure = Thread.callStackSymbols.prefix(40).contains(where: { $0.contains("_reconfigureCell") })
+        guard inReconfigure else {
+            ChatPerfSignal.count("chat.poolFresh")
+            return pool
+        }
         probed += 1
         ChatPerfSignal.count("chat.poolProbed")
         if probed % 200 == 0 { ChatScrollBench.say("{\"poolProbe\":{\"probed\":\(probed),\"mismatched\":\(mismatched)}}") }

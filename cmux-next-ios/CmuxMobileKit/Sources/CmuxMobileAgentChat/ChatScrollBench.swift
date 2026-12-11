@@ -560,7 +560,7 @@ final class ChatScrollBench: NSObject {
     private var stillFrames = 0
     private var gauges: [String: Double] = [:]
     private static let runCounted: Set<String> = ["chat.reloads", "chat.reloadTail", "chat.reloadChecked", "chat.reloadMismatch", "chat.reloadCheckSkipped", "chat.tailDiffWhole", "chat.tailFoldWhole", "chat.tailEnvWhole", "chat.paceReleased", "chat.paceTwiceDiffers", "chat.paceSecondDiffered", "chat.reloadPlanted", "chat.reloadRowsChecked",
-                                                   "chat.poolProbed", "chat.poolMismatch", "chat.poolPlanted", "chat.poolRedrawOther", "chat.poolWarmOther", "chat.poolNoRecord", "chat.poolOtherRow", "chat.poolMoved", "chat.poolUnseen", "chat.poolMisplaced", "chat.poolOrphan", "chat.poolNoCell", "chat.poolMended", "chat.snapshots", "chat.foldSpring"]
+                                                   "chat.poolProbed", "chat.poolMismatch", "chat.poolPlanted", "chat.poolRedrawOther", "chat.poolWarmOther", "chat.poolNoRecord", "chat.poolOtherRow", "chat.poolMoved", "chat.poolUnseen", "chat.poolMisplaced", "chat.poolOrphan", "chat.poolNoCell", "chat.poolMended", "chat.poolFresh", "chat.snapshots", "chat.foldSpring"]
     private var results: [[String: Any]] = []
     private var allShifts: [ShiftRecord] = []
     private var memMaxMB = 0.0
@@ -2858,7 +2858,7 @@ final class ChatScrollBench: NSObject {
                                         "noRecord": num(runCounts["poolNoRecord"] ?? 0, 0), "snapshots": num(runCounts["snapshots"] ?? 0, 0),
                                         "otherRow": num(runCounts["poolOtherRow"] ?? 0, 0), "moved": num(runCounts["poolMoved"] ?? 0, 0),
                                         "unseen": num(runCounts["poolUnseen"] ?? 0, 0), "misplaced": num(runCounts["poolMisplaced"] ?? 0, 0),
-                                        "orphans": num(runCounts["poolOrphan"] ?? 0, 0), "noCell": num(runCounts["poolNoCell"] ?? 0, 0), "mended": num(runCounts["poolMended"] ?? 0, 0),
+                                        "orphans": num(runCounts["poolOrphan"] ?? 0, 0), "noCell": num(runCounts["poolNoCell"] ?? 0, 0), "mended": num(runCounts["poolMended"] ?? 0, 0), "fresh": num(runCounts["poolFresh"] ?? 0, 0),
                                         "foldSprings": num(runCounts["foldSpring"] ?? 0, 0), "cellPool": ChatTranscriptList.cellPool.rawValue]
             summary["poolProbe"] = probe
         }
