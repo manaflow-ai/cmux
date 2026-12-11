@@ -61,6 +61,7 @@ extension SidebarListLaunch {
     mutating func restore(scrollY: Double, lead: LayoutCacheSidebarLead?) {
         if scrollY > 0 { restoredScrollY = CGFloat(scrollY) }
         self.lead = lead.map(SidebarLaunchLead.init)
+        leadRestored = lead != nil
     }
 
     /// Sets the blocks' heights in `o`, and the held lead while Rust says this layout draws it (`lead_shown`): until
@@ -74,5 +75,6 @@ extension SidebarListLaunch {
         let verdict = RustSidebarClient.call("sidebar_rules", request, as: RustSidebarRules.LeadReply.self)
         if verdict?.spent != false { lead = nil }
         o.lead = verdict?.shown
+        if o.lead != nil { leadHeldLayouts += 1 }
     }
 }
