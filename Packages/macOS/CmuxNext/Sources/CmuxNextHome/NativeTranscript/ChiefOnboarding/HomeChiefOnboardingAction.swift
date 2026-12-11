@@ -23,4 +23,16 @@ public enum HomeChiefOnboardingAction: Sendable, Equatable {
     case editPhoto
     /// The person picked a permission mode.
     case choose(ChiefPermissionMode)
+    /// Install the harness's CLI (`acpmux harness install`); its sign-in follows.
+    case install(String)
+    /// The person picked how a harness signs in (`browser`, `device`, `key`).
+    case way(String, String)
+    /// Start the harness's sign-in in the way picked.
+    case signIn(String)
+    /// Save a pasted key as the harness's sign-in.
+    case saveKey(String, String)
+    /// The code pasted from the harness's sign-in page.
+    case submitCode(String, String)
+    /// Stop the install or sign-in under way.
+    case cancelSetup
 }

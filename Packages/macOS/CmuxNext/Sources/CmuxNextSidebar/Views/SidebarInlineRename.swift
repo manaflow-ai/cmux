@@ -188,7 +188,10 @@ final class SidebarInlineRename: NSObject, NSTextFieldDelegate {
         if let list, commit, !session.cancelled, !text.isEmpty, text != session.original {
             list.model.noteUserIntent()
             switch session.key {
-            case let .workspace(id): list.model.send(.rename(id, text))
+            case let .workspace(id):
+                // The typed name is on screen before the model has it: the title never rolls from the old one.
+                (previousRow as? WorkspaceRowView)?.showTypedTitle(text, replacing: session.original)
+                list.model.send(.rename(id, text))
             case let .group(id): list.model.send(.renameGroup(id, text))
             case .section, .emptySection, .emptyGroup, .folder, .item, .block, .doneFold, .showMore, .status, .listHeader: break
             }
