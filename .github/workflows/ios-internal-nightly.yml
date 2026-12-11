@@ -123,8 +123,7 @@ jobs:
     name: Archive (unsigned, no secrets)
     # !cancelled(): a failed picker leaves its outputs empty and the archive takes the fallback.
     if: "!cancelled() && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'"
-    # It reads the Sentry upload token, so it names an environment (tests/test_supplychain_security.py): release, as stamp and upload do.
-    environment: release
+    # It holds no secret (the signer stamps the Sentry DSN and uploads the dSYMs), so it names no environment.
     # The archive states what it needs, cmux-mac and xcode-27.2, and the fleet scheduler (cmuxterm-hq build-fleet
     # internal/sched grant.go: GrantMac, Mac.canRun) places it on a Mac that has that Xcode, at the job's own size.
     # It asks for xcode-27.2, not plain cmux-mac: plain cmux-mac (#49326) also took 26.6-only Macs (cmux8s, cmux10s),
@@ -391,12 +390,8 @@ jobs:
           CMUX_MOBILE_COMPILATION_CACHE: ${{ (vars.IOS_INTERNAL_COMPILATION_CACHE || '1') == '0' && '0' || '1' }}
           MARKETING: ${{ steps.stamp.outputs.marketing }}
           BUILD_NUMBER: ${{ steps.stamp.outputs.build_number }}
-          # Sentry (cmux-next-ios/docs/OBSERVABILITY.md, "Sentry"): the iPhone project's DSN into the build and the
-          # dSYM upload. Unset secrets are empty: the app then builds with Sentry off and no dSYMs are uploaded.
-          CMUX_SENTRY_DSN: ${{ secrets.CMUX_IOS_SENTRY_DSN }}
-          SENTRY_AUTH_TOKEN: ${{ secrets.CMUX_IOS_SENTRY_AUTH_TOKEN }}
-          SENTRY_ORG: ${{ vars.CMUX_IOS_SENTRY_ORG }}
-          SENTRY_PROJECT: ${{ vars.CMUX_IOS_SENTRY_PROJECT }}
+          # No Sentry secret here: this job builds a dispatched sha's code on a shared Mac with no environment. The
+          # signer (upload, the release environment) stamps the DSN into the bundle and uploads the dSYMs.
         run: |
           set -euo pipefail
           root="$HOME/cmux-mobile-builds"
@@ -789,6 +784,13 @@ jobs:
         id: upload
         env:
           CMUX_MOBILE_CI_ASC: "1"
+          # Sentry (cmux-next-ios/docs/OBSERVABILITY.md, "Sentry"): testflight-build.sh --from-archive stamps the
+          # iPhone project's DSN into the unsigned bundle before it signs, and uploads the archive's dSYMs. Unset
+          # secrets are empty: the app then ships with Sentry off and no dSYMs are uploaded.
+          CMUX_SENTRY_DSN: ${{ secrets.CMUX_IOS_SENTRY_DSN }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.CMUX_IOS_SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ vars.CMUX_IOS_SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.CMUX_IOS_SENTRY_PROJECT }}
           # The profiles that list CI's certificate (paths from the step above;
           # the names are for the script's messages; verify/rich-push.md).
           CMUX_MOBILE_PROFILE_NAME: cmux Internal Distribution CI
