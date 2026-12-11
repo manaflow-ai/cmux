@@ -88,6 +88,10 @@ extension WorkspaceListLoad {
 /// `workspace_list_fetch` record, rate limited per hour. A complete load's record waits up to
 /// ``updatingWait`` for "Updating…" to go away (the recorder sends the load again with that time),
 /// so the record says how long the notice held.
+///
+/// Team only: nothing is sampled or sent unless ``team`` says so, which is the session timeline's
+/// own gate (``SessionTimeline/isOn``: a verified manaflow.ai account the service granted, so off
+/// in production until the Worker turns the timeline on, and the person's switch).
 public final class WorkspaceListLoadTelemetry: Sendable {
     public static let shared = WorkspaceListLoadTelemetry()
 
@@ -113,16 +117,18 @@ public final class WorkspaceListLoadTelemetry: Sendable {
     private let latency: LatencyRecorder
     private let now: @Sendable () -> Date
     private let later: @Sendable (Duration, @escaping @Sendable () -> Void) -> Void
+    private let team: @Sendable () -> Bool
 
     public init(submit: @escaping @Sendable (TelemetryRecord) -> Void = { TelemetryUplink.shared.submit($0) },
                 latency: LatencyRecorder = .shared, now: @escaping @Sendable () -> Date = Date.init,
                 later: @escaping @Sendable (Duration, @escaping @Sendable () -> Void) -> Void = { delay, work in
                     Task.detached { try? await Task.sleep(for: delay); work() }
-                }) {
+                }, team: @escaping @Sendable () -> Bool = { SessionTimeline.shared.isOn }) {
         self.submit = submit
         self.latency = latency
         self.now = now
         self.later = later
+        self.team = team
     }
 
     /// Follows `recorder`'s finished loads, once.
@@ -137,7 +143,7 @@ public final class WorkspaceListLoadTelemetry: Sendable {
     }
 
     func observe(_ load: WorkspaceListLoad) {
-        guard load.outcome != .inProgress else { return }
+        guard load.outcome != .inProgress, team() else { return }
         enum Step { case none, sampleAndHold, sampleAndSend, send }
         let step: Step = state.withLock { state in
             if state.sent.contains(load.id) { return .none }

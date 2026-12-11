@@ -54,7 +54,7 @@ import Testing
 
     @Test func aWireGuardDialSendsItsHandshakeAsADialSample() throws {
         let (latency, sink) = recorder()
-        let events = LinkConnectivityEvents(telemetry: ConnectivityTelemetry(), latency: latency)
+        let events = LinkConnectivityEvents(telemetry: ConnectivityTelemetry(), latency: latency, team: { true })
         // Marks count from the dial's start: the handshake is response less initiation.
         events.connected([("signaling_open", 100), ("wg_init_sent", 300), ("wg_resp_received", 420)], transport: .wireGuard)
         latency.flush()
@@ -65,6 +65,16 @@ import Testing
         #expect(histogram.quantile(0.5) == 200) // 120 ms falls in the 200 ms bucket
         #expect(LinkConnectivityEvents.handshakeMs([("wg_init_sent", 50)]) == nil)
         #expect(LinkConnectivityEvents.handshakeMs([("wg_resp_received", 10), ("wg_init_sent", 50)]) == nil)
+    }
+
+    @Test func outsideTheTeamGateADialSendsNoHandshakeSample() {
+        let (latency, sink) = recorder()
+        let events = LinkConnectivityEvents(telemetry: ConnectivityTelemetry(), latency: latency, team: { false })
+        events.connected([("signaling_open", 100), ("wg_init_sent", 300), ("wg_resp_received", 420)], transport: .wireGuard)
+        latency.flush()
+        #expect(!sink.records.contains { code($0, "op") == "wg_handshake" })
+        // The steps everyone sends still go.
+        #expect(sink.records.contains { code($0, "op") == "wg_init_sent" })
     }
 
     @Test func aProbeAndAConnectAreLinkRTTSamples() {

@@ -77,9 +77,25 @@ import Testing
         let origin = Origin()
         let loads = WorkspaceListLoadRecorder(elapsed: { ("launch", origin.ms) }, network: { "cellular" })
         let latency = LatencyRecorder(clock: ForegroundClock(), submit: { sink.add($0) }, observesClock: false)
-        let telemetry = WorkspaceListLoadTelemetry(submit: { sink.add($0) }, latency: latency, later: { _, work in sink.later(work) })
+        let telemetry = WorkspaceListLoadTelemetry(submit: { sink.add($0) }, latency: latency, later: { _, work in sink.later(work) }, team: { true })
         telemetry.start(loads)
         return (sink, origin, loads, latency, telemetry)
+    }
+
+    @Test func anAccountOutsideTheTeamGateSendsNoSampleAndNoRecord() {
+        let sink = Sink()
+        let origin = Origin()
+        let loads = WorkspaceListLoadRecorder(elapsed: { ("launch", origin.ms) }, network: { "cellular" })
+        let latency = LatencyRecorder(clock: ForegroundClock(), submit: { sink.add($0) }, observesClock: false)
+        let telemetry = WorkspaceListLoadTelemetry(submit: { sink.add($0) }, latency: latency, later: { _, work in sink.later(work) },
+                                                   team: { false })
+        telemetry.start(loads)
+        coldLoad(loads, origin.start)
+        loads.begin(macID: "m")
+        loads.finish(macID: "m", outcome: .failed, reason: "list")
+        latency.flush()
+        #expect(sink.records.isEmpty)
+        #expect(sink.fetches.isEmpty)
     }
 
     @Test func aCompleteLoadSendsItsSamplesAtOnceAndItsRecordWithUpdatingWhenItClears() throws {
@@ -198,7 +214,7 @@ import Testing
         let loads = WorkspaceListLoadRecorder(elapsed: { ("launch", 0) }, network: { nil })
         let latency = LatencyRecorder(clock: ForegroundClock(), submit: { _ in }, observesClock: false)
         let telemetry = WorkspaceListLoadTelemetry(submit: { sink.add($0) }, latency: latency, now: { clock.now },
-                                                   later: { _, work in sink.later(work) })
+                                                   later: { _, work in sink.later(work) }, team: { true })
         telemetry.start(loads)
         let failOnce = { loads.begin(macID: "m"); loads.finish(macID: "m", outcome: .failed, reason: "list") }
         for _ in 0..<(WorkspaceListLoadTelemetry.recordsPerHour + 5) { failOnce() }

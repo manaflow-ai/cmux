@@ -15,6 +15,8 @@ import Foundation
 struct LinkConnectivityEvents: Sendable {
     let telemetry: ConnectivityTelemetry
     var latency: LatencyRecorder = .shared
+    /// The session timeline's gate (``SessionTimeline/isOn``): what only the team sends (`wg_handshake`).
+    var team: @Sendable () -> Bool = { SessionTimeline.shared.isOn }
 
     func phaseChanged(_ phase: LinkMachine.Phase, macID: String?) {
         var fields: [String: ConnectivityEvent.Value] = ["phase": .code(Self.name(phase))]
@@ -70,7 +72,8 @@ struct LinkConnectivityEvents: Sendable {
         }
         // The marks count from the dial's start, so the WireGuard handshake is the time between its
         // initiation and the Mac's response: `dial` `wg_handshake` (OBSERVABILITY.md).
-        if let handshake = Self.handshakeMs(timings) {
+        // Team only (the session timeline's gate).
+        if team(), let handshake = Self.handshakeMs(timings) {
             fields["ms_wg_handshake"] = .number(handshake.rounded())
             latency.record(surface: .dial, op: "wg_handshake", ms: handshake,
                            context: .init(transport: transport.map(LatencyRecorder.Transport.init)))

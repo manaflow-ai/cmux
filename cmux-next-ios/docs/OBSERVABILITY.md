@@ -518,7 +518,14 @@ the link, the daemon channel, each list page and the list's "Updating…"), and 
 the fetch benches, and telemetry (`WorkspaceListLoadTelemetry`, an observer of the recorder that `ConnectTimeline.
 followApplicationState` starts). A load starts when the setup batch goes out on a new daemon channel and ends when the
 list is live and the reads after it (`list-personal`, `sidebar_layout.get`, `sidebar.get`) are in. It leaves in two
-shapes:
+shapes.
+
+**Team only.** Everything this section adds (the `ws_list_*` samples, the `workspace_list_fetch` record, and the
+`wg_handshake`, `daemon_channel_open` and `first_daemon_response` ops below) is sent only while the session timeline
+is on for the account (`SessionTimeline.isOn`: a verified manaflow.ai account the service granted, and the person's
+switch). Production grants no one until its Worker runs with `TIMELINE_ENABLED`, so a phone on production sends none
+of it. Opening it to every telemetry-on build is a separate, explicit decision: drop the `team` gate at the three
+call sites.
 
 - **`ttu` latency samples**, sent the moment a load ends, keyed by the row shape (`full`, `omit`, `slim`, with `_z`
   when compressed): `ws_list_first_<shape>` (setup sent to the first rows on screen) and `ws_list_whole_<shape>` (to
@@ -551,7 +558,7 @@ Beside it, the connection steps the list waits on, all `latency_window`:
 | `ttu` | `link_connected`, `daemon_channel_open`, `first_daemon_response` | launch or foreground to the link up, to the Mac's daemon channel open, and to the setup's answer (`ConnectTimeline`) |
 | `ttu` | `link` (`reconnect`) | a drop to the link back (existing); `connection_window` `reconnects` and `link_event` `reason_code` say how often and why |
 
-**p50/p95 of the whole list by network, path and shape** (from the `ttu` windows; every phone):
+**p50/p95 of the whole list by network, path and shape** (from the `ttu` windows; the team's phones):
 
 ```bash
 axiom query "['cmux-ios-telemetry-preview'] | where kind == 'latency_window' and surface == 'ttu' and op startswith 'ws_list_whole_' | extend shape = substring(op, 14) | summarize windows = count(), reads = sum(ok_count), failed = sum(fail_count), p50_ms = percentile(latency_ms_p50, 50), p95_ms = percentile(latency_ms_p95, 95), wire_kb = round(sum(bytes) / 1024.0 / sum(ok_count), 0) by network, path, shape, population | order by network asc, path asc, shape asc" -f table --start-time <UTC_START> --end-time <UTC_END>
