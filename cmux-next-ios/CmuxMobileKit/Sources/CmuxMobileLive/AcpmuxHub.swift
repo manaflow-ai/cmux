@@ -107,12 +107,15 @@ public final class AcpmuxHub {
     /// Tells the Mac which chats are open (`_cmux/open_chats`): it sends every row of those as
     /// it comes and the rows of the others at most once every few seconds (cmux-mobile-host
     /// `acpmux_row_pace.rs`), and a chat named here gets its held row at once. Runs when a chat
-    /// gains its first reader or loses its last, and when the link comes up (`again`). A Mac
+    /// gains its first reader or loses its last, and when the link comes up with a chat on it
+    /// (`again`: its chats attach again). A Mac
     /// from before this answers "Method not found", which changes nothing: it treats every chat
     /// this phone attached as open.
     func openChatsChanged(again: Bool = false) {
-        if again { openTold = nil }
-        guard !tellingOpen, isReady, connection != nil else { return }
+        // A new link with no chat on it yet has nothing to say: the Mac treats a chat as open
+        // only once this phone attaches or names it, and none is attached on a new channel.
+        if again { openTold = liveSources.isEmpty ? [] : nil }
+        guard !tellingOpen, isReady, connection != nil, openChats != openTold else { return }
         tellingOpen = true
         Task { [weak self] in
             // The newest set last: a change during a telling is told after it, in order.
