@@ -77,7 +77,9 @@ side="$root/scripts/cmux-next/side-instance.sh"
 # cmux#79237 (2026-12-10) closed Cloud behind the cloud-environments-release gate in every NIGHTLY until the flag
 # server opens it, so the copy's New Tab picker had no Cloud row ("the composer never showed Cloud", run 48799655116).
 # This read-back proves Cloud itself, so its copy opens that one gate (CMUX_FEATURE_FLAGS overrides in every build).
-gate_env=(--env CMUX_FEATURE_FLAGS=cloud-environments-release=true)
+# The composer also has a bundle-level visibility flag. side-instance's --bundle-env sets it before the copy is
+# sealed because the bundle's LSEnvironment wins over values passed to `open --env`.
+gate_env=(--env CMUX_FEATURE_FLAGS=cloud-environments-release=true --env CLOUD_ENVIRONMENTS_ENABLED=true)
 name="cloudmvp"
 rec_pid=""
 cleanup() {
@@ -108,7 +110,8 @@ mnt="$work/mnt"; mkdir -p "$mnt" "$work/app"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app"
 hdiutil detach "$mnt" >/dev/null; mnt=""
-"$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux cloud mvp" --neutral-shell >&2 || exit 3
+"$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux cloud mvp" --neutral-shell \
+  --bundle-env CLOUD_ENVIRONMENTS_ENABLED=true >&2 || exit 3
 app="$("$side" path "$name")"
 config="$CMUX_SIDE_ROOT/$name/config"
 
