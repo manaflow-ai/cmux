@@ -427,6 +427,7 @@ jobs:
             scripts/**/*.bash
             .github/workflows/ci-guards.yml
             scripts/ci/ci_steps.py
+            scripts/ci/result_key.py
             scripts/ci/pr_status.py
             scripts/ci/pr_size.py
             scripts/ci/pr_size_exclusions.json
