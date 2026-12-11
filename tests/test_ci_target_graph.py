@@ -482,5 +482,68 @@ class ImpactConsistencyCase(unittest.TestCase):
 
 
 
+
+class PartitionReportCase(unittest.TestCase):
+    def setUp(self):
+        self.graph = {"targets": {
+            "Core": {"kind": "regular", "path": "Sources/Core", "targets": []},
+            "App": {"kind": "regular", "path": "Sources/App", "targets": ["Core"]},
+            "CoreTests": {"kind": "test", "path": "Tests/CoreTests", "targets": ["Core"]},
+            "Other": {"kind": "regular", "path": "Sources/Other", "targets": []},
+        }}
+        self.files = ["Sources/Core/leaf/a.swift", "Sources/Core/leaf/b.swift", "Sources/Core/c.swift",
+                      "Sources/App/app.swift", "Tests/CoreTests/test.swift", "Sources/Other/x.swift", "Package.swift"]
+        self.plan = {
+            "targets": {"Leaf": {"kind": "regular", "path": "Sources/Leaf", "targets": []},
+                        "Core": {"targets": ["Leaf"]}},
+            "moves": {"Sources/Core/leaf/": "Sources/Leaf/"},
+            "edits": [{"paths": ["Sources/Core/c.swift"], "weight": 5},
+                      {"paths": ["Sources/Core/leaf/a.swift", "Sources/Core/c.swift"]},
+                      {"paths": ["Sources/Other/x.swift"], "weight": 2}],
+        }
+
+    def report(self):
+        return load_graph_module().partition_report(self.graph, self.files, self.plan)
+
+    def test_weighted_partition_and_multi_file_deduplication(self):
+        report = self.report()
+        self.assertEqual(report["total_weight"], 8)
+        self.assertEqual(report["weighted_swift_files_before"], 26)
+        self.assertEqual(report["weighted_swift_files_after"], 16)
+        self.assertEqual(report["weighted_swift_files_saved"], 10)
+        self.assertEqual(report["cases"][1]["after"]["swift_files"], 4)
+        self.assertEqual(report["cases"][1]["after"]["test_targets"], ["CoreTests"])
+        self.assertEqual(self.graph["targets"]["Core"]["targets"], [])
+
+    def test_invalid_plans_refused(self):
+        for update, message in [({"moves": {"Sources/Core/leaf/": "Sources/App/", "Sources/Core/leaf/a.swift": "Sources/Other/a.swift"}}, "overlapping moves"),
+                                ({"moves": {"Sources/Core/c.swift": "Sources/App/app.swift"}}, "collide"),
+                                ({"moves": {"Sources/Missing/": "Sources/Leaf/"}}, "matches no tracked"),
+                                ({"moves": {"Sources/Core/leaf/": "../Elsewhere/"}}, "invalid move"),
+                                ({"moves": {"Sources/Core/leaf/": "Sources/Unknown/"}}, "unowned"),
+                                ({"moves": {"Sources/Core/leaf/": "Tests/CoreTests/"}}, "kind changed"),
+                                ({"targets": {"Core": {"targets": ["App"]}}}, "cycle"),
+                                ({"edits": [{"paths": ["Package.swift"]}]}, "unowned source"),
+                                ({"edits": [{"paths": ["Sources/Core/c.swift"], "weight": 0}]}, "positive integer"),
+                                ({"edits": []}, "at least one")]:
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                load_graph_module().partition_report(self.graph, self.files, {**self.plan, **update})
+
+    def test_direct_consumers_can_narrow_test_reach(self):
+        self.plan["targets"]["Core"] = {"targets": []}
+        self.plan["targets"]["App"] = {"targets": ["Core", "Leaf"]}
+        self.plan["edits"] = [{"paths": ["Sources/Core/leaf/a.swift"]}]
+        row = self.report()["cases"][0]
+        self.assertEqual(row["before"]["test_targets"], ["CoreTests"])
+        self.assertEqual(row["after"]["test_targets"], [])
+        self.assertEqual(row["after"]["swift_files"], 3)
+
+    def test_overlap_is_ambiguous(self):
+        self.plan["targets"]["Leaf"]["path"] = "Sources/Core/leaf"
+        self.plan["moves"] = {}
+        with self.assertRaisesRegex(ValueError, "ambiguous source ownership"):
+            self.report()
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())
