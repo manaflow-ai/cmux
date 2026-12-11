@@ -47,12 +47,12 @@ on:
 
 permissions: {}
 
-# One queued run per kind: the daily dispatch, a dispatch for one commit (its own run), and one per source workflow of
-# a finished build (cmux-tui artifacts, Nightly macOS build; tests/test_ci_cron_concurrency.py). Jobs name no group of
-# their own: a job group equal to this one deadlocks (run 48569700962's dispatch failed before a runner).
-# A feat-cmux-next build that is not the dry run waits in a group of its own, so it never replaces a pending dry run.
+# The daily dispatch shares one slot and an explicit SHA dispatch has its own run slot. Each dry-run source
+# workflow run and attempt has a distinct completion slot: one pending completion must not replace a different
+# candidate's handoff or verdict. Ordinary non-dry completions share a per-workflow slot. Jobs name no group
+# of their own: a job group equal to this one deadlocks (run 48569700962).
 concurrency:
-  group: ${{ github.event_name == 'workflow_run' && format('rc-intel-dry-run-{0}-{1}', github.event.workflow_run.name, (startsWith(github.event.workflow_run.head_branch, 'rc-dry/') || contains(github.event.workflow_run.display_title, 'RC Intel dry run')) && 'dry' || 'other') || inputs.sha != '' && format('rc-intel-dry-run-{0}', github.run_id) || 'rc-intel-dry-run' }}
+  group: ${{ github.event_name == 'workflow_run' && ((startsWith(github.event.workflow_run.head_branch, 'rc-dry/') || contains(github.event.workflow_run.display_title, 'RC Intel dry run')) && format('rc-intel-dry-run-{0}-dry-{1}-{2}', github.event.workflow_run.name, github.event.workflow_run.id, github.event.workflow_run.run_attempt) || format('rc-intel-dry-run-{0}-other', github.event.workflow_run.name)) || inputs.sha != '' && format('rc-intel-dry-run-{0}', github.run_id) || 'rc-intel-dry-run' }}
   cancel-in-progress: false
 
 env:
