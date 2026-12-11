@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/cmux_tui_select_targets.py"
 BUILD = ROOT / ".github/workflows/cmux-tui-build-package.yml"
 CHANNEL = ROOT / ".github/workflows/cmux-machine-channel.yml"
+BENCH = ROOT / ".github/workflows/cmux-tui-linux-bench.yml"
 sys.path.insert(0, str(SCRIPT.parent))
 import cmux_tui_select_targets as sel  # noqa: E402
 
@@ -154,10 +155,28 @@ class SelectTargets(unittest.TestCase):
         for arch in ("x86_64", "aarch64"):
             self.assertIn(f"      targets_matrix: ${{{{ needs.plan.outputs.{arch}_matrix }}}}\n", text)
         self.assertIn("python3 -I scripts/ci/cmux_tui_select_targets.py", text)
-        # No other caller passes it: their plan-build is unchanged.
-        others = [p.name for p in (ROOT / ".github/workflows").glob("*.yml") if p != CHANNEL and p != BUILD
+        # No other caller passes it but the bench, which the next test holds to the script: the rest keep plan-build.
+        others = [p.name for p in (ROOT / ".github/workflows").glob("*.yml") if p not in (CHANNEL, BUILD, BENCH)
                   and "targets_matrix:" in p.read_text()]
         self.assertEqual(others, [])
+
+    def test_the_bench_leg_is_the_scripts_leg_on_its_named_runner(self):
+        # cmux-tui-linux-bench.yml (cmux#80256) times one shipped fat x86_64 musl leg on a runner named at dispatch,
+        # so it writes that leg inline instead of waiting on a plan job for a runner. The leg must stay the one the
+        # script plans on that runner: a key the script adds or changes fails here, not in a bench run that silently
+        # builds another shape.
+        text = BENCH.read_text()
+        found = re.search(r"\n      targets_matrix: \$\{\{ format\('(.*)', inputs\.runner\) \}\}\n", text)
+        self.assertIsNotNone(found, "the bench passes its one leg as format('...', inputs.runner)")
+        runner = "bench-runner-label"
+        given = json.loads(found.group(1).replace("{{", "{").replace("}}", "}").replace("{0}", runner))
+        legs = matrix(TARGET_SET="linux-x86_64", LTO="fat", PACKAGE_NPM="false", PACKAGE_PYPI="false",
+                      ARTIFACT_PREFIX="bench-", REPO_OWNER="manaflow-ai", EVENT_NAME="workflow_dispatch",
+                      LINUX_RUNNER=runner, LINUX_FAT_RUNNER="")
+        self.assertEqual(given, {"include": legs})
+        self.assertNotIn("      lto: thin\n", text)
+        self.assertIn("      package_npm: false\n", text)
+        self.assertIn("      package_pypi: false\n", text)
 
 
 if __name__ == "__main__":

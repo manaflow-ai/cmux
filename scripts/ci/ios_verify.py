@@ -552,6 +552,11 @@ def run_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "1",
 # SIGNED_RUN_S from its claim (cmux-ci --timeout; compile excluded), and with IOS_VERIFY_SIGNED_QUEUE_S its queue wait
 # is bounded too: past it the step is cancelled and this exits QUEUED_EXIT, so the next run re-sends it.
 SIGNED_RUN_S = int(os.environ.get("IOS_VERIFY_SIGNED_RUN_S") or 2700)
+# An unsigned test step declared no run time, so the controller held it to 3x the simulator class p90 (674 s, floor
+# 10 min): cmux#80154's steps 18b1fde770a6fe00f0c717b1 and eca86a1e passed their kit tests (27/27, 7/7) and were
+# cancelled in the UI suite at 34m0s on a fleet Mac, past that 33m42s bound. A declared --timeout raises the measured
+# bound to itself (compile excluded), so a kit+UI+video run gets the time it needs and still stops at a hang.
+TEST_RUN_S = int(os.environ.get("IOS_VERIFY_TEST_RUN_S") or 3600)
 
 
 def signed_queue_s(environ=os.environ) -> int:
@@ -818,8 +823,7 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
         cmd += ["--queue-timeout", str(wait)]
     else:
         wait = 0
-    if sign_in(step):
-        cmd += ["--timeout", str(SIGNED_RUN_S)]
+    cmd += ["--timeout", str(SIGNED_RUN_S if sign_in(step) else TEST_RUN_S)]
     t0 = time.monotonic()
     # CMUX_CI_PR names the PR to cmux-ci: where the controller is out of reach (a 429, a Freestyle lane) its broker
     # route runs the PR's head only with the number, and a detached checkout of the head has no branch to read it
