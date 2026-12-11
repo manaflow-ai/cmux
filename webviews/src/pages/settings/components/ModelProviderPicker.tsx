@@ -69,7 +69,7 @@ export function ModelProviderPicker({
           <span className="models-add-mark" aria-hidden="true">
             <Icon name="plus" />
           </span>
-          <span className="row-title">{t("settingsWindow.models.connect")}</span>
+          <span className="row-title">Connect providers</span>
         </span>
       </Button>
       <Popover
@@ -79,7 +79,7 @@ export function ModelProviderPicker({
         align="start"
         open={open && anchor !== null}
         onOpenChange={setOpen}
-        label={t("settingsWindow.models.connect")}
+        label="Connect providers"
         initialFocus={search}
         finalFocus={handingOff ? false : trigger}
       >

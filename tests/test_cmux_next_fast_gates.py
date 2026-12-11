@@ -820,7 +820,8 @@ class WorkflowShape(unittest.TestCase):
             for rel in ("scripts/ci/fast_check_route.py", "scripts/ci/fast-check-inputs.json",
                         "scripts/ci/detect_linux_guard_changes.py", "scripts/ci/workflow_guard_groups.py",
                         "scripts/ci/workload_entrypoints.py", ".github/runners.json",
-                        "scripts/ci/cmux_next_fast_gates.py", "scripts/ci/ci_scratch.py"):
+                        "scripts/ci/cmux_next_fast_gates.py", "scripts/ci/ci_scratch.py",
+                        "scripts/ci/pr_head_ref.py"):
                 (repo / rel).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / rel, repo / rel)
             base = commit(repo, {".github/workflows/cmux-next-fast-gates.yml": WORKFLOW.read_text()}, "base")
