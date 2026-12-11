@@ -1,8 +1,53 @@
+import CmuxNextActions
 @testable import CmuxNextControl
+import CmuxNextDesign
+import CmuxNextSettings
 import Foundation
 import Testing
 
 @Suite struct ControlServiceAccessModeTests {
+
+    @MainActor @Test func restartingAppliesTheLatestSocketMode() async throws {
+        let socketPath = temporarySocketPath()
+        let configURL = URL(fileURLWithPath: socketPath + ".json")
+        defer { try? FileManager.default.removeItem(at: configURL) }
+        let registry = ActionRegistry(catalog: [])
+        let settings = SettingsController(
+            registry: registry, design: DesignSettings(), fileURL: configURL,
+            managedReader: FixedManagedPreferenceReader(ManagedPreferences()), managedWatchFiles: []
+        )
+        defer { settings.stop() }
+
+        func saveMode(_ mode: String) async throws {
+            try Data("{\"automation\":{\"socketControlMode\":\"\(mode)\"}}".utf8).write(to: configURL, options: .atomic)
+            await settings.reload()
+            #expect(settings.snapshot.root.value(at: ["automation", "socketControlMode"])?.stringValue == mode)
+        }
+
+        try await saveMode("automation")
+        let service = try ControlService.start(
+            registry: registry, settings: settings,
+            launch: LaunchIdentity(bundleID: nil, tag: nil, socketPath: socketPath),
+            environment: [:], classicMode: nil
+        )
+        defer { service.stop() }
+        #expect(service.server.isRunning)
+
+        try await saveMode("cmuxOnly")
+        try service.restartListener()
+        #expect(service.server.isRunning)
+        #expect(service.server.configuration.accessMode == .cmuxOnly)
+
+        try await saveMode("off")
+        try service.restartListener()
+        #expect(!service.server.isRunning)
+        #expect(!FileManager.default.fileExists(atPath: socketPath))
+
+        try await saveMode("automation")
+        try service.restartListener()
+        #expect(service.server.isRunning)
+        #expect(service.server.configuration.accessMode == .automation)
+    }
     @Test func legacyPasswordModeFailsClosed() {
         #expect(ControlService.parseAccessMode("password") == .off)
         #expect(ControlService.resolveAccessMode(
