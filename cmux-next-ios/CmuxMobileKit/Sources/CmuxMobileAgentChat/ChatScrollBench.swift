@@ -1089,7 +1089,7 @@ final class ChatScrollBench: NSObject {
                         step("restAfterOpen", .rest, 2),
                         step("dragUpThroughPages", .drag(velocity: -2 * screen), 60),
                         step("restAfterDrag", .rest, 10),
-                        step("jumpToTop", .jump(toTop: true), 30), step("restAtTop", .rest, 3),
+                        step("jumpToTop", .jump(toTop: true), 30), step("restAtTop", .rest, 12),
                         step("jumpToBottom", .jump(toTop: false), 8), step("restAtBottom", .rest, 2),
                         step("seekToMiddle", .knob(place: 0.5), 20), step("restAtMiddle", .rest, 10),
                         step("memoryWarning", .act(.memoryWarning), 1), step("restAfterWarning", .rest, 4),
