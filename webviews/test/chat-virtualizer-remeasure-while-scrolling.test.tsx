@@ -151,3 +151,35 @@ test("a growing tool row records its size without fighting an active scroll", as
   expect(api.getMeasurements()[0]!.size).toBe(420);
   expect(api.getMeasurements()[1]!.start).toBe(420);
 });
+
+test("after scrolling settles, only a resize fully above the viewport shifts the scroll position", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const drawn = [48, 48, 48, 48, 48, 48];
+  const probe: { current: Probe | null } = { current: null };
+  act(() => root?.unmount());
+  root = createRoot(document.getElementById("root")!);
+  act(() => root!.render(<Harness probe={probe} drawn={drawn} height={120} />));
+  const { handle, scroller, rows } = probe.current!;
+  const api = handle.api;
+  const element = scroller!;
+  Object.defineProperties(element, { clientHeight: { value: 120 }, scrollHeight: { value: 600 } });
+
+  act(() => {
+    for (const row of rows) api.measureElement(row);
+    element.scrollTop = 120;
+    element.dispatchEvent(new window.Event("scroll"));
+    api.syncOffset(120);
+  });
+
+  drawn[2] = 72;
+  drawn[5] = 72;
+  act(() => {
+    api.remeasureElement(rows[2]!);
+    api.remeasureElement(rows[5]!);
+  });
+  expect(element.scrollTop).toBe(120);
+
+  drawn[0] = 72;
+  act(() => api.remeasureElement(rows[0]!));
+  expect(element.scrollTop).toBe(144);
+});

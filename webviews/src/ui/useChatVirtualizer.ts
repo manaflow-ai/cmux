@@ -172,11 +172,7 @@ export function readOffsetIn(
   if (report && el && last !== undefined && Math.abs(el.scrollTop - last) > 0.5) report(el.scrollTop);
 }
 
-const adjustScrollPositionAfterResize = (
-  _item: VirtualItem,
-  _delta: number,
-  instance: Virtualizer<HTMLDivElement, Element>,
-): boolean => !instance.isScrolling;
+const skipResizeAdjustmentDuringScroll = (): false => false;
 
 /**
  * Thin wrapper around `@tanstack/react-virtual` chat end-anchored mode (`anchorTo: "end"`).
@@ -230,12 +226,26 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
         }
       }),
     observeElementOffset: (instance, cb) => {
-      syncOffsetRef.current = (offset: number) => cb(offset, false);
-      readOffsetRef.current = (offset: number) => cb(offset, true);
-      const cleanup = observeElementOffset(instance, cb);
+      const reportOffset = (offset: number, scrolling: boolean) => {
+        const adjustment = instance.shouldAdjustScrollPositionOnItemSizeChange;
+        if (adjustment === undefined || adjustment === skipResizeAdjustmentDuringScroll) {
+          // A growing row must not compete with a wheel gesture. At rest, let TanStack
+          // decide which rows are above the viewport and need to move the scroll position.
+          instance.shouldAdjustScrollPositionOnItemSizeChange = scrolling
+            ? skipResizeAdjustmentDuringScroll
+            : undefined;
+        }
+        cb(offset, scrolling);
+      };
+      syncOffsetRef.current = (offset: number) => reportOffset(offset, false);
+      readOffsetRef.current = (offset: number) => reportOffset(offset, true);
+      const cleanup = observeElementOffset(instance, reportOffset);
       return () => {
         syncOffsetRef.current = null;
         readOffsetRef.current = null;
+        if (instance.shouldAdjustScrollPositionOnItemSizeChange === skipResizeAdjustmentDuringScroll) {
+          instance.shouldAdjustScrollPositionOnItemSizeChange = undefined;
+        }
         cleanup?.();
       };
     },
@@ -251,11 +261,6 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       }
     },
   });
-  // A streamed tool row can grow while a wheel gesture is still in flight. Applying the measured
-  // delta to scrollTop competes with the gesture and produces a small up/down hitch. Keep the
-  // measurement, then let the next settled layout use it without a second scroll write.
-  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = adjustScrollPositionAfterResize;
-
   // Bound `itemSizeCache` to live row keys so long-running chats that shed older records never
   // accumulate unbounded dead string keys in the JS heap.
   useLayoutEffect(() => {
