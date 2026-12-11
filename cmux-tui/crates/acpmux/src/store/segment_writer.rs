@@ -56,9 +56,12 @@ pub(super) struct OpenSegment {
     /// writers' map for the segment open now.
     closed: Mutex<bool>,
     /// The turn-opening prompts written to it and where (`store/turn_index.rs`), noted as they
-    /// are appended so a filled segment's index needs no second read of it. `None` when it was
-    /// opened part-written: what came before is not known here.
-    turns: Mutex<Option<Vec<TurnEntry>>>,
+    /// are appended so a filled segment's index needs no second read of it. They cover its bytes
+    /// from `turns_from` (its length when it was opened, 0 for a new one) on.
+    turns: Mutex<Vec<TurnEntry>>,
+    /// Where `turns` start: a segment opened part-written (a daemon restart mid-segment) knows
+    /// only what was appended since.
+    turns_from: u64,
 }
 
 impl OpenSegment {
@@ -68,9 +71,8 @@ impl OpenSegment {
         let Some(seq) = turn_opener_seq(line) else {
             return;
         };
-        if let Some(turns) = self.turns.lock_or_recover().as_mut()
-            && turns.last().is_none_or(|p| seq > p.seq && at > p.offset)
-        {
+        let mut turns = self.turns.lock_or_recover();
+        if turns.last().is_none_or(|p| seq > p.seq && at > p.offset) {
             turns.push(TurnEntry { seq, offset: at });
         }
     }
@@ -83,7 +85,8 @@ impl SegmentWriter {
             file,
             written: AtomicU64::new(written),
             closed: Mutex::new(false),
-            turns: Mutex::new((written == 0).then(Vec::new)),
+            turns: Mutex::new(Vec::new()),
+            turns_from: written,
         };
         Self { seg: Arc::new(seg), used }
     }
@@ -208,8 +211,9 @@ impl LocalStore {
             self.copy_filled_segment(id, index);
             // Its turn index comes from the openers its appends noted: reading the 8 MiB back
             // cost every append about a byte read per byte written.
-            let turns = old.turns.lock_or_recover().take();
-            self.seal_filled_segment_turns(id, index, old.written.load(Ordering::Acquire), turns);
+            let turns = std::mem::take(&mut *old.turns.lock_or_recover());
+            let written = old.written.load(Ordering::Acquire);
+            self.seal_filled_segment_turns(id, index, old.turns_from, written, turns);
             drop(old);
             // Segment `index` is sealed: a worker may move it cold (`store/cold_segments.rs`).
             self.note_sealed(id);
