@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48849439594",
+  "recorded_at": "2026-12-11T18:55:38Z",
+  "reason": "cmux-tui f57da9b379ce changes the image's cmux-tui (pinned 475a3f166e4f)",
+  "dry_run": false,
+  "cmux_tui": "f57da9b379ce479a735abfd144485f48a2be01bd",
+  "fixes": [
+    {
+      "sha": "09c7185cef1f652962e062bb2744040cef9eebf9",
+      "mergedAt": "2026-12-11T17:29:13Z",
+      "subject": "ci: recover Git dependencies from retained local object stores (#80538)"
+    },
+    {
+      "sha": "c4017f4b9336ef72542dff5bb3a91f6de5d3ef55",
+      "mergedAt": "2026-12-11T09:27:59-08:00",
+      "subject": "acpmux: a name whose own session is closed reaches its live answering session (#80462)"
+    },
+    {
+      "sha": "07a9b5f4eebb020e75eca0ef14351fafb1f7f08a",
+      "mergedAt": "2026-12-11T17:25:41Z",
+      "subject": "acpmux: a broker ping has slots of its own, never the lane's cheap share (#80630)"
+    },
+    {
+      "sha": "a5c67eb8c38243c76896a06d0e24e50ef190dc6f",
+      "mergedAt": "2026-12-11T17:25:17Z",
+      "subject": "screen-share-vs: put lands a copy only at full size, retries short ones (#80647)"
+    },
+    {
+      "sha": "80c99dbb1e7614642852d8b6a43ba90b98b7826c",
+      "mergedAt": "2026-12-11T17:19:22Z",
+      "subject": "cmux-server, acpmux-sandbox: allow the libc stat casts clippy calls unnecessary on Linux (#80752)"
+    },
+    {
+      "sha": "33a243034f6581bd009bf3bf37105885eb0ae362",
+      "mergedAt": "2026-12-11T17:17:58Z",
+      "subject": "sidebar mirror: a change rebuilds the rows it touches, not the whole sidebar (#45038)"
+    },
+    {
+      "sha": "32aa38a15e080cd4bd740b9b42aaef56d3fa5a0e",
+      "mergedAt": "2026-12-11T09:16:52-08:00",
+      "subject": "acpmux: recheck transcript source before rollover (#80701)"
+    },
+    {
+      "sha": "465988c5ed423f877396f48e7cf2d8104ca47d84",
+      "mergedAt": "2026-12-11T09:16:23-08:00",
+      "subject": "acpmux: serialize picker memory saves (#80700)"
+    },
+    {
+      "sha": "d6df93affef1b2efe353e531292afc0092408722",
+      "mergedAt": "2026-12-11T17:14:29Z",
+      "subject": "cmux-app-host: regenerate merged schema types.json for chat.list usage (app platform base red) (#80756)"
+    },
+    {
+      "sha": "4f78854bc6dbd1492976ff169bc5f6e83b85091d",
+      "mergedAt": "2026-12-11T09:12:15-08:00",
+      "subject": "Route four ACPmux test modules to their owning shards (#80601)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T18:55:38Z",
+    "snapshot_id": "sh-0c332652f5034ac38c240e0661161aaf",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48849439594): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "71d79432b6dea972d221b898b5bf01eb7527185f",
+    "image": "cloud-native-auto-f57da9b3-48849439594-1",
+    "revision": "ci-48849439594-1",
+    "at": "2026-12-11T18:55:38Z"
+  },
+  "rolled_back": false
+}
