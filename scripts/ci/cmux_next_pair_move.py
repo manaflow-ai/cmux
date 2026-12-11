@@ -406,31 +406,7 @@ def move_leg(*, mac_app, tag, mac_bundle, sock, rpc, exe_env, account, token_sto
         if "refresh_token" in account:  # the step's agent session (cmux-ci run --sign-in agent)
             store = token_store(b_app, b_bundle, b_exe, env_b, account["project"], home)
             write_session(store, account["refresh_token"])
-        # Proof only (cmux#80229): the hub answers nothing for B's first HUB_SILENT_S seconds. B's first enroll and
-        # its 30 s retry miss; the fix's 90 s retry must join it.
-        silent_s = int(os.environ.get("CMUX_PAIR_MOVE_HUB_SILENT_S") or 120)
-        hub_host = "cmux-platform-development.debussy.workers.dev"
-        def hosts(block):
-            text = open("/etc/hosts").read()
-            lines = [l for l in text.splitlines() if not l.endswith("# cmux-hub-silent")]
-            if block:
-                lines += [f"127.0.0.1 {hub_host} # cmux-hub-silent", f"::1 {hub_host} # cmux-hub-silent"]
-            subprocess.run(["sudo", "-n", "tee", "/etc/hosts"], input="\n".join(lines) + "\n", text=True,
-                           capture_output=True, check=True)
-            subprocess.run(["sudo", "-n", "dscacheutil", "-flushcache"], capture_output=True)
-            subprocess.run(["sudo", "-n", "killall", "-HUP", "mDNSResponder"], capture_output=True)
-        if silent_s:
-            hosts(True)
-            probe = subprocess.run(["curl", "-s", "-o", "/dev/null", "-m", "5", "-w", "%{http_code}",
-                                    f"https://{hub_host}/"], capture_output=True, text=True).stdout
-            note(f"- move: hub silent for B's first {silent_s} s ({hub_host} -> 127.0.0.1; probe answered {probe!r})")
         b_proc = launch([b_exe], os.path.join(out, "mac-app-b.log"), env_b)
-        if silent_s:
-            def unblock():
-                time.sleep(silent_s)
-                hosts(False)
-                note(f"- move: hub answers again ({silent_s} s after B started)")
-            threading.Thread(target=unblock, daemon=True).start()
         if not _wait_for(lambda: b_proc.poll() is None and "error" not in b.rpc("debug.focus", timeout=5), 180):
             socks = sorted(glob.glob("/tmp/cmux-debug-*.sock"))
             try:

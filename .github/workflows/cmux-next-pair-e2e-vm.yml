@@ -209,6 +209,28 @@ jobs:
           ) > "$RUNNER_TEMP/pair-home/.secrets/cmuxterm-dev.env"
           chmod 600 "$RUNNER_TEMP/pair-home/.secrets/cmuxterm-dev.env"
 
+      # Proof only (cmux#80229, not for landing): the hub answers nothing for Mac B's first 120 s. The watcher waits
+      # for B's app (the move leg's copy under move-b/), sends the hub host to 127.0.0.1, and lifts it 120 s later.
+      - name: Hub silent for B's first 120 s (proof)
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/hub-silent.sh" <<'SH'
+          #!/bin/bash
+          host=cmux-platform-development.debussy.workers.dev
+          log="$1"
+          until pgrep -f '/move-b/' >/dev/null; do sleep 1; done
+          printf '127.0.0.1 %s # hub-silent\n::1 %s # hub-silent\n' "$host" "$host" | sudo -n tee -a /etc/hosts >/dev/null
+          sudo -n dscacheutil -flushcache; sudo -n killall -HUP mDNSResponder || true
+          echo "$(date -u +%FT%TZ) B started; hub blocked; probe: $(curl -s -o /dev/null -m 5 -w '%{http_code}' https://$host/ || true)" >> "$log"
+          sleep 120
+          sudo -n sed -i '' '/# hub-silent$/d' /etc/hosts
+          sudo -n dscacheutil -flushcache; sudo -n killall -HUP mDNSResponder || true
+          echo "$(date -u +%FT%TZ) hub unblocked; probe: $(curl -s -o /dev/null -m 5 -w '%{http_code}' https://$host/ || true)" >> "$log"
+          SH
+          chmod +x "$RUNNER_TEMP/hub-silent.sh"
+          nohup "$RUNNER_TEMP/hub-silent.sh" "$RUNNER_TEMP/hub-silent.log" >/dev/null 2>&1 &
+          echo "hub-silent watcher started (pid $!)"
+
       - name: pair-e2e (cmux-next-ios-sim.sh pair-e2e)
         id: pair
         timeout-minutes: 110
@@ -227,6 +249,10 @@ jobs:
           # The caller's words (workflow_call or dispatch; validated by cmux-next-ios-sim.sh before any build).
           read -r -a words <<< "${PAIR_WORDS:-}"
           bash scripts/ci/cmux-next-ios-sim.sh pair-e2e ${words[@]+"${words[@]}"}
+
+      - name: Hub-silent log (proof)
+        if: always()
+        run: cat "$RUNNER_TEMP/hub-silent.log" 2>/dev/null | tee -a "$GITHUB_STEP_SUMMARY" || echo "no hub-silent log (B never started)"
 
       - name: Summarize
         if: always()
