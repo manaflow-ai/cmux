@@ -14,21 +14,21 @@ python3 -c '
 import re, sys
 p = sys.argv[1]
 text = open(p).read()
-conds = dict(re.findall(r"^ *if: &([A-Za-z0-9_-]+) (.*)$", text, flags=re.M))
-text = re.sub(r"^( *if: )&[A-Za-z0-9_-]+ ", r"\1", text, flags=re.M)
-text = re.sub(r"^( *if: )\*([A-Za-z0-9_-]+)[ \t]*$", lambda m: m.group(1) + conds[m.group(2)], text, flags=re.M)
+conds = dict(re.findall(r"^ *(?:- )?if: &([A-Za-z0-9_-]+) (.*)$", text, flags=re.M))
+text = re.sub(r"^( *(?:- )?if: )&[A-Za-z0-9_-]+ ", r"\1", text, flags=re.M)
+text = re.sub(r"^( *(?:- )?if: )\*([A-Za-z0-9_-]+)[ \t]*$", lambda m: m.group(1) + conds[m.group(2)], text, flags=re.M)
 # #80393 also shares repeated scalar values as YAML anchors (`KEY: &same-... VALUE`, then `KEY: *same-...`).
 scalars = {
-    k: v for k, v in re.findall(r"^ *[A-Za-z0-9_-]+: &(same-[A-Za-z0-9_-]+) (.+)$", text, flags=re.M)
+    k: v for k, v in re.findall(r"^ *(?:- )?[A-Za-z0-9_-]+: &(same-[A-Za-z0-9_-]+) (.+)$", text, flags=re.M)
     if v.strip() not in ("|", "|-", "|+", ">", ">-", ">+")
 }
 text = re.sub(
-    r"^( *[A-Za-z0-9_-]+: )&(same-[A-Za-z0-9_-]+) ",
+    r"^( *(?:- )?[A-Za-z0-9_-]+: )&(same-[A-Za-z0-9_-]+) ",
     lambda m: m.group(1) if m.group(2) in scalars else m.group(0),
     text, flags=re.M,
 )
 text = re.sub(
-    r"^( *[A-Za-z0-9_-]+: )\*(same-[A-Za-z0-9_-]+)[ \t]*$",
+    r"^( *(?:- )?[A-Za-z0-9_-]+: )\*(same-[A-Za-z0-9_-]+)[ \t]*$",
     lambda m: m.group(1) + scalars[m.group(2)] if m.group(2) in scalars else m.group(0),
     text, flags=re.M,
 )
