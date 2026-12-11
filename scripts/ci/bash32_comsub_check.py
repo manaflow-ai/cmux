@@ -230,19 +230,11 @@ def refused(bash: str, script: str, cwd: str) -> str:
     """The parse errors BASH prints for SCRIPT run with nothing on PATH in CWD ('' when it has none)."""
     path = Path(cwd) / "wrapped.sh"
     path.write_text(script, encoding="utf-8")
-    # Only a parse error is this check's red. A parse that outlives its limit (a busy or cold runner) gets one
-    # retry with a longer limit, then a warning naming it, never a red (tests/test_ci_timeout_handlers.py).
-    r = None
-    for limit in (20, 120):
-        try:
-            r = subprocess.run([bash, str(path)], cwd=cwd, capture_output=True, text=True, timeout=limit,
-                               errors="replace", env={"PATH": "/nonexistent", "HOME": cwd, "LC_ALL": "C"})
-            break
-        except subprocess.TimeoutExpired:
-            continue
-    if r is None:
-        print(f"::warning::{bash} did not finish parsing a wrapped body within 120 s; not judged", file=sys.stderr)
-        return ""
+    try:
+        r = subprocess.run([bash, str(path)], cwd=cwd, capture_output=True, text=True, timeout=20, errors="replace",
+                           env={"PATH": "/nonexistent", "HOME": cwd, "LC_ALL": "C"})
+    except subprocess.TimeoutExpired:
+        return "timed out"
     lines = [l for l in r.stderr.splitlines() if "syntax error" in l or "unexpected EOF" in l or "unexpected end" in l]
     return "\n".join(lines)
 
