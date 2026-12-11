@@ -217,10 +217,18 @@ async fn a_refused_profile_made_owner_only_reaches_watchers() {
     let (hub, _tx, mut rx) = watching(&root, &sources).await;
     settle(&mut rx).await;
 
+    // Group-writable from its first event (made beside the folder, then renamed in), and refused
+    // by a reload before the chmod: the chmod is a burst of its own.
     let path = user.join("opened.toml");
-    std::fs::write(&path, profile("opened")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o664)).unwrap();
-    settle(&mut rx).await;
+    let outside = root.join("config").join("opened.toml");
+    std::fs::write(&outside, profile("opened")).unwrap();
+    std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o664)).unwrap();
+    std::fs::rename(&outside, &path).unwrap();
+    note_where(&mut rx, method::MUX_HARNESSES_CHANGED, Duration::from_secs(10), |n| {
+        n["diagnostics"].to_string().contains("opened.toml")
+    })
+    .await
+    .expect("no harnesses_changed naming the refused group-writable profile");
     assert!(
         !hub.config.read().await.harnesses.contains_key("opened"),
         "a group-writable profile loaded"
