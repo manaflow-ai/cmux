@@ -65,11 +65,27 @@ extension SidebarView {
             searchButton.isHidden = geometry.search == nil
             if let search = geometry.search { searchButton.frame = search }
         }
+        var spaces = geometry.spaces
+        if variant == .accountRow {
+            // The account row takes the band's first line, where the footer placed the Live toggle and the
+            // live mode badge: they move up with the spaces strip and lead it, so the account's name never
+            // draws over them (the "Named account row" look drew the name on top of "Live mode").
+            let end = (geometry.search?.minX ?? bounds.width - Metrics.space4) - Metrics.space1
+            var x = spaces.minX + Metrics.space4
+            for view in [liveButton, liveModeBadge].compactMap({ $0 }) where !view.isHidden && view.frame.width > 0 {
+                let size = view.frame.size
+                guard x + size.width <= end else { view.frame = .zero; continue }
+                view.frame = WindowTitlebar.alignedFrame(NSRect(x: x, y: spaces.midY - size.height / 2, width: size.width,
+                                                                height: size.height), scale: window?.backingScaleFactor ?? 2)
+                x = view.frame.maxX + Metrics.space1
+                spaces = CGRect(x: x, y: spaces.minY, width: max(0, spaces.maxX - x), height: spaces.height)
+            }
+        }
         if !profileBar.isHidden {
             if profileBar.superview !== self { addSubview(profileBar, positioned: .below, relativeTo: bottomControls) }
             profileBar.leadingInset = 0
-            profileBar.frame = geometry.spaces
-            profileBar.centerX = bounds.midX - geometry.spaces.minX
+            profileBar.frame = spaces
+            profileBar.centerX = bounds.midX - spaces.minX
             profileBar.refresh()
         }
     }
