@@ -664,6 +664,8 @@ pub mod usage_insights;
 pub mod usage_stats;
 pub mod user_settings;
 pub mod vault;
+#[cfg(target_os = "macos")]
+mod warm_shell;
 pub mod web_modes;
 pub mod web_tailnet;
 pub mod wire_size;

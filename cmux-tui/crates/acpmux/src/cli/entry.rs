@@ -125,6 +125,10 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
         crate::qos::enter(crate::qos::Role::AgentHost);
         return crate::agent_host::host::main();
     }
+    #[cfg(target_os = "macos")]
+    if let Some(run) = crate::warm_shell::subcommand(&args) {
+        return run;
+    }
     // A background task's runner (`bg_run.rs`): one task, no CLI.
     if args.first().is_some_and(|a| a == crate::bg_run::RUN_ARG) {
         crate::oom_rank::raise_agent();
