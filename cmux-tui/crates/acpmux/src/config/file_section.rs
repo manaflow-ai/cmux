@@ -9,22 +9,25 @@
 use crate::config::Config;
 use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
-use std::io::Read as _;
 use std::path::Path;
 
 impl Config {
     /// config.json's `key` section at `path`: the default when the file or the key is missing, none
     /// when the file does not read or the section does not parse.
     pub(crate) fn section_at<T: DeserializeOwned + Default>(path: &Path, key: &str) -> Option<T> {
-        match std::fs::symlink_metadata(path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(T::default()),
+        let bytes = match crate::state_read_cache::read(path) {
+            Ok(bytes) => bytes,
+            Err(e)
+                if e.downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                return Some(T::default());
+            }
             Err(_) => return None,
-            Ok(_) => {}
-        }
-        let mut text = String::new();
-        crate::config::private_state_file(path).ok()?.read_to_string(&mut text).ok()?;
+        };
+        let text = std::str::from_utf8(&bytes).ok()?;
         let mut sections: BTreeMap<String, Box<serde_json::value::RawValue>> =
-            serde_json::from_str(&text).ok()?;
+            serde_json::from_str(text).ok()?;
         match sections.remove(key) {
             None => Some(T::default()),
             Some(raw) => serde_json::from_str(raw.get()).ok(),
