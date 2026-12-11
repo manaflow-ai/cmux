@@ -173,6 +173,55 @@ class FatWarmWiring(unittest.TestCase):
         self.assertIn("scripts/ci/macos-stubs/**", stamp)
         self.assertIn("scripts/ci/macos-cross.sh", stamp)
 
+    def test_tailnet_go_reuses_only_the_exact_local_toolchain(self) -> None:
+        probe = step("Check the local pinned Go toolchain")
+        install = step("Install Go for the embedded tailnet archive")
+        self.assertEqual(probe["id"], "tailnet-go-local")
+        self.assertIn("steps.tailnet-go-local.outputs.hit != 'true'", install["if"])
+        self.assertIn(probe["if"].split(" }}")[0], install["if"])
+        self.assertEqual(install["with"]["go-version-file"], "cmux-tui/crates/cmux-tailnet/go-version")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            pin = root / "cmux-tui/crates/cmux-tailnet/go-version"
+            pin.parent.mkdir(parents=True)
+            pin.write_text("1.27.1\n")
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            go = bin_dir / "go"
+            go.write_text(
+                '#!/bin/bash\n'
+                '[[ "$GOTOOLCHAIN" == local ]] || exit 99\n'
+                'case "$*" in\n'
+                '  version) printf "%s\\n" "$GO_VERSION"; exit "$VERSION_STATUS" ;;\n'
+                '  "tool compile -V") printf "%s\\n" "$COMPILER_VERSION"; exit "$COMPILER_STATUS" ;;\n'
+                '  *) exit 99 ;;\n'
+                'esac\n'
+            )
+            go.chmod(0o755)
+            cases = (
+                ("Linux", "X64", "go version go1.27.1 linux/amd64", "compile version go1.27.1", 0, 0, True),
+                ("macOS", "ARM64", "go version go1.27.1 darwin/arm64", "compile version go1.27.1", 0, 0, True),
+                ("Linux", "X64", "go version go1.27.0 linux/amd64", "compile version go1.27.0", 0, 0, False),
+                ("Linux", "X64", "go version go1.27.1 linux/arm64", "compile version go1.27.1", 0, 0, False),
+                ("Linux", "X64", "go version go1.27.1 linux/amd64", "compile version go1.27.1", 0, 1, False),
+                ("Linux", "X64", "", "", 127, 1, False),
+                ("Linux", "X64", "go version go1.27.1 linux/amd64", "compile version go1.27.0", 0, 0, False),
+            )
+            for os_name, arch, version, compiler, vs, cs, expected in cases:
+                with self.subTest(os_name=os_name, arch=arch, version=version, compiler=compiler, cs=cs):
+                    out, env_out = root / "out", root / "env"
+                    out.write_text("")
+                    env_out.write_text("")
+                    subprocess.run(
+                        ["bash", "-c", probe["run"]], cwd=root, check=True, capture_output=True,
+                        env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "RUNNER_OS": os_name,
+                             "RUNNER_ARCH": arch, "GO_VERSION": version, "COMPILER_VERSION": compiler,
+                             "VERSION_STATUS": str(vs), "COMPILER_STATUS": str(cs),
+                             "GITHUB_OUTPUT": str(out), "GITHUB_ENV": str(env_out)},
+                    )
+                    self.assertEqual(out.read_text(), "hit=true\n" if expected else "")
+                    self.assertEqual(env_out.read_text(), "GOTOOLCHAIN=local\n" if expected else "")
+
     def test_record_prunes_only_after_stage_binary(self) -> None:
         names = [s.get("name") for s in steps()]
         record = step("Record the warm target")
