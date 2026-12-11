@@ -5,13 +5,10 @@
     build_result.py pack   --dir D --key K PATH...       # copy PATH (files or directories) into D with a manifest
     build_result.py unpack --dir D --key K [--root R]    # verify D against its manifest, then put every file back
 
-cmux-tui-build-package.yml's `build` and `cross-build-windows` jobs look up their key right after checkout. A hit puts
-back the exact bytes a green run of the same key uploaded and skips every build step; the upload steps then publish
-those bytes.
+cmux-tui-build-package.yml's `build` job looks up its key right after checkout. A hit puts back the exact bytes a
+green run of the same key uploaded and skips every build step; the upload steps then publish those bytes.
 
 The key is a hash of everything the leg's output depends on:
-- the job (BUILD_RESULT_JOB, github.job): two jobs never share a result, even with the same tree and no matrix
-  to tell them apart;
 - the checked-out commit (BUILD_RESULT_COMMIT), except on a test or check leg (input reuse_by_tree) that ships
   nothing: there the source tree (BUILD_RESULT_TREE_KEY, `cmux_tui_tree_key.py key --version v1 HEAD`, the hash of
   every tree and blob a cmux-tui build reads, the key cmux-tui-artifacts.yml publishes under) takes its place, so a
@@ -59,10 +56,7 @@ NOT_IN_KEY = frozenset({"artifact_prefix", "retention_days"})
 # Inputs whose legs publish the commit itself (package names, attestations): their key keeps the commit.
 COMMIT_BOUND = ("package_npm", "package_pypi", "attest_packages")
 TREE_KEY = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-KEY_ENV = (
-    "BUILD_RESULT_JOB", "BUILD_RESULT_VARS", "RUNNER_OS", "RUNNER_ARCH", "RUNNER_ENVIRONMENT", "ImageOS",
-    "ImageVersion",
-)
+KEY_ENV = ("BUILD_RESULT_VARS", "RUNNER_OS", "RUNNER_ARCH", "RUNNER_ENVIRONMENT", "ImageOS", "ImageVersion")
 
 
 def _is_commit(value: str) -> bool:
