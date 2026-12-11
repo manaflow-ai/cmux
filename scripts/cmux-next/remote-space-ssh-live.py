@@ -2,7 +2,7 @@
 """Live end-to-end gate: a Space on an SSH host, in three lanes (terminal, browser, chat), against a real host.
 
   scripts/cmux-next/remote-space-ssh-live.py --tag <tag> --host <ssh destination> --app PATH [--out DIR] [--port N]
-                                             [--lanes all|reconnect]
+                                             [--lanes all|reconnect] [--host-session NAME]
 
 GUI host only (a tagged DEBUG build; never the person's own Mac). `--host` is an ssh destination this account
 reaches with key-only ssh (BatchMode); the script never edits keys or ssh config. The app connects the host
@@ -49,7 +49,9 @@ The chat's agent is a scripted stand-in (remote-space-proof/agent.py over acpmux
 credentials, nothing copied from a Mac but the two scripts. One line per check: `LANE <lane> <id> PASS|FAIL|
 UNVERIFIED <what>`; a check whose setup failed is UNVERIFIED. Artifacts (`--out`, default $NX_ARTIFACTS):
 app.log, steps.jsonl (every check and its evidence), hop.jsonl (the host server's log), chat-*.json, *.png.
-Exits 1 unless every check passes. The app quits and the tag's daemons stop at the end; the host's server, the
+The app uses a host cmux-tui session of its own (`--host-session`, default rs-proof-<tag>), so a proof of another tag
+that runs at the same time against the same host never adds to this run's workspace counts. Exits 1 unless every
+check passes. The app quits and the tag's daemons stop at the end; the host's server, the
 harness profile and the test folder are removed by exact path or pid.
 """
 import argparse, hashlib, json, os, plistlib, random, re, signal, socket, statistics, subprocess, sys, tempfile, threading, time, traceback
@@ -67,6 +69,8 @@ parser.add_argument("--out", default=os.environ.get("NX_ARTIFACTS") or tempfile.
 parser.add_argument("--keep-host-files", action="store_true", help="leave the host's test folder (for a look after)")
 parser.add_argument("--port", type=int, default=0, help="dev server port (default: random 41000-48999)")
 parser.add_argument("--lanes", choices=("all", "reconnect"), default="all", help="reconnect: only the setup (T1-T4) and R1-R10")
+parser.add_argument("--host-session", help="the host's cmux-tui session this run uses (default: rs-proof-<tag>): another run "
+                    "against the same host, on its own session, never adds to this run's workspace counts")
 opts = parser.parse_args()
 os.makedirs(opts.out, exist_ok=True)
 SOCKET = f"/tmp/cmux-debug-{opts.tag}.sock"
@@ -75,6 +79,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 RUN = f"{random.randint(16**5, 16**6):x}"
 REMOTE_DIR = f"/tmp/rs-proof-{opts.tag}-{RUN}"
+# The host session of its own: every count of host workspaces (R3-R10) reads this session only, so a proof of another
+# tag that runs at the same time against the same host (its own app, the default session) never shows as an extra one.
+HOST_SESSION = opts.host_session or re.sub(r"[^A-Za-z0-9._-]", "-", f"rs-proof-{opts.tag}")[:64]
 HARNESS = "rs-proof"
 HARNESS_FILE = f"~/.config/cmux/harnesses/{HARNESS}.toml"
 BIG_MB = 64
@@ -181,7 +188,7 @@ def ssh(command, timeout=60):
 
 def machine():
     rows = rpc("remote.machines").get("machines") or []
-    return next((m for m in rows if m.get("destination") == opts.host or m.get("name") == opts.host), None)
+    return next((m for m in rows if (m.get("destination") == opts.host or m.get("name") == opts.host) and m.get("session") == HOST_SESSION), None)
 
 
 def linked():
@@ -484,7 +491,7 @@ def setup_and_terminal():
     act("space.switch", {"space": "default"})
     S["local_ws"], S["local_term"] = capture_cli_env()
     note("a local terminal gives the daemon environment for the bundled CLI", keys=len(CLI_ENV), workspace=S["local_ws"])
-    act("remote.connect", {"destination": opts.host})
+    act("remote.connect", {"destination": opts.host, "session": HOST_SESSION})
     row = wait(machine, "the host's machine row", 60)
     if row and not row.get("session_id") and wait(lambda: (machine() or {}).get("session_id"), "connected", 45) is None:
         act("remote.install", {"confirm": True}, target={"kind": "machine", "id": row["id"]})
@@ -703,11 +710,17 @@ def chat_lane():
           snapshot=shot)
 
 
+def link_ssh(tree):
+    """The ssh processes of this run's host link in `tree` (children of a `remote connect` carrier of HOST_SESSION),
+    with their carrier, as [(carrier, ssh)]: each row is (pid, ppid, args)."""
+    carriers = {r[0]: r for r in tree if " remote connect " in f" {r[2]} " and opts.host in r[2] and f" --session {HOST_SESSION} " in f" {r[2]} "}
+    return [(carriers[r[1]], r) for r in tree if r[1] in carriers and "/ssh" in r[2].split()[0]]
+
+
 def carrier_ssh():
-    """The ssh process of the host's link (the app's `remote connect` carrier's child), as (pid, ppid, args)."""
-    tree = descendants(app.pid)
-    carrier = next((r for r in tree if " remote connect " in f" {r[2]} " and opts.host in r[2]), None)
-    return carrier, next((r for r in tree if carrier and r[1] == carrier[0] and "/ssh" in r[2].split()[0]), None)
+    """The ssh process of the host's link (the app's `remote connect` carrier's child) and its carrier, as (pid, ppid, args)."""
+    found = link_ssh(descendants(app.pid))
+    return found[0] if found else (None, None)
 
 
 def probe_back(since, seconds=180):
@@ -736,24 +749,27 @@ def held_link(label, during):
     """The link dropped and held down by the rig (test-only timing): the link's ssh is ended by its pid, and the next ssh
     the app starts for the host is stopped (SIGSTOP) as soon as it shows, so the host stays away while `during()` runs;
     then that ssh continues (SIGCONT) and the link comes back. Returns (sample, during's result); `sample["held"]` is
-    False when no next ssh was caught or the link never read down, and `during` did not run then."""
+    False when no next ssh was caught (`during` did not run then); `sample["down"]` whether the app read the link down."""
     carrier, ssh_proc = carrier_ssh()
     if not ssh_proc:
         raise RuntimeError(f"{label}: no ssh process of the link under the app")
     dropped, stopped = time.time(), []
 
     def catch():
-        found = next((r for r in descendants(app.pid) if r[0] != ssh_proc[0] and "/ssh" in r[2].split()[0] and opts.host in r[2]), None)
-        if found and found[0] not in stopped:
-            os.kill(found[0], signal.SIGSTOP)
-            stopped.append(found[0])
-        return found
+        """Stops every new ssh of the link the app starts (a retry after its liveness check gives up on a held one)."""
+        found = [r for _, r in link_ssh(descendants(app.pid)) if r[0] != ssh_proc[0]]
+        for r in found:
+            if r[0] not in stopped:
+                os.kill(r[0], signal.SIGSTOP)
+                stopped.append(r[0])
+        return bool(found)
     os.kill(ssh_proc[0], 15)
     result = None
     try:
         caught = wait(catch, "the link's next ssh", 20)
-        down = wait(lambda: not linked(), "the link reads down", 10)
-        if caught and down:
+        # The app reads the link down only once its own liveness check gives up on the held ssh.
+        down = wait(lambda: (catch(), not linked())[1], "the link reads down", 60) if caught else None
+        if caught:
             result = during()
     finally:
         for pid in stopped:
@@ -763,7 +779,7 @@ def held_link(label, during):
                 pass
     back = probe_back(dropped)
     connected = wait(linked, "remote.machines reads connected", 30)
-    sample = {"label": label, "pid": ssh_proc[0], "held": bool(caught and down), "stopped": stopped, "back": back,
+    sample = {"label": label, "pid": ssh_proc[0], "held": bool(caught), "down": bool(down), "stopped": stopped, "back": back,
               "connected": round(time.time() - dropped, 2) if connected else None}
     note("held link", **sample)
     return sample, result
@@ -795,9 +811,7 @@ def outage():
     """The link drop: the ssh process of the carrier, ended by its pid, with a decoy on this Mac's PORT."""
     decoy, S["decoy_log"] = mac_static_server("DECOY-ON-THE-GUI-MAC")
     procs["decoy"] = decoy
-    tree = descendants(app.pid)
-    carrier = next((r for r in tree if " remote connect " in f" {r[2]} " and opts.host in r[2]), None)
-    ssh_proc = next((r for r in tree if carrier and r[1] == carrier[0] and "/ssh" in r[2].split()[0]), None)
+    carrier, ssh_proc = carrier_ssh()
     note("the link's ssh process under the app", carrier=carrier and carrier[:2], ssh=ssh_proc and ssh_proc[:2])
     S["chat_working_at_drop"] = chat_state(S["chat_pane"]).get("isWorking") if S.get("chat_pane") else None
     dropped = S["dropped"] = time.time()
@@ -1162,7 +1176,7 @@ def two_windows_one_waits():
                     shown=shows, replies=got, bound=bound[:1], carrier=sample)
     shown_here = shows.get(waiting) in set(on_host) | {w.get("key") for w in on_host.values()}  # the waiting window shows one of them
     if not sample.get("held") or not got:
-        record("reconnect", "R9", "UNVERIFIED", why="the rig did not hold the link down (no next ssh caught, or the link never read down)", **evidence)
+        record("reconnect", "R9", "UNVERIFIED", why="the rig did not hold the link down (no next ssh caught)", **evidence)
     elif got.get("front") != second or got.get("live_at_press") or got.get("listed_at_switch"):
         record("reconnect", "R9", "UNVERIFIED", why="the second window was not the active one, or the link read live at the press, "
                "or a workspace listed at the switch: the race was not reached", **evidence)
@@ -1270,7 +1284,7 @@ def offline():
     if hits:
         record("browser", "B10", "FAIL", decoy_gets=hits[:5])
     # R3: a person connects again (Connect, as remote.connect), then a carrier loss reconnects by itself.
-    act("remote.connect", {"destination": opts.host})
+    act("remote.connect", {"destination": opts.host, "session": HOST_SESSION})
     again = probe_back(time.time(), 120)
     if again is None:
         record("reconnect", "R3", "UNVERIFIED", why="the host terminal did not answer after remote.connect", machine=machine())
