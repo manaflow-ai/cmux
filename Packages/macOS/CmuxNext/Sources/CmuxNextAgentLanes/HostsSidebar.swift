@@ -257,7 +257,7 @@ public final class HostsSidebar {
 
     /// `name`'s sidebar title and tooltip (`dock.hosts_sidebar_title`): a `<this Mac's host name>-<tag>` name, a DEV
     /// build of this Mac, is titled by its tag with the full name in the tooltip; any other name is its own title.
-    nonisolated static func title(_ name: String, localHost: String? = MachineSectionRow.localHostName) -> (title: String, tooltip: String?) {
+    nonisolated static func title(_ name: String, localHost: String?) -> (title: String, tooltip: String?) {
         nonisolated struct Request: Encodable { var name: String; var localHost: String? }
         nonisolated struct Reply: Decodable { var title: String; var tooltip: String? }
         let reply = SidebarRules.call("hosts_sidebar_title", Request(name: name, localHost: localHost), fallback: Reply(title: name, tooltip: nil))
@@ -265,7 +265,7 @@ public final class HostsSidebar {
     }
 
     nonisolated static func plan(machines: [MachineSectionRow], showsOfflineBuilds: Bool,
-                                 localHost: String? = MachineSectionRow.localHostName) -> HostsPlan {
+                                 localHost: String?) -> HostsPlan {
         let request = HostsRequest(rows: machines.map { machine in
             let meshOnly = machine.joined.map { machine.id == JoinedMachine.healthID($0.id) } ?? false
             return HostsRequest.Row(id: machine.id, name: machine.name, isLocal: machine.isLocal, meshOnly: meshOnly,

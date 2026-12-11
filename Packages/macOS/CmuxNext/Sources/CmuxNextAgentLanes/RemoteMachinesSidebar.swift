@@ -416,7 +416,8 @@ public final class RemoteMachinesSidebar {
         }
         for machine in machines {
             // A DEV build of this Mac (`<host name>-<tag>`) is named by its tag; the full name is the tooltip.
-            let (name, fullName) = HostsSidebar.title(displayName(machine.peer) ?? machine.peer)
+            let (name, fullName) = HostsSidebar.title(displayName(machine.peer) ?? machine.peer,
+                                                      localHost: MachineSectionRow.localHostName)
             let room = machine.online ? machine.resources : nil
             let title = if let room, style == .header { RemoteMachinesStrings.named(name, RemoteMachinesStrings.ramFree(room.ramFreeGB)) }
                 else { name }
