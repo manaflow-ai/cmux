@@ -544,6 +544,8 @@ final class ChatScrollBench: NSObject {
     private let logURL: URL?
     private let jsonURL: URL?
     private let liveLog: String?
+    /// The switches as the app read them when the bench was made (`ChatEventSwitches.benchRecord`).
+    private let switchesAtStart = ChatEventSwitches.benchRecord()
 
     private init(port: Port) {
         self.port = port
@@ -2809,6 +2811,9 @@ final class ChatScrollBench: NSObject {
         summary["truth"] = ["frames": Int(truthFrames), "totalPt": num(truthPt, 1), "worstPt": num(truthWorst, 1),
                             "inFrames": Int(truthInFrames), "inWorstPt": num(truthInWorst, 1), "events": truthEvents] as [String: Any]
         summary["counts"] = runCounts.mapValues { num($0, 1) }
+        // Which switches the run had, read by the app at its start and again now.
+        summary["switchesAtStart"] = switchesAtStart
+        summary["switchesAtEnd"] = ChatEventSwitches.benchRecord()
         summary["seedMissKinds"] = runMissKinds
         summary["openTrace"] = openTraces
         summary["seedMissRows"] = seedMissRows
