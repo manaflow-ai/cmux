@@ -11,6 +11,7 @@ import json
 import os
 import tempfile
 import time
+import types
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -29,9 +30,9 @@ class Classify(unittest.TestCase):
     def test_web_package_change_rebuilds(self):
         self.assertEqual(loop.classify([("M", "webviews/src/a.tsx"), ("M", "webviews/package.json")]), "rebuild")
 
-    def test_web_and_swift_rebuild(self):
+    def test_web_and_swift_take_both_live_rungs(self):
         rows = [("M", "webviews/src/a.tsx"), ("M", "Packages/macOS/CmuxNext/Sources/CmuxNextHome/Home.swift")]
-        self.assertEqual(loop.classify(rows), "rebuild")
+        self.assertEqual(loop.classify(rows), "swift-web-live")
 
     def test_docs_beside_web_stay_web_live(self):
         self.assertEqual(loop.classify([("M", "webviews/src/a.tsx"), ("M", "docs/x.md")]), "web-live")
@@ -214,11 +215,13 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
         self.p = loop.slot_paths("a")
         self.p["cache"].mkdir(parents=True)
         loop.save_state(self.p, {"slot": "a", "ready": True, "built_sha": "x", "last": {"ts": time.time()}})
-        self.saved = {k: getattr(loop, k) for k in ("trim_disk", "refresh_slot", "web_off")}
+        self.saved = {k: getattr(loop, k) for k in ("trim_disk", "refresh_slot", "web_off", "side")}
         self.refreshed = []
         loop.trim_disk = lambda slots: {"low": False}
         loop.refresh_slot = lambda p, state, exact_tip, owner: self.refreshed.append(owner) or {"slot": state["slot"]}
         loop.web_off = lambda p, state: None
+        # The slot's checkout is not here: stopping its side instance would run a script that is not.
+        loop.side = lambda p, *args, **kw: types.SimpleNamespace(returncode=0, stdout="not running", stderr="")
 
     def tearDown(self):
         for k, v in self.saved.items():
@@ -232,7 +235,7 @@ class LeaseFileAndKeepWarm(unittest.TestCase):
     def keep_warm(self) -> dict:
         buf = io.StringIO()
         with redirect_stdout(buf):
-            loop.remote_keep_warm(argparse.Namespace(idle_after=600, json=True))
+            loop.remote_keep_warm(argparse.Namespace(idle_after=600, idle_release=loop.IDLE_RELEASE_S, json=True))
         return json.loads(buf.getvalue().strip().splitlines()[-1])
 
     def test_lease_lifecycle(self):
