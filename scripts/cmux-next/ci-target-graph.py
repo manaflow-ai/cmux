@@ -18,9 +18,9 @@ Package.swift by eye:
 `cmux-next generated files` job); `--check` fails when the committed file is
 stale, and that job uploads the regenerated file as an artifact.
 
-It never drops a target that Package.swift still declares: when the committed graph has a target, the
-new dump lacks it and the manifest still names it in a target call (`.target(name: "X"`, `.testTarget(`,
-`.plugin(`, ...), the dump read another manifest, and the script writes nothing and exits 3 (argparse's usage error is 2). The base
+Every literal Apple target declared in Package.swift must appear in the dump, even a newly declared
+target absent from the committed graph. A missing target means the dump is incomplete or came from
+another manifest; the script writes nothing and exits 3 (argparse's usage error is 2). The base
 autofix at 22c399fcf71e (0355502c4020, 2026-12-06) wrote a graph from such a dump: CmuxNextFeedback and
 CmuxNextFeedbackTests, CmuxNextTerminalSharing and both wire-types plugins left the graph while the
 manifest kept them, and swift_test_coverage.py found CmuxNextFeedbackTests run by no check.
@@ -59,6 +59,8 @@ DECLARED_TARGET = re.compile(
 SWIFT_COMMENT_OR_STRING = re.compile(r'"(?:[^"\\\n]|\\.)*"|//[^\n]*|/\*.*?\*/', re.S)
 # Exit status of a refused dump: not argparse's 2, so a caller never reads a usage error as a refusal.
 REFUSED = 3
+# The routing graph describes the Apple package, not the alternate Linux package.
+LINUX_ONLY_TARGETS = frozenset({"CCmuxAppFFILinux"})
 # Literals that name the machine, not the checkout.
 SYSTEM_PREFIXES = ("/", "~")
 # Top-level directories a literal never reads as a test input.
@@ -103,8 +105,10 @@ def in_disk_case(path: Path) -> bool:
 def dump_package(dump: Path | None) -> dict:
     if dump is not None:
         return json.loads(dump.read_text(encoding="utf-8"))
+    env = dict(os.environ)
+    env.pop("CMUX_SWIFTPM_TARGET_LINUX", None)
     output = subprocess.run(
-        ["swift", "package", "dump-package"], cwd=PACKAGE, check=True, capture_output=True, text=True
+        ["swift", "package", "dump-package"], cwd=PACKAGE, check=True, capture_output=True, text=True, env=env
     ).stdout
     return json.loads(output)
 
@@ -265,11 +269,11 @@ def build_graph(manifest: dict) -> dict:
     }
 
 
-def dropped_declared(previous: dict, graph: dict, manifest: str) -> list[str]:
-    """Targets `previous` has, `graph` lacks, and the manifest text still declares: a dump of another manifest."""
+def missing_declared(graph: dict, manifest: str) -> list[str]:
+    """Apple targets declared in the manifest but missing from the dump."""
     code = SWIFT_COMMENT_OR_STRING.sub(lambda m: m.group(0) if m.group(0).startswith('"') else " ", manifest)
     declared = set(DECLARED_TARGET.findall(code))
-    return sorted((set(previous.get("targets", {})) - set(graph["targets"])) & declared)
+    return sorted(declared - set(graph["targets"]) - LINUX_ONLY_TARGETS)
 
 
 def render(graph: dict) -> str:
@@ -340,12 +344,11 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
 
     graph = build_graph(dump_package(args.dump))
-    previous = json.loads(GRAPH.read_text(encoding="utf-8")) if GRAPH.exists() else {}
-    dropped = dropped_declared(previous, graph, (PACKAGE / "Package.swift").read_text(encoding="utf-8"))
-    if dropped:
+    missing = missing_declared(graph, (PACKAGE / "Package.swift").read_text(encoding="utf-8"))
+    if missing:
         print(
-            f"refused: the package dump has no {', '.join(dropped)}, which {GRAPH.relative_to(ROOT)} has and "
-            f"{(PACKAGE / 'Package.swift').relative_to(ROOT)} still declares: the dump read another manifest. "
+            f"refused: the package dump has no {', '.join(missing)}, which "
+            f"{(PACKAGE / 'Package.swift').relative_to(ROOT)} declares: the dump is incomplete or read another manifest. "
             "Nothing written; dump this checkout's own Package.swift.",
             file=sys.stderr,
         )

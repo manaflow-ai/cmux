@@ -402,18 +402,19 @@ class Wiring(unittest.TestCase):
         if decide.get("needs") == "runner-preflight":
             self.assertEqual(runs_on, workflow_jobs.single_runs_on(decide))
         else:
-            self.assertNotIn("needs", decide)
+            # In parallel with the preflight, still behind the classic NIGHTLY handoff gate.
+            self.assertEqual(decide.get("needs"), "nightly-handoff-gate")
             self.assertEqual(runs_on,
                              "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' }}")
         # The failure incident, and (cmux#78538) contents: read for the preflight file it reads by the contents API.
         self.assertEqual(job["permissions"].get("issues"), "write")
         self.assertLessEqual(set(job["permissions"].items()), {("issues", "write"), ("contents", "read")})
-        # 6 minutes (#75070 folded the one-mini mode out of the expression; the bound grew to 6 since).
-        self.assertEqual(job["timeout-minutes"], "${{ 6 }}")
-        # No secret at all: the cmux-infra overlay after the preflight checkout reads public ci-infra/stable, so this
-        # dispatchable job needs no environment (test_supplychain_security).
-        overlay = [s for s in job["steps"] if s.get("name", "").startswith("Run cmux-infra's CI scripts at ci-stable")]
+        # 10 minutes: generous budget so slow disk I/O never fake-cancels the preflight.
+        self.assertEqual(job["timeout-minutes"], "${{ 10 }}")
+        # Zero-network local overlay only (no git fetch / ls-remote / codeload) and no secret.
+        overlay = [s for s in job["steps"] if s.get("name", "").startswith("Use local cmux-infra scripts/ci")]
         self.assertEqual(len(overlay), 1)
+        self.assertNotRegex(overlay[0]["run"], r"\bgit\b.*\b(fetch|ls-remote)\b|codeload\.github\.com|\bcurl\b")
         text = json.dumps(job)
         self.assertNotIn("secrets.", text)
         self.assertNotRegex(text, r"cancel|gh run|actions/runs")
