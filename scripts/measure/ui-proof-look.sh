@@ -248,7 +248,8 @@ python3 "$hv" look --source "sha:$head" --pr "$pr" --app "$app" --head-app "$hea
 code=${PIPESTATUS[0]}
 record="$out/look/proof-record.md"
 # record=: the bench hooks' inert check, then the script on the base's copy and the head's.
-if [[ -n "$rec_script" && "$code" == 0 && -f "$record" ]]; then
+# The recordings run whatever the still look said: they are their own captures, and the record judges both.
+if [[ -n "$rec_script" ]]; then
   rec_tool="$root/scripts/measure/ui-proof-recording.py"
   inert_args=()
   # NIGHTLY beside the bench build of its own commit, at the look's screen. A plan with web or rust layers would put
@@ -270,7 +271,7 @@ if [[ -n "$rec_script" && "$code" == 0 && -f "$record" ]]; then
     if "$side" launch "$name" --parked >"$out/rec/$stage.launch.log" 2>&1; then
       sock="$("$side" socket "$name")" cli="$("$side" path "$name")/Contents/Resources/bin/cmux"
       ( eval "$("$side" cli-env "$name")"
-        exec perl -e 'alarm shift; exec @ARGV or exit 127' 900 python3 -I "$work/record.py" --socket "$sock" --cli "$cli" --out "$out/rec/$stage" \
+        exec perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 900 python3 -I "$work/record.py" --socket "$sock" --cli "$cli" --out "$out/rec/$stage" \
           ${extra[@]+"${extra[@]}"} ) >"$out/rec/$stage.log" 2>&1 \
         || echo "UPL recording $stage exited $? ($(tail -c 300 "$out/rec/$stage.log" | tr '\n' ' '))"
     else
