@@ -130,6 +130,9 @@ HOSTED_LOOP_JOBS = {
                                     "variant artifact; on the signer the upload held the whole Mac",
     "admit-nightly-next-source": "waits for the same source's publication reservation before allocating a signer",
     "release-unadopted-nightly-next-source": "releases the R2 reservation after a failed or skipped signer",
+    # #80259 gave the retry dispatch the release App key; on the nightly-only Mac pool that key sat on a shared mini.
+    "retry-nightly-next": "dispatches the nightly-next retry with the release App token (its own installation hour); "
+                          "a dispatch needs no Mac, and the key stays off the shared minis",
     **(MANUAL_HOSTED_LOOP_JOBS if HAS_MANUAL_SOURCE_ADMISSION else {}),
 }
 # The pin can precede the workflow update. Preflight shares decide's Mac route
@@ -396,7 +399,8 @@ class EveryJobOnOurMinis(unittest.TestCase):
     def test_the_hosted_loop_upload_never_reaches_a_mini(self) -> None:
         # Each of these secret jobs uses the reserved Linux label on every attempt. None needs to allocate a Mac.
         expected = {"publish-nightly-next-github", "keep-published-dsyms", "nightly-next-variant-from-r2",
-                    "admit-nightly-next-source", "release-unadopted-nightly-next-source"}
+                    "admit-nightly-next-source", "release-unadopted-nightly-next-source",
+                    "retry-nightly-next"}
         manual_jobs = set(MANUAL_HOSTED_LOOP_JOBS)
         expected_manual = manual_jobs if HAS_MANUAL_SOURCE_ADMISSION else set()
         self.assertEqual(manual_jobs & JOBS.keys(), expected_manual)
