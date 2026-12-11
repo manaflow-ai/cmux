@@ -175,7 +175,8 @@ jobs:
             if [ "$i" = 3 ]; then echo "::warning::ci-infra/stable $r: fetch failed 3 times, this tree's own $s runs (RFD 0284)"; exit 0; fi
             sleep $((i * 3))
           done
-          sha=$(gzip -dc "$w/a.tgz" | git get-tar-commit-id 2>/dev/null) || sha=
+          sha=$( (gzip -dc "$w/a.tgz" 2>/dev/null || :) | git get-tar-commit-id 2>/dev/null) || :  # pipefail: gzip ends on SIGPIPE
+          [[ "$r" =~ ^[0-9a-f]{40}$ ]] && sha=$r
           if [ -d "$w/t/staged/$s" ]; then
             (cd "$w/t/staged/$s" && find . -type f) | while IFS= read -r f; do
               if cmp -s "$w/t/staged/$s/$f" "$p/$f"; then rm -f "$w/t/$s/$f"; echo "::notice::$s/${f#./}: this tree's copy runs (cmux-infra staged these bytes)"; fi
