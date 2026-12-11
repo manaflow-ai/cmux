@@ -7739,8 +7739,6 @@ jobs:
         timeout-minutes: 15
         env: *warm-checkout-env
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
-      # Why: docs/ci/nightly-workflow-notes/ci-infra-scripts-3.md
-      - *ci-infra-scripts
       # The claim like nightly-next-one: glaeda gives the hedge the whole mini before any build step.
       - *claim-publication-mac
       - *one-paths
@@ -8862,7 +8860,6 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: scripts/ci/nightly-steps
-      - *ci-infra-scripts
       # The job token's hour was spent and this report waited 30 min on a 403 (run 48722212934); the App has its own.
       - name: Mint the cmux bot App token for the report
         id: report-token
