@@ -52,6 +52,15 @@ def scripts_before_checkout(workflow: dict) -> list[str]:
 
 
 class ScriptsBeforeCheckout(unittest.TestCase):
+    def test_decide_sparse_checkout_includes_the_node_pin_script(self) -> None:
+        workflow = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text()) or {}
+        steps = workflow["jobs"]["decide"]["steps"]
+        checkout = next(step for step in steps if step.get("name") == "Check out the NEXT decision helper")
+        sparse = str((checkout.get("with") or {}).get("sparse-checkout") or "")
+        self.assertIn("/scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh", sparse)
+        read_pins = next(step for step in steps if step.get("name") == "Read the Node pins")
+        self.assertIn("inline-01-read-the-node-pins.sh", str(read_pins.get("run") or ""))
+
     def test_nightly_source_adoption_uses_the_checked_out_tooling(self) -> None:
         workflow = (ROOT / ".github/workflows/nightly.yml").read_text()
         self.assertIn(
