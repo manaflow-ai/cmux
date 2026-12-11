@@ -2924,7 +2924,7 @@
           "nightly_only": "reads the signing Mac's own process table (ps -E, lsof); tests/test_refuse_stray_processes.py runs scripts/ci/refuse_stray_processes.py on fixtures and on a real detached child"
         },
         "Start the nearest deltas and the notes fetch (no key, no token)": {
-          "nightly_only": "downloads the live feed's nearest earlier DMGs from R2 and runs BinaryDelta on the notarized DMG on the signing Mac; tests/test_nightly_next_one_job.py holds its place and that it gets no secret"
+          "nightly_only": "runs BinaryDelta on the finished immutable DMG after signing-keychain cleanup, overlapping verification; tests/test_nightly_next_one_job.py guards ordering and the keyless environment"
         },
         "Wait for the nearest deltas and the notes fetch": {
           "plumbing": true
