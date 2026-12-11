@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48872914599",
+  "recorded_at": "2026-12-11T20:59:19Z",
+  "reason": "cmux-tui d31195f25cf5 changes the image's cmux-tui (pinned 4796004471fb)",
+  "dry_run": false,
+  "cmux_tui": "d31195f25cf570f3525f289237c0d87f6887e656",
+  "fixes": [
+    {
+      "sha": "765d54732e8e9d3b566a1154b9ef3b8b61052d16",
+      "mergedAt": "2026-12-11T20:08:55Z",
+      "subject": "Reuse zsh for acpmux tool calls and deduplicate Claude owner exports (#80311)"
+    },
+    {
+      "sha": "e8ce6621bc791ee2653c4cb9c529bc931f575964",
+      "mergedAt": "2026-12-11T20:07:06Z",
+      "subject": "cmux-remote: skip unknown process events (#80789)"
+    },
+    {
+      "sha": "7b496b6410e827b18c1217915271aefe0f850f70",
+      "mergedAt": "2026-12-11T20:00:36Z",
+      "subject": "acpmux: test that a chosen Antigravity permission mode survives restart (#80680)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T20:59:19Z",
+    "snapshot_id": "sh-52446a3dda754aba9469cad901cd0029",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48872914599): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "88c6ffa004bf76d0ba365a4ed21c90a904976def",
+    "image": "cloud-native-auto-d31195f2-48872914599-1",
+    "revision": "ci-48872914599-1",
+    "at": "2026-12-11T20:59:19Z"
+  },
+  "rolled_back": false
+}
