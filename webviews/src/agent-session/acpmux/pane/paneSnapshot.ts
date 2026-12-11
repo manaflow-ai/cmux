@@ -202,7 +202,7 @@ import { receiveViewerAnnotation } from "../annotations/viewerAnnotationBridge";
 import { setFloatingState } from "../floatingState";
 import { type FailedRun, failedSendText } from "../sendFailure";
 import type { clientWaiter } from "../lostPrompt";
-import { HELD_EFFORT_ID, HELD_FAST_ID, HELD_FAST_ON } from "../heldOptions";
+import { HELD_EFFORT_ID, HELD_FAST_ID, HELD_FAST_ON, ULTRACODE, heldOptionPick, isEffortOption } from "../heldOptions";
 import { setSuggestedTasks } from "../offer/offersShown";
 import { offerPicks } from "../offer/offerChoice";
 import { offerWorktree } from "../offer/offerWorktree";
@@ -1750,7 +1750,8 @@ export function paneSnapshotEffect({
       client.onAdopted = (sessionId) => void persistSession(sessionId);
       /// Opens a chat this one made in its own tab (`chat.openTab`); false when the host opens none.
       /// A mode pick holds for the shown chat only, never a new chat's start mode (hub/start_mode.rs; Leo 2026-10-21).
-      const setMode = (modeId: string, ticket?: string) => client.setMode(modeId, ticket);
+      const setMode = (modeId: string, ticket?: string, sessionId?: string) =>
+        client.setMode(modeId, ticket, sessionId);
       /// `placement`: where the app opens it (AgentForkDestination: right, left, up, down,
       /// columnRight, columnLeft, row, tab, workspace, window); hand-offs retain a tab after this chat.
       const openOwnTab = (sessionId: string, placement?: string) =>
@@ -3009,40 +3010,82 @@ export function paneSnapshotEffect({
         // the composer keeps the message.
         "chat.switchModel": async ({ harness, model, effort, fast, mode, text, attachments, gesture }) => {
           harnessSwitch.cancel();
-          // The held mode (forkHold.ts `mode`: the access chip's pick for this harness, else its last
-          // one) takes its gesture ticket now, in the send's handler, as a held start mode does.
+          // Held mode, effort and Fast (forkHold.ts) each take a gesture ticket now, in the send's
+          // handler, before the fork awaits acpmux and the new harness's start (AgentPaneUserGestures
+          // `startPicks` lets one Send gesture cover mode/config picks alongside the prompt).
           const heldMode = typeof mode === "string" && mode ? mode : undefined;
+          const heldEffort = typeof effort === "string" && effort ? effort : undefined;
+          const heldFast = fast === true;
+          const reserveTicket = (intent: Record<string, unknown>) =>
+            postNative<{ ticket?: string }>("transport.gesture", { intent })
+              .then((reply) => reply?.ticket)
+              .catch(() => undefined);
           const modeTicket = heldMode
-            ? postNative<{ ticket?: string }>("transport.gesture", {
-                intent: { method: "session/set_mode", params: { modeId: heldMode } },
+            ? reserveTicket({ method: "session/set_mode", params: { modeId: heldMode } })
+            : undefined;
+          const effortTicket = heldEffort
+            ? reserveTicket({
+                method: "session/set_config_option",
+                params: { configId: HELD_EFFORT_ID, value: heldEffort },
               })
-                .then((reply) => reply?.ticket)
-                .catch(() => undefined)
+            : undefined;
+          const fastTicket = heldFast
+            ? reserveTicket({
+                method: "session/set_config_option",
+                params: { configId: HELD_FAST_ID, value: HELD_FAST_ON },
+              })
             : undefined;
           const forked = await client.forkTo({
             harness: String(harness),
             ...(typeof model === "string" && model ? { model } : {}),
+            ...(heldEffort ? { effort: heldEffort } : {}),
           });
           // l10n-allow: the composer's promise only; it keeps the text and never shows this.
           if (client.selectedSession !== forked) throw new Error("the fork is not shown");
           // Persist the tab's new session and apply held mode/effort/Fast in parallel before the first
-          // message. A refused mode is said in the chat; the message still goes.
-          const alreadyInHeldMode = !!heldMode && client.shownSession()?.modeId === heldMode;
+          // message, explicitly targeting `forked` so a row-store snapshotHold (`actingSessionId` still
+          // on the parent chat) never sends them to the parent session. A refused mode is said in the
+          // chat; the message still goes.
+          const shown = client.shownSession();
+          const alreadyInHeldMode = !!heldMode && shown?.modeId === heldMode;
+          const currentEffort =
+            shown?.configOptions?.find((option) => option.id === ULTRACODE)?.currentValue === "on"
+              ? ULTRACODE
+              : shown?.configOptions?.find(isEffortOption)?.currentValue;
+          const alreadyAtHeldEffort = !!heldEffort && currentEffort === heldEffort;
+          const fastPick = heldFast
+            ? shown?.configOptions
+              ? heldOptionPick(HELD_FAST_ID, HELD_FAST_ON, shown.configOptions)
+              : { configId: HELD_FAST_ID, value: HELD_FAST_ON }
+            : undefined;
+          const alreadyAtHeldFast =
+            !!fastPick &&
+            shown?.configOptions?.find((option) => option.id === fastPick.configId)?.currentValue === fastPick.value;
           await Promise.all([
             persistSession(forked),
             ...(heldMode && modeTicket && !alreadyInHeldMode
               ? [
                   modeTicket.then((ticket) =>
-                    setMode(heldMode, ticket).catch((error: unknown) =>
+                    setMode(heldMode, ticket, forked).catch((error: unknown) =>
                       client.notice(switchFailedText("mode", heldMode, error)),
                     ),
                   ),
                 ]
               : []),
-            ...(typeof effort === "string" && effort
-              ? [client.setConfig(HELD_EFFORT_ID, effort).catch(() => undefined)]
+            ...(heldEffort && effortTicket && !alreadyAtHeldEffort
+              ? [
+                  effortTicket.then((ticket) =>
+                    client.setConfig(HELD_EFFORT_ID, heldEffort, ticket, forked).catch(() => undefined),
+                  ),
+                ]
               : []),
-            ...(fast === true ? [client.setConfig(HELD_FAST_ID, HELD_FAST_ON).catch(() => undefined)] : []),
+            ...(fastPick && fastTicket && !alreadyAtHeldFast
+              ? [
+                  fastTicket.then((ticket) =>
+                    client.setConfig(fastPick.configId, fastPick.value, ticket, forked).catch(() => undefined),
+                  ),
+                ]
+              : []),
           ]);
           // l10n-allow: the composer's promise only; it keeps the text and never shows this.
           if (client.selectedSession !== forked) throw new Error("the fork is not shown");

@@ -365,3 +365,119 @@ test("a fork answered after the page reselected opens its own tab, or is taken b
     client.close();
   }
 });
+
+// cmux#77313: a cross-harness fork with a changed reasoning effort sends `effort` in
+// `acp.session.fork` so acpmux applies the picked level instead of copying the parent's.
+test("forkTo forwards an explicit effort in acp.session.fork", async () => {
+  const { client, answers, sent } = await forkingClient();
+  (client as unknown as { select(id: string): Promise<string> }).select = async (id) => {
+    (client as unknown as { selectedSessionId: string }).selectedSessionId = id;
+    return id;
+  };
+  try {
+    const forked = client.forkTo({ harness: "antigravity", model: "gemini-4-neon", effort: "xhigh" });
+    await Promise.resolve();
+    expect(sent[0]).toEqual({
+      method: "acp.session.fork",
+      params: {
+        sessionId: "chat-1",
+        live: true,
+        harness: "antigravity",
+        model: "gemini-4-neon",
+        effort: "xhigh",
+        cancelToken: expect.any(String),
+      },
+    });
+    answers[0]!.resolve({ sessionId: "fork-agy-1" });
+    expect(await forked).toBe("fork-agy-1");
+  } finally {
+    client.close();
+  }
+});
+
+// cmux#77313: under the v2 row store, `select(forked)` holds snapshots until the first row window
+// arrives, leaving `shownSessionId` (and therefore `actingSessionId`) on the parent chat. Explicit
+// `sessionId` on `setConfig`/`setMode` must target `forked`, include its gesture ticket, and update
+// the selected fork's summary config options.
+test("setConfig and setMode target an explicit sessionId even while snapshotHold keeps actingSessionId on the parent", async () => {
+  const { client, sent } = await forkingClient();
+  const internals = client as unknown as {
+    selectedSessionId?: string;
+    shownSessionId?: string;
+    snapshotHold?: { released: Promise<void>; release(): void };
+    summary?: Record<string, unknown>;
+    request(method: string, params: unknown): Promise<unknown>;
+  };
+  internals.shownSessionId = "chat-parent";
+  internals.selectedSessionId = "fork-agy-1";
+  internals.snapshotHold = { released: new Promise(() => {}), release: () => undefined };
+  internals.summary = {
+    sessionId: "fork-agy-1",
+    harness: "antigravity",
+    model: "gemini-4-neon",
+    configOptions: [
+      {
+        id: "thinking_level",
+        name: "Reasoning",
+        category: "thought_level",
+        currentValue: "medium",
+        options: ["low", "medium", "high", "xhigh"].map((value) => ({ value, name: value })),
+      },
+    ],
+  };
+  const updatedOptions = [
+    {
+      id: "thinking_level",
+      name: "Reasoning",
+      category: "thought_level",
+      currentValue: "xhigh",
+      options: ["low", "medium", "high", "xhigh"].map((value) => ({ value, name: value })),
+    },
+  ];
+  internals.request = (method, params) => {
+    sent.push({ method, params });
+    if (method === "session/set_config_option") return Promise.resolve({ configOptions: updatedOptions });
+    return Promise.resolve({});
+  };
+  try {
+    await client.setConfig("effort", "xhigh", "ticket-effort-1", "fork-agy-1");
+    await client.setMode("auto", "ticket-mode-1", "fork-agy-1");
+    expect(sent).toEqual([
+      {
+        method: "session/set_config_option",
+        params: {
+          sessionId: "fork-agy-1",
+          configId: "effort",
+          value: "xhigh",
+          _meta: { cmuxGesture: "ticket-effort-1" },
+        },
+      },
+      {
+        method: "session/set_mode",
+        params: {
+          sessionId: "fork-agy-1",
+          modeId: "auto",
+          _meta: { cmuxGesture: "ticket-mode-1" },
+        },
+      },
+    ]);
+    expect((internals.summary as { configOptions?: unknown }).configOptions).toEqual(updatedOptions);
+  } finally {
+    client.close();
+  }
+});
+
+test("isEffortOption and heldOptionPick recognize Antigravity thinking_level options", async () => {
+  const { HELD_EFFORT_ID, heldOptionPick, isEffortOption } = await import("../heldOptions");
+  const agyOption = {
+    id: "thinking_level",
+    name: "Reasoning",
+    options: ["low", "medium", "high", "xhigh"].map((value) => ({ value })),
+  };
+  expect(isEffortOption(agyOption)).toBe(true);
+  expect(isEffortOption({ id: "thought_level" })).toBe(true);
+  expect(heldOptionPick(HELD_EFFORT_ID, "xhigh", [agyOption])).toEqual({
+    configId: "thinking_level",
+    value: "xhigh",
+  });
+});

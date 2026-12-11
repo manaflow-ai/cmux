@@ -47,14 +47,24 @@ const MAX_CODEX_DEPTH: usize = 8;
 /// subagent acpmux knows no agent id for yet.
 const MAX_SIDECHAINS: usize = 512;
 
+/// Whether `effort` is a valid effort level identifier (safe for `--effort` and ACP config values).
+pub(crate) fn valid_effort(effort: &str) -> bool {
+    !effort.is_empty()
+        && effort.len() <= 256
+        && !effort.starts_with('-')
+        && effort.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
 /// What a fork starts as, beyond the chat it comes from: a subagent's own conversation, a model
-/// of the chat's harness, a permission mode. Default: an ordinary fork.
+/// of the chat's harness, a reasoning effort, a permission mode. Default: an ordinary fork.
 #[derive(Debug, Clone, Default)]
 pub struct ForkStart {
     /// The subagent to fork (`subagentId`): its `_meta.acpmux.subagents` id or its agent id.
     pub subagent: Option<String>,
     /// The model to start on, of the chat's own harness (a switch's model is `Retarget`'s).
     pub model: Option<String>,
+    /// The reasoning effort to start on, of the chat's own harness (a switch's effort is `Retarget`'s).
+    pub effort: Option<String>,
     /// The permission mode to start in, one the harness lists.
     pub mode: Option<String>,
     /// The person asked on this Mac: a mode that does not ask widens a narrower policy first,
@@ -63,7 +73,7 @@ pub struct ForkStart {
 }
 
 impl ForkStart {
-    /// `session/fork`'s `_meta.acpmux.subagentId`, `mode` and (without `harness`) `model`.
+    /// `session/fork`'s `_meta.acpmux.subagentId`, `mode` and (without `harness`) `model` and `effort`.
     pub fn from_params(params: &Value, person: bool) -> Result<Self, RpcError> {
         let text = |key: &str, max: usize| -> Result<Option<String>, RpcError> {
             match params.pointer(&format!("/_meta/acpmux/{key}")) {
@@ -87,14 +97,25 @@ impl ForkStart {
         }
         let mode = text("mode", 128)?;
         let harness = params.pointer("/_meta/acpmux/harness").is_some_and(|v| !v.is_null());
-        // With a harness the model is the switch's (`fork_through::retarget` checked it).
+        // With a harness, model and effort are the switch's (`fork_through::retarget` checked them).
         let model = if harness { None } else { text("model", 256)? };
-        Ok(Self { subagent, model, mode, person })
+        let effort = if harness { None } else { text("effort", 256)? };
+        if let Some(e) = &effort
+            && !valid_effort(e)
+        {
+            return Err(RpcError::invalid_params(
+                "_meta.acpmux.effort must be an effort level id: ASCII letters, digits, _ and -, not starting with -",
+            ));
+        }
+        Ok(Self { subagent, model, effort, mode, person })
     }
 
     /// An ordinary fork: nothing to start differently.
     pub fn is_plain(&self) -> bool {
-        self.subagent.is_none() && self.model.is_none() && self.mode.is_none()
+        self.subagent.is_none()
+            && self.model.is_none()
+            && self.effort.is_none()
+            && self.mode.is_none()
     }
 }
 
@@ -572,8 +593,8 @@ impl Hub {
         true
     }
 
-    /// The fork starts on the picked model and in the picked mode, before the reply: its agent
-    /// up, then each set, or the error (the caller closes the fork).
+    /// The fork starts on the picked model, effort and in the picked mode, before the reply: its
+    /// agent up, then each set, or the error (the caller closes the fork).
     pub(super) async fn apply_fork_start(
         self: &Arc<Self>,
         fork: &Arc<Session>,
@@ -584,6 +605,9 @@ impl Hub {
             Box::pin(self.set_model(fork, model))
                 .await
                 .map_err(|e| RpcError::invalid_params(format!("model {model:?}: {}", e.message)))?;
+        }
+        if let Some(effort) = start.effort.as_deref().filter(|e| *e != "default") {
+            Box::pin(self.apply_fork_effort(fork, effort, true)).await;
         }
         if let Some(mode) = &start.mode {
             check_mode(&fork.meta(), mode)?;

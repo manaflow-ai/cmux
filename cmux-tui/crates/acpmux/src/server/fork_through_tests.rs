@@ -60,13 +60,13 @@ async fn a_peer_chats_fork_is_left_for_the_peer() {
         assert_eq!(m, method::ACP_SESSION_FORK, "{sent}");
         assert_eq!(params, sent);
     }
-    let mut live =
-        json!({"sessionId": "hb/peer-chat-1", "live": true, "harness": "codex", "model": "m"});
+    let mut live = json!({"sessionId": "hb/peer-chat-1", "live": true, "harness": "codex", "model": "m", "effort": "xhigh"});
     let m = as_session_fork(&hub, method::ACP_SESSION_FORK, &mut live).await.unwrap();
     assert_eq!(m, method::SESSION_FORK);
     assert_eq!(live["sessionId"], "hb/peer-chat-1");
     assert_eq!(live["_meta"]["acpmux"]["harness"], "codex");
     assert_eq!(live["_meta"]["acpmux"]["model"], "m");
+    assert_eq!(live["_meta"]["acpmux"]["effort"], "xhigh");
     assert_eq!(live["_meta"]["acpmux"]["startLater"], true);
     let mut named = json!({"sessionId": "hb/peer-chat-1", "live": true, "name": "fh-x"});
     as_session_fork(&hub, method::ACP_SESSION_FORK, &mut named).await.unwrap();
@@ -84,6 +84,7 @@ async fn a_switch_needs_live_and_no_boundary() {
     let hub = hub_with_a_peer_chat();
     for params in [
         json!({"sessionId": "hb/peer-chat-1", "harness": "codex"}),
+        json!({"sessionId": "hb/peer-chat-1", "effort": "xhigh"}),
         json!({"sessionId": "hb/peer-chat-1", "live": true, "throughSeq": 3, "harness": "codex"}),
         json!({"sessionId": "hb/peer-chat-1", "beforePromptId": "p", "requestId": "r", "model": "m"}),
     ] {
@@ -138,6 +139,12 @@ fn a_switch_model_is_one_model_id() {
     assert!(retarget(&with("provider/model:tag")).is_ok());
     for bad in ["m;id", "--dangerously-skip-permissions", "a b", "$(x)", "m`x`"] {
         assert!(retarget(&with(bad)).is_err(), "{bad}");
+    }
+    let with_effort =
+        |effort: &str| json!({"_meta": {"acpmux": {"harness": "antigravity", "effort": effort}}});
+    assert_eq!(retarget(&with_effort("xhigh")).unwrap().unwrap().effort.as_deref(), Some("xhigh"));
+    for bad in ["--effort", "a b", "high;rm", ""] {
+        assert!(retarget(&with_effort(bad)).is_err(), "{bad}");
     }
 }
 

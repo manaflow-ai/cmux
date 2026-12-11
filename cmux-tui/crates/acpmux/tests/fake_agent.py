@@ -2771,12 +2771,15 @@ def main():
             # =claude also reports the model it runs as Claude Code does, a "model" option, and
             # tells the client when a set_model changes it; each session keeps its own effort.
             claude_like = os.environ.get("FAKE_PICKER_MODES") == "claude"
+            effort_id = os.environ.get("FAKE_EFFORT_ID") or "effort"
+            effort_levels = [v for v in os.environ.get("FAKE_EFFORTS", "low,medium,high").split(",") if v]
+            default_effort = os.environ.get("FAKE_DEFAULT_EFFORT") or ("high" if "high" in effort_levels else effort_levels[0])
             sid = params.get("sessionId") or f"{SESSION_PREFIX}{sessions + 1}"
-            if m == "session/set_config_option" and params.get("configId") == "effort":
+            if m == "session/set_config_option" and params.get("configId") == effort_id:
                 PICKER_EFFORTS[sid] = params.get("value")
-            effort = {"id": "effort", "name": "Reasoning", "category": "thought_level", "type": "select",
-                      "currentValue": PICKER_EFFORTS.get(sid, "high") if claude_like else "high",
-                      "options": [{"value": v, "name": v} for v in ("low", "medium", "high")]}
+            effort = {"id": effort_id, "name": "Reasoning", "category": "thought_level", "type": "select",
+                      "currentValue": PICKER_EFFORTS.get(sid, default_effort) if (claude_like or os.environ.get("FAKE_EFFORT_ID")) else default_effort,
+                      "options": [{"value": v, "name": v} for v in effort_levels]}
             if m == "session/set_model" and params.get("modelId") != os.environ.get("FAKE_REFUSE_ID"):
                 PICKER_MODELS[sid] = params.get("modelId")
             options = [effort] + ([{"id": "model", "name": "Model", "category": "model", "type": "select",

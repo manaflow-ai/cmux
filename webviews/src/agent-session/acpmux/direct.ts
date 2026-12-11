@@ -12531,7 +12531,12 @@ export class AcpmuxDirectClient {
     // Not working: no Stop pending, event or not.
     if (!working && this.replayThrough === undefined) this.stoppingEnded();
     const effort = (summary?.configOptions ?? []).find(
-      (option: any) => option.category === "thought_level" || option.id === "reasoning_effort",
+      (option: any) =>
+        option.category === "thought_level" ||
+        option.id === "reasoning_effort" ||
+        option.id === "thinking_level" ||
+        option.id === "thought_level" ||
+        option.id === "effort",
     );
     this.placeScrolledSince();
     this.placeSince();
@@ -17027,7 +17032,7 @@ export class AcpmuxDirectClient {
   /// prompt (`acp.session.fork {live, harness}`); this pane opens the fork in place, no review, no
   /// tab. Resolves the fork's id once selected; rejects with acpmux's reason, or if the reader opened
   /// another chat meanwhile (fork taken back), so the composer keeps the message.
-  async forkTo(target: { harness: string; model?: string }): Promise<string> {
+  async forkTo(target: { harness: string; model?: string; effort?: string }): Promise<string> {
     const sessionId = this.actingSessionId;
     // l10n-allow: composer's promise only; never shown.
     if (!this.canFork || !sessionId) throw new Error("chat cannot fork");
@@ -17048,6 +17053,7 @@ export class AcpmuxDirectClient {
         live: true,
         harness: target.harness,
         ...(target.model ? { model: target.model } : {}),
+        ...(target.effort ? { effort: target.effort } : {}),
         ...this.forkRequestId(),
         cancelToken,
       });
@@ -17246,11 +17252,12 @@ export class AcpmuxDirectClient {
     if (this.actingSessionId) await this.request("session/set_model", { sessionId: this.actingSessionId, modelId });
   }
   /// `ticket`: a gesture ticket from a held pick (pane-native transport, `transport.gesture`); sent
-  /// as `_meta.cmuxGesture`, stripped by the host before acpmux.
-  async setMode(modeId: string, ticket?: string): Promise<void> {
-    if (this.actingSessionId)
+  /// as `_meta.cmuxGesture`, stripped by the host before acpmux. `sessionId`: explicit target chat
+  /// when acting on a newly forked/selected chat whose snapshot hold has not yet released.
+  async setMode(modeId: string, ticket?: string, sessionId = this.actingSessionId): Promise<void> {
+    if (sessionId)
       await this.request("session/set_mode", {
-        sessionId: this.actingSessionId,
+        sessionId,
         modeId,
         ...gestureMeta(ticket),
       });
@@ -17415,9 +17422,9 @@ export class AcpmuxDirectClient {
     await this.request("_acpmux/rename", { sessionId, newIcon: icon });
   }
   /// The session's summary reads the agent's answer and full option list: acpmux sends no session
-  /// change for it, so otherwise the chip and menu keep the old level.
-  async setConfig(configId: string, value: string, ticket?: string): Promise<void> {
-    const sessionId = this.actingSessionId;
+  /// change for it, so otherwise the chip and menu keep the old level. `sessionId`: explicit target
+  /// chat when acting on a newly forked/selected chat whose snapshot hold has not yet released.
+  async setConfig(configId: string, value: string, ticket?: string, sessionId = this.actingSessionId): Promise<void> {
     if (!sessionId) return;
     const generation = this.selectionGeneration;
     const result = await this.request("session/set_config_option", {

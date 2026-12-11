@@ -207,7 +207,7 @@ async fn variation(
                 .await
         }
         Some(h) => {
-            let to = Retarget { harness: h.into(), model: None, remote: false, person: false };
+            let to = Retarget { harness: h.into(), ..Default::default() };
             bounded("switch", hub.fork_to(&parent, to, None, None, Default::default(), None, true))
                 .await
         }
@@ -374,7 +374,7 @@ async fn a_chain_of_forks_through_every_flavor_keeps_every_turn() {
             .unwrap()
             .unwrap();
         said.push(words);
-        let to = Retarget { harness: (*flavor).into(), model: None, remote: false, person: false };
+        let to = Retarget { harness: (*flavor).into(), ..Default::default() };
         chat = bounded(
             "chain fork",
             hub.fork_to(&chat, to, None, None, Default::default(), None, true),
@@ -407,7 +407,7 @@ async fn the_persons_switch_onto_a_harness_that_cannot_ask_runs_and_an_agents_is
         .await
         .unwrap();
     hub.prompt(&parent, text("ONE"), "test", false).await.unwrap();
-    let onto = |person| Retarget { harness: "codex".into(), model: None, remote: false, person };
+    let onto = |person| Retarget { harness: "codex".into(), person, ..Default::default() };
 
     let before = live(&hub);
     let refused = hub

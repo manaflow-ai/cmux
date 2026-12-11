@@ -884,7 +884,8 @@
     "live": true,
     "cancelToken": "t-1",
     "harness": "codex",
-    "model": "gpt-5"
+    "model": "gpt-5",
+    "effort": "xhigh"
    }
   },
   "mode_fields": null,

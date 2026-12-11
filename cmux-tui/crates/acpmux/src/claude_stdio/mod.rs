@@ -145,7 +145,7 @@ const EFFORTS: [(&str, &str); 6] = [
 /// The session's effort may also be `ultracode`: Claude Code's workflow
 /// orchestration setting, which runs at xhigh. It is not a level, so it is
 /// its own On/Off option (`ULTRACODE_OPTION`), not a Reasoning choice.
-const ULTRACODE: &str = "ultracode";
+pub const ULTRACODE: &str = "ultracode";
 pub const ULTRACODE_OPTION: &str = "ultracode";
 
 /// A stored or sent effort as this translator keeps it. `ultrathink` was a

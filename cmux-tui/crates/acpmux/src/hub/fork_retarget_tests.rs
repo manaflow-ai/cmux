@@ -57,7 +57,7 @@ fn hub() -> Arc<Hub> {
 }
 
 fn to(harness: &str) -> Retarget {
-    Retarget { harness: harness.into(), model: None, remote: false, person: false }
+    Retarget { harness: harness.into(), ..Default::default() }
 }
 
 /// The text the agent answered in `session`'s turns.
@@ -178,7 +178,7 @@ async fn a_fork_onto_an_unknown_harness_is_refused() {
 }
 
 fn to_model(harness: &str, model: &str) -> Retarget {
-    Retarget { harness: harness.into(), model: Some(model.into()), remote: false, person: false }
+    Retarget { harness: harness.into(), model: Some(model.into()), ..Default::default() }
 }
 
 /// `${model}` in the target's defaults' env makes the model a spawn parameter, as `session/new`
@@ -306,13 +306,23 @@ fn lister_hub(calls: &std::path::Path) -> Arc<Hub> {
     // Codex's shape: approval modes, and plan as its `collaboration_mode` option.
     let collab =
         json!({"argv": ["python3", fake], "family": "collab", "env": {"FAKE_COLLAB": "1"}});
+    // Antigravity-shaped target: ACP `models` (`gemini-4-carbon`, `gemini-4-neon`) and
+    // `thinking_level` effort option (`low..xhigh`, defaulting to `medium`).
+    let antigravity = json!({"argv": ["python3", fake], "family": "antigravity",
+        "env": {"FAKE_PICKER": "1", "FAKE_PICKER_MODES": "1",
+                "FAKE_MODELS": "gemini-4-carbon,gemini-4-neon",
+                "FAKE_EFFORT_ID": "thinking_level",
+                "FAKE_EFFORTS": "low,medium,high,xhigh",
+                "FAKE_DEFAULT_EFFORT": "medium",
+                "FAKE_CALLS": calls.to_str().unwrap()}});
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}, "lister": lister,
                                    "nofork": nofork, "lister2": lister2, "moded": moded,
                                    "native": native, "refuses-asking": refuses_asking,
-                                   "collab": collab},
+                                   "collab": collab, "antigravity": antigravity},
                      "webAskingModes": {"lister": ["default", "plan"],
                                          "moded": ["normal", "strict"],
-                                         "collab": ["normal", "strict"]},
+                                         "collab": ["normal", "strict"],
+                                         "antigravity": ["normal", "strict"]},
                      "defaultHarness": "fake",
                      // New chats start in full access, the default a person has: a fork must
                      // still start at its chat's own level.
@@ -929,5 +939,143 @@ async fn a_fork_onto_another_harness_keeps_each_turns_harness_on_turn_result() {
         .map(|e| e.msg.get("harness").and_then(Value::as_str).map(str::to_owned))
         .collect();
     assert_eq!(harnesses, vec![Some("fake".to_owned()), Some("other".to_owned())]);
+    hub.shutdown_all().await;
+}
+
+/// Regression test for cmux#77313: forking a Claude Opus 5.5 (Medium) session to Antigravity
+/// (Gemini 4 Neon) with Extra High reasoning must apply and keep `xhigh` on `thinking_level`
+/// instead of reverting to the parent's `medium`. Omitting effort still inherits the parent's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cross_harness_fork_with_explicit_effort_keeps_picked_effort_over_parents() {
+    let dir = tempfile::tempdir().unwrap();
+    let calls = dir.path().join("calls.jsonl");
+    let hub = lister_hub(&calls);
+    let parent = chat_on(&hub, "lister").await;
+    hub.set_config(&parent, "effort", json!("medium")).await.unwrap();
+    assert_eq!(option_of(&parent, "effort").as_deref(), Some("medium"));
+
+    // Explicit `xhigh` overrides parent's `medium` on Antigravity's `thinking_level`.
+    let fork = hub
+        .fork_to(
+            &parent,
+            Retarget {
+                harness: "antigravity".into(),
+                model: Some("gemini-4-neon".into()),
+                effort: Some("xhigh".into()),
+                person: true,
+                ..Default::default()
+            },
+            None,
+            None,
+            Default::default(),
+            None,
+            true,
+        )
+        .await
+        .unwrap();
+    assert_eq!(fork.meta().harness, "antigravity");
+    let fork_sid = fork.meta().agent_session_id.expect("started before the reply");
+    assert_eq!(last_model_set(&calls, &fork_sid).as_deref(), Some("gemini-4-neon"));
+    assert_eq!(option_of(&fork, "thinking_level").as_deref(), Some("xhigh"));
+
+    // Without an explicit effort, the fork still inherits parent's `medium`.
+    let inherited = hub
+        .fork_to(
+            &parent,
+            Retarget {
+                harness: "antigravity".into(),
+                model: Some("gemini-4-neon".into()),
+                person: true,
+                ..Default::default()
+            },
+            None,
+            None,
+            Default::default(),
+            None,
+            true,
+        )
+        .await
+        .unwrap();
+    assert_eq!(option_of(&inherited, "thinking_level").as_deref(), Some("medium"));
+
+    // Explicit effort onto Claude stdio spawns with `--effort xhigh`, not parent's `medium`.
+    let onto_claude = hub
+        .fork_to(
+            &parent,
+            Retarget {
+                harness: "native".into(),
+                model: Some("claude-opus-5-5".into()),
+                effort: Some("xhigh".into()),
+                person: true,
+                ..Default::default()
+            },
+            None,
+            None,
+            Default::default(),
+            None,
+            true,
+        )
+        .await
+        .unwrap();
+    assert_eq!(onto_claude.meta().effort_request.as_deref(), Some("xhigh"));
+    let before = replies(&hub, &onto_claude).len();
+    hub.prompt(&onto_claude, vec![json!({"type": "text", "text": "spawn flags"})], "test", false)
+        .await
+        .unwrap();
+    let argv: Vec<String> = serde_json::from_str(&replies(&hub, &onto_claude)[before..]).unwrap();
+    let at = argv.iter().position(|arg| arg == "--effort").unwrap();
+    assert_eq!(argv[at + 1], "xhigh", "{argv:?}");
+    hub.shutdown_all().await;
+}
+
+/// Same-harness forks (with or without a model change) also preserve an explicit reasoning effort
+/// instead of replaying the parent session's previous effort.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_same_harness_fork_with_changed_effort_keeps_picked_effort() {
+    let dir = tempfile::tempdir().unwrap();
+    let calls = dir.path().join("calls.jsonl");
+    let hub = lister_hub(&calls);
+    let parent = chat_on(&hub, "antigravity").await;
+    hub.set_config(&parent, "effort", json!("medium")).await.unwrap();
+    assert_eq!(option_of(&parent, "thinking_level").as_deref(), Some("medium"));
+
+    // Same-harness retarget with model + effort change (e.g. sessionDroppedModel fork).
+    let with_model = hub
+        .fork_to(
+            &parent,
+            Retarget {
+                harness: "antigravity".into(),
+                model: Some("gemini-4-neon".into()),
+                effort: Some("xhigh".into()),
+                person: true,
+                ..Default::default()
+            },
+            None,
+            None,
+            Default::default(),
+            None,
+            true,
+        )
+        .await
+        .unwrap();
+    let with_model_sid = with_model.meta().agent_session_id.expect("started before the reply");
+    assert_eq!(last_model_set(&calls, &with_model_sid).as_deref(), Some("gemini-4-neon"));
+    assert_eq!(option_of(&with_model, "thinking_level").as_deref(), Some("xhigh"));
+
+    // Same-harness ForkStart with effort change only (no harness/model retarget).
+    let effort_only = hub
+        .fork_with_start(
+            &parent,
+            None,
+            None,
+            None,
+            Default::default(),
+            None,
+            true,
+            super::fork_subagent::ForkStart { effort: Some("xhigh".into()), ..Default::default() },
+        )
+        .await
+        .unwrap();
+    assert_eq!(option_of(&effort_only, "thinking_level").as_deref(), Some("xhigh"));
     hub.shutdown_all().await;
 }
