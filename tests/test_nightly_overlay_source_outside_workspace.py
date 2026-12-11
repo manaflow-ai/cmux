@@ -89,7 +89,9 @@ class OverlaySourceOutsideWorkspace(unittest.TestCase):
                 env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "GITHUB_WORKSPACE": str(ws),
                        "RUNNER_TEMP": str(tmp / f"rt{n}"), "RUNNER_TOOL_CACHE": str(tmp / "tool-cache"),
                        "GITHUB_ENV": str(tmp / f"env{n}"), "GITHUB_STEP_SUMMARY": str(tmp / f"sum{n}"),
-                       "CI_INFRA_PIN": "", "GIT_ALLOW_PROTOCOL": "file"}
+                       "CI_INFRA_PIN": "", "GIT_ALLOW_PROTOCOL": "file",
+                       "GLAEDA_GIT_MIRROR_DIR": str(tmp / "no-mirror"),
+                       "CMUX_GIT_MIRROR_LINUX": str(tmp / "no-mirror")}
                 out = subprocess.run(["bash", "-c", script], cwd=ws, env=env, capture_output=True, text=True)
                 self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
                 self.assertNotIn("in-tree scripts/ci", out.stdout + out.stderr)

@@ -83,12 +83,57 @@ class OverlayTokenless(unittest.TestCase):
             env = {**os.environ, "GITHUB_WORKSPACE": str(ws), "RUNNER_TEMP": str(tmp / "rt"),
                    "GITHUB_ENV": str(env_file), "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_JOB": "t",
                    "CI_INFRA_PIN": "", "GIT_ALLOW_PROTOCOL": "file",
-                   "RUNNER_TOOL_CACHE": str(tmp / "tool-cache")}
+                   "RUNNER_TOOL_CACHE": str(tmp / "tool-cache"),
+                   "GLAEDA_GIT_MIRROR_DIR": str(tmp / "no-mirror"),
+                   "CMUX_GIT_MIRROR_LINUX": str(tmp / "no-mirror")}
             out = subprocess.run(["bash", "-c", script], cwd=ws, env=env, capture_output=True, text=True)
             self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
             self.assertEqual((ws / "scripts/ci/tool.py").read_text(), "print('infra')\n")
             self.assertIn("CI_INFRA_SHA=" + "ab" * 20, env_file.read_text())
             self.assertRegex(out.stdout, r"laid over 1 checkout")
+
+    def test_the_step_serves_from_local_git_mirror_without_network(self) -> None:
+        # 2026-12-11: resolve-nightly-cmux-tui-client hit a 3-minute GitHub git-fetch timeout (curl 28)
+        # in &ci-infra-scripts even when the host already had refs/heads/ci-infra/stable in its local mirror.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            mirror_dir = tmp / "mirror"
+            bare = mirror_dir / "cmux.git"
+            seed = tmp / "seed"
+            (seed / "scripts/ci").mkdir(parents=True)
+            (seed / "scripts/ci/tool.py").write_text("print('from-mirror')\n")
+            (seed / ".cmux-infra-sha").write_text("cd" * 20 + "\n")
+            git(tmp, "init", "-q", "-b", "ci-infra/stable", str(seed))
+            git(seed, "-c", "user.name=t", "-c", "user.email=t@example.com", "add", "-A")
+            git(seed, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "stable")
+            expected_ref = git(seed, "rev-parse", "HEAD")
+            mirror_dir.mkdir(parents=True)
+            git(tmp, "clone", "-q", "--bare", str(seed), str(bare))
+            (bare / "glaeda-verified").write_text("ok\n")
+
+            ws = tmp / "ws"
+            (ws / "scripts/ci").mkdir(parents=True)
+            (ws / "scripts/ci/tool.py").write_text("print('stale')\n")
+            (tmp / "rt").mkdir()
+            env_file, summary = tmp / "env", tmp / "summary"
+            # Point PUBLIC at an unreachable URL so any network git call would fail.
+            script = overlay_step()["run"].replace(PUBLIC, "http://127.0.0.1:1/unreachable.git")
+            env = {**os.environ, "GITHUB_WORKSPACE": str(ws), "RUNNER_TEMP": str(tmp / "rt"),
+                   "GITHUB_ENV": str(env_file), "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_JOB": "t",
+                   "CI_INFRA_PIN": "", "RUNNER_TOOL_CACHE": str(tmp / "tool-cache"),
+                   "GLAEDA_GIT_MIRROR_DIR": str(mirror_dir),
+                   "CMUX_GIT_MIRROR_LINUX": str(tmp / "no-linux-mirror")}
+            out = subprocess.run(["bash", "-c", script], cwd=ws, env=env, capture_output=True, text=True, timeout=15)
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            self.assertEqual((ws / "scripts/ci/tool.py").read_text(), "print('from-mirror')\n")
+            self.assertIn("CI_INFRA_SHA=" + "cd" * 20, env_file.read_text())
+            self.assertIn("CI_INFRA_REF_SHA=" + expected_ref, env_file.read_text())
+            self.assertIn("via mirror", summary.read_text())
+
+    def test_fallback_checkout_is_bounded_by_timeout(self) -> None:
+        # Unbounded `g checkout` after `--filter=blob:none` hung on promisor blob fetches until the 3-minute step timeout.
+        run = overlay_step()["run"]
+        self.assertNotIn("&& g checkout -q --detach FETCH_HEAD", run)
 
 
 if __name__ == "__main__":

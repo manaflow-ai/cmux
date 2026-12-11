@@ -74,7 +74,8 @@ def handed_off(mirror: str | None = None, **env: str) -> str:
         out = Path(tmp) / "out"
         out.write_text("")
         clean = {k: v for k, v in os.environ.items() if k not in ("CI_INFRA_PIN", "CI_INFRA_REF_SHA")}
-        base = {"GITHUB_OUTPUT": str(out), "GLAEDA_GIT_MIRROR_DIR": mirror or str(Path(tmp) / "no-mirror")}
+        base = {"GITHUB_OUTPUT": str(out), "GLAEDA_GIT_MIRROR_DIR": mirror or str(Path(tmp) / "no-mirror"),
+                "CMUX_GIT_MIRROR_LINUX": str(Path(tmp) / "no-linux-mirror")}
         subprocess.run(["bash", "-c", step["run"]], env={**clean, **base, **env},
                        capture_output=True, text=True, check=True, timeout=20)
         lines = [l for l in out.read_text().splitlines() if l.startswith("sha=")]
