@@ -6,8 +6,9 @@ import XCTest
 /// where it is on screen, riding the keyboard, never in one frame.
 ///
 /// The `ws-terminal-kbd-toggles` demo presses the key row's keyboard key (the
-/// same `toggleKeyboard()` a tap calls) again 0.05 to 0.45 s into the
-/// keyboard's hide and its show, then three times in a row. The app's
+/// same `toggleKeyboard()` a tap calls) again 0.03 to 0.45 s into the
+/// keyboard's hide, dismisses its show as early, then presses three times in
+/// a row; each pair starts from the keyboard state it names. The app's
 /// keyboard-pin probe (`-cmux-mobile-kbd-pin-trace`) reads the composer field
 /// as drawn on every display frame and counts the frames where it jumped
 /// (`fj`) or was drawn below its resting place (`fbl`), with the keyboard
@@ -62,9 +63,10 @@ final class KeyboardToggleInterruptUITests: XCTestCase {
         } else {
             print("kbd-toggles trace unreadable at \(values["file"] ?? "-")")
         }
-        // The demo reverses a show 0.05 to 0.45 s after it starts. A reversal laid out with
-        // nothing to ride drew the composer below its resting place, off the screen, for a
-        // few frames on every such reversal, whether or not a frame caught it mid-step.
+        // The demo dismisses a show 0.03 to 0.45 s after the keyboard's will-change. On iOS 27.2
+        // the early ones are reversed by a hide posted outside any animation, which drew the
+        // composer below its resting place, off the screen, for a few frames, whether or not a
+        // frame caught it mid-step.
         let below = values["fbl"].flatMap { Int($0) }
         XCTAssertNotNil(below, "the probe counts frames below rest (\(line))")
         XCTAssertEqual(below, 0, "the composer was drawn below its resting place (bottom \(values["fbrest"] ?? "?")) on \(below ?? -1) frames, lowest \(values["fbmax"] ?? "?"); keyboard events \(values["evlog"] ?? "?")")

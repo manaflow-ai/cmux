@@ -485,10 +485,21 @@ struct DemoDriver {
             KeyboardPinTrace.note(label)
             model.toggleKeyboard()
         }
-        /// Waits (at most 1 s) until the key row reads the keyboard as `shown`: a show starts
-        /// when the composer takes focus, a SwiftUI update later than the press.
+        /// Waits (at most 1 s) until the key row reads the keyboard as `shown`.
         func until(shown: Bool) async {
             for _ in 0 ..< 100 where model.keyboardVisible != shown { await pause(0.01) }
+        }
+        // A show starts when the composer takes focus, a SwiftUI update later than the press, so
+        // a second press is timed from the keyboard's will-change notification. On iOS 27.2 a
+        // show pressed away about 0.05 s after it is reversed by a hide posted outside any
+        // animation; 0.1 s and later, inside one.
+        let wills = KeyboardWillCounter()
+        defer { wills.stop() }
+        /// Presses the key and waits (at most 1 s) for the keyboard's will-change it causes.
+        func press(_ label: String) async {
+            let before = wills.count
+            toggle(label)
+            for _ in 0 ..< 100 where wills.count == before { await pause(0.01) }
         }
         /// Each pair starts from a settled keyboard in the state it names. A second press that
         /// came before a slow show began was taken as another show, and every later pair ran
@@ -499,26 +510,26 @@ struct DemoDriver {
             await until(shown: shown)
             await pause(1.5)
         }
-        let intervals = [0.05, 0.1, 0.15, 0.2, 0.3, 0.45]
+        let intervals = [0.03, 0.05, 0.1, 0.15, 0.2, 0.3, 0.45]
         // Shown, then hide and show again before the hide ends.
         toggle("show")
         await pause(1.5)
         for interval in intervals {
             await settle(shown: true)
-            toggle("hide")
-            await until(shown: false)
+            await press("hide")
             await pause(interval)
             toggle("reshow")
             await pause(1.5)
         }
         // Hidden, then show and hide again before the show ends (timed from the show's start).
-        await settle(shown: false)
         for interval in intervals {
             await settle(shown: false)
-            toggle("show")
-            await until(shown: true)
+            await press("show")
             await pause(interval)
-            toggle("rehide")
+            // A dismiss: the key row reads the keyboard as shown only from its will-show, about
+            // 0.04 s after the will-change, and before that its key would show again.
+            KeyboardPinTrace.note("rehide")
+            model.hideKeyboard()
             await pause(1.5)
         }
         await settle(shown: false)
@@ -1491,6 +1502,20 @@ struct DemoDriver {
         shell.editingTeam = shell.store.activeTeam
         await pause(3.0)
     }
+}
+
+/// Counts the keyboard's will-change notifications (the toggle demo times its second press from one).
+private final class KeyboardWillCounter: NSObject {
+    private(set) var count = 0
+
+    override init() {
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(will), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+    }
+
+    @objc private func will() { count += 1 }
+
+    func stop() { NotificationCenter.default.removeObserver(self) }
 }
 
 /// Awaits display frames.
