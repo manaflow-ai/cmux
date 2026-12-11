@@ -81,6 +81,10 @@ final class ChatStreamPace {
     }
 
     private var tracked: Tracked?
+    #if DEBUG
+    /// What the last `presentLast` let go behind a newer answer (the reload check's log).
+    private(set) var lastRelease: String?
+    #endif
     /// The shown prefix as a string, made once per reveal.
     private var prefix: (shown: Int, text: String)?
     private var token: FrameClock.Token?
@@ -108,6 +112,9 @@ final class ChatStreamPace {
     /// `present` for a caller that needs the newest turn alone (`last`): that turn as the
     /// transcript shows it now, or nil when it shows as it is.
     func presentLast(_ last: AgentTurn?, instant: Bool) -> AgentTurn? {
+        #if DEBUG
+        lastRelease = nil
+        #endif
         guard Self.isOn, let last else {
             reset()
             return nil
@@ -132,6 +139,17 @@ final class ChatStreamPace {
         if state.shown == 0 { state.shown = Self.advance(text, from: 0, budget: Self.longWord).shown }
         let isTail = last.status == .running && index == last.items.count - 1
         guard state.shown < state.received else {
+            #if DEBUG
+            // The answer is all out behind something newer and is let go. When the turn's last item is
+            // another answer, a second call with the same turn starts that one: what it would show.
+            if !isTail, last.status == .running, case .message(let nextID, let nextText)? = last.items.last {
+                let count = nextText.utf8.count
+                let fresh = instant || count > Self.freshLimit ? count : Self.advance(nextText, from: 0, budget: Self.longWord).shown
+                ChatPerfSignal.count("chat.paceReleased")
+                if fresh < count { ChatPerfSignal.count("chat.paceTwiceDiffers") }
+                lastRelease = "let go \(id.suffix(12)) all \(state.received) out behind \(nextID.suffix(12)); asked again it shows \(fresh) of \(count)"
+            }
+            #endif
             // All of it is out: keep following an answer that can still grow.
             tracked = isTail ? state : nil
             drainBy = nil

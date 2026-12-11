@@ -1450,6 +1450,22 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// The last reload took the tail path, and rows it left for a later reload to measure.
     private var tailed = false
     private var lateRows = 0
+    #if DEBUG
+    /// The last turn as the pace gave it to the last reload (the reload check's whole path builds from it).
+    private var checkShown: AgentTurn?
+    /// What the pace let go in that reload, and what it gave when the check asked it again.
+    private var checkRelease: String?
+    private var checkSecond: String?
+    private var checkMismatches = 0
+    /// `CMUX_MOBILE_CHAT_RELOAD_CHECK_PACE=again`: the check as it first was, asking the pace for the
+    /// last turn a second time in one reload.
+    static let checkAsksPaceAgain = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_RELOAD_CHECK_PACE"] == "again"
+    /// `CMUX_MOBILE_CHAT_RELOAD_PLANT=N`: the launch's Nth tail reload builds one row of the wrong kind
+    /// (the check must report it).
+    static let plantAt = Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_RELOAD_PLANT"] ?? "") ?? 0
+    private var tailReloads = 0
+    private var checkPlanted: String?
+    #endif
     /// Counts the store's changes the list was told of (`observe`): from any thread, as the
     /// observation calls back.
     private final class Changes: @unchecked Sendable {
@@ -1519,13 +1535,25 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// The reload check: the whole path, run on the state a reload just left, must change nothing.
     /// Counts `chat.reloadChecked`, and for each thing it changed `chat.reloadMismatch` and
     /// `chat.mismatch.<what>`. Not run when the reload left rows for a later one to measure.
+    /// A turn the pace gave, for the reload check's log.
+    private static func checkNote(_ turn: AgentTurn?) -> String {
+        guard let turn else { return "the store's turn" }
+        var end = "no answer"
+        if case .message(let id, let text)? = turn.items.last { end = "\(id.suffix(12)) \(text.utf8.count) bytes" }
+        return "a turn cut to \(turn.items.count) items ending \(end)"
+    }
+
     private func checkReload() {
         guard lateRows == 0 else { return ChatPerfSignal.count("chat.reloadCheckSkipped") }
         let builds = builder.turnBuilds, weighed = rowsWeighed
         let ids = shownIDs, items = layout.items, heights = layout.heightsForCheck, height = layout.contentHeight, room = layout.room
         let committed = committedTurns, offset = collectionView.contentOffset.y
         let base = tailBase
+        let rowsWere = rows
+        builder.debugBuilt = []
         reloadNow(tails: false, checking: true)
+        let rebuilt = builder.debugBuilt ?? []
+        builder.debugBuilt = nil
         var wrong: [String] = []
         if builder.turnBuilds != builds { wrong.append("builds") }
         if rowsWeighed != weighed { wrong.append("weighed") }
@@ -1539,7 +1567,39 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         if lastReconfigured != 0 { wrong.append("changed") }
         if collectionView.contentOffset.y != offset { wrong.append("offset") }
         ChatPerfSignal.count("chat.reloadChecked")
-        if !wrong.isEmpty { ChatPerfSignal.count("chat.reloadMismatch") }
+        if !wrong.isEmpty {
+            ChatPerfSignal.count("chat.reloadMismatch")
+            checkMismatches += 1
+            // For the bench's log: the first row the two paths weighed apart, the turns the whole path
+            // built again, and what the pace did in this reload.
+            let tag = "#\(checkMismatches) "
+            let now = layout.items
+            let lastTurn: String? = store.turns.last?.id
+            var rowNote = "no row apart"
+            let apart: Int? = items.indices.first { $0 < now.count && items[$0] != now[$0] }
+            if let apart {
+                let was = items[apart], new = now[apart]
+                let wasRow: ChatRow? = rowsWere[was.id]
+                let newRow: ChatRow? = rows[new.id]
+                let place: String = newRow?.turnID == lastTurn ? "the last turn" : "an earlier turn"
+                let wasKind: String = wasRow?.costKind ?? "?"
+                let newKind: String = newRow?.costKind ?? "?"
+                let wasSize: Int = wasRow.map { String(describing: $0.kind).count } ?? -1
+                let newSize: Int = newRow.map { String(describing: $0.kind).count } ?? -1
+                let sameRevision: String = was.revision == new.revision ? "same" : "new"
+                rowNote = "row \(apart) of \(items.count) in \(place) kind \(wasKind)->\(newKind) size \(wasSize)->\(newSize)"
+                rowNote += " revision \(sameRevision) height \(Int(was.estimate))->\(Int(new.estimate)) id \(was.id)"
+            }
+            ChatPerfSignal.event("chat.mismatchDetail", tag + wrong.joined(separator: " ") + " | " + rowNote)
+            let builtNote: String = rebuilt.map { $0 == lastTurn ? "last" : String($0.suffix(8)) }.joined(separator: ",")
+            var state = "whole path built \(rebuilt.count) turns [\(builtNote)] first \(base?.prefixRows ?? -1) running \(store.isRunning) following \(surface.following)"
+            if let checkPlanted { state += " planted \(checkPlanted)" }
+            ChatPerfSignal.event("chat.mismatchDetail", tag + state)
+            ChatPerfSignal.event("chat.mismatchDetail", tag + "pace, the reload's ask: " + (checkRelease ?? "let nothing go"))
+            let again: String = Self.checkAsksPaceAgain ? "second ask gave the same turn" : "not asked again"
+            ChatPerfSignal.event("chat.mismatchDetail", tag + "pace, the check: " + (checkSecond ?? again))
+        }
+        checkPlanted = nil
         // Nothing changed: the next reload may still be of the last turn alone.
         if wrong.isEmpty { tailBase = base }
         for what in wrong { ChatPerfSignal.count("chat.mismatch.\(what)") }
@@ -2539,8 +2599,31 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // The pace changes the last turn alone (`ChatStreamPace.present`).
         var shownLast: AgentTurn?
         if let pace {
-            shownLast = pace.presentLast(turns.last, instant: !loaded || surface.holdsTranscript || surface.pageOffScreen || showingAfterOffScreen
-                                         || store.lastChangeWasReplay || store.isLoadingHistory || ChatStreamPace.reducesMotion)
+            let instant = !loaded || surface.holdsTranscript || surface.pageOffScreen || showingAfterOffScreen
+                || store.lastChangeWasReplay || store.isLoadingHistory || ChatStreamPace.reducesMotion
+            #if DEBUG
+            // The reload check builds from the turn its reload showed. Asked a second time in one reload
+            // the pace has moved on: an answer that is all out behind a newer one is let go by the first
+            // call, and the second starts the newer one at its first word (`chat.paceTwiceDiffers`).
+            if checking, !Self.checkAsksPaceAgain {
+                shownLast = checkShown
+            } else {
+                shownLast = pace.presentLast(turns.last, instant: instant)
+                if checking {
+                    // The check as it first was: did the second ask give another turn?
+                    if shownLast != checkShown {
+                        ChatPerfSignal.count("chat.paceSecondDiffered")
+                        checkSecond = "second ask gave \(Self.checkNote(shownLast)); the reload had \(Self.checkNote(checkShown))"
+                    }
+                } else if Self.checksReload > 0 {
+                    checkShown = shownLast
+                    checkRelease = pace.lastRelease
+                    checkSecond = nil
+                }
+            }
+            #else
+            shownLast = pace.presentLast(turns.last, instant: instant)
+            #endif
         }
         let wrap = CmuxMobilePreferences.wrapCode()
         // The last turn alone (`reloadsTail`): `turns` stay the store's, and no other turn is read.
@@ -2564,6 +2647,16 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         var built: [ChatTurnRows]
         if let tail {
             built = [tail.rows]
+            #if DEBUG
+            if Self.plantAt > 0 {
+                tailReloads += 1
+                if tailReloads == Self.plantAt, let at = built[0].rows.indices.last {
+                    built[0].rows[at].kind = .working(label: "planted", since: nil)
+                    checkPlanted = built[0].rows[at].id
+                    ChatPerfSignal.count("chat.reloadPlanted")
+                }
+            }
+            #endif
         } else {
             built = builder.build(turns: turns, pendingPermission: endsEarly ? nil : store.pendingPermission,
                                   askOpen: !endsEarly && (store.pendingPermission != nil || store.pendingQuestion != nil),

@@ -421,7 +421,7 @@ final class ChatScrollBench: NSObject {
     private var lastRowMove: CGFloat = 0
     private var stillFrames = 0
     private var gauges: [String: Double] = [:]
-    private static let runCounted: Set<String> = ["chat.reloads", "chat.reloadTail", "chat.reloadChecked", "chat.reloadMismatch", "chat.reloadCheckSkipped", "chat.tailDiffWhole", "chat.tailFoldWhole", "chat.tailEnvWhole"]
+    private static let runCounted: Set<String> = ["chat.reloads", "chat.reloadTail", "chat.reloadChecked", "chat.reloadMismatch", "chat.reloadCheckSkipped", "chat.tailDiffWhole", "chat.tailFoldWhole", "chat.tailEnvWhole", "chat.paceReleased", "chat.paceTwiceDiffers", "chat.paceSecondDiffered", "chat.reloadPlanted"]
     private var results: [[String: Any]] = []
     private var allShifts: [ShiftRecord] = []
     private var memMaxMB = 0.0
@@ -583,6 +583,10 @@ final class ChatScrollBench: NSObject {
             emit("{\"openTrace\":\"" + detail + "\"}")
         }
         if name == "chat.openHold" { emit("{\"openHold\":\"" + detail + "\"}") }
+        if name == "chat.mismatchDetail" {
+            let step = stepIndex >= 0 && stepIndex < steps.count ? steps[stepIndex].pass + "/" + steps[stepIndex].name : ""
+            emit("{\"mismatchDetail\":\"" + detail + "\",\"step\":\"" + step + "\"}")
+        }
         if name == "chat.shift" {
             let step = stepIndex >= 0 && stepIndex < steps.count ? steps[stepIndex].name : ""
             emit("{\"shift\":\"" + detail + "\",\"step\":\"" + step + "\"}")

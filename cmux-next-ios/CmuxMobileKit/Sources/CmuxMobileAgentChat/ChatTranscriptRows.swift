@@ -185,6 +185,10 @@ final class ChatTranscriptBuilder {
     private var senderTones: [String: Int] = [:]
     /// Turns built (tests: one per changed turn, not one per turn per update).
     private(set) var turnBuilds = 0
+    #if DEBUG
+    /// The turns built since this was set to an empty list (the reload check's log); nil: not kept.
+    var debugBuilt: [String]?
+    #endif
     /// Rows made for built turns (tests: a token makes the rows it changed, not its turn's).
     private(set) var rowsMade = 0
 
@@ -270,6 +274,9 @@ final class ChatTranscriptBuilder {
         let built = buildTurn(turn, context: context)
         generation += 1
         turnBuilds += 1
+        #if DEBUG
+        debugBuilt?.append(turn.id)
+        #endif
         let rows = ChatTurnRows(turnID: turn.id, rows: built.rows, generation: generation, waitsForDiff: built.waitsForDiff)
         memos[turn.id] = Memo(turn: turn, context: context, rows: rows, waitsForDiff: built.waitsForDiff, diffVersion: diffs.version)
         return rows
