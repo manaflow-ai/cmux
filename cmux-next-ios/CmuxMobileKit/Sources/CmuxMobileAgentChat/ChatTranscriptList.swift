@@ -932,6 +932,86 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// A row of the running answer that changed while the reader was far from it and has no height
     /// yet (`streamsOffScreen`), if any.
     private var streamUnmeasured: String?
+    /// The turn last seen running (its rows far from a reader may still lack heights when it ends).
+    private var lastRunningTurn: String?
+    /// `devswitch.chat.streamEnd` is `ahead`: when a turn ends with a reader far above it, the rows
+    /// the stream left unmeasured are laid out off the main thread and take their heights as they
+    /// land, where `now` (the default, today's behavior) lays them all out in the reload that ends
+    /// the turn (46 rows of a 4,000-word answer: 27 ms of one frame, the stream bench 2026-12-11).
+    static var streamEndsAhead: Bool {
+        #if DEBUG
+        if let bench = benchStreamEnd { return bench == "ahead" }
+        #endif
+        return UserDefaults.standard.string(forKey: DevSwitches.key("chat.streamEnd")) == "ahead"
+    }
+    #if DEBUG
+    private static let benchStreamEnd = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_STREAM_END"]
+    #endif
+
+    /// `devswitch.chat.streamTail` `ahead`: the running answer's last block, once long, is laid out
+    /// off the main thread. Its row keeps the text it was last laid out with until the next layout
+    /// lands (one reveal behind the stream), so a reveal costs the main thread the same whatever
+    /// the block's length. Today (`now`) every reveal builds and measures the whole block here.
+    static var tailsAhead: Bool {
+        #if DEBUG
+        if let bench = benchStreamTail { return bench == "ahead" }
+        #endif
+        return UserDefaults.standard.string(forKey: DevSwitches.key("chat.streamTail")) == "ahead"
+    }
+    #if DEBUG
+    private static let benchStreamTail = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_STREAM_TAIL"]
+    #endif
+    /// Blocks from this many bytes on are laid out ahead: a shorter one costs less than it saves.
+    static let tailAheadBytes = 1024
+    /// A landed layout no reveal took shows by itself after this long (the stream stands still).
+    static let tailShowsWithinNanoseconds: UInt64 = 50_000_000
+    private struct TailAhead {
+        var id: String
+        var row: ChatRow
+        var expanded: Bool
+        var token: Int
+        var landed = false
+        var layout: ChatNativeLayout?
+        var environment: ChatNativeEnvironment?
+    }
+    /// The tail layout on its way or landed, one at a time.
+    private var tailAhead: TailAhead?
+    private var tailToken = 0
+
+    private static func tailIsLong(_ row: ChatRow) -> Bool {
+        guard case .block(_, let block) = row.kind else { return false }
+        switch block.kind {
+        case .paragraph(let text), .quote(let text): return text.utf8.count >= tailAheadBytes
+        case .code(_, let code, _): return code.utf8.count >= tailAheadBytes
+        default: return false
+        }
+    }
+
+    /// Starts the streaming tail's layout off the main thread (`tailAhead`). False: nothing could
+    /// be started (no width yet) and the row is laid out here as ever.
+    private func layTailAhead(_ row: ChatRow, expanded: Bool) -> Bool {
+        tailToken &+= 1
+        let token = tailToken
+        let deadline = Self.tailShowsWithinNanoseconds
+        let started = lookup.layouts.makeAside(row.kind, id: row.id, expanded: expanded) { [weak self] layout, environment in
+            guard let self, var ahead = self.tailAhead, ahead.token == token else { return }
+            ahead.layout = layout
+            ahead.environment = environment
+            ahead.landed = true
+            self.tailAhead = ahead
+            // The next reveal's reload shows it. When the stream stands still (a tool call starts,
+            // the answer's last words) none comes, so one is made after a deadline, not a wait
+            // on anything.
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: deadline)
+                guard let self, let ahead = self.tailAhead, ahead.token == token, ahead.landed else { return }
+                self.reweighTurns.insert(ahead.row.turnID)
+                self.reload()
+            }
+        }
+        tailAhead = started ? TailAhead(id: row.id, row: row, expanded: expanded, token: token) : nil
+        return started
+    }
     private(set) var reloading = false
 
     /// The reader nears the running answer's unmeasured rows: they get their heights now, before
@@ -1543,8 +1623,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // faster than a cell is made, and a row first laid out as it showed grew under the reader
         // (a tool line with a call running, 34 pt, at the end of a fling to the bottom).
         let near = collectionView.bounds.insetBy(dx: 0, dy: -4 * max(collectionView.bounds.height, 1))
+        if let runningTurn { lastRunningTurn = runningTurn }
+        // The turn that ran last, ended: with `devswitch.chat.streamEnd` `ahead`, the rows it left
+        // unmeasured far from the reader are laid out off the main thread, not in this reload.
+        let endedTurn = runningTurn == nil && lastRunningTurn != nil && Self.streamEndsAhead ? lastRunningTurn : nil
         func streamsOffScreen(_ row: ChatRow) -> Bool {
-            guard loaded, row.turnID == runningTurn, !surface.following else { return false }
+            guard loaded, !surface.following, row.turnID == runningTurn || (endedTurn != nil && row.turnID == endedTurn) else { return false }
             // A row not in the list yet goes in at its end.
             let top = layout.top(of: row.id) ?? layout.contentHeight
             let bottom = top + (layout.height(of: row.id) ?? 0)
@@ -1572,6 +1656,13 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 for row in turn.rows.reversed() where prime.count < 24 && lookup.eligible(row) { prime.insert(row.id) }
             }
         }
+        // The running answer's last block (`tailsAhead`), among its turn's last rows.
+        var tailID: String?
+        if Self.tailsAhead, let runningTurn, let running = built.last, running.turnID == runningTurn {
+            tailID = running.rows.suffix(3).last(where: { if case .block = $0.kind { return true } else { return false } })?.id
+        }
+        if let ahead = tailAhead, ahead.id != tailID { tailAhead = nil }
+        var tailLanded: (id: String, layout: ChatNativeLayout?)?
         for turn in built {
             if !reweighTurns.contains(turn.turnID), let shown = shownTurns[turn.turnID], shown.generation == turn.generation,
                !shown.ids.contains(where: seen.contains) {
@@ -1603,6 +1694,32 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     row.id = "\(row.id)~\(n)"
                     seen.insert(row.id)
                 }
+                if row.id == tailID, let previous, position < previous.rows.count, previous.ids[position] == row.id,
+                   let shown = rows[row.id], shown != row, previous.rows[position] == shown,
+                   !forced.contains(row.id), !prime.contains(row.id), !reweigh.contains(row.id),
+                   Self.tailIsLong(row), lookup.eligible(row), !streamsOffScreen(row),
+                   lookup.layouts.has(row.id, revision: revisions[row.id] ?? 0, expanded: lookup.expanded(row.id)) {
+                    let open = lookup.expanded(row.id)
+                    if let ahead = tailAhead, ahead.id == row.id, ahead.landed, ahead.expanded == open,
+                       ahead.environment == lookup.layouts.environment {
+                        // The text laid out ahead shows now; the newer text the stream has since
+                        // brought starts its own layout.
+                        tailAhead = nil
+                        if ahead.row != row { _ = layTailAhead(row, expanded: open) }
+                        if ahead.row != shown {
+                            tailLanded = (ahead.row.id, ahead.layout)
+                            row = ahead.row
+                        }
+                    } else if (tailAhead.map { $0.id == row.id && $0.expanded == open && !$0.landed } ?? false) || layTailAhead(row, expanded: open) {
+                        // Its layout is on its way: the row stays as it is shown.
+                        turnIDs.append(row.id)
+                        turnItems.append(previous.items[position])
+                        turnRows.append(shown)
+                        if previous.unready.contains(row.id) { turnUnready.insert(row.id) }
+                        ChatPerfSignal.count("chat.tailHeld")
+                        continue
+                    }
+                }
                 if let previous, position < previous.rows.count, previous.ids[position] == row.id, previous.rows[position] == row,
                    rows[row.id] == row, !forced.contains(row.id), !prime.contains(row.id), !reweigh.contains(row.id) {
                     turnIDs.append(row.id)
@@ -1621,6 +1738,15 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     // back from disk: 1 s of a 20,000 pt/s fling through 600 turns (the scroll bench).
                     lookup.revisions.bump(row.id)
                     lookup.rows[row.id] = row
+                    if let landed = tailLanded, landed.id == row.id {
+                        tailLanded = nil
+                        lookup.layouts.install(row.id, revision: revisions[row.id] ?? 0, expanded: lookup.expanded(row.id), layout: landed.layout)
+                        ChatPerfSignal.count("chat.tailAhead")
+                    } else if tailAhead?.id == row.id {
+                        // Laid out here (forced, weighed again, the reader away): a layout of
+                        // older text on its way is dropped, never shown over this one.
+                        tailAhead = nil
+                    }
                     if loaded, isNew, !store.isReplayed(Self.storeID(row)) { fadeIn.insert(row.id) }
                     if loaded, row.turnID == runningTurn, lookup.eligible(row), !streamsOffScreen(row) {
                         lookup.layouts.makeNow(row, revision: revisions[row.id] ?? 0, expanded: lookup.expanded(row.id))
@@ -1697,7 +1823,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         if steady != nil {
             ChatPerfSignal.count("chat.buildMs", (CACurrentMediaTime() - buildStart) * 1000)
             let commitStart = CACurrentMediaTime()
-            let settled = steadyCommit(staged, streamsOffScreen: streamsOffScreen)
+            let settled = steadyCommit(staged, streamsOffScreen: streamsOffScreen, endedTurn: endedTurn)
             ChatPerfSignal.count("chat.commitMs", (CACurrentMediaTime() - commitStart) * 1000)
             ids = settled.ids
             items = settled.items
@@ -2026,7 +2152,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// Rows in the list that have no exact height (new or changed) get it here, on the main thread,
     /// newest first and within a bound (`steadySyncRows`, `steadySyncSeconds`); past the bound a row
     /// shows at its estimate and is measured with the waiting ones.
-    private func steadyCommit(_ staged: [String], streamsOffScreen: (ChatRow) -> Bool)
+    private func steadyCommit(_ staged: [String], streamsOffScreen: (ChatRow) -> Bool, endedTurn: String? = nil)
         -> (ids: [String], items: [ChatTranscriptLayout.Item], boundary: Int, end: Int) {
         guard let steady else { return ([], [], staged.count, staged.count) }
         let screen = collectionView.bounds.height > 0 ? collectionView.bounds.height : 900
@@ -2110,7 +2236,14 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 guard turn.unready.contains(id), let row = rows[id] else { continue }
                 // A streaming row the reader scrolled away from is laid out when it comes into view.
                 if streamsOffScreen(row) {
-                    streamUnmeasured = id
+                    // The answer still runs: laid out when the reader nears it. It ended
+                    // (`endedTurn`): laid out ahead with the late rows, off the main thread.
+                    if row.turnID == endedTurn {
+                        late.append(id)
+                        ChatPerfSignal.count("chat.endAhead")
+                    } else {
+                        streamUnmeasured = id
+                    }
                     continue
                 }
                 guard budget > 0, CACurrentMediaTime() - start < Self.steadySyncSeconds, cellWidth > 0 else {

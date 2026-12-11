@@ -1226,6 +1226,7 @@ final class ChatScrollBench: NSObject {
             "memMaxMB": num(stats.memMaxMB, 0),
             "cpuPct": num((Self.cpuSeconds(CLOCK_PROCESS_CPUTIME_ID) - stats.cpuStart) / wall * 100, 0),
             "mainCpuPct": num((Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID) - stats.mainCpuStart) / wall * 100, 0),
+            "mainCpuMs": num((Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID) - stats.mainCpuStart) * 1000, 1),
         ]
         if stats.edgeWaitFrames > 0 || stats.reachedEdge != nil {
             let edge: [String: Any] = ["reached": stats.reachedEdge ?? false, "stalled": stats.stalled, "waitFrames": stats.edgeWaitFrames,

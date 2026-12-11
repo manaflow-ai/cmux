@@ -584,6 +584,27 @@ final class ChatNativeLayouts {
         madeNow += fresh.count
     }
 
+    /// Lays one row out off the main thread and hands the layout to `done` without keeping it: the
+    /// streaming answer's last block, whose row shows the text it was last laid out with until
+    /// `install` makes this one the row's. False: no environment yet, nothing was started.
+    func makeAside(_ kind: ChatRow.Kind, id: String, expanded: Bool,
+                   done: @escaping @MainActor (ChatNativeLayout?, ChatNativeEnvironment) -> Void) -> Bool {
+        guard let environment else { return false }
+        Task {
+            let layout = await Task.detached(priority: .userInitiated) {
+                ChatNativeLayout.make(kind, id: id, expanded: expanded, environment: environment)
+            }.value
+            done(layout, environment)
+        }
+        return true
+    }
+
+    /// A layout made aside (`makeAside`) becomes the row's, at the revision its text now has.
+    func install(_ id: String, revision: Int, expanded: Bool, layout: ChatNativeLayout?) {
+        entries[id] = Entry(revision: revision, expanded: expanded, layout: layout)
+        madeOffMain += 1
+    }
+
     /// Lays out `jobs` off the main thread; `ready` gets the ids that landed (still current).
     func prepare(_ jobs: [Job], urgent: Bool, ready: @escaping @MainActor ([String]) -> Void) {
         guard let environment else { return }
