@@ -1,13 +1,14 @@
 public import Foundation
 
 /// Where the requests of a Cloud browser tab leave from (https://github.com/manaflow-ai/cmux/issues/76303,
-/// plans/cmux-next/remote-localhost.md section 2.1). The omnibar's egress switch, right before Annotate Page, shows
-/// the side the page on screen leaves from and swaps it.
+/// https://github.com/manaflow-ai/cmux/issues/77330, plans/cmux-next/remote-localhost.md section 2.1). The
+/// omnibar's egress switch, right before Annotate Page, shows the side the page on screen leaves from and swaps it.
 ///
-/// The choice is the machine's, not one tab's: every Cloud browser tab of a machine shares one Chromium store, and
-/// that store's proxy setting names one listener of the app's proxy (`RemoteLocalhostProxy`), which cannot tell the
-/// tabs apart. The switch changes the listener's route, so every tab of that machine follows it. `local` uses a
-/// second store and listener (``localhostIsThisMac``): the two localhosts are different sites under one origin.
+/// The choice is the machine's, not one tab's. Pages egressing from this Mac (`.automatic` non-loopback and
+/// `.local`) run in the user's local cmux browser profile store (`machineStore == nil`) so local cookies apply
+/// without ever copying or exposing them to the Cloud VM. Pages egressing from the Cloud machine (`.automatic`
+/// loopback and `.cloud`) stay isolated in the machine's derived Chromium store behind `RemoteLocalhostProxy`.
+/// Switching egress updates or closes the derived listener and recreates the machine's tabs cleanly.
 public enum CloudBrowserEgress: String, Sendable, CaseIterable, Equatable {
     /// The default: loopback names (`localhost`, `*.localhost`, `127.x`, `::1`) reach the Cloud machine's
     /// localhost, and every other host connects from this Mac.
