@@ -247,8 +247,8 @@ pub(super) async fn ask_holder(
 }
 
 /// A plain folder moves as the path the chat named under the home folder, not its canonical path.
-/// On a fleet Mac `~/Projects/x` is a symlink into a release dir, so the canonical path put the
-/// chat in a folder only this machine's release has (RFD 0269: the lane's own path stays).
+/// When `~/Projects/x` is a symlink into a versioned folder, the canonical path would put the
+/// chat in a folder only this machine has; the path it was named with exists on the target too.
 /// `canon` (already under `home`) is kept when the named path is not under the home or is gone.
 pub(crate) fn keep_named_folder(
     named: &Path,
@@ -802,7 +802,7 @@ mod keep_named_tests {
     #[test]
     fn a_symlinked_folder_moves_by_the_path_it_was_named_with() {
         let base = tempfile::tempdir().unwrap();
-        let rel = base.path().join("releases/abc");
+        let rel = base.path().join("versions/abc");
         std::fs::create_dir_all(&rel).unwrap();
         let named = base.path().join("Projects/ws");
         std::fs::create_dir_all(named.parent().unwrap()).unwrap();

@@ -543,10 +543,9 @@ impl Hub {
             admit_remote_profile(&cfg, &harness, &mut profile, &defaults_env, Some(&folder))?;
         }
         // The folder the caller named stays the chat's folder (lexically absolute): a name that is a
-        // symlink (`~/Projects/leo-workspace` -> `~/.local/share/ws-sync/releases/<rel>` on a fleet
-        // Mac) must not become its target. The checks above ran on the resolved folder.
-        // 2026-12-10: `session restart --cwd ~/Projects/leo-workspace` set the folder to the release
-        // folder that holds the agent's program, and every prompt bounced.
+        // symlink (`~/Projects/app` -> a versioned folder elsewhere) must not become its target. The
+        // checks above ran on the resolved folder. A restart that named the link used to store the
+        // target, which could be a folder holding the agent's program, and every prompt bounced.
         let kept = std::path::absolute(cwd)
             .ok()
             .filter(|p| p.is_absolute())
@@ -740,9 +739,9 @@ mod tests {
     #[tokio::test]
     async fn restart_cwd_keeps_the_folder_a_symlink_was_named_by() {
         let home = tempfile::tempdir().unwrap();
-        let release = home.path().join("releases/abc");
+        let release = home.path().join("versions/abc");
         std::fs::create_dir_all(&release).unwrap();
-        let link = home.path().join("Projects/leo-workspace");
+        let link = home.path().join("Projects/app");
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(&release, &link).unwrap();
         let mut cfg = crate::config::Config::default();
