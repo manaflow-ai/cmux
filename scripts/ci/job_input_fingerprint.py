@@ -117,7 +117,7 @@ SWIFT_TEST = (
     "scripts/ci/fleet-rust-cache.sh",
     # Read by the bundle-server-helper and signing script tests.
     "cmux-tui/crates/cmux-server-core/tests/fixtures/app-service-agent.plist", "cmux-helper.entitlements",
-    "scripts/sign-cmux-bundle-helpers.sh",
+    "cmux-helper-jit.entitlements", "scripts/sign-cmux-bundle-helpers.sh",
     # The reducer's cargo test sources the memory cap, which runs the other two.
     "scripts/ci/cargo-mem-env.sh", "scripts/ci/cargo-mem-jobs.sh", "scripts/ci/cargo-giant-lock.sh",
     # Select Xcode sets the job's deadline (#68281) that the main-thread-heavy suites stop before.

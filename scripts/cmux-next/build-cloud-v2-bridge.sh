@@ -21,8 +21,8 @@
 # containing both arm64 and x86_64 selects universal (lipo of arm64 + x64),
 # x86_64 alone selects bun-darwin-x64, and otherwise the host default is used.
 # scripts/cmux-next/bundle-acpmux.sh places the output in the app, and
-# scripts/sign-cmux-bundle-helpers.sh signs it with every other Mach-O in bin/
-# (cmux-helper.entitlements allows the JIT bun's runtime needs).
+# scripts/sign-cmux-bundle-helpers.sh signs it with cmux-helper-jit.entitlements
+# (scoped JIT + unsigned-executable-memory entitlements required by bun).
 set -eu
 
 ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)"

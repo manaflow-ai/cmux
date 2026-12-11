@@ -14,6 +14,8 @@ on:
       - THIRD_PARTY_LICENSES.md
       - scripts/cmux-next/bundle-*.sh
       - scripts/sign-cmux-bundle-helpers.sh
+      - cmux-helper.entitlements
+      - cmux-helper-jit.entitlements
       - scripts/codesign-retry.sh
       - scripts/cmux-next/embed-cef.sh
       - scripts/cmux-next/cef-pak-drop.py
@@ -448,6 +450,8 @@ on:
       - Packages/macOS/**
       - scripts/cmux-next/bundle-*.sh
       - scripts/sign-cmux-bundle-helpers.sh
+      - cmux-helper.entitlements
+      - cmux-helper-jit.entitlements
       - scripts/codesign-retry.sh
       - scripts/cmux-next/embed-cef.sh
       - scripts/cmux-next/cef-pak-drop.py

@@ -192,6 +192,14 @@ create_keychain() {
   done < <("$SECURITY_TOOL" list-keychains -d user 2>/dev/null || true)
   "$SECURITY_TOOL" list-keychains -d user -s "$name" ${search[@]+"${search[@]}"}
   refresh_trust_agent
+  if [ -n "${GITHUB_ENV:-}" ]; then
+    local cert_sha1
+    cert_sha1="$("$SECURITY_TOOL" find-identity -v -p codesigning "$name" 2>/dev/null \
+      | awk '/Developer ID Application:/ { print $2; exit }' || true)"
+    if [[ "$cert_sha1" =~ ^[0-9A-Fa-f]{40}$ ]]; then
+      printf 'CMUX_SIGNING_CERT_SHA1=%s\n' "$cert_sha1" >> "$GITHUB_ENV"
+    fi
+  fi
   echo "Signing keychain $name is ready; it locks after ${TIMEOUT_SECONDS}s idle."
 }
 
