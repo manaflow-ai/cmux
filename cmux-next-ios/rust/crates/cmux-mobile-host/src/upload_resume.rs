@@ -52,7 +52,10 @@ struct Writer(String);
 
 impl Writer {
     fn take(key: String) -> Option<Self> {
-        writing().lock().unwrap_or_else(PoisonError::into_inner).insert(key.clone()).then_some(Self(key))
+        // The value is made only for a name that was free: one made and dropped for a taken name
+        // would free the holder's name (and wait on this lock for ever).
+        let free = writing().lock().unwrap_or_else(PoisonError::into_inner).insert(key.clone());
+        if free { Some(Self(key)) } else { None }
     }
 }
 
