@@ -1305,6 +1305,8 @@ export type ProviderAccount = {
   plan: string | null;
   /** Shown on this local Settings page only. */
   email: string | null;
+  /** Which account it is (acpmux `Login::account_key`: email and organization id): one email in two orgs is two accounts. */
+  accountKey?: string | null;
   /** Routing may move chats onto it. */
   enabled: boolean;
   builtin: boolean;

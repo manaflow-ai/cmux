@@ -156,3 +156,19 @@ fn disabled_codex_login_is_not_reported_as_default() {
     assert_eq!(row["default"], false);
     assert!(default_families_for(Some(&dir), &state, routes::CODEX_LOGIN_ROUTE_ID).is_empty());
 }
+
+#[test]
+fn one_email_in_two_orgs_is_two_accounts_and_one_org_is_one() {
+    let login = |email: &str, org_id: Option<&str>| Login {
+        email: Some(email.to_owned()),
+        org_id: org_id.map(str::to_owned),
+        ..Login::default()
+    };
+    let personal = login("Austin@cmux.dev ", Some("org-p")).account_key();
+    let team = login("austin@cmux.dev", Some("org-t")).account_key();
+    assert_eq!(personal.as_deref(), Some("austin@cmux.dev/org-p"));
+    assert_ne!(personal, team);
+    assert_eq!(team, login("AUSTIN@cmux.dev", Some("org-t")).account_key());
+    assert_eq!(login("austin@cmux.dev", None).account_key(), None, "no org id names no account");
+    assert_eq!(login("not-an-email", Some("org-p")).account_key(), None);
+}
