@@ -71,6 +71,7 @@ extension DevSwitches {
         .chatCellFit,
         .chatOpenLand,
         .chatLanding,
+        .chatPageShift,
         .chatStreamEnd,
         .chatStreamTail,
         .chatOpenWarm,
@@ -89,5 +90,9 @@ extension DevSwitches {
         .tabsPageInsets,
         .chatOpenArrival,
         .chatOpenEmpty,
+        .chatLateRows,
+        .chatDiscloseRows,
+        .chatRelayoutHold,
+        .chatReaderClamp,
     ]
 }

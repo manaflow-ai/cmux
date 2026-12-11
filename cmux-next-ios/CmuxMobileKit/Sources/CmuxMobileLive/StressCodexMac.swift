@@ -118,6 +118,12 @@ public actor StressCodexMac {
     /// `CMUX_MOBILE_STRESS_RICH`: `1` or `hosted` (see `StressRichMarkdown`); unset: the recorded turns alone.
     private static let richMode: String? = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_RICH"].flatMap { $0.isEmpty || $0 == "0" ? nil : $0 }
     private static let pageDelay = Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_PAGE_DELAY_MS"] ?? "") ?? 0
+    /// `CMUX_MOBILE_STRESS_TALL_OLDER=K` (with `CMUX_MOBILE_STRESS_RICH`): every earlier turn but the newest
+    /// `CMUX_MOBILE_STRESS_TALL_KEEP` (5) has K rich answers, so a turn older than the ones a chat opens on
+    /// is taller than all of them together (one turn goes into the list as one change: the case of a tall
+    /// page above a short chat).
+    private static let tallOlder = max(1, Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_TALL_OLDER"] ?? "") ?? 1)
+    private static let tallKeep = max(0, Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_TALL_KEEP"] ?? "") ?? 5)
     /// `CMUX_MOBILE_STRESS_STEER=N`: every Nth turn of a chat's history has a message steered into
     /// it (a second `user_message` under another prompt id, the row a phone's first-show check
     /// measured 4 to 40 times too tall, 2026-12-07 to 12-10). 0: none, as the recorded turns have none.
@@ -776,17 +782,20 @@ public actor StressCodexMac {
             // `CMUX_MOBILE_STRESS_RICH` (`1`, or `hosted` for display math too): one more answer with the
             // markdown a real chat holds (`StressRichMarkdown`), so the list has the rows a real chat has.
             if let rich = Self.richMode {
-                at += 400
-                let message = StressRichMarkdown.message(index: chat &* 100_003 &+ index, hosted: rich == "hosted")
-                let update: JSONValue = .object([
-                    "content": .object(["text": .string(message), "type": .string("text")]),
-                    "messageId": .string("\(tag)-rich-\(sessionID)"), "sessionUpdate": .string("agent_message_chunk"),
-                ])
-                let msg: JSONValue = .object([
-                    "jsonrpc": .string("2.0"), "method": .string("session/update"),
-                    "params": .object(["sessionId": .string(sessionID), "update": update]),
-                ])
-                append(sessionID, "in", "agent_message_chunk", msg, at: at, notify: false)
+                for answer in 0..<(index < count - Self.tallKeep ? Self.tallOlder : 1) {
+                    at += 400
+                    let message = StressRichMarkdown.message(index: chat &* 100_003 &+ index &+ answer &* 7919, hosted: rich == "hosted")
+                    let update: JSONValue = .object([
+                        "content": .object(["text": .string(message), "type": .string("text")]),
+                        "messageId": .string(answer == 0 ? "\(tag)-rich-\(sessionID)" : "\(tag)-rich\(answer)-\(sessionID)"),
+                        "sessionUpdate": .string("agent_message_chunk"),
+                    ])
+                    let msg: JSONValue = .object([
+                        "jsonrpc": .string("2.0"), "method": .string("session/update"),
+                        "params": .object(["sessionId": .string(sessionID), "update": update]),
+                    ])
+                    append(sessionID, "in", "agent_message_chunk", msg, at: at, notify: false)
+                }
             }
             append(sessionID, "mux", "turn_result", .object(["turnId": .string(turnID), "status": .string("completed")]), at: at, notify: false)
             at += 600_000

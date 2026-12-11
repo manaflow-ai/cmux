@@ -711,6 +711,33 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         CGPoint(x: 0, y: max(-pinnedTop, contentHeight + pinnedBottom - view.bounds.height))
     }
 
+    /// `devswitch.chat.readerClamp` is `live`: a reader who does not follow is kept inside the
+    /// list's content height with every change so far counted, never a smaller one. `heard`: inside
+    /// the height of the transcript's last layout pass (`contentHeight`). A reload that puts rows
+    /// in above the reader moves the offset down by their height, and until the transcript's next
+    /// pass that height is the old one: a layout pass of this controller in between cut a reader
+    /// within that height of the newest row back to the old end (the scroll bench, 2026-12-11: a
+    /// disclosure tapped as a chat's older rows went in, 2,506 pt).
+    static var clampsToLiveHeight: Bool { ChatTranscriptList.clampsReaderToLiveHeight }
+
+    /// `chat.readerClamp` at `live`: the reader is more than 80 pt above the newest row by the list's
+    /// height now. Rows measured taller above a reader move the offset down by what they grew before
+    /// this controller hears the new height: by the old one the reader looked to be at the newest
+    /// row, was taken to follow it, and was thrown there (the scroll bench, 2026-12-11: a reader two
+    /// screens up in a 600-row chat after a text size change, back on the newest row).
+    private var awayByLiveHeight: Bool {
+        guard Self.clampsToLiveHeight else { return false }
+        return list.layout.liveContentHeight + pinnedBottom - view.bounds.height - scrollView.contentOffset.y > 80
+    }
+
+    /// The content height a reader's offset is kept inside (`clampsToLiveHeight`). The list's too when
+    /// it keeps a reader through a page (`chat.pageShift` at `once`, `chat.landing` at `whole`): the
+    /// inset pass runs before the transcript's own, on the height from before the page, and the
+    /// reader's held place is past that height's end when the page is as tall as all that was loaded.
+    private var rangeHeight: CGFloat {
+        (Self.clampsToLiveHeight || list.keepsReaderThroughPage) ? max(contentHeight, list.layout.liveContentHeight) : contentHeight
+    }
+
     private var distanceFromBottom: CGFloat {
         // The list ends before the chat's newest turn (newer turns wait on disk): its end is not
         // the bottom, and resting there follows nothing.
@@ -827,14 +854,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             let bouncing = bottomDelta == 0 && (scrollView.isDecelerating || scrollView.isDragging)
                 && (y < -top - 0.5 || y > max(-top, bottomOffset.y) + 0.5)
             if !bouncing {
-                var maxOffset = bottomOffset.y
-                // `chat.landing` at `whole`: this pass runs before the transcript's own
-                // (`transcriptLaidOut`), on the content height from before a page went in above
-                // the reader. The page is one change, as tall as all that was loaded or taller, and
-                // the reader's held place is then past that height's end: kept inside it, they
-                // were put a page above the row they were reading.
-                if list.keepsReaderThroughPage { maxOffset = max(maxOffset, list.layout.liveContentHeight + bottom - view.bounds.height) }
-                y = ChatBottomPin.offset(y, insetDelta: bottomDelta, minOffset: -top, maxOffset: maxOffset)
+                y = ChatBottomPin.offset(y, insetDelta: bottomDelta, minOffset: -top,
+                                         maxOffset: max(bottomOffset.y, rangeHeight + pinnedBottom - view.bounds.height))
             }
         }
         place(y, headerBottom: headerBottom, overFinger: keyboardAnimates)
@@ -1245,7 +1266,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// stack) does the offset glide into range, on the disclosure's spring.
     private func holdFoldLine(top: CGFloat, bottom: CGFloat, headerBottom: CGFloat) {
         let lowest = -top
-        let highest = max(lowest, contentHeight + bottom - view.bounds.height)
+        let highest = max(lowest, rangeHeight + bottom - view.bounds.height)
         let y = scrollView.contentOffset.y
         let target = min(max(lowest, y), highest)
         if abs(target - y) > 0.5 {
@@ -1649,7 +1670,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             if !away { noteFollowOn("scroll-moving") }
             #endif
             surface.following = !away
-        } else if !away, surface.find?.currentMatch == nil, !topIntent, !topOwed, !list.holdsReaderInUpdate {
+        } else if !away, !awayByLiveHeight, surface.find?.currentMatch == nil, !topIntent, !topOwed, !list.holdsReaderInUpdate {
             #if DEBUG
             noteFollowOn("scroll-rest")
             #endif
@@ -2352,6 +2373,20 @@ extension ChatTranscriptController {
             goesToTop: { [weak self] in self?.topIntent ?? false },
             topBusy: { [weak self] in
                 self.map { $0.topCover != nil || $0.topWait != nil || $0.scrollView.layer.animation(forKey: Self.topSwapKey) != nil } ?? false
+            },
+            setZoomStep: { [weak self] step in
+                guard let self else { return }
+                ChatDisplayPreferences.shared.update(self.list.store.summary) { $0.zoomStep = step }
+            },
+            rotate: { [weak self] landscape in
+                guard let scene = self?.view.window?.windowScene else {
+                    ChatScrollBench.rotateRefused = "no window scene"
+                    return
+                }
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: landscape ? .landscapeRight : .portrait)) { @Sendable error in
+                    let message = String(describing: error)
+                    Task { @MainActor in ChatScrollBench.rotateRefused = message }
+                }
             })
     }
 

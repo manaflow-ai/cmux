@@ -42,6 +42,23 @@ import UIKit
 /// at rest (run it with `CMUX_MOBILE_CHAT_INDICATOR=length`): its `pull` says how deep the page went and how
 /// long the rows took to come back, as drawn).
 ///
+/// `laterows` is a chat whose rows go in past the list's measure bound (run it first in a launch, with
+/// `CMUX_MOBILE_CHAT_SYNC_ROWS` small, and once with `CMUX_MOBILE_CHAT_LATE_ROWS=near`): the open, a drag
+/// into the rows above, a jump to the top and back; the run's `counts` say how many rows went in at
+/// estimates (`lateRows`), how many of them took their height while on screen (`lateLanded`,
+/// `resizedOnScreenPt`), and `truth` what moved;
+/// `lateseek` drags the indicator to four far places, each a page opened at its first turns;
+/// `disclose` taps disclosures of rows on screen (a "Worked for" line, a tool row, a group, a thought)
+/// open and closed again, following and reading above, idle and beside a stream; `showall` taps
+/// "Show all N lines" on code cards (run it with `CMUX_MOBILE_STRESS_RICH=1`); each such phase's
+/// `watch` says how far the tapped row, the row above it and the rows under it moved, as laid out
+/// and as drawn;
+/// `foldturn` is a turn that ends and folds its tool calls into "Worked for Ns", under a reader who
+/// follows and one who reads a third of a screen above; `followfine` follows a stream (`follow`,
+/// `followMoves`: every move back down, and `leftPin`: the page leaving its pin with nothing growing);
+/// `textsize` changes the chat's text size and back, and `width` turns the window to landscape and
+/// back, each following, two screens above and far above: `watch` is the reader's first row.
+///
 /// Each phase's `truth` is what the shift recorder (`ChatShiftRecorder`) saw in it: the rows as each
 /// frame left them, against what the bench meant to move. `shift` is the bench's own, older measure,
 /// which takes whatever its write to the offset left behind as the move it made.
@@ -69,7 +86,15 @@ final class ChatScrollBench: NSObject {
         var goesToTop: () -> Bool
         /// Jump to top's one-screen motion is running, or the jump waits for the chat's first page.
         var topBusy: () -> Bool
+        /// Text and Width's size for this chat goes to this step, through its stored preference
+        /// (what the sheet's Zoom In and Zoom Out change).
+        var setZoomStep: (Int) -> Void
+        /// Asks the system to turn the window to landscape, or back to portrait.
+        var rotate: (_ landscape: Bool) -> Void
     }
+
+    /// The system's answer when it refused to turn the window (`Port.rotate`).
+    static var rotateRefused: String?
 
     static var isRequested: Bool { ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH"] == "1" }
     private static var current: ChatScrollBench?
@@ -136,6 +161,49 @@ final class ChatScrollBench: NSObject {
         case flick(velocity: CGFloat, rests: Bool)
         /// The system's memory warning, posted once (the `textmem` pass): what the app gives back.
         case memoryWarning
+        /// A tap on a disclosure of a native row on screen, through the row's own tap action: the one
+        /// nearest `place` of the band (0 its top, 1 its bottom) among the kinds tapped least so far.
+        /// `close`: the one opened last, closed again.
+        case toggle(place: CGFloat, close: Bool)
+        /// A slow drag toward older turns until a closed disclosure sits near `place` of the band.
+        case findToggle(place: CGFloat)
+        /// A slow drag toward older turns until a code card cut short ("Show all N lines") shows.
+        case findCapped
+        /// A tap on that card's "Show all N lines".
+        case showAll
+        /// Text and Width's size for this chat goes to `step` (0: Actual Size).
+        case zoom(step: Int)
+        /// The window turns to landscape, or back.
+        case rotate(landscape: Bool)
+    }
+
+    /// A row a step watches (the row tapped, or the reader's first row before the chat's size
+    /// changes): where it was on screen as the step began, and how far it, the row above it and the
+    /// rows under it went from there, as laid out and as drawn.
+    private struct Watch {
+        var id: String
+        var y0: CGFloat
+        var aboveID: String?
+        var aboveY0: CGFloat
+        var kind: String
+        var height0: CGFloat
+        var following0: Bool
+        var route = ""
+        var frames = 0, lostFrames = 0
+        var end: CGFloat = 0, worst: CGFloat = 0, drawnWorst: CGFloat = 0, lineStep: CGFloat = 0
+        var aboveWorst: CGFloat = 0, belowStep: CGFloat = 0
+        var lastDrawn: CGFloat?
+        var lastBelow: [String: CGFloat] = [:]
+        /// The largest one-frame step of the row or of a row under it: when, and what the list said then.
+        var stepAtMs = -1.0
+        var why = ""
+        var find = ""
+        /// The cells under the row as the step began, each followed as a view (a row taken out of
+        /// the list gives its place in the list to another the same frame): the largest step one
+        /// of them was drawn to take in a frame.
+        var cells: [(cell: UICollectionViewCell, last: CGFloat)] = []
+        var cellStep: CGFloat = 0
+        var cellStepAtMs = -1.0
     }
 
     private struct Step {
@@ -250,6 +318,7 @@ final class ChatScrollBench: NSObject {
         var followBack = 0, followBackWorst = 0.0, followSmall = 0, followMid = 0, followLarge = 0
         var followMoved = 0.0, followGrew = 0.0
         var followBig: [[String: Any]] = []
+        var followBacks: [[String: Any]] = []
         /// The streaming answer's size in the store (UTF-8 bytes) when the step began, and the
         /// time on the wall then (`ChatFrameSampler` reads the step's samples by it).
         var bytesStart = 0
@@ -305,6 +374,8 @@ final class ChatScrollBench: NSObject {
         /// went, frames it was there, and how long after the finger let go the offset was back at the rows.
         var pullRoom = 0.0, pullMost = 0.0, pullBackMs: Double?
         var pullFrames = 0
+        /// Following: frames the page went further from its pin with nothing growing, and the most.
+        var pinLeft = 0, pinLeftWorst = 0.0
 
         mutating func note(_ shift: ShiftRecord) {
             shifts += 1
@@ -369,6 +440,13 @@ final class ChatScrollBench: NSObject {
     private var truthEvents: [String] = []
     private var openTraces: [String] = []
     private var letGoAt: CFTimeInterval?
+    private var watch: Watch?
+    /// The disclosure taps so far: by kind, and the ones still open (newest last).
+    private var toggledKinds: [String: Int] = [:]
+    private var openedKeys: [(key: String, id: String)] = []
+    private var lastPinOff = 0.0
+    /// What the last find step came to (`findToggle`, `findCapped`).
+    private var lastFind = ""
     /// The list's seed, sizing and shift counters over the whole run, the open and the quiet steps too.
     private var runCounts: [String: Double] = [:]
     private var runMissKinds: [String: Int] = [:]
@@ -582,7 +660,8 @@ final class ChatScrollBench: NSObject {
         stats.counts[name, default: 0] += by
         frameCounts[name, default: 0] += by
         if name.hasPrefix("chat.seed") || name.hasPrefix("chat.sized") || name.hasPrefix("chat.resized") || name.hasPrefix("chat.shift.")
-            || name == "chat.lateRows" || name == "chat.forcedIn" {
+            || name.hasPrefix("chat.late") || name.hasPrefix("chat.near") || name == "chat.forcedIn" || name == "chat.opens"
+            || name == "chat.measuredNow" || name == "chat.foldSpring" || name == "chat.relayoutHeldPt" {
             runCounts[String(name.dropFirst(5)), default: 0] += by
         }
         if name == "chat.landCpuMs" { stats.landWorstSliceMs = max(stats.landWorstSliceMs, by) }
@@ -611,6 +690,106 @@ final class ChatScrollBench: NSObject {
 
     private func plan(screen: CGFloat) {
         for (index, name) in passes.enumerated() {
+            func quiet(_ label: String, _ drive: Drive, _ seconds: Double) -> Step { Step(pass: name, name: label, drive: drive, seconds: seconds, quiet: true) }
+            let toNewest = [quiet("toBottom", .jump(toTop: false), 8), quiet("settle", .rest, 1)]
+            if name == "laterows" {
+                // The rows a reload leaves at estimated heights (past the list's measure bound), where a
+                // reader can see them: as the chat opens, a few screens above, at the chat's first turns
+                // after a jump to the top, and back at the newest.
+                steps += [
+                    Step(pass: name, name: "afterOpen", drive: .rest, seconds: 2.5),
+                    Step(pass: name, name: "dragUpThreeScreens", drive: .drag(velocity: -1.5 * screen), seconds: 2),
+                    Step(pass: name, name: "restAbove", drive: .rest, seconds: 1.5),
+                    Step(pass: name, name: "jumpToTop", drive: .jump(toTop: true), seconds: 12),
+                    Step(pass: name, name: "afterJumpToTop", drive: .rest, seconds: 8),
+                    Step(pass: name, name: "jumpToBottom", drive: .jump(toTop: false), seconds: 8),
+                    Step(pass: name, name: "afterJumpToBottom", drive: .rest, seconds: 2.5),
+                ]
+                continue
+            }
+            if name == "lateseek" {
+                // The indicator dragged to far places: each opens a page of the chat at its first turns
+                // (a seek), and its rows go in past the measure bound when the bound is small.
+                for place in [0.5, 0.15, 0.8, 0.35] {
+                    steps.append(Step(pass: name, name: "seekTo\(Int(place * 100))", drive: .knob(place: place), seconds: 20))
+                    steps.append(Step(pass: name, name: "restAt\(Int(place * 100))", drive: .rest, seconds: 2.5))
+                }
+                steps += toNewest
+                continue
+            }
+            if name == "textsize" || name == "width" {
+                // Every row is laid out again (a new text size, a new width): following, two screens
+                // above, and far above, where the rows on screen are past the newest ones a reload measures.
+                func change(_ label: String, _ on: Bool) -> Step {
+                    Step(pass: name, name: label, drive: name == "textsize" ? .zoom(step: on ? 1 : 0) : .rotate(landscape: on), seconds: 3)
+                }
+                if index > 0 { steps += toNewest }
+                steps += [
+                    change("changeFollowing", true), change("backFollowing", false),
+                    quiet("dragUpTwoScreens", .drag(velocity: -2 * screen / 0.8), 0.8), quiet("rest", .rest, 1),
+                    change("changeAbove", true), change("backAbove", false),
+                    quiet("flingUpFar", .fling(velocity: -speed), 1.2), quiet("rest", .rest, 1.5),
+                    change("changeFar", true), change("backFar", false),
+                ]
+                continue
+            }
+            if name == "disclose" {
+                func open(_ label: String, _ place: CGFloat) -> Step { Step(pass: name, name: "open" + label, drive: .toggle(place: place, close: false), seconds: 1.4) }
+                func close(_ label: String) -> Step { Step(pass: name, name: "close" + label, drive: .toggle(place: 0, close: true), seconds: 1.4) }
+                if index > 0 { steps += toNewest }
+                func find(_ place: CGFloat) -> [Step] { [quiet("find", .findToggle(place: place), 25), quiet("rest", .rest, 0.6)] }
+                // Following the newest row: each tap starts there.
+                for (n, place) in [0.8, 0.5, 0.2].enumerated() {
+                    steps += [open("Following\(n + 1)", place), close("Following\(n + 1)")] + toNewest
+                }
+                // Reading above: a disclosure near the top, the middle and the bottom of the screen, then
+                // one of what it showed (a tool row, a thought, a group), then both closed, the last first.
+                steps += [quiet("dragUp", .drag(velocity: -1.5 * screen / 0.8), 0.8), quiet("rest", .rest, 1)]
+                for (n, place) in [0.15, 0.5, 0.85].enumerated() {
+                    steps += find(place)
+                    steps += [open("Above\(n + 1)", place), open("AboveInner\(n + 1)", min(0.9, place + 0.08)),
+                              close("AboveInner\(n + 1)"), close("Above\(n + 1)")]
+                }
+                // The same beside a turn that streams, and following it.
+                steps += [quiet("streamOn", .stream(on: true), 20), quiet("rest", .rest, 1.5)]
+                steps += find(0.4)
+                steps += [open("BesideStream", 0.4), open("BesideStreamInner", 0.5), close("BesideStreamInner"), close("BesideStream")]
+                steps += toNewest
+                for n in 1...2 { steps += [open("FollowingStream\(n)", 0.4), close("FollowingStream\(n)")] + toNewest }
+                steps.append(quiet("streamOff", .stream(on: false), 0.2))
+                continue
+            }
+            if name == "showall" {
+                // "Show all N lines" on three code cards the reader comes to on the way up, the third
+                // beside a turn that streams.
+                if index > 0 { steps += toNewest }
+                for n in 1...3 {
+                    if n == 3 { steps.append(quiet("streamOn", .stream(on: true), 20)) }
+                    steps += [quiet("findCard\(n)", .findCapped, 30), quiet("rest", .rest, 1)]
+                    steps.append(Step(pass: name, name: n == 3 ? "showAllBesideStream" : "showAll\(n)", drive: .showAll, seconds: 2))
+                }
+                steps.append(quiet("streamOff", .stream(on: false), 0.2))
+                continue
+            }
+            if name == "foldturn" || name == "followfine" {
+                // Turns stream, end and fold their tool calls into "Worked for Ns": under a reader who
+                // follows, and (`foldturn`) under one who reads a third of a screen above the newest row.
+                steps.append(quiet("streamOn", .stream(on: true), 20))
+                steps += toNewest
+                steps.append(Step(pass: name, name: name == "foldturn" ? "followFold" : "followFine", drive: .rest, seconds: 22))
+                if name == "foldturn" {
+                    // A reader a quarter of a screen above the newest row has the running turn's rows on
+                    // screen for a few seconds, until what streams pushes them under it.
+                    for n in 1...4 {
+                        steps += toNewest
+                        steps.append(quiet("dragUpABit", .drag(velocity: -0.25 * screen / 0.4), 0.4))
+                        steps.append(Step(pass: name, name: "readFold\(n)", drive: .rest, seconds: 8))
+                    }
+                }
+                steps.append(quiet("streamOff", .stream(on: false), 0.2))
+                steps.append(Step(pass: name, name: "restAfterStream", drive: .rest, seconds: 3))
+                continue
+            }
             if name == "longstream" {
                 // A reader scrolling beside a long answer that streams fast (Aziz's recording of
                 // 2026-12-05: the page stood for 3 to 5 frames and caught up, again and again).
@@ -1074,7 +1253,16 @@ final class ChatScrollBench: NSObject {
             let off = Double(abs(offset - pin))
             stats.pinWorst = max(stats.pinWorst, off)
             if off > 2 { stats.pinFrames += 1 }
+            // Further from the pin than a frame ago with nothing growing: the follow let it go.
+            if abs(contentDelta) < 0.5, off - lastPinOff > 1 {
+                stats.pinLeft += 1
+                stats.pinLeftWorst = max(stats.pinLeftWorst, off - lastPinOff)
+            }
+            lastPinOff = off
+        } else {
+            lastPinOff = 0
         }
+        noteWatch(scrollView, list, offset: offset)
         stats.turnsMax = max(stats.turnsMax, store.turns.count)
         if stats.frames % 6 == 0 {
             let memory = Self.footprintMB()
@@ -1462,6 +1650,76 @@ final class ChatScrollBench: NSObject {
             // The finger moves for a tenth of a second; the glide goes on until the list ends it
             // (`holdFlingAtRows`, or `endFling` when it brings the rows back on a spring).
             if scrollView.benchTracking ? elapsed < 0.1 : scrollView.benchDecelerating { velocity = v }
+        case .toggle(let place, let close):
+            checksAnchors = false
+            if stepFrames == 0 {
+                var pick: (key: String, id: String)?
+                if close {
+                    pick = openedKeys.popLast()
+                } else {
+                    let wanted = offset + bandTop + (bandBottom - bandTop) * place
+                    let open = Set(openedKeys.map(\.key))
+                    let shown = list.benchDisclosures().filter { $0.y - offset > bandTop + 4 && $0.y - offset < bandBottom - 30 && !open.contains($0.key) }
+                    let around = shown.filter { abs($0.y - wanted) < 110 }
+                    let nearest = (around.isEmpty ? shown : around).min { a, b in
+                        let tapsA = toggledKinds[Self.kind(of: a.key), default: 0], tapsB = toggledKinds[Self.kind(of: b.key), default: 0]
+                        return tapsA != tapsB ? tapsA < tapsB : abs(a.y - wanted) < abs(b.y - wanted)
+                    }
+                    if let nearest {
+                        pick = (nearest.key, nearest.id)
+                        toggledKinds[Self.kind(of: nearest.key), default: 0] += 1
+                        openedKeys.append((nearest.key, nearest.id))
+                    }
+                }
+                if let pick, let row = rows.first(where: { $0.id == pick.id }) {
+                    beginWatch(row, among: rows, offset: offset, base: 0, kind: Self.kind(of: pick.key), following: surface.following)
+                    watch?.route = list.benchToggle(pick.key, row: pick.id)
+                }
+            }
+        case .findToggle(let place):
+            if stepFrames == 0 { beginDrag(scrollView, list) }
+            let wanted = offset + bandTop + (bandBottom - bandTop) * place
+            let open = Set(openedKeys.map(\.key))
+            if list.benchDisclosures().contains(where: { !open.contains($0.key) && abs($0.y - wanted) < 70 }) {
+                lastFind = "found \(Int(elapsed * 1000))ms"
+                done = true
+            } else {
+                velocity = -700
+                if done { lastFind = "none" }
+            }
+        case .findCapped:
+            if stepFrames == 0 { beginDrag(scrollView, list) }
+            velocity = -3000
+            // A card cut short whose top is in the upper half of the band.
+            if list.benchCappedRows().contains(where: { $0.y - offset > bandTop + 20 && $0.y - offset < (bandTop + bandBottom) / 2 }) {
+                stats.reachedEdge = true
+                lastFind = "found \(Int(elapsed * 1000))ms"
+                done = true
+            }
+            if done, stats.reachedEdge == nil {
+                stats.reachedEdge = false
+                lastFind = "none"
+            }
+        case .showAll:
+            checksAnchors = false
+            if stepFrames == 0, let card = list.benchCappedRows().first(where: { $0.y - offset > bandTop - 200 && $0.y - offset < bandBottom - 60 }),
+               let row = rows.first(where: { $0.id == card.id }) {
+                beginWatch(row, among: rows, offset: offset, base: 0, kind: "code", following: surface.following)
+                watch?.route = list.benchShowAll(card.id) ? "native" : "none"
+            }
+        case .zoom, .rotate:
+            checksAnchors = false
+            if stepFrames == 0 {
+                // The reader's row: the first that starts under the header.
+                if let reader = rows.filter({ $0.frame.minY - offset >= bandTop - 0.5 }).min(by: { $0.frame.minY < $1.frame.minY }) {
+                    beginWatch(reader, among: rows, offset: offset, base: bandTop, kind: "reader", following: surface.following)
+                }
+                if case .zoom(let to) = step.drive { port.setZoomStep(to) }
+                if case .rotate(let landscape) = step.drive {
+                    Self.rotateRefused = nil
+                    port.rotate(landscape)
+                }
+            }
         }
         if done {
             stats.endFromTopPt = Double(offset - minOffset)
@@ -1510,6 +1768,82 @@ final class ChatScrollBench: NSObject {
     private var topWaitMs = 0.0
     private var goesToTop = false
     private var lastOldest: String?
+
+    private static func kind(of key: String) -> String {
+        String(key.prefix { $0 != "-" }.prefix(16))
+    }
+
+    /// Starts watching `row` (`Watch`), with the row above it and the rows under it. `base`: the
+    /// screen place its y is counted from.
+    private func beginWatch(_ row: VisibleRow, among rows: [VisibleRow], offset: CGFloat, base: CGFloat, kind: String, following: Bool) {
+        let above = rows.filter { $0.frame.minY < row.frame.minY - 0.5 }.max { $0.frame.minY < $1.frame.minY }
+        var watched = Watch(id: row.id, y0: row.frame.minY - offset - base, aboveID: above?.id, aboveY0: (above?.frame.minY ?? 0) - offset - base,
+                            kind: kind, height0: row.frame.height, following0: following)
+        watched.lastDrawn = watched.y0
+        for other in rows where other.frame.minY > row.frame.minY {
+            watched.lastBelow[other.id] = other.frame.minY - offset - base
+            if let cell = port.list?.cell(for: other.id) { watched.cells.append((cell, other.frame.minY - offset - base)) }
+        }
+        watched.find = lastFind
+        lastFind = ""
+        watch = watched
+    }
+
+    /// One frame of the watched row: its place as laid out and as drawn against where it began, the
+    /// row above it, and the largest step any row under it was drawn to take since the last frame.
+    private func noteWatch(_ scrollView: ChatTranscriptCollectionView, _ list: ChatTranscriptList, offset: CGFloat) {
+        guard var watched = watch else { return }
+        defer { watch = watched }
+        watched.frames += 1
+        guard let cell = list.cell(for: watched.id) else {
+            watched.lostFrames += 1
+            return
+        }
+        // The reader's own row is watched from the header's bottom (the band moves when the window turns).
+        let base = watched.kind == "reader" ? port.headerBottom() - scrollView.frame.minY : 0
+        let y = cell.frame.minY - offset - base
+        watched.end = y - watched.y0
+        watched.worst = max(watched.worst, abs(y - watched.y0))
+        let drawnOffset = (scrollView.layer.presentation() ?? scrollView.layer).bounds.minY
+        func drawn(_ cell: UICollectionViewCell) -> CGFloat { (cell.layer.presentation() ?? cell.layer).frame.minY - drawnOffset - base }
+        let drawnY = drawn(cell)
+        watched.drawnWorst = max(watched.drawnWorst, abs(drawnY - watched.y0))
+        var step: CGFloat = 0
+        if let before = watched.lastDrawn {
+            step = abs(drawnY - before)
+            watched.lineStep = max(watched.lineStep, step)
+        }
+        watched.lastDrawn = drawnY
+        if let aboveID = watched.aboveID, let above = list.cell(for: aboveID) {
+            watched.aboveWorst = max(watched.aboveWorst, abs(drawn(above) - watched.aboveY0))
+        }
+        var below: [String: CGFloat] = [:]
+        for id in list.visibleRowIDs {
+            guard let other = list.cell(for: id), other.frame.minY > cell.frame.minY else { continue }
+            let at = drawn(other)
+            below[id] = at
+            if let before = watched.lastBelow[id] {
+                step = max(step, abs(at - before))
+                watched.belowStep = max(watched.belowStep, abs(at - before))
+            }
+        }
+        watched.lastBelow = below
+        // A cell let go (its row was taken out and fades, or it left the screen) is followed no more.
+        watched.cells.removeAll { $0.cell.superview == nil || $0.cell.isHidden || $0.cell.alpha < 0.5 }
+        for at in watched.cells.indices {
+            let now = drawn(watched.cells[at].cell)
+            let moved = abs(now - watched.cells[at].last)
+            if moved > watched.cellStep {
+                watched.cellStep = moved
+                watched.cellStepAtMs = (CACurrentMediaTime() - stepStart) * 1000
+            }
+            watched.cells[at].last = now
+        }
+        if step > 20, step >= max(watched.lineStep, watched.belowStep) - 0.01 {
+            watched.stepAtMs = (CACurrentMediaTime() - stepStart) * 1000
+            watched.why = ChatShiftRecorder.recentCauses()
+        }
+    }
 
     /// How the rows as drawn moved since the last frame (a row on screen in both): counted in the step's
     /// `moveFrames`, and a move against the one before it is a turn back. Whether they moved.
@@ -1579,6 +1913,11 @@ final class ChatScrollBench: NSObject {
             "reduceMotion": ChatStreamPace.reducesMotion, "memMB": num(Self.footprintMB(), 0),
             "roomEdge": ChatListLength.glidesBack ? "glide" : "snap", "cellFit": ChatListEngine.fitsCell ? "cell" : "content", "openLand": ChatListEngine.opensResting ? "resting" : ChatListEngine.landsOpenTogether ? "together" : "apart",
             "steer": Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_STEER"] ?? "") ?? 0,
+            "lateRows": ChatTranscriptList.measuresNear ? "near" : "budget", "syncRows": ChatTranscriptList.steadySyncRows,
+            "discloseRows": ChatTranscriptList.springsDisclosedRows ? "spring" : "cut",
+            "relayoutHold": ChatTranscriptList.holdsReaderOnRelayout ? "reader" : "none",
+            "readerClamp": ChatTranscriptController.clampsToLiveHeight ? "live" : "heard",
+            "systemReduceMotion": UIAccessibility.isReduceMotionEnabled,
             "truth": ChatShiftRecorder.isWanted,
         ]
         results.append(start)
@@ -1596,6 +1935,7 @@ final class ChatScrollBench: NSObject {
         stats.wallStart = CACurrentMediaTime()
         stats.upStart = ProcessInfo.processInfo.systemUptime
         stepFrames = 0
+        watch = nil
         edgeFrames = 0
         edgeWaitRun = 0
         jumped = false
@@ -1705,6 +2045,12 @@ final class ChatScrollBench: NSObject {
                 if moved > 0.5 {
                     stats.followBack += 1
                     stats.followBackWorst = max(stats.followBackWorst, moved)
+                    // The first ones, and what the list said in their frames.
+                    if stats.followBacks.count < 8 {
+                        stats.followBacks.append(["pt": num(moved, 1), "grewPt": num(Double(contentDelta), 1), "atMs": num((now - stepStart) * 1000, 0),
+                                                  "tail": rows.max { $0.frame.minY < $1.frame.minY }.flatMap { port.list?.row($0.id)?.costKind } ?? "?",
+                                                  "row": String(lowest.id.prefix(3)), "why": String(ChatShiftRecorder.recentCauses().prefix(160))])
+                    }
                 }
                 stats.followMoved += abs(moved)
                 stats.followGrew += Double(max(contentDelta, 0))
@@ -1905,15 +2251,44 @@ final class ChatScrollBench: NSObject {
                          "events": stats.truthEvents] as [String: Any]
         if stats.followFrames > 0 {
             let follow: [String: Any] = ["frames": stats.followFrames, "offPinFrames": stats.pinFrames, "offPinWorstPt": num(stats.pinWorst, 1),
-                                         "moveWorstPt": num(stats.followWorst, 1), "snaps": stats.followSnaps, "jitters": stats.followJitters]
+                                         "moveWorstPt": num(stats.followWorst, 1), "snaps": stats.followSnaps, "jitters": stats.followJitters,
+                                         "leftPin": stats.pinLeft, "leftPinWorstPt": num(stats.pinLeftWorst, 1)]
             line["follow"] = follow
             var moves: [String: Any] = ["back": stats.followBack, "backWorstPt": num(stats.followBackWorst, 1), "to4": stats.followSmall,
                                         "to12": stats.followMid, "over12": stats.followLarge, "movedPt": num(stats.followMoved, 0),
                                         "grewPt": num(stats.followGrew, 0)]
             if !stats.followBig.isEmpty { moves["big"] = stats.followBig }
+            if !stats.followBacks.isEmpty { moves["backs"] = stats.followBacks }
             line["followMoves"] = moves
         }
         line["upS"] = [num(stats.upStart, 3), num(ProcessInfo.processInfo.systemUptime, 3)]
+        var watches = false
+        switch step.drive {
+        case .toggle, .showAll, .zoom, .rotate: watches = true
+        default: break
+        }
+        if watches {
+            var seen: [String: Any] = ["kind": "none"]
+            if let watched = watch {
+                seen = ["kind": watched.kind, "route": watched.route, "row": String(watched.id.prefix(14)), "y0": num(Double(watched.y0), 1),
+                        "endPt": num(Double(watched.end), 1), "worstPt": num(Double(watched.worst), 1), "drawnWorstPt": num(Double(watched.drawnWorst), 1),
+                        "lineStepPt": num(Double(watched.lineStep), 1), "aboveWorstPt": num(Double(watched.aboveWorst), 1),
+                        "belowStepPt": num(Double(watched.belowStep), 1), "frames": watched.frames, "lost": watched.lostFrames,
+                        "height0": num(Double(watched.height0), 1), "height1": num(Double(list.cell(for: watched.id)?.frame.height ?? 0), 1),
+                        "following0": watched.following0, "following1": port.surface?.following ?? false]
+                if watched.stepAtMs >= 0 {
+                    seen["stepAtMs"] = num(watched.stepAtMs, 0)
+                    seen["why"] = String(watched.why.prefix(220))
+                }
+                if !watched.find.isEmpty { seen["find"] = watched.find }
+                seen["cellStepPt"] = num(Double(watched.cellStep), 1)
+                seen["cellStepAtMs"] = num(watched.cellStepAtMs, 0)
+            }
+            if watch == nil, !lastFind.isEmpty { seen["find"] = lastFind }
+            if case .rotate = step.drive, let refused = Self.rotateRefused { seen["refused"] = String(refused.prefix(160)) }
+            if let view = port.scrollView { seen["screen"] = "\(Int(view.bounds.width))x\(Int(view.bounds.height))" }
+            line["watch"] = seen
+        }
         if case .part = step.drive {
             let bytes = Self.answerBytes(store)
             line["stream"] = ["bytes": bytes - stats.bytesStart, "bytesEnd": bytes, "running": store.isRunning] as [String: Any]

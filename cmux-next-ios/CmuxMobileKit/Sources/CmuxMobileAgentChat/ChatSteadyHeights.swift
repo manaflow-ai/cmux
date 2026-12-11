@@ -77,6 +77,17 @@ enum ChatListEngine {
         UserDefaults.standard.string(forKey: DevSwitches.key("chat.landing")) == "whole"
     }
 
+    /// `devswitch.chat.pageShift = once`: rows that go in above a reader move the offset by their height
+    /// once in the list's update, not at each of the two times UIKit asks, and the controller takes up
+    /// no following from offsets written inside that update (`ChatTranscriptList.keepsReaderThroughPage`).
+    /// `chat.landing` at `whole` implies it. `CMUX_MOBILE_CHAT_PAGE_SHIFT` says it for one DEBUG launch.
+    static var shiftsPageOnce: Bool {
+        #if DEBUG
+        if let bench = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_PAGE_SHIFT"] { return bench == "once" }
+        #endif
+        return UserDefaults.standard.string(forKey: DevSwitches.key("chat.pageShift")) == "once"
+    }
+
     /// `chat.openLand` at `resting`: while a chat's history is on its way the composer is drawn as it will rest
     /// once the turns are in (collapsed), so the first rows are placed on the height the stack keeps
     /// (`AgentChatBottomStack`). Developer builds only, read once a launch; `CMUX_MOBILE_CHAT_OPEN_LAND` says it
