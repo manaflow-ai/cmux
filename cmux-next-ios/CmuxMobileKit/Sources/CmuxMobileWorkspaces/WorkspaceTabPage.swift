@@ -50,6 +50,15 @@ struct WorkspaceTabPage: View {
         }
     }
 
+    /// `devswitch.tabs.pageInsets` `settled`, read once a launch (`CMUX_MOBILE_TABS_PAGE_INSETS` says
+    /// it for one DEBUG launch, as for the tabs kit's half, `TabsKitDevSwitch.settlesPageInsets`).
+    static let runsOnChange: Bool = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_TABS_PAGE_INSETS"] { return asked == "settled" }
+        #endif
+        return DevSwitch.tabsPageInsets.current() == "settled"
+    }()
+
     /// The open bench: which of the page's inputs each run of its body saw (DEBUG and Demo builds).
     private static func traceInputs(_ context: TabsKitContentContext) {
         #if DEBUG
@@ -177,6 +186,38 @@ struct WorkspaceTabPage: View {
         terminal.isCovered = source.coversTerminal(tab, in: workspace) || context.isQuickSliding
         terminal.isNeighbour = !context.isActivePage
         return terminal
+    }
+}
+
+/// `devswitch.tabs.pageInsets` `settled`: a tab's page whose body runs when what it is laid out from
+/// changes (its tab and the context's values), not each time the tabs screen's own body runs. The
+/// context's closures are not compared: they do the same thing each time the tabs screen makes them.
+/// What the page reads from the source and the store still runs it again (Observation).
+struct SettledTabPage: View, Equatable {
+    let source: WorkspaceTabsSource
+    let tabID: String
+    let context: TabsKitContentContext
+    let inputs: Inputs
+
+    struct Inputs: Equatable, Sendable {
+        let pageSize: CGSize
+        let insets: EdgeInsets
+        let flags: [Bool]
+
+        @MainActor init(_ context: TabsKitContentContext) {
+            pageSize = context.pageSize
+            insets = context.safeAreaInsets
+            flags = [context.isInteractive, context.isActivePage, context.isOffScreen, context.isQuickSliding,
+                     context.isZoomGestureActive, context.isToolbarCollapsed, context.showsTabStrip, context.isPageMenuOpen]
+        }
+    }
+
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.source === b.source && a.tabID == b.tabID && a.inputs == b.inputs
+    }
+
+    var body: some View {
+        WorkspaceTabPage(source: source, tabID: tabID, context: context)
     }
 }
 #endif

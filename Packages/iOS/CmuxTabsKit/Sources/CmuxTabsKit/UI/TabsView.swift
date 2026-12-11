@@ -21,6 +21,9 @@ public struct TabsView<Source: TabsDataSource>: View {
     /// The window's own top inset, read for a host bar (`TabsKitTheme.Metrics.hostBar`); nil until read.
     /// With `devswitch.tabs.pageInsets` at `settled` it starts as the key window's.
     @State private var windowTop: CGFloat? = TabsKitDevSwitch.settlesPageInsets ? WindowTopInsetProbe.keyWindowTop() : nil
+    /// `settled` only: the stand-in drawn before the view is in its window said it is in one now. A
+    /// screen whose safe area is zero inside its window (a host that ignores it) is built then.
+    @State private var placed = false
 
     /// `isShowingOverview`: optional two-way binding to the tab grid. Set it
     /// to open or close the grid with the same zoom as the tabs button; the
@@ -50,9 +53,13 @@ public struct TabsView<Source: TabsDataSource>: View {
                     #if DEBUG
                     let _ = TabsKitBodyProbe.inputs("tabs outerTop\(Int(outer.safeAreaInsets.top)) outerBottom\(Int(outer.safeAreaInsets.bottom)) kb\(Int(kb)) windowTop\(windowTop.map { String(Int($0)) } ?? "nil") h\(Int(full.size.height))")
                     #endif
-                    // `settled`: no screen is built for a size of zero (the pass before the page is placed).
-                    if TabsKitDevSwitch.settlesPageInsets, full.size.height <= 0 || full.size.width <= 0 {
-                        Color.clear
+                    // `settled`: no screen is built for a size of zero, nor before the view is in its
+                    // window, where it has no safe area yet though the window has one (the open bench,
+                    // 2026-12-11: a page built at a top of 78 pt, then again at its own 120 pt).
+                    let unplaced = TabsKitDevSwitch.settlesPageInsets && (full.size.height <= 0 || full.size.width <= 0
+                        || (!placed && (windowTop ?? 0) > 0 && outer.safeAreaInsets.top <= 0 && outer.safeAreaInsets.bottom <= 0))
+                    if unplaced {
+                        Color.clear.onWindowTopInsetChange { _ in placed = true }
                     } else {
                     TabsScreen(source: source, isShowingOverview: isShowingOverview, isRequestingCloseAll: isRequestingCloseAll, size: full.size,
                                safeTop: hostBarTop.map { min($0, outer.safeAreaInsets.top) } ?? outer.safeAreaInsets.top,
