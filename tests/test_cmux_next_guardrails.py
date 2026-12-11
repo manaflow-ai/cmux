@@ -2303,7 +2303,8 @@ class WarningTests(Fixture):
 
     def test_a_typical_push_runs_git_a_fixed_number_of_times(self):
         # The cost that grows with a push is git process starts, so count them instead of timing a busy runner:
-        # one diff, one name list and one batched blob read, however many files the push changes.
+        # one diff, one name list and one batched blob read, however many files the push changes, and the two
+        # config reads by which the blob read learns that the clone is whole (git_batch.promisor_remote).
         for n in range(5):
             self.write(f"{KIT}/F{n}.swift", "import Foundation\n" + "func f() { print(1) }\n" * 300)
         self.commit("five files")
@@ -2326,7 +2327,7 @@ class WarningTests(Fixture):
         finally:
             guardrails.subprocess = guardrails.git_batch.subprocess = subprocess
         self.assertEqual(refusals, [])
-        self.assertEqual(len(calls), 3, calls)
+        self.assertEqual(sorted(call[3] for call in calls), ["cat-file", "config", "config", "diff", "diff"], calls)
 
 
 
@@ -2552,6 +2553,7 @@ class HookTests(Fixture):
                          "scripts/merge-cargo-lock.py",
                          "scripts/ci/merge_main_resolver.py", "scripts/ci/validate_test_execution_registry.py",
                          "scripts/ci/test_execution_registry.py", "scripts/ci/workload_entrypoints.py",
+                         "scripts/ci/workflow_job_bounds.py", "scripts/ci/check_reusable_workflow_permissions.py",
                          "scripts/normalize-pbxproj.py", "scripts/webviews_bun_version.py", *checks):
             source, target = SOURCE / relative, self.repo / relative
             if not source.exists() or target.exists():
