@@ -527,6 +527,10 @@ path = "tests/test_github_git_gate.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_github_refs_wasm_cache.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_github_release_publication.py"
 lane = "linux-guard"
 
@@ -1185,7 +1189,15 @@ path = "tests/test_ratelimit_waits_honor_deadline.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_rc_cut_own_commit.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_rc_intel_mac_support.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_rc_no_same_sha_owner.py"
 lane = "linux-guard"
 
 [[test]]

@@ -3,8 +3,7 @@
 
 [[test]]
 path = "tests/test_nightly_admission_stops_when_published.py"
-lane = "manual"
-reason = "Red at feat-cmux-next 5c861acf ('RFD 0021' not found in nightly.yml); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_nightly_admission_stops_when_published.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_artifact_alias.py"
@@ -80,6 +79,10 @@ reason = "Red at feat-cmux-next 5c861acf (build-nightly-deltas does not wait for
 
 [[test]]
 path = "tests/test_nightly_early_webviews.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_failure_report_app_token.py"
 lane = "linux-guard"
 
 [[test]]
@@ -413,6 +416,18 @@ path = "tests/test_nightly_prebuild.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_prebuild_publishes_r2.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_prebuild_regate.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_prebuild_sticky_builder.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_promotion_admission.py"
 lane = "linux-guard"
 
@@ -516,6 +531,10 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_nightly_step_coverage.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_steps_before_warm_checkout.py"
 lane = "linux-guard"
 
 [[test]]
