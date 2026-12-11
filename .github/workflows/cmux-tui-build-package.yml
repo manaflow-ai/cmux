@@ -648,9 +648,12 @@ jobs:
         if: steps.stored.outputs.hit != 'true'
         run: scripts/cmux-next/private-bun.sh
 
-      - name: Set up pinned Rust
+      # The pane builds cmux-github-refs as Wasm during dependency installation.
+      - name: Set up pinned Rust and build targets
         if: steps.stored.outputs.hit != 'true'
         uses: ./.github/actions/setup-cmux-tui-rust
+        with:
+          targets: wasm32-unknown-unknown ${{ matrix.target }}
 
       # The Go libtailscale's go.mod asks for (go >= 1.27.1), as cmux-tui.yml's macOS job pins it.
       # Not daemon/remote/go.mod: that is cmuxd-remote's exact Go (1.26.x), and setup-go
@@ -661,11 +664,6 @@ jobs:
         with:
           go-version-file: cmux-tui/crates/cmux-tailnet/go-version
           cache: false
-
-      - name: Install Rust target
-        if: steps.stored.outputs.hit != 'true'
-        shell: bash
-        run: rustup target add ${{ matrix.target }}
 
       # The React Compiler's output for the pane bundle (CMUX_VITE_TRANSFORM_CACHE,
       # scripts/agent-pane/reactCompilerPlugin.mjs). The Babel pass was 51 of the 60 s this step took
