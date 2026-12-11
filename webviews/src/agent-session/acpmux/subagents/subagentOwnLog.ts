@@ -3,6 +3,7 @@
 // opened on an old, finished subagent draws that subagent's rows and state, never the chat it
 // belongs to. Leo, 2026-11-07, on a subagent tab that drew its parent's transcript: "is this your
 // sub-agent, or is this literally just a duplicate of you?"
+import { ownLogRetryDelay } from "./subagentPaneKeep";
 import { useEffect, useState } from "react";
 import type { AcpmuxRow } from "../model";
 import { SubagentFold, type Event, type Subagent, SUBAGENTS } from "./subagentFold";
@@ -112,12 +113,13 @@ export function subagentPaneView(
   return fromChat ?? fromOwn ?? missingSubagentView(id);
 }
 
-type OwnLogState = { key: string; log?: OwnLog; done: boolean; failed?: boolean };
+type OwnLogState = { key: string; log?: OwnLog; done: boolean; failed?: boolean; failures?: number };
 
 /// Subagent `id`'s own log while the pane needs it (`id` set: a subagent the chat's rows do not
 /// hold), read once per chat and subagent while `connected`. `loading` until a read succeeds or
-/// comes back empty. A failed read (no link yet, a dropped one) stays loading and reads again when
-/// the link is up again, never settles as empty or as the chat.
+/// comes back empty. A failed read (no link yet, a dropped one, a daemon too loaded to answer) stays
+/// loading and reads again: when the link is up again, and after a growing wait while it stays up
+/// (subagentPaneKeep.ts `ownLogRetryDelay`). It never settles as empty or as the chat.
 export function useOwnLog(
   id: string | undefined,
   chat: OwnLogChat,
@@ -126,6 +128,7 @@ export function useOwnLog(
 ): { log?: OwnLog; loading: boolean } {
   const key = id && chat.session ? `${chat.session}\u001f${id}` : undefined;
   const [state, setState] = useState<OwnLogState>();
+  const [retry, setRetry] = useState(0);
   const settled = state?.key === key && state?.done === true;
   useEffect(() => {
     if (!key || !id || !connected || settled) return;
@@ -137,13 +140,26 @@ export function useOwnLog(
     read(id, onNewest).then(
       (records) => live && setState({ key, done: true, log: foldOwnLog(id, records, chat) }),
       () =>
-        live && setState((now) => ({ key, done: false, failed: true, log: now?.key === key ? now.log : undefined })),
+        live &&
+        setState((now) => ({
+          key,
+          done: false,
+          failed: true,
+          failures: (now?.key === key ? (now.failures ?? 0) : 0) + 1,
+          log: now?.key === key ? now.log : undefined,
+        })),
     );
     return () => {
       live = false;
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- one read per chat, subagent and link; `chat` and `read` are read then
-  }, [key, connected, settled]);
+  }, [key, connected, settled, retry]);
+  const failures = state?.key === key && state?.failed ? (state.failures ?? 1) : 0;
+  useEffect(() => {
+    if (!failures || !connected) return;
+    const timer = setTimeout(() => setRetry((n) => n + 1), ownLogRetryDelay(failures));
+    return () => clearTimeout(timer);
+  }, [failures, connected]);
   if (!key) return { loading: false };
   const mine = state?.key === key ? state : undefined;
   return { log: mine?.log, loading: !mine?.done };
