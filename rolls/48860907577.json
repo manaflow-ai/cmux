@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48860907577",
+  "recorded_at": "2026-12-11T19:51:17Z",
+  "reason": "cmux-tui 031e17aa7886 changes the image's cmux-tui (pinned e1775e3c9ac6)",
+  "dry_run": false,
+  "cmux_tui": "031e17aa7886ca54f11894877008d9c8a9f2a179",
+  "fixes": [
+    {
+      "sha": "031e17aa7886ca54f11894877008d9c8a9f2a179",
+      "mergedAt": "2026-12-11T19:18:53Z",
+      "subject": "acpmux: stream history packing from log cursor (#80475)"
+    },
+    {
+      "sha": "7c277a0d8673e841d7606a03855cff70218d33b0",
+      "mergedAt": "2026-12-11T19:10:42Z",
+      "subject": "acpmux: share a peer's held session row instead of deep-copying it per patch (#79276)"
+    },
+    {
+      "sha": "0b2ef6479db96c900708daa720890f1fc6afb89a",
+      "mergedAt": "2026-12-11T18:37:49Z",
+      "subject": "acpmux: broker gate unknown_machine names the key and the case (#79365)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "failed",
+    "bake_job": "failure",
+    "done_at": "2026-12-11T19:51:17Z"
+  },
+  "promotion": {
+    "result": "not-run",
+    "job": "skipped",
+    "commit": "",
+    "image": "",
+    "revision": "",
+    "at": null
+  },
+  "rolled_back": false
+}
