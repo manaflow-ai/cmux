@@ -190,8 +190,25 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private var stackReports = 0
     /// Holds the opening rows undrawn (`holdOpeningRows`); nil when none are held.
     private var openHold: FrameClock.Token?
-    private var openHoldTicks = 0
-    private var openHoldEnds: CFTimeInterval = 0
+    private var openHoldBegan: CFTimeInterval = 0
+    /// What the composer stack and the first rows did as the chat opened, sent once (`chat.openTrace`).
+    private var openTrace = OpenTrace()
+    private struct OpenTrace {
+        var began = CACurrentMediaTime()
+        var stack: [(at: CFTimeInterval, from: CGFloat, to: CGFloat)] = []
+        var rowsAt: CFTimeInterval?
+        var stackAtRows: CGFloat = 0
+        var placedEmpty = false
+        var sent = false
+        /// A second of display frames after the rows: the gap from the newest row's bottom to the stack's top.
+        var token: FrameClock.Token?
+        var firstGap: CGFloat?
+        /// The gap as the last layout pass left it, not yet taken by a display frame.
+        var pendingGap: CGFloat?
+        var gapMin = CGFloat.greatestFiniteMagnitude
+        var gapMax = -CGFloat.greatestFiniteMagnitude
+        var hidden = 0
+    }
     /// How long the opening rows wait for the composer at most (6 frames at 60 Hz).
     private static let openHoldSeconds: CFTimeInterval = 0.1
     #endif
@@ -553,6 +570,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // The open bench's composer steps drive this chat's composer.
         ChatOpenTrace.surface = surface
         if shiftRecorder == nil { shiftRecorder = ChatShiftRecorder.startIfWanted(shiftPort()) }
+        // A chat that stays empty says what its composer did too.
+        if shiftRecorder != nil {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(3))
+                guard let self, self.openTrace.rowsAt == nil else { return }
+                self.sendOpenTrace()
+            }
+        }
         // `CMUX_MOBILE_CHAT_BENCH=1`: the scroll bench drives this transcript once it has loaded.
         if ChatScrollBench.isRequested { ChatScrollBench.start(benchPort()) }
         #endif
@@ -1001,6 +1026,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             landAtOnceForAWhile()
             #if DEBUG
             holdOpeningRows()
+            noteOpeningRows()
             #endif
         }
         contentHeight = height
@@ -1024,20 +1050,23 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// or more after the rows were drawn, and a following chat rides the stack: every row moves by
     /// the difference in one frame (46 to 47 pt down in every bench run). Held, the rows are first
     /// drawn in the frame the stack's height lands, or after ``openHoldSeconds`` when none comes.
-    /// Not held when nothing says a height is on its way.
+    /// Held only when a height is on its way: the stack has not said one, says another than the
+    /// transcript uses, or the chat was placed empty and its history came by replay (the empty
+    /// chat's composer collapses then). A chat that opens with its rows and its composer in place
+    /// is not held.
     private func holdOpeningRows() {
-        guard ChatListEngine.landsOpenTogether, openHold == nil, view.window != nil, !surface.composerFocused else { return }
+        guard ChatListEngine.landsOpenTogether, openHold == nil, view.window != nil, !surface.composerFocused,
+              placement == .external || dockHost != nil else { return }
         let unsaid = surface.drawnStackHeight == nil
         let behind = surface.stackHeight.map { abs($0 - stackHeight) > 0.5 } ?? false
-        guard unsaid || behind || list.store.lastChangeWasReplay else { return }
+        let collapses = positionedInitially && list.store.lastChangeWasReplay
+        guard unsaid || behind || collapses else { return }
         scrollView.alpha = 0
-        openHoldTicks = 0
-        openHoldEnds = CACurrentMediaTime() + Self.openHoldSeconds
-        ChatShiftRecorder.cause("openhold" + (unsaid ? " unsaid" : behind ? " behind" : " replay"))
+        openHoldBegan = CACurrentMediaTime()
+        ChatShiftRecorder.cause("openhold" + (unsaid ? " unsaid" : behind ? " behind" : " collapses"))
         openHold = FrameClock.shared.subscribe { [weak self] _ in
-            guard let self else { return }
-            self.openHoldTicks += 1
-            if CACurrentMediaTime() >= self.openHoldEnds { self.showOpeningRows("time") }
+            guard let self, CACurrentMediaTime() >= self.openHoldBegan + Self.openHoldSeconds else { return }
+            self.showOpeningRows("time")
         }
     }
 
@@ -1047,7 +1076,72 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         openHold = nil
         scrollView.alpha = 1
         ChatShiftRecorder.cause("openshow " + why)
-        ChatPerfSignal.event("chat.openHold", "\(why) \(openHoldTicks)")
+        // How the hold ended and how long the rows waited.
+        ChatPerfSignal.event("chat.openHold", String(format: "%@ %dms", why, Int(((CACurrentMediaTime() - openHoldBegan) * 1000).rounded())))
+    }
+
+    /// The chat's first rows are in: the stack's height they are placed on, and a second of frames to see what
+    /// the stack and the rows do next. Only while the shift recorder is wanted.
+    private func noteOpeningRows() {
+        guard openTrace.rowsAt == nil, !openTrace.sent, ChatShiftRecorder.isWanted else { return }
+        openTrace.rowsAt = CACurrentMediaTime()
+        openTrace.stackAtRows = stackHeight
+        openTrace.placedEmpty = positionedInitially
+        openTrace.token = FrameClock.shared.subscribe { [weak self] _ in self?.openTraceFrame() }
+        scrollView.openLaidOut = { [weak self] in self?.openTracePass() }
+    }
+
+    /// A layout pass of the transcript ended: where the newest row's bottom is against the stack's top as the
+    /// stack last said it. The content gap when the rows rest on the stack; more is a gap over it, less is rows
+    /// under it. Read here, not at the display's tick: between a reload and its layout pass the offset is new and
+    /// the content is not.
+    private func openTracePass() {
+        guard openTrace.rowsAt != nil, !openTrace.sent, let top = surface.bottomStackTop, view.window != nil else { return }
+        let stackTop = view.convert(CGPoint(x: 0, y: top), from: nil).y
+        let rowsBottom = scrollView.frame.minY + scrollView.contentSize.height - scrollView.contentOffset.y
+        openTrace.pendingGap = stackTop - rowsBottom
+    }
+
+    /// The display's tick: what the passes since the last one left is the frame it takes.
+    private func openTraceFrame() {
+        guard let rows = openTrace.rowsAt else { return }
+        if scrollView.alpha <= 0.01 {
+            openTrace.hidden += 1
+        } else if let gap = openTrace.pendingGap {
+            if openTrace.firstGap == nil { openTrace.firstGap = gap }
+            openTrace.gapMin = min(openTrace.gapMin, gap)
+            openTrace.gapMax = max(openTrace.gapMax, gap)
+        }
+        openTrace.pendingGap = nil
+        if CACurrentMediaTime() >= rows + 1 { sendOpenTrace() }
+    }
+
+    /// `chat.openTrace`: `rows=` late (the chat was placed empty first), first or none; `on=` the stack's height
+    /// the rows were placed on; `now=` its height a second later; `run=` a turn is running; `gap0=` the gap from the
+    /// newest row to the stack in the first frame the rows were drawn, `gap=` its range over the second, `hid=`
+    /// frames the rows were held undrawn; `before=` and `after=` the stack's height changes before and after the
+    /// rows, each with its time from the rows (from the page's start when none came). A change after the rows
+    /// moves every row of a following chat in one frame.
+    private func sendOpenTrace() {
+        guard !openTrace.sent else { return }
+        openTrace.sent = true
+        if let token = openTrace.token { FrameClock.shared.unsubscribe(token) }
+        openTrace.token = nil
+        scrollView.openLaidOut = nil
+        let zero = openTrace.rowsAt ?? openTrace.began
+        var before: [String] = [], after: [String] = []
+        for change in openTrace.stack {
+            let text = String(format: "%.0f>%.0f@%+dms", Double(change.from), Double(change.to), Int(((change.at - zero) * 1000).rounded()))
+            if let rows = openTrace.rowsAt, change.at > rows { after.append(text) } else { before.append(text) }
+        }
+        let kind = openTrace.rowsAt == nil ? "none" : openTrace.placedEmpty ? "late" : "first"
+        var text = String(format: "rows=%@ on=%.0f now=%.0f run=%d", kind, Double(openTrace.stackAtRows), Double(stackHeight), list.store.isRunning ? 1 : 0)
+        if let first = openTrace.firstGap {
+            text += String(format: " gap0=%.0f gap=%.0f..%.0f", Double(first), Double(openTrace.gapMin), Double(openTrace.gapMax))
+        }
+        text += " hid=\(openTrace.hidden) before=" + (before.isEmpty ? "-" : before.suffix(3).joined(separator: ","))
+        text += " after=" + (after.isEmpty ? "-" : after.prefix(4).joined(separator: ","))
+        ChatPerfSignal.event("chat.openTrace", text)
     }
     #endif
 
@@ -1155,11 +1249,13 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private func stackHeightFrame(_ height: CGFloat) {
         #if DEBUG
         stackReports += 1
+        // The stack has said its height, the one the transcript uses or another: the opening rows show.
+        defer { showOpeningRows("stack") }
         #endif
         guard abs(stackHeight - height) > 0.01 else { return }
         #if DEBUG
         ChatShiftRecorder.cause(String(format: "stack#%d %.0f->%.0f said%.0f", stackReports, stackHeight, height, surface.stackHeight ?? -1))
-        defer { showOpeningRows("stack") }
+        if !openTrace.sent, openTrace.stack.count < 12 { openTrace.stack.append((CACurrentMediaTime(), stackHeight, height)) }
         #endif
         stackHeight = height
         dockContainer?.interactiveHeight = height

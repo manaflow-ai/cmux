@@ -949,7 +949,8 @@ public struct AgentChatBottomStack: View {
                     .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 16)), removal: .opacity))
                 } else {
                     let replying = store.pendingPermission != nil && surface.replyInsteadOfPermission
-                    ChatComposer(store: store, text: $surface.text, attachments: $surface.attachments, focus: $composerFocused, collapsible: store.hasTurns,
+                    ChatComposer(store: store, text: $surface.text, attachments: $surface.attachments, focus: $composerFocused,
+                                 collapsible: store.hasTurns || (ChatListEngine.opensResting && store.isLoadingHistory && !store.awaitsFirstPrompt),
                                  expandOnAppear: surface.replyInsteadOfPermission,
                                  placeholderOverride: replying ? "Tell \(store.summary.agentName) what to do instead" : nil,
                                  denyingPermission: replying,

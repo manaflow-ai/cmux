@@ -156,6 +156,8 @@ final class ChatShiftRecorder {
         var insetDelta: CGFloat = 0
         var over: CGFloat = 0
         var resized: String?
+        /// Rows on screen that had no cell the frame before: `<kind><height>@<y under the header>`.
+        var inserted: String?
         var cut = false
     }
 
@@ -451,6 +453,20 @@ final class ChatShiftRecorder {
             if abs(grew) > 0.5, abs(grew) > abs(resized?.by ?? 0) { resized = (other.id, grew, other.top - before.offset - before.bandTop) }
         }
         frameSpread = abs(within)
+        // What may have pushed them apart: rows on screen now that had no cell the frame before (a row that
+        // went in between them; with the page still, nothing else gets a cell there).
+        var inserted: String?
+        if abs(within) > Self.least {
+            let had = Set(before.rows.map(\.id))
+            let fresh = frame.rows.filter {
+                !had.contains($0.id) && $0.top - frame.offset < frame.bandBottom && $0.top + $0.height - frame.offset > frame.bandTop
+            }
+            if !fresh.isEmpty {
+                inserted = fresh.prefix(3).map {
+                    String(format: "%@%.0f@%.0f", String($0.id.prefix(2)), Double($0.height), Double($0.top - frame.offset - frame.bandTop))
+                }.joined(separator: ",")
+            }
+        }
         // The running answer growing under a reader is the answer, not a shift.
         let store = list.store
         let streams = store.isRunning && resized.flatMap { list.row($0.id)?.turnID } == store.turns.last?.id
@@ -503,6 +519,7 @@ final class ChatShiftRecorder {
         open.roomDelta += frame.roomBefore - before.roomBefore
         open.insetDelta += frame.insetBottom - before.insetBottom
         open.over = max(open.over, over)
+        if let inserted, open.inserted == nil { open.inserted = inserted }
         if let resized, open.resized == nil {
             open.resized = String(format: "%@%+.0f@%.0f", String(resized.id.prefix(2)), Double(resized.by), Double(resized.y))
         }
@@ -550,6 +567,7 @@ final class ChatShiftRecorder {
         if done.cut { text += " cut=1" }
         if abs(done.within) > Self.least { text += String(format: " in=%.0f", Double(done.within)) }
         if let resized = done.resized { text += " rs=" + resized }
+        if let inserted = done.inserted { text += " new=" + inserted }
         if abs(done.heightDelta) > 0.5 { text += String(format: " h=%.0f", Double(done.heightDelta)) }
         if abs(done.roomDelta) > 0.5 { text += String(format: " room=%.0f", Double(done.roomDelta)) }
         if abs(done.insetDelta) > 0.5 { text += String(format: " ins=%.0f", Double(done.insetDelta)) }
