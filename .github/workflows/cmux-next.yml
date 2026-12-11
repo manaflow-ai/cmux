@@ -886,7 +886,11 @@ concurrency:
 jobs:
   ci-infra-overlay:
     # Why: 2026-12-11-overlay-inline.md
-    if: ${{ github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+    # Leo, 2026-12-10 11:17Z: "Keep up the workflow simplification and optimization and consolidation". A foreign label
+    # event (neither full-ci nor ready-to-land) or an unlabel starts no check below (pure-checks-coalesce and path routing
+    # skip on this same clause), so its overlay fetch uploaded an artifact nothing read and took a hosted runner. It
+    # skips on the same clause. Its dependents carry `!cancelled()` or `always()`, which a skipped need does not stop.
+    if: ${{ (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || contains(github.event.pull_request.labels.*.name, 'full-ci')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next
@@ -1249,7 +1253,7 @@ jobs:
         run: bash -e scripts/ci/cmux-next-steps/classify-pull-request-paths.sh
       - name: Take a CI pool token over the routing App (base-red-token)
         id: base-red-token-pool
-        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'feat-cmux-next' && format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && steps.route.outputs.fast_tier_cargo != 'false'
+        if: &same-if-2 vars.GLAEDA_ROUTE_APP_ID != '' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'feat-cmux-next' && format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && steps.route.outputs.fast_tier_cargo != 'false'
         continue-on-error: true
         timeout-minutes: 1
         env:
@@ -1269,7 +1273,7 @@ jobs:
           permission-actions: read
       - name: Routing read token (base-red-token)
         id: base-red-token
-        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.ref == 'feat-cmux-next' && format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && steps.route.outputs.fast_tier_cargo != 'false'
+        if: *same-if-2
         env:
           POOL: ${{ steps.base-red-token-pool.outputs.token }}
           MINT: ${{ steps.base-red-token-mint.outputs.token }}
@@ -1614,7 +1618,7 @@ jobs:
           path: scripts/ci
       - name: Take a CI pool token over the routing App (snapshot-read-token)
         id: snapshot-read-token-pool
-        if: (startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.snapshot-read-token-bot.outputs.token == ''
+        if: &same-if-9 (startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.snapshot-read-token-bot.outputs.token == ''
         continue-on-error: true
         timeout-minutes: 1
         env:
@@ -1635,7 +1639,7 @@ jobs:
           permission-pull-requests: read
       - name: Routing read token (snapshot-read-token)
         id: snapshot-read-token
-        if: (startsWith(env.CMUX_NEXT_SIDE_ROUTE, 'glaeda-') && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && steps.snapshot-read-token-bot.outputs.token == ''
+        if: *same-if-9
         env:
           POOL: ${{ steps.snapshot-read-token-pool.outputs.token }}
           MINT: ${{ steps.snapshot-read-token-mint.outputs.token }}
@@ -1658,7 +1662,7 @@ jobs:
         timeout-minutes: 2
         env:
           CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
-          ROUTE_TOKEN: ${{ (steps.route-token-bot.outputs.token || steps.route-token.outputs.token) }}
+          ROUTE_TOKEN: &same-route-token-16 ${{ (steps.route-token-bot.outputs.token || steps.route-token.outputs.token) }}
           ROUTE_TOKEN_FALLBACK: ${{ steps.route-token-fallback.outputs.token }}
           SNAPSHOT_TOKEN: ${{ (steps.snapshot-read-token-bot.outputs.token || steps.snapshot-read-token.outputs.token) || github.token }}
           # Why: note-118
@@ -1692,9 +1696,9 @@ jobs:
           FRESH_LABEL: ${{ vars.CI_DEV_COMPILE_RUNNER || 'mac-dev' }}
           FRESH_SLOT_JOBS: cmux-scheme-compile release-compile
           # Why: note-348
-          LIGHT_SPILL_JOBS: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'daemon-test generated-files' || '' }}
+          LIGHT_SPILL_JOBS: &same-light-spill-jobs-24 ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'daemon-test generated-files' || '' }}
           # Why: note-348
-          LIGHT_FIT_JOBS: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'daemon-test generated-files' || '' }}
+          LIGHT_FIT_JOBS: *same-light-spill-jobs-24
           # Why: note-386
           BORROW_JOBS: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && 'release-compile' || '' }}
           # Why: note-387
@@ -1819,7 +1823,7 @@ jobs:
         id: godfiles-swift
         continue-on-error: true
         env:
-          EVENT_NAME: ${{ steps.prev.outputs.event || github.event_name }}
+          EVENT_NAME: &same-event-name-5 ${{ steps.prev.outputs.event || github.event_name }}
           GODFILES_WARN_SLACK: 20
         # Why: note-135
         run: bash -e scripts/ci/cmux-next-steps/checks-god-files-and-types-swift.sh
@@ -1828,7 +1832,7 @@ jobs:
         id: godfiles-rust
         continue-on-error: true
         env:
-          EVENT_NAME: ${{ steps.prev.outputs.event || github.event_name }}
+          EVENT_NAME: *same-event-name-5
           GODFILES_WARN_SLACK: 20
         # Why: note-136
         run: bash -e scripts/ci/cmux-next-steps/checks-god-files-cmux-tui-rust.sh
@@ -1838,9 +1842,9 @@ jobs:
         id: app-size
         continue-on-error: true
         env:
-          EVENT_NAME: ${{ steps.prev.outputs.event || github.event_name }}
-          FULL_CI: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
-          BEFORE: ${{ steps.prev.outputs.before || github.event.before }}
+          EVENT_NAME: *same-event-name-5
+          FULL_CI: &same-full-ci-7 ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
+          BEFORE: &same-before-23 ${{ steps.prev.outputs.before || github.event.before }}
         # Why: note-360
         run: bash -e scripts/ci/cmux-next-steps/checks-cmuxnextapp-size-cap.sh
 
@@ -1863,14 +1867,14 @@ jobs:
         id: react-pages
         continue-on-error: true
         env:
-          EVENT_NAME: ${{ steps.prev.outputs.event || github.event_name }}
+          EVENT_NAME: *same-event-name-5
         run: bash -e scripts/ci/cmux-next-steps/checks-react-pages-are-listed-native-chrome-and-home-are-swift.sh
       # Why: note-431
       - name: UI text says only what you can act on
         id: ui-text-budget
         continue-on-error: true
         env:
-          EVENT_NAME: ${{ steps.prev.outputs.event || github.event_name }}
+          EVENT_NAME: *same-event-name-5
         run: bash -e scripts/ci/cmux-next-steps/checks-ui-text-says-only-what-you-can-act-on.sh
       # Why: 2026-12-11-moved-comment-5.md
       - name: No new unbounded calls in acpmux
@@ -1882,8 +1886,8 @@ jobs:
         id: no-swiftui
         continue-on-error: true
         env:
-          EVENT_NAME: ${{ steps.prev.outputs.event || github.event_name }}
-          BEFORE: ${{ steps.prev.outputs.before || github.event.before }}
+          EVENT_NAME: *same-event-name-5
+          BEFORE: *same-before-23
         run: bash -e scripts/ci/cmux-next-steps/checks-no-new-swiftui-macos-ui-is-appkit.sh
 
       - name: Launch stages (stage 0 is only the shell, docs/design/launch-shell-first.md)
@@ -1927,7 +1931,7 @@ jobs:
         id: crash-safety
         continue-on-error: true
         env:
-          FULL_CI: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
+          FULL_CI: *same-full-ci-7
         run: bash -e scripts/ci/cmux-next-steps/checks-crash-safety.sh
       # Why: 2026-11-29-private-kvc-check.md
       - name: Private KVC is checked
@@ -2040,7 +2044,7 @@ jobs:
         id: ui-font
         continue-on-error: true
         env:
-          EVENT_NAME: ${{ steps.prev.outputs.event || github.event_name }}
+          EVENT_NAME: *same-event-name-5
         run: bash -e scripts/ci/cmux-next-steps/checks-ui-font-the-system-font.sh
       # Why: 2026-11-24-checks-37.md, note-145
       - name: Motion scale
@@ -2219,7 +2223,7 @@ jobs:
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT_NAME: ${{ steps.prev.outputs.event || github.event_name }}
+          EVENT_NAME: *same-event-name-5
         run: bash -e scripts/ci/cmux-next-steps/checks-routing-replay-router-changes.sh
 
       # Why: note-3 (checks: Check the app FFI pin)
@@ -2227,7 +2231,7 @@ jobs:
         id: app-ffi-pin
         continue-on-error: true
         env:
-          EVENT_NAME: ${{ steps.prev.outputs.event || github.event_name }}
+          EVENT_NAME: *same-event-name-5
           BASH_ENV: ""
         run: bash -e scripts/ci/cmux-next-steps/checks-check-the-app-ffi-pin.sh
 
@@ -2259,8 +2263,8 @@ jobs:
         id: pushed-commits
         continue-on-error: true
         env:
-          EVENT_NAME: ${{ steps.prev.outputs.event || github.event_name }}
-          BEFORE: ${{ steps.prev.outputs.before || github.event.before }}
+          EVENT_NAME: *same-event-name-5
+          BEFORE: *same-before-23
         run: bash -e scripts/ci/cmux-next-steps/pushed-commits-add-no-violations.sh
 
       # Why: 2026-11-24-checks-52.md, note-31
@@ -2293,8 +2297,8 @@ jobs:
             Dialog buttons show their keys (u2647)
             One omnibar (popups, New Tab and tabs share AddressBarView)
             Pushed commits add no violations
-          EVENT_NAME: ${{ steps.prev.outputs.event || github.event_name }}
-          BEFORE: ${{ steps.prev.outputs.before || github.event.before }}
+          EVENT_NAME: *same-event-name-5
+          BEFORE: *same-before-23
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_API_URL: ${{ github.api_url }}
@@ -2771,7 +2775,7 @@ jobs:
           CI_BLACKSMITH_MACOS: ${{ vars.CI_BLACKSMITH_MACOS }}
           PLACEMENT: app-compile
           CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
-          ROUTE_TOKEN: ${{ (steps.route-token-bot.outputs.token || steps.route-token.outputs.token) }}
+          ROUTE_TOKEN: *same-route-token-16
           ROUTE_TOKEN_FALLBACK: ${{ steps.route-token-fallback.outputs.token }}
           GATEWAY_LABEL: ${{ vars.CI_COMPILE_CHECK_GATEWAY }}
           GATEWAY_JOBS: app-compile-fleet
@@ -2896,7 +2900,7 @@ jobs:
 
       # Why: 2026-11-25-fleet-fallback.md
       - name: Say why this runs on a Mac (fleet fallback)
-        if: ${{ !contains(fromJSON('["pass","superseded"]'), needs.swift-canary-fleet.outputs.verdict) }}
+        if: &same-if-19 ${{ !contains(fromJSON('["pass","superseded"]'), needs.swift-canary-fleet.outputs.verdict) }}
         continue-on-error: true
         env:
           FLEET_RESULT: ${{ needs.swift-canary-fleet.result }}
@@ -2909,7 +2913,7 @@ jobs:
           --result "$FLEET_RESULT" --verdict "$FLEET_VERDICT" --gate "$FLEET_GATE_0" --gate "$FLEET_GATE_1"
 
       - name: Select Xcode
-        if: ${{ !contains(fromJSON('["pass","superseded"]'), needs.swift-canary-fleet.outputs.verdict) }}
+        if: *same-if-19
         run: ./scripts/select-ci-xcode.sh
 
       # Why: note-185, note-385
@@ -2921,7 +2925,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash -e scripts/ci/cmux-next-steps/swift-canary-keep-swift-package-builds-on-this-owned-mac.sh
       - name: Type-check changed CmuxNext targets
-        if: ${{ !contains(fromJSON('["pass","superseded"]'), needs.swift-canary-fleet.outputs.verdict) }}
+        if: *same-if-19
         working-directory: Packages/macOS/CmuxNext
         env:
           SWIFT_CANARY_TARGETS: ${{ needs.path_route.outputs.swift_canary_targets }}
@@ -3479,12 +3483,12 @@ jobs:
 
       # Why: 2026-11-24-fast-tier-cargo-3.md
       - name: Test the warm cargo target
-        if: ${{ steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' }}
+        if: &same-if-12 ${{ steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' }}
         run: bash scripts/ci/tests/pool-warm-target.test.sh
 
       # Why: 2026-11-26-cargo-target-delta.md
       - name: Test the R2 workspace delta
-        if: ${{ steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' }}
+        if: *same-if-12
         run: bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-test-the-r2-workspace-delta.sh
 
       # Why: 2026-11-24-fast-tier-cargo-4.md
@@ -3511,7 +3515,7 @@ jobs:
       # Why: 2026-11-24-fast-tier-cargo-5.md
       - name: Link this runner's warm cargo target
         id: warm
-        if: ${{ steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' }}
+        if: *same-if-12
         continue-on-error: true
         env:
           DISK_MOUNTED: ${{ steps.warm-next.outcome == 'success' || steps.warm-read.outcome == 'success' }}
@@ -3609,7 +3613,7 @@ jobs:
         run: bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-apply-the-workspace-delta.sh
       - name: Run the fast tier (cargo and script entries)
         id: fast-tier
-        if: ${{ steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' }}
+        if: *same-if-12
         env:
           CMUX_FAST_CARGO_CACHE_HIT: ${{ steps.r2-cargo-target.outputs.cache-hit }}
           CMUX_FAST_CARGO_CACHE_KEY: ${{ steps.r2-cargo-key.outputs.target-key }}
@@ -3745,11 +3749,11 @@ jobs:
 
       # Why: note-45
       - name: Record this pass for the same inputs
-        if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: &same-if-10 ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         run: *record-this-pass-for-the-same-inputs-run
 
       - name: Save the pass
-        if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: *same-if-10
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -3760,10 +3764,10 @@ jobs:
           overwrite: true
 
   # Why: note-373
-  # Why: 2026-11-29-swift-test-fleet.md
+  # Why: 2026-11-29-swift-test-fleet.md, 2026-12-06-pr-swift-suites.md
   swift-test-fleet:
     needs: [path_route, push-head-preflight, web-bundles]
-    if: ${{ !cancelled() && !(github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && needs.path_route.outputs.swift == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && (vars.CI_CMUX_NEXT_SWIFT_TEST_STEP || '0') != '0' && github.event_name != 'pull_request' && needs.path_route.outputs.generated_host != 'swift-test' }}
+    if: ${{ !cancelled() && !(github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (needs.web-bundles.result == 'success' || needs.web-bundles.result == 'skipped') && needs.path_route.outputs.swift == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && (github.event_name != 'pull_request' && (vars.CI_CMUX_NEXT_SWIFT_TEST_STEP || '0') != '0' || github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.draft != true && github.event.pull_request.head.repo.full_name == github.repository && needs.path_route.outputs.swift_priority_filter != '' && (vars.CI_PR_SWIFT_SUITES || '1') != '0' && !(github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && needs.path_route.outputs.generated_host != 'swift-test' }}
     name: cmux-next swift test (build fleet)
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
     permissions:
@@ -3796,10 +3800,11 @@ jobs:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
       - id: run
         env:
-          REF: ${{ github.sha }}
+          REF: ${{ github.event.pull_request.head.sha || github.sha }}  # a pull request's own commit: its merge ref moves with the base
           SWIFT_TARGETS: ${{ needs.path_route.outputs.swift_targets }}
           SWIFT_FILTER: ${{ needs.path_route.outputs.swift_filter }}
           SWIFT_PRIORITY_FILTER: ${{ needs.path_route.outputs.swift_priority_filter }}
+          SWIFT_SUITES_ONLY: ${{ github.event_name == 'pull_request' && '1' || '' }}
           XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
         run: bash scripts/ci/cmux-next-steps/swift-test-fleet-wait.sh
       - name: Record Swift fleet verdict
@@ -4010,17 +4015,17 @@ jobs:
         run: bash -e scripts/ci/cmux-next-steps/swift-test-replay-the-seed-s-input-times.sh
       # Why: 2026-11-24-swift-test-4.md, note-224
       - name: Set up pinned cmux-tui Rust (sidebar layout reducer)
-        if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'feat-cmux-next') && steps.reuse.outputs.hit != 'true' }}
+        if: &same-if-14 ${{ !(github.event_name == 'pull_request' && github.base_ref == 'feat-cmux-next') && steps.reuse.outputs.hit != 'true' }}
         uses: ./.github/actions/setup-cmux-tui-rust
 
       - name: Install Rust targets (sidebar layout reducer)
-        if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'feat-cmux-next') && steps.reuse.outputs.hit != 'true' }}
+        if: *same-if-14
         working-directory: cmux-tui
         run: rustup target add aarch64-apple-darwin
 
       # Why: 2026-11-29-layout-reducer-warm-target.md
       - name: Test sidebar layout reducer
-        if: ${{ !(github.event_name == 'pull_request' && github.base_ref == 'feat-cmux-next') && steps.reuse.outputs.hit != 'true' }}
+        if: *same-if-14
         working-directory: cmux-tui
         env:
           WARM_TARGET: ${{ runner.environment == 'self-hosted' && github.event_name != 'pull_request' && '1' || '' }}
@@ -4117,7 +4122,7 @@ jobs:
           path: web-bundles-out
 
       - name: Fail when the built web bundles could not be delivered
-        if: ${{ github.event_name == 'pull_request' && needs.web-bundles.result == 'success' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-artifact.outcome != 'success' && steps.reuse.outputs.hit != 'true' }}
+        if: &same-if-4 ${{ github.event_name == 'pull_request' && needs.web-bundles.result == 'success' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-artifact.outcome != 'success' && steps.reuse.outputs.hit != 'true' }}
         run: |
           echo "::error::web-bundles completed but R2, GitHub cache, and the run artifact all missed; refusing a duplicate local build"
           exit 1
@@ -4127,16 +4132,16 @@ jobs:
         run: scripts/cmux-next/build-web-bundles.sh --from web-bundles-out
 
       - name: Build the web bundles
-        if: ${{ (github.event_name != 'pull_request' || needs.web-bundles.result == 'skipped') && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-artifact.outcome != 'success' && steps.reuse.outputs.hit != 'true' }}
+        if: &same-if-3 ${{ (github.event_name != 'pull_request' || needs.web-bundles.result == 'skipped') && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-artifact.outcome != 'success' && steps.reuse.outputs.hit != 'true' }}
         run: scripts/cmux-next/build-web-bundles.sh
 
       - name: Build package and tests
         id: build-tests
-        if: ${{ (env.SWIFT_TARGETS != '') && steps.reuse.outputs.hit != 'true' }}
+        if: &same-if-18 ${{ (env.SWIFT_TARGETS != '') && steps.reuse.outputs.hit != 'true' }}
         working-directory: Packages/macOS/CmuxNext
         env:
           CMUX_METRICS_WEB_CACHE_OUTCOME: ${{ steps.web-bundle-cache.outcome }}
-          CMUX_METRICS_WEB_CACHE_HIT: ${{ steps.web-bundle-r2.outputs.cache-hit == 'true' && 'true' || steps.web-bundle-cache.outputs.cache-hit }}
+          CMUX_METRICS_WEB_CACHE_HIT: &same-cmux-metrics-web-cache-hit-17 ${{ steps.web-bundle-r2.outputs.cache-hit == 'true' && 'true' || steps.web-bundle-cache.outputs.cache-hit }}
         run: |
           # Why: stale explicit-module PCMs in a kept .build (see the daemon-test step)
           rm -rf .build/out/Intermediates.noindex/SwiftExplicitPrecompiledModules .build/*/Intermediates.noindex/SwiftExplicitPrecompiledModules
@@ -4155,7 +4160,7 @@ jobs:
       # Why: note-230
       - name: Check generated action catalog, surfaces and inventory
         id: actions
-        if: ${{ env.CMUX_NEXT_FOLD_GENERATED == 'true' && steps.reuse.outputs.hit != 'true' }}
+        if: &same-if-15 ${{ env.CMUX_NEXT_FOLD_GENERATED == 'true' && steps.reuse.outputs.hit != 'true' }}
         continue-on-error: true
         working-directory: Packages/macOS/CmuxNext
         env:
@@ -4165,26 +4170,26 @@ jobs:
 
       - name: Check the settings exports
         id: settings
-        if: ${{ env.CMUX_NEXT_FOLD_GENERATED == 'true' && steps.reuse.outputs.hit != 'true' }}
+        if: *same-if-15
         continue-on-error: true
         env:
           CMUX_NEXT_JOB_BUILT: plain
         run: scripts/cmux-next/check-settings-exports.sh
 
       - name: Compile string catalogs into the resource bundles
-        if: ${{ (env.SWIFT_TARGETS != '') && steps.reuse.outputs.hit != 'true' }}
+        if: *same-if-18
         working-directory: Packages/macOS/CmuxNext
         run: ../../../scripts/cmux-next/compile-string-catalogs.sh
 
       # Why: note-51
       - name: Find the main-thread-heavy suites
-        if: ${{ (env.SWIFT_TARGETS != '') && steps.reuse.outputs.hit != 'true' }}
+        if: *same-if-18
         run: bash -e scripts/ci/cmux-next-steps/swift-test-find-the-main-thread-heavy-suites.sh
 
       # Why: 2026-11-24-swift-test-6.md, note-231
       - name: Run package tests (changed suites first, then selected targets)
         id: broad-tests
-        if: ${{ (env.SWIFT_TARGETS != '') && steps.reuse.outputs.hit != 'true' }}
+        if: *same-if-18
         timeout-minutes: 40
         working-directory: Packages/macOS/CmuxNext
         env:
@@ -4225,7 +4230,7 @@ jobs:
 
       # Why: 2026-11-24-swift-test-11.md, note-53
       - name: Run control package tests and callback regressions
-        if: ${{ (!cancelled() && steps.build-tests.outcome == 'success' && (env.SWIFT_TARGETS == 'all' || contains(env.SWIFT_TARGETS, 'CmuxNextControlTests') || contains(env.SWIFT_TARGETS, 'CmuxNextAppTests'))) && steps.reuse.outputs.hit != 'true' }}
+        if: &same-if-13 ${{ (!cancelled() && steps.build-tests.outcome == 'success' && (env.SWIFT_TARGETS == 'all' || contains(env.SWIFT_TARGETS, 'CmuxNextControlTests') || contains(env.SWIFT_TARGETS, 'CmuxNextAppTests'))) && steps.reuse.outputs.hit != 'true' }}
         timeout-minutes: 20
         working-directory: Packages/macOS/CmuxNext
         env:
@@ -4235,7 +4240,7 @@ jobs:
 
       # Why: 2026-11-24-swift-test-12.md, note-234
       - name: Run CLI parity tests
-        if: ${{ (!cancelled() && steps.build-tests.outcome == 'success' && (env.SWIFT_TARGETS == 'all' || contains(env.SWIFT_TARGETS, 'CmuxNextControlTests') || contains(env.SWIFT_TARGETS, 'CmuxNextAppTests'))) && steps.reuse.outputs.hit != 'true' }}
+        if: *same-if-13
         timeout-minutes: 10
         working-directory: Packages/macOS/CmuxNext
         env:
@@ -4298,11 +4303,11 @@ jobs:
           retention-days: 3  # retention-class: report
       # Why: note-54
       - name: Record this pass for the same inputs
-        if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (env.CMUX_NEXT_FOLD_GENERATED != 'true' || steps.generated-files-verdict.outputs.verdict == 'fresh') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: &same-if-1 ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (env.CMUX_NEXT_FOLD_GENERATED != 'true' || steps.generated-files-verdict.outputs.verdict == 'fresh') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         run: *record-this-pass-for-the-same-inputs-run
 
       - name: Save the pass
-        if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (env.CMUX_NEXT_FOLD_GENERATED != 'true' || steps.generated-files-verdict.outputs.verdict == 'fresh') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: *same-if-1
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -4357,8 +4362,8 @@ jobs:
       - id: run
         env:
           REF: ${{ inputs.same_tree_sha || github.sha }}
-          TREE_KEY: ${{ inputs.same_tree_sha == '' && needs.path_route.outputs.tree_fetch_key || '' }}
-          PUBLISHER_SHA: ${{ inputs.same_tree_sha == '' && github.event_name != 'pull_request' && github.sha || '' }}
+          TREE_KEY: &same-tree-key-22 ${{ inputs.same_tree_sha == '' && needs.path_route.outputs.tree_fetch_key || '' }}
+          PUBLISHER_SHA: &same-publisher-sha-20 ${{ inputs.same_tree_sha == '' && github.event_name != 'pull_request' && github.sha || '' }}
           XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
         run: bash scripts/ci/cmux-next-steps/daemon-test-fleet-wait.sh
 
@@ -4390,7 +4395,7 @@ jobs:
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
       # Why: note-244
-      CMUX_TUI_TREE_KEY: ${{ inputs.same_tree_sha == '' && needs.path_route.outputs.tree_fetch_key || '' }}
+      CMUX_TUI_TREE_KEY: *same-tree-key-22
       # Why: note-245
       CMUX_NEXT_FOLD_GENERATED: ${{ needs.path_route.outputs.generated_host == 'daemon-test' }}
     steps:
@@ -4644,7 +4649,7 @@ jobs:
           path: web-bundles-out
 
       - name: Fail when the built web bundles could not be delivered
-        if: ${{ github.event_name == 'pull_request' && needs.web-bundles.result == 'success' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-artifact.outcome != 'success' && steps.reuse.outputs.hit != 'true' }}
+        if: *same-if-4
         run: |
           echo "::error::web-bundles completed but R2, GitHub cache, and the run artifact all missed; refusing a duplicate local build"
           exit 1
@@ -4655,17 +4660,17 @@ jobs:
         run: scripts/cmux-next/build-web-bundles.sh --from "$GITHUB_WORKSPACE/web-bundles-out"
 
       - name: Build the web bundles
-        if: ${{ (github.event_name != 'pull_request' || needs.web-bundles.result == 'skipped') && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-artifact.outcome != 'success' && steps.reuse.outputs.hit != 'true' }}
+        if: *same-if-3
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: scripts/cmux-next/build-web-bundles.sh
 
       - name: Build package and tests
         if: ${{ steps.reuse.outputs.hit != 'true' }}
         id: build-tests
-        working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}/Packages/macOS/CmuxNext
+        working-directory: &same-working-directory-6 ${{ steps.spm-root.outputs.root || github.workspace }}/Packages/macOS/CmuxNext
         env:
           CMUX_METRICS_WEB_CACHE_OUTCOME: ${{ steps.web-bundle-cache.outcome }}
-          CMUX_METRICS_WEB_CACHE_HIT: ${{ steps.web-bundle-r2.outputs.cache-hit == 'true' && 'true' || steps.web-bundle-cache.outputs.cache-hit }}
+          CMUX_METRICS_WEB_CACHE_HIT: *same-cmux-metrics-web-cache-hit-17
           # Why: 2026-11-26-daemon-test-products.md
           CMUX_SWIFT_TEST_PRODUCTS: ${{ vars.CI_FAST_TIER_PRODUCTS_FLEET == '1' && env.CMUX_NEXT_FOLD_GENERATED != 'true' && 'fleet' || 'build' }}
           CMUX_FLEET_CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
@@ -4693,9 +4698,9 @@ jobs:
       # Why: note-257
       - name: Check generated action catalog, surfaces and inventory
         id: actions
-        if: ${{ env.CMUX_NEXT_FOLD_GENERATED == 'true' && steps.reuse.outputs.hit != 'true' }}
+        if: *same-if-15
         continue-on-error: true
-        working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}/Packages/macOS/CmuxNext
+        working-directory: *same-working-directory-6
         env:
           CMUX_ACTION_SURFACES_SKIP_BUILD: "1"
           CMUX_NEXT_JOB_BUILT: plain
@@ -4703,7 +4708,7 @@ jobs:
 
       - name: Check the settings exports
         id: settings
-        if: ${{ env.CMUX_NEXT_FOLD_GENERATED == 'true' && steps.reuse.outputs.hit != 'true' }}
+        if: *same-if-15
         continue-on-error: true
         env:
           CMUX_NEXT_JOB_BUILT: plain
@@ -4741,7 +4746,7 @@ jobs:
 
       - name: Compile string catalogs into the resource bundles
         if: ${{ steps.reuse.outputs.hit != 'true' }}
-        working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}/Packages/macOS/CmuxNext
+        working-directory: *same-working-directory-6
         run: ../../../scripts/cmux-next/compile-string-catalogs.sh
 
       # Why: note-57
@@ -4763,9 +4768,9 @@ jobs:
         env:
           # Why: note-259
           CMUX_TUI_TREE_WAIT_SECONDS: "120"
-          CMUX_TUI_TREE_KEY: ${{ inputs.same_tree_sha == '' && needs.path_route.outputs.tree_fetch_key || '' }}
+          CMUX_TUI_TREE_KEY: *same-tree-key-22
           # Why: note-260
-          CMUX_TUI_TREE_PUBLISHER_SHA: ${{ inputs.same_tree_sha == '' && github.event_name != 'pull_request' && github.sha || '' }}
+          CMUX_TUI_TREE_PUBLISHER_SHA: *same-publisher-sha-20
           GH_TOKEN: ${{ github.token }}
         run: scripts/cmux-next/pin-cmux-tui.sh fetch
 
@@ -4778,7 +4783,7 @@ jobs:
       - name: Run the live-daemon suites
         if: ${{ steps.reuse.outputs.hit != 'true' }}
         timeout-minutes: 20
-        working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}/Packages/macOS/CmuxNext
+        working-directory: *same-working-directory-6
         env:
           CMUX_NEXT_TEST_HANG_SECONDS: "900"
           SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "6"
@@ -4787,7 +4792,7 @@ jobs:
       - name: Run state-resource regressions
         if: ${{ (!cancelled() && steps.build-tests.outcome == 'success') && steps.reuse.outputs.hit != 'true' }}
         timeout-minutes: 10
-        working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}/Packages/macOS/CmuxNext
+        working-directory: *same-working-directory-6
         env:
           CMUX_NEXT_TEST_HANG_SECONDS: "480"
         run: ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --no-parallel --filter BranchStateResourcesTests
@@ -4841,11 +4846,11 @@ jobs:
 
       # Why: 2026-11-25-daemon-reuse.md
       - name: Record this pass for the same inputs
-        if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (env.CMUX_NEXT_FOLD_GENERATED != 'true' || steps.generated-files-verdict.outputs.verdict == 'fresh') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: *same-if-1
         run: *record-this-pass-for-the-same-inputs-run
 
       - name: Save the pass
-        if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (env.CMUX_NEXT_FOLD_GENERATED != 'true' || steps.generated-files-verdict.outputs.verdict == 'fresh') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: *same-if-1
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -4865,7 +4870,7 @@ jobs:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     needs: [path_route]
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.path_route.outputs.generated_host == 'generated-files' && format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0' && !contains(needs.path_route.outputs.labels, ',full-ci,') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'pull_request' && fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-next/generated-files-base-red'] || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name == 'pull_request' && fromJSON(vars.CI_LINUX_SPLIT || '{}')['cmux-next/generated-files-base-red'] || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 6
     permissions:
       actions: read
@@ -5362,7 +5367,7 @@ jobs:
           path: web-bundles-out
 
       - name: Fail when the built web bundles could not be delivered
-        if: ${{ github.event_name == 'pull_request' && needs.web-bundles.result == 'success' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-artifact.outcome != 'success' && steps.reuse.outputs.hit != 'true' }}
+        if: *same-if-4
         run: |
           echo "::error::web-bundles completed but R2, GitHub cache, and the run artifact all missed; refusing a duplicate local build"
           exit 1
@@ -5373,7 +5378,7 @@ jobs:
         run: scripts/cmux-next/build-web-bundles.sh --from "$GITHUB_WORKSPACE/web-bundles-out"
 
       - name: Build the web bundles
-        if: ${{ (github.event_name != 'pull_request' || needs.web-bundles.result == 'skipped') && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-artifact.outcome != 'success' && steps.reuse.outputs.hit != 'true' }}
+        if: *same-if-3
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: scripts/cmux-next/build-web-bundles.sh
 
@@ -5382,7 +5387,7 @@ jobs:
         working-directory: ${{ format('{0}/Packages/macOS/CmuxNext', steps.spm-root.outputs.root || github.workspace) }}
         env:
           CMUX_METRICS_WEB_CACHE_OUTCOME: ${{ steps.web-bundle-cache.outcome }}
-          CMUX_METRICS_WEB_CACHE_HIT: ${{ steps.web-bundle-r2.outputs.cache-hit == 'true' && 'true' || steps.web-bundle-cache.outputs.cache-hit }}
+          CMUX_METRICS_WEB_CACHE_HIT: *same-cmux-metrics-web-cache-hit-17
         run: bash ../../../scripts/ci/github-egress-run.sh python3 ../../../scripts/ci/swiftpm_build_metrics.py --role generated-files --output-dir "$RUNNER_TEMP/cmux-next-build-metrics" -- swift build --build-tests
 
       - name: Upload the test build measurement and log
@@ -5487,11 +5492,11 @@ jobs:
 
       # Why: 2026-11-24-generated-files-1.md, note-279
       - name: Record this pass for the same inputs
-        if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && steps.stale.outputs.autofixed != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: &same-if-11 ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && steps.stale.outputs.autofixed != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         run: *record-this-pass-for-the-same-inputs-run
 
       - name: Save the pass
-        if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && steps.stale.outputs.autofixed != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: *same-if-11
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -5896,11 +5901,11 @@ jobs:
         run: scripts/cmux-next/request-nightly-next.sh --sha "$SHA" --repo "$GITHUB_REPOSITORY" --release-compile-green
 
       - name: Record this pass for the same inputs
-        if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (!startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') || steps.cef.outputs.dir != '') }}
+        if: &same-if-8 ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (!startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') || steps.cef.outputs.dir != '') }}
         run: *record-this-pass-for-the-same-inputs-run
 
       - name: Save the pass
-        if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (!startsWith(env.CMUX_NEXT_RUNNER, 'glaeda-') || steps.cef.outputs.dir != '') }}
+        if: *same-if-8
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -6049,7 +6054,7 @@ jobs:
         timeout-minutes: 3
         env:
           CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
-          ROUTE_TOKEN: ${{ (steps.route-token-bot.outputs.token || steps.route-token.outputs.token) }}
+          ROUTE_TOKEN: *same-route-token-16
           SHA: ${{ inputs.same_tree_sha || inputs.dev_daily_sha || github.sha }}
           SIDE_LABEL: ${{ env.CMUX_NEXT_SIDE_ROUTE }}
           FRESH_LABEL: ${{ vars.CI_DEV_COMPILE_RUNNER || 'mac-dev' }}
@@ -6310,7 +6315,7 @@ jobs:
           # Why: note-311
           CMUX_TUI_TREE_WAIT_SECONDS: "120"
           # Why: note-312
-          CMUX_TUI_TREE_PUBLISHER_SHA: ${{ inputs.same_tree_sha == '' && github.event_name != 'pull_request' && github.sha || '' }}
+          CMUX_TUI_TREE_PUBLISHER_SHA: *same-publisher-sha-20
           GH_TOKEN: ${{ github.token }}
         run: scripts/cmux-next/pin-cmux-tui.sh fetch
 
@@ -6864,7 +6869,7 @@ jobs:
         id: place
         env:
           CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
-          ROUTE_TOKEN: ${{ (steps.route-token-bot.outputs.token || steps.route-token.outputs.token) }}
+          ROUTE_TOKEN: *same-route-token-16
           SHA: ${{ github.sha }}
           SIDE_LABEL: ${{ env.CMUX_NEXT_SIDE_ROUTE }}
           WAIT_SECONDS: "120"
@@ -7168,11 +7173,42 @@ jobs:
           gh workflow run cmux-next-dev-daily.yml --repo "$GH_REPO" --ref main -f "source_run_id=$SOURCE_RUN_ID"
           echo "Requested cmux NEXT DEV publication for source run $SOURCE_RUN_ID (manaflow-glaeda-route token)"
       # Why: 2026-11-26-request-cmux-next-dev-publish-dispatch-with-github-token-wai.md
+      # CI pool tokens minted in this job from the CI pool Apps (vars.CMUX_CI_POOL_APPS, secrets.CMUX_CI_POOL_KEYS):
+      # the job no longer leans on the key home's hourly CI_POOL_TOKEN_N refresh alone (2026-12-11 01:37Z-03:50Z it
+      # failed, every CI_POOL_TOKEN_N ran out and RC cmux-tui run 48672197751 fell back to a spent github.token).
+      # The refreshed secrets stay behind the minted tokens as the fallback. Neither step can fail the job.
+      - name: Check out the CI pool mint
+        if: &same-if-21 ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target') || github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          path: .ci-pool-mint
+          # the base's copy on a pull request: a branch never runs its own edit of the mint with the pool keys
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/gh_http.py
+            /scripts/ci/deadline_http.py
+          sparse-checkout-cone-mode: false
+      - name: Mint the CI pool's tokens
+        if: *same-if-21
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
+          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          CI_POOL_PERMISSIONS: '{"actions":"write","checks":"read","contents":"read","pull_requests":"read","statuses":"write"}'
+          GH_HTTP_DEADLINE_S: "45"
+        run: python3 .ci-pool-mint/scripts/ci/ci_pool_tokens.py || true
       - name: Dispatch with GITHUB_TOKEN, waiting through a rate limit
         if: steps.app-dispatch.outcome != 'success'
         env:
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
-          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_TOKENS: ${{ env.CI_POOL_GH_TOKEN }} ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           GH_REPO: ${{ github.repository }}
           SOURCE_RUN_ID: ${{ github.run_id }}
         run: |
