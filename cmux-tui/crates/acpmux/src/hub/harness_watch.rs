@@ -424,6 +424,7 @@ fn source_files(sources: &ProfileSources) -> Vec<PathBuf> {
 }
 
 /// A path's size, modification time and access: its mode bits and owner (Unix; 0 elsewhere).
+/// Windows: an access-list change is not seen (no reload until another change) until the daemon runs there.
 /// The access is part of what a profile holds: a profile that another user could change is
 /// refused (`read_profile_file`), and `chmod go-w` (the fix its diagnostic names) changes
 /// neither the size nor the modification time, so a print without it skipped the reload and
