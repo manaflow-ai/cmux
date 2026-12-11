@@ -65,7 +65,7 @@ number="$(with_pr_token gh pr list --repo "${GITHUB_REPOSITORY:?}" --base "$bran
 if [[ -z "$number" ]]; then
   title="base autofix: repair of $branch, waiting for review"
   body="$(printf 'The base autofix could not push this repair to %s (a ruleset there requires a pull request and the push App has no bypass), so it waits here. One pull request is kept open: a newer run replaces its head. Made by %s.\n\nThis pull request needs a human review like any other while the branch requires one; the autofix does not bypass it.\n\n%s\n\n## Changelog\n\nnone\n' \
-    "$branch" "${RUN_URL:-the base autofix}" "$(sed 's/^/- /' <<<"$files")")"
+    "$branch" "${RUN_URL:-the base autofix}" "$(printf '%s\n' "$files" | sed 's/^/- /')")"
   # A missing label must not lose the pull request: open it without the label then.
   url="$(with_pr_token gh pr create --repo "$GITHUB_REPOSITORY" --base "$branch" --head "$proposal" \
     --title "$title" --label "$label" --body "$body" 2>&1)" \
@@ -76,7 +76,7 @@ if [[ -z "$number" ]]; then
   }
   number="${url##*/}"
 else
-  with_pr_token gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --add-label "$label" >/dev/null 2>&1 \
+  with_pr_token gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$number/labels" -f "labels[]=$label" --silent >/dev/null 2>&1 \
     || echo "::warning title=Base autofix proposal::could not label #$number $label" >&2
 fi
 echo "Its pull request #$number holds the repair for review."

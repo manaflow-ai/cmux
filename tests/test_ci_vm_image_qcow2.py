@@ -154,46 +154,68 @@ class RootfsExportTest(unittest.TestCase):
 
 
 class RollWiringTest(unittest.TestCase):
-    """cloud-vm-image-roll.yml publishes every rolled image as a qcow2 without ever turning the roll red."""
+    """Every promoted rolled image goes out as a qcow2 (cloud-vm-image-qcow2.yml), never turning the roll red."""
 
     def setUp(self) -> None:
         import yaml
 
         self.roll = yaml.safe_load((ROOT / ".github/workflows/cloud-vm-image-roll.yml").read_text())["jobs"]
         self.bake = yaml.safe_load((ROOT / ".github/workflows/cloud-vm-image-bake.yml").read_text())["jobs"]
+        self.wf = yaml.safe_load((ROOT / ".github/workflows/cloud-vm-image-qcow2.yml").read_text())
+        self.q = self.wf["jobs"]
 
-    def test_qcow2_job_runs_beside_promote_and_never_reds_the_roll(self) -> None:
-        job = self.roll["qcow2"]
-        self.assertEqual(job["needs"], ["plan", "bake", "qcow2-grant"])
-        self.assertIs(job["continue-on-error"], True)
-        self.assertIs(self.roll["qcow2-grant"]["continue-on-error"], True)
-        self.assertIn("needs.bake.outputs.candidate != ''", job["if"])
+    def test_roll_dispatches_the_export_after_promote_and_never_waits_on_it(self) -> None:
+        # workflow_run is read only from the default branch's copy, and this file is not on main, so the export
+        # never started (2026-12-11): the roll dispatches it instead.
+        triggers = self.wf.get("on", self.wf.get(True))
+        self.assertIn("workflow_dispatch", triggers)
+        self.assertNotIn("workflow_run", triggers)
+        job = self.roll["qcow2-dispatch"]
+        self.assertIn("promote", job["needs"])
+        self.assertIn("needs.promote.result == 'success'", job["if"])
+        self.assertIn("gh workflow run cloud-vm-image-qcow2.yml", job["steps"][0]["run"])
+        self.assertEqual(job["permissions"], {"actions": "write"})
         for name, other in self.roll.items():
             needs = other.get("needs", [])
             needs = [needs] if isinstance(needs, str) else needs
-            if name == "qcow2-revoke":  # only deletes the export's token
-                continue
-            self.assertNotIn("qcow2", needs, f"{name} must not wait on the qcow2 export")
-            self.assertNotIn("qcow2-grant", needs if name != "qcow2" else [], f"{name} must not wait on the grant")
+            self.assertNotIn("qcow2-dispatch", needs, f"{name} must not wait on the qcow2 export")
+        self.assertIn("workflow_dispatch", self.q["gate"]["if"])
 
     def test_qcow2_gets_presigned_urls_not_a_key(self) -> None:
-        # No key in the bake's environment can write cmux-fleet-artifacts: billing-e2e mints an expiring token,
-        # presigns the five objects, and revokes the token after the export.
-        grant, revoke = self.roll["qcow2-grant"], self.roll["qcow2-revoke"]
+        # No key in the bake's environment can write cmux-fleet-artifacts: billing-e2e mints expiring credentials,
+        # presigns the five objects, and revokes a minted token after the export.
+        grant, revoke, export_job = self.q["qcow2-grant"], self.q["qcow2-revoke"], self.q["qcow2"]
         self.assertEqual(grant["environment"], "billing-e2e")
         self.assertEqual(revoke["environment"], "billing-e2e")
+        self.assertIs(grant["continue-on-error"], True)
+        self.assertIs(export_job["continue-on-error"], True)
         self.assertIn("always()", revoke["if"])
         grant_runs = "\n".join(step.get("run", "") for step in grant["steps"])
         self.assertIn("r2-ephemeral-token.py mint --bucket cmux-fleet-artifacts", grant_runs)
         self.assertIn("r2-ephemeral-token.py revoke", "\n".join(s.get("run", "") for s in revoke["steps"]))
-        export = next(s for s in self.roll["qcow2"]["steps"] if "vm-image-qcow2-publish.sh" in s.get("run", ""))
-        self.assertIn("R2_PRESIGNED_URLS", export["env"])
-        self.assertNotIn("AWS_SECRET_ACCESS_KEY", export["env"])
         for pair in ("probe PUT", "rootfs.tar.zst PUT", "rootfs.tar.zst GET", "$name PUT", "$name.sha256 PUT"):
             self.assertIn(f'"{pair}"', grant_runs)
+        export = next(s for s in export_job["steps"] if "vm-image-qcow2-publish.sh" in s.get("run", ""))
+        self.assertNotIn("AWS_SECRET_ACCESS_KEY", export.get("env", {}))
+        self.assertIn("R2_PRESIGNED_URLS", export["run"])
+
+    def test_urls_never_pass_as_a_job_output(self) -> None:
+        # GitHub drops an output holding a masked value ("Skip output 'urls' since it may contain secret", job
+        # 149722007224), and every URL holds the masked key id: they pass encrypted to the qcow2 job's one-time key.
+        grant, export_job = self.q["qcow2-grant"], self.q["qcow2"]
+        self.assertNotIn("urls", grant.get("outputs", {}))
+        self.assertNotIn("qcow2-grant", export_job["needs"])
+        grant_runs = "\n".join(step.get("run", "") for step in grant["steps"])
+        self.assertIn("openssl pkeyutl -encrypt -pubin", grant_runs)
+        export_runs = "\n".join(step.get("run", "") for step in export_job["steps"])
+        self.assertIn("openssl genpkey", export_runs)
+        self.assertIn("openssl pkeyutl -decrypt", export_runs)
+        uploads = [s["with"]["path"] for s in export_job["steps"] if "upload-artifact" in s.get("uses", "")]
+        self.assertTrue(any("qcow2-url-pub.pem" in p for p in uploads))
+        self.assertFalse(any("qcow2-url-key.pem" in p for p in uploads))
 
     def test_qcow2_job_uses_the_bakes_environment_and_the_shared_script(self) -> None:
-        job = self.roll["qcow2"]
+        job = self.q["qcow2"]
         # A secrets-only environment is a mapping that records no deployment (#67951: deployment: false).
         environment = job["environment"]
         name = environment["name"] if isinstance(environment, dict) else environment
