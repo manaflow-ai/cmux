@@ -704,6 +704,7 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
         }
 
         func history(beforeSeq: Int?, limit: Int, readsAttachments: Bool = true) async throws -> ConversationHistoryPage {
+            let pageAsked = timeline.now()
             let id = try await resolve()
             let objects: [[String: Any]]
             if let beforeSeq {
