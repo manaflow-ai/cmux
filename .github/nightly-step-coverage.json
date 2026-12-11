@@ -166,6 +166,9 @@
         "Read the Node pins": {
           "plumbing": true
         },
+        "Hand this run's ci-infra/stable commit to later jobs": {
+          "plumbing": true
+        },
         "Shadow the app-input digest": {
           "nightly_only": "shadow-computes the app-input digest of the nightly's head and published commits for the nightly build manifest; continue-on-error, gates nothing, and pull requests publish no nightly"
         },
