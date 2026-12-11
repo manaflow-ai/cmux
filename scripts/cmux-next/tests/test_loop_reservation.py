@@ -3,11 +3,8 @@
 
     python3 -m unittest scripts/cmux-next/tests/test_loop_reservation.py
 
-2026-12-11 04:27 PST: cmux9s-mac-mini was reserved as a large-session verifier Mac (marker owner
-azizalbahar@Azizs-MacBook-Pro, until 2026-12-12) and its timing runs waited for the 1-minute load to drop under 8.
-`loop remote prebuild --slot a --pr 80476` started cargo -j 6 and an xcodebuild there anyway and held the load near
-23. The controller (`cmux-ci lease take` refused the host) and the GitHub runners honour the marker; loop's
-background builds now do too. A lease and a person's push are unchanged.
+2026-12-11: `loop remote prebuild` started cargo and an xcodebuild on a reserved fleet Mac whose timing runs needed
+a quiet host. The controller and the GitHub runners honour the marker; loop's background builds now do too. A lease and a person's push are unchanged.
 """
 import argparse
 import importlib.util
@@ -29,8 +26,8 @@ spec.loader.exec_module(loop)
 NOW = 1_797_000_000
 
 
-def marker(owner="azizalbahar@Azizs-MacBook-Pro", until=NOW + 3600, **kw) -> dict:
-    row = {"schema": "glaeda-reservation/v1", "owner": owner, "purpose": "large-session verifier Mac (Aziz)",
+def marker(owner="someone@example-host", until=NOW + 3600, **kw) -> dict:
+    row = {"schema": "glaeda-reservation/v1", "owner": owner, "purpose": "timing runs that need a quiet host",
            "since": NOW - 3600, "until": until}
     row.update(kw)
     return row
@@ -57,8 +54,8 @@ class ReservationHold(Base):
         self.write(marker())
         why = loop.reservation_hold()
         self.assertIsNotNone(why)
-        self.assertIn("azizalbahar@Azizs-MacBook-Pro", why)
-        self.assertIn("large-session verifier Mac (Aziz)", why)
+        self.assertIn("someone@example-host", why)
+        self.assertIn("timing runs that need a quiet host", why)
 
     def test_an_expired_marker_holds_nothing(self):
         self.write(marker(until=NOW))
@@ -117,7 +114,7 @@ class SlotBase(Base):
 class Prebuild(SlotBase):
     def prebuild(self):
         with mock.patch.object(loop, "remote_apply", return_value=0) as apply:
-            rc, out = self.call(loop.remote_prebuild, argparse.Namespace(slot="a", pr=80476, json=True))
+            rc, out = self.call(loop.remote_prebuild, argparse.Namespace(slot="a", pr=101, json=True))
         return rc, out, apply
 
     def test_a_reserved_host_refuses_a_prebuild_before_any_fetch_or_build(self):
@@ -125,8 +122,8 @@ class Prebuild(SlotBase):
         rc, out, apply = self.prebuild()
         self.assertEqual(rc, loop.EXIT_RESERVED)
         self.assertFalse(out["ok"])
-        self.assertIn("azizalbahar@Azizs-MacBook-Pro", out["error"])
-        self.assertEqual(out["reservation"]["owner"], "azizalbahar@Azizs-MacBook-Pro")
+        self.assertIn("someone@example-host", out["error"])
+        self.assertEqual(out["reservation"]["owner"], "someone@example-host")
         apply.assert_not_called()
         self.fetched.assert_not_called()
 
@@ -157,7 +154,7 @@ class Apply(SlotBase):
 
     def test_yielding_owners_are_refused_on_a_reserved_host(self):
         self.write(marker())
-        for owner in (loop.KEEP_WARM_OWNER, loop.PREBUILD_OWNER, f"{loop.PREBUILD_OWNER} pr/80476"):
+        for owner in (loop.KEEP_WARM_OWNER, loop.PREBUILD_OWNER, f"{loop.PREBUILD_OWNER} pr/101"):
             rc, out = self.apply(owner)
             self.assertEqual(rc, loop.EXIT_RESERVED, owner)
             self.assertIn("reserved", out["error"])
@@ -200,7 +197,7 @@ class KeepWarm(SlotBase):
         slots = self.keep_warm()
         self.refresh.assert_not_called()
         self.assertIn("reserved", slots[0]["skipped"])
-        self.assertIn("azizalbahar@Azizs-MacBook-Pro", slots[0]["skipped"])
+        self.assertIn("someone@example-host", slots[0]["skipped"])
 
     def test_an_always_on_slot_builds_nothing_on_a_reserved_host(self):
         self.write(marker())

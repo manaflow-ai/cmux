@@ -179,15 +179,34 @@ def yields(owner) -> bool:
 
 def always_on() -> bool:
     return os.environ.get("LOOP_ALWAYS_ON") == "1"
+BASE_BRANCH = "feat-cmux-next"
+START_BELOW_RATIO = 0.5
+# keep-warm runs only on an idle Mac and at most once per this many seconds per slot (LOOP_KEEP_WARM_GAP_S). Leo,
+# 2026-12-10: "have the ordering a bit better so the numbers aren't as arbitarry": keep-warm is the lowest class, after
+# NIGHTLY, a person's DEV build, GUI looks and prebuilds, so it takes only what nobody else is using, and a tip that
+# moves every few minutes no longer keeps a slot rebuilding all day (a lease builds only its own diff either way).
+# 600 s, not 3600 (2026-12-11): an hour's gap left an idle slot about 20 feat-cmux-next commits behind, and a lane
+# branched from the tip then rebuilt all of them on its first push (aws-m4pro-8:b: 304 files, cargo 1161 s, 1306 s
+# in all, for a one-line Swift edit). keep-warm's tick is 600 s, so an idle slot now follows the tip every tick.
+KEEP_WARM_GAP_S = int(os.environ.get("LOOP_KEEP_WARM_GAP_S", "600"))
+# What keep-warm moves an idle slot to: the exact tip (default), or latest-ish (the newest commit with published
+# daemons, which lags the tip by 20 or more commits). Daemons are reused by cmux-tui tree hash, so following the tip
+# runs cargo only when the tip's Rust moved. A slot set up with --track latest-ish keeps it only with
+# LOOP_KEEP_WARM_TRACK=latest-ish: setup wrote latest-ish as the default, not as a choice.
+KEEP_WARM_TRACK = os.environ.get("LOOP_KEEP_WARM_TRACK", "tip")
+
+
+def log(msg: str) -> None:
+    print(f"loop {time.strftime('%H:%M:%S')} {msg}", file=sys.stderr, flush=True)
 
 
 # glaeda's host reservation marker (glaeda-reservation/v1): `glaeda-mini-fleet reserve`, or the build fleet worker
 # for a fleet lease, writes it when a person holds the whole Mac. The controller claims nothing there and glaeda's
 # runner gate admits no GitHub job; a build no one waits on (keep-warm, prebuild) starts nothing there either.
-# 2026-12-11: cmux9s-mac-mini was reserved as a large-session verifier Mac, and `remote prebuild --slot a --pr 80476`
-# ran cargo -j 6 and an xcodebuild there at load 23 while its timing runs waited for load under 8. A lease and a
-# person's push are not gated: someone waits on those. The rules are build-fleet internal/reservation's (Read): a
-# missing or expired marker holds nothing, and one it cannot trust holds the Mac, so a typo never frees a held host.
+# 2026-12-11: a prebuild started cargo and an xcodebuild on a reserved fleet Mac whose timing runs needed a quiet
+# host. A lease and a person's push are not gated: someone waits on those. The rules are build-fleet
+# internal/reservation's (Read): a missing or expired marker holds nothing, and one it cannot trust holds the Mac,
+# so a typo never frees a held host.
 RESERVATION = Path(os.environ.get("LOOP_RESERVATION_FILE", "/Users/Shared/cmux-build-fleet/reservation.json"))
 RESERVATION_SCHEMA = "glaeda-reservation/v1"
 RESERVATION_MAX_BYTES = 64 << 10
@@ -246,27 +265,6 @@ def reservation_hold(holder: str | None = None) -> str | None:
         return None
     until = time.strftime("%Y-%m-%d %H:%M %Z", time.localtime(r["until"]))
     return f"host reserved by {r['owner']} until {until} ({r['purpose']}); background builds wait for its end"
-
-
-BASE_BRANCH = "feat-cmux-next"
-START_BELOW_RATIO = 0.5
-# keep-warm runs only on an idle Mac and at most once per this many seconds per slot (LOOP_KEEP_WARM_GAP_S). Leo,
-# 2026-12-10: "have the ordering a bit better so the numbers aren't as arbitarry": keep-warm is the lowest class, after
-# NIGHTLY, a person's DEV build, GUI looks and prebuilds, so it takes only what nobody else is using, and a tip that
-# moves every few minutes no longer keeps a slot rebuilding all day (a lease builds only its own diff either way).
-# 600 s, not 3600 (2026-12-11): an hour's gap left an idle slot about 20 feat-cmux-next commits behind, and a lane
-# branched from the tip then rebuilt all of them on its first push (aws-m4pro-8:b: 304 files, cargo 1161 s, 1306 s
-# in all, for a one-line Swift edit). keep-warm's tick is 600 s, so an idle slot now follows the tip every tick.
-KEEP_WARM_GAP_S = int(os.environ.get("LOOP_KEEP_WARM_GAP_S", "600"))
-# What keep-warm moves an idle slot to: the exact tip (default), or latest-ish (the newest commit with published
-# daemons, which lags the tip by 20 or more commits). Daemons are reused by cmux-tui tree hash, so following the tip
-# runs cargo only when the tip's Rust moved. A slot set up with --track latest-ish keeps it only with
-# LOOP_KEEP_WARM_TRACK=latest-ish: setup wrote latest-ish as the default, not as a choice.
-KEEP_WARM_TRACK = os.environ.get("LOOP_KEEP_WARM_TRACK", "tip")
-
-
-def log(msg: str) -> None:
-    print(f"loop {time.strftime('%H:%M:%S')} {msg}", file=sys.stderr, flush=True)
 
 
 def run(argv, check=True, capture=True, env=None, cwd=None, timeout=None) -> subprocess.CompletedProcess:
