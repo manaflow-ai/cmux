@@ -40,6 +40,15 @@ env:
   CI_CACHE_R2_BUCKET: cmux-ci-cache-next
   CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
 
+# One push run at a time per branch; a newer push replaces the pending one, a started run always finishes
+# (cancel-in-progress false). Each run covers every commit since the last one it verified, and base-red-watch bisects
+# a red over the skipped range. A re-run (run_attempt > 1) and a dispatch get their own group, so they never replace
+# the newest pending push (note-367). Leo: "good recovery and bisecting either automatically".
+# tests/test_ci_push_runs_coalesce.py.
+concurrency:
+  group: ${{ github.event_name == 'push' && github.run_attempt == '1' && format('cmux-next-fast-tier-seed-run-push-{0}', github.ref) || format('cmux-next-fast-tier-seed-run-{0}', github.run_id) }}
+  cancel-in-progress: false
+
 jobs:
   ci-infra-overlay:
     uses: ./.github/workflows/ci-infra-overlay.yml
