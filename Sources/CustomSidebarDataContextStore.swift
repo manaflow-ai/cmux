@@ -18,6 +18,7 @@ final class CustomSidebarDataContextStore {
     // its own instant, without rebuilding workspace snapshots.
     private let clockReferenceDate: Date
     private let coalescingNanoseconds: UInt64
+    private let clock: any Clock<Duration>
     @ObservationIgnored private var managerSubscriptions: Set<AnyCancellable> = []
     @ObservationIgnored private var workspaceSubscriptions: Set<AnyCancellable> = []
     @ObservationIgnored private var unreadObservation: SidebarUnreadObservation?
@@ -27,19 +28,25 @@ final class CustomSidebarDataContextStore {
     @ObservationIgnored private var pendingRefresh: Task<Void, Never>?
     @ObservationIgnored private var agentChangesTask: Task<Void, Never>?
     @ObservationIgnored private var agentServiceIdentity: ObjectIdentifier?
+    @ObservationIgnored private var cachedAgentServiceIdentity: ObjectIdentifier?
+    @ObservationIgnored private var cachedAgentServiceRevision: UInt64?
+    @ObservationIgnored private var cachedAgentBindingIndex: CustomSidebarAgentBindingIndex?
 
     init(
         tabManager: TabManager,
         sidebarUnread: SidebarUnreadModel,
-        coalescingNanoseconds: UInt64 = 40_000_000
+        coalescingNanoseconds: UInt64 = 40_000_000,
+        clock: any Clock<Duration> = ContinuousClock()
     ) {
         self.tabManager = tabManager
         self.sidebarUnread = sidebarUnread
         self.coalescingNanoseconds = coalescingNanoseconds
+        self.clock = clock
         let now = Date()
         clockReferenceDate = now
         dataContext = Self.buildContext(
-            tabManager: tabManager, sidebarUnread: sidebarUnread, now: now
+            tabManager: tabManager, sidebarUnread: sidebarUnread, now: now,
+            agentIndex: Self.makeAgentBindingIndex()
         )
         observeManager()
         rebindWorkspacesIfNeeded()
@@ -71,28 +78,18 @@ final class CustomSidebarDataContextStore {
             .sink { [weak self] _ in self?.scheduleRefresh() }
             .store(in: &managerSubscriptions)
 
-        NotificationCenter.default.publisher(for: .customSidebarAgentServiceDidChange)
-            .sink { [weak self] _ in self?.scheduleRefresh() }
-            .store(in: &managerSubscriptions)
-
-        for name in [
-            Notification.Name.workspacePaneGeometryDidChange,
-            .customSidebarWorkspaceDataDidChange
-        ] {
-            NotificationCenter.default.publisher(for: name)
+        NotificationCenter.default.publisher(for: .workspacePaneGeometryDidChange)
                 .sink { [weak self] notification in
                     guard let self,
                           let workspace = notification.object as? Workspace,
                           self.workspaceIdentities.contains(ObjectIdentifier(workspace))
                     else { return }
-                    if name == .workspacePaneGeometryDidChange,
-                       notification.userInfo?[GhosttyNotificationKey.topologyChanged] as? Bool != true {
+                    if notification.userInfo?[GhosttyNotificationKey.topologyChanged] as? Bool != true {
                         return
                     }
                     self.scheduleRefresh()
                 }
                 .store(in: &managerSubscriptions)
-        }
     }
 
     private func rebindWorkspacesIfNeeded() {
@@ -131,6 +128,7 @@ final class CustomSidebarDataContextStore {
             observeWorkspaceChanges(workspace.cloudBindingState.changes())
             observeWorkspaceChanges(workspace.sidebarProcessTitleObservation.changes())
             observeWorkspaceChanges(workspace.sidebarAgentRuntimeObservation.changes())
+            observeWorkspaceChanges(workspace.customSidebarChanges())
         }
     }
 
@@ -167,10 +165,14 @@ final class CustomSidebarDataContextStore {
         // indefinitely as it would with a trailing debounce.
         guard pendingRefresh == nil else { return }
         let delay = coalescingNanoseconds
-        pendingRefresh = Task { @MainActor [weak self] in
-            do { try await Task.sleep(nanoseconds: delay) }
-            catch { return }
-            guard let self else { return }
+        let clock = clock
+        pendingRefresh = Task { @MainActor [weak self, clock] in
+            do { try await clock.sleep(for: .nanoseconds(Int64(delay))) }
+            catch {
+                self?.pendingRefresh = nil
+                return
+            }
+            guard let self, !Task.isCancelled else { return }
             self.pendingRefresh = nil
             self.refresh()
         }
@@ -179,21 +181,23 @@ final class CustomSidebarDataContextStore {
     func refresh() {
         rebindWorkspacesIfNeeded()
         rebindAgentServiceIfNeeded()
-        let next = Self.buildContext(
-            tabManager: tabManager, sidebarUnread: sidebarUnread,
-            now: clockReferenceDate
-        )
+        let next = buildContext()
         guard next != dataContext else { return }
         dataContext = next
     }
 
+    private func buildContext() -> [String: SwiftValue] {
+        Self.buildContext(
+            tabManager: tabManager, sidebarUnread: sidebarUnread,
+            now: clockReferenceDate, agentIndex: agentBindingIndex()
+        )
+    }
+
     private static func buildContext(
-        tabManager: TabManager, sidebarUnread: SidebarUnreadModel, now: Date
+        tabManager: TabManager, sidebarUnread: SidebarUnreadModel, now: Date,
+        agentIndex: CustomSidebarAgentBindingIndex
     ) -> [String: SwiftValue] {
         let selectedId = tabManager.selectedTabId
-        let agentIndex = CustomSidebarAgentBindingIndex(
-            records: TerminalController.shared.agentChatTranscriptService?.sessionRecords(workspaceID: nil) ?? []
-        )
         let workspaces = tabManager.tabs.enumerated().map { index, workspace in
             workspace.customSidebarWorkspaceSnapshot(
                 index: index, selectedId: selectedId,
@@ -208,5 +212,31 @@ final class CustomSidebarDataContextStore {
             selectedWorkspaceTitle: selected?.customTitle ?? selected?.title ?? "",
             totalUnreadCount: sidebarUnread.totalUnreadCount, now: now
         )
+    }
+
+    private static func makeAgentBindingIndex() -> CustomSidebarAgentBindingIndex {
+        CustomSidebarAgentBindingIndex(
+            records: TerminalController.shared.agentChatTranscriptService?
+                .sessionRecords(workspaceID: nil) ?? []
+        )
+    }
+
+    private func agentBindingIndex() -> CustomSidebarAgentBindingIndex {
+        guard let service = TerminalController.shared.agentChatTranscriptService else {
+            cachedAgentServiceIdentity = nil
+            cachedAgentServiceRevision = nil
+            cachedAgentBindingIndex = nil
+            return CustomSidebarAgentBindingIndex(records: [])
+        }
+        let identity = ObjectIdentifier(service)
+        let revision = service.customSidebarRecordRevision
+        if cachedAgentServiceIdentity != identity || cachedAgentServiceRevision != revision {
+            cachedAgentServiceIdentity = identity
+            cachedAgentServiceRevision = revision
+            cachedAgentBindingIndex = CustomSidebarAgentBindingIndex(
+                records: service.sessionRecords(workspaceID: nil)
+            )
+        }
+        return cachedAgentBindingIndex ?? Self.makeAgentBindingIndex()
     }
 }

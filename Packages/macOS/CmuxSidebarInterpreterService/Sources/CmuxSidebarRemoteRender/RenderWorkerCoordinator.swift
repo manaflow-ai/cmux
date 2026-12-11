@@ -20,6 +20,7 @@ import SwiftUI
 @MainActor
 final class RenderWorkerCoordinator {
     private let channel: LengthPrefixedMessageChannel
+    private let clock: any Clock<Duration>
     private let encoder = JSONEncoder()
     /// Parse-caching interpreter (same engine and fault-injection hooks as the
     /// stage-1 interpreter worker).
@@ -73,8 +74,12 @@ final class RenderWorkerCoordinator {
         self?.send(.action(action))
     }
 
-    init(channel: LengthPrefixedMessageChannel) {
+    init(
+        channel: LengthPrefixedMessageChannel,
+        clock: any Clock<Duration> = ContinuousClock()
+    ) {
         self.channel = channel
+        self.clock = clock
         ensureSurface()
     }
 
@@ -283,9 +288,10 @@ final class RenderWorkerCoordinator {
             return
         }
         guard clockTask == nil else { return }
-        clockTask = Task { @MainActor [weak self] in
+        let clock = clock
+        clockTask = Task { @MainActor [weak self, clock] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(1)) }
+                do { try await clock.sleep(for: .seconds(1)) }
                 catch { return }
                 self?.refresh(clockOnly: true)
             }

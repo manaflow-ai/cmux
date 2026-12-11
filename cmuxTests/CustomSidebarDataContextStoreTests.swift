@@ -150,6 +150,29 @@ struct CustomSidebarDataContextStoreTests {
         #expect(replacement.dataContext["selectedTitle"] == .string("Queued refresh"))
     }
 
+    @Test
+    func automationLabelOnUnfocusedWorkspacePublishes() async throws {
+        let manager = makeManager()
+        defer { manager.tabs.forEach { $0.teardownAllPanels() } }
+        let first = try addWorkspace(to: manager, title: "First")
+        let second = try addWorkspace(to: manager, title: "Second")
+        let panelId = try #require(first.focusedPanelId)
+        let store = makeStore(manager: manager)
+
+        manager.selectTab(second)
+        try await waitForContext {
+            store.dataContext["selectedId"] == .string(second.id.uuidString)
+        }
+
+        first.setPanelAutomationLabel(panelId: panelId, label: "Build")
+        try await waitForContext {
+            guard let surfaces = workspaceValue(in: store, id: first.id)?.member("surfaces")?.iterationValues,
+                  let surface = surfaces.first(where: { $0.member("panelId") == .string(panelId.uuidString) })
+            else { return false }
+            return surface.member("title")?.stringValue?.hasPrefix("Build · ") == true
+        }
+    }
+
     private func makeManager() -> TabManager {
         TabManager(autoWelcomeIfNeeded: false, createInitialWorkspace: false)
     }

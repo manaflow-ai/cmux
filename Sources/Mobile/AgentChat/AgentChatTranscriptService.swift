@@ -88,6 +88,11 @@ final class AgentChatTranscriptService {
         }
     }
 
+    /// Monotonic revision for the records consumed by custom-sidebar
+    /// snapshots. The store uses it to retain its binding index across
+    /// unrelated workspace refreshes.
+    var customSidebarRecordRevision: UInt64 { customSidebarRevision }
+
     private func publishCustomSidebarChange() {
         guard !didShutdown else { return }
         customSidebarRevision &+= 1

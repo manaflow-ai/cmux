@@ -23,7 +23,7 @@ public struct JSSidebarHostView: View {
     private let dataContext: [String: SwiftValue]
     private let dispatch: SidebarActionDispatch
 
-    @State private var engine = JSSidebarEngine()
+    @State private var engine: JSSidebarEngine
 
     /// Creates the host for one JS sidebar program.
     ///
@@ -32,10 +32,16 @@ public struct JSSidebarHostView: View {
     ///   - dataContext: Live, read-only values exposed to the program as
     ///     `data.<key>()` signals.
     ///   - dispatch: Runs `cmux(...)`/`openURL(...)` actions on the host.
-    public init(source: String, dataContext: [String: SwiftValue], dispatch: SidebarActionDispatch) {
+    public init(
+        source: String,
+        dataContext: [String: SwiftValue],
+        dispatch: SidebarActionDispatch,
+        clock: any Clock<Duration> = ContinuousClock()
+    ) {
         self.source = source
         self.dataContext = dataContext
         self.dispatch = dispatch
+        _engine = State(initialValue: JSSidebarEngine(clock: clock))
     }
 
     public var body: some View {
@@ -98,6 +104,11 @@ final class JSSidebarEngine {
     private var lastData: [String: SwiftValue] = [:]
     @ObservationIgnored private var clockTask: Task<Void, Never>?
     @ObservationIgnored private var clockEnabled = true
+    private let clock: any Clock<Duration>
+
+    init(clock: any Clock<Duration> = ContinuousClock()) {
+        self.clock = clock
+    }
 
     deinit { clockTask?.cancel() }
 
@@ -195,9 +206,10 @@ final class JSSidebarEngine {
             return
         }
         guard clockTask == nil else { return }
-        clockTask = Task { @MainActor [weak self] in
+        let clock = clock
+        clockTask = Task { @MainActor [weak self, clock] in
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(1)) }
+                do { try await clock.sleep(for: .seconds(1)) }
                 catch { return }
                 self?.tickClock()
             }
