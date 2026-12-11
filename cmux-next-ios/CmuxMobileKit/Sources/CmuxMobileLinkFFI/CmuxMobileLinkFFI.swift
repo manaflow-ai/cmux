@@ -3350,6 +3350,7 @@ public struct BandwidthWindow: Equatable, Hashable {
     public var ms: UInt64
     public var bytesOut: UInt64
     public var bytesIn: UInt64
+    public var txKbps: UInt64?
     public var txKbpsP50: UInt64?
     public var txKbpsPeak: UInt64?
     public var txSamples: UInt32
@@ -3379,7 +3380,7 @@ public struct BandwidthWindow: Equatable, Hashable {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(ms: UInt64, bytesOut: UInt64, bytesIn: UInt64, txKbpsP50: UInt64?, txKbpsPeak: UInt64?, txSamples: UInt32, txBusyMs: UInt64, txKbpsSeen: UInt64, rxKbpsPeak: UInt64, rxKbpsP50: UInt64?, rttMs: UInt32?, rttVarMs: UInt32?, rttMinMs: UInt32?, rttMaxMs: UInt32?, rttSamples: UInt32, pings: UInt64, lost: UInt64, peerWaitMs: UInt32?, gaps: UInt32, 
+    public init(ms: UInt64, bytesOut: UInt64, bytesIn: UInt64, txKbps: UInt64?, txKbpsP50: UInt64?, txKbpsPeak: UInt64?, txSamples: UInt32, txBusyMs: UInt64, txKbpsSeen: UInt64, rxKbpsPeak: UInt64, rxKbpsP50: UInt64?, rttMs: UInt32?, rttVarMs: UInt32?, rttMinMs: UInt32?, rttMaxMs: UInt32?, rttSamples: UInt32, pings: UInt64, lost: UInt64, peerWaitMs: UInt32?, gaps: UInt32, 
         /**
          * `idle`, `app_limited`, `link_limited`, `queue_limited` or `peer_limited`.
          */verdict: String, 
@@ -3389,6 +3390,7 @@ public struct BandwidthWindow: Equatable, Hashable {
         self.ms = ms
         self.bytesOut = bytesOut
         self.bytesIn = bytesIn
+        self.txKbps = txKbps
         self.txKbpsP50 = txKbpsP50
         self.txKbpsPeak = txKbpsPeak
         self.txSamples = txSamples
@@ -3430,6 +3432,7 @@ public struct FfiConverterTypeBandwidthWindow: FfiConverterRustBuffer {
                 ms: FfiConverterUInt64.read(from: &buf), 
                 bytesOut: FfiConverterUInt64.read(from: &buf), 
                 bytesIn: FfiConverterUInt64.read(from: &buf), 
+                txKbps: FfiConverterOptionUInt64.read(from: &buf), 
                 txKbpsP50: FfiConverterOptionUInt64.read(from: &buf), 
                 txKbpsPeak: FfiConverterOptionUInt64.read(from: &buf), 
                 txSamples: FfiConverterUInt32.read(from: &buf), 
@@ -3457,6 +3460,7 @@ public struct FfiConverterTypeBandwidthWindow: FfiConverterRustBuffer {
         FfiConverterUInt64.write(value.ms, into: &buf)
         FfiConverterUInt64.write(value.bytesOut, into: &buf)
         FfiConverterUInt64.write(value.bytesIn, into: &buf)
+        FfiConverterOptionUInt64.write(value.txKbps, into: &buf)
         FfiConverterOptionUInt64.write(value.txKbpsP50, into: &buf)
         FfiConverterOptionUInt64.write(value.txKbpsPeak, into: &buf)
         FfiConverterUInt32.write(value.txSamples, into: &buf)

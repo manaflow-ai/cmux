@@ -606,7 +606,7 @@ fn side_json(side: &str, windows: &[(&'static str, cmux_mobile_link::bandwidth::
     let other: Vec<_> = windows.iter().filter(|(name, _)| *name != side).map(|(_, window)| window).collect();
     let (received, over) =
         other.iter().fold((0u64, 0u64), |(bytes, ms), window| (bytes + window.bytes_in, ms + window.ms));
-    let delivered = if over == 0 { 0 } else { received * 8 / over };
+    let delivered = (received * 8).checked_div(over).unwrap_or(0);
     format!(
         "{{\"delivered_kbps\":{delivered},\"windows\":{},\"with_estimate\":{},\"tx_kbps\":{},\"tx_kbps_min\":{},\"tx_kbps_max\":{},\
          \"rx_kbps_peak\":{},\"link_limited\":{},\"queue_limited\":{},\"app_limited\":{},\"peer_limited\":{},\"idle\":{},\
