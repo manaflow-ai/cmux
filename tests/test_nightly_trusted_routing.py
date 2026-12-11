@@ -1285,8 +1285,8 @@ class DaemonBesideTheApp(unittest.TestCase):
         source = runs_on_text(job, 'attest-nightly-remote-daemon').removeprefix('${{').removesuffix('}}')
         context = {'github.repository_owner': 'manaflow-ai', 'github.repository': 'manaflow-ai/cmux',
                    'github.ref': 'refs/heads/nightly-next', 'github.run_attempt': 1,
-                   'vars.CI_NIGHTLY_ONLY_RUNNER': 'glaeda-nightly-only-m4pro'}
-        self.assertEqual(evaluate(parse_expression(source), context), 'glaeda-nightly-only-m4pro')
+                   'vars.CI_NIGHTLY_ONLY_RUNNER': ''}
+        self.assertEqual(evaluate(parse_expression(source), context), 'cmux-need-secret-nightly')
         self.assertEqual(evaluate(parse_expression(source), {'github.repository_owner': 'fork'}), 'ubuntu-24.04')
         self.assertEqual(job['permissions'], {'contents': 'read', 'attestations': 'write', 'id-token': 'write'})
 
