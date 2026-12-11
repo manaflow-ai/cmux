@@ -64,6 +64,8 @@ public final class RemoteLayerPaneSession {
     @ObservationIgnored private var launching: Task<Void, Never>?
     /// Screenshots waiting for the helper's picture (``picture(timeout:)``).
     @ObservationIgnored private let pictures: RemoteLayerPictureRequests
+    /// Resizes in step with the running helper (``RemoteLayerPaneResizing``).
+    @ObservationIgnored let resizing: RemoteLayerPaneResizing
 
     public init(source: RemoteLayerHelperSource?, restored: Bool = false,
                 launcher: any RemoteLayerHelperLaunching = RemoteLayerHelperLauncher(),
@@ -72,6 +74,7 @@ public final class RemoteLayerPaneSession {
         self.launcher = launcher
         self.clock = clock
         pictures = RemoteLayerPictureRequests(clock: clock)
+        resizing = RemoteLayerPaneResizing(clock: clock)
         hangTimer = DemandTimer(owner: "remote-layer.hang-check", clock: clock)
         name = source?.displayName ?? RemoteLayerStrings.emptyTitle
         phase = source == nil ? .empty : (restored ? .paused : .starting)
@@ -127,7 +130,8 @@ public final class RemoteLayerPaneSession {
             return
         }
         pid = handle.pid
-        channel = RemoteLayerMainChannel(fd: handle.fd, label: "cmux.remote-layer.pane", onMessage: { [weak self] message in
+        let peek = resizing.started()
+        channel = RemoteLayerMainChannel(fd: handle.fd, label: "cmux.remote-layer.pane", peek: peek, onMessage: { [weak self] message in
             guard let self, self.generation == generation else { return }
             self.handle(message)
         }, onClose: { [weak self] reason in
@@ -176,6 +180,7 @@ public final class RemoteLayerPaneSession {
         }
         channel = nil
         pictures.failAll()
+        resizing.end()
         if pid > 0, let ending {
             // The helper got `quit`; one that ignores it has a moment, then is killed, even when the pane is gone by
             // then (the timer keeps itself until it fires). One that exited is reaped and never signalled.
@@ -215,14 +220,27 @@ public final class RemoteLayerPaneSession {
         return true
     }
 
-    /// Sends a state message (geometry, appearance, focus, activation).
+    /// Sends a state message (appearance, focus, activation).
     func sendState(_ message: RemoteLayerMessage) {
-        if case .geometry = message { pictures.forget() }
         guard helloSent else {
             sendHelloIfReady()
             return
         }
         channel?.send(message)
+    }
+
+    /// Sends the pane's new place and size. A new size of a running helper that takes fences goes with one, from
+    /// `source` (the pane's window context): the window's frame with that size then shows together with the helper's
+    /// picture of it (``RemoteLayerPaneFences``).
+    func sendGeometry(_ geometry: RemoteLayerMessage.Geometry, sizeChanged: Bool, fenceSource: @autoclosure () -> (any RemoteLayerFenceSource)?) {
+        pictures.forget()
+        guard helloSent, let channel else { return sendHelloIfReady() }
+        var geometry = geometry
+        if sizeChanged, phase == .running, contextID != 0, let fence = resizing.fence(from: fenceSource()) {
+            geometry.fence = fence
+            view.expectPicture(width: geometry.width, height: geometry.height, fence: fence)
+        }
+        channel.send(.geometry(geometry))
     }
 
     /// The first message, once the view knows its place and look.
@@ -253,6 +271,7 @@ public final class RemoteLayerPaneSession {
                 return
             }
             if !ready.name.isEmpty { name = ready.name }
+            resizing.ready(fenceService: ready.fenceService)
             onTitle?(tabTitle)
             view.showPhase(phase, name: name)
         case .context(let context):
@@ -264,6 +283,8 @@ public final class RemoteLayerPaneSession {
             ackedSeq = max(ackedSeq, ack.seq)
             if ackedSeq >= sentSeq { cancelHangCheck() }
             if phase == .notResponding { set(contextID == 0 ? .starting : .running) }
+        case .resized(let resized):
+            view.pictureResized(width: resized.width, height: resized.height, fence: resized.fence)
         case .cursor(let cursor):
             view.applyCursor(cursor)
         case .textState(let state):
@@ -316,6 +337,7 @@ public final class RemoteLayerPaneSession {
         cancelHangCheck()
         channel = nil
         pictures.failAll()
+        resizing.end()
         switch reason {
         case .protocolError(let detail):
             lastError = "the helper broke the protocol: \(detail)"
@@ -338,6 +360,7 @@ public final class RemoteLayerPaneSession {
         channel?.close()
         channel = nil
         pictures.failAll()
+        resizing.end()
         pid = 0
         ended(exit)
     }
@@ -364,34 +387,13 @@ public final class RemoteLayerPaneSession {
         case .notResponding: "not_responding"
         case .ended(let reason, let crashed): (crashed ? "crashed: " : "ended: ") + reason
         }
-        return ["phase": phaseText, "name": name, "title": tabTitle, "pid": Int(pid), "context_id": Int(contextID),
+        let state: [String: Any] = ["phase": phaseText, "name": name, "title": tabTitle, "pid": Int(pid), "context_id": Int(contextID),
                 "shown_context_id": Int(view.contextID), "starts": starts, "exits": exits, "error": lastError ?? "",
-                "sent_seq": Int(sentSeq), "acked_seq": Int(ackedSeq), "route": source?.route ?? "",
+                "sent_seq": Int(sentSeq), "acked_seq": Int(ackedSeq), "route": source?.route ?? "", "picture_pinned_top": view.pinsPictureTop,
                 "text_accepts": view.textState.accepts, "marked": view.hasMarkedText(),
                 "cursor": view.cursorName, "ax_nodes": view.accessibility.count, "focused": view.window?.firstResponder === view,
                 "size": [view.bounds.width, view.bounds.height], "scale": view.window?.backingScaleFactor ?? 0,
                 "dark": view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua]
-    }
-}
-
-/// One started helper's end: its exit watcher marks it, so a late kill never signals a pid the system reused.
-nonisolated final class RemoteLayerHelperEnding: Sendable {
-    let pid: pid_t
-    private let ended = Mutex(false)
-
-    init(pid: pid_t) {
-        self.pid = pid
-    }
-
-    func markEnded() {
-        ended.withLock { $0 = true }
-    }
-
-    /// SIGKILL, unless the helper already exited. The watcher marks the end right after it reaps the pid, so the
-    /// only gap is those few instructions; macOS hands out pids in increasing order, so the pid is not reused in it.
-    func killUnlessEnded() {
-        ended.withLock { ended in
-            if !ended, pid > 0 { Darwin.kill(pid, SIGKILL) }
-        }
+        return state.merging(resizing.report) { mine, _ in mine }
     }
 }

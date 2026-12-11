@@ -216,3 +216,25 @@ public nonisolated struct RemoteLayerHelperLauncher: RemoteLayerHelperLaunching 
         DispatchQueue.global(qos: .utility).async { reap(WNOHANG) }
     }
 }
+
+/// One started helper's end: its exit watcher marks it, so a late kill never signals a pid the system reused.
+nonisolated final class RemoteLayerHelperEnding: Sendable {
+    let pid: pid_t
+    private let ended = Mutex(false)
+
+    init(pid: pid_t) {
+        self.pid = pid
+    }
+
+    func markEnded() {
+        ended.withLock { $0 = true }
+    }
+
+    /// SIGKILL, unless the helper already exited. The watcher marks the end right after it reaps the pid, so the
+    /// only gap is those few instructions; macOS hands out pids in increasing order, so the pid is not reused in it.
+    func killUnlessEnded() {
+        ended.withLock { ended in
+            if !ended, pid > 0 { Darwin.kill(pid, SIGKILL) }
+        }
+    }
+}

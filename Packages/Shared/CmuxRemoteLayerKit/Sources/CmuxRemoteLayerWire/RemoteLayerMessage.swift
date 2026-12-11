@@ -30,6 +30,7 @@ public enum RemoteLayerMessage: Equatable, Sendable {
     case ready(Ready)
     case context(Context)
     case ack(Ack)
+    case resized(Resized)
     case cursor(Cursor)
     case textState(TextState)
     case dragReply(DragReply)
@@ -64,6 +65,7 @@ extension RemoteLayerMessage {
         case .ready: "ready"
         case .context: "context"
         case .ack: "ack"
+        case .resized: "resized"
         case .cursor: "cursor"
         case .textState: "textState"
         case .dragReply: "dragReply"
@@ -113,18 +115,31 @@ extension RemoteLayerMessage {
 
     /// The pane's content size in points, its bottom-left corner in screen points (AppKit's screen space) and the
     /// backing scale of its screen. The helper sizes its view to `width` x `height` and draws at `scale`.
+    ///
+    /// `fence` (optional) numbers a resize cmux holds on screen until the helper draws it: cmux sent a fence port with
+    /// that number to ``Ready/fenceService`` first, and its own frame with the pane's new size shows only together with
+    /// the helper's commit that carries the port (PROTOCOL.md, "Resizing in step").
     public struct Geometry: Codable, Equatable, Sendable {
         public var width: Double
         public var height: Double
         public var screenX: Double
         public var screenY: Double
         public var scale: Double
-        public init(width: Double, height: Double, screenX: Double, screenY: Double, scale: Double) {
+        public var fence: UInt64?
+        public init(width: Double, height: Double, screenX: Double, screenY: Double, scale: Double, fence: UInt64? = nil) {
             self.width = width
             self.height = height
             self.screenX = screenX
             self.screenY = screenY
             self.scale = scale
+            self.fence = fence
+        }
+
+        /// The same place and size, without a fence (what a pane compares to see whether anything changed).
+        public var unfenced: Geometry {
+            var copy = self
+            copy.fence = nil
+            return copy
         }
     }
 
@@ -396,15 +411,33 @@ extension RemoteLayerMessage {
 // MARK: - Payloads, helper -> cmux
 
 extension RemoteLayerMessage {
-    /// The helper is up: its protocol version, pid and a display name for the tab.
+    /// The helper is up: its protocol version, pid and a display name for the tab. `fenceService` (optional) is the
+    /// bootstrap name where the helper takes resize fences (``RemoteLayerFenceInbox``); without it cmux resizes the
+    /// pane without waiting for the helper.
     public struct Ready: Codable, Equatable, Sendable {
         public var version: Int
         public var pid: Int32
         public var name: String
-        public init(version: Int = remoteLayerProtocolVersion, pid: Int32, name: String) {
+        public var fenceService: String?
+        public init(version: Int = remoteLayerProtocolVersion, pid: Int32, name: String, fenceService: String? = nil) {
             self.version = version
             self.pid = pid
             self.name = name
+            self.fenceService = fenceService
+        }
+    }
+
+    /// The helper drew `geometry`: its view is `width` x `height` points in a commit already sent, with `fence` when the
+    /// geometry had one. cmux places a picture it has not got yet from these (top left stays put) and stops waiting
+    /// for a helper that answers fences late.
+    public struct Resized: Codable, Equatable, Sendable {
+        public var width: Double
+        public var height: Double
+        public var fence: UInt64?
+        public init(width: Double, height: Double, fence: UInt64? = nil) {
+            self.width = width
+            self.height = height
+            self.fence = fence
         }
     }
 

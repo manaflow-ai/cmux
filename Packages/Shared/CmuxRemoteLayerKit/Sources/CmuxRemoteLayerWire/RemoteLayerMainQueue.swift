@@ -7,11 +7,13 @@ import Dispatch
 public final class RemoteLayerMainChannel {
     private let channel: RemoteLayerChannel
 
-    /// Takes ownership of `fd` and starts reading; `onMessage` and `onClose` (once) run on the main actor.
+    /// Takes ownership of `fd` and starts reading; `onMessage` and `onClose` (once) run on the main actor. `peek`
+    /// sees each message first, off the main thread (``RemoteLayerChannel``).
     public init(fd: Int32, label: String,
+                peek: (@Sendable (RemoteLayerMessage) -> Void)? = nil,
                 onMessage: @escaping @MainActor (RemoteLayerMessage) -> Void,
                 onClose: @escaping @MainActor (RemoteLayerChannel.CloseReason) -> Void) {
-        channel = RemoteLayerChannel(fd: fd, queue: .main, label: label, onMessage: { message in
+        channel = RemoteLayerChannel(fd: fd, queue: .main, label: label, peek: peek, onMessage: { message in
             // main-proof: the channel delivers on the queue it was made with, the main queue (just above)
             MainActor.assumeIsolated { onMessage(message) }
         }, onClose: { reason in

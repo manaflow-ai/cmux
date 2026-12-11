@@ -39,9 +39,13 @@ public final class RemoteLayerChannel: @unchecked Sendable {
     private var framing = RemoteLayerFraming()  // touched on ioQueue only
     private let onMessage: @Sendable (RemoteLayerMessage) -> Void
     private let onClose: @Sendable (CloseReason) -> Void
+    private let peek: (@Sendable (RemoteLayerMessage) -> Void)?
 
-    /// Takes ownership of `fd` and starts reading. `queue` gets the messages and the close.
+    /// Takes ownership of `fd` and starts reading. `queue` gets the messages and the close. `peek` sees each message
+    /// as soon as it is read, on the channel's own queue, before `queue` gets it: for a reader that waits on `queue`'s
+    /// thread for a reply (a pane holding a resize for its helper).
     public init(fd: Int32, queue: DispatchQueue, label: String = "cmux.remote-layer.channel",
+                peek: (@Sendable (RemoteLayerMessage) -> Void)? = nil,
                 onMessage: @escaping @Sendable (RemoteLayerMessage) -> Void,
                 onClose: @escaping @Sendable (CloseReason) -> Void) {
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
@@ -53,6 +57,7 @@ public final class RemoteLayerChannel: @unchecked Sendable {
         deliveryQueue = queue
         self.onMessage = onMessage
         self.onClose = onClose
+        self.peek = peek
         readSource = DispatchSource.makeReadSource(fileDescriptor: fd, queue: ioQueue)
         writeSource = DispatchSource.makeWriteSource(fileDescriptor: fd, queue: ioQueue)
         readSource.setEventHandler { [weak self] in self?.readAvailable() }
@@ -158,6 +163,7 @@ public final class RemoteLayerChannel: @unchecked Sendable {
                 // The messages before a bad line are delivered, then the close: what arrives never depends on how
                 // the bytes were split into reads.
                 if !messages.isEmpty {
+                    if let peek { messages.forEach(peek) }
                     let onMessage = onMessage
                     let delivered = messages
                     deliveryQueue.async { delivered.forEach(onMessage) }

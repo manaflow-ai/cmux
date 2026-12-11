@@ -46,6 +46,7 @@ let everyCase: [RemoteLayerMessage] = {
         .error(M.ErrorReport(message: "something broke", fatal: true)),
         .snapshot(M.SnapshotRequest(id: 7)),
         .picture(M.Picture(id: 7, png: "iVBORw0KGgo=", scale: 2)),
+        .resized(M.Resized(width: 640.5, height: 480.25, fence: 9)),
     ]
 }()
 
@@ -72,7 +73,7 @@ struct RemoteLayerFramingTests {
     func fixtureCoversEveryCase() {
         let types = everyCase.map(\.type)
         #expect(Set(types).count == types.count)
-        #expect(types.count == 26)
+        #expect(types.count == 27)
     }
 
     @Test("encoded messages are one line ending in a newline")
@@ -99,7 +100,7 @@ struct RemoteLayerFramingTests {
     func everyTypeOnWire() throws {
         let expected = ["hello", "geometry", "appearance", "focus", "activation", "mouse", "scroll", "gesture", "key", "text",
                         "edit", "drag", "axAction", "ping", "quit", "ready", "context", "ack", "cursor", "textState",
-                        "dragReply", "axTree", "title", "error", "snapshot", "picture"]
+                        "dragReply", "axTree", "title", "error", "snapshot", "picture", "resized"]
         var wire: [String] = []
         for message in everyCase { wire.append(try #require(try jsonObject(message)["t"] as? String)) }
         #expect(wire == expected)
@@ -257,6 +258,25 @@ struct RemoteLayerFramingTests {
             #expect(message.inputSequence == expected[message.type], "\(message.type)")
         }
         #expect(RemoteLayerMessage.unknown("mouse").inputSequence == nil)
+    }
+
+    @Test("a fence rides on geometry, resized and ready as optional keys: absent when nil, and an older peer's message decodes")
+    func optionalFenceKeys() throws {
+        let fenced = M.Geometry(width: 300, height: 200, screenX: 10, screenY: 20, scale: 2, fence: 41)
+        #expect(try roundTrip(.geometry(fenced)) == [.geometry(fenced)])
+        #expect(try jsonObject(.geometry(fenced))["fence"] as? Int == 41)
+        #expect(fenced.unfenced == M.Geometry(width: 300, height: 200, screenX: 10, screenY: 20, scale: 2))
+        #expect(try jsonObject(.geometry(fenced.unfenced))["fence"] == nil)
+        var framing = RemoteLayerFraming()
+        let old = try framing.feed(Data(#"{"t":"geometry","width":1,"height":2,"screenX":3,"screenY":4,"scale":2}"#.utf8 + [0x0A]))
+        #expect(old == [.geometry(M.Geometry(width: 1, height: 2, screenX: 3, screenY: 4, scale: 2))])
+        let ready = M.Ready(pid: 7, name: "Picker", fenceService: "com.cmuxterm.remote-layer.fence.7.99")
+        #expect(try roundTrip(.ready(ready)) == [.ready(ready)])
+        #expect(try jsonObject(.ready(M.Ready(pid: 7, name: "Picker")))["fenceService"] == nil)
+        let unfencedResize = M.Resized(width: 1, height: 2)
+        #expect(try roundTrip(.resized(unfencedResize)) == [.resized(unfencedResize)])
+        #expect(try jsonObject(.resized(unfencedResize))["fence"] == nil)
+        #expect(M.Resized(width: 1, height: 2).fence == nil)
     }
 
     @Test("Hello and Ready default to the protocol version")

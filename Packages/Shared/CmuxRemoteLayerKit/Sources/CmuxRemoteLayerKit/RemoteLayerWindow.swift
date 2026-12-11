@@ -1,4 +1,5 @@
 import AppKit
+import CmuxRemoteLayerWire
 
 /// The helper's application. It is never the active app (it runs as an accessory and never takes focus from the
 /// person), but cmux is, so it reports cmux's activation: AppKit then gives a view a click without
@@ -39,20 +40,10 @@ final class RemoteLayerWindow: NSWindow {
     }
 
     /// The window's Core Animation context id: the root layer of its tree is what cmux shows. 0 before the window has
-    /// a layer tree. Read through the runtime: `-[CALayer context]` and `-[CAContext contextId]` are QuartzCore's
-    /// private API, the same pair Chromium and cmux's own browser hosting use (PROTOCOL.md, "The context").
+    /// a layer tree (PROTOCOL.md, "The context").
     var contextID: UInt32 {
-        guard var layer = contentView?.layer else { return 0 }
-        while let parent = layer.superlayer { layer = parent }
-        // crash-allow: `responds(to:)` is checked first; a missing SPI or key reads as no context (0), never a trap
-        let selector = NSSelectorFromString("context")
-        // crash-allow: checked with `responds(to:)` before the key is read
-        let idSelector = NSSelectorFromString("contextId")
-        guard layer.responds(to: selector), let context = layer.perform(selector)?.takeUnretainedValue() as? NSObject,
-              context.responds(to: idSelector) else { return 0 }
-        // crash-allow: the key was checked just above (`responds(to:)`), and the result is cast with `as?`
-        guard let id = context.value(forKey: "contextId") as? NSNumber else { return 0 }
-        return id.uint32Value
+        guard let layer = contentView?.layer else { return 0 }
+        return RemoteLayerCoreAnimationContext(layer: layer)?.id ?? 0
     }
 
     /// A window point from a pane point (points from the pane's top left).

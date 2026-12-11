@@ -4,6 +4,11 @@ import CmuxRemoteLayerKit
 // The sample any-content pane: every kind of input a pane forwards lands on a control here and is listed in the event
 // log, so a screenshot shows what arrived. It also misbehaves on request, for the pane's crash and hang states:
 //   --start-delay SECONDS   wait before connecting (the pane's loading state)
+//   --resize-markers        draw a magenta edge, a green top bar and a yellow bottom-right corner over the view, so a
+//                           recording of a resize shows frame by frame whether the picture fits the pane (with cmux's
+//                           `debug.remote_layer {op: "ring"}`)
+//   --draw-delay MS         take MS milliseconds more to lay out each new size, as a heavy app does (how a slow helper
+//                           paces a live resize, and how cmux stops waiting for one that falls too far behind)
 //   Crash / Hang / Quit     end the process with a signal / block its main thread / exit cleanly
 
 @main
@@ -20,7 +25,13 @@ enum SampleMain {
         let helper = RemoteLayerHelper(name: "Sample Helper", view: view)
         helper.onTheme = { view.apply($0) }
         helper.onFocus = { view.log($0 ? "focus: pane has the keyboard" : "focus: keyboard left the pane") }
-        helper.onResize = { view.log("resize: \(Int($0.width))x\(Int($0.height)) @\(view.window?.backingScaleFactor ?? 0)x") }
+        if arguments.contains("--resize-markers") { view.showResizeMarkers() }
+        let drawDelay = argument("--draw-delay").flatMap(Double.init) ?? 0
+        // One line per resize, once it settles: a line per frame of a live resize would scroll the log under the person.
+        helper.onResize = { size in
+            view.resized(to: size)
+            if drawDelay > 0 { Thread.sleep(forTimeInterval: drawDelay / 1000) }
+        }
         helper.onConnection = { view.log($0 ? "connected to cmux" : "pane closed") }
         view.onTitle = { helper.setTitle($0) }
         view.onContent = { helper.contentDidChange() }
@@ -110,6 +121,25 @@ final class SampleView: NSView, NSTextFieldDelegate {
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { false }
+
+    private var resizeSteps = 0
+
+    /// Logs a resize 0.3 seconds after the last one of a burst, with how many steps it took.
+    func resized(to size: NSSize) {
+        resizeSteps += 1
+        let steps = resizeSteps
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self, resizeSteps == steps else { return }  // a later resize came: it logs
+            log("resize: \(Int(size.width))x\(Int(size.height)) @\(window?.backingScaleFactor ?? 0)x (\(steps) step\(steps == 1 ? "" : "s"))")
+            resizeSteps = 0
+        }
+    }
+
+    func showResizeMarkers() {
+        let markers = ResizeMarkers(frame: bounds)
+        markers.autoresizingMask = [.width, .height]
+        addSubview(markers)
+    }
 
     /// A plain layout by hand: two columns over the log, with Crash, Hang and Quit alone in a row at the bottom, so every
     /// control stays inside the pane from about 360 x 360 up (a pane split in two included). Those three end the helper:
@@ -404,5 +434,23 @@ final class HoverZone: NSView {
 
     override func cursorUpdate(with event: NSEvent) {
         NSCursor.pointingHand.set()
+    }
+}
+
+/// The `--resize-markers` overlay: a magenta edge on the view's bounds, a green bar along its top and a yellow square
+/// at its bottom right. It takes no clicks.
+final class ResizeMarkers: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(srgbRed: 0, green: 0.85, blue: 0, alpha: 1).setFill()
+        NSRect(x: 0, y: 0, width: bounds.width, height: 30).fill()
+        NSColor(srgbRed: 1, green: 0.9, blue: 0, alpha: 1).setFill()
+        NSRect(x: bounds.width - 40, y: bounds.height - 40, width: 40, height: 40).fill()
+        NSColor(srgbRed: 1, green: 0, blue: 1, alpha: 1).setStroke()
+        let edge = NSBezierPath(rect: bounds.insetBy(dx: 3, dy: 3))
+        edge.lineWidth = 6
+        edge.stroke()
     }
 }

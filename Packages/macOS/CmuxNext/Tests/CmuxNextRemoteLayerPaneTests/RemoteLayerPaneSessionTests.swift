@@ -259,7 +259,7 @@ struct RemoteLayerPaneSessionTests {
         try await Self.until { lastRequest() != nil }
         helper.send(.picture(.init(id: try #require(lastRequest()), png: "not base64 png", scale: 1)))
         #expect(await broken == nil)
-        session.sendState(.geometry(try #require(session.view.hello()).geometry))  // a resize: the next one asks again
+        session.sendGeometry(try #require(session.view.hello()).geometry, sizeChanged: true, fenceSource: nil)  // a resize: the next one asks again
         // An answer for an id nobody asked: ignored; the asked one times out; its late answer changes nothing.
         async let timedOut = session.picture(timeout: .seconds(2))
         try await Self.until { (lastRequest() ?? 0) >= 2 }
@@ -294,7 +294,7 @@ struct RemoteLayerPaneSessionTests {
         #expect(await session.picture() != nil)
         #expect(requests().count == 1)
         // After a resize the old picture no longer fits: the helper is asked.
-        session.sendState(.geometry(try #require(session.view.hello()).geometry))
+        session.sendGeometry(try #require(session.view.hello()).geometry, sizeChanged: true, fenceSource: nil)
         async let third = session.picture()
         try await Self.until { requests().count == 2 }
         helper.send(.picture(.init(id: try #require(requests().last), png: Self.tinyPNG, scale: 1)))

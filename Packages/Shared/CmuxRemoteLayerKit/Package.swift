@@ -5,7 +5,8 @@ import PackageDescription
 // Any-content panes (PROTOCOL.md): a helper process draws an AppKit view into a Core Animation context, cmux shows
 // that context in a pane through a CALayerHost and forwards the pane's input to the helper over one socket.
 //
-//   CmuxRemoteLayerWire  the protocol: messages and their framing (Foundation only); cmux and helpers both use it
+//   CmuxRemoteLayerWire  the protocol: messages and their framing, and the resize fences' Mach path; cmux and
+//                        helpers both use it
 //   CmuxRemoteLayerKit   the helper's side: RemoteLayerHelper hosts an NSView, publishes its context and replays
 //                        cmux's input on it (keys, IME, mouse, scroll, gestures, drops, cursor, accessibility)
 //   cmux-remote-layer-sample  the sample helper every input and pane state is checked with

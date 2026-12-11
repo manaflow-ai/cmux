@@ -30,6 +30,17 @@ public final class RemoteLayerPaneView: NSView {
 
     private let root = CALayer()
     private var remote: CALayer?
+    /// The size of the picture the helper last drew (``RemoteLayerMessage/Resized``), or of the one it is about to draw
+    /// in step with a fenced resize. Its top-left corner sits at the pane's top left whatever its size, so a picture of
+    /// the old size, while the helper catches up, keeps the view's content where it was instead of moving it.
+    private var pictureSize: CGSize?
+    /// The fenced resize whose picture ``pictureSize`` already expects: older pictures the helper reports are not placed.
+    private var awaitedFence: UInt64?
+    /// Off only for a comparison (`debug.remote_layer {op: "resize"}` in DEV builds): the picture's bottom at the pane's
+    /// bottom, as before, so a picture of the old size moves the view's content up or down while the helper catches up.
+    var pinsPictureTop = true {
+        didSet { placePicture() }
+    }
     private let status = RemoteLayerStatusView()
     private var lastGeometry: RemoteLayerMessage.Geometry?
     private var lastAppearance: RemoteLayerMessage.Appearance?
@@ -76,15 +87,51 @@ public final class RemoteLayerPaneView: NSView {
             let host = CALayerHost()
             host.contextId = id
             host.anchorPoint = .zero
-            host.position = .zero
             host.actions = Self.noActions
             root.insertSublayer(host, at: 0)
             remote = host
             contextID = id
+            placePicture()
         }
         CATransaction.commit()
         // A gone helper's elements go with its picture; a new context keeps them until the helper sends its tree.
-        if id == 0 { accessibility.update([], in: self) }
+        if id == 0 {
+            accessibility.update([], in: self)
+            pictureSize = nil
+            awaitedFence = nil
+        }
+    }
+
+    /// The hosted picture's origin (the layer's bottom left, in this unflipped view): its top at the pane's top.
+    private func placePicture() {
+        guard let remote else { return }
+        let height = pictureSize?.height ?? bounds.height
+        remote.position = CGPoint(x: 0, y: pinsPictureTop ? bounds.height - height : 0)
+    }
+
+    /// Where the hosted picture's bottom-left corner sits in the pane (nil: no picture).
+    var picturePosition: CGPoint? { remote?.position }
+
+    /// The helper drew a picture of this size (for fenced resize `fence`, if any).
+    func pictureResized(width: Double, height: Double, fence: UInt64?) {
+        if let awaitedFence {
+            // A picture from before the fenced resize this pane already placed for: it is not the one on screen next.
+            guard let fence, fence >= awaitedFence else { return }
+            self.awaitedFence = nil
+        }
+        pictureSize = CGSize(width: width, height: height)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        placePicture()
+        CATransaction.commit()
+    }
+
+    /// Fenced resize `fence`: the helper's picture of this size shows in the same frame as the pane's, so it is placed
+    /// for it now.
+    func expectPicture(width: Double, height: Double, fence: UInt64) {
+        pictureSize = CGSize(width: width, height: height)
+        awaitedFence = fence
+        placePicture()
     }
 
     func showPhase(_ phase: RemoteLayerPaneSession.Phase, name: String) {
@@ -138,8 +185,10 @@ public final class RemoteLayerPaneView: NSView {
     /// input event, since what the helper shows outside its pane (a menu, the input method's candidates) opens on input.
     func reportGeometry() {
         guard let geometry = currentGeometry(), geometry != lastGeometry else { return }
+        let sizeChanged = geometry.width != lastGeometry?.width || geometry.height != lastGeometry?.height
         lastGeometry = geometry
-        session?.sendState(.geometry(geometry))
+        let root = root
+        session?.sendGeometry(geometry, sizeChanged: sizeChanged, fenceSource: RemoteLayerCoreAnimationContext(layer: root))
     }
 
     func reportActivation() {
@@ -152,11 +201,13 @@ public final class RemoteLayerPaneView: NSView {
     public override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         reportGeometry()
+        placePicture()
     }
 
     public override func layout() {
         super.layout()
         reportGeometry()
+        placePicture()
     }
 
     public override func viewDidMoveToWindow() {
