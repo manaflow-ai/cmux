@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Deterministic tests for advisory compiler graph replay."""
+import hashlib
 import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 import unittest
 
@@ -63,6 +68,53 @@ class ReplayTests(unittest.TestCase):
                      [row("a", ["a"], seconds=float("nan"))]):
             with self.subTest(rows=rows), self.assertRaises(ValueError):
                 mod.replay(rows, set())
+
+    def test_calibration_scores_only_known_comparable_units(self):
+        r = mod.replay(self.rows, {"$ROOT/app"}, verdicts={"app": "hit", "core": "miss", "new": "miss"})
+        c = r["calibration"]
+        self.assertEqual(c["candidate_miss"], {"units": 1, "prior_compile_seconds": 4})
+        self.assertEqual(c["affected_hit"], {"units": 1, "prior_compile_seconds": 10})
+        self.assertEqual((c["observed_captured_units"], c["unobserved_captured_units"],
+                          c["new_observed_units"], c["scored_units"], c["agreement_fraction"]), (2, 1, 1, 2, 0))
+
+    def test_calibration_does_not_score_uncertainty_as_success(self):
+        r = mod.replay(self.rows, {"$ROOT/Cargo.toml"}, verdicts={"app": "hit", "core": "miss", "independent": "unknown"})
+        c = r["calibration"]
+        self.assertEqual(c["unproven_hit"]["units"], 1)
+        self.assertEqual(c["unproven_miss"]["units"], 1)
+        self.assertEqual(c["scored_units"], 0)
+        self.assertIsNone(c["agreement_fraction"])
+
+    def test_calibration_correct_predictions(self):
+        r = mod.replay(self.rows, {"$ROOT/core"}, verdicts={"app": "miss", "core": "miss", "independent": "hit"})
+        c = r["calibration"]
+        self.assertEqual(c["agreement_fraction"], 1)
+        self.assertEqual(c["affected_miss"]["prior_compile_seconds"], 14)
+        self.assertEqual(c["candidate_hit"]["prior_compile_seconds"], 2)
+        with self.assertRaises(ValueError):
+            mod.replay(self.rows, set(), verdicts={"app": "probably hit"})
+
+    def test_cli_observation_scope_binds_trace_and_scenario(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            trace = Path(tmp) / "trace.jsonl"
+            trace.write_text("".join(json.dumps(r) + "\n" for r in self.rows))
+            obs = Path(tmp) / "observed.json"
+            data = {"trace_sha256": hashlib.sha256(trace.read_bytes()).hexdigest(),
+                    "changes": ["$ROOT/app"], "graph_changed": False, "toolchain_changed": False,
+                    "verdicts": {"app": "miss", "core": "hit"}}
+            obs.write_text(json.dumps(data))
+            command = [sys.executable, str(Path(mod.__file__)), str(trace), "--observations", str(obs),
+                       "--changed", "$ROOT/app"]
+            result = subprocess.run(command, capture_output=True, text=True, check=True)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["trace_sha256"], data["trace_sha256"])
+            self.assertEqual(report["calibration"]["agreement_fraction"], 1)
+            for override in ({"trace_sha256": "wrong"}, {"changes": []}, {"toolchain_changed": True},
+                             {"graph_changed": True}, {"verdicts": {"app": "bad"}}):
+                obs.write_text(json.dumps({**data, **override}))
+                result = subprocess.run(command, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
 
     def test_large_graph_does_not_need_recursion(self):
         rows = [row(str(i), [str(i)], ["out/" + str(i - 1)] if i else []) for i in range(2500)]

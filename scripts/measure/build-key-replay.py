@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
+import hashlib
 import json
 import math
 import sys
 from pathlib import Path
 
 
-def replay(records, changes, *, graph_changed=False, toolchain_changed=False):
+def replay(records, changes, *, graph_changed=False, toolchain_changed=False, verdicts=None):
     units = {}
     producers = {}
     consumers = {}
@@ -88,9 +89,49 @@ def replay(records, changes, *, graph_changed=False, toolchain_changed=False):
     def totals(group):
         return {"units": len(group), "prior_compile_seconds": round(sum(units[u][2] for u in group), 3)}
 
-    return {"advisory_only": True, "captured_units": len(units), "unmapped_changes": len(unmapped),
-            "affected": totals(affected), "unproven": totals(uncertain),
-            "candidate_reuse": totals(candidates)}
+    result = {"advisory_only": True, "captured_units": len(units), "unmapped_changes": len(unmapped),
+              "affected": totals(affected), "unproven": totals(uncertain),
+              "candidate_reuse": totals(candidates)}
+    if verdicts is not None:
+        if not isinstance(verdicts, dict) or any(v not in ("hit", "miss", "unknown") for v in verdicts.values()):
+            raise ValueError("invalid observed cache verdicts")
+        known = units.keys() & {u for u, v in verdicts.items() if v != "unknown"}
+        hits = {u for u in known if verdicts[u] == "hit"}
+        misses = known - hits
+        correct = (candidates & hits) | (affected & misses)
+        scored = known - uncertain
+        # Sum previous compile durations for comparable units. These are work
+        # estimates, not wall-clock savings or actual cache retrieval latency.
+        result["calibration"] = {
+            "observed_captured_units": len(known),
+            "unobserved_captured_units": len(units.keys() - known),
+            "new_observed_units": len(verdicts.keys() - units.keys()),
+            "scored_units": len(scored),
+            "agreement_fraction": len(correct) / len(scored) if scored else None,
+            "candidate_hit": totals(candidates & hits),
+            "candidate_miss": totals(candidates & misses),
+            "affected_hit": totals(affected & hits),
+            "affected_miss": totals(affected & misses),
+            "unproven_hit": totals(uncertain & hits),
+            "unproven_miss": totals(uncertain & misses),
+        }
+    return result
+
+
+def observed_verdicts(path, changes, graph_changed, toolchain_changed):
+    """Accept explicit hit/miss observations for the same replay scenario.
+
+    The collector supplies actual cache outcomes, not a second modeled key.
+    Scope checks prevent accidental comparison against a different experiment.
+    """
+    data = json.loads(path.read_text())
+    if (not isinstance(data, dict) or not isinstance(data.get("trace_sha256"), str)
+            or data.get("changes") != sorted(changes)
+            or data.get("graph_changed") is not graph_changed
+            or data.get("toolchain_changed") is not toolchain_changed
+            or not isinstance(data.get("verdicts"), dict)):
+        raise ValueError("observation scope does not match replay")
+    return data["trace_sha256"], data["verdicts"]
 
 
 def main():
@@ -100,6 +141,7 @@ def main():
     parser.add_argument("--changes-json", type=Path, help="JSON array of normalized changed paths")
     parser.add_argument("--graph-changed", action="store_true", help="manifest, features, or unknown graph changes")
     parser.add_argument("--toolchain-changed", action="store_true", help="invalidate all captured units")
+    parser.add_argument("--observations", type=Path, help="scope-bound JSON of actual per-unit hit/miss/unknown verdicts")
     args = parser.parse_args()
     try:
         changes = set(args.changed)
@@ -108,9 +150,22 @@ def main():
             if not isinstance(extra, list) or not all(isinstance(p, str) for p in extra):
                 raise ValueError("changes JSON must contain a list of paths")
             changes.update(extra)
-        with args.trace.open() as f:
-            result = replay((json.loads(line) for line in f if line.strip()), changes,
-                            graph_changed=args.graph_changed, toolchain_changed=args.toolchain_changed)
+        expected_digest, verdicts = (observed_verdicts(args.observations, changes, args.graph_changed,
+                                                        args.toolchain_changed) if args.observations else (None, None))
+        digest = hashlib.sha256()
+        with args.trace.open("rb") as f:
+            def records():
+                for line in f:
+                    digest.update(line)
+                    if line.strip():
+                        yield json.loads(line)
+
+            result = replay(records(), changes, graph_changed=args.graph_changed,
+                            toolchain_changed=args.toolchain_changed, verdicts=verdicts)
+        trace_digest = digest.hexdigest()
+        if expected_digest is not None and expected_digest != trace_digest:
+            raise ValueError("observation trace digest does not match")
+        result["trace_sha256"] = trace_digest
         print(json.dumps(result, indent=2))
     except (OSError, ValueError, KeyError, TypeError):
         # Inputs can contain environment values. Avoid echoing malformed rows.
