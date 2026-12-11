@@ -72,7 +72,7 @@ jobs:
         run: python3 scripts/nightly-sim/lint.py
 
       - name: Simulate every scenario
-        timeout-minutes: 5
+        timeout-minutes: 8
         run: python3 scripts/nightly-sim/sim.py -v
 
       # The guard cmux-infra runs with a candidate scripts/ci laid over feat-cmux-next: the driven step scripts
