@@ -5,7 +5,7 @@ use super::*;
 /// A hub with one open chat on the stand-in agent, its store in memory.
 async fn chat() -> (Arc<Hub>, Arc<Session>) {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Memory;
@@ -248,6 +248,20 @@ async fn lifting_the_fleet_hold_thaws_its_chats_in_thaw_order() {
     assert_eq!(thaws(&hub, &released), 0, "a chat released on its own was thawed again");
     assert_eq!(thaws(&hub, &coord), 1);
     assert_eq!(thaws(&hub, &lane), 1);
+}
+
+/// A read of a fleet hold past its `until` says `on: false` (what `--status` prints), so a reader of the
+/// JSON never refuses on a lapsed hold.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_read_of_an_expired_fleet_hold_says_off() {
+    let (hub, _s) = chat().await;
+    let dir = tempfile::tempdir().unwrap();
+    hub.fleet_hold.lock().unwrap().path = Some(dir.path().join(FILE));
+    hub.set_fleet_hold(&json!({"on": true, "by": "c", "forMs": 1, "allow": ["x"]})).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    assert_eq!(hub.set_fleet_hold(&json!({})).unwrap()["fleetHold"]["on"], false);
+    hub.set_fleet_hold(&json!({"on": true, "by": "c", "forMs": 60000})).unwrap();
+    assert_eq!(hub.set_fleet_hold(&json!({})).unwrap()["fleetHold"]["on"], true);
 }
 
 /// A fleet hold thaws at its `until` by itself: the thaw task, not a lane's action.

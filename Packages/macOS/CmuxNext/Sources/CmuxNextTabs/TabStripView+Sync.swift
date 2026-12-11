@@ -220,15 +220,32 @@ extension TabStripView {
     /// whatever order this sync meets them in. When none left of it stays, the strip's first tab (closing
     /// too, it keeps its x); `.some(nil)` for the first tab itself; nil when it is not shown. A tab handed
     /// to a successor in this sync stays as that successor (`successor`: old to new).
+    ///
+    /// The first tab of an open group stays on the group's chip while another member keeps the chip there
+    /// (Chrome: the group's header keeps its place and the tab shrinks at its edge). On the tab before
+    /// the chip it would slide under the chip and leave the chip's width empty behind itself.
     private func closingAnchor(of id: TabID, staying: Set<TabID>, successor: [TabID: TabID]) -> TabID?? {
         guard let index = displayed.firstIndex(where: { $0.id == id }) else { return nil }
-        guard index > 0 else { return .some(nil) }
         let left = displayed[..<index]
+        if !displayed[index].isPinned, let group = displayed[index].groupID, groups.byID[group]?.isCollapsed == false {
+            func member(_ item: TabItem) -> Bool {
+                item.groupID == group && !item.isPinned && (staying.contains(item.id) || successor[item.id] != nil)
+            }
+            if !left.contains(where: member), displayed[(index + 1)...].contains(where: member) { return .some(.groupChip(group)) }
+        }
+        guard index > 0 else { return .some(nil) }
         for item in left.reversed() {
             if staying.contains(item.id) { return .some(item.id) }
             if let next = successor[item.id] { return .some(next) }
         }
         return .some(left.first?.id)
+    }
+
+    /// What stands between a closing tab and the slot it stays on (``pinClosingTabs()``): the pinned tabs' gap
+    /// after the last pinned tab, when the closing tab is not pinned. Its place at rest is past that gap; on
+    /// the pinned tab's own edge it would slide over the divider as it shrinks.
+    func closingGap(after slot: TabLayoutSlot, of id: TabID) -> CGFloat {
+        slot.isPinned && cells[id]?.item.isPinned == false ? metrics.pinnedGroupGap : 0
     }
 
     /// Creates the layers for a new tab and returns its id.
@@ -272,9 +289,7 @@ extension TabStripView {
                 setHoveredChip(nil)
             }
         }
-        if let shown = groupEditor.shownGroupID {
-            if let group = groups.byID[shown] { groupEditor.update(group: group) } else { groupEditor.hide() }
-        }
+        groupEditor.sync(in: self)
     }
 
     func removeTab(_ id: TabID) {

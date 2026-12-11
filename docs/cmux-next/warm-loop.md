@@ -20,7 +20,7 @@ a fleet Mac, so a change is a patch, a daemon swap or an incremental build of wh
 scripts/cmux-next/loop setup HOST [--branch B] [--slot a] [--cores 6]   # once per slot; idempotent
 scripts/cmux-next/loop push                    # HEAD + uncommitted and untracked files
 scripts/cmux-next/loop push lane/foo           # that branch's tip (local ref, else origin's)
-scripts/cmux-next/loop status --json           # every slot: branch, sha, busy, last timing
+scripts/cmux-next/loop status --json           # every slot plus host CPU/load ratio, RAM and disk capacity
 scripts/cmux-next/loop pick --branch B --json  # the slot push would take
 scripts/cmux-next/loop health [--slot HOST/a]
 scripts/cmux-next/loop lease --branch B --holder LANE --ttl 3600 --json   # a dev build of B, yours until released
@@ -50,8 +50,17 @@ It prints seconds per phase and the side instance's health (`side-instance.sh cl
 ```json
 {"slot": "a", "host": "cmux35", "sha": "...", "rung": "swift-live", "ok": true,
  "phases": {"pick": 0.0, "send": 1.2, "checkout": 0.4, "patch": 6.1, "health": 0.3},
- "total_s": 9.4, "cas": null, "health": {"ok": true, "detail": "PONG", "seconds": 0.3}}
+ "total_s": 9.4, "cas": null, "health": {"ok": true, "detail": "PONG", "seconds": 0.3},
+ "capacity": {"cpu": {"load": [2.0, 1.8, 1.6], "cores": 8, "load_ratio": 0.25,
+   "start_below_ratio": 0.5, "startable": true},
+   "ram": {"total_gb": 32.0, "available_gb": 18.4}},
+ "disk": {"free_gb": 91.2, "floor_gb": 60, "low": false}}
 ```
+
+`capacity.cpu.load_ratio` is the one-minute load divided by the host's logical core count. `startable` uses the
+same 0.5 ratio threshold as build admission, so `pick` and a remote build make the same decision. `capacity.ram`
+comes from the host's page counters and is `null` when the platform does not expose them. The top-level `load` and
+`cores` fields remain for older callers; each flattened slot also carries its host's `capacity` and `disk` values.
 
 Exit 0 when the app answers after the change, 1 otherwise (`error` says why; `fallback` says why a
 cheaper rung was not taken).
@@ -126,11 +135,11 @@ A slot is `~/Projects/cmux-warm/slot-NAME` (the checkout) and `~/Library/Caches/
 `xcodebuild.log` patches compile from, `bin/xcodebuild`, `snapshots/`) on the slot's Mac, owned by the
 ssh user, whose GUI login session runs the side instance `warm-NAME`. `state.json` is what `status`
 returns: `branch`, `sha` (checked out), `built_sha` (what the app was built from), `patched`, `busy`,
-`owner`, `last` (`rung`, `phases`, `total_s`, `ok`), `health`, `cores`, `daemons` (`artifact` or
-`local`), `cas`.
+`owner`, `last` (`rung`, `phases`, `total_s`, `ok`), `health`, `cores`, `capacity`, `disk`, `daemons`
+(`artifact` or `local`), `cas`.
 
 Which hosts: `--host`, else `LOOP_HOSTS` (comma separated), else `~/.config/cmux-loop/hosts`, else
-cmux35. `pick` prefers a free slot, then one already on the branch, then the least loaded Mac.
+cmux35. `pick` prefers a free slot, then one already on the branch, then the lowest CPU load ratio.
 
 ## Sharing work between slots and builds
 
@@ -171,6 +180,12 @@ Builds run under `nice -n 10` (`LOOP_BACKGROUND=1` adds `taskpolicy -b`), xcodeb
 cargo with `-j` set to the slot's `--cores` (default 6). The side instance opens `--parked` on the
 slot user's own GUI session, never the person's screens.
 
+A Mac under glaeda's host reservation marker (`/Users/Shared/cmux-build-fleet/reservation.json`,
+`glaeda-reservation/v1`, written by `glaeda-mini-fleet reserve` or a fleet lease) starts no build no one waits on:
+keep-warm and the after-release move to the base skip it, and `prebuild` (or `push --owner prebuild`) exits 7. A
+lease and a person's push still build. A marker that cannot be read counts as held, as in the build fleet's reader.
+Keep-warm still frees idle or lapsed leases and quits unused apps there.
+
 ## Measured
 
 On the first slot's Mac, a 15-core fleet Mac (24 GB) that also runs CI, on 2026-12-08. Its 1-minute load ran
@@ -202,5 +217,32 @@ most moves and a rebuild every few minutes, so the slot follows the newest publi
 every 10 minutes while the slot is idle. An incremental rebuild at rest is about 5 minutes, so an idle slot trails
 latest-ish by at most about 15 minutes and costs no cargo.
 
-**Lease-to-first-pixel and edit-to-pixel (Swift, web):** not measured yet. The slot's Mac was reserved for another
-lane mid-run (the fleet's owner-only hosts), so `lease` and `push` could not run there.
+**Lease and edit, the second slot** (2026-12-09 04:05-04:27Z; a 30-core fleet Mac shared with CI runners, 1-minute load
+18 to 40; the slot capped at 8 jobs). One harness for every row: a lane checkout on the slot's Mac pushes a lane
+commit, then `loop lease --sha`, `loop push --lease` and `loop release` from that checkout; the seconds are the
+JSON's own `total_s` and phases.
+
+| step | rung | seconds | what ran |
+|---|---|---|---|
+| rebuild to the tip plus #77939 (702 files changed since the slot's build) | rebuild | 286 | build 257, relaunch 26, health ok |
+| `lease` at a lane commit with one Swift edit, Debug slot | rebuild | 550 | build 500, relaunch 48; the app's `CMUXCommit` is the leased sha (`shows_sha`) |
+| one more Swift edit, `push --lease` | rebuild | 111 | build 82, relaunch 23 (a Debug slot has no live code build to patch) |
+| one web edit (`webviews/src`), `push --lease` | web-live | 2.8 | the slot's webviews dev server, no build |
+| `release` | | 0.2 | the slot then moves back to latest-ish in the background |
+
+Before, an agent's DEV build of a change was a fleet build: #56112's `dev-build-try` run (its `live.jsonl` row,
+2026-11-25, outcome `built`, source `fleet-build`) took 39 min from job creation to the bundle
+(13:26:28Z to 14:05:40Z), then the fetch and the in-place install. So a lane's first look at its change drops from about 40 min to about 9 min on a cold-ish Debug slot under load, and each further
+web edit from a new fleet build to 3 s and each Swift edit to under 2 min.
+
+Not measured yet: Swift edit-to-pixel on the `swift-live` rung (it needs the slot built with `--build live`; the
+slot was leased to another lane before that build ran), and the first pixel as a picture: the slot's app (bundle
+`com.cmuxterm.app.debug.warm.a.side-warm-a-*`) has no Screen Recording grant on that Mac, and the fleet grant script
+refuses an ad hoc signed bundle (no Developer ID requirement to key the grant on). Proof of the pixel is the app's
+own health answer and its `CMUXCommit`.
+
+**Two slot-side causes fixed live and here.** keep-warm, `remote` and the web server ran with a PATH that had no
+node, so every rebuild on the second slot failed "the webviews app build needs node 22.18 or newer on PATH (found: none)";
+the fleet toolchain store's bin now comes first. And one slot Mac that ssh could not reach made `status` and
+`lease` raise for the whole pool, so `warm-slot status` read every slot "unreachable" from an agent Mac; that host is now
+reported and skipped.

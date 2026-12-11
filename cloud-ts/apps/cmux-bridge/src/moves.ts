@@ -4,7 +4,7 @@ import type { CloudClient } from "@cloud-ts/client";
 import { CloudError } from "@cloud-ts/client";
 import type { AgentKind, MachineSize, ThreadInfo } from "@cloud-ts/protocol";
 import type { ModelCredentials } from "@cloud-ts/protocol/ext/model-route";
-import { type BringBackResult, type MoveStep, MoveError, type MovePolicy, bringBack, checkpoint, moveToCloud, presence, registerChat, setPolicy } from "../../../packages/client/src/move.ts";
+import { type BringBackResult, type MoveChat, type MoveStep, MoveError, type MovePolicy, bringBack, checkpoint, moveToCloud, presence, registerChat, setPolicy } from "../../../packages/client/src/move.ts";
 import type { LocalChats } from "./acpmux.ts";
 
 // Move to Cloud, Bring Back and AutoCloud for cmux chats, on Cloud v2.
@@ -191,8 +191,8 @@ export async function toCloud(d: MoveDeps, sessionId: string, o: { policy?: Move
  * the local harness resumes the session. A folder that changed here refuses (`conflict`, with
  * the files) unless `force`, which keeps the old state under a backup ref.
  */
-export async function comeBack(d: MoveDeps, entry: MoveEntry, o: { force?: boolean; interrupt?: boolean } = {}): Promise<{ entry: MoveEntry; result: BringBackResult }> {
-  const result = await bringBack(d.client, entry.chatId, { cwd: entry.cwd, home: d.home, force: o.force, interrupt: o.interrupt, step: d.step });
+export async function comeBack(d: MoveDeps, entry: MoveEntry, o: { force?: boolean; interrupt?: boolean; chat?: MoveChat } = {}): Promise<{ entry: MoveEntry; result: BringBackResult }> {
+  const result = await bringBack(d.client, entry.chatId, { cwd: entry.cwd, home: d.home, force: o.force, interrupt: o.interrupt, step: d.step, ...(o.chat ? { chat: o.chat } : {}) });
   const next = d.registry.put({ ...entry, place: "local", policy: result.chat.policy });
   // The local harness loads its session again, now with the turns made in Cloud.
   if (entry.local) await runStep(d, "local_resume", () => d.local.resume(entry.local!)).catch((e) => d.log?.(`resume ${entry.local}: ${(e as Error).message}`));
@@ -255,9 +255,14 @@ export async function place(d: MoveDeps, target: string, on: "local" | "cloud" |
   }
   if (on === "local") {
     if (!entry) throw new Error("this chat has not been in Cloud");
-    if (entry.policy !== "here") entry = d.registry.put({ ...entry, policy: (await setPolicy(d.client, entry.chatId, "here")).chat.policy });
+    // The policy call answers the chat as a read would: the bring back starts from it, one round trip fewer.
+    let chat: MoveChat | undefined;
+    if (entry.policy !== "here") {
+      chat = (await runStep(d, "set_policy", () => setPolicy(d.client, entry!.chatId, "here"))).chat;
+      entry = d.registry.put({ ...entry, policy: chat.policy });
+    }
     if (entry.place === "local") return out("already", entry);
-    const back = await comeBack(d, entry, o);
+    const back = await comeBack(d, entry, { ...o, ...(chat ? { chat } : {}) });
     return out("moved", back.entry, { backupRef: back.result.backupRef });
   }
   // auto: here while this computer is awake, in Cloud while it is away.

@@ -23,6 +23,11 @@ import Testing
 /// is asked ahead as a split's turn asks it. No layout follows, so a first picture of the size asked ahead would stay.
 /// The two splits themselves, with a split's wait off and on, are counted on a built app (the per-frame trace of
 /// `debug.motion`), not here: the wait's length is read once per process.
+///
+/// The terminal's first frame is drawn and shown on Ghostty's own threads, so on a loaded Mac it can show before the
+/// turn here asks the next size (2 runs of 4 on a test Mac, 2026-12-08, stopped at a set-up line that required the
+/// other order). The row judges whichever order ran, by the same rule: a terminal that already shows a frame keeps it
+/// for its commit, so its picture has its layer's size then too. A failure's message says which order ran.
 @MainActor @Suite(.serialized, .closesItsWindows, .timeLimit(.minutes(1)),
                   .enabled(if: ["CMUX_TEST_REQUIRE_GUI", "CMUX_CI_DISPLAY_ROUTED"].contains { ProcessInfo.processInfo.environment[$0] == "1" }))
 struct TerminalFirstPictureFitsItsLayerTests {
@@ -35,7 +40,8 @@ struct TerminalFirstPictureFitsItsLayerTests {
         defer { rig.close() }
         await Frames.settle(rig)
 
-        // A new terminal in p2's pane, as a split's new pane gets one: nothing of it shows in this turn.
+        // A new terminal in p2's pane, as a split's new pane gets one: nothing of it shows in this turn, unless its
+        // first frame came while the turn ran (`shownFirst`).
         let io = ScriptedTerminalIO()
         defer { io.finish() }
         let session = TerminalSession(io: io)
@@ -46,8 +52,7 @@ struct TerminalFirstPictureFitsItsLayerTests {
         content.layoutSubtreeIfNeeded() // sync-layout: the attach's own layout pass
         let host = session.view
         try #require(terminal.bounds.width >= 40 && terminal.bounds.height >= 40, "SETUP: the new terminal has no size (\(terminal.bounds.size))")
-        try #require(terminal.presentedFrame == nil && terminal.hostFrame(present: false) == GHOSTTY_HOST_FRAME_NONE,
-                     "SETUP: the new terminal shows a frame before its first commit")
+        let shownFirst = terminal.presentedFrame != nil || terminal.hostFrame(present: false) != GHOSTTY_HOST_FRAME_NONE
 
         // The same turn: half its pane's height is asked ahead, as the second split's turn asks it.
         let next = CGSize(width: host.bounds.width, height: (host.bounds.height / 2).rounded())
@@ -69,6 +74,6 @@ struct TerminalFirstPictureFitsItsLayerTests {
         }
         try #require(pictures > 0, "the new terminal showed no frame in 10 s")
         #expect(wrong.isEmpty,
-                "the new terminal's picture had another size than its layer in \(wrong.count) of \(pictures) commits (commit: picture, layer): \(wrong.prefix(6))")
+                "the new terminal's picture had another size than its layer in \(wrong.count) of \(pictures) commits (commit: picture, layer): \(wrong.prefix(6)); its first frame \(shownFirst ? "showed before" : "had not shown when") its next size was asked")
     }
 }
