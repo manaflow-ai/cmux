@@ -96,7 +96,6 @@ describe("the Updated card's changes", () => {
     const { UpdatedCard } = await import("../src/pages/changelog/UpdateSurfaces");
     const { createStrings } = await import("../src/pages/shared/i18n");
     const table = (await import("../src/pages/changelog/generated/strings.json")).default;
-    const sizes: number[] = [];
     // Held open, as a full rest on the card would hold it: the shipped look keeps the list in place.
     const host = await mount(
       <UpdatedCard
@@ -107,7 +106,6 @@ describe("the Updated card's changes", () => {
         decoration={null}
         hostPointer={true}
         previewOpen={true}
-        onPreviewSize={(height: number) => sizes.push(height)}
       />,
     );
     expect(host.querySelector(".wn-card")?.getAttribute("data-preview")).toBe("open");
@@ -119,7 +117,7 @@ describe("the Updated card's changes", () => {
       "Tabs keep their scroll position",
     ]);
     expect(host.querySelector(".wn-preview-detail")?.textContent).toBe("Agents can drive apps on your Mac.");
-    expect(sizes.filter((height) => height > 0)).toEqual([120]);
+    expect(host.querySelector(".wn-card")?.getAttribute("style")).toContain("--wn-preview-h: 120px");
   });
 
   test("the popover shows the short build and copies the full version", async () => {
