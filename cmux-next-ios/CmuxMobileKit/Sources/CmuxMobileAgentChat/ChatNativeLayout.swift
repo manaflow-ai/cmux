@@ -22,6 +22,11 @@ struct ChatNativeLayout: @unchecked Sendable {
         var frame: CGRect
         /// A markdown heading: VoiceOver reads it as a heading (rotor navigation).
         var isHeader = false
+        /// The first piece of a run cut into several labels (`ChatTallText`): the whole run's
+        /// text, which assistive technologies read once, here.
+        var spoken: String?
+        /// A later piece of a cut run: it continues the text before it and is not read on its own.
+        var continues = false
     }
 
     struct Symbol {
@@ -98,6 +103,9 @@ struct ChatNativeLayout: @unchecked Sendable {
         var body: NSAttributedString
         /// The code's own size (wider than the card when lines do not wrap).
         var bodySize: CGSize
+        /// Code taller than one label draws (`ChatTallText`): its lines in pieces, each with its
+        /// frame in the card's scroll area. Empty: `body` is drawn whole.
+        var bodyPieces: [Text] = []
         var lineCount: Int
         /// The card is cut to its cap with "Show all N lines".
         var capped: Bool
@@ -125,6 +133,12 @@ struct ChatNativeLayout: @unchecked Sendable {
 
     /// nil: the row stays SwiftUI (math needs the web renderer).
     static func make(_ kind: ChatRow.Kind, id: String, expanded: Bool, environment: ChatNativeEnvironment) -> ChatNativeLayout? {
+        // No label is given more text than it draws: a very tall run is cut at line ends.
+        makeWhole(kind, id: id, expanded: expanded, environment: environment).map(ChatTallText.cut)
+    }
+
+    /// The row with each text run in one label, however tall.
+    static func makeWhole(_ kind: ChatRow.Kind, id: String, expanded: Bool, environment: ChatNativeEnvironment) -> ChatNativeLayout? {
         // At accessibility sizes the SwiftUI rows stack and wrap (`ChatNativeEligibility`).
         guard !environment.category.isAccessibilityCategory else { return nil }
         let styles = NativeTextStyles(category: environment.category)

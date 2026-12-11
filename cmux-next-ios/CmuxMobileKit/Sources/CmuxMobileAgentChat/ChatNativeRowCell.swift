@@ -410,13 +410,28 @@ final class ChatNativeRowCell: UICollectionViewCell {
         var items: [(frame: CGRect, element: Any)] = []
         // An edit card's diff lines, read with "Added" and "Removed" for their markers.
         for scroller in scrollers.prefix(usedScrollers) { items.append((scroller.frame, scroller)) }
+        // A run cut into several labels (`ChatTallText`) is read once, whole, at its first label.
+        var runs: [ChatNativeLayout.Text] = []
+        if case .drawn(let drawn)? = layout?.content { runs = drawn.texts }
         for (index, label) in labels.prefix(usedLabels).enumerated() {
+            if index < runs.count, runs[index].continues {
+                label.isAccessibilityElement = false
+                label.accessibilityCustomActions = nil
+                continue
+            }
             // A list's marker ("•", "3.") is not read on its own; its item is.
             let marker = label.attributedText.map { Self.isListMarker($0.string) } ?? false
             let covered = marker || hits.contains { $0.frame.contains(CGPoint(x: label.frame.midX, y: label.frame.midY)) }
             label.isAccessibilityElement = !covered
-            label.accessibilityLabel = label.attributedText?.string
-            label.accessibilityCustomActions = covered ? nil : linkActions(label)
+            label.accessibilityLabel = (index < runs.count ? runs[index].spoken : nil) ?? label.attributedText?.string
+            var pieces = [label]
+            var next = index + 1
+            while next < usedLabels, next < runs.count, runs[next].continues {
+                pieces.append(labels[next])
+                next += 1
+            }
+            let links = pieces.flatMap { linkActions($0) ?? [] }
+            label.accessibilityCustomActions = covered || links.isEmpty ? nil : links
             label.accessibilityTraits = (label.accessibilityCustomActions?.isEmpty ?? true) ? .staticText : [.staticText, .link]
             if headerLabels.contains(index) { label.accessibilityTraits.insert(.header) }
             if !covered { items.append((label.frame, label)) }
@@ -500,7 +515,7 @@ final class ChatNativeRowCell: UICollectionViewCell {
     /// The labels a hold selects from: the row's text runs, a code card's code and a table's cells.
     private var selectableLabels: [UILabel] {
         var all = labels.filter { !$0.isHidden }
-        if let codeCard, !codeCard.isHidden { all.append(codeCard.codeLabel) }
+        if let codeCard, !codeCard.isHidden { all += codeCard.codeLabels }
         if let table, !table.isHidden { all += table.cellLabels }
         return all
     }
@@ -679,6 +694,8 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
     private let copyGlyph = UIImageView()
     private let scroll = UIScrollView()
     private let body = UILabel()
+    /// The labels after `body` when the code is drawn in pieces (`place`).
+    private var moreBodies: [UILabel] = []
     private let fade = CAGradientLayer()
     private let capFade = CAGradientLayer()
     private let capView = UIView()
@@ -742,6 +759,7 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
         body.frame = CGRect(x: 16, y: 4, width: layout.bodySize.width, height: layout.bodySize.height)
         scroll.contentSize = CGSize(width: layout.bodySize.width + 32, height: 4 + layout.bodySize.height + 16)
         scroll.contentOffset = .zero
+        place(layout.bodyPieces)
         capView.isHidden = !layout.capped
         showAll.setAttributedTitle(layout.showAll, for: .normal)
         // Explicit labels and traits: what assistive technologies reach does not depend on
@@ -802,8 +820,35 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
     static let headerSymbol = UIImage.SymbolConfiguration(pointSize: 13)
     static let copyImage = UIImage(systemName: "doc.on.doc", withConfiguration: headerSymbol)
 
-    /// The code a hold selects from (`ChatNativeRowCell.selectableLabels`).
-    var codeLabel: UILabel { body }
+    /// The code a hold selects from (`ChatNativeRowCell.selectableLabels`): the code's one label,
+    /// or the labels of its pieces.
+    var codeLabels: [UILabel] { [body] + moreBodies.filter { !$0.isHidden } }
+
+    /// Code too tall for one label (`ChatTallText`): `body` draws its first piece and a label
+    /// each the rest. They are drawn only; `body` alone is read, with all of the code.
+    private func place(_ pieces: [ChatNativeLayout.Text]) {
+        for label in moreBodies { label.isHidden = true }
+        guard let first = pieces.first else { return }
+        body.attributedText = first.text
+        body.frame = first.frame
+        for (index, piece) in pieces.dropFirst().enumerated() {
+            let label: UILabel
+            if index < moreBodies.count {
+                label = moreBodies[index]
+            } else {
+                label = UILabel()
+                label.numberOfLines = 0
+                label.lineBreakStrategy = ChatNativeLayout.labelLineBreakStrategy
+                label.layer.drawsAsynchronously = true
+                label.isAccessibilityElement = false
+                scroll.addSubview(label)
+                moreBodies.append(label)
+            }
+            label.attributedText = piece.text
+            label.frame = piece.frame
+            label.isHidden = false
+        }
+    }
 
     /// The copy glyph at rest (a reused card drops a running morph).
     private func setCopied(_ copied: Bool) {
