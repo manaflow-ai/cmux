@@ -12,12 +12,7 @@ iOS 27 failed the iOS fast verdict at once with "no available iOS 26 iPhone simu
 job 141632063570, three attempts), although Xcode 27.2, the fleet's one Xcode, runs both.
 Leo: "who cares about 26? we have 27.2 xcode and 27 ios simulators".
 
-A runner with an available iOS runtime but no available iPhone on it gets one made (`simctl create`, on the pinned
-runtime else the newest, the newest iPhone type the runtime supports), and that one is used. 2026-12-04: step
-ios-kit on a fleet Mac's guest user failed with "no available iPhone simulator on this runner (iOS runtimes with devices:
-iOS-26-5, iOS-27-0, iOS-27-2)": the runtimes were there, the guest user's device set had no iPhone.
-
-Exits 1 with a GitHub error line naming the runtimes it saw when the runner has no iPhone and none can be made.
+Exits 1 with a GitHub error line naming the runtimes it saw when the runner has no iPhone at all.
 
     udid="$(python3 -I scripts/ci/ios_sim_udid.py)"
 """
@@ -67,28 +62,6 @@ def pick(devices: dict[str, list[dict]], runtimes: list[dict] | None = None, pre
     return max(found)[3] if found else ""
 
 
-MADE_NAME = "iPhone (cmux-ci)"  # starts with iPhone, so the next pick on this Mac takes it
-
-
-def make_target(runtimes: list[dict], prefer: set[str] = frozenset()) -> tuple[str, str] | None:
-    """(device type identifier, runtime identifier) for an iPhone to create, or None: an available iOS runtime, the
-    pinned build first else the newest, and the first iPhone type it supports (simctl lists them newest first: Xcode
-    27.2's iOS 27.2 starts at iPhone 18 Pro and ends at iPhone 11)."""
-    found = []
-    for r in runtimes:
-        version = _version(str(r.get("identifier") or ""))
-        if version is None or not r.get("isAvailable", True):
-            continue
-        phones = [t for t in r.get("supportedDeviceTypes") or []
-                  if t.get("productFamily") == "iPhone" and t.get("identifier")]
-        if phones:
-            found.append((r.get("buildversion") in prefer, version, phones[0]["identifier"], r["identifier"]))
-    if not found:
-        return None
-    best = max(found)
-    return best[2], best[3]
-
-
 def main() -> int:
     def simctl(*args: str) -> dict:
         out = subprocess.run(["xcrun", "simctl", "list", *args, "-j"], check=True,
@@ -97,15 +70,7 @@ def main() -> int:
 
     devices = simctl("devices", "available")["devices"]
     runtimes = simctl("runtimes").get("runtimes", [])
-    prefer = pinned_builds()
-    udid = pick(devices, runtimes, prefer)
-    target = None if udid else make_target(runtimes, prefer)
-    if target:
-        made = subprocess.run(["xcrun", "simctl", "create", MADE_NAME, *target], capture_output=True, text=True,
-                              timeout=120, check=False)
-        udid = made.stdout.strip() if made.returncode == 0 else ""
-        print(f"made {MADE_NAME} {udid or 'failed: ' + made.stderr.strip()[-200:]} ({target[0]}, {target[1]})",
-              file=sys.stderr)
+    udid = pick(devices, runtimes, pinned_builds())
     if not udid:
         have = ", ".join(sorted(k.rsplit(".", 1)[-1] for k in devices if _version(k))) or "none"
         print(f"::error::no available iPhone simulator on this runner (iOS runtimes with devices: {have})",
