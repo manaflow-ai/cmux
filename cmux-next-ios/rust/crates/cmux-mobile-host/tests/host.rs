@@ -1339,10 +1339,15 @@ async fn a_mac_opens_only_what_this_mac_granted_it() {
     echo.send(Bytes::from_static(b"hi")).await.unwrap();
     assert_eq!(echo.recv().await, Some(ChannelEvent::Data(Bytes::from_static(b"hi"))));
 
-    // Removed: nothing opens any more on the live link.
+    // Removed: the host ends the live link itself (a trust change closes it), so nothing
+    // opens any more. An open racing the close is refused per open (`revoked`) or lands on
+    // the closing link (`link_closed`); either way the link ends.
     fixture.trust.as_ref().unwrap().send_replace(Some(DeviceTrust::default()));
-    let mut gone = link.open("machine", serde_json::json!({})).await.unwrap();
-    assert_eq!(drain(&mut gone).await.1, "revoked");
+    if let Ok(mut gone) = link.open("machine", serde_json::json!({})).await {
+        let code = drain(&mut gone).await.1;
+        assert!(code == "revoked" || code == "link_closed", "{code}");
+    }
+    tokio::time::timeout(Duration::from_secs(10), link.closed()).await.expect("the removed Mac's link closes");
 
     // Activity has every pairing attempt and every request, allowed or refused.
     let logged: Vec<(String, String)> = fixture
@@ -1357,7 +1362,6 @@ async fn a_mac_opens_only_what_this_mac_granted_it() {
     assert!(has("auth", "allowed"), "{logged:?}");
     assert!(has("file-preview", "not_granted"), "{logged:?}");
     assert!(has("machine", "allowed"), "{logged:?}");
-    assert!(has("machine", "revoked"), "{logged:?}");
 }
 
 fn keys_like(keys: &PhoneKeys) -> PhoneKeys {
