@@ -49,10 +49,16 @@ def _overflows(runs_on: str) -> bool:
 FROZEN_LABEL = re.compile(r"^\s*runs-on:\s*(?P<value>.*?)\s+#\s*frozen-label\b")
 
 
+# The one overflow a frozen label keeps: base's attempt-routed re-run spill of a light secret job, first attempt on
+# owned cmux-need-secret, a re-run on Namespace (cmux#80167, #80171; Leo, 2026-12-08: "I think it's fine to go to
+# blacksmith or namespace at the least"). Any other switch or provider label on a frozen line is still refused.
+RERUN_SPILL = re.compile(r"github\.run_attempt == 1 && 'cmux-need-secret' \|\| 'nscloud-[\w.-]+'")
+
+
 def frozen_on_overflow(text: str) -> list[int]:
     """Line numbers of a `# frozen-label` runs-on that names an overflow switch or provider: frozen means owned."""
     return [n for n, line in enumerate(text.splitlines(), 1)
-            if (m := FROZEN_LABEL.match(line)) and _overflows(m.group("value"))]
+            if (m := FROZEN_LABEL.match(line)) and _overflows(RERUN_SPILL.sub("", m.group("value")))]
 # cmux-lane-host-linux too: the owned control-job label, which had no fallback, so its jobs waited while every owned
 # host was full (2026-12-09); it leaves on a re-run through CI_GATE_LINUX (attempt-routed, cmux#78052).
 OVERFLOW_LABELS = ("cmux-need-gate-control", "cmux-need-gate", "cmux-lane-host-linux")
@@ -185,6 +191,11 @@ class OverflowHoldsNoSecretTests(unittest.TestCase):
         self.assertFalse(_overflows(owned))
         self.assertEqual(frozen_on_overflow("    runs-on: " + literal + "\n"), [1])
         self.assertEqual(frozen_on_overflow("    runs-on: " + owned + " # frozen-label: credentialed job\n"), [])
+        spill = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.run_attempt == 1 && "
+                 "'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16') }}")
+        self.assertEqual(frozen_on_overflow("    runs-on: " + spill + " # frozen-label: holds a secret\n"), [])
+        self.assertEqual(frozen_on_overflow("    runs-on: " + spill.replace(") }}", ") || vars.CI_OVERFLOW_LINUX }}")
+                                            + " # frozen-label: holds a secret\n"), [1])
 
     def test_a_secret_holder_names_no_other_third_party_runner(self) -> None:
         bad = [f"{wf}: {job} holds {held} and names {foreign_runners(runs_on)}" for wf, job, runs_on, held in jobs()
