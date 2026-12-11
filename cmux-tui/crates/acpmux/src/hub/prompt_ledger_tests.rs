@@ -158,7 +158,7 @@ async fn prompt_outcome_returns_persisted_failure_with_its_original_code_and_mes
     hub.append(&session, "mux", "user_message", json!({"promptId": "p", "turnId": "t"}));
     hub.append(&session, "mux", "turn_result", json!({
         "promptId": "p", "turnId": "t", "status": "failed", "code": -32042, "error": "original error", "errorKind": "disk.full", "recovery": "free space",
-        "data": {"retryAfter": 17},
+        "data": {"retryAfter": 17}, "turnSeq": 42, "trigger": "manual",
     }));
     for last in [
         None,
@@ -174,6 +174,8 @@ async fn prompt_outcome_returns_persisted_failure_with_its_original_code_and_mes
         assert_eq!(data["errorKind"], "disk.full");
         assert_eq!(data["recovery"], "free space");
         assert_eq!(data["retryAfter"], 17);
+        assert_eq!(data["turnSeq"], 42);
+        assert_eq!(data["trigger"], "manual");
     }
     session.meta.lock().unwrap().last_turn = Some(json!({
         "promptId": "compacted", "turnId": "older", "status": "failed", "errorText": "retained error",
@@ -207,7 +209,7 @@ async fn prompt_outcome_settles_orphans_and_persisted_refusals() {
         orphan["_meta"]["acpmux"]["status"], "interrupted",
         "another finishing turn held this orphan"
     );
-    hub.append(&session, "mux", "prompt_refused", json!({"promptId": "p", "turnId": "t", "code": -32077, "error": "refused", "data": {"reason": "trust_required", "recovery": "trust the folder"}}));
+    hub.append(&session, "mux", "prompt_refused", json!({"promptId": "p", "turnId": "t", "code": -32077, "error": "refused", "data": {"reason": "trust_required", "recovery": "trust the folder"}, "trigger": "manual"}));
     let refused = hub.prompt_outcome(&session, "p").await.unwrap_err();
     assert_eq!(refused.code, -32077);
     assert_eq!(refused.message, "refused");
@@ -471,6 +473,49 @@ async fn a_message_a_refused_digest_put_back_answers_from_its_own_turn() {
     let logged = hub.logged_prompt(&session, "p").unwrap().unwrap();
     assert_eq!(logged["_meta"]["acpmux"]["status"], "completed", "{logged}");
     assert_eq!(logged["_meta"]["acpmux"]["turnId"], "back", "{logged}");
+    assert_eq!(logged["stopReason"], "end_turn", "{logged}");
+}
+
+#[tokio::test]
+async fn a_digest_receipt_without_dequeued_reaches_the_digest_turn() {
+    let mut cfg = crate::config::Config::default();
+    cfg.store.mode = crate::store::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    store
+        .save(
+            &serde_json::from_value(json!({
+                "schema": crate::store::META_SCHEMA, "id": "ledger", "name": "ledger",
+                "harness": "claude", "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 2
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    let hub = Hub::new(cfg, store);
+    let session = hub.resolve("ledger").unwrap();
+    hub.append(
+        &session,
+        "mux",
+        "queued",
+        json!({
+            "promptId": "digest", "turnId": "digest-turn", "took": [{"promptId": "p"}],
+            "_meta": {"provenance": {"kind": crate::hub::digest::inbox_digest::KIND}}
+        }),
+    );
+    hub.append(
+        &session,
+        "mux",
+        "turn_started",
+        json!({"promptId": "digest", "turnId": "digest-turn"}),
+    );
+    hub.append(
+        &session,
+        "mux",
+        "turn_result",
+        json!({"turnId": "digest-turn", "status": "completed", "stopReason": "end_turn"}),
+    );
+    let logged = hub.logged_prompt(&session, "p").unwrap().unwrap();
+    assert_eq!(logged["_meta"]["acpmux"]["status"], "completed", "{logged}");
+    assert_eq!(logged["_meta"]["acpmux"]["turnId"], "digest-turn", "{logged}");
     assert_eq!(logged["stopReason"], "end_turn", "{logged}");
 }
 

@@ -210,6 +210,15 @@ impl PromptDedupeIndex {
             if let Some(id) = record.msg.get("digestPromptId").and_then(Value::as_str) {
                 prompts.push_back(id.to_owned());
             }
+            // A legacy digest receipt can name the carried prompt only through `took`.
+            // Follow the digest queue's own prompt id so its later turn rows remain reachable
+            // even when the matching `dequeued` row was lost during a journal failure.
+            if record.kind == "queued"
+                && !super::digest::inbox_digest::took(&record.msg).is_empty()
+                && let Some(id) = record.msg.get("promptId").and_then(Value::as_str)
+            {
+                prompts.push_back(id.to_owned());
+            }
             if let Some(id) = record.msg.get("noticePromptId").and_then(Value::as_str) {
                 notices.push_back(id.to_owned());
             }
@@ -256,6 +265,12 @@ fn remove_seq(index: &mut HashMap<String, Vec<u64>>, key: &str, seq: u64) {
 }
 
 fn compact_message(record: &EventRecord) -> Value {
+    if record.kind == "prompt_refused"
+        || (record.kind == "turn_result"
+            && record.msg.get("status").and_then(Value::as_str) == Some("failed"))
+    {
+        return record.msg.clone();
+    }
     let keys = match record.kind.as_str() {
         "turn_result" => &[
             "promptId",
