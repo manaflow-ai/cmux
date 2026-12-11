@@ -912,6 +912,46 @@ class PublicationBoundaryTests(unittest.TestCase):
                              {"--pack-pins language-packs/language-packs.json "
                               "--pack-pins language-packs/tools/tool-packs.json"})
 
+    def test_the_whole_local_feed_batch_is_validated_before_the_first_write(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            ci = directory / "ci"
+            ci.mkdir()
+            calls = directory / "calls"
+            output = directory / "out"
+            (ci / "nightly-next-guard.py").write_text(
+                "import os, pathlib, sys\n"
+                "name=pathlib.Path(sys.argv[2]).name\n"
+                "with open(os.environ['CALLS'], 'a') as f: f.write('guard '+name+'\\n')\n"
+                "sys.exit(1 if name == os.environ['BAD_FEED'] else 0)\n")
+            (ci / "publish-nightly-next-r2.py").write_text(
+                "import os, pathlib, sys\n"
+                "args=sys.argv\n"
+                "name=pathlib.Path(args[args.index('--feed')+1]).name\n"
+                "with open(os.environ['CALLS'], 'a') as f: f.write('write '+name+'\\n')\n"
+                "pathlib.Path(args[args.index('--github-output')+1]).write_text('feed_written=true\\nfeed_current=true\\n')\n")
+            env = {**os.environ, "PUBLISH_TOOLING": temp, "SOURCE_SHA": "a" * 40,
+                   "GITHUB_OUTPUT": str(output), "RELEASE_POKE_URL": "",
+                   "CALLS": str(calls), "NIGHTLY_FEEDS": "first.xml second.xml"}
+            step = ROOT / "scripts/ci/nightly-steps/publish-upload-next-appcasts.sh"
+            for bad, feeds, expected, success in (
+                ("second.xml", "first.xml second.xml", ["guard first.xml", "guard second.xml"], False),
+                ("", "first.xml second.xml", ["guard first.xml", "guard second.xml", "write first.xml", "write second.xml"], True),
+                ("", "   ", [], False),
+            ):
+                with self.subTest(bad=bad, feeds=feeds):
+                    calls.write_text("")
+                    output.write_text("")
+                    result = subprocess.run(["bash", str(step)], cwd=directory,
+                                            env={**env, "BAD_FEED": bad, "NIGHTLY_FEEDS": feeds},
+                                            capture_output=True, text=True, stdin=subprocess.DEVNULL)
+                    self.assertEqual(result.returncode == 0, success, result.stderr)
+                    self.assertEqual(calls.read_text().splitlines(), expected)
+                    if success:
+                        self.assertIn("feed_current=true", output.read_text())
+                    else:
+                        self.assertEqual(output.read_text(), "")
+
     def test_github_writers_require_the_exact_build_on_the_live_feed(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)

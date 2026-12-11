@@ -196,20 +196,43 @@ case "${1:-}" in
     # the newest CMUX_NIGHTLY_KEEP_RUNS (3) and any younger than 24 h stay; nothing is kept when the volume has under
     # CMUX_NIGHTLY_KEEP_MIN_FREE_GB (30) free. CMUX_NIGHTLY_KEEP=off: wiped as before.
     keep_root="${CMUX_NIGHTLY_KEEP_DIR:-${HOME:-/nonexistent}/.cmux-nightly-kept}"
+    preserve_products=false
     if [ "${CMUX_NIGHTLY_KEEP:-on}" != off ] && [ -n "${GITHUB_RUN_ID:-}" ] &&
-       { [ -d signed ] || [ -d final-dmg ] || [ -d nightly-out ]; }; then
+       { [ -d signed ] || [ -d final-dmg ] || [ -d nightly-out ] || [ -d tested ]; }; then
       keep="$keep_root/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}-${GITHUB_JOB:-job}"
-      free_kb="$(df -Pk . 2>/dev/null | awk 'NR == 2 {print $4}')"
-      [[ "$free_kb" =~ ^[0-9]+$ ]] || free_kb=0
-      if [ "$(( free_kb / 1048576 ))" -ge "${CMUX_NIGHTLY_KEEP_MIN_FREE_GB:-30}" ] && mkdir -p "$keep"; then
-        for d in signed final-dmg nightly-out tested; do
-          if [ -e "$d" ]; then mv "$d" "$keep/" || true; fi
-        done
-        printf 'run=%s attempt=%s job=%s build_sha=%s build=%s kept=%s\n' "$GITHUB_RUN_ID" "${GITHUB_RUN_ATTEMPT:-1}" \
-          "${GITHUB_JOB:-}" "${BUILD_SHA:-}" "${NIGHTLY_BUILD:-}" "$(date -u +%FT%TZ)" > "$keep/kept.txt"
-        echo "kept this job's products in $keep"
-      else
+      free_kb="$(df -Pk . 2>/dev/null | awk 'NR == 2 {print $4}')" || free_kb=
+      if [[ "$free_kb" =~ ^[0-9]+$ ]] &&
+         [ "$(( free_kb / 1048576 ))" -lt "${CMUX_NIGHTLY_KEEP_MIN_FREE_GB:-30}" ]; then
         echo "not keeping this job's products: $(( free_kb / 1048576 )) GB free, under CMUX_NIGHTLY_KEEP_MIN_FREE_GB ${CMUX_NIGHTLY_KEEP_MIN_FREE_GB:-30}"
+      else
+        preserve_products=true
+        if mkdir -p "$keep_root" && mkdir "$keep"; then
+          complete=true
+          for d in signed final-dmg nightly-out tested; do
+            if [ -e "$d" ] || [ -L "$d" ]; then
+              if [ -d "$d" ] && [ ! -L "$d" ] && mv "$d" "$keep/$d" &&
+                 [ -d "$keep/$d" ] && [ ! -e "$d" ] && [ ! -L "$d" ]; then
+                :
+              else
+                complete=false
+                echo "::warning::Nightly retention could not confirm $d; leaving any remaining original in the workspace"
+              fi
+            fi
+          done
+          if [ "$complete" = true ]; then
+            if receipt="$(mktemp "$keep/.kept.XXXXXXXX")" &&
+               printf 'run=%s attempt=%s job=%s build_sha=%s build=%s kept=%s\n' "$GITHUB_RUN_ID" "${GITHUB_RUN_ATTEMPT:-1}" \
+                 "${GITHUB_JOB:-}" "${BUILD_SHA:-}" "${NIGHTLY_BUILD:-}" "$(date -u +%FT%TZ)" > "$receipt" &&
+               mv "$receipt" "$keep/kept.txt"; then
+              echo "kept this job's products in $keep"
+            else
+              [ -z "${receipt:-}" ] || rm -f "$receipt"
+              echo "::warning::Nightly products moved to $keep but no complete retention receipt was written"
+            fi
+          fi
+        else
+          echo "::warning::Nightly retention could not create a new directory at $keep; leaving original products in the workspace"
+        fi
       fi
       n=0
       while IFS= read -r old; do
@@ -220,7 +243,10 @@ case "${1:-}" in
         rm -rf "$old"
       done < <(ls -1dt "$keep_root"/*/ 2>/dev/null)
     fi
-    rm -rf signed signed-app-handoff final-dmg nightly-out nightly-deltas tested cef-runtime language-packs
+    if [ "$preserve_products" = false ]; then
+      rm -rf signed final-dmg nightly-out tested
+    fi
+    rm -rf signed-app-handoff nightly-deltas cef-runtime language-packs
     rm -f "${CHANNEL_DMG_PREFIX:-cmux-nightly-next-macos}"-*.delta
     python3 "$(dirname "$0")/../nightly_build_state.py" release || true
     ;;

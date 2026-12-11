@@ -9,6 +9,7 @@ DerivedData and starts clean on the rules nightly_build_state.py lists.
 """
 import json
 import os
+import time
 import re
 from pathlib import Path
 import subprocess
@@ -621,11 +622,35 @@ class HostBuildRoot(unittest.TestCase):
         self.commit({'Sources/a.swift': 'let a = 3\n'})
         out = self.build('2')
         self.assertIn('NEXT host build root pruned: the data volume is 97% used (over 90%) with 30 GiB free', out)
+        self.assertIn('after evicting every idle cache this script owns', out)
         self.assertIn('kept DerivedData', out)
         self.assertIn('NEXT Release build: incremental', out)
         self.assertNotIn('NEXT Release build: clean', out)
         self.assertIn('kept=yes', out)
         self.assertFalse((self.host / 'CompilationCache/blob').exists())
+
+    def test_idle_identity_trees_go_before_the_host_cas(self):
+        """A retired source path's identity tree (compilation cache, package checkouts) idle past IDENTITY_IDLE_HOURS
+        goes at the next host build, logged, before the host root's own cache; a recent one and the host root stay."""
+        self.build('1')
+        state_root = self.host.parent
+        idle = state_root / ('a' * 32)
+        recent = state_root / ('b' * 32)
+        for tree in (idle, recent):
+            (tree / 'CompilationCache').mkdir(parents=True)
+            (tree / 'CompilationCache/blob').write_text('cas')
+        old = time.time() - 20 * 3600
+        for path in (idle, idle / 'CompilationCache'):
+            os.utime(path, (old, old))
+        (self.host / 'CompilationCache/blob').write_text('cas')
+        self.commit({'Sources/a.swift': 'let a = 3\n'})
+        out = self.build('2')
+        self.assertIn(f'NEXT build cache evicted: {idle} (', out)
+        self.assertIn('no build for 20 h (over 12)', out)
+        self.assertFalse(idle.exists())
+        self.assertTrue(recent.exists())
+        self.assertTrue((self.host / 'CompilationCache/blob').exists())
+        self.assertIn('swift-build: incremental reason=', out)
 
     def test_a_full_share_with_room_left_keeps_the_cas_and_derived_data(self):
         """A big shared volume over 90% with room for builds left builds incrementally: the prune would free only

@@ -537,6 +537,7 @@ tests/test_nightly_next_notary_full_import.py
 tests/test_nightly_next_notary_handoff.py
 tests/test_nightly_next_notary_receipt.py
 tests/test_nightly_next_one_job.py
+tests/test_nightly_product_retention.py
 tests/test_nightly_next_pkg_in_one.py
 tests/test_nightly_next_promotion_queue.py
 tests/test_nightly_next_push_slot_at_build.py

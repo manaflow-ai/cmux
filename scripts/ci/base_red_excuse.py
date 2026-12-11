@@ -5731,6 +5731,84 @@ def fast_gates_job_red(name: str, job: dict, log: str | None = None) -> str | No
     return (f"'{name}'{where} is the pull request's own: the fast gates ran on it merged with the base and already "
             "passed every red the base has too, never a base red; fix what its log says this change adds, or "
             "dispatch them again on the tip if that base is stale." + fast_gates_said(log))
+
+
+# cmux#79645 at 2026-12-11 07:07Z (run 48733744324): feat-cmux-next's nightly-sim.yml had a bare "${base[@]}" (#80205),
+# so the `measure bash 3.2 arrays` gate failed in every fast gates run on that base, each PR's dispatch alike (runs
+# 48730073607, 48733998231, 48735760651, 48737045111 for four other PRs), and a PR that touched only Rust was refused as
+# "the pull request's own": the gate compares nothing with the base, and the rule above never looked at the base's other
+# runs. A failed gate is the base's when another run of the workflow on a recent base commit, for another PR (or the
+# base's own push), failed the same gate and printed every line this run's section of it printed (timings and shas
+# aside). Anything else stays the PR's own. Detector: cmux/tests/test_base_red_fast_gates_base_shared.py.
+FAST_GATES_WORKFLOW = "cmux-next-fast-gates.yml"
+FAST_GATES_SHARED_RUNS = 4  # other runs' logs read at most, newest first
+FAST_GATE_NOISE = re.compile(r"^(?:real|user|sys) [\d.]+$")
+
+
+def _fast_gate_sections(log: str) -> dict[str, set[str]]:
+    """{gate: the lines of its group in LOG}, timing lines dropped, 40-hex shas and durations masked."""
+    sections: dict[str, set[str]] = {}
+    current: str | None = None
+    for line in test_reds.log_lines(log):
+        if (group := FAST_GATE_GROUP.match(line)) is not None:
+            current = group["gate"]
+            sections.setdefault(current, set())
+        elif FAST_GATE_END.match(line):
+            current = None
+        elif current is not None and (text := line.strip()) and not FAST_GATE_NOISE.match(text):
+            text = re.sub(r"\b[0-9a-f]{40}\b", "<sha>", text)
+            sections[current].add(re.sub(r"\b\d+(?:\.\d+)?\s?(?:ms|s)\b", "<t>", text))
+    return sections
+
+
+def fast_gates_base_shared(repo: str, run_id: int, log: str | None, github, evidence: "Evidence") -> str | None:
+    """The audit line excusing run RUN_ID's failed `fast gates` job (its LOG, read here when None) when every gate it
+    failed also failed, with each line it printed, in another run of FAST_GATES_WORKFLOW on one of the base's newest
+    commits (Evidence.status_commits) that gated another PR or the base itself; None otherwise."""
+    if evidence.parent is not None:
+        return None
+    if log is None:
+        job = next((job for job in last_real_jobs(repo, run_id, github)
+                    if str(job.get("name") or "").rsplit(" / ", 1)[-1] == "fast gates"
+                    and job.get("conclusion") == "failure"), None)
+        if job is None:
+            return None
+        log = github.log(repo, job)
+    failed, _, _ = fast_gates_reading(log or "")
+    if not failed or FAST_GATES_RUNNER_TROUBLE.search(log or ""):
+        return None
+    mine = _fast_gate_sections(log)
+    commits = set(evidence.status_commits())
+    listed = {run.get("id"): run for run in [*evidence.dispatches(FAST_GATES_WORKFLOW), *evidence.runs(FAST_GATES_WORKFLOW)]
+              if isinstance(run, dict)}
+    own_title = (listed.get(run_id) or github.json(f"repos/{repo}/actions/runs/{run_id}") or {}).get("display_title")
+    others = sorted((run for run in listed.values()
+                     if run.get("id") != run_id and run.get("head_sha") in commits
+                     and run.get("status") == "completed" and run.get("conclusion") == "failure"
+                     and (run.get("event") != "workflow_dispatch" or run.get("display_title") != own_title)),
+                    key=lambda run: run.get("created_at") or "", reverse=True)[:FAST_GATES_SHARED_RUNS]
+    left = list(failed)
+    proof: list[str] = []
+    for run in others:
+        if not left:
+            break
+        job = next((job for job in last_real_jobs(repo, run["id"], github)
+                    if str(job.get("name") or "").rsplit(" / ", 1)[-1] == "fast gates"
+                    and job.get("conclusion") == "failure"), None)
+        if job is None:
+            continue
+        theirs_log = github.log(repo, job)
+        theirs_failed, _, _ = fast_gates_reading(theirs_log)
+        theirs = _fast_gate_sections(theirs_log)
+        shared = [gate for gate in left if gate in theirs_failed and mine.get(gate, set()) <= theirs.get(gate, set())]
+        if shared:
+            proof.append(f"run {run['id']} ({run.get('display_title') or run.get('event')}) at "
+                         f"{str(run.get('head_sha'))[:12]}: {', '.join(map(repr, shared))}")
+            left = [gate for gate in left if gate not in shared]
+    if left:
+        return None
+    return (f"excused 'fast gates' (run {run_id}): every gate it failed failed the same way on the base, in fast gates "
+            f"runs that gated other changes: {'; '.join(proof)}")[:900]
 # The controller's required-checks pool posts its verdicts as commit statuses (manaflow-checks[bot]); a failed one says
 # "failed on the cmux pool (exit 1); rerun: POST /v1/required-checks/rerun?head=<sha>". cmux#49885 at 8b11f0c2
 # (2026-11-22): 'clippy (changed cmux-tui packages)' failed there while its Actions twin of the same name was skipped by
@@ -5928,6 +6006,13 @@ def status_job(repo: str, sha: str, name: str, github, base: str | None = None,
             # the head with, so it is no verdict on the change: unknown, run them again, never own_red.
             raise Refused(f"'{name}': {state} with no base named in its status ({description[:80]!r}); the merge it "
                           "judged is unknown, so this is no verdict on the change: dispatch the fast gates again on the tip")
+        if run and base:
+            try:  # a red the base's other fast gates runs share is the base's (fast_gates_base_shared)
+                if (shared := fast_gates_base_shared(repo, int(run[1]), None, github,
+                                                     evidence or Evidence(repo, base, github))) is not None:
+                    return f"{shared}; status '{name}' on {sha}"
+            except (Refused, RuntimeError, OSError, ValueError, KeyError, TypeError):
+                pass  # unread: the refusal below stands
         raise Refused(f"'{name}': {state} at base {tested[1][:12] if tested else '(none named)'}"
                       f"{f' (run {run[1]})' if run else ''} is the pull request's own: the fast gates ran on it merged "
                       "with that base, never a base red; fix it, or dispatch them again on the tip if that base is stale")
@@ -11567,7 +11652,12 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
         if (own := fast_gates_job_red(name, job)) is not None:
             if name.rsplit(" / ", 1)[-1] == "fast gates":
                 try:  # its log names the failed gate; unread (quota, a lost log), the refusal stands without it
-                    own = fast_gates_job_red(name, job, lost_runner_log(repo, name, job, github))
+                    log = lost_runner_log(repo, name, job, github)
+                    own = fast_gates_job_red(name, job, log)
+                    if job.get("run_id") and (shared := fast_gates_base_shared(
+                            repo, int(job["run_id"]), log, github, evidence or Evidence(repo, base, github))):
+                        audit.append(shared)
+                        continue
                 except Exception:  # noqa: BLE001  the refusal is the same either way; only its detail is lost
                     pass
             raise Refused(own)

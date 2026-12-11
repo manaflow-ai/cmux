@@ -675,6 +675,7 @@ def prepare(workspace: Path, home: Path, runner: str, track: str, toolchain: str
                   f'in {runner_state / identity}')
         else:
             print(f'NEXT Release build: {mode} DerivedData ({why}) in {runner_state / identity}')
+            print(f'swift-build: {mode} reason={why}')
         if output := os.environ.get('GITHUB_OUTPUT'):
             with open(output, 'a', encoding='utf-8') as stream:
                 stream.write(f'mode={mode}\n')
@@ -774,7 +775,52 @@ def prune_reason(root: Path) -> str:
 BUILD_DATABASE = ('Build/Intermediates.noindex/XCBuildData',)
 
 
-def prune_host(root: Path) -> str:
+# A per-path identity tree (RUNNER_STATE/<32 hex>: CompilationCache, SourcePackages, incremental.json) no build read
+# for this long belongs to a source path that no longer builds here: prepare_incremental drops another identity's
+# DerivedData but kept its compilation cache and package checkouts for good (the second NIGHTLY publisher, 2026-12-11:
+# two retired paths' trees, 12 GiB, idle 19-20 h, while the data volume sat at 17 GiB free and the host root's own
+# compilation cache was next in line). Leo, 2026-12-10: "but we should aim for 0 full rebuilds".
+IDENTITY_IDLE_HOURS = 12
+IDENTITY_NAME = re.compile(r'^[0-9a-f]{32}$')
+
+
+def last_write(path: Path) -> float:
+    """The newest mtime of PATH and its direct entries (a build rewrites incremental.json and the cache folders)."""
+    newest = path.lstat().st_mtime
+    for entry in path.iterdir():
+        try:
+            newest = max(newest, entry.lstat().st_mtime)
+        except OSError:
+            pass
+    return newest
+
+
+def evict_idle_identities(runner_state: Path, keep: set[str], now: float | None = None) -> int:
+    """Remove RUNNER_STATE's identity trees idle IDENTITY_IDLE_HOURS (never the host build root, the notices cache, or
+    an identity in KEEP); prints one line each and returns the bytes freed. They go before any cache a live build
+    reads: the host root's compilation cache and DerivedData are the last thing a full disk costs."""
+    now = time.time() if now is None else now
+    freed = 0
+    if not runner_state.is_dir():
+        return 0
+    for tree in sorted(runner_state.iterdir()):
+        if not IDENTITY_NAME.match(tree.name) or tree.name in keep or tree.is_symlink() or not tree.is_dir():
+            continue
+        try:
+            idle = (now - last_write(tree)) / 3600
+        except OSError:
+            continue
+        if idle < IDENTITY_IDLE_HOURS:
+            continue
+        size = tree_bytes(tree)
+        remove(tree)
+        freed += size
+        print(f'NEXT build cache evicted: {tree} ({size / 2**30:.1f} GiB): another source path\'s compilation cache and '
+              f'package checkouts, no build for {idle:.0f} h (over {IDENTITY_IDLE_HOURS})', flush=True)
+    return freed
+
+
+def prune_host(root: Path, workspace: Path | None = None) -> str:
     """Drop ROOT's CAS (a path this script made) when prune_reason says so; returns the reason, or ''. The DerivedData
     stays: a clean build writes the same DerivedData back, so emptying it makes no room for this build and turns it
     into a clean one; a full disk is the disk-hygiene pass's job. After a crashed Xcode build service only the build
@@ -785,14 +831,19 @@ def prune_host(root: Path) -> str:
         (root / HOST_CRASH_MARK).unlink(missing_ok=True)
         print(f'NEXT host build root: the Xcode build service crashed in the last build; removed only its build '
               f'database ({", ".join(BUILD_DATABASE)}) in {root}', flush=True)
+    # Other caches go first, every build: idle identity trees of retired source paths (evict_idle_identities).
+    if root.name == HOST_ROOT_NAME:
+        keep = {hashlib.sha256(f'{workspace.resolve()}'.encode()).hexdigest()[:32]} if workspace else set()
+        evict_idle_identities(root.parent, keep)
     why = prune_reason(root)
     if not why:
         return ''
     cache = root / 'CompilationCache'
     freed = tree_bytes(cache) if cache.is_dir() and not cache.is_symlink() else 0
     remove(cache)
-    print(f'NEXT host build root pruned: {why}; removed CompilationCache ({freed / 2**30:.1f} GiB) in {root}; '
-          'kept DerivedData (a clean build writes it back)', flush=True)
+    print(f'NEXT host build root pruned: {why} after evicting every idle cache this script owns; removed '
+          f'CompilationCache ({freed / 2**30:.1f} GiB) in {root}; kept DerivedData (a clean build writes it back)',
+          flush=True)
     return why
 
 
@@ -803,7 +854,7 @@ def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]
     state_file = root / HOST_STATE
     state = read_state(state_file)
     key = input_key(src, toolchain)
-    prune_host(root)
+    prune_host(root, workspace)
     reason = clean_reason(state, key, src)
     note = '' if reason else change_note(state, key, src)
     derived_data = root / 'DerivedData'
@@ -914,6 +965,8 @@ def main(argv: list[str]) -> int:
     if len(argv) == 3 and argv[1] == 'prepare-host':
         mode, why = prepare_host(Path(argv[2]), workspace, toolchain_identity())
         print(f'NEXT Release build: {mode} DerivedData ({why}) in {Path(argv[2]) / "DerivedData"} (host build root)')
+        # One fixed-form line per Release build, for counting clean builds from the run logs.
+        print(f'swift-build: {mode} reason={why}')
         # This decides the build, not the slot's own prepare line above it in the log.
         if summary := os.environ.get('GITHUB_STEP_SUMMARY'):
             with open(summary, 'a', encoding='utf-8') as stream:
