@@ -34,6 +34,7 @@ printf "\n// swift-delta %s\n" "$RANDOM" >> "$file"
 t=$SECONDS
 measure_quiet warm "$out/warm.log" ./scripts/live-code/build.sh "$out/warm" swift-delta debug; rc=$?
 echo "warm_one_file_build_s $((SECONDS - t)) rc=$rc" >> "$res"
+grep -h "^live-code build: built in" "$out/warm.log" | sed "s/^/warm_/" >> "$res" || true
 # Where the warm seconds go. build.sh runs reload.sh twice (build, then the relink), each quiet: warm.log holds only
 # the progress lines, the xcodebuild output (timing summary, driver jobs) is in each pass's own "==> log:" file.
 : > "$out/warm-breakdown.txt"

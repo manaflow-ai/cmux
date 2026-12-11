@@ -64,6 +64,13 @@ env:
   SUITES: ${{ inputs.suites || 'fling,golden' }}
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-next-frame-pacing
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   resolve-ref:
     if: github.repository == 'manaflow-ai/cmux'
     uses: ./.github/workflows/resolve-dispatch-ref.yml
@@ -71,7 +78,7 @@ jobs:
       ref: ${{ inputs.ref || 'feat-cmux-next' }}
 
   desktop-input-key:
-    needs: resolve-ref
+    needs: [ci-infra-overlay, resolve-ref]
     if: needs.resolve-ref.outputs.sha != ''
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
@@ -103,6 +110,12 @@ jobs:
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Build cmux-shotdiff and compute the frame-pacing input key
         id: key
         working-directory: cmux-tui
@@ -121,7 +134,7 @@ jobs:
     environment:
       name: ci-routing-agent
       deployment: false
-    needs: resolve-ref
+    needs: [ci-infra-overlay, resolve-ref]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 5
     outputs:
@@ -188,6 +201,12 @@ jobs:
           private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Run only while an owned Mac is free
         id: decide
         env:
@@ -330,6 +349,13 @@ jobs:
         if: steps.gui.outputs.taken == 'true'
         run: ./scripts/select-ci-xcode.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.gui.outputs.taken == 'true'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Unpack the app and build the virtual display holder
         if: steps.gui.outputs.taken == 'true'
         run: |
