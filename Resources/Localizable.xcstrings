@@ -436730,6 +436730,65 @@
         }
       }
     },
+    "socket.remoteTmux.attachTimedOut": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "remote tmux attach timed out before the connection reached tmux"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続が tmux に到達する前に、リモート tmux へのアタッチがタイムアウトしました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接到达 tmux 之前，远程 tmux 附加已超时"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zeitüberschreitung beim Anhängen an das entfernte tmux, bevor die Verbindung tmux erreichte"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "l’attachement au tmux distant a expiré avant que la connexion n’atteigne tmux"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "انتهت مهلة الإرفاق بـ tmux البعيد قبل أن يصل الاتصال إلى tmux"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "se agotó el tiempo de espera al conectar con tmux remoto antes de que la conexión llegara a tmux"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連線到達 tmux 之前，遠端 tmux 附加已逾時"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "연결이 tmux에 도달하기 전에 원격 tmux 연결 시간이 초과되었습니다"
+          }
+        }
+      }
+    },
     "socket.sidebar.custom.invalidName": {
       "extractionState": "manual",
       "localizations": {
