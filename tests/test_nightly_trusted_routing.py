@@ -901,17 +901,18 @@ class NightlyTrustedRouting(unittest.TestCase):
                 self.assertTrue(evaluate(build_if, {**context, 'needs.resolve-nightly-cmux-tui-client.outputs.superseded': 'false'}))
                 self.assertFalse(evaluate(build_if, {**context, 'needs.resolve-nightly-cmux-tui-client.outputs.superseded': 'true'}))
 
-    def test_deltas_take_the_trusted_signer_under_any_mini(self):
-        # #78425 moved the Sparkle delta generation onto the shared nightly-only Mac pool; #78155 ("ci: pin nightly
-        # deltas to trusted signer") put it back on the trusted signer, on the pin pick-nightly-next-signer chose for
-        # this attempt, else the signer label. CI_NIGHTLY_MINI is not read; forks run on hosted macOS.
-        route = parse_expression(DOC['jobs']['nightly-next-deltas']['runs-on'][3:-2].strip())
-        for mini in ('', 'glaeda-nightly-mini', 'label"with-quote'):
-            for owner in ('manaflow-ai', 'fork'):
-                with self.subTest(owner=owner, mini=mini):
-                    expected = 'macos-26' if owner != 'manaflow-ai' else 'glaeda-trusted-next-signing'
-                    self.assertEqual(evaluate(route, {'github.repository_owner': owner,
-                                                     'vars.CI_NIGHTLY_MINI': mini}), expected)
+    def test_keyed_deltas_take_the_signer_under_any_mini(self):
+        # The jobs that hold the Sparkle private key sign on the trusted signer label alone, never the shared
+        # nightly-only pool (#78425 moved them there; this PR put them back). The keyless BinaryDelta prebuild
+        # (build-nightly-deltas) stays on the pool. Forks take hosted macOS.
+        for job in ('nightly-next-deltas', 'generate-nightly-deltas'):
+            route = parse_expression(DOC['jobs'][job]['runs-on'][3:-2].strip())
+            for mini in ('', 'glaeda-nightly-mini', 'label"with-quote'):
+                for owner in ('manaflow-ai', 'fork'):
+                    with self.subTest(job=job, owner=owner, mini=mini):
+                        expected = 'macos-26' if owner != 'manaflow-ai' else 'glaeda-trusted-next-signing'
+                        self.assertEqual(evaluate(route, {'github.repository_owner': owner,
+                                                         'vars.CI_NIGHTLY_MINI': mini}), expected)
 
     def test_only_a_build_replaced_before_it_started_goes_unreported(self):
         script = next(step for step in DOC['jobs']['report-nightly-failure']['steps']
@@ -1270,7 +1271,8 @@ class DaemonBesideTheApp(unittest.TestCase):
                 'needs.pick-nightly-build-runner.outputs.attempt': '1',
                 'needs.pick-nightly-build-runner.outputs.helper': mini,
                 'needs.pick-nightly-build-runner.outputs.dedicated': 'glaeda-nightly-dedicated'}
-        self.assertEqual(source.strip(), "github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly'")
+        self.assertIn("startsWith(github.ref, 'refs/heads/rc-dry/')", source)
+        self.assertIn("'cmux-need-secret-nightly'", source)
         self.assertEqual(evaluate(parse_expression(source), base), 'cmux-need-secret-nightly')
         for changes in ({'needs.pick-nightly-build-runner.outputs.helper': ''},
                         {'needs.pick-nightly-build-runner.outputs.dedicated': mini},
