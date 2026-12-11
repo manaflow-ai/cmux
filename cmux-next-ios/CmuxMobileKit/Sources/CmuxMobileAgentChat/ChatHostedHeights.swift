@@ -36,8 +36,6 @@ enum ChatHostedHeights {
             return call.isRunning ? runningTool(call, width: width, styles: styles, disclosures: disclosures) : nil
         case .toolGroup(let calls, _):
             return runningGroup(calls, width: width, styles: styles, disclosures: disclosures)
-        case .thought(let text, let isLive):
-            return thought(text, isLive: isLive, id: row.id, width: width, styles: styles, disclosures: disclosures)
         default:
             return nil
         }
@@ -101,25 +99,6 @@ enum ChatHostedHeights {
             used += 6 + textWidth("· 59m 59s", digits)
         }
         return used + slack <= width ? 28 : nil
-    }
-
-    /// `ThoughtRow` where it is a SwiftUI row with a height its words decide: closed by the person,
-    /// or with nothing to open (its header alone, 32 pt), or live and untouched: the header, 6 pt,
-    /// and its newest words on at most three lines of subheadline, 26 pt in. A line of SwiftUI
-    /// text is the font's line height, drawn on whole pixels or not: where the two give rows a
-    /// point apart, the row is measured. Opened by the person it shows all its words: measured.
-    private static func thought(_ text: String, isLive: Bool, id: String, width: CGFloat, styles: NativeTextStyles,
-                                disclosures: ChatDisclosures) -> CGFloat? {
-        let key = "thought-\(id)"
-        let font = styles.font(.subheadline)
-        guard !disclosures.isSettling(key), font.lineHeight <= 42 else { return nil }
-        let chosen = disclosures.isOpen(key)
-        if chosen == false || !DisclosureContent.opens(thought: text) { return 32 }
-        guard chosen == nil, isLive,
-              let lines = lines(DisclosureChoice.liveTail(of: text), font, width: width - 26, margin: 8, atMost: 3) else { return nil }
-        let exact = ceil(32 + 6 + CGFloat(lines) * font.lineHeight)
-        let onPixels = ceil(32 + 6 + CGFloat(lines) * ceil(font.lineHeight * 3) / 3)
-        return exact == onPixels ? exact : nil
     }
 
     /// `ToolRowView` closed with its call running: the symbol column, the verb (it keeps its width
