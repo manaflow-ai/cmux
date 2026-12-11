@@ -2776,7 +2776,10 @@ def reusable_perms_drift(repo: Path, base: str, head: str) -> list[str]:
             if archive.returncode != 0:
                 return None
             with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
-                tar.extractall(tmp, filter="data")
+                # filter= is Python 3.12 (3.11.4 backport); the hook can run on macOS's /usr/bin/python3 3.9, where it
+                # raised TypeError and refused every push that touches a workflow (2026-12-11). This archive is the
+                # repo's own tree, so the plain extract is safe there.
+                tar.extractall(tmp, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
             workflows = Path(tmp) / MAIN_TWIN_DIR
             try:
                 return perms.check_workflows_dir(workflows, "write")[1]
