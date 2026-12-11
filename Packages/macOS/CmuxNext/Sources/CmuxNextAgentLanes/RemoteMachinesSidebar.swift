@@ -415,7 +415,8 @@ public final class RemoteMachinesSidebar {
             items.append(item)
         }
         for machine in machines {
-            let name = displayName(machine.peer) ?? machine.peer
+            // A DEV build of this Mac (`<host name>-<tag>`) is named by its tag; the full name is the tooltip.
+            let (name, fullName) = HostsSidebar.title(displayName(machine.peer) ?? machine.peer)
             let room = machine.online ? machine.resources : nil
             let title = if let room, style == .header { RemoteMachinesStrings.named(name, RemoteMachinesStrings.ramFree(room.ramFreeGB)) }
                 else { name }
@@ -425,6 +426,7 @@ public final class RemoteMachinesSidebar {
                                          icon: machine.symbol == nil ? .cloud : nil,
                                          badge: machine.online && !machine.chats.isEmpty ? machine.chats.count : nil)
             header.activity = activity(machine.chats)
+            header.tooltip = fullName
             add(machinePrefix + machine.peer, header)
             guard machine.online, expanded.contains(machine.peer) else { continue }
             if let room, style == .row {
