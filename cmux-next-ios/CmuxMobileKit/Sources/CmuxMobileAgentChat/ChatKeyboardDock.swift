@@ -348,6 +348,16 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // Under TabsKit's bar (`.external`) on iOS 27, `topShelf` makes it `.automatic`.
         scrollView.topEdgeEffect.style = .soft
         list.scrollDelegate = self
+        // A finger took the scroll indicator cmux draws (`ChatIndicatorMode.app`): the reader's own
+        // move, as a drag of the page is. Its fling and any chase of the newest row end, and the
+        // transcript stops following until the reader is back at the newest row.
+        list.placeGrabbed = { [weak self] in
+            guard let self else { return }
+            scrollView.haltScrollMomentum()
+            endFoldHold(force: true)
+            stopChase()
+            surface.following = false
+        }
         // Safari's bottom bar: a tap on the page while the field is being edited ends the
         // editing and lowers the keyboard (CMUX-34). The draft stays in the composer, and the
         // tap still reaches the row under it (a disclosure, a link).
@@ -1434,7 +1444,13 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                 // `devswitch.chat.jumpTop` at `pages` (the default): the chat's first turns are on disk, and the
                 // list becomes its first page, already laid out, with the reader on it; otherwise the list
                 // goes to its top and on through each older page.
-                if list.showOldest({ [weak self] in self?.landAtTop() }) { return }
+                if list.showOldest({ [weak self] in
+                    guard let self else { return }
+                    self.landAtTop()
+                    // Turns before that page are still on the Mac: the jump goes on to them.
+                    self.topIntent = self.list.readOlderForTop()
+                    self.topIntentOldest = self.list.oldestTurnShown
+                }) { return }
                 list.prepareTop()
                 view.layoutIfNeeded()
                 // The top of the rows held: with room kept above them for turns not held

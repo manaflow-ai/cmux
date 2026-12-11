@@ -125,6 +125,9 @@ struct ChatTurnRows: Sendable {
     var rows: [ChatRow]
     /// A new value for every build: equal generations are the same rows.
     var generation: Int
+    /// The turn's edited-files card is not known yet (`ChatDiffCache` is working it out): the
+    /// turn is built again, with or without the card, once it is.
+    var waitsForDiff = false
 }
 
 /// Builds the transcript's rows from the store's turns, keeping each turn's rows until
@@ -226,7 +229,7 @@ final class ChatTranscriptBuilder {
                 let built = buildTurn(turn, context: context)
                 generation += 1
                 turnBuilds += 1
-                rows = ChatTurnRows(turnID: turn.id, rows: built.rows, generation: generation)
+                rows = ChatTurnRows(turnID: turn.id, rows: built.rows, generation: generation, waitsForDiff: built.waitsForDiff)
                 memos[turn.id] = Memo(turn: turn, context: context, rows: rows, waitsForDiff: built.waitsForDiff, diffVersion: diffs.version)
             }
             followsActions = rows.rows.last?.isActions ?? false

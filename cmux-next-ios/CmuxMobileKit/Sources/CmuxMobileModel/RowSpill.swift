@@ -151,11 +151,16 @@ public struct RowSpill<Row: Codable & Sendable>: Sendable {
             queue.async(qos: .userInitiated, flags: .enforceQoS) {
                 var moved = 0
                 other.queue.sync {
-                    while moved < rows {
-                        let page = self.read()
-                        guard !page.isEmpty else { break }
-                        other.writeBottom(page)
-                        moved += page.count
+                    // Each page's rows are let go before the next is read: a seek across a long
+                    // chat moved 1,760 turns this way and held all of them until it ended.
+                    var more = true
+                    while more, moved < rows {
+                        autoreleasepool {
+                            let page = self.read()
+                            guard !page.isEmpty else { return more = false }
+                            other.writeBottom(page)
+                            moved += page.count
+                        }
                     }
                 }
                 continuation.resume(returning: moved)
@@ -170,11 +175,16 @@ public struct RowSpill<Row: Codable & Sendable>: Sendable {
             queue.async(qos: .userInitiated, flags: .enforceQoS) {
                 var moved = 0
                 other.queue.sync {
-                    while moved < rows {
-                        let page = self.readBottom()
-                        guard !page.isEmpty else { break }
-                        other.write(page)
-                        moved += page.count
+                    // Each page's rows are let go before the next is read: a seek across a long
+                    // chat moved 1,760 turns this way and held all of them until it ended.
+                    var more = true
+                    while more, moved < rows {
+                        autoreleasepool {
+                            let page = self.readBottom()
+                            guard !page.isEmpty else { return more = false }
+                            other.write(page)
+                            moved += page.count
+                        }
                     }
                 }
                 continuation.resume(returning: moved)
