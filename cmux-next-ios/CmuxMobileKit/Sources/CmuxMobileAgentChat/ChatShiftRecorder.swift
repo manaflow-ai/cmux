@@ -412,7 +412,7 @@ final class ChatShiftRecorder {
                      contentHeight: list.layout.contentHeight, roomBefore: list.layout.room.before,
                      insetTop: scroll.contentInset.top, insetBottom: scroll.contentInset.bottom,
                      lowest: lowest, highest: max(lowest, scroll.contentSize.height + scroll.contentInset.bottom - scroll.bounds.height),
-                     finger: finger, pan: pan, dragging: scroll.isDragging, tracking: scroll.isTracking, decelerating: scroll.isDecelerating,
+                     finger: finger, pan: self.pan, dragging: scroll.isDragging, tracking: scroll.isTracking, decelerating: scroll.isDecelerating,
                      following: port.surface?.following ?? false,
                      mode: CACurrentMediaTime() < askedUntil ? "jump" : port.moving(), driven: nil,
                      scrollAnimates: moves(scroll.layer), animated: animated)
