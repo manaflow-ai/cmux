@@ -302,7 +302,7 @@ extension AgentPaneView {
         addSubview(loadingView, positioned: .above, relativeTo: nil)
         themeLoadingState(themeTokens)
         loadingView.showMarkLater()
-        model.whenBootOrPainted { [weak self] in self?.endLoadingState() }
+        model.whenBootShowsOrPainted { [weak self] in self?.endLoadingState() }
         loadingView.pageIsAlive = { [weak self] in self?.model.hasHandshake ?? false }
         #if DEBUG || CMUX_BENCH_HOOKS
         ChatOpenTrace.shared.bind(view: self, page: page, surface: { [weak self] in self?.traceSurface ?? .gone },

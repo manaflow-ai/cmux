@@ -264,7 +264,7 @@ extension VerticalTabListView {
     }
 
     /// A menu from a widened list keeps it wide while open: the pointer leaves the list for it.
-    private func trackMenu(_ menu: NSMenu) {
+    func trackMenu(_ menu: NSMenu) {
         let menus = MenuTracking()
         menus.subscribe { [weak self, weak menu] change in
             guard case .ended(let ended) = change, ended === menu, let self else { return }

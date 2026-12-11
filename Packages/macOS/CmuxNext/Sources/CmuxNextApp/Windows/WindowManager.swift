@@ -174,7 +174,7 @@ final class WindowManager {
     /// The window's state, created on first use.
     func state(for windowID: String) -> WindowState {
         if let state = states[windowID] { return state }
-        let state = registry.closeSelection.watch(WindowState(id: windowID, focusInput: services.focusInput), gesture: ActionRunScope.isPersonsAction)
+        let state = registry.closeSelection.watch(WindowState(id: windowID, focusInput: services.focusInput, output: services.environment.output), gesture: ActionRunScope.isPersonsAction)
         state.onProfileChange = { [weak self] in self?.registry.spaceEntered(windowID); self?.spaceDidChange() }
         states[windowID] = state
         return state
@@ -251,7 +251,7 @@ final class WindowManager {
         // The closed launch window stood for the saved window it would have become.
         if closedLaunchWindowID != nil, let front = restoredRegistry.frontOpen(where: hasMirroredWorkspace) { restoreClosed.closed(front) }
         for record in document.windows where states[record.id] == nil {
-            let state = registry.closeSelection.watch(WindowState(record: record, focusInput: services.focusInput), gesture: ActionRunScope.isPersonsAction)
+            let state = registry.closeSelection.watch(WindowState(record: record, focusInput: services.focusInput, output: services.environment.output), gesture: ActionRunScope.isPersonsAction)
             state.onProfileChange = { [weak self, id = record.id] in self?.registry.spaceEntered(id); self?.spaceDidChange() }
             states[record.id] = state
         }

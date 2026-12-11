@@ -339,10 +339,20 @@ def check_lease():
     result, out, log = run_wait("4", FAKE_OWNER_MINUTES="10", FAKE_OWNER_BRANCH="nightly-next", REF="refs/heads/nightly-next")
     _check(result.returncode == 0 and "takeover=false" in out and "deferred=true" in out,
            f"a nightly-next run still defers to a nightly-next owner inside its lease ({out.strip()!r})")
+    # 2026-12-11: nightly-next run 48679416441 rebuilt tree 620dda1d beside running feat-cmux-next run 48678030684.
     result, out, log = run_wait("4", FAKE_OWNER_MINUTES="9", FAKE_OWNER_BRANCH="lane/x", FAKE_BUILDERS="9",
                                 FAKE_BUILDER_MINUTES="5", FAKE_BUILDER_BRANCH="feat-cmux-next", REF="refs/heads/nightly-next")
+    _check(result.returncode == 0 and "takeover=false" in out and "owner=9" in out,
+           f"a nightly-next run defers to a running feat-cmux-next builder inside its lease ({out.strip()!r})")
+    result, out, log = run_wait("4", FAKE_OWNER_MINUTES="9", FAKE_OWNER_BRANCH="lane/x", FAKE_BUILDERS="9",
+                                FAKE_BUILDER_MINUTES="5", FAKE_BUILDER_BRANCH="feat-cmux-next", FAKE_BUILDER_STATUS="queued",
+                                REF="refs/heads/nightly-next")
     _check(result.returncode == 0 and "takeover=true" in out,
-           f"a nightly-next run does not defer to a feat-cmux-next builder ({out.strip()!r})")
+           f"a nightly-next run does not defer to a queued feat-cmux-next builder ({out.strip()!r})")
+    result, out, log = run_wait("4", FAKE_OWNER_MINUTES="9", FAKE_OWNER_BRANCH="lane/x", FAKE_BUILDERS="9",
+                                FAKE_BUILDER_MINUTES="30", FAKE_BUILDER_BRANCH="feat-cmux-next", REF="refs/heads/nightly-next")
+    _check(result.returncode == 0 and "takeover=true" in out,
+           f"a nightly-next run does not defer to a feat-cmux-next builder running over 20 min ({out.strip()!r})")
     result, out, log = run_wait("4", FAKE_OWNER_MINUTES="9", FAKE_OWNER_BRANCH="lane/x", FAKE_BUILDERS="9",
                                 FAKE_BUILDER_MINUTES="5", FAKE_BUILDER_BRANCH="nightly-next", REF="refs/heads/nightly-next")
     _check(result.returncode == 0 and "takeover=false" in out and "owner=9" in out,

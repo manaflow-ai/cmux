@@ -2,6 +2,13 @@
 # nightly.yml build-nightly-app: "Build nightly app (Release)". Moved out of the workflow to keep nightly.yml under
 # its size budget (tests/test_workflow_file_size.py); the step's env: still sets every input.
 set -euo pipefail
+# One "nightly build phase:" line per phase of this step (build-phase.sh); a build tree without it times nothing.
+if [[ -f scripts/ci/nightly-steps/build-phase.sh ]]; then
+  # shellcheck source=scripts/ci/nightly-steps/build-phase.sh
+  source scripts/ci/nightly-steps/build-phase.sh
+else
+  nightly_phase() { :; }
+fi
 # The asset catalog compile leaves Xcode's ibtoold running, detached, with this job's environment, for about a
 # minute after xcodebuild returns; nightly-next-one's check before the signing secrets then counted two of them
 # (run 43431310245). This step ends the build daemons it started however it exits (refuse_stray_processes.py).
@@ -137,13 +144,22 @@ fi
 # Reuse the managed fleet CAS; unavailable nodes keep the local cache.
 fleet_cache_settings=()
 local_cache_settings=()
-while IFS= read -r setting; do
-  fleet_cache_settings+=("$setting")
-  case "$setting" in
-    COMPILATION_CACHE_CAS_PATH=*|COMPILATION_CACHE_ENABLE_PLUGIN=*|COMPILATION_CACHE_REMOTE_SERVICE_PATH=*) ;;
-    *) local_cache_settings+=("$setting") ;;
-  esac
-done < <(CMUX_CI_DISABLE_COMPILATION_CACHE="${DECIDE_COLD_CACHE_DISABLE}" bash scripts/ci/fleet-compilation-cache.sh)
+# read_compilation_cache_settings [SOURCE_ROOT DERIVED_DATA]: the cache settings, with the prefix maps naming the tree
+# the build compiles and its DerivedData (fleet-compilation-cache.sh maps this checkout when none is given).
+read_compilation_cache_settings() {
+  fleet_cache_settings=()
+  local_cache_settings=()
+  local setting
+  while IFS= read -r setting; do
+    fleet_cache_settings+=("$setting")
+    case "$setting" in
+      COMPILATION_CACHE_CAS_PATH=*|COMPILATION_CACHE_ENABLE_PLUGIN=*|COMPILATION_CACHE_REMOTE_SERVICE_PATH=*) ;;
+      *) local_cache_settings+=("$setting") ;;
+    esac
+  done < <(env CMUX_CI_DISABLE_COMPILATION_CACHE="${DECIDE_COLD_CACHE_DISABLE}" \
+    ${1:+"CMUX_FLEET_CAS_REPO_ROOT=$1"} ${2:+"CMUX_FLEET_CAS_DERIVED_DATA=$2"} bash scripts/ci/fleet-compilation-cache.sh)
+}
+read_compilation_cache_settings
 # Which cache the first build uses, for the job summary (release-build-summary.sh).
 if [[ "${DECIDE_COLD_CACHE_DISABLE:-}" == 1 ]]; then
   build_cache=cold
@@ -173,9 +189,17 @@ if [[ "${BUILD_TRACK:-}" == nightly-next && "$cas_free_kib" =~ ^[0-9]+$ ]] && ((
   cas_limit_bytes=10737418240
 fi
 echo "compilation cache limit: $cas_limit_bytes bytes (${cas_free_kib:-unknown} KiB free under ${cas_dir:-/})" >&2
+nightly_phase "setup (FFI pin check, Swift defines, cache settings)"
 # One build root per nightly Mac when this slot keeps build state (app-host-build-root.sh).
 # shellcheck source=scripts/ci/nightly-steps/app-host-build-root.sh
 source scripts/ci/nightly-steps/app-host-build-root.sh
+nightly_phase "host build root (source clone, DerivedData decision)"
+# The host build root compiles HOST_ROOT/src into HOST_ROOT/DerivedData, not this checkout: map those, so every compile
+# key holds /^repo and /^dd paths instead of this Mac's own (run 48480828323 mapped the workspace while the compiler read
+# host/src, so no key of it could replay on another Mac or for another user).
+if [[ -n "${host_root:-}" && "$build_root" != "$PWD" && "$derived_data" == /* ]]; then
+  read_compilation_cache_settings "$build_root" "$derived_data"
+fi
 # Every binary artifact (Iroh, Sentry-Dynamic, WebRTC, CCmuxAppFFI) is in this tree's own SourcePackages before the
 # build: one missing or recorded in another tree drops the artifact state and resolves again
 # (spm_artifact_preflight.py). The project's local packages are read from cmux.xcodeproj, since the seeded tree
@@ -189,18 +213,23 @@ github_egress_probe >&2
 # BUILD_ROOT/.spm-cache/.package-cache, so SwiftPM reads that directory's artifacts/, never the account's default
 # cache. A CCmuxAppFFI compiled from the checkout (nightly-app-ffi-tip-pin.sh) is pinned to a release URL that does
 # not exist yet: seeded only into the default cache, the resolve downloaded it, got 404 and the nightly stopped
-# (run 47487073551, cmux30, 2026-12-05). The tip pin also files that zip in the host's checksum-keyed store, and this
+# (run 47487073551, a fleet mini, 2026-12-05). The tip pin also files that zip in the host's checksum-keyed store, and this
 # seed links every binary artifact of the graph (that one, WebRTC, GhosttyNextKit, ...) from the store into the
 # build root's cache: hard links, no download when the store has them. It never fails the step; the resolve below
 # fetches whatever it missed.
 seed_build_root_package_cache() {
   local seed="$build_root/scripts/ci/swiftpm_prefetch_binary_artifacts.py"
   [[ "$(uname -s)" == Darwin && -f "$seed" && -d "$build_root/Packages/macOS/CmuxNext" ]] || return 0
-  echo "==> Seeding the build root's SwiftPM cache ($build_root/.spm-cache/.package-cache/artifacts)"
-  python3 "$seed" --package-path "$build_root/Packages/macOS/CmuxNext" \
-    --cache "$build_root/.spm-cache/.package-cache/artifacts" || true
+  # shellcheck source=scripts/ci/lib/swiftpm-seed.sh
+  source scripts/ci/lib/swiftpm-seed.sh
+  swiftpm_seed_package_cache "$build_root" "$build_root/.spm-cache/.package-cache"
+  # A from-source CCmuxAppFFI and its published archive can carry different checksums at the same URL.
+  # Verify the pinned archive and clear the superseded workspace record before SwiftPM resolves it.
+  python3 "$seed" --prepare-app-ffi "$build_root/Packages/macOS/CmuxNext" "$build_root/.spm-cache" || \
+    echo "::warning title=Swift package artifacts::could not prepare the app FFI cache; continuing with SwiftPM"
 }
 seed_build_root_package_cache >&2
+nightly_phase "package cache seed"
 spm_preflight_log="$(mktemp "${RUNNER_TEMP:-/tmp}/spm-preflight.XXXXXX")"
 spm_artifact_preflight() (
   cd "$build_root"
@@ -215,6 +244,7 @@ if ! spm_artifact_preflight 2>&1 | tee "$spm_preflight_log" >&2; then
   spm_artifact_preflight >&2
 fi
 rm -f "$spm_preflight_log"
+nightly_phase "package preflight (xcodebuild -resolvePackageDependencies)"
 # run_release_build 0: the fleet cache; 1: Xcode's local cache; 2: no compilation cache at all.
 run_release_build() (
   local disable_fleet_cache="${1:-0}"
@@ -280,6 +310,7 @@ fi
 set +e
 run_release_build 0 2>&1 | tee "$RUNNER_TEMP/nightly-release-build.log"
 release_status=${PIPESTATUS[0]}
+nightly_phase "xcodebuild (status $release_status)"
 set -e
 if [[ -e "$hedge_marker" ]]; then fail_host_build "$release_status"; exit 3; fi
 # A compiler error is the commit's, so the alert goes out now, before the one retry below (a retry on another cache
@@ -313,6 +344,7 @@ if [[ -n "$release_retry" ]]; then
   set +e
   run_release_build "$retry_mode" 2>&1 | tee "$RUNNER_TEMP/nightly-release-build-retry.log"
   retry_status=${PIPESTATUS[0]}
+  nightly_phase "xcodebuild retry (status $retry_status)"
   set -e
   if [[ -e "$hedge_marker" ]]; then fail_host_build "$retry_status"; exit 3; fi
   if [[ "$retry_status" -eq 124 ]]; then
