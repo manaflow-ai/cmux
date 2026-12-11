@@ -887,13 +887,15 @@ jobs:
   # runs here as well: it is the only test build of the v2 gate registry (benches/v2/mod.rs),
   # no hosted job ran it, and #42725 left two of its tests red on base. The same Python test
   # asks for every tests/v2_*.rs of acpmux that holds a test a plain run starts.
-  # tests/permission_matrix.rs runs here too: every harness x access level x chat x host x
+  # tests/stand_in_tests/permission_matrix.rs and durable_watch_lifecycle.rs (in the stand_in_tests binary since #77270) run here too: every harness x access level x chat x host x
   # default-policy combination a person meets, so a change to acpmux's permission handling
   # shows its red on its own pull request (Leo, 2026-11-17: "we need to test out more of these
   # permission related combinations in ci"). The job and
   # step keep their names: the scope step finds earlier runs by them.
-  # tests/daemon_list_order_start.rs (the start task sorts the list order before any chat log
-  # is read) runs here too: no pull request check ran it.
+  # tests/deny_tests/daemon_list_order_start.rs (in deny_tests since #77270; the start task sorts the
+  # list order before any chat log is read) runs here too: no pull request check ran it. #77270 folded
+  # both files into those binaries and left their old --test names here; cargo refused the whole run
+  # ("no test target named `permission_matrix`"), red on every pull request with full-ci.
       - name: Drop the mirror-borrowing git store
         # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
         if: always() && steps.mirror-action.outputs.ready == 'true'
@@ -1150,8 +1152,45 @@ jobs:
           head_log="$RUNNER_TEMP/acpmux-tests-head.log"
           suites=(--locked -p acpmux -p acpmux-book -p acpmux-build-id -p acpmux-client -p acpmux-core
             -p acpmux-list-types -p acpmux-sandbox --lib --test hub_integration --test ffi --test v2_client
-            --test v2_gate_home --test v2_chat_recorded_stream --test permission_matrix
-            --test daemon_list_order_start --test durable_watch_lifecycle --test transfer_cli --no-fail-fast)
+            --test v2_gate_home --test v2_chat_recorded_stream --test stand_in_tests
+            --test deny_tests --test transfer_cli --no-fail-fast)
+          # Probe commits can predate a workspace split (for example, acpmux-sandbox was added after several
+          # historical batch reds).  Cargo rejects an absent -p selector before it runs any tests, so retain the
+          # current package coverage while dropping only selectors that are not members of this checked-out tree.
+          metadata="$RUNNER_TEMP/acpmux-workspace-metadata.json"
+          cargo metadata --locked --no-deps --format-version 1 > "$metadata"
+          declare -A workspace_packages=()
+          while IFS= read -r package; do
+            [[ -n "$package" ]] && workspace_packages["$package"]=1
+          done < <(python3 - "$metadata" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as stream:
+              metadata = json.load(stream)
+          for package in metadata["packages"]:
+              print(package["name"])
+          PY
+          )
+          filtered_suites=(--locked) omitted_packages=()
+          for ((i = 1; i < ${#suites[@]}; i++)); do
+            if [[ "${suites[i]}" == -p ]]; then
+              package="${suites[i + 1]}"
+              if [[ -n "${workspace_packages[$package]+present}" ]]; then
+                filtered_suites+=(-p "$package")
+              else
+                omitted_packages+=("$package")
+              fi
+              i=$((i + 1))
+            else
+              filtered_suites+=("${suites[i]}")
+            fi
+          done
+          suites=("${filtered_suites[@]}")
+          if (( ${#omitted_packages[@]} )); then
+            echo "acpmux tests: omitted package selectors absent from this probe workspace: ${omitted_packages[*]}" \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
           # transfer_cli holds the session-move matrix (RFD 0138): cmux#53758 merged three of its rows red, seen
           # only by the 3-hourly probe after merge (cmuxterm-hq session-move-matrix-probe.yml), because no pull
           # request job ran the suite.
@@ -2056,7 +2095,7 @@ jobs:
         working-directory: webviews
         run: |
           bun install --frozen-lockfile
-          ./node_modules/.bin/playwright install --with-deps chromium
+          "$(git rev-parse --show-toplevel)/scripts/ci/playwright-install.sh" chromium
 
       - name: The wasm client against the daemon in Chromium
         if: ${{ steps.tree.outputs.hit != 'true' }}
@@ -2289,8 +2328,9 @@ jobs:
       # its budget, so R2 never held it. A pool slot keeps HOME, so the slot's own tree
       # (scripts/ci/machine-channel-warm-target.sh pool-dir) keeps every feature variant and the test build it
       # compiled, and restore gives unchanged sources their recorded mtimes back: only what changed rebuilds.
-      # A recorded tree skips rust-cache and R2; an unrecorded one is seeded from them. A run linked to it never
-      # saves to R2 (the strip below), so R2 stays built from restored R2 content and feat-cmux-next runs alone.
+      # A recorded tree skips rust-cache and the R2 build restore; an unrecorded one is seeded from them. A feat-cmux-next
+      # run linked to it, recorded or not, keys and saves to R2 from a hardlinked snapshot it strips (the strip below),
+      # never from the slot's own tree, unless R2 already holds the key.
       - name: Locate the pool warm clippy target
         id: pool-warm
         if: ${{ format('{0}', vars.CI_TUI_CLIPPY_POOL_WARM) != '0' && startsWith(runner.name, 'cmux-runner-pool-') && steps.warm.outputs.linked != 'true' }}
@@ -2337,9 +2377,16 @@ jobs:
       # absolute source path, so the seed's restore skips any other home. This job never switched to it (fast gates
       # does): on a runner whose job sets CARGO_HOME=/opt/cargo the seed was skipped ("CARGO_HOME /opt/cargo is not the
       # seed's ...") and clippy built the workspace cold into the 40-minute cap (job 146698528924, 2026-12-07). Before
-      # the R2 key, so the registry lands in that home. Pull requests only: the seed is read, never written, here.
+      # the R2 key, so the registry lands in that home. Every event, the base's included: the R2 key below hashes
+      # CARGO_HOME (#77571), and while only pull requests moved here the base saved its build under /opt/cargo's
+      # prefix and every pull request read the seed home's, which no run ever saved: "r2-cache: no entry for
+      # cmux-tui-spec-clippy-cargo-v2-641812fe-..." and clippy built cold into its 40-minute budget (cmux#80229,
+      # job 149806967401, 2026-12-11). tests/test_tui_clippy_seed_cargo_home.py holds this step to every event.
+      # A pool warm hit too: base runs on a pool slot usually hit, skipped this step and the key, and so never saved
+      # the key pull requests read; and a slot's tree first built here (a miss) then rebuilt every registry crate on
+      # a hit under the default home (tests/test_ci_tui_clippy_pool_r2_save.py).
       - name: Build under the clippy seed's CARGO_HOME
-        if: ${{ github.event_name == 'pull_request' && github.repository == 'manaflow-ai/cmux' && steps.warm.outputs.linked != 'true' && steps.pool-warm.outputs.hit != 'true' }}
+        if: ${{ github.repository == 'manaflow-ai/cmux' && steps.warm.outputs.linked != 'true' }}
         timeout-minutes: 1
         continue-on-error: true
         run: |
@@ -2357,7 +2404,7 @@ jobs:
       # from R2 (cmux-ci-cache-next), as cmux-next.yml's fast-tier-cargo.
       - name: Key the cargo build in R2
         id: r2-cargo-key
-        if: ${{ github.repository == 'manaflow-ai/cmux' && steps.warm.outputs.linked != 'true' && steps.pool-warm.outputs.hit != 'true' }}
+        if: ${{ github.repository == 'manaflow-ai/cmux' && steps.warm.outputs.linked != 'true' }}
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -2375,10 +2422,11 @@ jobs:
             echo "registry=${CARGO_HOME:-$HOME/.cargo}/registry"
           } >> "$GITHUB_OUTPUT"
 
-      # Only when rust-cache found nothing: a hit there is the same build, nearer.
+      # Only when rust-cache found nothing: a hit there is the same build, nearer. Never on a pool warm hit: the slot's
+      # recorded tree is linked below, so a download would be thrown away.
       - name: Restore the cargo build from R2
         id: r2-cargo-target
-        if: ${{ steps.r2-cargo-key.outputs.target-key != '' && steps.rust-cache.outputs.cache-hit != 'true' }}
+        if: ${{ steps.r2-cargo-key.outputs.target-key != '' && steps.rust-cache.outputs.cache-hit != 'true' && steps.pool-warm.outputs.hit != 'true' }}
         timeout-minutes: 4
         continue-on-error: true
         uses: ./.github/actions/cache-restore
@@ -2645,20 +2693,63 @@ jobs:
 
       # feat-cmux-next's build for the R2 restore above, red or green (as rust-cache's cache-on-failure): dependencies
       # only, as rust-cache keeps (scripts/ci/cargo_target_strip.py; cmux-next.yml's fast-tier-cargo does the same).
+      # A run linked to the pool warm target saves too: base runs land on cmux-runner-pool-* and link it, so when
+      # this step skipped them no run wrote the key pull requests on other cmux-linux runners read, and those built
+      # cold into the 40-minute budget ("r2-cache: no entry for cmux-tui-spec-clippy-cargo-v2-641812fe-...", job
+      # 149806967401, 2026-12-11). The linked tree is the slot's own and stays whole: the strip runs on a hardlinked
+      # snapshot (only unlinks; as cmux-tui-build-package.yml), removed below. Pull requests never save.
+      # A key R2 already holds is not snapshotted or uploaded again: a pool warm hit skips the restore that would
+      # report it, so this HEAD-only probe (no download; as cmux-next-fast-tier-seed.yml's) does.
+      - name: Does R2 already hold the base's cargo build?
+        id: r2-cargo-held
+        if: ${{ !cancelled() && (steps.clippy.outcome == 'success' || steps.clippy.outcome == 'failure') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.commit == '' && inputs.only == '')) && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-key.outputs.target-key != '' && steps.r2-cargo-target.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+          KEY: ${{ steps.r2-cargo-key.outputs.target-key }}
+        run: |
+          set -euo pipefail
+          # scripts/ci/r2-cache.sh's object path.
+          object="$CI_CACHE_R2_PUBLIC_URL/v1/${CI_CACHE_R2_NAMESPACE:-$RUNNER_OS-$RUNNER_ARCH}/objects/$KEY"
+          for extension in tar.zst tar.gz; do
+            if curl -fsI --max-time 30 "$object.$extension" >/dev/null; then
+              echo "r2 already holds $KEY.$extension; the save is skipped"
+              echo "held=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "r2 holds no $KEY; this run saves it"
+
       - name: Strip the workspace's own output before the R2 save
         id: r2-cargo-strip
-        if: ${{ !cancelled() && (steps.clippy.outcome == 'success' || steps.clippy.outcome == 'failure') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.commit == '' && inputs.only == '')) && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-key.outputs.target-key != '' && steps.r2-cargo-target.outputs.cache-hit != 'true' && steps.pool-link.outputs.linked != 'true' }}
+        if: ${{ !cancelled() && (steps.clippy.outcome == 'success' || steps.clippy.outcome == 'failure') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.commit == '' && inputs.only == '')) && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-key.outputs.target-key != '' && steps.r2-cargo-target.outputs.cache-hit != 'true' && steps.r2-cargo-held.outputs.held != 'true' }}
         continue-on-error: true
         env:
           REGISTRY: ${{ steps.r2-cargo-key.outputs.registry }}
         run: |
           set -euo pipefail
+          cache_target=cmux-tui/target
+          if [[ -L "$cache_target" ]]; then
+            cache_target="$(mktemp -d "$RUNNER_TEMP/cmux-tui-r2-target.XXXXXX")"
+            # Recorded before the copy: the cleanup runs after a failed copy or strip too.
+            echo "snapshot-path=$cache_target" >> "$GITHUB_OUTPUT"
+            if [[ "$(stat -c %d cmux-tui/target/. 2>/dev/null || stat -f %d cmux-tui/target/.)" == "$(stat -c %d "$cache_target" 2>/dev/null || stat -f %d "$cache_target")" ]]; then
+              cp -al cmux-tui/target/. "$cache_target/" 2>/dev/null \
+                || python3 -I -c 'import os, shutil, sys; shutil.copytree(sys.argv[1], sys.argv[2], symlinks=True, copy_function=os.link, dirs_exist_ok=True)' cmux-tui/target/ "$cache_target"
+            else
+              cp -a --reflink=auto cmux-tui/target/. "$cache_target/"
+            fi
+            # The slot's own records (source mtimes, commit) describe that tree, not this entry.
+            find "$cache_target" -maxdepth 1 -name '.machine-channel-warm-*' -delete
+          fi
+          echo "target-path=$cache_target" >> "$GITHUB_OUTPUT"
           # --cargo-metadata, not every target name as --workspace-crates: tests/http.rs and tests/digest.rs
           # are named like the third-party http and digest, so that deleted them and a restore rebuilt 27 crates.
           cargo metadata --no-deps --format-version 1 --manifest-path cmux-tui/Cargo.toml > "$RUNNER_TEMP/cargo-metadata.json"
-          python3 -I scripts/ci/cargo_target_strip.py cmux-tui/target --cargo-metadata "$RUNNER_TEMP/cargo-metadata.json"
+          python3 -I scripts/ci/cargo_target_strip.py "$cache_target" --cargo-metadata "$RUNNER_TEMP/cargo-metadata.json"
           rm -rf "$REGISTRY/src"
-          du -sh cmux-tui/target "$REGISTRY" | tee -a "$GITHUB_STEP_SUMMARY"
+          du -sh "$cache_target" "$REGISTRY" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Save the cargo build to R2
         if: ${{ !cancelled() && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-strip.outcome == 'success' }}
@@ -2672,7 +2763,7 @@ jobs:
           CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
         with:
           backend: r2
-          path: cmux-tui/target
+          path: ${{ steps.r2-cargo-strip.outputs.target-path }}
           key: ${{ steps.r2-cargo-key.outputs.target-key }}
 
       - name: Save the cargo registry to R2
@@ -2690,6 +2781,18 @@ jobs:
           path: ${{ steps.r2-cargo-key.outputs.registry }}
           key: ${{ steps.r2-cargo-key.outputs.registry-key }}
 
+      - name: Remove the temporary clippy target snapshot
+        if: ${{ always() && steps.r2-cargo-strip.outputs.snapshot-path != '' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          SNAPSHOT_PATH: ${{ steps.r2-cargo-strip.outputs.snapshot-path }}
+        run: |
+          set -euo pipefail
+          # Never the checkout's target or the slot's tree, even on failure.
+          [[ -n "${RUNNER_TEMP:-}" && "$SNAPSHOT_PATH" == "$RUNNER_TEMP"/cmux-tui-r2-target.* && "${SNAPSHOT_PATH%/*}" == "$RUNNER_TEMP" && ! -L "$SNAPSHOT_PATH" ]] || exit 1
+          rm -rf -- "$SNAPSHOT_PATH"
+
       # Before the sticky disk's post step commits it: bound it, then record the source
       # mtimes and the commit next to the artifacts, so the next run restores them.
       - name: Record the warm clippy target
@@ -2697,8 +2800,8 @@ jobs:
         continue-on-error: true
         run: bash scripts/ci/machine-channel-warm-target.sh record /home/runner/cmux-tui-clippy-warm x86_64-unknown-linux-gnu
 
-      # Every run on the slot records (red or green, pull request too): the tree is the slot's own, never saved
-      # to R2, and restore trusts a recorded mtime only for a source whose content still matches.
+      # Every run on the slot records (red or green, pull request too): the tree is the slot's own (R2 gets only
+      # the stripped snapshot above), and restore trusts a recorded mtime only for a source whose content still matches.
       - name: Record the pool warm clippy target
         if: ${{ !cancelled() && steps.pool-link.outputs.linked == 'true' }}
         continue-on-error: true

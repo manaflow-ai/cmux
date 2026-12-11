@@ -1104,6 +1104,11 @@ impl Hub {
         // The branch its folder has checked out now (`git_watch.rs`); null on
         // a detached HEAD or outside a repository.
         extras.push(("gitBranch", json!(self.git_branch_now(&m))));
+        // The account's plan usage limits as its harness last reported them (Claude Code's
+        // rate_limit_event, Codex's rateLimits; `{windows: [{id, usedPercent, resetsAt?}], plan?,
+        // credits?}`), null before one: the daemon's chat list and the extensions' usage meter
+        // read them from the list, without a detail read per chat. No credential or email.
+        extras.push(("usageLimits", m.usage_limits.clone().unwrap_or(Value::Null)));
         // A cold-archived chat's preview (`cold_archive.rs`): the list draws it without its log.
         if let Some(cold) = &m.cold {
             extras.push(("coldArchive", json!(cold)));
@@ -1221,6 +1226,11 @@ impl Hub {
             if !facts.plan_limits && m.usage_limits.is_none() {
                 v.set("usageLimitsApply", json!(false));
             }
+        } else if let Some(label) = google_auth_source(m.family.as_deref().unwrap_or(&m.harness)) {
+            // Gemini CLI and Antigravity: the Google account the chat runs as, which the picker's
+            // Account row names (Leo, 2026-11-30: "i have a couple google accounts so idk which
+            // one this is supposed to be"). `signInName` shows the part before the parentheses.
+            v.set("authSource", json!(label));
         }
         // The newest command list: a client that has it needs no read of the log for it.
         if let Some(commands) = &m.available_commands {
@@ -1665,6 +1675,19 @@ mod status_budget_tests;
 #[cfg(all(test, acpmux_tests_hub, unix))]
 #[path = "composer_status_cost_tests.rs"]
 mod composer_status_cost_tests;
+
+/// The `/status` sign-in line of a Gemini CLI or Antigravity chat: its Google account's email,
+/// with how many others this machine has signed in to; None for any other harness.
+fn google_auth_source(family: &str) -> Option<String> {
+    use crate::agent_login::{Agent, Cli, google_account};
+    let agent = match family {
+        "antigravity" => Agent::Antigravity,
+        "gemini" => Agent::Gemini,
+        _ => return None,
+    };
+    let cli = Cli::default();
+    google_account::auth_source(&cli, agent)
+}
 
 /// The icon of a Cloud v2 chat that set none: its agent's mark. Such a chat is a session of the
 /// `cloud-v2` bridge harness, whose model ids name the agent the machine runs
