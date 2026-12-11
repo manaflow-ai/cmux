@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """A job that only drives the build fleet runs on Linux, not on a gateway Mac.
 
-A gateway job runs the fleet client from an RFD 0030 packed controller slot (`cmux-ci run ... --script ...`) and waits while a fleet Mac does the work;
+A gateway job runs the fleet client (`cmux-ci run ... --script ...`) and waits while a fleet Mac does the work;
 holding a Mac mini for that wait buys nothing (Leo, 2026-11-26: "How about freeing up the Mac's from doing things
 that don't need Mac's asap?"). The moved jobs fetch the controller's client with .github/actions/fleet-client
 (sha256-checked against the controller's manifest) and keep the same "no client, no verdict" path.
 
-GATEWAY_CLIENTS is the thin-client set. Every one uses the packed controller slot; a raw gateway Mac is forbidden.
+GATEWAY_MAC is the jobs still on a glaeda-gateway label. It only shrinks: a new job on a gateway label fails here,
+and a listed job that left the label must leave the list.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ ACTION = ROOT / ".github" / "actions" / "fleet-client" / "action.yml"
 # The owned Linux pool, overflowing through the switch when it is full (#75392, tests/test_ci_linux_overflow_switch_read.py).
 LINUX = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
 
-GATEWAY_CLIENTS = frozenset({
+GATEWAY_MAC = frozenset({
     "cmux-next-fast-tier-batch.yml#swift-fleet",  # private fallback only
     "cmux-next-head-compile.yml#compile-fleet",
     # linux-pickers-gone froze these to the label, as release-compile-fleet below (#68646: they took the gateway by
@@ -57,9 +58,8 @@ GATEWAY_CLIENTS = frozenset({
     "cloud-move-matrix.yml#matrix-fleet",
     # #78527: a stub Mac to Mac move matrix, two paired fleet steps and a wait, the same shape as cloud-move-matrix.
     "mac-move-matrix.yml#matrix-fleet",
-    # cmux#79783: the ultra presented-frame pair on signed-in NIGHTLY copies, two paired fleet steps and a wait, the
-    # same shape as mac-move-matrix (the production agent pair is in its environment; cmux-linux has no controller route).
-    "screen-share-ultra-presented.yml#presented-fleet",
+    # #80189: watches the Linux gate labels, so it must not stand on one (.github/runners.json picker_followup).
+    "cmux-next-stalled-gate-redispatch.yml#stalled-gate-fleet",
     "acpmux-harness-parity-nightly.yml#parity-fleet",  # #66051: one fleet step per harness, the same shape as readback-fleet
     "cmux-next-agent-conn-chaos.yml#chaos-fleet",
     "cmux-next-scale-fixture.yml#measure-fleet",  # #63279: same shape as split-table's measure-fleet
@@ -90,27 +90,6 @@ GATEWAY_CLIENTS = frozenset({
     "cmux-next.yml#release-compile-fleet",
     # Submits the stable perf budgets measurement to an M4 Pro and waits (#73290 moved it here from mac-gui).
     "stable-next.yml#perf-budgets-fleet",
-})
-
-# Control-plane jobs run repository-local checks or redispatch queued gates on a
-# packed controller slot. They are not thin fleet clients, so they are excluded
-# from the gateway-client inventory and hook-name checks.
-GATEWAY_CONTROL_JOBS = frozenset({
-    "ci.yml#fast-guards",
-    "ci.yml#linux-preflight",
-    "ci.yml#static-preflight",
-    "cmux-next-guards.yml#ios-placeholder-bounds",
-    "cmux-next-guards.yml#spec-checks",
-    "cmux-next-guards.yml#workflow-start-lint",
-    "gallery-health.yml#plan",
-    "ios-reliability-matrix.yml#scope",
-    "swift-acpmux-protocol.yml#check",
-    "swift-acpmux-protocol.yml#ratchet",
-    "web-validation.yml#changes",
-    "workflow-file-lint.yml#lint",
-    # The stalled-gate watchdog invokes GitHub's API to redispatch queued gates
-    # and intentionally stays on the raw gateway Mac (#80189).
-    "cmux-next-stalled-gate-redispatch.yml#stalled-gate-fleet",
 })
 
 MOVED = {
@@ -163,9 +142,7 @@ HOOK_UNNAMED_KNOWN = frozenset({
 
 
 def gateway_jobs_the_hook_refuses() -> list[str]:
-    return sorted(key for key, job in jobs()
-                  if on_gateway(job) and key not in GATEWAY_CONTROL_JOBS
-                  and not key.endswith("-fleet") and key not in HOOK_NAMED)
+    return sorted(key for key, job in jobs() if on_gateway(job) and not key.endswith("-fleet") and key not in HOOK_NAMED)
 
 
 def reusable(document: dict) -> bool:
@@ -196,7 +173,7 @@ def jobs():
 
 def on_gateway(job: dict) -> bool:
     runs_on = yaml.safe_dump(job.get("runs-on", ""))
-    return any(label in runs_on for label in ("glaeda-gateway", "mac-gateway", "cmux-ctl-linux-x64", "CI_EVAL_STEP_GATEWAY"))
+    return "glaeda-gateway" in runs_on or "mac-gateway" in runs_on
 
 
 # The overflow switches (vars.CI_OVERFLOW_LINUX, vars.CI_GATE_LINUX) put a job on a hosted overflow VM, which is no
@@ -214,6 +191,11 @@ OVERFLOW_ROUTE_TOLERANT = frozenset({
 })
 
 
+# The owned boxes' container slots: the controller mints their runners with this label and no other runner carries
+# it (cmuxterm-hq build-fleet/cmd/controller/gha_runners_owned_jit.go ownedJITLabels; build-fleet/owned-ci/README.md).
+OWNED_CI = "cmux-owned-ci-x64"
+
+
 def overflow_jobs_that_need_the_controller() -> list[str]:
     found = []
     for key, job in jobs():
@@ -228,23 +210,10 @@ def overflow_jobs_that_need_the_controller() -> list[str]:
 class GatewayJobsOnLinuxTests(unittest.TestCase):
     def test_no_new_job_holds_a_gateway_mac_and_the_list_only_shrinks(self) -> None:
         gateway = {key for key, job in jobs() if on_gateway(job)}
-        clients = gateway - GATEWAY_CONTROL_JOBS
-        self.assertEqual(sorted(clients - GATEWAY_CLIENTS), [],
+        self.assertEqual(sorted(gateway - GATEWAY_MAC), [],
                          "a new job on a glaeda-gateway label: a job that only runs the fleet client runs on cmux-linux "
                          "with .github/actions/fleet-client")
-        self.assertEqual(sorted(GATEWAY_CLIENTS - clients), [], "left the gateway label: drop it from GATEWAY_CLIENTS")
-        self.assertEqual(sorted(GATEWAY_CONTROL_JOBS - gateway), [],
-                         "left the raw gateway control job: drop it from GATEWAY_CONTROL_JOBS")
-
-    def test_gateway_clients_use_the_packed_slot_and_container_hook(self) -> None:
-        for key, job in jobs():
-            if not on_gateway(job) or key in GATEWAY_CONTROL_JOBS:
-                continue
-            runs_on = yaml.safe_dump(job.get("runs-on", ""))
-            with self.subTest(job=key):
-                self.assertIn("cmux-ctl-linux-x64", runs_on, "gateway clients use the packed controller slot")
-                self.assertNotIn("mac-gateway", runs_on, "a thin client must not reserve a raw Mac runner")
-                self.assertIn("container", job, "RFD 0030 slots require the container hook")
+        self.assertEqual(sorted(GATEWAY_MAC - gateway), [], "left the gateway label: drop it from GATEWAY_MAC")
 
     def test_a_new_gateway_job_is_one_the_hook_takes(self) -> None:
         refused = set(gateway_jobs_the_hook_refuses())
@@ -308,6 +277,23 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
                          "a job that fetches the fleet client on the cmux-linux pool alone has no route to the controller "
                          "(\"runner NAME has no route to the controller\"): run it on the gateway runner (mac-gateway)")
 
+    def test_no_job_that_needs_the_controller_takes_the_shared_linux_label(self) -> None:
+        # `cmux-linux` is not only the owned slots: pool VMs that are no tailnet peers carry it too (cmuxterm-hq
+        # docs/handbook/fleet-waiter-job-holds-its-mini.md). swift-linux-packages.yml#mac-fallback asked for it from
+        # #70818 and failed "runner NAME has no route to the controller" on feat-cmux-next (runs 48838655407,
+        # 48812114980). A job whose work is the controller asks for OWNED_CI unless it carries on without a route.
+        found = []
+        for key, job in jobs():
+            runs_on = yaml.safe_dump(job.get("runs-on", ""))
+            if not re.search(r"(?<![\w-])cmux-linux(?![\w-])", runs_on) or key in OVERFLOW_ROUTE_TOLERANT:
+                continue
+            if NEEDS_CONTROLLER.search(yaml.safe_dump({k: job.get(k) for k in ("env", "steps", "with")})):
+                found.append(key)
+        self.assertEqual(sorted(found), [],
+                         f"a job that needs the tailnet-only controller asks for '{OWNED_CI}', not the shared "
+                         "cmux-linux label that off-tailnet pool VMs also carry (or carries on without a route and is "
+                         "listed in OVERFLOW_ROUTE_TOLERANT)")
+
     def test_no_job_that_needs_the_controller_overflows_off_the_tailnet(self) -> None:
         found = overflow_jobs_that_need_the_controller()
         self.assertEqual([k for k in found if k not in OVERFLOW_ROUTE_TOLERANT], [],
@@ -333,7 +319,7 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
         self.assertIn("Packages/**/Tests/**/*.swift", fallback)
         self.assertIn("scripts/ci/display-suites.txt", fallback)
         self.assertEqual(report["runs-on"], "${{ needs.swift-results.outputs.verdict == 'unavailable' "
-                         "&& 'cmux-ctl-linux-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
+                         "&& 'mac-gateway' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
         self.assertEqual(report["steps"][-1]["if"], "needs.swift-results.outputs.verdict == 'unavailable'")
 
     def test_a_gate_renamed_to_fleet_keeps_the_name_its_slack_lane_reads(self) -> None:
