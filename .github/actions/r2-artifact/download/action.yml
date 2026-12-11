@@ -25,6 +25,9 @@ inputs:
     description: Accepted for download-artifact's sake; only this repository's artifacts are readable.
     default: ""
 outputs:
+  failure_kind:
+    description: 'infrastructure for an exhausted named artifact transport failure'
+    value: ${{ steps.download.outputs.failure_kind }}
   download-path:
     description: The directory the files went to.
     value: ${{ steps.download.outputs.download-path }}

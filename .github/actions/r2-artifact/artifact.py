@@ -38,6 +38,8 @@ ATTEMPTS = 4
 # than 60 s (03:33:31Z to past 03:34:34Z). Synthetic probe run 45749419308's perf-tabs-handoff upload gave up at the
 # old 60 s window, and tabs-keep-speed paged "state could not be read". Waiting is cheap next to a failed job.
 HANDOFF_WINDOW = 300.0
+# Reads can recover without risking a duplicate write.
+READ_HANDOFF_WINDOW = 120.0
 # An upload's PUT to its signed URL is idempotent (the same bytes to the same key), so its other 5xx are retried
 # for longer: on 2026-11-22 the store answered HTTP 500 for 14 s (all 4 attempts) and a freestyle-runners pass lost
 # its demand job. 7 attempts, the waits capped at RETRY_CAP_S, span about 90 s.
@@ -98,7 +100,7 @@ def handoff_error(e: BaseException) -> bool:
     return isinstance(e, urllib.error.URLError) and isinstance(e.reason, ConnectionRefusedError)
 
 
-def retrying(what: str, fn, others: bool = True, attempts: int = ATTEMPTS):
+def retrying(what: str, fn, others: bool = True, attempts: int = ATTEMPTS, handoff_window: float = HANDOFF_WINDOW):
     """fn() with `attempts` tries on a network error or a 5xx (others=False: none); a 4xx is the answer.
 
     A 503 or a refused connection is retried for up to HANDOFF_WINDOW seconds: the fleet controller re-execs on
@@ -111,13 +113,13 @@ def retrying(what: str, fn, others: bool = True, attempts: int = ATTEMPTS):
         except (urllib.error.URLError, TimeoutError, ConnectionError) as e:  # HTTPError is a URLError
             if handoff_error(e):
                 now = time.monotonic()
-                deadline = deadline if deadline is not None else now + HANDOFF_WINDOW
+                deadline = deadline if deadline is not None else now + handoff_window
                 if now >= deadline:
                     raise
                 handoffs += 1
                 delay = min(2 ** (handoffs - 1), 8, deadline - now)
                 note("warning", f"{what}: {e} (the controller is starting or handing off), retrying for up to "
-                                f"{HANDOFF_WINDOW:.0f} s")
+                                f"{handoff_window:.0f} s")
             else:
                 attempt += 1
                 if not others or attempt >= attempts or (isinstance(e, urllib.error.HTTPError) and e.code < 500):
@@ -150,7 +152,8 @@ def endpoint(token: str, body: dict) -> dict:
     try:
         # A put is retried only when the controller did not take it (handoff_error): it records the name when it
         # signs, so a retry after a lost answer would get 409 (a name is written once per run attempt).
-        return retrying(f"{body.get('op')} {body.get('name', '')}".strip(), call, others=body.get("op") != "put")
+        return retrying(f"{body.get('op')} {body.get('name', '')}".strip(), call, others=body.get("op") != "put",
+                        handoff_window=READ_HANDOFF_WINDOW if body.get("op") in ("get", "list", "blob-get") else HANDOFF_WINDOW)
     except urllib.error.HTTPError as e:
         detail = e.read().decode(errors="replace").strip()
         raise LookupError(e.code, detail) from None
@@ -294,13 +297,19 @@ def extract(get_url: str, dest: Path, name: str, missing_ok: bool = False) -> in
                 while chunk := res.read(1 << 20):
                     fh.write(chunk)
         try:
-            retrying(f"download {name}", get)
+            retrying(f"download {name}", get, handoff_window=READ_HANDOFF_WINDOW)
         except urllib.error.HTTPError as e:
             if e.code == 404 and missing_ok:
                 note("warning", f"artifact {name} was signed for but never uploaded; skipped")
                 return None
             if e.code == 404:
                 fail(f"artifact {name} was signed for but never uploaded (the store has no object)")
+            if not missing_ok and is_infra_error(e):
+                infra_failure(f"artifact {name} object download: HTTP {e.code}")
+            raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            if not missing_ok:
+                infra_failure(f"artifact {name} object download: {type(e).__name__}")
             raise
         dest.mkdir(parents=True, exist_ok=True)
         with tarfile.open(archive, "r:gz") as tar:
@@ -321,11 +330,18 @@ def download() -> None:
         fail(f"run-id {run_text!r} is not a run id")
     run_id = int(run_text)
     merge = env("INPUT_MERGE_MULTIPLE").lower() == "true"
-    token = oidc_token()
+    try:
+        token = oidc_token()
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+        if name and is_infra_error(e):
+            infra_failure(f"artifact {name} token request: {type(e).__name__}")
+        raise
     if name:
         try:
             out = endpoint(token, {"op": "get", "name": name, "run_id": run_id})
         except LookupError as e:
+            if e.args[0] == 0 or (isinstance(e.args[0], int) and e.args[0] >= 500):
+                infra_failure(f"artifact {name} of run {run_id}: HTTP {e.args[0]}")
             fail(f"artifact {name} of run {run_id}: HTTP {e.args[0]} {e.args[1]}")
         n = extract(out["get_url"], dest, name)
         note("", f"downloaded artifact {name} of run {run_id}: {n} files into {dest}")
