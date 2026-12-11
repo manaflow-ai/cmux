@@ -526,7 +526,7 @@ final class SidebarUpdatedCardHost: NSView {
         glass.cornerRadius = LayoutGrid.composerRadius * (island?.zoom ?? 1) // concentric-allow: the composer's own corner under the page's card, which wears it too
         guard next != glassFrame else { return }
         defer { pointerHover?.refresh() }
-        let moves = preview != glassPreview && window != nil && !glassFrame.isEmpty
+        let moves = preview != glassPreview && window != nil && !glassFrame.isEmpty && Motion.canAnimate(in: self) && Motion.web.animatesMovement(in: window)
         if preview != glassPreview {
             // A new open or close: the latest one decides what the card holds.
             glassMotion += 1
