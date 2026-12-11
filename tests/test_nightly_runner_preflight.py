@@ -391,7 +391,7 @@ class Wiring(unittest.TestCase):
     def test_preflight_runs_on_an_owned_route(self) -> None:
         job = self.JOBS["runner-preflight"]
         decide = self.JOBS["decide"]
-        self.assertFalse(job.get("needs"))
+        self.assertEqual(job.get("needs"), "nightly-handoff-gate")
         self.assertEqual(job["if"], decide["if"])
         runs_on = workflow_jobs.single_runs_on(job)
         if decide.get("needs") == "runner-preflight":
@@ -438,14 +438,12 @@ class Wiring(unittest.TestCase):
             self.assertIn("needs.runner-preflight.result == 'success'", self.JOBS[name]["if"])
 
     def test_the_judged_labels_match_decides_route(self) -> None:
-        # #75070 folded vars.CI_NIGHTLY_MINI (set nowhere) out of decide's and the build's routes.
+        # Portable admission and decide controls run on the NIGHTLY's isolated Linux label. Mac labels remain the
+        # routes of native build/sign jobs, not the control preflight.
         decide = self.JOBS["decide"]
         route = workflow_jobs.single_runs_on(decide)
-        classic_and_rc = f"vars.CI_NIGHTLY_ONLY_RUNNER || '{preflight.DEDICATED}'"
-        if decide.get("needs") == "runner-preflight":
-            self.assertIn(classic_and_rc, route)
-        else:
-            self.assertIn(f"'refs/heads/nightly-next' && 'cmux-need-xl' || {classic_and_rc}", route)
+        self.assertIn("'cmux-need-secret-nightly'", route)
+        self.assertNotIn("CI_NIGHTLY_ONLY_RUNNER", route)
         self.assertNotIn("CI_NIGHTLY_MINI", route)
 
 

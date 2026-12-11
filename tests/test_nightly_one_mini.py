@@ -35,7 +35,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_nightly_never_blacksmith import JOBS, evaluate, parse_expression, sample  # noqa: E402
 from test_nightly_owned_minis_only import (HOSTED_DISPATCH_JOBS, HOSTED_LOOP_JOBS, HOSTED_PREFLIGHT_JOBS,  # noqa: E402
                                            HOSTED_RESTORE_JOBS, HOSTED_TAIL_JOBS,
-                                           JIT_LABEL, NIGHTLY_NEXT_ONLY_OWNED, NIGHTLY_PINNED_JOBS,
+                                           CMUX_LINUX_JOBS, JIT_LABEL, NIGHTLY_LINUX, NIGHTLY_NEXT_ONLY_OWNED,
+                                           NIGHTLY_PINNED_JOBS,
                                            RESERVED_MEMORY_JOBS, hosted_route)
 import workflow_jobs  # noqa: E402
 
@@ -54,11 +55,9 @@ SIGNING = {"promote-nightly-next", "build-sign-notarize-nightly", "recover-night
 # The macOS VM matrix runs on the one VM host (its own label), like the visual gate's capture host: it checks the
 # signed build in a VM of each supported macOS and builds nothing (docs/ci/nightly-workflow-notes/2026-12-03-macos-matrix-nightly.md).
 VISUAL_GATE = {"route-visual-gate-nightly", "macos-matrix-nightly"}
-# resolve-nightly-cmux-tui-client and published-build hold the CI pool tokens as GH_TOKEN_SPARES (c-bedbdb1917),
-# so off their pinned first attempt they take the one mini, never cmux-linux, which pull request jobs share.
-LINUX_POOL_JOBS = {"prepare-nightly-variant-primary", "prepare-nightly-variant", "await-nightly-tree-marker",
-                   "check-nightly-webviews", "early-nightly-webviews", "nightly-next-hedge-verdict",
-                   "place-nightly-next-hedge"}
+# Secret-free Linux controls use the NIGHTLY's isolated Linux label in this mode too. Keep this inventory shared with
+# test_nightly_owned_minis_only so a newly moved control cannot silently fall back to a Mac mini here.
+LINUX_POOL_JOBS = set(CMUX_LINUX_JOBS)
 # report-nightly-shelf-red holds issues: write, so it takes the nightly mini like the other nightly report jobs.
 # RFD 0021: the essential ones (test_nightly_owned_minis_only.NIGHTLY_PINNED_JOBS) take the nightly's reserved Linux
 # label on a first push, schedule or dispatch attempt, and cmux-linux on a rerun or loop retry, in this mode too.
@@ -88,7 +87,7 @@ def want(name: str, ref: str = "refs/heads/nightly-next", attempt: object = 2, f
     if name in RESERVED_MEMORY_JOBS:
         return PINNED_LINUX  # its rustc outgrows an elastic cmux-linux slot: the reserved label on every attempt
     if name in LINUX_POOL_JOBS:
-        return "cmux-linux"
+        return NIGHTLY_LINUX
     # A tail or loop job takes the JIT nightly label on every attempt (test_nightly_owned_minis_only.hosted_route).
     return hosted_route(name, attempt) if name in HOSTED_TAIL_JOBS or name in HOSTED_LOOP_JOBS or name in HOSTED_PREFLIGHT_JOBS \
         or name in HOSTED_DISPATCH_JOBS else MINI
@@ -135,9 +134,13 @@ class NightlyOneMini(unittest.TestCase):
             self.assertNotEqual(value, BUILDER)
 
     def test_the_visual_gate_skips_on_the_mini(self) -> None:
-        # The gate runs on an idle GUI session runner of another Mac; on one mini it does not run.
+        # The routing control is portable and runs on the NIGHTLY's isolated Linux label; the GUI gate itself remains
+        # separately routed to an idle session runner when enabled.
         condition = str(JOBS["route-visual-gate-nightly"]["if"])
-        self.assertIn("vars.CI_NIGHTLY_MINI == ''", condition)
+        self.assertNotIn("CI_NIGHTLY_MINI", condition)
+        source = workflow_jobs.single_runs_on(JOBS["route-visual-gate-nightly"])
+        value, _ = resolve(source, random.Random(11))
+        self.assertEqual(value, NIGHTLY_LINUX)
 
     def test_the_tag_permission_probe_keeps_its_ephemeral_runner(self) -> None:
         # It holds GLAEDA_ROUTE_APP_KEY, contents: write and OIDC; and glaeda admits it on the mini only when
@@ -148,7 +151,7 @@ class NightlyOneMini(unittest.TestCase):
         self.assertTrue(runs_on)
         rng = random.Random(3)
         for source in runs_on:
-            for caller, label in ((NIGHTLY_CALLER, EPHEMERAL),
+            for caller, label in ((NIGHTLY_CALLER, NIGHTLY_LINUX),
                                   ("manaflow-ai/cmux/.github/workflows/nightly-tag-permission-probe.yml@refs/heads/main",
                                    REPAIR_JIT)):
                 value, _ = resolve(source.strip(), rng, {"github.workflow_ref": caller})
