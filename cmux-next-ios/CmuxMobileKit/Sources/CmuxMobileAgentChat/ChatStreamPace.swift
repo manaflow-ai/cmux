@@ -99,9 +99,18 @@ final class ChatStreamPace {
     /// `turns` as the transcript shows them now. `instant`: nothing trails (Reduce Motion, a
     /// replayed batch, history loading, the first reload, a held transcript).
     func present(_ turns: [AgentTurn], instant: Bool) -> [AgentTurn] {
-        guard Self.isOn, let last = turns.last else {
+        guard let shown = presentLast(turns.last, instant: instant) else { return turns }
+        var out = turns
+        out[out.count - 1] = shown
+        return out
+    }
+
+    /// `present` for a caller that needs the newest turn alone (`last`): that turn as the
+    /// transcript shows it now, or nil when it shows as it is.
+    func presentLast(_ last: AgentTurn?, instant: Bool) -> AgentTurn? {
+        guard Self.isOn, let last else {
             reset()
-            return turns
+            return nil
         }
         var index: Int?
         if let tracked, tracked.turnID == last.id {
@@ -110,12 +119,12 @@ final class ChatStreamPace {
         if index == nil {
             // Nothing followed: the answer at the end of the running turn, if there is one.
             reset()
-            guard last.status == .running, case .message(let id, let text)? = last.items.last else { return turns }
+            guard last.status == .running, case .message(let id, let text)? = last.items.last else { return nil }
             let count = text.utf8.count
             tracked = Tracked(turnID: last.id, messageID: id, shown: instant || count > Self.freshLimit ? count : 0, received: count, text: text)
             index = last.items.count - 1
         }
-        guard let index, var state = tracked, case .message(let id, let text) = last.items[index] else { return turns }
+        guard let index, var state = tracked, case .message(let id, let text) = last.items[index] else { return nil }
         state.received = text.utf8.count
         state.text = text
         if instant || state.received < state.shown || state.received - state.shown > Self.maxBacklog { state.shown = state.received }
@@ -127,7 +136,7 @@ final class ChatStreamPace {
             tracked = isTail ? state : nil
             drainBy = nil
             stop()
-            return turns
+            return nil
         }
         tracked = state
         if isTail {
@@ -143,9 +152,7 @@ final class ChatStreamPace {
             turn.items.removeSubrange((index + 1)...)
             turn.status = .running
         }
-        var out = turns
-        out[out.count - 1] = turn
-        return out
+        return turn
     }
 
     private func shownText(_ state: Tracked) -> String {
