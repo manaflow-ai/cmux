@@ -474,12 +474,20 @@ fn the_volatility_matrix_is_zero_on_the_snapshot_path() {
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(600);
+    // `CMUX_LIST_MATRIX_ROUNDS=0,1` runs only those changes (by their place in `Change::ALL`):
+    // a 3,500-workspace Mac takes minutes to build per cell, so the big matrix runs in parts.
+    let only: Option<Vec<usize>> = std::env::var("CMUX_LIST_MATRIX_ROUNDS")
+        .ok()
+        .map(|value| value.split(',').filter_map(|part| part.trim().parse().ok()).collect());
     let mut failures = Vec::new();
     let mut control_hits = 0;
     eprintln!(
         "LIST-MATRIX | change | point | path | pages | gaps | duplicates | order errors | stale | mismatch | read again after a stale catch-up |"
     );
     for (round, change) in Change::ALL.into_iter().enumerate() {
+        if only.as_ref().is_some_and(|rounds| !rounds.contains(&round)) {
+            continue;
+        }
         for point in Point::ALL {
             for snapshot in [false, true] {
                 // A fresh Mac for every cell: each starts from the same list.
@@ -525,7 +533,10 @@ fn the_volatility_matrix_is_zero_on_the_snapshot_path() {
     eprintln!("LIST-MATRIX control cells with an error: {control_hits} of 24");
     assert!(failures.is_empty(), "snapshot cells not zero: {failures:#?}");
     // The control is a real control: live pages break under these changes.
-    assert!(control_hits > 0, "no change broke the live pages: the matrix tests nothing");
+    assert!(
+        control_hits > 0 || only.is_some(),
+        "no change broke the live pages: the matrix tests nothing"
+    );
 }
 
 /// A rig, not a check: serves a Mac of `CMUX_LIST_MATRIX_WORKSPACES` workspaces (default 3,000)
