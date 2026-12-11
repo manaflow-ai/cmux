@@ -1807,7 +1807,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         self.assertLessEqual({"CLA Assistant", "CLA policy guard", "backend migrations applied", "web / Web status"},
                              set(by_branch["main"]))
         self.assertIn(job_lists_routing.THIS_BRANCH, by_branch)
-        # A main context a job here still reports stays required here; one whose reporter is gone does not.
+        # A retired context a job here reports again is required here again; one whose reporter is gone is not.
         reporter = "on: pull_request\njobs:\n  cla:\n    name: CLA Assistant\n    runs-on: ubuntu-24.04\n    steps: []\n"
         texts = dict(workflow_texts())
         self.assertNotIn("CLA Assistant", required_checks(texts))
