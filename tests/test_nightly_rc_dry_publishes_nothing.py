@@ -14,6 +14,7 @@ job whose `if:` has no status function is off when a job it needs is off.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -248,31 +249,45 @@ def strip_expr(value) -> str:
 STATUS_FN = re.compile(r"\b(always|cancelled|failure|success)\s*\(")
 
 
-def decide_outputs() -> dict:
+def decide_step_env() -> dict:
+    doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    for step in doc["jobs"]["decide"].get("steps") or []:
+        if step.get("id") == "decide":
+            return step.get("env") or {}
+    return {}
+
+
+def decide_outputs(ref: str = REF, rc_dry: str = "") -> dict:
+    env = {k: v for k, v in os.environ.items() if k != "RC_DRY"}
+    if rc_dry:
+        env["RC_DRY"] = rc_dry
     with tempfile.TemporaryDirectory() as tmp:
         harness = Path(tmp) / "harness.js"
         harness.write_text(HARNESS, encoding="utf-8")
-        out = subprocess.run(["node", str(harness), str(DECIDE), REF, "workflow_dispatch"], capture_output=True,
-                             text=True, check=True, timeout=120, stdin=subprocess.DEVNULL)
+        out = subprocess.run(["node", str(harness), str(DECIDE), ref, "workflow_dispatch"], capture_output=True,
+                             text=True, check=True, timeout=120, stdin=subprocess.DEVNULL, env=env)
     result = json.loads(out.stdout.strip().splitlines()[-1])
     assert "__threw" not in result and "__failed" not in result, result
     return result
 
 
-def analyse() -> tuple[dict, dict, dict]:
+def analyse(ref: str = REF, rc_dry: str = "") -> tuple[dict, dict, dict]:
     doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     jobs = doc["jobs"]
     trigger = doc.get("on", doc.get(True))
     inputs = {k: v.get("default", "" if v.get("type") != "boolean" else False)
               for k, v in ((trigger.get("workflow_dispatch") or {}).get("inputs") or {}).items()}
-    decide = decide_outputs()
+    if rc_dry:
+        assert "rc_dry" in inputs, "nightly.yml has no rc_dry dispatch input"
+        inputs["rc_dry"] = rc_dry
+    decide = decide_outputs(ref, rc_dry)
     off: dict[str, bool] = {}
 
     def make_lookup(job_name):
         def lookup(path: str):
             parts = path.split(".")
             if parts[0] == "github":
-                return {"ref": REF, "ref_name": REF[len("refs/heads/"):], "event_name": "workflow_dispatch",
+                return {"ref": ref, "ref_name": ref[len("refs/heads/"):], "event_name": "workflow_dispatch",
                         "repository": "manaflow-ai/cmux", "repository_owner": "manaflow-ai", "run_attempt": "1",
                         "event.schedule": ""}.get(".".join(parts[1:]), U)
             if parts[0] == "inputs" and len(parts) == 2:
@@ -314,9 +329,12 @@ def analyse() -> tuple[dict, dict, dict]:
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class RcDryRunPublishesNothing(unittest.TestCase):
+    REF = REF
+    RC_DRY = ""
+
     @classmethod
     def setUpClass(cls) -> None:
-        cls.jobs, cls.off, cls.decide, lookup_for = analyse()
+        cls.jobs, cls.off, cls.decide, lookup_for = analyse(cls.REF, cls.RC_DRY)
         cls.lookup_for = staticmethod(lookup_for)
 
     def test_decide_reads_rc_dry_as_the_rc_build_that_publishes_nothing(self) -> None:
@@ -352,7 +370,7 @@ class RcDryRunPublishesNothing(unittest.TestCase):
                     if parts[0] == "needs" and len(parts) >= 3 and parts[1] == "decide":
                         return "success" if parts[2] == "result" else self.decide.get(parts[3], "") if len(parts) == 4 else U
                     if parts[0] == "github":
-                        return {"ref": REF, "event_name": "workflow_dispatch"}.get(".".join(parts[1:]), U)
+                        return {"ref": self.REF, "event_name": "workflow_dispatch"}.get(".".join(parts[1:]), U)
                     if parts[0] == "needs" and len(parts) >= 3 and self.off.get(parts[1]):
                         return "skipped" if parts[2] == "result" else ""
                     return U
@@ -396,6 +414,27 @@ class RcDryRunPublishesNothing(unittest.TestCase):
     def test_the_rc_build_itself_still_runs(self) -> None:
         for name in ("decide", "build-nightly-app", "prepare-nightly-variant"):
             self.assertFalse(self.off.get(name), f"{name} is off on rc-dry/**: the dry run would build nothing")
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class RcDryInputOnFeatCmuxNextPublishesNothing(RcDryRunPublishesNothing):
+    """rc-intel-dry-run.yml dispatches nightly.yml on feat-cmux-next with rc_dry=intel: moving an rc-dry/ ref to the
+    tip needs the workflows scope (the tip changes .github/workflows), which the App token must not get."""
+    REF = "refs/heads/feat-cmux-next"
+    RC_DRY = "intel"
+
+    def test_decide_step_passes_the_input(self) -> None:
+        self.assertEqual(str(decide_step_env().get("RC_DRY", "")).replace(" ", ""), "${{inputs.rc_dry}}")
+
+    def test_cmux_tui_artifacts_reads_the_input_wherever_it_reads_rc_dry_refs(self) -> None:
+        # The dry run's cmux-tui tree must build x86_64 too: every rc-dry/ ref test there also takes rc_dry=intel.
+        path = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        self.assertIn("rc_dry", (doc.get("on", doc.get(True))["workflow_dispatch"].get("inputs") or {}))
+        bare = [n for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+                if ("'refs/heads/rc-dry/'" in line and "inputs.rc_dry == 'intel'" not in line)
+                or ("refs/heads/rc-dry/*" in line and "RC_DRY" not in line)]
+        self.assertEqual(bare, [], "these cmux-tui-artifacts.yml lines read rc-dry/ refs but not the rc_dry input")
 
 
 if __name__ == "__main__":
