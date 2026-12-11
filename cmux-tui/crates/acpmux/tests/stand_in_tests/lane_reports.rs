@@ -7,7 +7,6 @@
 
 #![cfg(unix)]
 
-use crate::daemon_env;
 #[path = "../lane_reports/detach.rs"]
 mod detach;
 #[path = "../lane_reports/reads.rs"]

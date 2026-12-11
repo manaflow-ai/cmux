@@ -1,6 +1,5 @@
 //! Ordinary wake messages across local turns, peer outages and daemon crashes.
 #![cfg(unix)]
-use crate::daemon_env;
 #[path = "../durable_watch_lifecycle/daemon.rs"]
 mod daemon;
 use daemon::{Daemon, Wakes, next_wake, observe, quiet};

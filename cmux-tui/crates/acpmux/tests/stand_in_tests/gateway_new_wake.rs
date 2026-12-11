@@ -8,7 +8,6 @@
 //! result deadline (15 min) like anyone's, measured at 15 min on a live chat. This test times the
 //! delay from the send to the helper's turn.
 #![cfg(unix)]
-use crate::daemon_env;
 #[allow(dead_code)]
 #[path = "../durable_watch_lifecycle/daemon.rs"]
 mod daemon;
