@@ -396,6 +396,8 @@ struct Seen {
     list_bytes: AtomicU64,
     bg_bytes: AtomicU64,
     out_of_order: AtomicU64,
+    /// A body rode the body lane's own stream (1) or the main stream (2).
+    body_stream: AtomicU64,
 }
 
 #[derive(Default)]
@@ -619,8 +621,9 @@ async fn main() {
                         counted.image_bytes.store(have, Ordering::Relaxed);
                     })
                     .await;
-                    if let Some((ms, _)) = done {
+                    if let Some((ms, own)) = done {
                         seen.image_ms.store(ms.max(1), Ordering::Relaxed);
+                        seen.body_stream.store(if own { 1 } else { 2 }, Ordering::Relaxed);
                     }
                 }));
             } else {
@@ -637,8 +640,9 @@ async fn main() {
                     counted.video_bytes.store(have, Ordering::Relaxed);
                 })
                 .await;
-                if let Some((ms, _)) = done {
+                if let Some((ms, own)) = done {
                     seen.video_ms.store(ms.max(1), Ordering::Relaxed);
+                    seen.body_stream.store(if own { 1 } else { 2 }, Ordering::Relaxed);
                 }
             }));
         }
@@ -732,7 +736,7 @@ async fn main() {
         args.media_in,
         args.list_kb,
         chat_own_stream,
-        body_own_stream,
+        body_own_stream || seen.body_stream.load(Ordering::Relaxed) == 1,
         args.words,
         late.len(),
         seen.out_of_order.load(Ordering::Relaxed),
