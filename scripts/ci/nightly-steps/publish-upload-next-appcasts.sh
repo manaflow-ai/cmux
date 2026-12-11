@@ -8,8 +8,7 @@ set -euo pipefail
 : "${SOURCE_SHA:?the publication source SHA is required}"
 result="$(mktemp)"
 trap 'rm -f "$result"' EXIT
-written=false current=true refused=false readable=true
-live_sources=()
+written=false current=true refused=false
 for appcast in $NIGHTLY_FEEDS; do
   : > "$result"
   python3 "$PUBLISH_TOOLING/ci/nightly-next-guard.py" appcast "nightly-out/$appcast"
@@ -17,21 +16,11 @@ for appcast in $NIGHTLY_FEEDS; do
     --source-sha "$SOURCE_SHA" --github-output "$result"
   if grep -qx 'feed_written=true' "$result"; then written=true; fi
   if ! grep -qx 'feed_current=true' "$result"; then current=false; fi
-  if grep -qx 'publication_refused=true' "$result"; then
-    refused=true
-    live="$(sed -n 's/^publication_live_source=//p' "$result" | head -1)"
-    if [[ -n "$live" ]]; then live_sources+=(--live "$live"); else readable=false; fi
-  fi
+  if grep -qx 'publication_refused=true' "$result"; then refused=true; fi
 done
 # One refused feed must never be hidden by a later accepted feed's outputs.
-printf 'feed_written=%s\nfeed_current=%s\npublication_refused=%s\n' "$written" "$current" "$refused" >> "$GITHUB_OUTPUT"
-# Every refusal was this source or a newer one already live (one order read for all feeds, after the CAS loop):
-# the job's "Fail when this build's publication was refused" step reads NEXT_FEED_REFUSAL and ends with a notice,
-# not red. publication_refused stays true, so the GitHub release, tag and notes still skip this build.
-if [[ "$refused" == true && "$readable" == true && ${#live_sources[@]} -gt 0 && -n "${GITHUB_ENV:-}" ]] \
-  && python3 "$PUBLISH_TOOLING/ci/publish-nightly-next-r2.py" superseded "${live_sources[@]}" --source-sha "$SOURCE_SHA"; then
-  echo "NEXT_FEED_REFUSAL=superseded" >> "$GITHUB_ENV"
-fi
+printf 'feed_written=%s\nfeed_current=%s\npublication_refused=%s\n' \
+  "$written" "$current" "$refused" >> "$GITHUB_OUTPUT"
 # Release push, only when a feed was actually written (write-feed
 # records feed_written=true): the presence worker re-reads the public
 # nightly-next feed and tells connected NEXT apps at once. No secret

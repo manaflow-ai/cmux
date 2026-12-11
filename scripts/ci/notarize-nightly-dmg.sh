@@ -794,7 +794,7 @@ if [ "$STAPLE_APP_IN_DMG" = false ]; then
   # same check as verify-dmg-artifact.sh --app-ticket-online.
   assessment="$("$SPCTL_TOOL" -a -vv --type execute "$MOUNTED_APP" 2>&1)" || { printf '%s\n' "$assessment" >&2; exit 1; }
   printf '%s\n' "$assessment"
-  if ! grep -Fq 'source=Notarized Developer ID' < <(printf '%s\n' "$assessment"); then
+  if ! grep -Fq 'source=Notarized Developer ID' <<<"$assessment"; then
     echo "Gatekeeper accepted $MOUNTED_APP, but not as notarized (an app without its own ticket must be)" >&2
     exit 1
   fi

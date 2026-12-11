@@ -164,7 +164,6 @@ KEEP_STATE_FLAG = 'CMUX_NIGHTLY_KEEP_STATE'
 # runner would build cold twice and then be only as fresh as that runner's last run. One fixed name, never
 # <member>-glaeda[-K] (glaeda-disk removes trees of that pattern after 12 h idle).
 ONE_JOB_STATE = 'one-job'
-HOST_ROOT_NAME = 'host'  # one_job_host_root's directory in the one-job tree; never an identity
 ONE_JOB_LEASE = 'build.lease'
 
 
@@ -184,7 +183,7 @@ def state_key(runner: str) -> str:
 def one_job_host_root(home: Path) -> Path:
     """nightly-next-one's build root: src (the checkout cloned whole), DerivedData and SourcePackages at one path
     on the Mac, inside its 0700 tree, never the Mac's shared /Users/Shared root."""
-    return home / STATE_ROOT / ONE_JOB_STATE / HOST_ROOT_NAME
+    return home / STATE_ROOT / ONE_JOB_STATE / 'host'
 
 
 def worker_pid() -> int:
@@ -504,15 +503,6 @@ def adopt_derived_data(derived_data: Path, others: list[Path]) -> bool:
     return True
 
 
-def identity_derived_data(runner_state: Path, pattern: str = 'DerivedData') -> list[Path]:
-    """The per-identity DerivedData kept under RUNNER_STATE (RUNNER_STATE/IDENTITY/DerivedData*), never the
-    one-job host build root's (RUNNER_STATE/host/DerivedData, one_job_host_root): that one is the Release build's own,
-    and adopting or removing it as another identity's started every host-root build from empty (the one-Mac builder, 2026-12-10:
-    runs 48480828348 and 48480828356 logged "adopted the DerivedData of another toolchain or path", then the host
-    root "clean DerivedData (no earlier build on this builder)")."""
-    return [path for path in sorted(runner_state.glob(f'*/{pattern}')) if path.parent.name != HOST_ROOT_NAME]
-
-
 def prepare_incremental(workspace: Path, runner_state: Path, identity: str, key: str) -> tuple[str, str]:
     """Link build-universal to the kept DerivedData; returns (mode, reason)."""
     kept = runner_state / identity
@@ -521,10 +511,11 @@ def prepare_incremental(workspace: Path, runner_state: Path, identity: str, key:
     reason = clean_reason(state, key, workspace)
     note = change_note(state, key, workspace)
     derived_data = kept / 'DerivedData'
-    others = [retained for retained in identity_derived_data(runner_state) if retained.parent != kept]
+    others = [retained for retained in sorted(runner_state.glob('*/DerivedData'))
+              if retained.parent != kept]
     adopted = not reason and adopt_derived_data(derived_data, others)
     # Another identity's DerivedData is never linked back: the newest one was adopted above, the rest go.
-    for retained in identity_derived_data(runner_state, 'DerivedData*'):
+    for retained in sorted(runner_state.glob('*/DerivedData*')):
         if retained.parent != kept:
             remove(retained)
     if reason:
@@ -667,7 +658,7 @@ def prepare(workspace: Path, home: Path, runner: str, track: str, toolchain: str
     else:
         # Every identity of this runner: a toolchain or path change must not leave
         # an older build database behind for a later revision to link back.
-        for retained in identity_derived_data(runner_state, 'DerivedData*'):
+        for retained in sorted(runner_state.glob('*/DerivedData*')):
             remove(retained)
         derived.mkdir()
         print(f'NEXT Release build starts from empty DerivedData; package checkouts and compilation cache: {runner_state / identity}')
@@ -716,14 +707,9 @@ def seed_packages(packages: Path, workspace: Path) -> None:
 
 # Written by run-xcodebuild-with-diagnostics.sh when the Xcode build service crashed in a build on ROOT.
 HOST_CRASH_MARK = 'xcode-service-crashed'
-# Above this share of the data volume used AND under HOST_DISK_MIN_FREE_GIB free, a host build drops its CAS and
-# DerivedData first. One signer Mac ran at 95-97% (30 GiB free, 10 GiB eaten per run) while every build crashed,
-# 2026-11-27. The share alone is the wrong test on a big shared container: at 90-98% used the builders still had
-# 47-93 GiB free, and the prune freed 4-11 GiB a build then wrote back, so it only turned an incremental build into a
-# clean one (2x the minutes) without making room. A full disk is the disk-hygiene pass's job, not a reason to rebuild.
+# Above this share of the data volume used, a host build drops its CAS and DerivedData first. One signer Mac ran at
+# 95-97% (30 GiB free, 10 GiB eaten per run) while every build crashed, 2026-11-27.
 HOST_DISK_FULL_PERCENT = 90
-# Room for three builds' growth (about 10 GiB each) plus Xcode's own scratch.
-HOST_DISK_MIN_FREE_GIB = 40
 
 
 def disk_used_percent(path: Path) -> float:
@@ -734,26 +720,12 @@ def disk_used_percent(path: Path) -> float:
     return 100.0 * usage.used / usage.total if usage.total else 0.0
 
 
-def disk_free_gib(path: Path) -> float:
-    override = os.environ.get('CMUX_NIGHTLY_DISK_FREE_GIB')
-    if override:
-        return float(override)
-    return shutil.disk_usage(path).free / 2**30
-
-
 def prune_reason(root: Path) -> str:
-    """Why ROOT's compilation cache and DerivedData must go before this build (the data volume is nearly full and
-    has too little room left for a build), or ''."""
+    """Why ROOT's compilation cache and DerivedData must go before this build (the data volume is nearly full), or ''."""
     used = disk_used_percent(root)
-    if used <= HOST_DISK_FULL_PERCENT:
-        return ''
-    free = disk_free_gib(root)
-    if free >= HOST_DISK_MIN_FREE_GIB:
-        print(f'NEXT host build root kept: the data volume is {used:.0f}% used but {free:.0f} GiB is free '
-              f'(at least {HOST_DISK_MIN_FREE_GIB})', flush=True)
-        return ''
-    return (f'the data volume is {used:.0f}% used (over {HOST_DISK_FULL_PERCENT}%) with {free:.0f} GiB free '
-            f'(under {HOST_DISK_MIN_FREE_GIB})')
+    if used > HOST_DISK_FULL_PERCENT:
+        return f'the data volume is {used:.0f}% used (over {HOST_DISK_FULL_PERCENT}%)'
+    return ''
 
 
 # Xcode's build database and build descriptions under DerivedData: what a crashed build service can leave unreadable.
