@@ -2515,12 +2515,16 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         #endif
         var sprung = false
         #endif
-        if ChatListEngine.risesToOpenArrival, loaded, !shownIDs.isEmpty, ids.count > shownIDs.count, !store.lastChangeWasReplay {
+        if ChatListEngine.risesToOpenArrival, loaded, !shownIDs.isEmpty, ids.count > shownIDs.count {
             let had = Set(shownIDs)
-            if let lastKept = ids.lastIndex(where: had.contains), let firstNew = ids.firstIndex(where: { !had.contains($0) }),
-               firstNew > lastKept {
-                turnBegan?()
+            var under = false
+            if let lastKept = ids.lastIndex(where: had.contains), let firstNew = ids.firstIndex(where: { !had.contains($0) }) {
+                under = firstNew > lastKept
             }
+            #if DEBUG
+            ChatShiftRecorder.cause("arrival under=\(under) replay=\(store.lastChangeWasReplay)")
+            #endif
+            if under, !store.lastChangeWasReplay { turnBegan?() }
         }
         if ids != shownIDs {
             var snapshot = NSDiffableDataSourceSnapshot<Int, String>()

@@ -792,10 +792,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     /// title events never rename it here, as acpmux never takes them for it.
     private var keepsName = false
     private var attached = false
-    /// The hub's row of the chat said it has no turn when this source was made
-    /// (``AcpmuxSession/isKnownEmpty``); until the attach, which says for itself.
-    private let listedEmpty: Bool
-    public var opensEmpty: Bool { listedEmpty && !attached }
+    /// The hub's row of the chat says it has no turn (``AcpmuxSession/isKnownEmpty``); until the
+    /// attach, which says for itself. Read from the hub each time: its list may come after the chat opens.
+    public var opensEmpty: Bool { !attached && hub?.sessions[sessionID]?.isKnownEmpty == true }
     /// The phone started this session moments ago (``AcpmuxHub/noteStartedHere(_:)``).
     public var isStarting: Bool { hub?.startedHere.contains(sessionID) == true }
     public var awaitsFirstPrompt: Bool { hub?.firstPromptsInFlight.contains(sessionID) == true }
@@ -859,7 +858,6 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         self.hub = hub
         self.sessionID = sessionID
         self.summary = summary
-        listedEmpty = hub.sessions[sessionID]?.isKnownEmpty == true
         records = AcpmuxRecords(sessionID: sessionID)
         restoreKept()
         if hub.isReady { linkUp() }

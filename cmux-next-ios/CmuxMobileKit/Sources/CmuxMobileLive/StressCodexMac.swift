@@ -907,6 +907,9 @@ public enum StressCodexLink {
 
     /// The seeded chats open on the stress Mac now (a launch that opens one by itself waits for this).
     public static var isReady: Bool { hub != nil }
+    /// The stress Mac's chats are listed in the hub (its first `_acpmux/watch` was answered), as they
+    /// are by the time a person opens one from the Workspaces list.
+    public static var isListed: Bool { hub?.isReady == true }
 
     /// Once at launch, before any seed (DEBUG and Demo builds). The stress Mac, and the decoding of its
     /// recorded turns (``StressCodexTurns``), wait for the first seed: decoded here, on the main thread,

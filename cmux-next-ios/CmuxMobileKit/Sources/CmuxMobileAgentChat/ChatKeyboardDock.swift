@@ -266,6 +266,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             guard let self, self.positionedInitially, self.surface.following else { return }
             let since = CACurrentMediaTime() - (self.landsAtOnceUntil - ChatFollowChase.openSeconds)
             if since > 0.05, since < ChatFollowChase.openSeconds { self.risesInOpen = true }
+            #if DEBUG
+            ChatShiftRecorder.cause(String(format: "began since=%.3f rises=%d", since, self.risesInOpen ? 1 : 0))
+            #endif
         }
         list.onReopen = { [weak self] in
             guard let self else { return }
@@ -836,6 +839,13 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             // stream to take in: nobody watched those rows come.
             || surface.pageOffScreen || CACurrentMediaTime() - surface.pageShownAt < 0.25
         if landsAtOnce, chase?.mode != .jump {
+            #if DEBUG
+            // A landing of more than a snap, and which rule asked for it (`ChatShiftRecorder`'s cause).
+            if target - y > 40 {
+                ChatShiftRecorder.cause(String(format: "land %.0f win=%.2f off=%d shown=%.2f rm=%d", Double(target - y), landsAtOnceUntil - CACurrentMediaTime(),
+                                               surface.pageOffScreen ? 1 : 0, min(9, CACurrentMediaTime() - surface.pageShownAt), reducesMotion() ? 1 : 0))
+            }
+            #endif
             stopChase()
             return target
         }
