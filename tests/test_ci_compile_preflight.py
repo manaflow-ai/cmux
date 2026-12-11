@@ -309,7 +309,9 @@ class LiveBase(unittest.TestCase):
 
     def test_the_callee_merges_onto_the_live_base_then_fails_fast(self) -> None:
         block = job_block(CALLEE.read_text(), "web")
-        merge = block.index("compile_preflight.py merge-live-base")
+        merge = block.index("merge-live-base")
+        self.assertIn('preflight="$RUNNER_TEMP/ci-infra-overlay/compile_preflight.py"', block)
+        self.assertIn('python3 -I "$preflight" merge-live-base', block)
         # The check that reads the merged root (source_ref == '') runs after the merge; the early one runs only when
         # the bundle source is the checkout's own GitHub merge commit, whose answer the merge does not change.
         touched = block.index('compile_preflight.py web-touched "$WEB_SOURCE_ROOT"')
