@@ -178,6 +178,12 @@ class PlanTests(unittest.TestCase):
         self.assertGreater(len(p["web_pages"]), 20)
         self.assertIn("webviews/src/pages/settings/settings.gallery.ts", p["web_pages"])
 
+    def test_page_provider_shows_only_its_page(self):
+        f = "Packages/macOS/CmuxNext/Sources/CmuxNextPages/StatsPageProvider.swift"
+        p = w.plan([f])
+        self.assertEqual(p["web_pages"], ["webviews/src/pages/stats/stats.gallery.tsx"])
+        self.assertEqual(p["web_page_of"], ["CmuxNextPages"])
+
     def test_swift_outside_the_shell_needs_a_build(self):
         f = "Packages/macOS/CmuxNext/Sources/CmuxNextApp/AppDelegate.swift"
         self.assertEqual(w.plan([f])["needs_build"], [f])

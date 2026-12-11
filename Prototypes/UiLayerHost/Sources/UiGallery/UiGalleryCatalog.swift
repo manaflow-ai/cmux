@@ -7,6 +7,7 @@ import UiBrowserScenes
 import UiCloudScenes
 import UiHomeScenes
 import UiLayoutScenes
+import UiPaletteScenes
 import UiScreenScenes
 import UiSettingsScenes
 import UiShellScenes
@@ -52,6 +53,7 @@ enum UiGalleryCatalog {
             UiGalleryGroup(name: "Cloud", product: "cmux-ui-cloud") { _ in UiCloudScenes.all() },
             UiGalleryGroup(name: "Actions", product: "cmux-ui-actions") { _ in UiActionsScenes.all() },
             UiGalleryGroup(name: "Accounts", product: "cmux-ui-accounts") { _ in UiAccountsScenes.all() },
+            UiGalleryGroup(name: "Palette", product: "cmux-ui-palette") { _ in UiPaletteScenes.all() },
             UiGalleryGroup(name: "Terminal", product: "cmux-ui-terminal") { _ in UiTerminalScenes.all() },
         ]
     }

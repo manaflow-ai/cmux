@@ -13,6 +13,9 @@ import Observation
 /// (`TerminalPadding.cmuxDefault` unless the user set their own).
 public final class TerminalHostView: NSView {
     private(set) weak var current: TerminalSurfaceView?
+    #if DEBUG
+    private weak var previewSurface: NSView?
+    #endif
     /// The session's theme; nil paints the config background.
     /// Called with the App Theme's veil this terminal draws on, or nil (``paintBackground()``).
     var onVeil: ((ThemeRGB?) -> Void)?
@@ -290,7 +293,8 @@ public final class TerminalHostView: NSView {
     /// Installs a deterministic drawing surface for the UI shell. The preview uses the same host layout and chrome
     /// as a live terminal while its cells come from a fixed fixture instead of a Ghostty session.
     func installPreviewSurface(_ surface: NSView) {
-        surface.autoresizingMask = [.width, .height]
+        previewSurface?.removeFromSuperview()
+        previewSurface = surface
         surface.frame = surfacePlacement.frame
         addSubview(surface, positioned: .below, relativeTo: nil)
         needsLayout = true
@@ -432,6 +436,11 @@ public final class TerminalHostView: NSView {
     public override func layout() { // perf-hot: 4ms motion-frame (each frame of a key resize the host follows, FRAME OWNER S3)
         super.layout()
         placeSurface()
+        #if DEBUG
+        if let previewSurface {
+            previewSurface.frame = surfacePlacement.frame
+        }
+        #endif
         if let scroller {
             let strip = scroller.strip(in: terminalBounds)
             if scroller.frame != strip { scroller.frame = strip }

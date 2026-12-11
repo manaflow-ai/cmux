@@ -153,6 +153,7 @@ HEAVY_SCENES = {
     "screen-share-grant": "cmux-ui-browser",
     "page-location": "cmux-ui-browser",
     "layout-columns": "cmux-ui-layout",  # CmuxNextLayout: LayoutUiScene
+    "settings": "cmux-ui-settings",
     "density-overlay": "cmux-ui-settings",  # CmuxNextSettingsWindow: DensityOverlayPlaygroundWindow
     "env-secrets": "cmux-ui-cloud",  # CmuxNextCloudUI: EnvSecretsPlayground
     "action-menus": "cmux-ui-actions",  # CmuxNextActions: ActionsUiScene
@@ -167,7 +168,7 @@ HEAVY_HOST_SOURCES = {
     "UiScreenHost": ("mac-screen-home",),
     "UiBrowserHost": ("browser-chrome", "screen-share-picker", "screen-share-grant", "page-location"),
     "UiLayoutHost": ("layout-columns",),
-    "UiSettingsHost": ("density-overlay",),
+    "UiSettingsHost": ("settings", "density-overlay"),
     "UiCloudHost": ("env-secrets",),
     "UiActionsHost": ("action-menus", "menu-bar"),
     "UiAccountsHost": ("accounts-section",),
@@ -186,7 +187,7 @@ SWIFT_SCENES = {
     "CmuxNextMacScreen": ("mac-screen-home",),
     "CmuxNextBrowser": ("browser-chrome", "screen-share-picker", "screen-share-grant", "page-location"),
     "CmuxNextLayout": ("layout-columns",),
-    "CmuxNextSettingsWindow": ("density-overlay", "settings"),
+    "CmuxNextSettingsWindow": ("settings", "density-overlay"),
     "CmuxNextWindowChrome": ("window-chrome",),
     "CmuxNextCloudUI": ("env-secrets",),
     "CmuxNextActions": ("action-menus", "menu-bar"),
@@ -199,12 +200,23 @@ SWIFT_SCENES = {
 # not a needs_build miss. AgentActivityHostView is a WKWebView over webviews/src/agent-activity; its Swift is the
 # socket source, the model and the bridge. The gallery draws the page over fixtures, so a Swift-only change shows
 # the screen it feeds with no visible change, which the note says (web_page_of). CmuxNextPages bundles many pages,
-# one per file name: not tabled until a file-to-page map exists.
+# with explicit entries for page-specific providers and a fallback for the shared web view and bridge.
 SWIFT_WEB_PAGES = {
     "CmuxNextAgentActivity": ("webviews/src/agent-activity/agent-activity.gallery.tsx",),
+    "CmuxNextPages/AppsPageNativeOps.swift": ("webviews/src/pages/apps/apps.gallery.ts",),
+    "CmuxNextPages/AppsPageConfirmations.swift": ("webviews/src/pages/apps/apps.gallery.ts",),
+    "CmuxNextPages/AppsPageConfirmations+Source.swift": ("webviews/src/pages/apps/apps.gallery.ts",),
+    "CmuxNextPages/ArtifactsPageProvider.swift": ("webviews/src/pages/artifacts/artifacts.gallery.tsx",),
+    "CmuxNextPages/ChiefUsagePageProvider.swift": ("webviews/src/pages/chief-usage/usage-billing.gallery.tsx",),
+    "CmuxNextPages/ContextMenusPageProvider.swift": ("webviews/src/pages/settings/contextMenus.gallery.ts",),
+    "CmuxNextPages/CustomizeDoctorNotice.swift": ("webviews/src/pages/settings/customizeDoctor.gallery.ts",),
+    "CmuxNextPages/PageDescriptor+Onboarding.swift": ("webviews/src/pages/onboarding/Onboarding.gallery.tsx",),
+    "CmuxNextPages/SettingsHostSection.swift": ("webviews/src/pages/settings/settings.gallery.ts",),
+    "CmuxNextPages/StatsPageProvider.swift": ("webviews/src/pages/stats/stats.gallery.tsx",),
     # CmuxNextPages owns the bundled page hosts. A Swift change can affect any of these page
     # surfaces, so the worker shoots the page gallery fixtures instead of reporting needs_build.
     "CmuxNextPages": (
+        "webviews/src/pages/apps/apps.gallery.ts",
         "webviews/src/pages/apps/community.gallery.ts",
         "webviews/src/pages/artifacts/artifacts.gallery.tsx",
         "webviews/src/pages/bookmarks/bookmarks.gallery.tsx",
@@ -237,7 +249,8 @@ SWIFT_WEB_PAGES = {
 }
 # A host that links CmuxNext's CmuxGhosttyKit binary target needs the prebuilt GhosttyKit.xcframework at the tree's
 # root (HomeEngine's, AgentPane's, MacScreen's, Browser's and Layout's closures do not).
-GHOSTTY_PRODUCTS: set[str] = {"cmux-ui-terminal"}
+# CmuxNextTerminal resolves GhosttyNextKit through SwiftPM, so it needs no local GhosttyKit download.
+GHOSTTY_PRODUCTS: set[str] = set()
 GHOSTTY_STAMP = ".ui-preview-ghostty-sha"
 SHELL_LINKED = {"CmuxNextUiLayerPreview", "CmuxNextSettings", "CmuxNextCompat"}
 WEB_CAP = 4
@@ -675,7 +688,7 @@ def plan(files: list[str]) -> dict:
                 swift.extend(SWIFT_SCENES[module])
             elif module in SWIFT_WEB_PAGES:
                 web = True
-                web_pages.extend(SWIFT_WEB_PAGES[module])
+                web_pages.extend(SWIFT_WEB_PAGES.get(path[len(SWIFT_ROOT):], SWIFT_WEB_PAGES[module]))
                 web_page_of.append(module)
             elif module in SHELL_LINKED:
                 nothing.append(path)
