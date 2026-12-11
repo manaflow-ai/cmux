@@ -41,24 +41,31 @@ final class NewMessageKeyboardUITests: XCTestCase {
             assertBarAboveKeyboard(app, keyboard, "\(look), a name typed in To:")
             let chiefs = list.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'conversation.compose.suggestion.chief'"))
             XCTAssertGreaterThan(chiefs.count, 0, "\(look): typed matches list")
-            // At rest the last match ends on the bar (the list's bottom inset), and the matches scroll.
-            let plusTop = app.inNewMessage(.button, "conversation.composer.plus")
-            if plusTop.exists {
-                let resting = visibleCells(list).filter { $0.minY < plusTop.frame.minY }
-                XCTAssertFalse(resting.isEmpty, "\(look): matches show above the bar")
-            }
+            // At rest matches show above the bar, and they scroll.
+            let barTop = sheetBar(app, .textView, "conversation.composer.text").frame.minY
+            XCTAssertFalse(visibleCells(list).filter { $0.minY < barTop }.isEmpty, "\(look): matches show above the bar")
             let firstMatch = chiefs.element(boundBy: 0)
-            XCTAssertTrue(firstMatch.exists, "\(look): the first match")
+            XCTAssertTrue(firstMatch.exists && firstMatch.isHittable, "\(look): the first match shows before the swipe")
             let before = firstMatch.frame.minY
             list.swipeUp(velocity: .slow)
             pause(1.2)
             attach("\(look)-3-to-typed-scrolled")
-            XCTAssertTrue(!firstMatch.isHittable || firstMatch.frame.minY < before - 20,
+            XCTAssertTrue(!firstMatch.exists || firstMatch.frame.minY < before - 20,
                           "\(look): the matches scroll (first match at \(firstMatch.frame.minY), was \(before))")
             assertBarAboveKeyboard(app, keyboard, "\(look), matches scrolled")
+            // At the end of the list the last match rests above the bar (the list's bottom inset).
+            for _ in 0..<4 { list.swipeUp(velocity: .fast) }
+            pause(1.5)
+            attach("\(look)-3b-to-typed-end")
+            let barNow = sheetBar(app, .textView, "conversation.composer.text").frame
+            if let last = visibleCells(list).max(by: { $0.maxY < $1.maxY }) {
+                XCTAssertLessThanOrEqual(last.maxY, barNow.minY + 2, "\(look): the last match \(last) rests above the bar \(barNow)")
+            } else {
+                XCTFail("\(look): no match shows at the end of the list")
+            }
 
             // The bar's own field focused: To: keeps its text, the bar stays on the keyboard.
-            let field = app.inNewMessage(.textView, "conversation.composer.text")
+            let field = sheetBar(app, .textView, "conversation.composer.text")
             if field.waitForExistence(timeout: 5), field.isHittable {
                 field.tap()
                 field.typeText("hello")
@@ -71,7 +78,7 @@ final class NewMessageKeyboardUITests: XCTestCase {
             }
 
             // The keyboard down (a picker over the sheet takes it): the bar rests at the sheet's bottom.
-            let plus = app.inNewMessage(.button, "conversation.composer.plus")
+            let plus = sheetBar(app, .button, "conversation.composer.plus")
             XCTAssertTrue(plus.waitForExistence(timeout: 3) && plus.isHittable, "\(look): the bar's +")
             if plus.exists, plus.isHittable {
                 plus.tap()
@@ -127,6 +134,20 @@ final class NewMessageKeyboardUITests: XCTestCase {
                 attach("\(look)-8-existing-then-typed")
                 XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "\(look): the keyboard is up")
                 assertBarAboveKeyboard(app, keyboard, "\(look), a name typed over a conversation")
+
+                // To: cleared again: no list, so the sheet's bar goes and the conversation's own box
+                // rides the keyboard.
+                to.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 5))
+                pause(1.2)
+                attach("\(look)-9-existing-cleared")
+                let sheetField = sheetBar(app, .textView, "conversation.composer.text")
+                XCTAssertFalse(sheetField.exists && sheetField.isHittable, "\(look): the sheet's bar goes with the list")
+                let own = existing.descendants(matching: .textView).matching(identifier: "conversation.composer.text").firstMatch
+                XCTAssertTrue(own.waitForExistence(timeout: 5) && own.isHittable, "\(look): the conversation's own box shows\n\(app.debugDescription)")
+                if own.exists, keyboard.exists {
+                    XCTAssertLessThanOrEqual(own.frame.maxY, keyboard.frame.minY + 0.5,
+                                             "\(look): the conversation's box \(own.frame) ends above the keyboard \(keyboard.frame)")
+                }
             }
             app.terminate()
         }
@@ -136,8 +157,8 @@ final class NewMessageKeyboardUITests: XCTestCase {
     @MainActor private func assertBarAboveKeyboard(_ app: XCUIApplication, _ keyboard: XCUIElement, _ state: String,
                                                    file: StaticString = #filePath, line: UInt = #line) {
         // The whole bar: its field and its + (the record or send button sits inside the field).
-        let parts = [("field", app.inNewMessage(.textView, "conversation.composer.text")),
-                     ("+", app.inNewMessage(.button, "conversation.composer.plus"))]
+        let parts = [("field", sheetBar(app, .textView, "conversation.composer.text")),
+                     ("+", sheetBar(app, .button, "conversation.composer.plus"))]
         guard keyboard.exists, parts.allSatisfy({ $0.1.exists }) else {
             XCTFail("\(state): the message bar (\(parts.map { "\($0.0) \($0.1.exists)" })) and the keyboard (\(keyboard.exists)) are on screen",
                     file: file, line: line)
@@ -156,7 +177,13 @@ final class NewMessageKeyboardUITests: XCTestCase {
 
     /// New Message's message field.
     @MainActor private func composerBar(_ app: XCUIApplication) -> XCUIElement {
-        app.inNewMessage(.textView, "conversation.composer.text")
+        sheetBar(app, .textView, "conversation.composer.text")
+    }
+
+    /// A control of the sheet's own bar (`conversation.compose.bar`), never the same-named control of
+    /// a conversation shown under To:.
+    @MainActor private func sheetBar(_ app: XCUIApplication, _ type: XCUIElement.ElementType, _ identifier: String) -> XCUIElement {
+        app.descendants(matching: .any)["conversation.compose.bar"].descendants(matching: type).matching(identifier: identifier).firstMatch
     }
 
     @MainActor private func visibleCells(_ list: XCUIElement) -> [CGRect] {
