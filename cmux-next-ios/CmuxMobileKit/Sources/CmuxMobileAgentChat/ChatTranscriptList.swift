@@ -793,6 +793,18 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// Each frame's share of that work on the main thread: while the list rests, and while it moves.
     static let stageRestBudget: Double = 0.006
     static let stageScrollBudget: Double = 0.003
+    /// SwiftUI rows measured in one frame while the list moves: once this much went to measuring,
+    /// the next row waits for the next frame. A frame's measuring is then this plus one row at most
+    /// (a row cannot be measured in parts; one costs 1 to 2 ms once its kind was measured before).
+    static let stageMeasureBudget: Double = 0.002
+    /// When the list's offset last changed: a finger, a fling, an animated scroll.
+    private var lastScrollAt: CFTimeInterval = 0
+    /// The rows move under the reader, so each frame's share of landing work is the smaller one.
+    /// Not only a finger or a fling (`isTracking`, `isDecelerating`): a jump's animated scroll moves
+    /// them too, and so does the scroll bench, which sets the offset itself each frame.
+    private var isMoving: Bool {
+        collectionView.isTracking || collectionView.isDecelerating || CACurrentMediaTime() - lastScrollAt < 0.1
+    }
     /// The rows and turns of the page being made ready: not in the chat's turns yet, so a reload
     /// keeps what is held for them until they are (or until `stagedUntil`: the page never came).
     private var stagedRows: Set<String> = []
@@ -940,6 +952,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             steady.pending = { [weak self] id in self?.steadyPending(id) }
             steady.landed = { [weak self] ids in self?.layoutsReady(ids, hosted: true) }
             if landsWhole {
+                steady.isScrolling = { [weak self] in self?.isMoving ?? false }
+                steady.keepsSizers = true
                 steady.measured = { [weak self] row, state, height in self?.keepHeight(row, fold: state.fold, height: height) }
                 // A kept height its cell did not agree with: the cell's is kept.
                 layout.cellResized = { [weak self] id, height in self?.keptHosted[id]?.height = height }
@@ -1013,6 +1027,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     weak var scrollDelegate: (any UIScrollViewDelegate)?
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if landsWhole { lastScrollAt = CACurrentMediaTime() }
         holdFlingAtRows()
         scrollDelegate?.scrollViewDidScroll?(scrollView)
         readAheadIfNear()
@@ -1127,6 +1142,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     func showNewest() {
         topJump = nil
         guard endsBeforeNewest else { return }
+        // A page being made ready lands now, as it is: the store goes to the newest turns only once
+        // no page is on its way, and the reader who asked for the newest turns is not kept waiting
+        // behind a page they are leaving.
+        if landsWhole { stageEpoch &+= 1 }
         store.collapseToNewest()
         reload()
     }
@@ -2465,22 +2484,32 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// took 35 to 56 ms of the main thread in one frame of a fling (the scroll bench, by its stacks).
     private func warmHostedSizing() {
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(500))
-            while true {
-                guard let self else { return }
-                let view = self.collectionView
-                if self.loaded, self.layout.columnWidth > 0, !view.isTracking, !view.isDecelerating { break }
-                try? await Task.sleep(for: .milliseconds(200))
+            // After the chat's own opening (its push, its first rows), and never while the list moves.
+            try? await Task.sleep(for: .milliseconds(1500))
+            // Two slices a frame apart, each with the list still: neither can be cut shorter.
+            for slice in 0..<2 {
+                var tries = 0
+                while self?.restsNow == false, tries < 150 {
+                    tries += 1
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
+                guard let self, self.restsNow, let steady = self.steady else { return }
+                let start = ChatPerfSignal.cpuMs()
+                if slice == 0 {
+                    _ = WebMarkdownRenderer.shared.lastWidth
+                } else {
+                    let sample = ChatRow(id: "warm-sizer#0", turnID: "warm-sizer",
+                                         kind: .block(messageID: "warm-sizer", block: MarkdownBlock(id: 0, kind: .paragraph("$x^2$"))), gap: 0)
+                    _ = steady.measure(sample, context: self.lookup.context, width: self.layout.columnWidth)
+                }
+                ChatPerfSignal.count("chat.hostedWarmMs", ChatPerfSignal.cpuMs() - start)
+                await DisplayFrame.next()
             }
-            guard let self, let steady = self.steady else { return }
-            let start = ChatPerfSignal.cpuMs()
-            _ = WebMarkdownRenderer.shared.lastWidth
-            let sample = ChatRow(id: "warm-sizer#0", turnID: "warm-sizer",
-                                 kind: .block(messageID: "warm-sizer", block: MarkdownBlock(id: 0, kind: .paragraph("$x^2$"))), gap: 0)
-            _ = steady.measure(sample, context: self.lookup.context, width: self.layout.columnWidth)
-            ChatPerfSignal.count("chat.hostedWarmMs", ChatPerfSignal.cpuMs() - start)
         }
     }
+
+    /// The list has its first rows and a width, and nothing moves it.
+    private var restsNow: Bool { loaded && layout.columnWidth > 0 && !isMoving }
 
     /// What a SwiftUI row shows, as a number: the same for the same content in this run of the app.
     private static func contentMark(of row: ChatRow) -> Int {
@@ -2579,9 +2608,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         func holds() -> Bool {
             epoch == stageEpoch && lookup.layouts.environment == environment && CACurrentMediaTime() < deadline
         }
-        func share() -> Double {
-            collectionView.isTracking || collectionView.isDecelerating ? Self.stageScrollBudget : Self.stageRestBudget
-        }
+        func share() -> Double { isMoving ? Self.stageScrollBudget : Self.stageRestBudget }
         // One slice of work a frame: `began` and `cpuStart` are the slice going on.
         var began = CACurrentMediaTime()
         var cpuStart = ChatPerfSignal.cpuMs()
@@ -2673,6 +2700,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
         // The SwiftUI rows among them: a kept height, or a measure here.
         let cellWidth = layout.columnWidth
+        // What went to measuring in the frame going on.
+        var measuring = 0.0
         for turn in page {
             for row in turn.rows {
                 let revision = revisions[row.id] ?? 0
@@ -2683,10 +2712,13 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     steady.note(row.id, state, height: kept)
                     continue
                 }
-                if spent() {
+                if spent() || (measuring >= Self.stageMeasureBudget && isMoving) {
                     guard await nextFrame() else { return false }
+                    measuring = 0
                 }
+                let measureStart = CACurrentMediaTime()
                 let height = steady.measure(row, context: lookup.context, width: cellWidth)
+                measuring += CACurrentMediaTime() - measureStart
                 steady.note(row.id, state, height: height)
                 keepHeight(row, fold: state.fold, height: height)
                 ChatPerfSignal.count("chat.landMeasures")

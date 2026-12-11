@@ -167,17 +167,8 @@ final class ChatSteadyHeights {
             sizers[key] = cell
         }
         if abs(cell.bounds.width - width) > 0.5 { cell.frame = CGRect(x: 0, y: 0, width: width, height: cell.bounds.height) }
-        let keepsState = row.keepsViewState
-        cell.contentConfiguration = UIHostingConfiguration {
-            ChatRowTop {
-                ChatRowView(row: row, context: context)
-                    .id(keepsState ? row.id : "reused")
-            }
-            // Measured as it rests: nothing here animates in.
-            .transaction { $0.disablesAnimations = true }
-        }
-        .margins(.horizontal, 20)
-        .margins(.vertical, 0)
+        if keepsSizers { parkedContext = context }
+        cell.contentConfiguration = Self.content(row, context: context)
         func fit() -> CGSize {
             cell.layoutIfNeeded()
             cell.contentView.setNeedsLayout()
@@ -193,15 +184,47 @@ final class ChatSteadyHeights {
         return max(1, ceil(size.height))
     }
 
+    /// A sizer's content for `row`: the content and margins of the cell on screen.
+    private static func content(_ row: ChatRow, context: ChatRowContext) -> some UIContentConfiguration {
+        let keepsState = row.keepsViewState
+        return UIHostingConfiguration {
+            ChatRowTop {
+                ChatRowView(row: row, context: context)
+                    .id(keepsState ? row.id : "reused")
+            }
+            // Measured as it rests: nothing here animates in.
+            .transaction { $0.disablesAnimations = true }
+        }
+        .margins(.horizontal, 20)
+        .margins(.vertical, 0)
+    }
+
+    /// (`devswitch.chat.landing = whole`) The sizers keep their hosting views between measures.
+    /// An emptied sizer makes a whole new hosting view for its next row, 13 to 45 ms in one piece
+    /// (the scroll bench, by its stacks: `_UIHostingView.init` under `measure`), and while the
+    /// reader flings back, pages land about a second apart: that fell into the fling again and again.
+    var keepsSizers = false
+    /// What a parked sizer is drawn with: the last measure's.
+    private var parkedContext: ChatRowContext?
+    /// A line of text that watches nothing in the store.
+    private static let parkedRow = ChatRow(id: "parked-sizer#0", turnID: "parked-sizer",
+                                           kind: .sessionStart(Date(timeIntervalSince1970: 0), earlier: false), gap: 0)
+
     /// A sizer keeps the last row it measured, and that row's views watch the store: let go of
     /// them a second after the last measure, so a streaming answer redraws nothing off screen.
+    /// (Keeping the sizers: the row is swapped for one that watches nothing, the hosting view stays.)
     private func releaseSizersWhenIdle() {
         sizerUse &+= 1
         let use = sizerUse
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(1))
             guard let self, self.sizerUse == use, self.queue.isEmpty else { return }
-            for cell in self.sizers.values { cell.contentConfiguration = nil }
+            if self.keepsSizers, let context = self.parkedContext {
+                for cell in self.sizers.values { cell.contentConfiguration = Self.content(Self.parkedRow, context: context) }
+                ChatPerfSignal.count("chat.sizersParked")
+            } else {
+                for cell in self.sizers.values { cell.contentConfiguration = nil }
+            }
         }
     }
 
