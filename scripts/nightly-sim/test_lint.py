@@ -95,6 +95,25 @@ def test_nightly_workflows_have_every_started_script_checked_out():
     assert not bad, bad
 
 
+def test_removed_script_in_a_sibling_nightly_workflow_fails(tmp_path=None):
+    import tempfile
+    d = Path(tempfile.mkdtemp())
+    (d / ".github/workflows").mkdir(parents=True)
+    (d / "scripts/ci").mkdir(parents=True)
+    (d / "scripts/ci/there.sh").write_text("#!/bin/bash\n")
+    body = "jobs:\n  j:\n    runs-on: x\n    steps:\n      - uses: ./.github/actions/gone\n      - run: bash scripts/ci/{}\n"
+    (d / ".github/workflows/nightly-sign.yml").write_text(body.format("gone.sh"))
+    found = lint.sibling_findings(d, d / ".github/workflows/nightly.yml")
+    assert {f["rule"] for f in found} == {"script-missing", "action-missing"}, found
+    (d / ".github/workflows/nightly-sign.yml").write_text(body.format("there.sh"))
+    assert {f["rule"] for f in lint.sibling_findings(d, d / ".github/workflows/nightly.yml")} == {"action-missing"}
+
+
+def test_every_nightly_workflow_starts_only_scripts_in_the_tree():
+    bad = lint.sibling_findings(ROOT, ROOT / ".github/workflows/nightly.yml")
+    assert not bad, bad
+
+
 if __name__ == "__main__":
     for _n, _f in sorted(globals().items()):
         if _n.startswith("test_"):
