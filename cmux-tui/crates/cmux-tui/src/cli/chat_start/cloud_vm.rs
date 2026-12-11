@@ -93,12 +93,10 @@ pub(super) fn cloud_vm(listed: &Value, auto_cloud: bool) -> Result<Machine, Valu
         ))
     })
 }
-<<<<<<< ours
 
 #[cfg(test)]
 #[path = "cloud_vm_tests.rs"]
 mod tests;
-=======
 
 /// The app's New Cloud Chat with a prompt, from the CLI: `cmux action palette-new-cloud-chat --prompt TEXT`
 /// is `cmux chat --on vm:new --prompt TEXT`, word for word, so the action and the command are one start
@@ -124,57 +122,3 @@ pub(super) fn new_cloud_chat_words(args: &[String]) -> Cow<'_, [String]> {
     words.extend_from_slice(rest);
     Cow::Owned(words)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::super::{Parsed, cloud_words, parse};
-    use super::*;
-
-    fn words(list: &[&str]) -> Vec<String> {
-        list.iter().map(|word| (*word).to_owned()).collect()
-    }
-
-    /// The app's New Cloud Chat with a prompt, run from the CLI, is `cmux chat --on vm:new` with the
-    /// same words: one start, so both make the machine the same way.
-    #[test]
-    fn new_cloud_chat_with_a_prompt_is_cmux_chat_on_a_new_vm() {
-        let action = words(&["action", "palette-new-cloud-chat", "--prompt", "hi", "--wait"]);
-        let chat = words(&["chat", "--on", "vm:new", "--prompt", "hi", "--wait"]);
-        assert_eq!(&*new_cloud_chat_words(&action), chat.as_slice());
-        // The same parsed start, and so the same `cloud start-chat` words.
-        let start = |all: &[String]| match parse(&all[1..], None).unwrap() {
-            Parsed::Run(start) => start,
-            Parsed::Help => panic!("help"),
-        };
-        let (from_action, from_chat) = (start(&new_cloud_chat_words(&action)), start(&chat));
-        assert_eq!(from_action, from_chat);
-        assert_eq!(
-            cloud_words(&from_action, &Machine::New).unwrap(),
-            cloud_words(&from_chat, &Machine::New).unwrap()
-        );
-        // The global words before it stay, and every spelling of the prompt counts.
-        let global = words(&["--socket", "/tmp/s", "action", "palette-new-cloud-chat", "-p", "hi"]);
-        assert_eq!(
-            &*new_cloud_chat_words(&global),
-            words(&["--socket", "/tmp/s", "chat", "--on", "vm:new", "-p", "hi"]).as_slice()
-        );
-        let joined = words(&["action", "palette-new-cloud-chat", "--prompt=hi"]);
-        assert_eq!(new_cloud_chat_words(&joined)[..3], words(&["chat", "--on", "vm:new"]));
-    }
-
-    /// With no prompt the app opens its New Cloud Chat tab; another action, or a prompt after `--`, is
-    /// not this start.
-    #[test]
-    fn new_cloud_chat_without_a_prompt_stays_the_apps_action() {
-        for same in [
-            &["action", "palette-new-cloud-chat"][..],
-            &["action", "palette-new-cloud-chat", "--", "--prompt"],
-            &["action", "palette-new-agent-chat", "--prompt", "hi"],
-            &["chat", "--on", "vm:new", "--prompt", "hi"],
-        ] {
-            let same = words(same);
-            assert_eq!(&*new_cloud_chat_words(&same), same.as_slice());
-        }
-    }
-}
->>>>>>> theirs
