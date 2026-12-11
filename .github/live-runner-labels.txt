@@ -21,6 +21,12 @@ cmux-linux-nightly
 # its REQUIRED_LABELS, cmux-ci #532) as one JIT runner per queued job.
 cmux-l
 cmux-mac
+# The CI controller's own Linux runner slots (#78308; cmux-ci tools/owned-runners, "runners on controllers").
+# GitHub runners API, 2026-12-11: nine online runners carry it.
+cmux-ctl-linux-x64
+# The CI controller's GUI-session grant on a Mac, always beside cmux-mac (tests/test_ci_session_label_routing.py
+# GUI_GRANT). GitHub runners API, 2026-12-11: a granted runner carrying cmux-mac,cmux-gui-ready was online.
+cmux-gui-ready
 cmux-macos-vm-1
 cmux-macos-vm-2
 cmux-macos-vm-3
