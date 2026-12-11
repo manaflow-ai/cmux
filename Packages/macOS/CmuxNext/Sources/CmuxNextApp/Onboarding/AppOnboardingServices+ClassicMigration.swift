@@ -38,24 +38,23 @@ extension AppOnboardingServices {
         }
     }
 
-    /// The launch's run: after restore, once per classic save. Never throws;
-    /// a failure is logged and the ledger keeps what came over.
-    ///
-    /// - Parameter firstWorkspace: the workspace launch landed on for an empty
-    ///   tree: a New Tab page workspace, closed when the migration brought workspaces
-    ///   into its window, or Home, which stays.
+    /// The launch's run: after restore, once per classic save. Never throws: a failure is logged, and when classic left a session
+    /// it is said in a toast with Import Again (before, only the log knew). `firstWorkspace`: the workspace launch landed on for an
+    /// empty tree: a New Tab page workspace, closed when the migration brought workspaces into its window, or Home, which stays.
     func migrateClassicAtLaunch(firstWorkspace: String?) async {
         guard classicMigrationRunsAtLaunch else { return owner.setup.classicSettled() }
+        let notice: String
         do {
             let outcome = try await owner.setup.classicMigration(seam: owner.classicMigrationConfirmation, offer: { $0.setupOffer }, dialog: { self.services.daemon.logger.notice("first run: classic import asks by its dialog (card shows=\(self.owner.setup.shows, privacy: .public))"); return await self.confirmClassicImport($0, atLaunch: true) },
                                                                  imported: { !$0.opened.isEmpty }) { try await migrateClassic(.automatic, firstWorkspace: firstWorkspace, confirmation: $0) }
-            guard owner.setup.classicAnswer != .declined, let notice = outcome.opened.isEmpty ? outcome.notice : owner.classicImportNotice else { return }
-            let registry = services.registry
-            ClassicImportStrings.toast(notice, in: services.windows.active?.window,
-                                       importAgain: notice == ClassicImportPreviewStrings.notImported ? { _ = registry.perform("workspace.importClassic") } : nil)
+            guard owner.setup.classicAnswer != .declined, let said = outcome.opened.isEmpty ? outcome.notice : owner.classicImportNotice else { return }
+            notice = said
         } catch {
             services.daemon.logger.error("classic migration failed: \(String(describing: error), privacy: .public)")
+            guard await ClassicDockSnapshot.hasSavedSession(in: owner.classicSessionsDirectory, work: services.work) else { return }
+            (notice, owner.classicImportNotice) = (ClassicImportStrings.failed, ClassicImportStrings.failed)
         }
+        ClassicImportStrings.toast(notice, in: services.windows.active?.window, importAgain: [ClassicImportPreviewStrings.notImported, ClassicImportStrings.failed].contains(notice) ? { [registry = services.registry] in _ = registry.perform("workspace.importClassic") } : nil)
     }
 
     /// One migration run. Runs never overlap: a second one waits for the first. `progress`
