@@ -20,6 +20,7 @@ on:
       - "scripts/ci/**"
       - "scripts/nightly-sim/**"
       - "tests/test_nightly_sim_scenarios.py"
+      - "tests/test_nightly_timing.py"
       - "tests/test_verify_final_dmg_staple_modes.py"
       # The overlay that lays ci-stable scripts/ci over each job's checkout (cmux#79754 broke decide through it).
       - ".github/workflows/ci-infra-overlay.yml"
@@ -79,6 +80,26 @@ jobs:
         timeout-minutes: 8
         run: python3 scripts/nightly-sim/sim.py -v
 
+      - name: Step-graph invariant rules
+        timeout-minutes: 2
+        run: python3 scripts/nightly-sim/test_stepgraph.py
+
+      # Leo, 2026-12-11: "we should keep investigating these/be able to rapidly simulate and test correctness for
+      # these. in fact, almost all of our ci should continue to pursue these". A change to step order or the
+      # critical path (async notarization, overlap, preempt and resume) meets these invariants in about a second:
+      # nothing publishes before the staple, no two concurrent pieces of work share a lock or dir, background work is
+      # joined, and a resume never meets a strict join of work it did not start. Only violations this pull request
+      # adds over its base fail.
+      - name: Step graph of nightly-next-one (publish after staple, no shared lock or dir, resume-safe joins)
+        timeout-minutes: 3
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          base=()
+          if [ "$EVENT_NAME" = pull_request ] && git rev-parse -q --verify HEAD^1 >/dev/null; then base=(--baseline-rev HEAD^1); fi
+          python3 scripts/nightly-sim/stepgraph.py check "${base[@]}"
+
       - name: RC dry run chain rules
         timeout-minutes: 2
         run: python3 scripts/nightly-sim/test_rc_dry.py
@@ -101,6 +122,14 @@ jobs:
           base=()
           if [ "$EVENT_NAME" = pull_request ] && git rev-parse -q --verify HEAD^1 >/dev/null; then base=(--baseline-rev HEAD^1); fi
           python3 scripts/nightly-sim/rc_dry.py -v --workflow "$wf" ${base[@]+"${base[@]}"}
+
+      # Recorded queue and run seconds drive a graph simulation in under a second. The p90 guard refuses a
+      # workflow change that makes the path to publish slower than max(10%, 120 s) over the accepted baseline.
+      - name: Nightly timing model stays within the p90 budget
+        timeout-minutes: 2
+        run: |
+          python3 -I tests/test_nightly_timing.py
+          python3 -I scripts/ci/nightly_timing.py check --trials 4000
 
       # The guard cmux-infra runs with a candidate scripts/ci laid over feat-cmux-next: the driven step scripts
       # (one-job.sh `paths` reads decide's variants) keep every scenario.

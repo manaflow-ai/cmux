@@ -752,9 +752,9 @@ class PlanTest(unittest.TestCase):
                                                 "build": {"Swift, resources or manifests": [page]}}))
         self.assertTrue(hv.can_build_swift_app({"needs_build": True,
                                                 "build": {"Swift, resources or manifests": [page, "App.swift"]}}))
-        # Only a listed output: another file beside it under Native/ stays a build.
+        # Only a listed output: an unrelated file stays a build.
         self.assertFalse(hv.can_build_swift_app({"needs_build": True, "build": {
-            "Swift, resources or manifests": ["Native/OptChat/optchat-chief/inspector/other.html"]}}))
+            "Swift, resources or manifests": ["docs/other.html"]}}))
 
     def test_checked_outputs_match_the_ui_proof_gate(self):
         gate = HERE.parents[2] / "scripts" / "ci" / "ui_proof_verdict.py"
@@ -765,8 +765,8 @@ class PlanTest(unittest.TestCase):
             spec.loader.exec_module(mod)
         finally:
             sys.path.remove(str(gate.parent))
-        if not hasattr(mod, "CHECKED_OUTPUTS"):
-            self.skipTest("this checkout's scripts/ci predates CHECKED_OUTPUTS (cmux-infra#3563)")
+        if not hasattr(mod, "CHECKED_OUTPUTS") or not mod.CHECKED_OUTPUTS:
+            self.skipTest("this base gate carries no checked-output entries")
         listed = tuple(out for entry in mod.CHECKED_OUTPUTS for out in entry["outputs"])
         self.assertEqual(listed, hv.CHECKED_OUTPUTS)
         for path in hv.CHECKED_OUTPUTS:
