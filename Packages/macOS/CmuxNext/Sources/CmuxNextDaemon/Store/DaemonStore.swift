@@ -77,7 +77,7 @@ public final class DaemonStore: StateResourceQueries {
     /// Bumped once per apply (batch, snapshot, intent) that changed which
     /// tabs the tree lists, their panes or their order: one read for an
     /// observer that follows every tab list, instead of a walk of every pane.
-    public private(set) var tabListRevision: UInt64 = 0
+    public internal(set) var tabListRevision: UInt64 = 0
     /// Bumped once per apply (batch, snapshot, intent) that changed which panes the tree lists, or the screen or
     /// the workspace of one. A tab that comes, goes or moves does not move it, and neither does a snapshot that
     /// applies a workspace again as it was (``tabListRevision`` moves for both). Not observed: its reader compares

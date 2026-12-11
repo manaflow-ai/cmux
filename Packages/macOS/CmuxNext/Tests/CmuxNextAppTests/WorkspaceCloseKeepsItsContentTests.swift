@@ -168,6 +168,26 @@ import Testing
         try await PinnedPageTests.until({ fixture.released.tabs == [fixture.tab] }, report: { "the watcher never let the closed workspace's tab go: \(fixture.released.tabs)" })
     }
 
+    /// Could break (the closed chat): a chat on Chromium draws in a page window of its own over its pane, above the cover.
+    /// While the hold keeps a, that window lets the pointer through to the cover (no click reaches the chat just closed);
+    /// it takes the pointer again when the hold ends. A window that already let it through stays as it was.
+    @Test func aClosedChatsPageWindowTakesNoClickDuringTheHold() async throws {
+        let clock = ManualClock()
+        let fixture = try await Self.open(clock)
+        defer { fixture.close() }
+        try Self.closeA(fixture)
+        let page = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 200), styleMask: .borderless, backing: .buffered, defer: true)
+        let through = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 200, height: 200), styleMask: .borderless, backing: .buffered, defer: true)
+        for window in [page, through] { window.isReleasedWhenClosed = false } // closed below, released by ARC alone
+        through.ignoresMouseEvents = true
+        PaintHoldKeptPages.still([page, through], of: fixture.shown.contentView, until: fixture.root.paintHold)
+        #expect(page.ignoresMouseEvents, "the closed chat's page window takes clicks over the cover")
+        fixture.bPage.paint()
+        try await PinnedPageTests.until({ fixture.root.paintHold.kept == nil }, report: { "b's page painted and the window still kept a" })
+        #expect(!page.ignoresMouseEvents && through.ignoresMouseEvents, "the hold's end did not give the page windows back as they were")
+        page.close(); through.close()
+    }
+
     /// Could break: Undo of the close during the hold brings a back (the daemon lists it again): its tab is listed once,
     /// and the hold's end lets nothing go and holds nothing.
     @Test func undoDuringTheHoldKeepsTheTabOnce() async throws {

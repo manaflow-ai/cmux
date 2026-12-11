@@ -84,7 +84,7 @@ public final class PanePaintHold {
     /// A close made the swap of the hold under way (`endsAtLimit` of
     /// ``begin(outgoing:incoming:in:keepingPlaceIn:endsAtLimit:release:ended:)``): it waits for the next workspace's
     /// first draw as a switch does, under the cover from its own turn (``covers(_:)``).
-    private var endsAtLimit = false
+    public private(set) var endsAtLimit = false
     /// The kept view that is going for good (``keptLeaves(_:)``). Noted only: its teardown waits for the hold's end.
     private weak var leaving: NSView?
     /// Times the limit; a test sets its own before the first hold.
@@ -323,15 +323,15 @@ public final class PanePaintHold {
         return true
     }
 
-    /// Cancels an active hold on teardown without invoking callbacks, freeing timers and view refs.
+    /// Cancels an active hold on teardown, freeing timers and view refs: no release or end runs, what waited for its end does.
     public func cancel() {
         token &+= 1; holding = false; deadline.cancel()
-        release = nil; ended = nil; afterEnd = []
+        release = nil; ended = nil; let after = afterEnd; afterEnd = [] // a window closed mid-hold: its closed workspace's teardown, its tabs' release
         releasePlace(); showUnseen()
         #if DEBUG || CMUX_BENCH_HOOKS
         journalEnd("cancel", incoming: incoming)
         #endif
-        incoming?.alphaValue = 1; outgoing = nil; incoming = nil
+        incoming?.alphaValue = 1; outgoing = nil; incoming = nil; after.forEach { $0() }
     }
 
     /// Ends the hold (only hold `token`, when given): the outgoing view goes

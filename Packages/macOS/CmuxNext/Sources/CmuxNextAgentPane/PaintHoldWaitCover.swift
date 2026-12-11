@@ -24,6 +24,7 @@ extension PanePaintHold {
     @discardableResult func covers(_ incoming: NSView) -> Bool {
         guard frames != nil, let host = incoming.superview, let bound = firstDrawLimit, bound > Self.limit,
               Self.drewNothing(incoming) else { return false }
+        if endsAtLimit, let kept { PaintHoldKeptPages.still(kept, until: self) } // a closed chat over the cover takes no click
         if waitCover == nil { waitCover = PaintHoldWaitCover.lay(over: incoming, in: host) }
         return true
     }
