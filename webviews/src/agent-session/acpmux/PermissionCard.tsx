@@ -1,4 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { AskCode, AskExpand, AskTitle, AskWell } from "./permissions/AskCard";
+import { useAskExpand, useProposedFiles } from "./permissions/askState";
+import { ALLOW_KEY, ALWAYS_KEY, DENY_KEY, type CardKey } from "./permissions/cardKeys";
 import { KeyHint } from "../../ui/KeyHint";
 import { Menu, MenuButton, MenuItem, MenuPopup } from "../../ui/Menu";
 import { ChevronDown } from "./conversation/icons";
@@ -19,7 +22,6 @@ import { holdApplies, holdSettings } from "./permissions/holdToApprove";
 import type { HoldScope } from "./permissions/holdToApprove.experiment";
 import {
   alwaysAllowScope,
-  commandPreview,
   optionButtonLabel,
   permissionAnswers,
   permissionCommand,
@@ -28,6 +30,7 @@ import {
   permissionOptionKind,
   permissionScopeText,
   permissionTitle,
+  unwrapShell,
   type PermissionKeyAction,
 } from "./permissions/prompt";
 import { SHORTCUT_ACTIONS, useShortcut } from "./shortcuts";
@@ -79,15 +82,11 @@ export const PermissionCardFrame = React.forwardRef<HTMLFieldSetElement, Permiss
 /// How many asks' answers a card remembers: far more than a card shows before the snapshot moves on.
 const KEPT_ANSWERS = 32;
 
-/// A key the card itself answers (Esc, ⌘↩), drawn as a keycap in its button: `keys` as shown,
-/// `aria` in `aria-keyshortcuts` form. `letter` is the answer's letter (y, a, n), drawn first.
-export type CardKey = { letter?: string; keys: string[]; aria: string };
-
 /** Shared action button so grouped and legacy cards present the same localized label and key hint.
  * Only the short label and the key: what an answer covers is the card's one scope line, never the
  * button's (Leo 2026-10-25: "the allow button ... it shouldn't be encompassing so much"). With
  * `cardKey` the button shows that key as a keycap, as Claude desktop's "Deny Esc" and "Allow ⌘↩",
- * and still answers `shortcut`, which it lists after the card key. */
+ * and still answers `shortcut`, which it lists after the card key (Unified C2: no letter keys). */
 export function PermissionActionButton({
   label,
   shortcut,
@@ -114,23 +113,13 @@ export function PermissionActionButton({
     <>
       {hold && <HoldRing hold={hold} />}
       <span className="acpmux-permission-action-label">{label}</span>
-      {cardKey ? (
-        <Surface.Keys className="acpmux-permission-keys">
-          {cardKey.letter && <KeyHint keys={cardKey.letter.toUpperCase()} aria-hidden="true" />}
-          {cardKey.letter && (cardKey.keys.length > 0 || shortcut) && (
-            <span className="acpmux-permission-keys-or" aria-hidden="true">
-              /
-            </span>
-          )}
-          {cardKey.keys.length > 0 ? (
-            <KeyHint keys={cardKey.keys.join("")} aria-hidden="true" />
-          ) : (
-            shortcut && <KeyHint keys={shortcut} aria-hidden="true" />
-          )}
-        </Surface.Keys>
-      ) : (
-        shortcut && <KeyHint keys={shortcut} aria-hidden="true" />
-      )}
+      {cardKey
+        ? cardKey.keys.length > 0 && (
+            <Surface.Keys className="acpmux-permission-keys">
+              <KeyHint keys={cardKey.keys.join("")} aria-hidden="true" />
+            </Surface.Keys>
+          )
+        : shortcut && <KeyHint keys={shortcut} aria-hidden="true" />}
     </>
   );
   const common = {
@@ -152,12 +141,6 @@ export function PermissionActionButton({
     </button>
   );
 }
-
-// One keycap per key, as Claude desktop draws "Esc" and "⌘ ↩", after the answer's letter
-// (permissions/prompt.ts PERMISSION_LETTERS): "Y / ⌘ ↩", "A / ⌥⌘2", "N / Esc".
-const DENY_KEY: CardKey = { letter: "n", keys: ["Esc"], aria: "n Escape" };
-const ALLOW_KEY: CardKey = { letter: "y", keys: ["⌘", "↩"], aria: "y Meta+Enter" };
-const ALWAYS_KEY: CardKey = { letter: "a", keys: [], aria: "a" };
 
 /// Where Approve plan builds: here (the ask's own allow) or one of the plan's other builds.
 export type PlanTarget = "here" | PlanBuildElsewhere;
@@ -236,15 +219,16 @@ export function PlanBuildSplit({
 /// A permission ask as Claude desktop draws its "Allow Claude to use …?" card (Leo, 2026-11-05: "The
 /// whole, like, allow whatever to use, allow for this session, or deny. And then it shows the
 /// hotkeys."): a glass card whose head, a shade lighter than the rest, holds what the call does, with
-/// the tool's glyph, and a muted reason under it; then the details, the command clamped to its first line ("Show full
-/// command" opens all of it) and what an answer covers (the folder or app, the Always allow rule) as
-/// one muted line, cut with an ellipsis and whole on hover; then the answers, short buttons sized to
-/// their labels: any other option the agent offered and Deny with its Esc keycap at the leading
-/// edge, Always allow and the filled Allow once with its ⌘ ↩ keycaps at the trailing edge, each shown only when the
-/// agent offered that kind (permissions/prompt.ts). Deny opens a field for what the agent should do instead, sent with the
-/// deny through `onDenyWithFeedback`. Keys y, a and n (drawn on the answers), 1, 2 and 3, Return and ⌘↩
-/// (Allow once) and Esc (Deny, or close the field) answer while this card is the prompt and nothing
-/// else has the keyboard; an empty composer gives it the letters, Return and Esc. In a chat
+/// the tool's glyph, and a muted reason under it; then the command or the edit's diff whole, in one well
+/// that scrolls with a live fade (Unified C2, permissions/AskCard.tsx; an edit of one file names it once,
+/// in the header, with its line counts). What an answer covers (the folder or app, the Always allow rule) is
+/// the title's and the answers' hover and accessible description, never a line of its own. Then the answers,
+/// short buttons sized to their labels: any other option the agent offered and Deny with its Esc keycap at the
+/// leading edge, Always allow and the filled Allow with its ⌘ ↩ keycaps at the trailing edge, each shown only
+/// when the agent offered that kind (permissions/prompt.ts). Deny opens a field for what the agent should do
+/// instead, sent with the deny through `onDenyWithFeedback`. Keys 1, 2 and 3, Return and ⌘↩ (Allow) and Esc
+/// (Deny, or close the field) answer while this card is the prompt and nothing else has the keyboard; an empty
+/// composer gives it Return, ⌘↩ and Esc. No letter answers (Lucas, 2026-11-29). In a chat
 /// running its highest mode (`fullAccessMode`), an ask still here is one the mode does not answer
 /// (acpmux hub/permissions.rs `full_access_allow`: an ask Claude Code marks as needing the person,
 /// one with no one-time allow), and one line under the title says so: Allow once lets it through
@@ -306,7 +290,7 @@ export function PermissionCard({
 }) {
   const t = useT();
   const command = permissionCommand(permission);
-  const preview = useMemo(() => commandPreview(command), [command]);
+  const files = useProposedFiles(permission.permissionId, permission.diffs);
   const external = permission.externalAccess;
   const [settingsError, setSettingsError] = useState<{ id: string; message: string }>();
   const title = external ? t("permission.external.title", { target: external.target }) : permissionTitle(permission, t);
@@ -319,8 +303,6 @@ export function PermissionCard({
   } = useMemo(() => permissionAnswers(permission.options), [permission.options]);
   const alwaysScope = allowAlways && alwaysAllowScope(permission, allowAlways);
   const scopeText = external ? undefined : permissionScopeText(permission, t);
-  /// The one scope line: the target the ask covers, then the Always allow rule.
-  const scopeLine = [scopeText, alwaysScope].filter(Boolean).join(" · ") || undefined;
   const targetId = React.useId();
   const ruleId = React.useId();
   const otherId = React.useId();
@@ -328,7 +310,7 @@ export function PermissionCard({
     allowAlways &&
     (permissionOptionKind(allowAlways) === "allow_chat" ? t("permission.allowChat") : t("permission.alwaysAllow"));
   const otherLabels = useMemo(() => {
-    const taken = new Set<string>([t("permission.allowOnce"), t("permission.deny")]);
+    const taken = new Set<string>([t("permission.allow"), t("permission.deny")]);
     if (allowAlwaysLabel) taken.add(allowAlwaysLabel);
     return others.map((option) => {
       const label = optionButtonLabel(option, t, taken);
@@ -344,27 +326,13 @@ export function PermissionCard({
     : claude
       ? t("permission.claude.feedbackPlaceholder")
       : t("permission.feedbackPlaceholder");
-  /// The ask whose full command is open: a new ask opens collapsed.
-  const [expanded, setExpanded] = useState<string>();
-  const showFull = expanded === permission.permissionId;
-  const fullId = React.useId();
-  // The command's box takes the full command (and back) in one frame: the stack's room changes once and
-  // the transcript's rows over it glide on the dock's own clock (no height is animated, cmuxterm-hq
-  // docs/design/transcript-motion-model.md rule 7).
-  // A one-line command longer than the two lines the preview holds is cut off: measured, so "Show
-  // full command" is offered whenever the preview does not show all of it.
-  const previewRef = useRef<HTMLElement>(null);
-  const [clamped, setClamped] = useState(false);
-  useLayoutEffect(() => {
-    const element = previewRef.current;
-    if (!element) return;
-    const measure = () => setClamped(element.scrollHeight > element.clientHeight + 1);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [preview.line, showFull]);
+  // What the ask runs or edits sits in one well that scrolls at once (Unified C2, permissions/AskCard.tsx);
+  // Expand gives it 300 px, in one frame, so the stack's room changes once (cmuxterm-hq
+  // docs/design/transcript-motion-model.md rule 7). A new ask opens collapsed.
+  const well = useAskExpand(permission.permissionId);
+  const [codeOverflow, setCodeOverflow] = useState(false);
+  const [diffOverflow, setDiffOverflow] = useState(false);
+  const wellId = React.useId();
   /// The field's text while it is open, for the ask it opened on; `sending` while its deny goes.
   const [draft, setDraft] = useState<{ permissionId: string; text: string; sending?: boolean }>();
   const writing = draft?.permissionId === permission.permissionId ? draft : undefined;
@@ -653,47 +621,64 @@ export function PermissionCard({
     if (onCard) field.current?.focus();
   };
 
-  const commandBlock = command && (
-    <div className="acpmux-permission-command" data-expanded={showFull || undefined}>
-      {showFull ? (
-        <Surface.Inset as="pre" mono scroll id={fullId} className="acpmux-permission-command-full">
-          <code>{command}</code>
-        </Surface.Inset>
-      ) : (
-        <Surface.Inset mono className="acpmux-permission-command-preview">
-          <code ref={previewRef}>{preview.line}</code>
-        </Surface.Inset>
-      )}
-      {(preview.more || clamped || showFull) && (
-        <button
-          type="button"
-          className="acpmux-permission-command-toggle"
-          aria-expanded={showFull}
-          aria-controls={showFull ? fullId : undefined}
-          onClick={() => setExpanded(showFull ? undefined : permission.permissionId)}
-        >
-          {showFull ? t("permission.hideFullCommand") : t("permission.showFullCommand")}
-        </button>
-      )}
-    </div>
+  // An edit of one file names it once, in the header, with its line counts (Unified C2).
+  const file = files.length === 1 ? files[0] : undefined;
+  const fileTitle = Boolean(file && !external && !permission.description?.trim());
+  const commandWell = command && (
+    <AskWell kind="code" expanded={well.expanded} onOverflow={setCodeOverflow} id={`${wellId}-code`}>
+      <AskCode>{unwrapShell(command).trim()}</AskCode>
+    </AskWell>
   );
-  const scopeBlock = !writing && scopeLine && (
-    <p className="acpmux-permission-scope" data-scope-kind={permission.scope?.kind}>
-      {scopeText && <span id={targetId}>{scopeText}</span>}
-      {scopeText && alwaysScope && " · "}
-      {alwaysScope && <span id={ruleId}>{alwaysScope}</span>}
-    </p>
+  const diffWell = files.length > 0 && (
+    <AskWell kind="diff" expanded={well.expanded} onOverflow={setDiffOverflow} id={`${wellId}-diff`}>
+      <ProposedEdits files={files} headless={fileTitle} />
+    </AskWell>
+  );
+  // The folder line is gone: what the ask covers is the title's hover and the answers' description.
+  const scopeNotes = (scopeText || alwaysScope) && (
+    <>
+      {scopeText && (
+        <span id={targetId} className="acpmux-permission-sr-only" data-scope-kind={permission.scope?.kind}>
+          {scopeText}
+        </span>
+      )}
+      {alwaysScope && (
+        <span id={ruleId} className="acpmux-permission-sr-only">
+          {alwaysScope}
+        </span>
+      )}
+    </>
   );
 
   return (
     <PermissionCardFrame ref={group} className="acpmux-permission-ask" ariaLabel={title} focusable>
       <Surface.Header
-        icon={toolIcon(permission.kind ?? (command ? "execute" : undefined))}
+        icon={toolIcon(permission.kind ?? (command ? "execute" : files.length ? "edit" : undefined))}
         className="acpmux-permission-request-head"
-        titleClassName="acpmux-permission-request-label"
+        titleClassName="acpmux-permission-request-label acpmux-ask-title"
         titleProps={{ "data-external-access": external ? "" : undefined }}
+        trailing={
+          (command || files.length > 0) && (
+            <AskExpand
+              expanded={well.expanded}
+              overflow={codeOverflow || diffOverflow}
+              controls={[command && `${wellId}-code`, files.length && `${wellId}-diff`].filter(Boolean).join(" ")}
+              onToggle={well.toggle}
+            />
+          )
+        }
       >
-        {title}
+        {fileTitle && file ? (
+          <AskTitle
+            text={t("permission.verb.edit")}
+            code={file.path.split("/").pop() || file.path}
+            full={file.path}
+            added={file.additions}
+            removed={file.deletions}
+          />
+        ) : (
+          <AskTitle text={title} full={permission.scope?.value} added={file?.additions} removed={file?.deletions} />
+        )}
       </Surface.Header>
       {/* Rendered only with content: an empty slot would still add the role's gap. */}
       {(waiting > 0 || detail || (fullAccessMode && permission.pending) || plan || editedText !== undefined) && (
@@ -742,13 +727,9 @@ export function PermissionCard({
           {editedText !== undefined && <p className="acpmux-permission-plan-edited">{t("permission.plan.edited")}</p>}
         </Surface.Body>
       )}
-      {(commandBlock || scopeBlock) && (
-        <div className="acpmux-permission-details">
-          {commandBlock}
-          {scopeBlock}
-        </div>
-      )}
-      <ProposedEdits permissionId={permission.permissionId} diffs={permission.diffs} />
+      {commandWell}
+      {diffWell}
+      {scopeNotes}
       {!writing && refused === permission.permissionId && (
         <p className="acpmux-permission-refused" role="alert">
           {refusedWhy ?? t("permission.error.refused")}
@@ -852,7 +833,7 @@ export function PermissionCard({
                             ? t("permission.plan.buildCompare")
                             : plan
                               ? t("permission.plan.approve")
-                              : t("permission.allowOnce")
+                              : t("permission.allow")
                       }
                       data-plan-target={holdOnce && plan ? planTarget : undefined}
                       aria-describedby={scopeText ? targetId : undefined}

@@ -238,7 +238,6 @@
               "appearance.metrics.chromeFontSize",
               "appearance.fontSmoothing",
               "appearance.appFont",
-              "appearance.borders",
               "appearance.liquidGlass",
               "appearance.focusIndicator",
               "focus.inactiveTabStyle",
@@ -777,7 +776,8 @@
             "rows" : [
               "layout.newPanePlacement",
               "layout.tileBrowsers",
-              "layout.linkPlacement"
+              "layout.linkPlacement",
+              "appearance.borders"
             ],
             "title" : {
               "key" : "settings.pageGroup.newPanes",
@@ -1409,7 +1409,6 @@
               "agentPane.display.trayHandle",
               "agentPane.display.headerBreadcrumb",
               "agentPane.display.subagentOf",
-              "agentPane.display.layout.messages",
               "agentPane.display.layout.composer",
               "agentPane.display.layout.header",
               "agentPane.display.changesPill",
@@ -1824,17 +1823,6 @@
             }
           },
           {
-            "key" : "settings.group.chiefPet",
-            "rows" : [
-              "home.chiefPetEnabled",
-              "home.chiefPetMascot"
-            ],
-            "title" : {
-              "key" : "settings.group.chiefPet",
-              "text" : "Chief Pet"
-            }
-          },
-          {
             "key" : "settings.group.chiefEngine",
             "rows" : [
               "home.chiefEngine",
@@ -1875,9 +1863,7 @@
         ],
         "id" : "chief",
         "lead" : [
-          "chiefs",
-          "chiefPet",
-          "voiceInput"
+          "chiefs"
         ],
         "symbol" : "crown",
         "title" : {
@@ -1964,7 +1950,7 @@
         "symbol" : "folder",
         "title" : {
           "key" : "settings.category.projects",
-          "text" : "Projects & Setup"
+          "text" : "Environments"
         },
         "trail" : [
 
@@ -2572,7 +2558,16 @@
 
         ],
         "groups" : [
-
+          {
+            "key" : "settings.group.pointAtElement",
+            "rows" : [
+              "developerTools.pointAtElement"
+            ],
+            "title" : {
+              "key" : "settings.group.pointAtElement",
+              "text" : "UI Inspection"
+            }
+          }
         ],
         "id" : "developer",
         "lead" : [
@@ -33907,6 +33902,13 @@
       "key" : "appearance.theme",
       "keywords" : [
         "theme",
+        "default",
+        "global",
+        "change",
+        "switch",
+        "choose",
+        "pick",
+        "select",
         "color",
         "colors",
         "color scheme",
@@ -75183,7 +75185,6 @@
     {
       "accepts" : [
         "compact",
-        "full",
         "off"
       ],
       "agent_refusal" : null,
@@ -75195,13 +75196,6 @@
             "text" : "Rail"
           },
           "value" : "compact"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.agentChatMinimapFull",
-            "text" : "Full Map"
-          },
-          "value" : "full"
         },
         {
           "title" : {
@@ -80040,171 +80034,6 @@
       "title" : {
         "key" : "settings.experiments.chat_render_pipeline",
         "text" : "Chat Render Pipeline"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        "bubbles",
-        "flat",
-        "card"
-      ],
-      "agent_refusal" : null,
-      "agent_settable" : true,
-      "choices" : [
-        {
-          "title" : {
-            "key" : "settings.choice.chatLayout.bubbles",
-            "text" : "Bubbles"
-          },
-          "value" : "bubbles"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chatLayout.flat",
-            "text" : "Flat Rows"
-          },
-          "value" : "flat"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chatLayout.card",
-            "text" : "Cards"
-          },
-          "value" : "card"
-        }
-      ],
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : "bubbles",
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.agentChat",
-        "text" : "Agent Chat"
-      },
-      "help" : {
-        "key" : "settings.agentPane.display.layout.messages.help",
-        "text" : "How your messages sit in the chat: a bubble on the right, a flat row on the left with an accent rule, or a card on the left."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "agentPane.display.layout.messages",
-      "keywords" : [
-        "agent",
-        "chat",
-        "display",
-        "layout",
-        "look",
-        "messages",
-        "bubbles",
-        "flat",
-        "cards",
-        "prompt"
-      ],
-      "kind" : "choice",
-      "page_hidden" : false,
-      "path" : [
-        "agentPane",
-        "display",
-        "layout",
-        "messages"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "__not_a_choice__",
-        1,
-        true
-      ],
-      "section" : "appearance",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "options",
-          "offered" : true,
-          "operations" : [
-
-          ],
-          "reason" : null,
-          "row" : "setting:agentPane.display.layout.messages"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.agentPane.display.layout.messages",
-        "text" : "Message Layout"
       },
       "validation" : "portable"
     },
@@ -93037,7 +92866,7 @@
       },
       "help" : {
         "key" : "settings.sidebar.profileMenu.style.help",
-        "text" : "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Usage, Help and Sign Out."
+        "text" : "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Help and Sign Out."
       },
       "kept_on_reset_all" : false,
       "key" : "sidebar.profileMenu.style",
@@ -93049,7 +92878,6 @@
         "switching",
         "sign out",
         "log out",
-        "usage",
         "menu",
         "claude",
         "codex"
@@ -123473,410 +123301,6 @@
       "default" : false,
       "default_label" : null,
       "group" : {
-        "key" : "settings.group.chiefPet",
-        "text" : "Chief Pet"
-      },
-      "help" : {
-        "key" : "settings.home.chiefPetEnabled.help",
-        "text" : "A small Chief over every app shows agent events. ⌃⌥⌘C opens its reply box."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "home.chiefPetEnabled",
-      "keywords" : [
-        "chief",
-        "pet",
-        "mascot",
-        "floating",
-        "notifications",
-        "reply",
-        "dock"
-      ],
-      "kind" : "toggle",
-      "page_hidden" : false,
-      "path" : [
-        "home",
-        "chiefPetEnabled"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "true",
-        1,
-        null
-      ],
-      "section" : "home",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "toggle",
-          "offered" : true,
-          "operations" : [
-            "palette.toggleSetting"
-          ],
-          "reason" : null,
-          "row" : "setting:home.chiefPetEnabled"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.home.chiefPetEnabled",
-        "text" : "Show Chief Pet"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        "fox",
-        "machine",
-        "machine-cyan",
-        "machine-blue",
-        "moon",
-        "moon-blue",
-        "mochi",
-        "captain",
-        "sprout",
-        "bolt",
-        "fox-arctic",
-        "machine-violet",
-        "machine-gold",
-        "moon-rose",
-        "orb",
-        "orb-spark",
-        "orb-hood"
-      ],
-      "agent_refusal" : null,
-      "agent_settable" : true,
-      "choices" : [
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.fox",
-            "text" : "Fox"
-          },
-          "value" : "fox"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.machine",
-            "text" : "Machine"
-          },
-          "value" : "machine"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.machine-cyan",
-            "text" : "Cyan Machine"
-          },
-          "value" : "machine-cyan"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.machine-blue",
-            "text" : "Blue Machine"
-          },
-          "value" : "machine-blue"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.moon",
-            "text" : "Moon"
-          },
-          "value" : "moon"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.moon-blue",
-            "text" : "Blue Moon"
-          },
-          "value" : "moon-blue"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.mochi",
-            "text" : "Mochi"
-          },
-          "value" : "mochi"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.captain",
-            "text" : "Captain"
-          },
-          "value" : "captain"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.sprout",
-            "text" : "Sprout"
-          },
-          "value" : "sprout"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.bolt",
-            "text" : "Bolt"
-          },
-          "value" : "bolt"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.fox-arctic",
-            "text" : "Arctic Fox"
-          },
-          "value" : "fox-arctic"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.machine-violet",
-            "text" : "Violet Machine"
-          },
-          "value" : "machine-violet"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.machine-gold",
-            "text" : "Gold Machine"
-          },
-          "value" : "machine-gold"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.moon-rose",
-            "text" : "Rose Moon"
-          },
-          "value" : "moon-rose"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.orb",
-            "text" : "Orb"
-          },
-          "value" : "orb"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.orb-spark",
-            "text" : "Orb Spark"
-          },
-          "value" : "orb-spark"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.orb-hood",
-            "text" : "Hooded Orb"
-          },
-          "value" : "orb-hood"
-        }
-      ],
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : "orb",
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.chiefPet",
-        "text" : "Chief Pet"
-      },
-      "help" : null,
-      "kept_on_reset_all" : false,
-      "key" : "home.chiefPetMascot",
-      "keywords" : [
-        "chief",
-        "pet",
-        "mascot",
-        "character",
-        "avatar",
-        "pixel"
-      ],
-      "kind" : "choice",
-      "page_hidden" : false,
-      "path" : [
-        "home",
-        "chiefPetMascot"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "__not_a_choice__",
-        1,
-        true
-      ],
-      "section" : "home",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "options",
-          "offered" : true,
-          "operations" : [
-
-          ],
-          "reason" : null,
-          "row" : "setting:home.chiefPetMascot"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.home.chiefPetMascot",
-        "text" : "Character"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        true,
-        false
-      ],
-      "agent_refusal" : null,
-      "agent_settable" : true,
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : false,
-      "default_label" : null,
-      "group" : {
         "key" : "settings.group.chiefDock",
         "text" : "Chief Dock"
       },
@@ -135996,7 +135420,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : false,
+      "default" : true,
       "default_label" : null,
       "group" : {
         "key" : "settings.group.labs",
@@ -151539,6 +150963,144 @@
       "title" : {
         "key" : "settings.developerTools.appPages",
         "text" : "Developer Tools for cmux Pages"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : false,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.pointAtElement",
+        "text" : "UI Inspection"
+      },
+      "help" : {
+        "key" : "settings.developerTools.pointAtElement.help",
+        "text" : "Adds Point at Element… to right-click menus."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "developerTools.pointAtElement",
+      "keywords" : [
+        "point at element",
+        "pointer",
+        "inspect",
+        "inspect element",
+        "ui inspector",
+        "context menu",
+        "right click",
+        "developer",
+        "debug"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "developerTools",
+        "pointAtElement"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "advanced",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:developerTools.pointAtElement"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.developerTools.pointAtElement",
+        "text" : "Point at Element in Menus"
       },
       "validation" : "portable"
     },

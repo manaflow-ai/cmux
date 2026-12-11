@@ -59,6 +59,7 @@ class NightlyNextRetryGuardTest(unittest.TestCase):
         one_job = "needs.nightly-next-one.result"
         for attempt in ("1", "2"):
             context = {
+                "needs.runner-preflight.result": "success",
                 "github.ref": "refs/heads/nightly-next",
                 "github.event_name": "workflow_dispatch",
                 "inputs.nightly_next_loop_retry": attempt,

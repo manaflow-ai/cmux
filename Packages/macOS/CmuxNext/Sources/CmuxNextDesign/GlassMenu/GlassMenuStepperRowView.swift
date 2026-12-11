@@ -1,31 +1,34 @@
 import AppKit
 import CmuxNextCompat
 
-/// The row a ``GlassMenuStepperItem`` draws in a ``GlassMenu``: its title on the menu's text column,
-/// then, trailing, − · value · + in one box (``GlassMenuStepperBox``) and the reset arrow. The buttons run their items and leave the menu
-/// open; the value and the buttons' enabled states are read again after each press and on
-/// ``refresh()`` (the owner's state changed: a page's zoom settled).
+/// The row a ``GlassMenuStepperItem`` draws in a ``GlassMenu``: its icon and title on the menu's
+/// leading columns, then Helium-style trailing controls: standalone `[ − ]`, bare centered monospaced
+/// value (clicking resets), standalone `[ + ]`, a crisp vertical divider, and a trailing action button
+/// (`[ ⛶ ]` Full Screen when ``GlassMenuStepperItem/trailingAction`` is set, else `[ ↺ ]` reset).
+/// Zoom buttons run their items and leave the menu open; ``trailingAction`` closes the menu first.
 @MainActor
 final class GlassMenuStepperRowView: PopupRowView {
     let item: GlassMenuStepperItem
-    let box: GlassMenuStepperBox
     let minus: GlassMenuStepperButton
     let plus: GlassMenuStepperButton
+    /// The button that runs `item.reset` (Actual Size): the clickable centered value when
+    /// `item.trailingAction` is set, or the trailing `↺` button otherwise.
     let resetButton: GlassMenuStepperButton
+    /// The trailing action button (`[ ⛶ ]` Full Screen) when `item.trailingAction` is present.
+    let trailingActionButton: GlassMenuStepperButton?
+    let divider: NSView
     let valueLabel: ThemedLabel
     /// The value changed after the row first showed it (a press, a key, the page's zoom settling): the
     /// list announces it, so VoiceOver says the new zoom.
     var onNewValue: (String) -> Void = { _ in }
+    /// Runs an item (such as Full Screen) after closing the menu chain.
+    var onCloseAndRun: (NSMenuItem) -> Void = { _ in }
 
     init(_ item: GlassMenuStepperItem, leading: NSView?, layout: Layout) {
         self.item = item
         // Locals: no stored property is read before super.init.
         let minus = GlassMenuStepperButton(symbol: "minus", label: item.decrement.title, shortcut: GlassMenuRow.shortcut(item.decrement))
         let plus = GlassMenuStepperButton(symbol: "plus", label: item.increment.title, shortcut: GlassMenuRow.shortcut(item.increment))
-        let reset = GlassMenuStepperButton(symbol: "arrow.counterclockwise", label: item.reset.title, shortcut: GlassMenuRow.shortcut(item.reset))
-        self.minus = minus
-        self.plus = plus
-        resetButton = reset
         let digits = Typography.system(.monospacedDigit, size: Typography.body.pointSize)
         let value = ThemedLabel(labelWithString: "")
         value.font = digits
@@ -33,15 +36,49 @@ final class GlassMenuStepperRowView: PopupRowView {
         value.ink = .primary
         value.setAccessibilityElement(false)
         value.translatesAutoresizingMaskIntoConstraints = false
-        // "500%" fits, so the buttons stay put while the value changes.
-        value.widthAnchor.constraint(equalToConstant: Self.valueWidth(digits)).isActive = true
+        let valueColumnWidth = Self.valueWidth(digits)
+
+        let divider = GlassMenuStepperDivider()
+        let reset: GlassMenuStepperButton
+        let trailingActionButton: GlassMenuStepperButton?
+        let centerView: NSView
+        let rightButton: GlassMenuStepperButton
+        if let trailingAction = item.trailingAction {
+            let valueReset = GlassMenuStepperButton(valueLabel: value, width: valueColumnWidth,
+                                                    label: item.reset.title, shortcut: GlassMenuRow.shortcut(item.reset))
+            let fullScreen = GlassMenuStepperButton(symbol: "viewfinder", label: trailingAction.title,
+                                                    shortcut: GlassMenuRow.shortcut(trailingAction))
+            reset = valueReset
+            trailingActionButton = fullScreen
+            centerView = valueReset
+            rightButton = fullScreen
+        } else {
+            value.widthAnchor.constraint(equalToConstant: valueColumnWidth).isActive = true
+            let resetIcon = GlassMenuStepperButton(symbol: "arrow.counterclockwise", label: item.reset.title,
+                                                   shortcut: GlassMenuRow.shortcut(item.reset))
+            reset = resetIcon
+            trailingActionButton = nil
+            centerView = value
+            rightButton = resetIcon
+        }
+
+        self.minus = minus
+        self.plus = plus
+        resetButton = reset
+        self.trailingActionButton = trailingActionButton
+        self.divider = divider
         valueLabel = value
-        // − · value · + in one capsule; reset beside it.
-        let box = GlassMenuStepperBox(minus: minus, value: value, plus: plus)
-        self.box = box
-        let controls = NSStackView(views: [box, reset])
+
+        let stepperCluster = NSStackView(views: [minus, centerView, plus])
+        stepperCluster.orientation = .horizontal
+        stepperCluster.alignment = .centerY
+        stepperCluster.spacing = 0
+
+        let controls = NSStackView(views: [stepperCluster, divider, rightButton])
         controls.orientation = .horizontal
-        controls.spacing = 6
+        controls.alignment = .centerY
+        controls.spacing = Self.dividerSpacing
+
         super.init(leading: leading, title: item.title, trailing: controls, layout: layout)
         // One of the menu's items for VoiceOver ("Zoom, 100%"): the buttons are its children, the
         // value its value.
@@ -49,15 +86,21 @@ final class GlassMenuStepperRowView: PopupRowView {
         minus.onPress = { [weak self] in self?.run(item.decrement) }
         plus.onPress = { [weak self] in self?.run(item.increment) }
         reset.onPress = { [weak self] in self?.run(item.reset) }
+        if let trailingAction = item.trailingAction, let trailingActionButton {
+            trailingActionButton.onPress = { [weak self] in self?.onCloseAndRun(trailingAction) }
+        }
         refresh()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// The value's column (points): wide enough for "500%" in `font`.
+    /// Gap on each side of the vertical divider between `[ + ]` and `[ ⛶ ]`.
+    static let dividerSpacing: CGFloat = 10
+
+    /// The value's column (points): centered between `[ − ]` and `[ + ]` with breathing room like Helium's 56 pt span.
     static func valueWidth(_ font: NSFont) -> CGFloat {
-        (("500%" as NSString).size(withAttributes: [.font: font]).width + 6).rounded(.up)
+        max(54, (("500%" as NSString).size(withAttributes: [.font: font]).width + 16).rounded(.up))
     }
 
     /// Reads the value and which buttons can run.
@@ -70,6 +113,10 @@ final class GlassMenuStepperRowView: PopupRowView {
         minus.isEnabled = item.isEnabled(item.decrement)
         plus.isEnabled = item.isEnabled(item.increment)
         resetButton.isEnabled = item.isEnabled(item.reset)
+        if let trailingAction = item.trailingAction {
+            resetButton.setAccessibilityValue(value)
+            trailingActionButton?.isEnabled = item.isEnabled(trailingAction)
+        }
         if !shown.isEmpty, shown != value { onNewValue(value) }
     }
 
@@ -99,7 +146,38 @@ final class GlassMenuStepperRowView: PopupRowView {
         return true
     }
 
-    /// A row-wide click (not on a button) runs nothing: the menu stays open.
+    /// A row-wide click (not on a button) runs nothing and flashes no press fill: the child buttons handle clicks directly.
     override func activate() {}
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
 
+}
+
+/// The vertical hairline separating `[ + ]` from the trailing action button on a stepper row.
+@MainActor
+private final class GlassMenuStepperDivider: NSView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        setAccessibilityElement(false)
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: Metrics.lineWidth(1)),
+            heightAnchor.constraint(equalToConstant: GlassMenuStepperButton.side),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        performWithTheme { layer?.backgroundColor = Palette.separator.cgColor }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
 }

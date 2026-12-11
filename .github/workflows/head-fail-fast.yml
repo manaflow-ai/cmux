@@ -53,6 +53,12 @@ jobs:
           persist-credentials: false
           path: .head-fail-fast-src
           sparse-checkout: scripts/ci
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .head-fail-fast-src/scripts/ci
       - name: Cancel this head's other heavy runs
         env:
           GH_TOKEN: ${{ github.token }}

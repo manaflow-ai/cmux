@@ -1,9 +1,11 @@
-// A pending command's ask draws as one quiet row (Leo 2026-10-14): the command once, single line,
-// in the regular-weight monospace face, cut with an ellipsis when long; small answers at the row's
-// right end; a thin rim in the theme's colors and no drop shadow. The old card drew the command as
-// a large bold title, wrapped, under its own heading, inside an accent border.
+// A pending command's ask draws as one ask card (Unified C2, Lucas 2026-11-29 lab
+// outputs/2026-11-29-permission-menus): 12px over and under and 14px at the sides; the header says what
+// the call does; the command whole, wrapped, in the regular-weight monospace face, in a recessed well
+// that scrolls past 136px; no folder line and no scope line; then 28px answers, Deny at the leading edge,
+// Always Allow and Allow at the trailing edge, under the well. Before it, the ask was one quiet row
+// (Leo 2026-10-14), and before that a card with the command as a large bold title.
 //
-// The whole row shows in the pane's bottom stack: the first build drew a flex fieldset there that
+// The whole card shows in the pane's bottom stack: the first build drew a flex fieldset there that
 // WebKit, the app's engine, collapsed to a 15px strip with the command and answers cut off.
 //
 // Real Chromium and WebKit from Playwright; CI fails the file when they cannot launch
@@ -80,7 +82,7 @@ await requireBrowserLane("permission-ask-row-look.test.ts", async () => {
   };
 
   test.each(["chromium", "webkit"])(
-    "%s: a long pending command is one whole regular-weight monospace line with small answers at its end",
+    "%s: a long pending command shows whole in the card's well, regular-weight monospace, the answers under it",
     async (engine) => {
       const page = await browsers[engine]!.newPage({ viewport: { width: 640, height: 480 } });
       const { port } = vite!.httpServer!.address() as { port: number };
@@ -93,67 +95,41 @@ await requireBrowserLane("permission-ask-row-look.test.ts", async () => {
       await page.locator(".acpmux-permission-panel button").first().waitFor();
       const seen = await page.evaluate((text) => {
         const panel = document.querySelector<HTMLElement>(".acpmux-permission-panel")!;
-        // The innermost element that holds the whole command.
-        const holder = [...panel.querySelectorAll<HTMLElement>("*")]
-          .filter((node) => node.textContent?.includes(text))
-          .at(-1)!;
-        const style = getComputedStyle(holder);
-        const card = panel.firstElementChild as HTMLElement;
+        const card = panel.querySelector<HTMLElement>(".acpmux-ask-group")!;
         const cardStyle = getComputedStyle(card);
-        const answers = [...panel.querySelectorAll<HTMLButtonElement>("button")].filter(
-          (button) => !button.hasAttribute("aria-expanded"),
-        );
-        const holderBox = holder.getBoundingClientRect();
-        const cardBox = card.getBoundingClientRect();
-        const rowBox = card.querySelector<HTMLElement>(".acpmux-ask-row")!.getBoundingClientRect();
-        const notes = card.querySelectorAll(".acpmux-ask-note").length;
-        // The folder the command runs in, one line under the row (Codex's approval scope, #24595).
-        const scopes = card.querySelectorAll(".acpmux-ask-scope").length;
+        const code = card.querySelector<HTMLElement>(".acpmux-ask-code")!;
+        const codeStyle = getComputedStyle(code);
+        const well = card.querySelector<HTMLElement>(".acpmux-ask-well-scroll")!;
+        const wellBox = well.getBoundingClientRect();
+        const answers = [...card.querySelectorAll<HTMLButtonElement>("button[data-decision]")];
         const answerBoxes = answers.map((button) => button.getBoundingClientRect());
         return {
-          mono: /mono|menlo|courier/i.test(style.fontFamily),
-          weight: Number(style.fontWeight),
-          oneLine: holderBox.height <= parseFloat(style.lineHeight) + 1,
-          cut: style.textOverflow === "ellipsis" && holder.scrollWidth > holder.clientWidth,
-          rowHeight: rowBox.height,
-          // The card is the row plus its one-line notes (what Always grants) and scope, nothing more.
-          cardExtra: cardBox.height - rowBox.height - (notes + scopes) * 24,
-          notes,
-          scopes,
-          rim: Math.max(
-            parseFloat(cardStyle.borderTopWidth),
-            parseFloat(cardStyle.borderLeftWidth),
-            parseFloat(cardStyle.borderRightWidth),
-          ),
-          shadow: cardStyle.boxShadow,
-          answerHeights: answerBoxes.map((box) => box.height),
-          // The answers sit on the command's line, at the card's right end.
-          answersOnRow: answerBoxes.every(
-            (box) => box.top < holderBox.bottom && box.bottom > holderBox.top && box.left > holderBox.right - 1,
-          ),
-          rightGap: cardBox.right - Math.max(...answerBoxes.map((box) => box.right)),
-          // Nothing of the row is cut: the panel holds all of it, and the line is its full height.
+          whole: code.textContent === text,
+          mono: /mono|menlo|courier/i.test(codeStyle.fontFamily),
+          weight: Number(codeStyle.fontWeight),
+          wraps: well.scrollWidth <= well.clientWidth + 1,
+          wellMax: getComputedStyle(well).maxHeight,
+          pad: [cardStyle.paddingTop, cardStyle.paddingRight, cardStyle.paddingBottom, cardStyle.paddingLeft],
+          lines: card.querySelectorAll(".acpmux-ask-note, .acpmux-ask-scope, .acpmux-permission-scope").length,
+          order: answers.map((button) => button.dataset.decision),
+          answerHeights: answerBoxes.map((box) => Math.round(box.height)),
+          answersUnderWell: answerBoxes.every((box) => box.top >= wellBox.bottom),
+          oneRow: new Set(answerBoxes.map((box) => Math.round(box.top))).size === 1,
           panelScrolls: panel.scrollHeight > panel.clientHeight + 1,
-          holderHeight: holderBox.height,
         };
       }, command);
+      expect(seen.whole).toBe(true);
       expect(seen.mono).toBe(true);
       expect(seen.weight).toBeLessThanOrEqual(400);
-      expect(seen.oneLine).toBe(true);
-      expect(seen.cut).toBe(true);
-      expect(seen.rowHeight).toBeLessThanOrEqual(40);
-      expect(seen.rowHeight).toBeGreaterThanOrEqual(28);
-      expect(seen.notes).toBe(1);
-      expect(seen.scopes).toBe(1);
-      expect(seen.cardExtra).toBeLessThanOrEqual(10);
+      expect(seen.wraps).toBe(true);
+      expect(seen.wellMax).toBe("136px");
+      expect(seen.pad).toEqual(["12px", "14px", "12px", "14px"]);
+      expect(seen.lines).toBe(0);
+      expect(seen.order).toEqual(["deny", "allow_chat", "allow_once"]);
+      expect(seen.answerHeights).toEqual([28, 28, 28]);
+      expect(seen.answersUnderWell).toBe(true);
+      expect(seen.oneRow).toBe(true);
       expect(seen.panelScrolls).toBe(false);
-      expect(seen.holderHeight).toBeGreaterThanOrEqual(14);
-      expect(seen.rim).toBeLessThanOrEqual(1);
-      expect(seen.shadow).toBe("none");
-      expect(seen.answerHeights.length).toBe(3);
-      for (const height of seen.answerHeights) expect(height).toBeLessThanOrEqual(24);
-      expect(seen.answersOnRow).toBe(true);
-      expect(seen.rightGap).toBeLessThanOrEqual(12);
       await page.close();
     },
   );
@@ -161,6 +137,7 @@ await requireBrowserLane("permission-ask-row-look.test.ts", async () => {
   // The app's WebKit treats the bottom stack's flexed height as definite and resolved the panel's
   // 45% cap against it: the stack is the panel's own height, so a lone ask showed under half of
   // itself (the row cut through its answers, the scope note hidden; a capture mini, 2026-10-14).
+  // Unified C2 keeps the check on the ask card.
   // Playwright's engines leave that height indefinite, so the test pins the stack to its laid-out
   // height, the size WebKit resolves against.
   test.each(["chromium", "webkit"])("%s: the whole ask shows when the stack's height is definite", async (engine) => {

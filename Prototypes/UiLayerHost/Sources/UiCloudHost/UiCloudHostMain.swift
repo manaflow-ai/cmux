@@ -1,5 +1,5 @@
 import AppKit
-import CmuxNextCloudUI
+import UiCloudScenes
 import Foundation
 import UiShellShootKit
 
@@ -17,16 +17,5 @@ struct UiCloudHostMain {
         exit(64)
     }
 
-    static func scenes() -> [UiShellScene] {
-        #if DEBUG
-        // `keeping:` holds the playground for the shot and opens a new one per shot, as the Settings host does.
-        [UiShellScene(name: "env-secrets", module: "CmuxNextCloudUI", keeping: {
-            let playground = EnvSecretsPlayground()
-            playground.show(direction: 1, state: 2, dark: true)
-            return [playground]
-        })]
-        #else
-        []
-        #endif
-    }
+    static func scenes() -> [UiShellScene] { UiCloudScenes.all() }
 }

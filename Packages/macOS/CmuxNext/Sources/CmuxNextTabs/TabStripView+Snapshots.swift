@@ -28,8 +28,9 @@ extension TabStripView {
         var chromeStyle = DesignSettings.shared.chromeStyle
         /// Flush corner state (`CornerFlush.current`).
         var cornerFlush = CornerFlush.current
-        /// Shell vs Connected Tab Sheet (`TabLayoutStyle.current`).
         var tabLayout = TabLayoutStyle.current
+        var sidebarBorderWidth = Metrics.sidebarBorderWidth
+        var sidebarSide = DesignSettings.shared.sidebarSide
     }
 
     /// Model fields whose change triggers a sync. Equal arrays that share

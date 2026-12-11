@@ -113,6 +113,8 @@ export async function papercutPane(
     extra?: PapercutStep[];
     lead?: PapercutStep[];
     session?: Record<string, unknown>;
+    /// Writes turn n's reply (see `papercutEvents`).
+    answer?: (n: number) => string;
     ready?: string;
     /// With `ready`, waits for its newest (last) match to be in the DOM, not its first to show: in a chat
     /// grown past the transcript's mounted history (HISTORY_VIEWPORTS) the first match is shelved or not

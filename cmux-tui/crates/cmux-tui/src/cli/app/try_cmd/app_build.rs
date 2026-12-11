@@ -430,8 +430,7 @@ pub(super) fn identify(socket: &Path, app: &Path) -> Option<i32> {
 }
 
 fn alive(pid: i32) -> bool {
-    // SAFETY: kill with signal 0 sends nothing; it only asks whether the pid exists.
-    unsafe { libc::kill(pid, 0) == 0 }
+    cmux_process::pid::running(pid)
 }
 
 /// Waits for `pid` to end, at most `bound`.

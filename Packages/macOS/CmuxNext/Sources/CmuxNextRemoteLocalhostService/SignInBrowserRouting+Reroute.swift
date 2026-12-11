@@ -55,8 +55,6 @@ extension SignInBrowserRouting {
         }
         let previousState = current?.effectiveState ?? BrowserTabState()
         let held = Self.heldAddress(url: url, previous: previousState)
-        let carriedChrome = (held?.url?.host()?.lowercased() == previousState.url?.host()?.lowercased())
-            ? (current?.tab.pageChromeARGB ?? current?.state.lastSiteChromeARGB) : nil
         if closesImmediately { hooks.dropEntry() }
         let expectedOld = closesImmediately ? nil : current
         // task-owner: one store reroute for `key`; ends once the replacement page is installed or dropped.
@@ -79,12 +77,10 @@ extension SignInBrowserRouting {
                     return
                 }
                 let old = closesImmediately ? nil : hooks.entry()
-                if let carriedChrome, page.pageChromeARGB == nil { page.seedPageChromeARGB(carriedChrome) }
                 guard let installed = hooks.install(page, old != nil) else {
                     page.close()
                     return
                 }
-                if let carriedChrome { installed.state.rememberSiteChrome(carriedChrome, for: held?.url) }
                 if let held {
                     installed.state.holdAddress(whileWaking: held)
                     installed.state.onPageURLChange?(held.url)

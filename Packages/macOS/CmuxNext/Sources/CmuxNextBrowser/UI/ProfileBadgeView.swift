@@ -282,7 +282,7 @@ final class ProfileBadgeView: NSView {
             let ink: NSColor = if badge?.isIncognito == true {
                 Palette.textOnPrimary
             } else if isDefaultNeutral {
-                newTab ? OmnibarStyle.newTabMutedInk : OmnibarStyle.iconInk
+                newTab ? OmnibarStyle.newTabMutedInk : OmnibarStyle.inBarIconInk(for: self)
             } else {
                 OmnibarStyle.ink.iconColor(on: [plate], bare: false)
             }

@@ -14,6 +14,20 @@ struct TabPlace: Equatable {
     var maxX: CGFloat { x + max(0, width) }
 }
 
+/// A strip's targets before a relayout: every tab's and chip's place and the scroll (`TabStripMove.joins`).
+@MainActor
+struct TabStripTargets {
+    private let placed: [TabID: TabPlace]
+    private let scrollOffset: CGFloat
+
+    init(_ strip: TabStripView) { (placed, scrollOffset) = (strip.placed, strip.scrollOffset) }
+
+    /// Whether the relayout moved a target. A gesture always does: the dragged tab's place is set before its relayout.
+    func changed(in strip: TabStripView) -> Bool {
+        placed != strip.placed || scrollOffset != strip.scrollOffset || strip.drag != nil || strip.groups.drag != nil || strip.pendingDrop != nil
+    }
+}
+
 /// One strip change's motion (design-tokens.json `motion.tweens`, Chrome's 200 ms 1-(1-t)^2): every
 /// layer whose model geometry the change moved gets an additive animation from where it was
 /// (`MotionMove`), so the render server draws the in-between frames and a new target mid-motion
@@ -32,6 +46,23 @@ struct TabStripMove {
     /// The media time every animation of the change starts at (set on each, so `MotionPath` sums the
     /// moves in flight exactly; Core Animation would otherwise start them at the commit).
     let begin = CACurrentMediaTime()
+    /// Whether what still moves from an earlier change restarts on this one's curve (`restarts(_:)`). False for a
+    /// change that moved no target: the echo of a title, an icon or an id during an open or a close leaves the move
+    /// in flight alone. It restarted it: a reopened tab whose title came 90 ms later ran 300 ms as two ease-outs, and
+    /// six New Tab keys ended 300 ms after the last (2026-12-07). Chrome leaves a view already heading to its target
+    /// alone and starts a new 200 ms ease-out only for a new target (`BoundsAnimator::AnimateViewTo`).
+    var joins = true
+
+    /// This move for a change that moved a target (`moved`), or none.
+    func joining(_ moved: Bool) -> TabStripMove {
+        var move = self
+        move.joins = moved
+        return move
+    }
+
+    /// Whether `layer`, still moving from an earlier change, restarts from where it shows on this change's curve: every
+    /// layer of the strip then moves on one curve and neighbours stay edge to edge.
+    func restarts(_ layer: CALayer) -> Bool { joins && !isScroll && Self.isMoving(layer) }
 
     /// Key prefix of every animation a strip move adds (`cancel(_:)`).
     static let keyPrefix = "tab.move."
@@ -131,6 +162,8 @@ struct TabStripMove {
     /// restarting from what an earlier move of `name` still shows (`takeOver`). True when it moves.
     @discardableResult
     func move(_ layer: CALayer, position offset: CGPoint, as name: String) -> Bool {
+        // A change that moved nothing leaves a move in flight alone (`joins`).
+        guard joins || abs(offset.x) > 0.01 || abs(offset.y) > 0.01 else { return false }
         let owed = takeOver(layer, "position", as: name)
         let delta = CGPoint(x: offset.x + owed.x, y: offset.y + owed.y)
         guard abs(delta.x) > 0.01 || abs(delta.y) > 0.01 else { return false }

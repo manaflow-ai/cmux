@@ -1,3 +1,4 @@
+import CmuxNextSettings
 import Foundation
 
 nonisolated struct ImmersivePagePayload: Encodable, Equatable {
@@ -20,11 +21,18 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
         var name: String
         var installed: Bool
         var signedIn: Bool
+        var accountLabel: String?
         var installState: String?
+        var installMessage: String?
         var icon: String?
     }
 
     nonisolated struct DensityItem: Encodable, Equatable, Sendable {
+        var id: String
+        var name: String
+    }
+
+    nonisolated struct ChromeStyleItem: Encodable, Equatable, Sendable {
         var id: String
         var name: String
     }
@@ -43,6 +51,11 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     nonisolated struct StageItem: Encodable, Equatable, Sendable {
         var stageIndex: Int
         var label: String
+    }
+
+    nonisolated struct LanguageItem: Encodable, Equatable, Sendable {
+        var id: String
+        var name: String
     }
 
     var immersive: Bool
@@ -65,7 +78,6 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var nudgeToken: Int
     var nudgeMessage: String?
     var isMuted: Bool
-    var showDevBar: Bool
     var safeInsets: SafeInsets
     var showcaseRect: RectBox
     var splashWindowRect: RectBox
@@ -80,6 +92,8 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var splashReplayNonce: Int
     var agentsLoaded: Bool
     var agents: [AgentItem]
+    var signInAccounts: JSONValue
+    var signInReadiness: JSONValue
     var launchAtLogin: Bool
     var accessibilityGranted: Bool
     var screenRecordingGranted: Bool
@@ -89,6 +103,8 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var importerFlowProgress: Double?
     var classicImport: ImmersiveClassicImportPayload?
     var workStyle: String
+    var chromeStyle: String
+    var chromeStyles: [ChromeStyleItem]
     var density: String
     var densities: [DensityItem]
     var textSize: Double?
@@ -101,4 +117,8 @@ nonisolated struct ImmersivePagePayload: Encodable, Equatable {
     var mobileQRDataURI: String?
     var mobileQRURL: String
     var isSignedInToCmux: Bool
+    var handoffWait: OnboardingHandoffWait?
+    var language: String
+    var languageLabel: String
+    var languages: [LanguageItem]
 }

@@ -33,6 +33,7 @@ members = [
     "crates/cmux-tailnet-front",
     "crates/cmux-tailnet-local",
     "crates/acpmux-build-id",
+    "crates/acpmux-sandbox",
     "crates/acpmux-standalone",
     "crates/acpmux-book",
     "crates/cmux-history",
@@ -99,6 +100,7 @@ members = [
     "crates/cmux-lifeline",
     "crates/cmux-cloud-machine",
     "crates/cmux-cloud-config",
+    "crates/cmux-voice",
     "crates/cmux-auth-coordinator",
     "crates/cmux-cloud-handlers",
     "crates/cmux-window-rules",
@@ -180,6 +182,7 @@ members = [
     "crates/cmux-customize-recipes",
     "crates/cmux-theme-tokens",
     "crates/cmux-transcript-view",
+    "crates/cmux-github-refs",
     "crates/cmux-theme-pack",
     "crates/cmux-image-linear",
     "crates/cmux-app-manifest",
@@ -262,6 +265,7 @@ default-members = [
     "crates/acpmux-list-types",
     "crates/acpmux-team-space",
     "crates/acpmux-build-id",
+    "crates/acpmux-sandbox",
     "crates/acpmux-standalone",
     "crates/acpmux-book",
     "crates/cmux-apps",
@@ -377,6 +381,7 @@ default-members = [
     "crates/cmux-customize-recipes",
     "crates/cmux-theme-tokens",
     "crates/cmux-transcript-view",
+    "crates/cmux-github-refs",
     "crates/cmux-theme-pack",
     "crates/cmux-image-linear",
     "crates/cmux-app-manifest",
@@ -757,6 +762,10 @@ quick-xml = { version = "0.41", default-features = false }
 # Ed25519 verification of the signed channel manifest (cmux-server-core).
 # ring is already in the graph through rustls; this adds no new code.
 ring = "0.17"
+# ML-DSA-87 (FIPS 204) for the hybrid signed envelope (cmux-signed-envelope src/hybrid.rs) and
+# ML-KEM. AWS-LC is FIPS 140-3 validated, ML-DSA and ML-KEM included; no aws-lc-sys bindgen,
+# the C build uses cc (no cmake or nasm on macOS or Linux).
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "alloc"] }
 # TCP keepalive on accepted daemon WebSocket sockets (cmux-tui-core).
 socket2 = { version = "0.6", features = ["all"] }
 snow = "0.10"
@@ -848,6 +857,17 @@ opt-level = 3
 [profile.release.package.cmux-api-compat]
 opt-level = 3
 
+# The agent service runs in its hot path: the v2 mirror gate
+# (`v2.pr08.mirror_local_row_thirty`, 10 ms) times acpmux-core's release build,
+# and the shipped daemon is the same code. Under the workspace's "z" (#47836)
+# its capped p95 went from 9.6 ms to 12.8 ms on the 30-core pool; these two
+# packages at 3 bring it back to 10.8 ms.
+[profile.release.package.acpmux-core]
+opt-level = 3
+
+[profile.release.package.acpmux-book]
+opt-level = 3
+
 [profile.release.package.acpmux]
 codegen-units = 1
 
@@ -899,6 +919,16 @@ lto = "off"
 # cold, with cold builds 360 s -> 251 s). Use `debug = true` locally to step
 # through locals in a debugger.
 debug = "line-tables-only"
+
+# Proc-macro and build-script dylibs keep their symbols in dev and test builds too (see
+# [profile.release.build-override]): a host config that turns debuginfo off, such as
+# `[profile.test] debug = 0` in ~/.cargo/config.toml, makes cargo strip debuginfo
+# implicitly, and macOS 27 then refuses the macro (`E0463 can't find crate`).
+[profile.dev.build-override]
+strip = false
+
+[profile.test.build-override]
+strip = false
 
 [profile.dev.package."*"]
 opt-level = 3

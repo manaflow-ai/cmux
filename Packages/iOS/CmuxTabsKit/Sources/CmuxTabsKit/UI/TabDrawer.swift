@@ -10,6 +10,9 @@ import SwiftUI
 struct TabDrawer: View {
     var tab: TabsKitTab?
     var groups: [[TabsKitMenuItem]]
+    /// The bar's buttons when the menu's owner names them (`TabsDataSource.drawerBar(for:)`); nil:
+    /// the first short titles of `groups`.
+    var bar: [TabsKitMenuItem]?
     /// The chip's capsule the drawer opens from, in the screen's coordinates.
     var chip: CGRect
     var screen: CGSize
@@ -32,7 +35,9 @@ struct TabDrawer: View {
     private static let inset: CGFloat = 12
 
     private var split: (quick: [TabsKitMenuItem], rows: [[TabsKitMenuItem]]) {
-        TabDrawerLayout.split(groups, title: \.title, id: \.id)
+        guard let bar else { return TabDrawerLayout.split(groups, title: \.title, id: \.id) }
+        let taken = Set(bar.map(\.id))
+        return (bar, groups.map { group in group.filter { !taken.contains($0.id) } }.filter { !$0.isEmpty })
     }
 
     private var title: String { tab.map { $0.title.isEmpty ? "Untitled" : $0.title } ?? "" }

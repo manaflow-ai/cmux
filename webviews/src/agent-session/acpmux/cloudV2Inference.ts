@@ -11,12 +11,16 @@ import { CLOUD_INCLUDED_KEPT_KEY, keepCloudIncluded, keptCloudIncluded } from ".
 import { CLOUD_INFERENCE_OPTION, consentView, type ConsentPort, type InferenceTiers } from "./inferenceConsent";
 import type { StringKey } from "./i18n";
 import { providerMarkId } from "../shared/harnessIcons";
+import { releaseFlagOn } from "../../experiments/releaseFlags";
+import { subscribeExperimentSwitches } from "../../experiments/switches";
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 
 /// The inference status in a bridge answer or one of its `_meta`s; undefined when it says none.
 export function cloudInferenceOf(answer: unknown): InferenceTiers | undefined {
+  // Included inference (Particle) off by release flag: the page hears no offer, so no picker row, consent or limit.
+  if (!releaseFlagOn("particleInferenceRelease")) return undefined;
   const outer = record(answer);
   const meta = record(outer?._meta) ?? outer;
   const cloud = record(meta?.["cmux.cloud"]);
@@ -279,12 +283,15 @@ export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEn
 /// Models preset: its name's slug), built-in auto-discovery adds it, or a person names it cmux.
 const LOCAL_CMUX_IDS: ReadonlySet<string> = new Set(["cmux-models", "cmux"]);
 
+/// The id of the built-in one (acpmux `config/discover.rs` CMUX_MODELS_PROFILE).
+const BUILT_IN_CMUX_ID = "cmux";
+
 export const isLocalCmuxId = (id: string | undefined): boolean => !!id && LOCAL_CMUX_IDS.has(id);
 
 /// This Mac's picker: the person's "cmux models" endpoint (cmux's own hosted models, signed by their cmux
 /// account) reads as the cmux entry a Cloud picker has, under the same name and mark, and keeps its own id, so a
-/// pick starts it as any other agent of this Mac. Where it stands in the rail is `familyTabs`' (directly under
-/// OpenCode). When `offers` are given, matching rows take the backend's friendly names, reasoning levels and
+/// pick starts it as any other agent of this Mac. Where it stands in the rail is `familyTabs`' (under Antigravity,
+/// over OpenCode). When `offers` are given, matching rows take the backend's friendly names, reasoning levels and
 /// included tier notes; a built-in entry with no static models of its own is filled from `offers` (and omitted
 /// when `offers` is empty, keeping deployments without included models clean).
 export function withLocalCmuxEntry<
@@ -315,6 +322,11 @@ export function withLocalCmuxEntry<
   };
   return entries.flatMap((entry) => {
     if (!entry.endpoint || !LOCAL_CMUX_IDS.has(entry.id)) return [entry];
+    // cmux's own hosted models ride on included inference: none while its release flag is off.
+    if (!releaseFlagOn("particleInferenceRelease")) return [];
+    // The built-in one (acpmux `add_cmux_models`, id `cmux`, on every Mac with Claude Code) shows only while the
+    // backend offers models to this person: signed out, or where nothing is offered, a pick could only be refused.
+    if (entry.id === BUILT_IN_CMUX_ID && !offers?.length) return [];
     const base = {
       ...entry,
       name: INCLUDED_NAME,
@@ -392,10 +404,16 @@ export class CloudInferenceStore {
 
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
+    // A live release flag change reaches every reader of the store (`get` and `consent` read it).
+    const unflag = subscribeExperimentSwitches(listener);
+    return () => {
+      unflag();
+      this.listeners.delete(listener);
+    };
   };
-  readonly get = () => this.tiers;
-  readonly consent = () => this.asked;
+  /// Nothing while included inference (Particle) is off by release flag, even an answer heard before it turned off.
+  readonly get = () => (releaseFlagOn("particleInferenceRelease") ? this.tiers : undefined);
+  readonly consent = () => (releaseFlagOn("particleInferenceRelease") ? this.asked : undefined);
 
   private changed() {
     for (const listener of [...this.listeners]) listener();
@@ -506,6 +524,8 @@ export class CloudInferenceStore {
   /// The status read takes no ticket, so it spends nothing the sheet's own buttons need: "Agree and use" takes its
   /// ticket at its own press (`port`).
   askConsent(ask: Omit<ConsentAsk, "tiers"> = {}): Promise<"shown" | "agreed" | "unavailable" | "unknown"> {
+    // Included inference off by release flag: there is nothing to agree to.
+    if (!releaseFlagOn("particleInferenceRelease")) return Promise.resolve("unavailable");
     const known = this.tiers;
     if (known && consentView(known).show) {
       if (!this.asked) {
@@ -597,6 +617,8 @@ export class CloudInferenceStore {
   /// bridge refuses the value: purchases are not available here).
   /// `kind`: only what an older backend still names; credits are one balance.
   async checkout(kind?: "inference" | "machine_minutes"): Promise<string> {
+    // l10n-allow: never shown. Nothing is sold while pricing is off by release flag.
+    if (!releaseFlagOn("pricingRelease")) throw new Error("no checkout");
     const bridge = this.bridge;
     // l10n-allow: never shown (the card says its own words).
     if (!bridge) throw new Error("no bridge");

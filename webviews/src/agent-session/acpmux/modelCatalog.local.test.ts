@@ -407,3 +407,51 @@ test("the Antigravity picker shows agy's reported models with the Gemini mark", 
   expect(agy.models.map(({ id }) => id)).toEqual(reported.map(({ id }) => id));
   for (const id of ["antigravity", "agy", "antigravity-acp"]) expect(agentBrand(id)).toBe("gemini");
 });
+
+// Issue 77108: Kiro Code (kiro-cli) is a first-class harness in the model picker both before and after install.
+test("Kiro appears in the model picker with its mark, install guidance, and probed models", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const { agentBrand } = await import("../shared/agentBrand");
+  const { agentDisplayName } = await import("./agents");
+  const { harnessRows, INSTALL_COMMANDS } = await import("./harnesses/harnessRows");
+
+  expect(BUNDLED_MODEL_CATALOG.harnesses.some(({ id }) => id === "kiro")).toBe(true);
+  expect(agentDisplayName("kiro")).toBe("Kiro");
+  expect(agentDisplayName("kiro-cli")).toBe("Kiro");
+  for (const id of ["kiro", "kiro-cli"]) expect(agentBrand(id)).toBe("kiro");
+
+  // Uninstalled: still listed in the picker with docsUrl and in-place install command.
+  const missing = buildPickerCatalog({ catalog: BUNDLED_MODEL_CATALOG, acpmux: [] });
+  const kiroMissing = missing.harnesses.find(({ id }) => id === "kiro")!;
+  expect(kiroMissing).toMatchObject({
+    id: "kiro",
+    name: "Kiro",
+    brand: "kiro",
+    installed: false,
+    docsUrl: "https://kiro.dev/docs/cli/acp/",
+  });
+  const missingRow = harnessRows(missing, [], {}).find((row) => row.harness === "kiro")!;
+  expect(missingRow.status).toBe("notInstalled");
+  expect(missingRow.install).toBe(INSTALL_COMMANDS.kiro);
+  expect(missingRow.install).toContain("https://cli.kiro.dev/install");
+
+  // Installed: shows probed models from kiro-cli acp with the Kiro mark.
+  const reported = [
+    { id: "auto", name: "Auto" },
+    { id: "claude-sonnet-4.5", name: "Claude Sonnet 4.5" },
+  ];
+  const acpmux = mergeModelCatalog(
+    { harnesses: [{ id: "kiro", name: "Kiro", family: "kiro", auth: { login: "kiro-cli login" } }] },
+    { harnesses: [{ harness: "kiro", models: reported }] },
+  );
+  const installed = buildPickerCatalog({ catalog: BUNDLED_MODEL_CATALOG, acpmux });
+  const kiroInstalled = installed.harnesses.find(({ id }) => id === "kiro")!;
+  expect(kiroInstalled).toMatchObject({
+    id: "kiro",
+    name: "Kiro",
+    brand: "kiro",
+    installed: true,
+    acpmuxHarness: "kiro",
+  });
+  expect(kiroInstalled.models.map(({ id }) => id)).toEqual(["auto", "claude-sonnet-4.5"]);
+});

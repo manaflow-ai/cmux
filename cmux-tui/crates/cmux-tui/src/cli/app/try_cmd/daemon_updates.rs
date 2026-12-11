@@ -415,6 +415,12 @@ fn worker(session: &str, socket: Option<PathBuf>) {
     }
 }
 
+/// Opens the app-try store and binds the persistent post-quantum ratchet to its root.
+pub(super) fn open_store(root: PathBuf) -> Store {
+    cmux_host::updater::channel::persist_ratchet_at(root.join("pq-ratchet.json"));
+    Store { root }
+}
+
 /// One look: the started apply and its log line, else why nothing started.
 #[cfg(target_os = "macos")]
 fn check(
@@ -442,7 +448,7 @@ fn check(
         settings: settings.as_ref(),
         managed_forced: &managed.forced,
         env: &env,
-        release_build: crate::version_report::RELEASE_STAMPED,
+        release_build: crate::version_report::release_stamped(),
         bundle: bundle_id.as_deref().map(|id| (id, feed.as_deref())),
         app_session,
     };
@@ -452,9 +458,7 @@ fn check(
     }
     gate(&inputs).map_err(|why| format!("off ({why})"))?;
     let app = app.ok_or("off (not in an app bundle)")?;
-    let store = Store::default_root(Some(&app))
-        .map(|root| Store { root })
-        .ok_or("off (no app-try store)")?;
+    let store = Store::default_root(Some(&app)).map(open_store).ok_or("off (no app-try store)")?;
 
     let body = match live::get_small(&live::channel_url(), live::LIVE_MAX_BYTES) {
         Ok(Some(body)) => body,
@@ -479,8 +483,14 @@ fn check(
         Look::Take { commit, committed_at } => (commit, committed_at),
     };
     team_set_ready(cmux_link::app_caller::signed_app_build(), payload.tree_key.as_deref(), |key| {
-        let url = live::team_signed_url(&live::files_base(), key);
-        live::get_small(&url, live::LIVE_MAX_BYTES).map(|body| body.is_some())
+        super::team_signed::fetch_team_signed_completion(
+            &live::files_base(),
+            key,
+            &store.root,
+            &cmux_host::updater::channel::trusted_keys(),
+            &[],
+        )
+        .map(|completion| completion.is_some())
     })
     .map_err(|why| format!("{} {why}", short(&commit)))?;
     let now_ms = super::now().saturating_mul(1000);

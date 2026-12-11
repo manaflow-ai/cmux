@@ -58,7 +58,23 @@ pub struct Config {
     pub upstream_deadline: Duration,
     /// How long one upstream failure sends requests straight to github.com (`breaker`).
     pub upstream_cooldown: Duration,
+    /// Only a filesystem smaller than this (bytes) keeps a repository cloned partially here
+    /// partial-only (`Mirrors::mark_partial_only`, `PARTIAL_ONLY_BELOW`).
+    pub partial_only_below: u64,
+    /// Whether a mirror's first fill and full repack wait for a quiet host on an interactive Mac
+    /// (`quiet`). On by default; the proxy's integration tests turn it off so a busy CI Mac's load
+    /// does not hold their small fills (a fleet Mac at load 16.4 on 14 cores, 2026-12-10).
+    pub quiet_gate: bool,
 }
+
+/// The partial-only rule is for a disk a full mirror does not fit beside the machine's own
+/// clones (a 20 GiB Cloud machine; manaflow-ai/cmux's full mirror is about 11 GiB). On a larger
+/// disk a blobless clone still fills the mirror, which then answers that clone's lazy blob
+/// fetches: on a 1.8 TiB Mac every blobless wt mirror's first fetch marked manaflow-ai/cmux,
+/// cmuxterm-hq and fleet-state partial-only for good (80 KiB each, never a serve), and most of
+/// the cache's log was single-blob lazy fetches sent to github.com. The disk floor
+/// (`crate::room`) still bounds every fill.
+pub const PARTIAL_ONLY_BELOW: u64 = 128 << 30;
 
 /// A git-side stall in the mirror (a walk over many promisor packs, a held lock, a very large ref
 /// store on a loaded host) once held fetches through the cache for several times as long as the
@@ -86,6 +102,8 @@ impl Config {
             mirror_bound: MIRROR_BOUND,
             upstream_deadline: UPSTREAM_DEADLINE,
             upstream_cooldown: crate::breaker::COOLDOWN,
+            partial_only_below: PARTIAL_ONLY_BELOW,
+            quiet_gate: true,
         }
     }
 }
@@ -141,7 +159,8 @@ impl Stats {
             "keptBytes": n(&self.kept_bytes),
             "shared": n(&self.shared),
         });
-        if let (Some(out), serde_json::Value::Object(lazy)) = (out.as_object_mut(), self.lazy.json())
+        if let (Some(out), serde_json::Value::Object(lazy)) =
+            (out.as_object_mut(), self.lazy.json())
         {
             out.extend(lazy);
         }
@@ -245,7 +264,9 @@ impl State {
             probe,
             archives: crate::archive::Archives::default(),
             auth: AuthCache::new(cfg.auth_ttl),
-            mirrors: Mirrors::new(cfg.cache_root.clone()).with_http(http.clone()),
+            mirrors: Mirrors::new(cfg.cache_root.clone())
+                .with_http(http.clone())
+                .with_quiet_gate(cfg.quiet_gate),
             stats: Arc::new(Stats::default()),
             crate_stats: crate::crates::CrateStats::default(),
             cfg,
@@ -856,7 +877,7 @@ async fn upload_pack_inner(
     }
     let started = std::time::Instant::now();
     let dir = state.mirrors.dir(&state.cfg.tenant, &key);
-    if state.cfg.peers.is_empty() && Mirrors::partial_only(&dir) && !Mirrors::filled(&dir) {
+    if state.cfg.peers.is_empty() && partial_only_here(state, &dir) && !Mirrors::filled(&dir) {
         // A repository cloned partially here is never mirrored, so github.com answers every
         // fetch of it: straight there, without an access check or a mirror lookup whose answer
         // is known (each one an upstream request or two gits, past the 20 s bound on a loaded
@@ -876,7 +897,7 @@ async fn upload_pack_inner(
         return upstream(raw).await;
     }
     let upstream_url = route.url(state.base(route, &caller), "");
-    if pkt::filtered(&decoded) {
+    if pkt::filtered(&decoded) && small_disk(state, &dir) {
         Mirrors::mark_partial_only(&dir);
     }
     let bound = state.cfg.mirror_bound;
@@ -1002,6 +1023,26 @@ async fn reap(mut child: cmux_process::Child) -> Result<std::process::ExitStatus
     tokio::task::spawn_blocking(move || child.wait().map_err(|e| e.to_string()))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Whether `dir`'s filesystem is smaller than `Config::partial_only_below`. An unreadable one
+/// counts as small: the rule that keeps no full mirror stays on where the disk is unknown.
+fn small_disk(state: &State, dir: &std::path::Path) -> bool {
+    crate::room::space(dir).is_none_or(|(_, total)| total < state.cfg.partial_only_below)
+}
+
+/// Whether `dir` is partial-only here (`Mirrors::partial_only`) on a disk that small. A mark on
+/// a larger disk (an older cache set it on every filtered fetch) is dropped, so the mirror fills
+/// behind this fetch and serves the next ones.
+fn partial_only_here(state: &State, dir: &std::path::Path) -> bool {
+    if !Mirrors::partial_only(dir) {
+        return false;
+    }
+    if small_disk(state, dir) {
+        return true;
+    }
+    Mirrors::unmark_partial_only(dir);
+    false
 }
 
 /// `git upload-pack --stateless-rpc` on the mirror. An upload-pack that ends before its first

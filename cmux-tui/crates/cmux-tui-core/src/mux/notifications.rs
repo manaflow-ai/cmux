@@ -3,27 +3,30 @@
 use super::*;
 use cmux_json::JsonSet as _;
 
+mod program_finish;
 mod staged;
 pub(super) use staged::StagedNotification;
 
 impl Mux {
     pub fn surface_notification(&self, surface: SurfaceId) -> Option<SurfaceNotification> {
-        let state = self.state.lock().unwrap();
-        let terminal_id =
-            match state.surfaces.get(&surface).or_else(|| state.terminal_runtime_by_id(surface)) {
-                Some(runtime) => runtime.terminal_public_id().cloned(),
-                // A terminal tab whose host still adopts: its content binding.
-                None => match state.resource_indexes.content_ids.get(&surface) {
-                    Some(ContentPublicId::Terminal(terminal_id)) => Some(terminal_id.clone()),
-                    _ => None,
-                },
-            };
-        drop(state);
-        match terminal_id {
+        match self.terminal_of_surface(surface) {
             Some(terminal_id) => {
                 self.terminal_notifications.lock().unwrap().get(&terminal_id).copied()
             }
             None => self.placement_notifications.lock().unwrap().get(&surface).copied(),
+        }
+    }
+
+    /// The terminal `surface` shows (a tab or its runtime), or the content
+    /// binding of a terminal tab whose host still adopts.
+    fn terminal_of_surface(&self, surface: SurfaceId) -> Option<TerminalPublicId> {
+        let state = self.state.lock().unwrap();
+        match state.surfaces.get(&surface).or_else(|| state.terminal_runtime_by_id(surface)) {
+            Some(runtime) => runtime.terminal_public_id().cloned(),
+            None => match state.resource_indexes.content_ids.get(&surface) {
+                Some(ContentPublicId::Terminal(terminal_id)) => Some(terminal_id.clone()),
+                _ => None,
+            },
         }
     }
 
@@ -79,14 +82,30 @@ impl Mux {
     /// OSC 777 or OSC 99, or an OSC 7501 record's alert. The terminal
     /// publisher calls this for what an output reader queued
     /// (`mux/terminal_publisher.rs`); the reader already applied the rate
-    /// limit. Adoption and a terminal's first view post a record's alerts
-    /// directly (`Surface::publish_pending_progress`).
+    /// limit to all but a record's finish. Adoption and a terminal's first
+    /// view post a record's alerts directly
+    /// (`Surface::publish_pending_progress`).
+    ///
+    /// An OSC 7501 record's finish is dropped when the terminal's agent
+    /// reports that turn through hooks (`hooks_report_turn_end`): the hook's
+    /// own finish ("Antigravity finished", with the agent's last message,
+    /// after its background work) is that turn's notification, and the
+    /// record's would be a second banner for it. A finish that posts passes
+    /// the rate limit here. The record's other alerts (a wait, a sign-in, a
+    /// failure) always post.
     pub(crate) fn post_terminal_notifications(
         &self,
         surface: SurfaceId,
         notifications: Vec<crate::terminal_metadata::TerminalNotification>,
     ) {
+        let hooks_report_turn = notifications.iter().any(|notification| notification.program_done)
+            && self.hooks_report_turn_end(surface, crate::session_ledger::now_ms());
         for notification in notifications {
+            if notification.program_done
+                && (hooks_report_turn || !self.admit_program_finish(surface, &notification))
+            {
+                continue;
+            }
             if self
                 .post_notification_as(
                     &Actor::Daemon,
@@ -278,11 +297,17 @@ impl Mux {
         session_id: &SessionPublicId,
         read_by: &[String],
     ) -> Value {
-        let unread = notification
-            .terminal_id
-            .as_ref()
-            .and_then(|terminal_id| self.terminal_notification(terminal_id))
-            .is_some_and(|marker| marker.unread);
+        let unread = match (&notification.terminal_id, notification.surface) {
+            (Some(terminal_id), _) => self.terminal_notification(terminal_id),
+            (None, Some(surface)) => self
+                .placement_notifications
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&surface)
+                .copied(),
+            (None, None) => None,
+        }
+        .is_some_and(|marker| marker.unread);
         let mut value = serde_json::json!({
             "id": notification.id,
             "session_id": session_id,
@@ -310,14 +335,17 @@ impl Mux {
 
     /// The snapshot row of a notification being created. Its ring goes up
     /// in the commit (`commit_notification_effect`), after this value is
-    /// built, so a terminal's new notification is unread here explicitly.
+    /// built, so a new notification attached to a tab is explicitly unread here.
     pub(crate) fn created_notification_value(
         &self,
         notification: &ResourceNotification,
         session_id: &SessionPublicId,
     ) -> Value {
         let mut value = self.notification_snapshot_value(notification, session_id, &[]);
-        value.set("unread", Value::Bool(notification.terminal_id.is_some()));
+        value.set(
+            "unread",
+            Value::Bool(notification.terminal_id.is_some() || notification.surface.is_some()),
+        );
         // A non-terminal tab (an agent chat) is named by its content, so a
         // restart finds the tab again to dedupe and acknowledge against.
         if notification.terminal_id.is_none()

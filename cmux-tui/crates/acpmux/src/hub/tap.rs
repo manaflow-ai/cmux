@@ -75,6 +75,28 @@ fn from_the_model(msg: &Message) -> bool {
     }
 }
 
+/// Marks the running turn answered ([`TurnActivity::answered`](super::activity::TurnActivity)):
+/// true the first time.
+fn first_answer(session: &Session) -> bool {
+    let mut turn = session.turn.lock().unwrap_or_else(|e| e.into_inner());
+    turn.as_mut().is_some_and(|t| !std::mem::replace(&mut t.doing.answered, true))
+}
+
+/// Whether `msg` is only the harness's own API error, never its model answering: Claude Code's
+/// synthetic "API Error: …" assistant line (`claude_stdio::api_error`), or the reply chunk it
+/// becomes. A continuation cut again by capacity sends one; it is no capacity back.
+pub(super) fn harness_error(msg: &Message) -> bool {
+    let Message::Notification { method, params: Some(p) } = msg else { return false };
+    if method == "claude.assistant" {
+        return crate::claude_stdio::api_error::text(p).is_some();
+    }
+    method == crate::rpc::method::SESSION_UPDATE
+        && p.pointer("/update/sessionUpdate").and_then(Value::as_str) == Some("agent_message_chunk")
+        && p.pointer("/update/content/text")
+            .and_then(Value::as_str)
+            .is_some_and(|t| t.trim_start().starts_with("API Error"))
+}
+
 /// Whether Claude Code's `system/status` line says it sent its model request (`requesting`).
 fn requesting(line: &Value) -> bool {
     line.get("status").and_then(Value::as_str) == Some("requesting")
@@ -82,22 +104,18 @@ fn requesting(line: &Value) -> bool {
 
 /// Whether a logged record is its harness's beat on the turn's model request
 /// (`stalled_turn.rs` `harness_beat`): Claude's `requesting` status, its retry or API error
-/// line, or the retry acpmux logged (`turn_retrying`, Claude's or Codex's). An adopted turn's
-/// stalled count runs from its last one as from a sign of the model (`hosts/journal.rs`).
+/// line, or a retry acpmux logged (`turn_retrying`, Claude's or Codex's) that the model API
+/// answered. An adopted turn's stalled count runs from its last one as from a sign of the model
+/// (`hosts/journal.rs`). A retry with no status (a route that never answered) is no beat, as it
+/// is none live (`turn_retry.rs` `turn_retrying` beats only on `errorStatus`): read back as one,
+/// an adopted turn whose route went quiet restarted its count at every restart.
 pub(super) fn logged_harness_beat(e: &crate::store::EventRecord) -> bool {
     match (e.dir.as_str(), e.kind.as_str()) {
         ("in", "claude.system.status") => requesting(&e.msg),
         ("in", "claude.system.api_retry" | "claude.system.api_error") => true,
-        ("mux", "turn_retrying") => true,
+        ("mux", "turn_retrying") => e.msg.get("errorStatus").and_then(Value::as_u64).is_some(),
         _ => false,
     }
-}
-
-/// Whether a logged record shows its turn alive (`hosts/journal.rs`, an adopted turn's stalled
-/// count): a sign of the model ([`logged_from_the_model`]) or a beat of its harness on the model
-/// request ([`logged_harness_beat`]).
-pub(super) fn logged_alive_sign(e: &crate::store::EventRecord) -> bool {
-    logged_from_the_model(e) || logged_harness_beat(e)
 }
 
 /// Whether a logged record shows the model at work, as `from_the_model` judged it when it came
@@ -174,12 +192,13 @@ impl Hub {
             // The sign of work is published before a tool call's end can bring the stalled
             // deadline nearer and wake the reaper (`stalled_turn.rs`).
             if !muted && matches!(dir, Direction::In) && from_the_model(msg) {
-                let before = tap_session.heard.fetch_add(1, Ordering::SeqCst);
-                if before == tap_session.prompt_heard.load(Ordering::SeqCst) {
-                    tap_hub.model_answered(&tap_session);
-                }
-                tap_hub.heard_now(&tap_session);
+                tap_hub.model_heard_now(&tap_session);
                 tap_session.last_model_at.store(crate::store::now_ms(), Ordering::Relaxed);
+                // The running turn's first answer (not its harness's own API error) ends a
+                // capacity wait (`capacity_wait.rs`).
+                if !harness_error(msg) && first_answer(&tap_session) {
+                    tap_hub.capacity_answered(&tap_session);
+                }
                 tap_hub.heard_after_silence(&tap_session);
                 // Not a history replay (`session/load`): the agent works now.
                 if !tap_session.loading.load(Ordering::SeqCst) && shows_work(msg) {

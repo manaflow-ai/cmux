@@ -64,9 +64,9 @@ api-staging.chatmux.dev
 # when: only when the iPhone app's backend override names one
 # off: clear the backend override
 api.*.wdev.cmux.dev
-# the Anthropic API, when you use an Anthropic key or sign in a Cloud machine's Claude
-# sends: your prompts, the files and output the agent sends, and your Anthropic key
-# when: when an agent uses your Anthropic key or sign-in
+# the Anthropic API, when you use an Anthropic key or sign in a Cloud machine's Claude; and Claude's plan usage read (`/api/oauth/usage`) for a Claude account you signed in
+# sends: your prompts, the files and output the agent sends, and your Anthropic key; for the usage read, only that account's own sign-in token
+# when: when an agent uses your Anthropic key or sign-in; the usage read when Settings shows that account's usage
 # off: remove the Anthropic key or sign-in
 api.anthropic.com
 # museum art for backgrounds, when you search for art
@@ -314,6 +314,11 @@ ciscobinary.openh264.org
 # when: when you install or sign in Claude Code
 # off: don't install or sign in Claude Code
 claude.ai
+# the Kiro CLI installer's script (`cli.kiro.dev/install`), which `acpmux harness install kiro` and Install run; a failed install also asks cli.kiro.dev whether the network is back
+# sends: a plain download request, no account data
+# when: when you install Kiro from the agent picker, the Harnesses page, or `acpmux harness install kiro`
+# off: don't install Kiro
+cli.kiro.dev
 # the Linear integration, only when an agent uses it in your signed-in browser
 # sends: the requests your signed-in browser makes for the agent's task, with that site's cookies
 # when: only when an agent uses that integration in your signed-in browser
@@ -619,6 +624,11 @@ preview.chatmux.dev
 # when: when a GitHub page or agent reply you open shows an image
 # off: not a setting: it follows what you open
 private-user-images.githubusercontent.com
+# the Kiro CLI release archive that Kiro's installer downloads to install `kiro-cli`
+# sends: a plain download request naming this machine's platform, no account data
+# when: when you install Kiro from the agent picker, the Harnesses page, or `acpmux harness install kiro`
+# off: don't install Kiro
+prod.download.cli.kiro.dev
 # checks for a newer cmux CLI when installed with pip
 # sends: a version lookup for the cmux CLI
 # when: when a pip-installed cmux CLI checks for a newer version

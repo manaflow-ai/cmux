@@ -5,6 +5,17 @@ import CmuxNextDesign
 // into the card, meets the card's top edge through two concave fillets, each tangent to the tab's side
 // and to the card's edge, so the two read as one surface that flowed together. No fillet on the side
 // that sits on the card's own edge (the first tab), where the card's side continues the tab's.
+/// In Connected Tab Sheet (non-gooey), dragging the selected tab inside the strip keeps it fused
+/// into the card with concave fillets and continuous rim instead of detaching into a floating pill.
+/// Torn-off drag ghosts have `cornerFoot == 0`, so they still render as floating lifted pills.
+@MainActor
+enum ConnectedSheetTabDrag {
+    static func keepsConnected(_ cell: TabCell) -> Bool {
+        cell.cornerFoot > 0 && cell.isSelected && CornerFlush.isShellActive
+            && TabLayoutStyle.current == .connectedSheet && cell.gooFill == nil
+    }
+}
+
 extension TabCell {
     func layoutCornerFeet() {
         let radius = min(CornerFlush.current.feetRadius, cornerFoot + 1, max(0, backgroundLayer.frame.height - backgroundLayer.cornerRadius))
