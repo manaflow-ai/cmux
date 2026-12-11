@@ -136,7 +136,7 @@ class SignerOnly(unittest.TestCase):
         self.assertEqual(pb.decide(fetcher([guest, build]), REPO, RUN, 0, False), ("wait", True))
 
     def test_sign_only_while_the_build_job_runs(self):
-        with patch.dict(os.environ, {"NIGHTLY_NEXT_BUILD_OFF_SIGNER": ""}):
+        with patch.dict(os.environ, {"NIGHTLY_NEXT_BUILD_OFF_SIGNER": "off"}):
             self.assertTrue(pb.sign_only(fetcher([job(pb.BUILD_JOB, "completed", "failure")]), REPO, RUN))
             self.assertFalse(pb.sign_only(fetcher([job(pb.BUILD_JOB, "completed", "skipped")]), REPO, RUN))
             self.assertFalse(pb.sign_only(fetcher([job(pb.PREBUILD_JOB, "in_progress")]), REPO, RUN))
