@@ -28,6 +28,43 @@ _spec.loader.exec_module(matrix)
 WORKFLOW = ROOT / ".github/workflows/cloud-chat-proof.yml"
 
 
+class ProductionOnlyWorkflow(unittest.TestCase):
+    def test_dispatch_uses_the_signed_production_job_and_requires_its_result(self):
+        import os
+        import subprocess
+
+        import yaml
+
+        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        flow = workflow[True]["workflow_dispatch"]["inputs"]["flow"]
+        jobs = workflow["jobs"]
+        self.assertEqual(flow["default"], "chat")
+        self.assertIn("production-chat", flow["options"])
+        self.assertIn("inputs.flow != 'production-chat'", jobs["resolve"]["if"])
+        self.assertNotIn("production-chat", jobs["proof-staging"]["if"])
+        self.assertIn("inputs.flow == 'production-chat'", jobs["proof-prod"]["if"])
+        self.assertIn("ci-infra-overlay", jobs["proof-prod"]["needs"])
+        self.assertEqual(jobs["proof-prod"]["environment"]["name"], "cmux-next-cloud-journey")
+        self.assertIn("inputs.flow == 'production-chat'", jobs["verdict"]["if"])
+
+        verdict = jobs["verdict"]["steps"][0]["run"]
+        for mode, staging, prod, status in (
+            ("production-chat", "skipped", "success", 0),
+            ("production-chat", "skipped", "failure", 1),
+            ("production-chat", "skipped", "skipped", 1),
+            ("production-chat", "success", "success", 1),
+            ("chat", "success", "success", 0),
+            ("chat", "skipped", "success", 1),
+            ("github-pr-app", "success", "skipped", 0),
+        ):
+            with self.subTest(mode=mode, staging=staging, prod=prod):
+                env = {**os.environ, "FLOW": mode, "STAGING": staging, "PROD": prod,
+                       "CLEANUP_MACHINE": "", "PAUSED_CAPTURE": "false"}
+                result = subprocess.run(["bash", "-ec", verdict], env=env, capture_output=True,
+                                        text=True, timeout=10)
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+
+
 def chat_steps() -> list[str]:
     """The staging and prod "Cloud chat and reply" steps' text (env and run)."""
     text = WORKFLOW.read_text(encoding="utf-8")
@@ -35,6 +72,45 @@ def chat_steps() -> list[str]:
     return [s for s in steps if re.match(r"(Staging|Prod) Cloud chat and reply", s)]
 
 
+class FixtureMachineTests(unittest.TestCase):
+    def call(self, result=None, *, rpc_error=None, stdout=None):
+        import subprocess
+        from unittest.mock import patch
+        reply = {"jsonrpc": "2.0", "id": 2}
+        reply.update({"error": rpc_error} if rpc_error else {"result": result})
+        output = stdout if stdout is not None else json.dumps({"id": 1, "result": {}}) + "\n" + json.dumps(reply)
+        env = {"CMUX_CLOUD_V2_TOKEN_COMMAND": '["app-cmux","auth","token"]'}
+        with patch.object(proof_model_stub.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, output, "")) as run:
+            answer = proof_model_stub.create_machine("app-bridge", env, "proof-own")
+        args, kwargs = run.call_args
+        self.assertEqual(args[0], ["app-bridge", "mcp", "--all"])
+        self.assertIs(kwargs["env"], env)
+        request = json.loads(kwargs["input"].splitlines()[-1])
+        self.assertEqual(request["params"], {"name": "machine_create", "arguments": {"name": "proof-own"}})
+        self.assertGreater(kwargs["timeout"], 0)
+        return answer
+
+    def test_allocates_through_the_apps_authenticated_machine_api(self):
+        code, out, err = self.call({"structuredContent": {"machine_id": "m-proof"}})
+        self.assertEqual((code, json.loads(out), err), (0, {"machine_id": "m-proof"}, ""))
+
+    def test_server_auth_or_admission_refusal_stays_a_failure(self):
+        for reason in ("not_signed_in", "cloud_plan_required", "cloud_setup_required"):
+            with self.subTest(reason=reason):
+                code, out, err = self.call({"isError": True, "structuredContent": {
+                    "error": {"code": reason, "message": "refused"}}})
+                self.assertNotEqual(code, 0)
+                self.assertEqual(out, "")
+                self.assertEqual(json.loads(err)["code"], reason)
+
+    def test_transport_or_missing_reply_cannot_be_a_machine(self):
+        for kwargs in ({"rpc_error": {"code": -32601, "message": "unknown method"}},
+                       {"stdout": '{"id":1,"result":{}}\ninvalid-json'}, {"result": {}}):
+            with self.subTest(kwargs=kwargs):
+                code, out, err = self.call(**kwargs)
+                self.assertNotEqual(code, 0)
+                self.assertEqual(out, "")
+                self.assertTrue(err)
 
 def browser_env(bin_dir: str) -> dict:
     """A PATH of BIN_DIR alone, holding the fakes and links to the few tools the browser step runs: a runner's own
@@ -173,6 +249,9 @@ class StubShape(unittest.TestCase):
         template = turn["steps"][-1]["text"]
         self.assertEqual(model_stub.render(template, "nonce", ["folder123\n", "Example Domain\n"]),
                          "MARK title=Example Domain folder=folder123")
+        codex = proof_model_stub.script("https://example.com/", "MARK", "proof.txt", codex=True)
+        self.assertEqual(model_stub.render(codex["steps"][-1]["text"], "nonce", ["folder123\n", "Example Domain\n"]),
+                         "\nMARK title=Example Domain folder=folder123")
 
     def test_browser_step_reads_the_title_without_agent_browser(self):
         # Run 48136781935 prod: the machine has Chromium but no agent-browser; the step still prints the page title.
