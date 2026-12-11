@@ -229,15 +229,15 @@ fn variant_schema(root: &Value, tag: &str) -> Value {
         return root.clone();
     };
     let mut schema = variant.clone();
-    if let Some(definitions) = root.get("$defs") {
-        schema["$defs"] = definitions.clone();
+    if let (Some(definitions), Some(object)) = (root.get("$defs"), schema.as_object_mut()) {
+        object.insert("$defs".to_owned(), definitions.clone());
     }
     schema
 }
 
 fn response_schema(root: &Value, tags: &[&str]) -> Value {
-    if tags.len() == 1 {
-        return variant_schema(root, tags[0]);
+    if let [tag] = tags {
+        return variant_schema(root, tag);
     }
     let variants = tags.iter().map(|tag| variant_schema(root, tag)).collect::<Vec<_>>();
     json!({ "oneOf": variants })
