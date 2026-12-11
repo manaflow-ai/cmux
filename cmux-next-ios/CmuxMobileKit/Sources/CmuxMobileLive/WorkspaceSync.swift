@@ -425,7 +425,9 @@ public final class WorkspaceSync {
                 ("set-client-info", [
                     "name": deviceName, "kind": "ios", "device_kind": "iphone", "device_name": deviceName, "device_id": deviceID,
                     // `page-tabs-v1`: the Mac's page tabs read as their page (a phone tab is a simulator tab).
-                    "capabilities": ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1"],
+                    // `agent-presence-replay-v1`: each `subscribe` starts with every terminal's agent presence, so
+                    // an agent already driving a phone shows at once after a (re)connect (`AgentDrive`).
+                    "capabilities": ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1", "agent-presence-replay-v1"],
                 ]),
                 ("identify", [:]),
                 ("subscribe", ["tree_events": "deltas"]),
@@ -454,6 +456,8 @@ public final class WorkspaceSync {
         activity = [:]
         titles = [:]
         agents.bySurface = [:]
+        // This line's subscribe replays every presence (`agent-presence-replay-v1`); the last line's may be stale.
+        agents.drives = [:]
         // Another Mac's order and groups are not this one's. The same Mac's stay until the
         // read below replaces them, so a reconnect's first list draws in its groups, not flat.
         if self.macID != macID { arrangement = nil }
@@ -788,6 +792,16 @@ public final class WorkspaceSync {
 
     func handle(_ event: DaemonEvent) { enqueue(event, sequence: nil) }
 
+    /// A surface's agent drives something (an iPhone, the Mac's screen, a browser) or stopped: its
+    /// workspace's row republishes with the roster (`updateAgents`). Presence is not in any list
+    /// snapshot, so it never waits for one.
+    private func noteDrive(_ drive: AgentDrive.Report?, surface: Int) {
+        guard agents.drives[surface] != drive else { return }
+        agents.drives[surface] = drive
+        pendingChanged = true
+        drain()
+    }
+
     /// One line of the daemon's event stream, read as the line's task reads it (tests).
     func receiveLine(_ line: Data) {
         let event = DaemonEvent.parse(line)
@@ -817,6 +831,10 @@ public final class WorkspaceSync {
         }
         if case .macStarting(let starting) = event {
             onMacStarting?(starting)
+            return
+        }
+        if case .agentPresence(let surface, let drive) = event {
+            noteDrive(drive, surface: surface)
             return
         }
         let entry = QueuedEvent(event: event, sequence: sequence)

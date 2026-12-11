@@ -12,6 +12,7 @@ export const CATEGORY_CARDS = [
   "terminalInfo",
   "ghosttyDiagnostics",
   "computerUse",
+  "iphoneUse",
   "harnesses",
   "spaces",
   "browserProfiles",

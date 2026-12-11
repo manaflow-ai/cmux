@@ -61,6 +61,13 @@ public enum PhoneError: Error, Sendable, Hashable, CustomStringConvertible {
     case unreadable(what: String)
     /// A real iPhone's driver was asked for by name and is not set up for that phone.
     case driverNotReady(kind: IPhoneDriverKind, why: IPhoneDriverReadiness)
+    /// iPhone Use refused an agent's call (the mode, a saved Never, the person's Deny); the sentence says why.
+    case iPhoneUseDenied(String)
+    /// The person pressed Stop on the phone: agents may not act on it until they allow it again.
+    case stoppedByPerson
+
+    /// A refusal with no reason given.
+    static var iPhoneUseRefused: PhoneError { .iPhoneUseDenied("The person did not allow agents to use this phone.") }
 
     public var description: String {
         switch self {
@@ -79,6 +86,9 @@ public enum PhoneError: Error, Sendable, Hashable, CustomStringConvertible {
         case .driverNotReady(let kind, .needsSetup(let step)): "the \(kind.rawValue) driver needs setup: \(step)"
         case .driverNotReady(let kind, .unavailable(let why)): "the \(kind.rawValue) driver is unavailable: \(why)"
         case .driverNotReady(let kind, .ready): "the \(kind.rawValue) driver is not ready"
+        case .iPhoneUseDenied(let why): why
+        case .stoppedByPerson:
+            "the person stopped agents on this phone; it takes no agent actions until they allow it again in its tab"
         }
     }
 }

@@ -294,12 +294,13 @@ const (
 	AgentPresenceActivityRunning     AgentPresenceActivity = "running"
 	AgentPresenceActivityBrowsing    AgentPresenceActivity = "browsing"
 	AgentPresenceActivityComputerUse AgentPresenceActivity = "computer_use"
+	AgentPresenceActivityPhoneUse    AgentPresenceActivity = "phone_use"
 	AgentPresenceActivityWaiting     AgentPresenceActivity = "waiting"
 )
 
 func (value AgentPresenceActivity) valid() bool {
 	switch value {
-	case AgentPresenceActivityThinking, AgentPresenceActivityEditing, AgentPresenceActivityReading, AgentPresenceActivityRunning, AgentPresenceActivityBrowsing, AgentPresenceActivityComputerUse, AgentPresenceActivityWaiting:
+	case AgentPresenceActivityThinking, AgentPresenceActivityEditing, AgentPresenceActivityReading, AgentPresenceActivityRunning, AgentPresenceActivityBrowsing, AgentPresenceActivityComputerUse, AgentPresenceActivityPhoneUse, AgentPresenceActivityWaiting:
 		return true
 	default:
 		return false

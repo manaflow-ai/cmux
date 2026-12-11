@@ -4,7 +4,7 @@
 
 export const SDK_SCHEMA_VERSION = 2 as const;
 export const MUX_PROTOCOL_VERSION = 12 as const;
-export const SDK_IR_SHA256 = "275ce22ae7599b4946280ea15c3356751d4ca20d5a17d023df412fe1ba4d3750" as const;
+export const SDK_IR_SHA256 = "aedd44ef69278afd71860107be14225173a45af3a93db1a720a97c1fe2dff01d" as const;
 export const PROTOCOL = {
   "id_type": "uint64",
   "javascript_id_policy": "All protocol identifiers are uint64 JSON numbers. JavaScript and TypeScript SDKs must decode them losslessly as bigint (or validated decimal strings at their public boundary), and must not expose IEEE-754 number ids. Pairing request ids, revisions, timestamps, frame sequences, and reservation ids follow the same rule.",
@@ -5124,6 +5124,7 @@ export const TYPE_SCHEMAS: Readonly<Record<string, TypeSchema>> = {
       "running",
       "browsing",
       "computer_use",
+      "phone_use",
       "waiting"
     ]
   },

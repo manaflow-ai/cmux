@@ -128,6 +128,36 @@ public final class PhoneScreenView: NSView, NSMenuItemValidation {
         needsLayout = true
     }
 
+    /// Where an agent touched, at a 0...1 screen point (top-left origin): a ring over the screen that fades out
+    /// with Core Animation's own implicit fade (iPhone Use, so the person sees what the agent does). Nothing while
+    /// no screen shows. Faded rings are dropped on the next touch.
+    func ripple(at point: CGPoint) {
+        let rect = content.frame
+        guard contentSize != .zero, rect.width > 0, (0...1).contains(point.x), (0...1).contains(point.y) else { return }
+        for faded in touchMarks { faded.removeFromSuperlayer() }
+        let center = CGPoint(x: rect.minX + point.x * rect.width, y: rect.maxY - point.y * rect.height)
+        let ring = CAShapeLayer()
+        let size: CGFloat = 36
+        ring.frame = CGRect(x: center.x - size / 2, y: center.y - size / 2, width: size, height: size)
+        ring.path = CGPath(ellipseIn: ring.bounds.insetBy(dx: 1, dy: 1), transform: nil)
+        ring.fillColor = NSColor.controlAccentColor.withAlphaComponent(0.25).cgColor
+        ring.strokeColor = NSColor.controlAccentColor.cgColor
+        ring.lineWidth = 2
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer?.addSublayer(ring)
+        CATransaction.commit()
+        ring.opacity = 0 // the implicit fade from the ring as drawn
+        touchMarks = [ring]
+        lastRipple = point
+    }
+
+    /// The rings drawn at agent touches, removed at the next one.
+    private var touchMarks: [CALayer] = []
+
+    /// The last ripple's point (tests).
+    private(set) var lastRipple: CGPoint?
+
     /// The screen as drawn now (aspect fit), for mapping clicks.
     var mapping: PhoneScreenMapping { PhoneScreenMapping(screen: contentSize, view: bounds.size) }
 

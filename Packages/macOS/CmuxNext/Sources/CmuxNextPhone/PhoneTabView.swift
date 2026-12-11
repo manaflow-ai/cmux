@@ -44,7 +44,10 @@ public final class PhoneTabView: NSView {
     private var wheelBusy = false
     private var wheelPending: (from: CGPoint, to: CGPoint)?
     let status = NSTextField(labelWithString: "")
+    /// "An agent is using this iPhone" with Stop (iPhone Use).
+    let agentBanner = PhoneAgentBanner()
     private var observation: Task<Void, Never>?
+    private var iPhoneUseObservation: Task<Void, Never>?
     private var frameLoad: Task<Void, Never>?
 
     /// - Parameter device: the phone to show first; nil picks the service's default.
@@ -54,6 +57,8 @@ public final class PhoneTabView: NSView {
         super.init(frame: .zero)
         notesField.focusRingType = .none
         build()
+        buildAgentBanner()
+        iPhoneUseObservation = followIPhoneUse()
         observation = Task { [weak self] in
             guard let service = self?.service else { return }
             for await _ in ObservationStream({ (service.changeCount, service.devices.count) }) {
@@ -72,6 +77,7 @@ public final class PhoneTabView: NSView {
     public func close() {
         closed = true
         observation?.cancel()
+        iPhoneUseObservation?.cancel()
         frameLoad?.cancel()
         // The screen lifts a held finger or key first, while input still reaches the phone it showed.
         screen.close()
@@ -165,8 +171,9 @@ public final class PhoneTabView: NSView {
         try Data(contentsOf: url)
     }
 
+    /// A failure as one short sentence that says what to do (``PhoneErrorCopy``); the full detail goes to the log.
     func show(_ error: any Error) {
-        status.stringValue = (error as? PhoneError)?.description ?? error.localizedDescription
+        status.stringValue = PhoneErrorCopy.forPerson(error)
         shownError = status.stringValue
     }
 
@@ -182,6 +189,7 @@ public final class PhoneTabView: NSView {
         deviceID = id
         syncControls()
         reloadFrame()
+        agentBanner.show(agentBannerState)
     }
 }
 

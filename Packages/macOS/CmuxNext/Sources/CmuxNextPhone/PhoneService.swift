@@ -22,23 +22,33 @@ public final class PhoneService {
     private let scratch: URL
     /// The App sets this to the Home chat.
     public weak var feedbackSink: (any PhoneFeedbackSink)?
+    /// iPhone Use: approvals, Stop and which agent drives which phone (every agent phone action passes it).
+    public let iPhoneUse: IPhoneUseSession
+    /// The real-phone drivers (the same registry the backend reads).
+    public let drivers: IPhoneDriverRegistry
 
     /// - Parameters:
     ///   - recordings: folder for recordings (build-scoped, from the App).
     ///   - scratch: folder for still frames and ad hoc screenshots.
-    public init(backend: any PhoneBackend, recordings: URL, scratch: URL, live: SimulatorKitHID? = nil) {
+    public init(backend: any PhoneBackend, recordings: URL, scratch: URL, live: SimulatorKitHID? = nil,
+                drivers: IPhoneDriverRegistry = IPhoneDriverRegistry()) {
+        self.drivers = drivers
         self.backend = backend
         self.live = live
         recorder = PhoneRecorder(backend: backend, root: recordings)
         self.scratch = scratch
+        // Beside the recordings, in the build's phone folder, so each tagged build keeps its own answers.
+        iPhoneUse = IPhoneUseSession(file: recordings.deletingLastPathComponent().appending(path: "iphone-use-approvals.json", directoryHint: .notDirectory))
     }
 
     /// For tests: a recorder with injected clocks.
     public init(backend: any PhoneBackend, recorder: PhoneRecorder, scratch: URL) {
+        drivers = IPhoneDriverRegistry()
         self.backend = backend
         live = nil
         self.recorder = recorder
         self.scratch = scratch
+        iPhoneUse = IPhoneUseSession(file: nil)
     }
 
     @discardableResult

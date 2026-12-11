@@ -107,12 +107,11 @@ public final class SimulatorKitHID: SimulatorHIDSending {
     private func mainSend(keys: [PhoneKeyStroke], _ udid: String) async throws {
         let transport = try transport(udid)
         for stroke in keys {
-            if stroke.command { try transport.key(0xE3, down: true) }
-            if stroke.shift { try transport.key(0xE1, down: true) }
+            let modifiers = stroke.modifierUsages
+            for usage in modifiers { try transport.key(usage, down: true) }
             try transport.key(stroke.usage, down: true)
             try transport.key(stroke.usage, down: false)
-            if stroke.shift { try transport.key(0xE1, down: false) }
-            if stroke.command { try transport.key(0xE3, down: false) }
+            for usage in modifiers.reversed() { try transport.key(usage, down: false) }
             // concurrency-allow: a bounded, intended 8 ms gap so the guest's key repeat logic sees separate presses (injected clock).
             // wakeup-allow: runs only while typing text that was asked for, never while idle.
             try await clock.sleep(for: .milliseconds(8), tolerance: nil)

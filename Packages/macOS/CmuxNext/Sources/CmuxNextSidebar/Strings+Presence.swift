@@ -30,6 +30,7 @@ extension Strings {
         switch drive {
         case .screen: String(localized: "sidebar.drive.stopComputerUse", defaultValue: "Stop Computer Use", bundle: .localizedModule)
         case .browser: String(localized: "sidebar.drive.stopAgent", defaultValue: "Stop Agent", bundle: .localizedModule)
+        case .phone: String(localized: "sidebar.drive.stopIPhoneUse", defaultValue: "Stop iPhone Use", bundle: .localizedModule)
         }
     }
 
@@ -41,6 +42,7 @@ extension Strings {
         case .running: String(localized: "sidebar.presence.running", defaultValue: "Running a command", bundle: .localizedModule)
         case .browsing: String(localized: "sidebar.presence.browsing", defaultValue: "Using the browser", bundle: .localizedModule)
         case .computerUse: String(localized: "sidebar.presence.computerUse", defaultValue: "Using the computer", bundle: .localizedModule)
+        case .phoneUse: String(localized: "sidebar.presence.phoneUse", defaultValue: "Using an iPhone", bundle: .localizedModule)
         case .waiting: String(localized: "sidebar.presence.waiting", defaultValue: "Waiting for you", bundle: .localizedModule)
         }
     }

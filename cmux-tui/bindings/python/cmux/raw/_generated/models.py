@@ -44,6 +44,7 @@ class AgentPresenceActivity(str, Enum):
     RUNNING = 'running'
     BROWSING = 'browsing'
     COMPUTER_USE = 'computer_use'
+    PHONE_USE = 'phone_use'
     WAITING = 'waiting'
 
 class AgentReportSource(str, Enum):

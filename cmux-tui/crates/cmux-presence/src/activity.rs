@@ -9,6 +9,8 @@ pub enum AgentActivity {
     Running,
     Browsing,
     ComputerUse,
+    /// Driving a phone (a simulator or a real iPhone) through iPhone Use.
+    PhoneUse,
     /// Blocked on the user: an approval, a question or a plan review.
     Waiting,
 }
@@ -22,6 +24,7 @@ impl AgentActivity {
             AgentActivity::Running => "running",
             AgentActivity::Browsing => "browsing",
             AgentActivity::ComputerUse => "computer_use",
+            AgentActivity::PhoneUse => "phone_use",
             AgentActivity::Waiting => "waiting",
         }
     }

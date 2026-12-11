@@ -24,6 +24,33 @@ struct PhoneStrings {
     /// Every status line that describes a state rather than a result, so a stale one can be cleared.
     static var hints: Set<String> { [recordingHint, shutDownHint, stillFrameHint, booting] }
 
+    // Failures, one short sentence each (PhoneErrorCopy).
+    static var errorUnlockForScreenshot: String {
+        t("phone.error.unlockForScreenshot", "Unlock the iPhone and keep it connected to take a screenshot.")
+    }
+    static var errorUnlock: String { t("phone.error.unlock", "Unlock the iPhone and keep it connected, then try again.") }
+    static var errorScreenshot: String { t("phone.error.screenshot", "Couldn’t take a screenshot of the iPhone.") }
+    static var errorReachPhone: String { t("phone.error.reachPhone", "Couldn’t reach the iPhone. Check that it’s connected.") }
+    static var errorSimulator: String { t("phone.error.simulator", "The simulator didn’t respond. Try again.") }
+    static var errorGone: String { t("phone.error.gone", "This phone isn’t available anymore.") }
+    static var errorBootFirst: String { t("phone.error.bootFirst", "Boot this phone first.") }
+    static var errorUnsupported: String { t("phone.error.unsupported", "This phone can’t do that yet.") }
+    static var errorNoXcode: String { t("phone.error.noXcode", "Install Xcode to use iOS simulators.") }
+    static var errorNoAndroidSDK: String { t("phone.error.noAndroidSDK", "Install Android Studio to use Android emulators.") }
+    static var errorOutsideScreen: String { t("phone.error.outsideScreen", "That point is outside the phone’s screen.") }
+    static var errorDriverSetup: String { t("phone.error.driverSetup", "Set up iPhone control in Settings to use this iPhone.") }
+    static var errorAgentRefused: String { t("phone.error.agentRefused", "An agent’s action on this phone was stopped.") }
+    static var errorGeneric: String { t("phone.error.generic", "Something went wrong with the phone. Try again.") }
+
+    // iPhone Use: an agent drives the phone.
+    static func agentUsing(_ agent: String?) -> String {
+        guard let agent else { return t("phone.iphoneUse.agentUsing", "An agent is using this iPhone") }
+        return String(format: t("phone.iphoneUse.namedAgentUsing", "%@ is using this iPhone"), agent)
+    }
+    static var agentsStopped: String { t("phone.iphoneUse.stopped", "Agents are stopped on this iPhone") }
+    static var stopAgent: String { t("phone.iphoneUse.stop", "Stop") }
+    static var allowAgain: String { t("phone.iphoneUse.allowAgain", "Allow Again") }
+
     static func saved(_ path: String) -> String {
         String(format: t("phone.saved", "Saved to %@"), path)
     }

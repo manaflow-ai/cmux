@@ -39,6 +39,9 @@ extension PhoneTabView {
         status.textColor = .secondaryLabelColor
         status.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         status.lineBreakMode = .byTruncatingTail // a sentence, not a path: "Recording the…", never "Recor…e log."
+        // One line, always: a long sentence truncates instead of growing the label over the screen.
+        status.usesSingleLineMode = true
+        status.maximumNumberOfLines = 1
         status.alignment = .center
         for view in [screen, pill, dock, status, bootButton] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false

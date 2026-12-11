@@ -174,6 +174,17 @@ extension AppStore {
         // CMUX_MOBILE_MOCK_GROUPS=1: the Mac Studio's rows in its sidebar order, with two of its
         // workspace groups (GroupCollapseUITests).
         if ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_GROUPS"] == "1" { all = Self.mockGroups(all) }
+        // CMUX_MOBILE_MOCK_AGENT_DRIVE=1: an agent drives an iPhone from `ws-ios` (its chat, which Stop
+        // stops) and a terminal agent uses the Mac's screen from `ws-web` (iPhone Use captures).
+        if ProcessInfo.processInfo.environment["CMUX_MOBILE_MOCK_AGENT_DRIVE"] == "1" {
+            for index in all.indices {
+                switch all[index].id {
+                case "ws-ios": all[index].agentDrives = [AgentDrive(kind: .phone, tabID: "t-ios-claude", harness: "claude", chatSession: "mock-ios")]
+                case "ws-web": all[index].agentDrives = [AgentDrive(kind: .screen, tabID: "t-dev")]
+                default: break
+                }
+            }
+        }
         return AppStore(teams: teams, activeTeamID: "team-manaflow", workspaces: all, feed: feed, tabMemory: tabMemory, groupFolds: groupFolds)
     }
 

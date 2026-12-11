@@ -621,6 +621,7 @@ home.feedInChief
 home.server
 imessage.automationSkipped
 imessage.enabled
+iphoneUse.mode
 labs.agentCustomization
 labs.appStore
 labs.autoCloud

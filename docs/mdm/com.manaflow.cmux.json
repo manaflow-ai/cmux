@@ -5441,6 +5441,18 @@
       "title" : "Connect iMessage",
       "type" : "boolean"
     },
+    "iphoneUse.mode" : {
+      "default" : "approvedPhones",
+      "description" : "What agents may do with the iPhones and simulators this Mac sees. Under Approved Phones, simulators need no approval; a real iPhone asks the first time.",
+      "enum" : [
+        "approvedPhones",
+        "askEveryTime",
+        "fullAccess",
+        "off"
+      ],
+      "title" : "iPhone Use",
+      "type" : "string"
+    },
     "labs.agentCustomization" : {
       "default" : false,
       "description" : "Show and edit the MCP servers, skills and commands Claude Code and Codex use, in their own config files.",
@@ -7215,7 +7227,7 @@
     },
     "sidebar.profileMenu.style" : {
       "default" : "app",
-      "description" : "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Usage, Help and Sign Out.",
+      "description" : "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Help and Sign Out.",
       "enum" : [
         "app",
         "account"

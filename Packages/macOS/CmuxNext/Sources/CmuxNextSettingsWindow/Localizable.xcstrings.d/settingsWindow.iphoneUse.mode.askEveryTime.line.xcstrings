@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsWindow.iphoneUse.mode.askEveryTime.line" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Asks once per iPhone or simulator in each agent session."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يسأل مرة لكل iPhone أو محاكٍ في كل جلسة وكيل."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pita jednom za svaki iPhone ili simulator u svakoj sesiji agenta."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spørger én gang pr. iPhone eller simulator i hver agentsession."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fragt in jeder Agentensitzung einmal pro iPhone oder Simulator."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pregunta una vez por iPhone o simulador en cada sesión del agente."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Demande une fois par iPhone ou simulateur dans chaque session d’agent."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chiede una volta per iPhone o simulatore in ogni sessione dell’agente."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "エージェントのセッションごとに、iPhoneやシミュレータごとに1回確認します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "សួរម្តងសម្រាប់ iPhone ឬកម្មវិធីក្លែងធ្វើនីមួយៗ ក្នុងវគ្គភ្នាក់ងារនីមួយៗ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "에이전트 세션마다 iPhone이나 시뮬레이터별로 한 번 묻습니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spør én gang per iPhone eller simulator i hver agentøkt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pyta raz o każdy iPhone lub symulator w każdej sesji agenta."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pergunta uma vez por iPhone ou simulador em cada sessão do agente."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Спрашивает один раз для каждого iPhone или симулятора в каждом сеансе агента."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ถามหนึ่งครั้งต่อ iPhone หรือเครื่องจำลองในแต่ละเซสชันของเอเจนต์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Her ajan oturumunda her iPhone veya simülatör için bir kez sorar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Питає один раз для кожного iPhone чи симулятора в кожному сеансі агента."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hỏi một lần cho mỗi iPhone hoặc trình mô phỏng trong mỗi phiên tác nhân."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在每个智能体会话中，每台 iPhone 或模拟器询问一次。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在每個代理程式工作階段中，每台 iPhone 或模擬器詢問一次。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

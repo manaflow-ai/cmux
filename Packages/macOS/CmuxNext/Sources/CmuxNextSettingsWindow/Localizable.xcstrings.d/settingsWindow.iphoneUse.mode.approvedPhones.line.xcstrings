@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsWindow.iphoneUse.mode.approvedPhones.line" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Simulators are always allowed. Each iPhone asks the first time, and remembers."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "المحاكيات مسموح بها دائمًا. يسأل كل iPhone في المرة الأولى، ويتذكّر."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Simulatori su uvijek dozvoljeni. Svaki iPhone pita prvi put i zapamti."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Simulatorer er altid tilladt. Hver iPhone spørger første gang og husker svaret."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Simulatoren sind immer erlaubt. Jedes iPhone fragt beim ersten Mal und merkt es sich."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los simuladores siempre están permitidos. Cada iPhone pregunta la primera vez y lo recuerda."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les simulateurs sont toujours autorisés. Chaque iPhone demande la première fois, puis retient."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I simulatori sono sempre consentiti. Ogni iPhone chiede la prima volta e lo ricorda."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "シミュレータは常に許可されます。iPhoneごとに初回だけ確認し、答えを記憶します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "កម្មវិធីក្លែងធ្វើត្រូវបានអនុញ្ញាតជានិច្ច។ iPhone នីមួយៗសួរលើកដំបូង ហើយចងចាំ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "시뮬레이터는 항상 허용됩니다. iPhone마다 처음 한 번 묻고 기억합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Simulatorer er alltid tillatt. Hver iPhone spør første gang, og husker det."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Symulatory są zawsze dozwolone. Każdy iPhone pyta za pierwszym razem i zapamiętuje."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Simuladores são sempre permitidos. Cada iPhone pergunta na primeira vez e lembra."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Симуляторы разрешены всегда. Для каждого iPhone спрашивает в первый раз и запоминает."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "อนุญาตเครื่องจำลองเสมอ iPhone แต่ละเครื่องจะถามครั้งแรก แล้วจำไว้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Simülatörlere her zaman izin verilir. Her iPhone için ilk seferde sorar ve hatırlar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Симулятори дозволені завжди. Для кожного iPhone питає першого разу й запам’ятовує."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trình mô phỏng luôn được phép. Mỗi iPhone hỏi lần đầu, rồi ghi nhớ."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模拟器始终允许。每台 iPhone 首次使用时询问，并记住答案。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "模擬器一律允許。每台 iPhone 首次使用時詢問，並記住答案。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

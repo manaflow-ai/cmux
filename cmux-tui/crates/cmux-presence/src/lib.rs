@@ -40,6 +40,7 @@ pub enum Doing {
     Running,
     Browsing,
     ComputerUse,
+    PhoneUse,
     Waiting,
 }
 
@@ -52,6 +53,7 @@ impl From<AgentActivity> for Doing {
             AgentActivity::Running => Self::Running,
             AgentActivity::Browsing => Self::Browsing,
             AgentActivity::ComputerUse => Self::ComputerUse,
+            AgentActivity::PhoneUse => Self::PhoneUse,
             AgentActivity::Waiting => Self::Waiting,
         }
     }
