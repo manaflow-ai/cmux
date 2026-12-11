@@ -116,6 +116,20 @@ public nonisolated struct CEFProfileStorage: Hashable, Sendable {
         rename(logFile.path, previousLogFile.path) == 0
     }
 
+    /// True when `root` matches Chromium's macOS default user data directory
+    /// (`<Application Support>/<CrProductDirName>`, `chrome/common/chrome_paths_mac.mm`),
+    /// which `chrome::IsUsingDefaultDataDirectory()` checks to decide whether Chromium 159's
+    /// `KeychainKeyProviderUserDataDirProtection` keeps `"v10"` (`saltysalt`) or switches to `"v11"` (`pepper`).
+    public func matchesDefaultUserDataDirectory(
+        crProductDirName: String?,
+        applicationSupport: URL = BuildStatePaths.current.applicationSupport
+    ) -> Bool {
+        guard let dirName = crProductDirName, !dirName.isEmpty, !dirName.hasPrefix("/"),
+              !dirName.split(separator: "/").contains("..") else { return false }
+        let expected = applicationSupport.appending(path: dirName).standardizedFileURL.path
+        return expected == root.standardizedFileURL.path
+    }
+
     /// Right before Chromium starts: the root exists and the last run's log is kept.
     public func prepareForLaunch() {
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

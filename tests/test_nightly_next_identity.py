@@ -332,6 +332,8 @@ def test_chromium_default_user_data_dir_matches_bundle_id():
     assert source_plist.get("CrProductDirName") == "$(PRODUCT_BUNDLE_IDENTIFIER)/Chromium"
     metadata = (ROOT / "scripts/verify-app-bundle-channel-metadata.sh").read_text()
     assert 'expect_plist_value CrProductDirName "${EXPECTED_BUNDLE_ID}/Chromium"' in metadata
+    sign_bundle = (ROOT / "scripts/sign-cmux-bundle.sh").read_text()
+    assert 'check-cookie-keychain-identity.sh' in sign_bundle
     for rel in (
         "cmux-tui/crates/cmux-tui/src/cli/app/try_cmd/app_build.rs",
         "scripts/ci/nightly-steps/inject-nightly-identities.sh",

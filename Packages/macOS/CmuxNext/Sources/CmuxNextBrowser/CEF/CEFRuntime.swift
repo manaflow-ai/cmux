@@ -295,9 +295,10 @@ final class CEFRuntime {
         let storage = storage
         let gate = initializeAfter
         let resources = Bundle.main.resourceURL
+        let crProductDirName = Bundle.main.object(forInfoDictionaryKey: "CrProductDirName") as? String
         let task = Task.detached(priority: .userInitiated) { () -> CEFLaunchPrep in
             _ = await CEFRuntime.waitOffMain(for: gate)
-            return CEFLaunchPrep(preparing: storage, resources: resources)
+            return CEFLaunchPrep(preparing: storage, resources: resources, crProductDirName: crProductDirName)
         }
         launchPrepTask = task
         return task
@@ -488,12 +489,13 @@ final class CEFRuntime {
         // prep, so a later start does not rotate the log a second time. After a preload it only reads; a prep still
         // waiting on the first frame would rotate the log under Chromium (the debug window has no caller today).
         let prep: CEFLaunchPrep
+        let crProductDirName = Bundle.main.object(forInfoDictionaryKey: "CrProductDirName") as? String
         if launchPrepTask == nil {
-            let read = CEFLaunchPrep(preparing: storage, resources: Bundle.main.resourceURL)
+            let read = CEFLaunchPrep(preparing: storage, resources: Bundle.main.resourceURL, crProductDirName: crProductDirName)
             launchPrepTask = Task { read }
             prep = read
         } else {
-            prep = CEFLaunchPrep(reading: storage, resources: Bundle.main.resourceURL)
+            prep = CEFLaunchPrep(reading: storage, resources: Bundle.main.resourceURL, crProductDirName: crProductDirName)
         }
         try finishStart(Self.loadLibrary(candidate), prep: prep, environment: environment, trigger: "debugWindow")
     }
@@ -629,31 +631,6 @@ final class CEFRuntime {
         }
     }
 
-    /// Gives Chromium cmux's own keychain item (`setKeychainItem`, the shim's `cmux_shim_set_keychain_item`) and
-    /// returns whether it took it. Chromium never reads the real keychain without it: when the shim or fork has no
-    /// such call, or refuses the item, `switches` turns to the mock keychain, because the shared default item is
-    /// another app's whenever another Chromium made it first, and reading it shows macOS's keychain prompt. A build
-    /// already on the mock keychain (development bundles) sets nothing.
-    nonisolated static func applyKeychainItem(
-        _ item: CEFKeychainItem, to switches: inout CEFSwitches,
-        set: (@convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32)?
-    ) -> Bool {
-        guard !switches.useMockKeychain else { return false }
-        let accepted = !CEFKeychainItem.isShared(service: item.service, account: item.account)
-            && set.map { set in item.service.withCString { service in item.account.withCString { set(service, $0) } } } == 1
-        if !accepted { switches.useMockKeychain = true }
-        return accepted
-    }
-
-    /// Turns `switches` to the mock keychain when the keychain step found no keychain (``CEFKeychainMigration/Outcome/noKeychain``)
-    /// and returns whether it did. Chromium's first `SecItemAdd` there shows "Keychain Not Found" (Cancel, Help, Reset To
-    /// Defaults) and waits for a person: on a fleet Mac running a throwaway copy in a fresh `HOME`, nobody ever answers.
-    nonisolated static func applyNoKeychain(_ outcome: CEFKeychainMigration.Outcome?, to switches: inout CEFSwitches) -> Bool {
-        guard outcome == .noKeychain, !switches.useMockKeychain else { return false }
-        switches.useMockKeychain = true
-        return true
-    }
-
     /// The main-thread part: NSApp check, message pump, `CefInitialize`.
     private func initialize(_ library: CEFLoadedLibrary, prep: CEFLaunchPrep, environment: [String: String]) throws(BootError) {
         let shim = library.shim
@@ -690,11 +667,18 @@ final class CEFRuntime {
         )
         // Chromium's key in cmux's own keychain item, never the shared "Chromium Safe Storage" one (CEFKeychainItem).
         let keychainItem = CEFKeychainItem.forApplication(bundleIdentifier: Bundle.main.bundleIdentifier)
-        if Self.applyNoKeychain(keychainOutcome, to: &switchSet) {
-            logger.error("no default keychain: Chromium uses the mock keychain, so nothing asks; cookies are not kept in the keychain")
+        if Self.applyNoKeychain(keychainOutcome, to: &switchSet, hasExistingProfile: prep.hasExistingProfile) {
+            logger.error("no default keychain: Chromium uses the mock keychain (unavailable=\(switchSet.mockKeychainUnavailable, privacy: .public)); persisted cookies are preserved")
         }
-        if !Self.applyKeychainItem(keychainItem, to: &switchSet, set: shim.setKeychainItem), !switchSet.useMockKeychain {
-            logger.error("keychain item refused")
+        if Self.applyDefaultDataDirGuard(
+            matchesDefaultUserDataDirectory: prep.matchesDefaultUserDataDirectory,
+            hasExistingProfile: prep.hasExistingProfile, to: &switchSet
+        ) {
+            logger.error("CrProductDirName does not match storage root on an existing profile; Chromium starts with encryption key unavailable so persisted cookies are preserved")
+        }
+        let wasRealKeychain = !switchSet.useMockKeychain
+        if !Self.applyKeychainItem(keychainItem, to: &switchSet, hasExistingProfile: prep.hasExistingProfile, set: shim.setKeychainItem), wasRealKeychain {
+            logger.error("keychain item refused; Chromium uses the mock keychain (unavailable=\(switchSet.mockKeychainUnavailable, privacy: .public))")
         }
         chromiumUsesMockKeychain = switchSet.useMockKeychain; _ = CEFUnexportableKeyGroup.configureIfSupported(useMockKeychain: switchSet.useMockKeychain, forkAPIVersion: forkAPIVersion, set: shim.dbsc.setUnexportableKeyAccessGroup)
         // What this launch actually used, for `debug.cef` (a bench arm reads it to prove its switch landed).
