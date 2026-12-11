@@ -39,6 +39,18 @@ enum ChatListEngine {
         return false
         #endif
     }()
+
+    /// `chat.openLand` at `together`: the rows a chat opens on are first drawn in the frame the
+    /// composer takes its place (`ChatTranscriptController.holdOpeningRows`). Developer builds
+    /// only, read once a launch; `CMUX_MOBILE_CHAT_OPEN_LAND` says it for one launch.
+    static let landsOpenTogether: Bool = {
+        #if DEBUG
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_OPEN_LAND"] { return asked == "together" }
+        return DevSwitch.chatOpenLand.current() == "together"
+        #else
+        return false
+        #endif
+    }()
 }
 
 /// Numbers the transcript reports for whoever listens (the developer performance dashboard reads

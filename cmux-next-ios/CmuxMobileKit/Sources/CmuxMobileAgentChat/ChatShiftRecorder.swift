@@ -27,8 +27,10 @@ import UIKit
 /// - What is left over is a shift: counted (`chat.shift.frames`, `chat.shift.pt`) and, with the
 ///   frames that follow it, sent as one `chat.shift` event with its size and what the list did in
 ///   those frames (`cause`: the reload, the row that changed height, the inset that moved).
-/// - Rows under the reader's row that moved by another amount changed height on screen
-///   (`in=`, `rs=`): the same event, or `chat.shift.streamPt` alone for the running answer's growth.
+/// - Rows on screen that moved by another amount than the reader's row were pushed apart by one
+///   that changed height (`in=`, `rs=`; `chat.shift.inFrames`, `chat.shift.inPt`): the same event,
+///   a following chat's too (the rows above a row that grows there leave by as much), or
+///   `chat.shift.streamPt` alone for the running answer's growth.
 /// - A move the transcript controller makes on purpose (the follow's rise, a disclosure's spring, the
 ///   keyboard) counts only as a snap of more than ``snap`` in one frame; a jump the reader asked
 ///   for never does. A move drawn as an animation is `chat.shift.anim`, with its largest drawn step.
@@ -182,6 +184,10 @@ final class ChatShiftRecorder {
     /// Within one display frame: the unexplained moves of each layout pass, summed, and their sizes summed.
     private var passSum: CGFloat = 0
     private var passSize: CGFloat = 0
+    /// How far apart each layout pass of the frame pushed rows on screen, summed, and how far apart
+    /// the frame the display took has them (`compare`).
+    private var passSpread: CGFloat = 0
+    private var frameSpread: CGFloat = 0
     private var run: Run?
     private var drawn: Drawn?
     private var causes: [(time: CFTimeInterval, text: String)] = []
@@ -221,7 +227,9 @@ final class ChatShiftRecorder {
 
     /// A layout pass ended: what it leaves is the next frame, unless another pass follows first.
     private func laidOut() {
-        guard let scroll = port.scrollView, let list = port.list, scroll.window != nil, scroll.bounds.height > 0 else { return offScreen() }
+        // Rows held undrawn (the opening rows, `chat.openLand`) are not seen either.
+        guard let scroll = port.scrollView, let list = port.list, scroll.window != nil, scroll.bounds.height > 0,
+              scroll.alpha > 0.01 else { return offScreen() }
         // The transcript on screen is the one the list's and the controller's notes are about.
         Self.current = self
         var frame = snapshot(scroll, list)
@@ -248,6 +256,7 @@ final class ChatShiftRecorder {
         drivenDelta = nil
         passSum = 0
         passSize = 0
+        passSpread = 0
         finishDrawn()
         flush()
     }
@@ -262,14 +271,16 @@ final class ChatShiftRecorder {
             pending = nil
             frame.time = tick.timestamp
             if let before = shown, let list = port.list {
+                frameSpread = 0
                 compare(before, frame, list: list)
-                // Moves that a later pass of the same frame took back: not drawn, unless the display's
-                // refresh fell between the two.
-                let undone = (passSize - abs(passSum)) / 2
+                // What a later pass of the same frame took back (a move of the reader's row, or rows
+                // pushed apart and put back): not drawn, unless the display's refresh fell between the two.
+                let undone = (passSize - abs(passSum)) / 2 + max(0, passSpread - frameSpread) / 2
                 if undone > Self.least { ChatPerfSignal.count("chat.shift.subFramePt", Double(undone)) }
             }
             passSum = 0
             passSize = 0
+            passSpread = 0
             shown = frame
         } else {
             idleTicks += 1
@@ -289,11 +300,21 @@ final class ChatShiftRecorder {
         token = nil
     }
 
-    /// One layout pass inside a display frame, where nothing but the list moved the rows
-    /// (at rest, or under the bench, whose own move is known): how far the reader's row went.
+    /// One layout pass inside a display frame: how far apart it pushed rows on screen, and, where
+    /// nothing but the list moved the rows (at rest, or under the bench, whose own move is known),
+    /// how far the reader's row went.
     private func notePass(_ before: Frame, _ frame: Frame, driven: CGFloat?) {
-        guard frame.mode == nil, !frame.following, benched || (!frame.tracking && !frame.decelerating),
-              let move = rowMove(before, frame) else { return }
+        guard let reader = readerRow(before, frame) else { return }
+        let move = (reader.now.top - frame.offset) - (reader.was.top - before.offset)
+        var now: [String: Row] = [:]
+        for row in frame.rows { now[row.id] = row }
+        var spread: CGFloat = 0
+        for other in reader.seen {
+            guard let then = now[other.id] else { continue }
+            spread = max(spread, abs((then.top - frame.offset) - (other.top - before.offset) - move))
+        }
+        passSpread += spread
+        guard frame.mode == nil, !frame.following, benched || (!frame.tracking && !frame.decelerating) else { return }
         let low = min(0, -(driven ?? 0)) - 0.5, high = max(0, -(driven ?? 0)) + 0.5
         let left = move - min(max(move, low), high)
         passSum += left
@@ -309,10 +330,6 @@ final class ChatShiftRecorder {
             if let now = frame.rows.first(where: { $0.id == was.id }) { return (was, now, seen, under) }
         }
         return nil
-    }
-
-    private func rowMove(_ before: Frame, _ frame: Frame) -> CGFloat? {
-        readerRow(before, frame).map { ($0.now.top - frame.offset) - ($0.was.top - before.offset) }
     }
 
     private func snapshot(_ scroll: ChatTranscriptCollectionView, _ list: ChatTranscriptList) -> Frame {
@@ -433,6 +450,7 @@ final class ChatShiftRecorder {
             let grew = then.height - other.height
             if abs(grew) > 0.5, abs(grew) > abs(resized?.by ?? 0) { resized = (other.id, grew, other.top - before.offset - before.bandTop) }
         }
+        frameSpread = abs(within)
         // The running answer growing under a reader is the answer, not a shift.
         let store = list.store
         let streams = store.isRunning && resized.flatMap { list.row($0.id)?.turnID } == store.turns.last?.id
@@ -450,14 +468,15 @@ final class ChatShiftRecorder {
             by -= min(max(by, low), high)
             shift = mode == "jump" || mode == "top" || abs(by) <= Self.snap ? 0 : by
             state = mode ?? "follow"
-            within = 0
-        } else if streams {
-            within = 0
+            // Rows pushed apart count here too (a row that changes height above the newest one of a
+            // following chat sends every row above it away), a jump's own frames aside.
+            if mode == "jump" || mode == "top" { within = 0 }
         }
+        if streams { within = 0 }
         guard abs(shift) > Self.least || abs(within) > Self.least else { return flush() }
 
         // Drawn as an animation (a spring to the new place): not a jump on screen.
-        if frame.scrollAnimates || frame.animated.contains(row.id) || lowestSeen.map({ frame.animated.contains($0.id) }) == true {
+        if frame.scrollAnimates || seen.contains(where: { frame.animated.contains($0.id) }) {
             ChatPerfSignal.count("chat.shift.animPt", Double(max(abs(shift), abs(within))))
             if drawn == nil, abs(shift) >= Self.snap { drawn = Drawn(row: row.id, began: before.time, pt: shift, state: state, y: wasY) }
             return flush()
@@ -467,7 +486,10 @@ final class ChatShiftRecorder {
             ChatPerfSignal.count("chat.shift.frames")
             ChatPerfSignal.count("chat.shift.pt", Double(abs(shift)))
         }
-        if abs(within) > Self.least { ChatPerfSignal.count("chat.shift.inPt", Double(abs(within))) }
+        if abs(within) > Self.least {
+            ChatPerfSignal.count("chat.shift.inFrames")
+            ChatPerfSignal.count("chat.shift.inPt", Double(abs(within)))
+        }
         if let run, run.state != state { flush() }
         var open = run ?? Run(began: before.time, state: state, row: String(row.id.prefix(2)), y: wasY - before.bandTop)
         open.frames += 1

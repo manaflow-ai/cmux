@@ -69,5 +69,6 @@ extension DevSwitches {
         .zeroFixes,
         .chatRoomEdge,
         .chatCellFit,
+        .chatOpenLand,
     ]
 }
