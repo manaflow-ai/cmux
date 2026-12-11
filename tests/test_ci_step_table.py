@@ -2567,12 +2567,46 @@ class PipelineTest(unittest.TestCase):
                     found += 1
                     for table_step in steps:
                         with self.subTest(workflow=wf_path.name, job=job_name, step=table_step.name):
+                            if table_step.inputs_from in ci_steps.BUILT_INPUTS:
+                                # Built as the table loads: the checkout holds what builds it.
+                                missing = [e for e in ci_steps.BUILT_INPUTS_SPARSE if e not in sparse]
+                                self.assertEqual(missing, [], f"{wf_path.name} {job_name}: the sparse checkout holds "
+                                                 f"ci/steps.toml but not what builds {table_step.inputs_from}")
+                                continue
                             # A directory pattern (`ci/steps.d/`, non-cone) holds every file under it.
                             held = table_step.inputs_from in sparse or any(
                                 entry.endswith("/") and table_step.inputs_from.startswith(entry) for entry in sparse)
                             self.assertTrue(held, f"{wf_path.name} {job_name}: the sparse checkout holds ci/steps.toml "
                                                   f"but not {table_step.inputs_from}, so ci_steps.load raises there")
         self.assertGreaterEqual(found, 5)
+
+    # The committed `inputs_from` lists left: the cargo steps' crate-graph reads (cargo_step_reads.py). Shrink only.
+    COMMITTED_READ_LISTS = {
+        "ci/steps.d/acpmux-icount.reads",
+        "ci/steps.d/acpmux-skew-matrix.reads",
+        "ci/steps.d/agent-pane-real-acpmux.reads",
+        "ci/steps.d/cmux-next-idle-wakeups.reads",
+        "ci/steps.d/ios-matrix-protocol.reads",
+    }
+
+    def test_no_new_committed_read_map(self) -> None:
+        """A derived `inputs_from` list in git drifts whenever the base is merged into a pull request and refuses it
+        until someone regenerates it by hand (ci/test-reads.txt, ci/shell-guard-reads.txt: cmux#75659 three hand
+        regenerations in six hours). Leo, 2026-10-21: "don't commit generatable files". A new one is built as the
+        table loads (ci_steps.BUILT_INPUTS) and gitignored."""
+        tracked = set(subprocess.run(["git", "-C", str(ROOT), "ls-files"], capture_output=True, text=True,
+                                     check=True).stdout.splitlines())
+        for step in ci_steps.load().steps.values():
+            if not step.inputs_from:
+                continue
+            with self.subTest(step=step.name, inputs_from=step.inputs_from):
+                if step.inputs_from in ci_steps.BUILT_INPUTS:
+                    self.assertNotIn(step.inputs_from, tracked, "a built `inputs_from` is never committed")
+                else:
+                    self.assertIn(step.inputs_from, self.COMMITTED_READ_LISTS,
+                                  "a new committed `inputs_from` list: add its builder to ci_steps.BUILT_INPUTS")
+        self.assertFalse({p for p in tracked if p.startswith("ci/") and p.endswith("-reads.txt")},
+                         "a committed ci/*-reads.txt map: build it in ci_steps.BUILT_INPUTS instead")
 
     def test_an_unreadable_table_runs_the_whole_gate_route(self) -> None:
         sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -4232,7 +4266,11 @@ class BaseLinuxShards(unittest.TestCase):
         self.assertIn("CMUX_NEXT_BASE_LINUX_COALESCE", coalesce["with"]["no_coalesce"])
 
         linux = wf["jobs"]["linux"]
-        self.assertEqual(linux["needs"], "coalesce")
+        # ci-infra-overlay lays cmux-infra's scripts/ci copy before the job reads it (RFD 0284 step 2, #78543); it
+        # gates nothing, so coalesce stays the one job that decides whether the window runs.
+        needs = [linux["needs"]] if isinstance(linux["needs"], str) else linux["needs"]
+        self.assertIn("coalesce", needs)
+        self.assertLessEqual(set(needs), {"coalesce", "ci-infra-overlay"}, needs)
         self.assertIn("needs.coalesce.outputs.run != 'false'", linux["if"])
 
         record = wf["jobs"]["record"]
