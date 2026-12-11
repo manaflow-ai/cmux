@@ -47,6 +47,8 @@ export type ChatVirtualizerApi = {
   scrollToIndex: (index: number, options?: ScrollToOptions) => void;
   scrollToEnd: (options?: { behavior?: ScrollBehavior }) => void;
   syncOffset: (offset: number) => void;
+  /** Refreshes cached sizes for offscreen rows without applying a second scroll correction. */
+  refreshItemSizes: (changes: Iterable<{ index: number; size: number }>) => void;
   cancelScroll: () => void;
   measure: () => void;
 };
@@ -94,6 +96,29 @@ function remeasureMountedInInstance(instance: Virtualizer<HTMLDivElement, Elemen
     instance.options.scrollEndThreshold = prevThreshold;
     instance.shouldAdjustScrollPositionOnItemSizeChange = prevAdjust;
     instance.options.onChange = prevOnChange;
+  }
+}
+
+/// Replaces stale offscreen sizes after the browser has already applied its native scroll-anchor
+/// correction. Mounted rows remain under ResizeObserver so their drawn size wins over the estimate.
+function refreshItemSizesInInstance(
+  instance: Virtualizer<HTMLDivElement, Element>,
+  changes: Iterable<{ index: number; size: number }>,
+): void {
+  const prevAdjust = instance.shouldAdjustScrollPositionOnItemSizeChange;
+  const elements = (instance as unknown as { elementsCache?: Map<VirtualItem["key"], Element> }).elementsCache;
+  instance.shouldAdjustScrollPositionOnItemSizeChange = () => false;
+  try {
+    for (const { index, size } of changes) {
+      if (!Number.isFinite(size) || index < 0 || index >= instance.options.count) continue;
+      const key = instance.options.getItemKey(index);
+      if (elements?.get(key)?.isConnected) continue;
+      if (instance.itemSizeCache.get(key) !== size) {
+        instance.resizeItem(index, size);
+      }
+    }
+  } finally {
+    instance.shouldAdjustScrollPositionOnItemSizeChange = prevAdjust;
   }
 }
 
@@ -152,6 +177,11 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     estimateSize: options.estimateSize,
     getItemKey,
     measureElement: options.measureElement,
+    // A streamed tool row can grow while a wheel gesture is still in flight. Applying the
+    // measured delta to scrollTop competes with the gesture and produces the small up/down hitch
+    // seen when a transcript has many tool calls. Keep the measurement, then let the next settled
+    // layout use it without writing a second scroll position during the gesture.
+    shouldAdjustScrollPositionOnItemSizeChange: (_item, _delta, instance) => !instance.isScrolling,
     anchorTo: "end",
     followOnAppend: options.followOnAppend,
     scrollEndThreshold: options.scrollEndThreshold,
@@ -235,6 +265,7 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     scrollToIndex: (index, opts) => latestRef.current.scrollToIndex(index, opts),
     scrollToEnd: (opts) => latestRef.current.scrollToEnd(opts),
     syncOffset: (offset) => syncOffsetRef.current?.(offset),
+    refreshItemSizes: (changes) => refreshItemSizesInInstance(latestRef.current, changes),
     cancelScroll: () => latestRef.current.cancelScroll(),
     measure: () => latestRef.current.measure(),
   }));
