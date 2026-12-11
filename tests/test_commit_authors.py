@@ -75,6 +75,31 @@ class Git(unittest.TestCase):
             self.assertIn("1 commits, 1 refused", res.stdout)
 
 
+    def test_shallow_merge_head_is_a_merge(self):
+        # The depth-2 checkout's HEAD^2 is a lander merge whose parents the shallow graft hides.
+        with tempfile.TemporaryDirectory() as d:
+            src, clone = os.path.join(d, "src"), os.path.join(d, "clone")
+            env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                       GIT_COMMITTER_NAME="c", GIT_COMMITTER_EMAIL="c@example.com",
+                       GIT_AUTHOR_NAME="Leo Li", GIT_AUTHOR_EMAIL="cheerleaderleo@outlook.com")
+            git = lambda *a, **kw: subprocess.run(["git", *a], check=True, capture_output=True, text=True,
+                                                  env={**env, **kw})
+            git("init", "-q", "-b", "base", src)
+            git("-C", src, "commit", "-q", "--allow-empty", "-m", "base")
+            git("-C", src, "checkout", "-q", "-b", "lane")
+            git("-C", src, "commit", "-q", "--allow-empty", "-m", "lane")
+            git("-C", src, "checkout", "-q", "base")
+            git("-C", src, "commit", "-q", "--allow-empty", "-m", "base 2")
+            git("-C", src, "checkout", "-q", "lane")
+            git("-C", src, "merge", "-q", "--no-ff", "-m", "Merge branch 'base' into lane", "base",
+                GIT_AUTHOR_NAME="cmux-agents-lander[bot]",
+                GIT_AUTHOR_EMAIL="358218193+cmux-agents-lander[bot]@users.noreply.github.com")
+            git("clone", "-q", "--depth", "1", "--branch", "lane", "file://" + src, clone)
+            res = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/check-commit-authors.py"), "--commits", "HEAD"],
+                                 cwd=clone, capture_output=True, text=True, env=env)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("1 commits, 0 refused", res.stdout)
+
     def test_a_merge_at_the_shallow_boundary_still_passes(self):
         # The depth-2 checkout's HEAD^2 is the PR head; when it is the lander's merge of the base, its parents are
         # past the shallow boundary and %P reads none (cmux#79529, run 48643143791).
