@@ -590,9 +590,24 @@ class WrapperTests(unittest.TestCase):
             with self.subTest(answer=answer):
                 h = self.probing([answer])
                 result = self.backoff_probe(h, "2")
-                self.assertEqual(self.slept(h), ["120"])
+                self.assertEqual(self.slept(h), ["360"])
                 self.assertEqual(h.calls(), [f"probe {self.PROBE}", "rate_limit"])
-                self.assertIn("the attestation failed (try 2), likely the API rate limit", result.stderr)
+                self.assertIn("the attestation failed (try 2) and GitHub answers", result.stderr)
+                self.assertIn("likely an outage", result.stderr)
+
+    def test_backoff_probe_outage_schedule_outlasts_a_tlog_outage(self) -> None:
+        # Run 48736278181 (2026-12-11): Sigstore's transparency log answered 500 to tries 2-4 while GitHub answered
+        # the probe; 60/120/240 s gave up after 7 min. Now 180, 360, 720 s (21 min), capped at 900 s a try.
+        answered = '404||{"message": "Not Found"}'
+        h = self.probing([answered] * 4, total="3000")
+        for try_number in ("1", "2", "3", "4"):
+            self.backoff_probe(h, try_number)
+        self.assertEqual(self.slept(h), ["180", "360", "720", "900"])
+        # GH_BUDGET_OUTAGE_BACKOFF_SECONDS sets the first wait.
+        h = self.probing([answered], total="3000")
+        h.env["GH_BUDGET_OUTAGE_BACKOFF_SECONDS"] = "30"
+        self.backoff_probe(h, "1")
+        self.assertEqual(self.slept(h), ["30"])
 
     def test_backoff_probe_is_bounded_by_the_job_total_and_never_fails(self) -> None:
         held = f"403|X-RateLimit-Remaining: 0;X-RateLimit-Reset: {self.NOW + 3000}|{self.PRIMARY}"

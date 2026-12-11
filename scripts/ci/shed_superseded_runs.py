@@ -68,7 +68,7 @@ LIST_CAP = 1000  # GitHub answers a filtered run listing with at most this many 
 MIN_WINDOW = dt.timedelta(seconds=2)
 MAX_DEPTH = 16
 
-PROTECTED_BRANCH = re.compile(r"^(main|master|feat-cmux-next|release.*|nightly.*|gh-pages)$")
+PROTECTED_BRANCH = re.compile(r"^(main|master|feat-cmux-next|release.*|nightly.*|rc/.*|rc-dry/.*|gh-pages)$")
 PROTECTED_WORKFLOW = re.compile(
     r"web[-_ ]?validation|nightly|\bdev\b|dev[- ]build|promot|release|testflight|app ?store|deploy|publish|sign", re.I)
 # Base branches whose queued push runs a newer push sheds too (Leo, 2026-11-19: "if we can cut ci by 50% and we
