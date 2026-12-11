@@ -745,6 +745,33 @@ class PlanTest(unittest.TestCase):
             "needs_build": True, "build": {"Swift, resources or manifests": ["App.swift"]},
         }))
 
+    def test_a_fleet_app_carries_a_checked_generator_output(self):
+        # cmux#78596 (2026-12-09): the regenerated inspector page alone planned this reason and --record refused.
+        page = "Native/OptChat/optchat-chief/inspector/index.html"
+        self.assertTrue(hv.can_build_swift_app({"needs_build": True,
+                                                "build": {"Swift, resources or manifests": [page]}}))
+        self.assertTrue(hv.can_build_swift_app({"needs_build": True,
+                                                "build": {"Swift, resources or manifests": [page, "App.swift"]}}))
+        # Only a listed output: another file beside it under Native/ stays a build.
+        self.assertFalse(hv.can_build_swift_app({"needs_build": True, "build": {
+            "Swift, resources or manifests": ["Native/OptChat/optchat-chief/inspector/other.html"]}}))
+
+    def test_checked_outputs_match_the_ui_proof_gate(self):
+        gate = HERE.parents[2] / "scripts" / "ci" / "ui_proof_verdict.py"
+        spec = importlib.util.spec_from_file_location("ui_proof_verdict_for_hv", gate)
+        mod = importlib.util.module_from_spec(spec)
+        sys.path.insert(0, str(gate.parent))
+        try:
+            spec.loader.exec_module(mod)
+        finally:
+            sys.path.remove(str(gate.parent))
+        if not hasattr(mod, "CHECKED_OUTPUTS"):
+            self.skipTest("this checkout's scripts/ci predates CHECKED_OUTPUTS (cmux-infra#3563)")
+        listed = tuple(out for entry in mod.CHECKED_OUTPUTS for out in entry["outputs"])
+        self.assertEqual(listed, hv.CHECKED_OUTPUTS)
+        for path in hv.CHECKED_OUTPUTS:
+            self.assertTrue((HERE.parents[2] / path).is_file(), path)
+
     def test_a_fleet_app_covers_manifests_and_an_ffi_the_nightly_cannot_take(self):
         def fleet(build):
             return hv.can_build_swift_app({"needs_build": True, "build": build})
