@@ -324,6 +324,13 @@ def make_npm_packages(
     write_relay_launcher_fixture(relay_launcher / "bin/cmux-relay.js")
     write_license_files(root)
     write_notices(root.parent / "notices")
+    # The fixture stands for package_npm.py output, which publishes these
+    # modes on any umask; a runner with umask 027 wrote 0640 here.
+    for path in (root, *root.rglob("*")):
+        if path.is_dir():
+            path.chmod(0o755)
+        elif path.is_file():
+            path.chmod(0o755 if path.stat().st_mode & stat.S_IXUSR else 0o644)
 
 
 def write_license_files(packages: Path) -> None:
@@ -562,7 +569,8 @@ def test_npm_builder_packages_publish_readable_modes_under_a_strict_umask(tmp_pa
     )
     assert built.returncode == 0, built.stderr
     for path in sorted(packages.rglob("*")):
-        mode = stat.S_IMODE(path.lstat().st_mode)
+        # A setgid temp parent may add 02000 to directories; npm packs files only.
+        mode = stat.S_IMODE(path.lstat().st_mode) & 0o777
         if path.is_dir():
             assert mode == 0o755, f"{path}: {mode:o}"
         else:
@@ -961,6 +969,9 @@ def main() -> None:
         test_npm_builder_packages_publish_readable_modes_under_a_strict_umask,
         test_pypi_linux_wheels_ship_the_terminal_host,
     )
+    # Run under the strict umask some CI runners use (027), so a package that
+    # leans on a permissive umask fails here on any host, not only there.
+    os.umask(0o027)
     for test in tests:
         with tempfile.TemporaryDirectory(prefix="cmux-tui-contract-test-") as directory:
             test(Path(directory))
