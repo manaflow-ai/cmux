@@ -49,6 +49,59 @@ fn an_unenforced_policy_is_a_transcript_record() {
     assert!(!transcript.surely_skips(b"mux", b"policy_unenforced"));
 }
 
+/// A raw harness line is left out of a transcript page unparsed, whatever its harness, and no
+/// transcript record has its shape (`is_raw_harness_kind`).
+#[test]
+fn raw_harness_lines_are_never_transcript_records() {
+    let transcript = EventFilter::parse(Some(&json!(["transcript"]))).unwrap();
+    for kind in [
+        "codex.response",
+        "codex.turn/diff/updated",
+        "codex.hook/started",
+        "claude.assistant",
+        "claude.system.init",
+        "zed9.response",
+    ] {
+        assert!(is_raw_harness_kind(kind.as_bytes()), "{kind}");
+        assert!(transcript.surely_skips(b"in", kind.as_bytes()), "{kind}");
+        // Even one an agent sent as an update is left out, so the skip drops nothing a
+        // page would keep.
+        let rec = EventRecord {
+            seq: 1,
+            at: 0,
+            dir: "in".into(),
+            kind: kind.into(),
+            msg: json!({"method": method::SESSION_UPDATE, "params": {"sessionId": "s", "update": {"sessionUpdate": kind}}}),
+            host_seq: None,
+        };
+        assert!(!transcript.matches(&rec), "{kind}");
+    }
+    let updates = [
+        "user_message_chunk",
+        "agent_message_chunk",
+        "agent_thought_chunk",
+        "tool_call",
+        "tool_call_update",
+        "plan",
+        "session_info_update",
+        "subagent_spawned",
+        "subagent_state_update",
+        "subagent_progress",
+        "background_task_update",
+        "compaction",
+        "task_progress",
+    ];
+    for kind in updates.iter().chain(TRANSCRIPT_MUX_KINDS) {
+        assert!(!is_raw_harness_kind(kind.as_bytes()), "{kind} looks like a raw harness line");
+    }
+    for kind in updates {
+        assert!(!transcript.surely_skips(b"in", kind.as_bytes()), "{kind}");
+    }
+    for kind in ["", ".x", "codex.", "Codex.response", "agent_message_chunk.replay"] {
+        assert!(!is_raw_harness_kind(kind.as_bytes()), "{kind:?}");
+    }
+}
+
 /// A suggested next prompt reaches a `transcript` stream live, but no page holds it: pages
 /// read with `matches` and `surely_skips`, the live stream with `matches_live`.
 #[test]
