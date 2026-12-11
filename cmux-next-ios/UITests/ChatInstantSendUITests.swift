@@ -32,6 +32,7 @@ final class ChatInstantSendUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", text)).count, 1, "one message\n\(app.debugDescription)")
         waitForTurnEnd(app)
         attach(app, "multiline-after")
+        attachTrace(app, "multiline")
         app.terminate()
     }
 
@@ -41,6 +42,7 @@ final class ChatInstantSendUITests: XCTestCase {
         send("how are u", in: app, field: field, name: "large-type")
         waitForTurnEnd(app)
         attach(app, "large-type-after")
+        attachTrace(app, "large-type")
         app.terminate()
     }
 
@@ -68,6 +70,7 @@ final class ChatInstantSendUITests: XCTestCase {
         attach(app, "slow-mac-recorded")
         waitForTurnEnd(app)
         XCTAssertEqual(message.count, 1, "and once when the turn ended")
+        attachTrace(app, "slow-mac")
         app.terminate()
     }
 
@@ -88,6 +91,7 @@ final class ChatInstantSendUITests: XCTestCase {
         XCTAssertTrue(message.waitForNonExistence(timeout: 2), "and gone from the transcript")
         pause(1.5)
         attach(app, "refused-returned")
+        attachTrace(app, "refused")
         app.terminate()
     }
 
@@ -103,6 +107,7 @@ final class ChatInstantSendUITests: XCTestCase {
             pause(0.6)
         }
         attach(app, "\(look)-after")
+        attachTrace(app, "\(look)-\(history ? "history" : "empty")")
         app.terminate()
     }
 
@@ -151,7 +156,7 @@ final class ChatInstantSendUITests: XCTestCase {
                                 "-cmuxMobile.setupComplete", "YES",
                                 "-cmuxMobile.settings.appearance", look,
                                 "-cmux-mobile-demo", "instant-send",
-                                "-devswitch.features.voice", "off"] + extra
+                                "-devswitch.features.voice", "off", "-cmux-mobile-kbd-pin-trace"] + extra
         app.launch()
         app.passFirstRunSetup()
         return app
@@ -170,6 +175,21 @@ final class ChatInstantSendUITests: XCTestCase {
             field.tap()
             _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)], timeout: 2)
         }
+    }
+
+    /// The app's motion trace (`-cmux-mobile-kbd-pin-trace`): every frame of each flight as drawn
+    /// (`sendframe`), the transcript's scroll under it, the keyboard's notifications.
+    @MainActor private func attachTrace(_ app: XCUIApplication, _ name: String) {
+        let line = app.staticTexts["debug.kbd-pin"].value as? String ?? ""
+        guard let file = line.split(separator: " ").first(where: { $0.hasPrefix("file=") })?.dropFirst(5),
+              let trace = try? String(contentsOfFile: String(file).replacingOccurrences(of: "%20", with: " "), encoding: .utf8) else {
+            XCTContext.runActivity(named: "trace unreadable (\(line.prefix(200)))") { _ in }
+            return
+        }
+        let attachment = XCTAttachment(string: trace)
+        attachment.name = "instant-send-trace-\(name).txt"
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     /// A line in the step's console with the wall clock, to find each send in the video.

@@ -90,15 +90,43 @@ final class ChatSendFlightView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// Draws the flight `time` seconds after the tap. `start` and `end` are the text's top leading
-    /// corner in the superview's coordinates.
-    func place(at time: Double, from start: CGPoint, to end: CGPoint, scale: CGFloat) {
-        let text = ChatSendMotion.position(at: time, from: start, to: end)
-        // On the pixel grid, as the row's own label is: the copy and the row draw the same glyphs.
-        let x = ((text.x - Self.padding.width) * scale).rounded() / scale
-        let y = ((text.y - Self.padding.height) * scale).rounded() / scale
-        frame.origin = CGPoint(x: x, y: y)
-        bubble.alpha = CGFloat(ChatSendMotion.bubbleFade.progress(at: time))
+    /// Starts the flight: the text from `start` to `end` (its top leading corner, in the superview's
+    /// coordinates), the bubble fading in around it, each on its measured curve (`ChatSendMotion`),
+    /// timed from the tap (`sentAt`, `CACurrentMediaTime`): what the tap's handling took is not added.
+    ///
+    /// Core Animation runs it, so a frame the main thread misses while the chat takes the new turn
+    /// in (the first frames after a send are its busiest) does not hold the message back.
+    func fly(from start: CGPoint, to end: CGPoint, sentAt: CFTimeInterval, scale: CGFloat) {
+        // At rest on the pixel grid, as the row's own label is: the copy and the row draw the same glyphs.
+        let rest = CGPoint(x: ((end.x - Self.padding.width) * scale).rounded() / scale,
+                           y: ((end.y - Self.padding.height) * scale).rounded() / scale)
+        frame.origin = rest
+        bubble.alpha = 1
+        let from = CGPoint(x: start.x - Self.padding.width + bounds.width / 2, y: start.y - Self.padding.height + bounds.height / 2)
+        add(key: "position.x", to: layer, from: from.x, to: layer.position.x, easing: ChatSendMotion.flightX, sentAt: sentAt)
+        add(key: "position.y", to: layer, from: from.y, to: layer.position.y, easing: ChatSendMotion.flightY, sentAt: sentAt)
+        add(key: "opacity", to: bubble.layer, from: 0, to: 1, easing: ChatSendMotion.bubbleFade, sentAt: sentAt)
+    }
+
+    private func add(key: String, to layer: CALayer, from: CGFloat, to: CGFloat, easing: ChatSendMotion.Easing, sentAt: CFTimeInterval) {
+        let animation = CABasicAnimation(keyPath: key)
+        animation.fromValue = from
+        animation.toValue = to
+        animation.duration = easing.duration
+        animation.timingFunction = CAMediaTimingFunction(controlPoints: Float(easing.x1), Float(easing.y1), Float(easing.x2), Float(easing.y2))
+        animation.beginTime = layer.convertTime(sentAt, from: nil) + easing.delay
+        // Before its delay is over it shows where it starts.
+        animation.fillMode = .backwards
+        layer.add(animation, forKey: "send." + key)
+    }
+
+    /// Where the text's top leading corner is drawn now, in the superview's coordinates, and the
+    /// bubble's opacity (the animations' presentation values).
+    var drawn: (text: CGPoint, bubble: CGFloat) {
+        let shown = layer.presentation() ?? layer
+        let origin = CGPoint(x: shown.position.x - bounds.width / 2 + Self.padding.width,
+                             y: shown.position.y - bounds.height / 2 + Self.padding.height)
+        return (origin, CGFloat((bubble.layer.presentation() ?? bubble.layer).opacity))
     }
 }
 #endif

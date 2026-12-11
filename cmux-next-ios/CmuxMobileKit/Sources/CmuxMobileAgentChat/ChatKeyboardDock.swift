@@ -923,6 +923,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         var copy: ChatSendFlightView?
         /// The text's top leading corner in the field, window coordinates.
         var start: CGPoint = .zero
+        /// Where the copy flies to: the text's top leading corner at rest, window coordinates.
+        var rest: CGPoint = .zero
         /// The real row was hidden for the copy at least once (it is shown again when the copy lands).
         var hidRow = false
     }
@@ -961,6 +963,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             window.addSubview(copy)
             flight.copy = copy
             flight.start = origin
+            let scale = max(1, window.screen.scale)
+            flight.rest = sendRest(for: copy)
+            copy.fly(from: origin, to: flight.rest, sentAt: sent.at, scale: scale)
         }
         sendFlight = flight
         let link = CADisplayLink(target: ChaseLinkTarget(self), selector: #selector(ChaseLinkTarget.sendTick(_:)))
@@ -1010,9 +1015,18 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                 sendHidden.add(cell)
                 flight.hidRow = true
             }
-            let scale = max(1, view.window?.screen.scale ?? traitCollection.displayScale)
-            copy.place(at: time, from: flight.start, to: sendRest(for: copy), scale: scale)
             sendFlight = flight
+            #if DEBUG
+            // Each frame of the flight as drawn (ChatInstantSendUITests compares them with the
+            // recording's), and how far the row's own place is from where the copy lands.
+            if ChatMotionLog.isOn {
+                let drawn = copy.drawn
+                let row = sendRest(for: copy)
+                noteMotion("sendframe", detail: String(format: "ft=%.4f x=%.2f y=%.2f bubble=%.3f row=%d off=%.2f,%.2f", time,
+                                                       drawn.text.x, drawn.text.y, drawn.bubble, cell == nil ? 0 : 1,
+                                                       row.x - flight.rest.x, row.y - flight.rest.y))
+            }
+            #endif
             // Landed: the flight's curves ended and the transcript is where the message rests (a
             // row that never came, a link that dropped it, ends it too).
             let scrolled = chase?.mode != .send && sendScrollFrom == nil
@@ -1034,6 +1048,11 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     /// The flight is over (or gives way to a newer send): the real row is drawn, the copy goes.
     private func endSendFlight(showing: Bool = true) {
+        #if DEBUG
+        if let flight = sendFlight {
+            noteMotion("sendland", detail: String(format: "ft=%.4f copy=%d", CACurrentMediaTime() - flight.sent.at, flight.copy == nil ? 0 : 1))
+        }
+        #endif
         sendLink?.invalidate()
         sendLink = nil
         if showing {
