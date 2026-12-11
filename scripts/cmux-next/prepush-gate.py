@@ -2748,16 +2748,6 @@ def job_bounds_drift(repo: Path, base: str, head: str) -> list[str]:
 REUSABLE_PERMS_CHECK = "Reusable-workflow calls stay within the caller's permissions (else startup_failure)"
 
 
-def extract_tar(tar: tarfile.TarFile, dest: str) -> None:
-    """Extract TAR (a `git archive` of our own tree) into DEST. The hook accepts Python 3.9 (hook_python.sh), and
-    tarfile's `filter=` exists only from 3.12 and the 3.9.17+ backports: on 3.9.6 the bare keyword raised
-    TypeError and refused every push that touched a workflow. Use the data filter where tarfile has it."""
-    if hasattr(tarfile, "data_filter"):
-        tar.extractall(dest, filter="data")
-    else:
-        tar.extractall(dest)  # noqa: S202 - our own git archive
-
-
 def reusable_perms_drift(repo: Path, base: str, head: str) -> list[str]:
     """What head adds to REUSABLE_PERMS_CHECK: a local `uses: ./.github/workflows/...` call that GitHub would reject at
     startup, when base..head changes a workflow file. A failure base already had is not the push's. The reader is the
@@ -2785,13 +2775,28 @@ def reusable_perms_drift(repo: Path, base: str, head: str) -> list[str]:
                                      capture_output=True)
             if archive.returncode != 0:
                 return None
-            with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
-                extract_tar(tar, tmp)
+            # Materialize only committed regular workflow files. Python 3.9 lacks tarfile's
+            # extraction filter; unrestricted extraction would let a workflow symlink read host files.
             workflows = Path(tmp) / MAIN_TWIN_DIR
+            workflows.mkdir(parents=True)
+            prefix = MAIN_TWIN_DIR.rstrip("/") + "/"
+            invalid = []
+            with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+                for member in tar:
+                    if not member.name.startswith(prefix):
+                        continue
+                    name = member.name[len(prefix):]
+                    if "/" in name or Path(name).suffix not in {".yml", ".yaml"} or member.isdir():
+                        continue
+                    if not member.isfile():
+                        invalid.append(f"{member.name}: workflow is not a regular file")
+                        continue
+                    with tar.extractfile(member) as stream:
+                        (workflows / name).write_bytes(stream.read())
             try:
-                return perms.check_workflows_dir(workflows, "write")[1]
+                return invalid + perms.check_workflows_dir(workflows, "write")[1]
             except Exception:  # a workflow its YAML-subset reader cannot parse: the workflow parse check names it
-                return None
+                return invalid or None
 
     ours = failures(head)
     if not ours:
