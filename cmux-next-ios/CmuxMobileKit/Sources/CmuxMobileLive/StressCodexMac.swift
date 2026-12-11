@@ -118,10 +118,10 @@ public actor StressCodexMac {
     /// `CMUX_MOBILE_STRESS_RICH`: `1` or `hosted` (see `StressRichMarkdown`); unset: the recorded turns alone.
     private static let richMode: String? = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_RICH"].flatMap { $0.isEmpty || $0 == "0" ? nil : $0 }
     private static let pageDelay = Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_PAGE_DELAY_MS"] ?? "") ?? 0
-    /// `CMUX_MOBILE_STRESS_TALL_OLDER=K` (with `CMUX_MOBILE_STRESS_RICH`): every earlier turn but the newest
-    /// `CMUX_MOBILE_STRESS_TALL_KEEP` (5) has K rich answers, so a turn older than the ones a chat opens on
-    /// is taller than all of them together (one turn goes into the list as one change: the case of a tall
-    /// page above a short chat).
+    /// `CMUX_MOBILE_STRESS_TALL_OLDER=K` (with `CMUX_MOBILE_STRESS_RICH`): the rich answer of every earlier turn
+    /// but the newest `CMUX_MOBILE_STRESS_TALL_KEEP` (5) is K answers long, so one turn older than the ones a
+    /// chat opens on is taller than all of them together (a turn goes into the list as one change: the case
+    /// of rows going in above a reader that are taller than everything loaded).
     private static let tallOlder = max(1, Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_TALL_OLDER"] ?? "") ?? 1)
     private static let tallKeep = max(0, Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_TALL_KEEP"] ?? "") ?? 5)
     /// `CMUX_MOBILE_STRESS_STEER=N`: every Nth turn of a chat's history has a message steered into
@@ -782,20 +782,21 @@ public actor StressCodexMac {
             // `CMUX_MOBILE_STRESS_RICH` (`1`, or `hosted` for display math too): one more answer with the
             // markdown a real chat holds (`StressRichMarkdown`), so the list has the rows a real chat has.
             if let rich = Self.richMode {
-                for answer in 0..<(index < count - Self.tallKeep ? Self.tallOlder : 1) {
-                    at += 400
-                    let message = StressRichMarkdown.message(index: chat &* 100_003 &+ index &+ answer &* 7919, hosted: rich == "hosted")
-                    let update: JSONValue = .object([
-                        "content": .object(["text": .string(message), "type": .string("text")]),
-                        "messageId": .string(answer == 0 ? "\(tag)-rich-\(sessionID)" : "\(tag)-rich\(answer)-\(sessionID)"),
-                        "sessionUpdate": .string("agent_message_chunk"),
-                    ])
-                    let msg: JSONValue = .object([
-                        "jsonrpc": .string("2.0"), "method": .string("session/update"),
-                        "params": .object(["sessionId": .string(sessionID), "update": update]),
-                    ])
-                    append(sessionID, "in", "agent_message_chunk", msg, at: at, notify: false)
+                at += 400
+                var message = StressRichMarkdown.message(index: chat &* 100_003 &+ index, hosted: rich == "hosted")
+                if Self.tallOlder > 1, index < count - Self.tallKeep {
+                    message = (0..<Self.tallOlder).map { StressRichMarkdown.message(index: chat &* 100_003 &+ index &+ $0 &* 7919, hosted: rich == "hosted") }
+                        .joined(separator: "\n\n")
                 }
+                let update: JSONValue = .object([
+                    "content": .object(["text": .string(message), "type": .string("text")]),
+                    "messageId": .string("\(tag)-rich-\(sessionID)"), "sessionUpdate": .string("agent_message_chunk"),
+                ])
+                let msg: JSONValue = .object([
+                    "jsonrpc": .string("2.0"), "method": .string("session/update"),
+                    "params": .object(["sessionId": .string(sessionID), "update": update]),
+                ])
+                append(sessionID, "in", "agent_message_chunk", msg, at: at, notify: false)
             }
             append(sessionID, "mux", "turn_result", .object(["turnId": .string(turnID), "status": .string("completed")]), at: at, notify: false)
             at += 600_000
