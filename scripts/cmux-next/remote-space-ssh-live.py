@@ -279,6 +279,12 @@ def all_tabs():
     return [t | {"workspace": wid} for wid, w in workspaces().items() for t in tabs(w)]
 
 
+def selected_tab_of(tab_id):
+    """The selected tab of the pane that has `tab_id` now (a split's pane is a stand-in at first, so found by the tab)."""
+    return next((p.get("selected_tab") for w in workspaces().values() for sc in (w or {}).get("screens") or []
+                 for p in sc.get("panes") or [] if any(t.get("id") == tab_id for t in p.get("tabs") or [])), None) if tab_id else None
+
+
 def terminal_text(tab_id):
     for window in rpc("debug.surfaces", {"text": True}).get("windows") or []:
         for pane in window.get("panes") or []:
@@ -1282,14 +1288,14 @@ def host_terminal_made(cid, why, make, prepare=None):
     typed = extra.pop("typed", None)  # T10: the command must show in the host terminal it made
     if typed and new_tab.get("id"):
         # The text is read from the pane's shown tab (`terminal_text`): show the new one first.
-        extra["selected_after_make"] = next((p.get("selected_tab") for sc in (workspaces().get(ws) or {}).get("screens") or []
-                                             for p in sc.get("panes") or [] if p.get("id") == new_tab.get("pane")), None)
+        extra["selected_after_make"] = selected_tab_of(new_tab["id"])
         act("tab.focus", target={"kind": "tab", "id": new_tab["id"]})
     text = wait(lambda: (lambda t: t if typed in t else None)(terminal_text(new_tab.get("id"))), f"{cid}'s typed command", 20) if typed else None
     if typed:
         extra["terminal_text"] = (text or terminal_text(new_tab.get("id")))[-300:]
     check("terminal", cid, new_tab.get("kind") == "remote-terminal" and bool(row.get("session_id")) and ref.get("session") == row.get("session_id")
-          and bool(shells_after - shells_before) and local_terminals() == local_before and (not typed or bool(text)),
+          and bool(shells_after - shells_before) and local_terminals() == local_before
+          and (not typed or (bool(text) and extra.get("selected_after_make") == new_tab.get("id"))),
           host_tab=remote_tab, host_tab_selected=selected, made=made, new_tab=new_tab, reference=ref, host_session=row.get("session_id"),
           new_host_shells=sorted(shells_after - shells_before)[:4], new_local_terminals=sorted(set(local_terminals()) - set(local_before)), prepared=prepared, **extra)
 
@@ -1335,17 +1341,22 @@ def d3_page_pick():
         wait(lambda: new_browsers() or None, "T9's browser tab", 30)
         tab = wait(lambda: next((t for t in new_browsers() if "d3=page-pick" in str(t.get("url"))), None), "T9's browser tab at the typed address", 15) \
             or next(iter(new_browsers()), {})
+        shown = selected_tab_of(tab.get("id"))  # the person sees the new tab: it is its pane's selected tab
         if tab.get("id"):
             act("tab.focus", target={"kind": "tab", "id": tab["id"]})
         page = wait(lambda: (lambda s: s if "cmux proxy demo" in s or "DECOY" in s else None)(page_text(tab.get("id"))), "T9's page", 30) or ""
-        eval_reply = rpc("browser.page.eval", {"tab": tab.get("id"), "script": "location.href"}) if tab.get("id") else None
-        hops, by_daemon = daemon_hops(mark, "/")
+        eval_reply = rpc("browser.page.eval", {"tab": tab.get("id"), "script": "JSON.stringify({href: location.href, ready: document.readyState, "
+                         "title: document.title, body: document.body ? document.body.innerText.length : null, html: document.documentElement.outerHTML.slice(0, 200)})"}) if tab.get("id") else None
+        if "cmux proxy demo" not in page:
+            eval_reply = {"page_state": eval_reply, "snapshot": rpc("debug.window_snapshot", {"path": os.path.join(opts.out, "t9-page.png")})}
+        hops, by_daemon = daemon_hops(mark, "/?d3=page-pick")
         decoy_new = gets(S["decoy_log"])[decoy_before:]
         where = pane_origin(tab.get("pane"), tab.get("id"))
-        check("terminal", "T9", "cmux proxy demo" in page and "DECOY" not in page and by_daemon and not decoy_new,
-              host_tab=remote_tab, host_tab_selected=selected, page_tab=page_tab, classic_page=classic, kind_click=kind, field_click=focus, key_errors=typed[:3], browser_tab=tab, page=page[:160],
+        made = new_browsers()
+        check("terminal", "T9", "cmux proxy demo" in page and "DECOY" not in page and by_daemon and not decoy_new and len(made) == 1
+              and shown == tab.get("id"), selected_before_focus=shown, host_tab=remote_tab, host_tab_selected=selected, page_tab=page_tab, classic_page=classic, kind_click=kind, field_click=focus, key_errors=typed[:3], browser_tab=tab, page=page[:160],
               hops=hops[-2:], decoy_gets=decoy_new[:3], origin=where.get("tabs"), href=eval_reply,
-              new_browser_tabs=[{k: t.get(k) for k in ("id", "url", "pane", "workspace")} for t in new_browsers()][:4],
+              new_browser_tabs=[{k: t.get(k) for k in ("id", "url", "pane", "workspace")} for t in made][:4],
               field=chat("query", tab=page_tab["id"], selector=".nt-field, .acpmux-newtab-field").get("elements"))
 
 
