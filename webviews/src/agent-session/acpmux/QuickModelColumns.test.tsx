@@ -2911,3 +2911,67 @@ test("running model keeps its catalog reasoning levels when the session has not 
   await click(highRow);
   expect(calls.efforts).toEqual(["high"]);
 });
+
+// Leo, 2026-12-11: "Apparently Austin ran into this bug where he couldn't switch accounts? When
+// clicking in the model picker". One email can be two accounts (a personal plan and a Team org).
+const otherAccountRows = () =>
+  [...accountsPanel()!.querySelectorAll<HTMLElement>(".acpmux-cols-acct-row:not([data-current])")].filter((row) =>
+    row.textContent?.toLowerCase().includes("austin@cmux.dev"),
+  );
+
+test("one email in a personal and a Team org lists two rows, and picking the other switches to it", async () => {
+  const calls = await openMenu([claude, codex], "medium", undefined, {
+    family: "claude",
+    accounts: {
+      family: "claude",
+      active: "personal",
+      scope: "chat",
+      accounts: [
+        { id: "personal", name: "Claude 2", kind: "direct-subscription", email: "austin@cmux.dev", plan: "max" },
+        { id: "team", name: "Claude 3", kind: "direct-subscription", email: "austin@cmux.dev", plan: "team" },
+      ],
+    },
+  });
+  await openCard();
+  expect(accountsPanel()!.querySelectorAll(".acpmux-cols-acct-row[data-current]")).toHaveLength(1);
+  const other = otherAccountRows();
+  expect(other).toHaveLength(1);
+  await click(other[0]!);
+  await settle();
+  expect(calls.routes).toEqual(["team"]);
+});
+
+test("one email in two orgs of one plan (acpmux's accountKey) stays two accounts, and the other one switches", async () => {
+  const calls = await openMenu([claude, codex], "medium", undefined, {
+    family: "claude",
+    accounts: {
+      family: "claude",
+      active: "org-a",
+      scope: "chat",
+      accounts: [
+        {
+          id: "org-a",
+          name: "Claude 2",
+          kind: "direct-subscription",
+          email: "austin@cmux.dev",
+          plan: "team",
+          accountKey: "austin@cmux.dev/org-a",
+        },
+        {
+          id: "org-b",
+          name: "Claude 3",
+          kind: "direct-subscription",
+          email: "Austin@cmux.dev",
+          plan: "team",
+          accountKey: "austin@cmux.dev/org-b",
+        },
+      ],
+    },
+  });
+  await openCard();
+  const other = otherAccountRows();
+  expect(other).toHaveLength(1);
+  await click(other[0]!);
+  await settle();
+  expect(calls.routes).toEqual(["org-b"]);
+});
