@@ -25,12 +25,15 @@ import { handleCloudAbandonedClear } from "./cloud-admin.ts"
 import { handleTeamVmAdmin } from "./team-vm-admin.ts"
 import { handleTeamVmExport } from "./team-vm-export-route.ts"
 import { signInRules, ssoGate, versionRefusal } from "./policy-gate.ts"
+import { ClientCensusDO, floorRefusal, handleClientCensus, noteClient } from "./client-census.ts"
 import type { PresenceKeyBody } from "./user-do.ts"
 import { handlePairBegin, handlePairWait } from "./pair-routes.ts"
 import { handlePairInviteWait } from "./pair-invite-routes.ts"
-import { handleSsoCallback, handleSsoRedeem, handleSsoStart } from "./sso-routes.ts"
+import { handleSsoCallback, handleSsoRedeem, handleSsoSamlAcs, handleSsoSamlMetadata, handleSsoStart } from "./sso-routes.ts"
+import { AUTH_HANDOFFS_PATH, AUTH_HANDOFFS_REDEEM_PATH, handleAuthHandoffMint, handleAuthHandoffRedeem } from "./auth-handoff-routes.ts"
 import { CI_SESSION_PATH, handleCiSession } from "./ci-session.ts"
 import { sweepDeps, sweepFeedText } from "./feed-sweep.ts"
+import { GITHUB_AUTHORIZE_PATH, handleGithubAuthorize } from "./integrations/github-authorize-route.ts"
 import { GITHUB_TOKEN_PATH, handleGithubToken } from "./integrations/github-token-route.ts"
 import { isCloudPath, platformForward } from "./platform-forward.ts"
 
@@ -38,10 +41,15 @@ export { AccountIndexDO } from "./account-index-do.ts"
 // Named entrypoint for service bindings only (the platform Worker's environment setups); no HTTP route reaches it.
 export { PlatformChief } from "./platform-chief.ts"
 export { AgentGateway } from "./agent-gateway.ts"
+// Named entrypoint for cmux-platform's joined-machine GitHub token route only (integrations/machine-github.ts).
+export { MachineGitHub } from "./integrations/machine-github.ts"
+// Named entrypoint for cmux-platform's edge machine sign-in only (machine-edge-signin.ts): a vm bearer without the install key.
+export { MachineEdgeSignin } from "./machine-edge-signin.ts"
 export { ModelKeys } from "./model-keys.ts"
 export { HandoffDO } from "./handoffs/handoff-do.ts"
 export { HandoffIndexDO } from "./handoffs/index-do.ts"
 import { handleHandoffs, HANDOFFS_PATH } from "./handoffs/routes.ts"
+export { AutoSessionDO, AutoSessionIndexDO, CloudDO, TrajectoryDO } from "./cloud-do-retired.ts"
 export { AddressDO } from "./address-do.ts"
 export { ConversationDO } from "./conversation-do.ts"
 export { MuxDO } from "./mux-do.ts"
@@ -49,6 +57,7 @@ export { ChiefBrainDO } from "./chief-brain/brain-do.ts"
 export { OpencodeBrainDO } from "./chief-brain-opencode/brain-do.ts"
 export { ChiefDurableDO } from "./chief-durable/durable-do.ts"
 import { CHIEF_BRAIN_PATH, handleChiefBrain } from "./chief-brain/routes.ts"
+import { LOCAL_CHIEF_COMPUTER_PATH, handleLocalChiefComputer } from "./chief-brain/local-computer-routes.ts"
 import { GATEWAY_PATH, handleModelGateway } from "./model-gateway/http.ts"
 import { FAULT_PATH, handleFault } from "./chief-fault.ts"
 import { CC_NOTES_PATH, handleCcNotes } from "./chief-brain-cc/routes.ts"
@@ -61,8 +70,6 @@ export { HandDO } from "./hand-do.ts"
 import { HAND_PATH, handleHands } from "./hand-routes.ts"
 export { TeamVmDO } from "./team-vm-do.ts"
 export { WireTicketDO } from "./wire-ticket.ts"
-export { TrajectoryDO } from "./cloud-trajectory-store.ts"
-export { CloudDO } from "./cloud-do-retired.ts"
 import { BILLING_LEVELS_PATH, BILLING_SYNC_PATH, handleBillingLevels, handleBillingSync } from "./billing-levels.ts"
 import { BILLING_TEAM_MODE_PATH, handleBillingTeamMode } from "./billing-team-mode.ts"
 import { CREDITS_ADMIN_PATH, handleCreditsAdmin } from "./credits-admin.ts"
@@ -81,6 +88,7 @@ export { UserDO } from "./user-do.ts"
 export { UsageMeterDO } from "./usage-meter-do.ts"
 export { SpendGuardDO } from "./inference/spend-guard-do.ts"
 export { ModelCatalogDO } from "./models-catalog/catalog-do.ts"
+export { ClientCensusDO }
 export { FreeDeviceDO } from "./inference/free-device-do.ts"
 
 /** The SSO gate could not reach a TeamDO or UserDO: retryable, never a 500 (cx-44j.51). */
@@ -116,7 +124,9 @@ const wire = async (request: Request, env: Env, spent: SpentTicket | undefined, 
   }
   // The Stack session id and the install's email domain serve only this gate; owners never receive them.
   const { stack_session: _session, email_domain: _domain, ...authed } = gate.principal
-  const refused = gate.refusal ?? versionRefusal(request.headers.get("x-cmux-client-version"), rules)
+  const clientVersion = request.headers.get("x-cmux-client-version")
+  const refused = gate.refusal ?? versionRefusal(clientVersion, rules) ?? floorRefusal(env, clientVersion)
+  noteClient(env, "connect", authenticated.install_kind ?? authenticated.kind, clientVersion, refused?.code === "client.too_old")
   if (refused) return Response.json({ error: refused }, { status: 403 })
   // TeamDO and FeedDO cannot see UserDO's revocations; resolve the grant first (UserDO checks its own installs).
   // In a shared team, a role without team.resources (guest, billing) opens no owner's socket but TeamDO's, which checks by grant (review P2-2).
@@ -205,7 +215,7 @@ const PROJECTION_COMPARE_FULL_CRON = "7 * * * *"
 
 export default {
   async fetch(request: Request, raw: RawEnv, ctx: ExecutionContext): Promise<Response> {
-    // The request's build space (build-space.ts): every object it reaches is that space's. Production ignores it.
+    // The request's build space (build-space.ts): every object it reaches is that space's. Production refuses a dev space.
     const space = spaceOf(request, raw)
     if (!space.ok) return space.response
     const env = spacedEnv(raw, space.space)
@@ -235,10 +245,13 @@ export default {
     if (HAND_PATH.test(url.pathname)) return handleHands(request, env, url.pathname)
     // The model gateway over HTTP (model-gateway/http.ts): run tokens and chief tokens, Anthropic Messages in, events out.
     if (GATEWAY_PATH.test(url.pathname)) return handleModelGateway(request, env, ctx)
+    // The computer of a Chief that runs on its owner's Mac (chief-brain/local-computer-routes.ts), keyed by the session's user.
+    const localComputer = url.pathname.match(LOCAL_CHIEF_COMPUTER_PATH)
+    if (localComputer) return handleLocalChiefComputer(request, env, localComputer[1]!, localComputer[2])
     // A chief's Durable Object brain (chief-brain/routes.ts): its owner's settings, and runs for conversation members.
     const chiefBrain = url.pathname.match(CHIEF_BRAIN_PATH)
     // A Chief that runs the opencode brain (chief-brain-opencode/) keeps its runs there.
-    const chiefBrainPath = chiefBrain?.[2]?.startsWith("machine-login") ? "machine-login" : chiefBrain?.[2] === "brain" || chiefBrain?.[2] === "github" || chiefBrain?.[2] === "memory" || chiefBrain?.[2] === "peer" ? chiefBrain[2] : "runs"
+    const chiefBrainPath = chiefBrain?.[2]?.startsWith("machine-login") ? "machine-login" : chiefBrain?.[2] === "brain" || chiefBrain?.[2] === "github" || chiefBrain?.[2] === "memory" || chiefBrain?.[2] === "peer" || chiefBrain?.[2]?.startsWith("computer") ? chiefBrain[2] : "runs"
     if (chiefBrain && chiefBrainPath === "runs" && (opencodeOn(env) || durableOn(env))) return handleOpencodeRuns(request, env, chiefBrain[1]!, chiefBrain[3], () => handleChiefBrain(request, env, chiefBrain[1]!, "runs", chiefBrain[3]))
     if (chiefBrain) return handleChiefBrain(request, env, chiefBrain[1]!, chiefBrainPath, chiefBrain[3])
     const fault = url.pathname.match(FAULT_PATH)
@@ -259,6 +272,7 @@ export default {
     const card = url.pathname.match(/^\/v1\/invites\/card\/([dg][0-9A-HJKMNP-TV-Z]{26})$/)
     if (card && request.method === "GET") return handleInviteCard(env, card[1]!)
     if (url.pathname === "/v1/invites/preview") return handleInvitePreview(request, env)
+    if (url.pathname === "/v1/clients/census") return handleClientCensus(env, request)
     // Cloud work mode's hand-offs (handoffs/routes.ts): the owner's sessions on cloud machines, and their machines' reports.
     const handoff = url.pathname.match(HANDOFFS_PATH)
     if (handoff) return handleHandoffs(request, env, handoff)
@@ -266,6 +280,10 @@ export default {
     if (url.pathname.startsWith("/v1/inference/")) return inference(url.pathname, request, env, ctx)
     // The live model catalog (models-catalog/route.ts): public reads, internal publish and kill switch.
     if (url.pathname.startsWith("/v1/models/") || url.pathname.startsWith("/internal/v1/models/")) return (await import("./models-catalog/route.ts")).handleModelsCatalog(env, request, url.pathname)
+    // cmux-next feature flags (feature-flags/route.ts): edge evaluation, PostHog exposure bridge, and PlanetScale admin API.
+    if (url.pathname.startsWith("/v1/flags/") || url.pathname === "/internal/v1/flags" || url.pathname.startsWith("/internal/v1/flags/")) {
+      return (await import("./feature-flags/route.ts")).handleFeatureFlags(env, request, url.pathname, ctx)
+    }
     // Home attachments (home-attachments.ts): intent, commit and URL mint need a bearer; the slot and the signed URL are the credential.
     if (url.pathname === "/v1/home/attachments/intent" && request.method === "POST") return handleAttachmentIntent(request, env)
     if (url.pathname === "/v1/home/attachments/commit" && request.method === "POST") return handleAttachmentCommit(request, env)
@@ -321,10 +339,19 @@ export default {
     const ssoCallbackPath = url.pathname.match(/^\/v1\/sso\/callback\/([^/]+)$/)
     if (ssoCallbackPath) return handleSsoCallback(request, env, ssoCallbackPath[1]!)
     if (url.pathname === "/v1/sso/redeem") return handleSsoRedeem(request, env)
+    const samlAcs = url.pathname.match(/^\/v1\/sso\/saml\/acs\/([^/]+)$/)
+    if (samlAcs) return handleSsoSamlAcs(request, env, samlAcs[1]!)
+    const samlMetadata = url.pathname.match(/^\/v1\/sso\/saml\/metadata\/([^/]+)\/([^/]+)$/)
+    if (samlMetadata) return handleSsoSamlMetadata(request, env, samlMetadata[1]!, samlMetadata[2]!)
+    // Sign-in hand-off to another device of the same person (auth-handoff.ts): each route checks its own credential.
+    if (url.pathname === AUTH_HANDOFFS_PATH) return handleAuthHandoffMint(request, env)
+    if (url.pathname === AUTH_HANDOFFS_REDEEM_PATH) return handleAuthHandoffRedeem(request, env)
     // A GitHub Actions job signs in as its one test account by OIDC token (ci-session.ts): no stored password.
     if (url.pathname === CI_SESSION_PATH) return handleCiSession(request, env)
     // Google push receivers: staging and development only until the backend lead reviews them for production.
     if (env.ENVIRONMENT !== "production" && url.pathname === "/v1/hooks/google/pubsub") return handleGooglePubsub(request, env)
+    // GitHub came back from an existing installation with no code: on to its authorize page (integrations/github-authorize-route.ts).
+    if (url.pathname === GITHUB_AUTHORIZE_PATH) return handleGithubAuthorize(request, env)
     // GitHub installation tokens for git and gh (integrations/github-token-route.ts): bearer only, never the op path.
     const ghToken = url.pathname.match(GITHUB_TOKEN_PATH)
     if (ghToken) return handleGithubToken(request, env, ghToken[1]!)

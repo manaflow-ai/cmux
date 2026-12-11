@@ -1,5 +1,6 @@
 import SwiftUI
 import CmuxNextDesign
+import CmuxNextCompat
 
 /// The New and Edit form, in the detail pane where the automation shows (no sheet): name, what it
 /// does, when, where, and a time limit. Problems show under their field once the person tried to
@@ -13,6 +14,7 @@ struct AutomationFormView: View {
     @FocusState private var nameFocused: Bool
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         if let draft = page.draft {
             let binding = Binding<AutomationDraft>(get: { page.draft ?? draft }, set: { page.draft = $0 })
             let problems = tried ? Set(draft.problems) : []
@@ -22,7 +24,7 @@ struct AutomationFormView: View {
 
                 field(strings.formName, problem: problems.contains(.nameMissing) ? strings.problemName : nil) {
                     TextField(strings.formName, text: binding.name).labelsHidden().textFieldStyle(.roundedBorder)
-                        .focused($nameFocused).onSubmit(save)
+                        .focusEffectDisabled().focused($nameFocused).onSubmit(save)
                 }
 
                 field(strings.formWhatToDo, problem: problems.contains(.taskMissing) ? strings.problemTask : nil) {
@@ -64,7 +66,7 @@ struct AutomationFormView: View {
                     HStack(alignment: .top, spacing: 16) {
                         field(strings.formFolder, problem: nil) {
                             TextField(strings.formFolderPlaceholder, text: binding.folder).labelsHidden()
-                                .textFieldStyle(.roundedBorder).frame(minWidth: 220).onSubmit(save)
+                                .textFieldStyle(.roundedBorder).focusEffectDisabled().frame(minWidth: 220).onSubmit(save)
                         }
                         field(strings.formTimeout, problem: nil) {
                             Stepper(value: binding.timeoutMinutes, in: 1...1440) {
@@ -114,6 +116,7 @@ private struct ScheduleEditor: View {
     let palette: AutomationsPalette
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         VStack(alignment: .leading, spacing: 6) {
             Picker(strings.formWhen, selection: kind) {
                 if schedule == .unchanged { Text(strings.scheduleUnchanged).tag(AutomationDraft.Schedule.Kind?.none) }
@@ -142,7 +145,8 @@ private struct ScheduleEditor: View {
                 }
             case let .cron(expr):
                 TextField("0 9 * * 1-5", text: Binding(get: { expr }, set: { schedule = .cron($0) }))
-                    .labelsHidden().textFieldStyle(.roundedBorder).font(Font(Typography.system(.monospaced, size: TypeScale.body))).frame(width: 200)
+                    .labelsHidden().textFieldStyle(.roundedBorder).focusEffectDisabled()
+                    .font(Font(Typography.system(.monospaced, size: TypeScale.body))).frame(width: 200)
                 Text(strings.cronHelp).font(palette.caption).foregroundStyle(palette.tertiary)
             case .manual, .hourly, .unchanged:
                 EmptyView()

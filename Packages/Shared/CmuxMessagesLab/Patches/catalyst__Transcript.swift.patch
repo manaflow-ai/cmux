@@ -231,20 +231,25 @@
              } else if showingThisRow {
                  // The same row is on screen with its previous bitmap and its spec changed: a new
                  // width (live resize, the sidebar divider: every visible row at once) or a palette
-@@ -923,7 +1010,11 @@
-             RowBitmaps.shared.request(want, scale: renderScale) { [weak self, scale = renderScale] img in
+@@ -920,10 +1007,15 @@
+             if !queued {
+             RowBitmaps.shared.want(want)
+             pendingWant = want
+-            RowBitmaps.shared.request(want, scale: renderScale) { [weak self, scale = renderScale] img in
++            RowBitmaps.shared.request(want, scale: renderScale) { [weak self, scale = renderScale, palette = Fixture.paletteGeneration] img in
                  if self?.pendingWant == want { self?.dropWant() }
                  // A bitmap of the scale the cell had at the request (a scale change since: its own request follows).
 -                guard let self, self.spec == want, self.renderScale == scale else { return }
++                // cmux: and of its palette: one asked before a theme change can land after the new one's.
 +                // cmux: a streaming bubble's earlier text that lands after a newer one was asked for still shows
 +                // (top at the row's top, its own size): under a fast stream every text is followed by a newer one.
-+                guard let self, self.renderScale == scale,
++                guard let self, self.renderScale == scale, self.palette == palette,
 +                      self.spec == want || (self.spec?.key == want.key && RowCell.streamDrawsOffMain(want)
 +                                            && self.drawn.map { $0.spec != want } ?? true) else { return }
                  CATransaction.begin(); CATransaction.setDisableActions(true)
                  Reclaimer.release(self.bitmap.contents)
                  MediaPlaceholder.clear(self.bitmap)
-@@ -996,6 +1087,8 @@
+@@ -996,6 +1088,8 @@
          let t0 = CACurrentMediaTime()
          // Each row at its cell's scale (two window views at two scales can share a pass).
          let specs = q.map(\.1), scales = q.map(\.3)
@@ -253,7 +258,7 @@
          var images = [CGImage?](repeating: nil, count: specs.count)
          // Per row: its drawing time on its worker (ms), for the display change's evidence.
          var rowMs = [Double](repeating: 0, count: specs.count)
-@@ -1004,13 +1097,18 @@
+@@ -1004,13 +1098,18 @@
              DispatchQueue.concurrentPerform(iterations: specs.count) { i in
                  // checked reads and writes (crash ratchet)
                  let r0 = CACurrentMediaTime()
@@ -274,7 +279,7 @@
          let t2 = CACurrentMediaTime()
          if displayPass || DisplayTiming.flushOpen {
              DisplayTiming.note("flush.draw", (t1 - t0) * 1000)
-@@ -1071,6 +1169,13 @@
+@@ -1071,6 +1170,13 @@
      private func setTyping(_ on: Bool, _ spec: RowSpec) {
          typingContainer.isHidden = !on
          typingDiscs.forEach { $0.isHidden = !on }
@@ -288,7 +293,7 @@
          // The typing bubble fades in on the row's content (bubble, dots and discs as one layer group: the
          // large disc overlaps the bubble). Other rows keep the layer's own setting.
          contentView.layer.allowsGroupOpacity = on || contentGroupOpacity
-@@ -1133,7 +1238,7 @@
+@@ -1133,7 +1239,7 @@
      private func snapTyping() {
  #if !os(iOS) || targetEnvironment(macCatalyst)
          guard case .typing? = spec?.kind else { return }
@@ -297,7 +302,7 @@
          // In the row's content, which snapRow already moved by rowSnap.
          let top = windowY + rowSnap.y + RowDraw.typingBubble.minY, left = layer.frame.minX + rowSnap.x + RowDraw.typingBubble.minX
          guard top.isFinite, left.isFinite else { return }
-@@ -1197,8 +1302,11 @@
+@@ -1197,8 +1303,11 @@
          box.position = CGPoint(x: c.x - 20 + box.anchorPoint.x * size.width, y: c.y - 20 + box.anchorPoint.y * size.height)
          box.contentsScale = renderScale
          badgeTop = c.y - 20
@@ -311,7 +316,7 @@
          RowCell.placeFill(fill, windowTop: contentWindowY + badgeTop, width: size.width, span: fillSpan, reachBelow: fillReachBelow)
          if let holder = fill.superlayer, let mask = holder.mask as? CAShapeLayer {
              holder.frame = CGRect(origin: .zero, size: size)
-@@ -1224,11 +1332,14 @@
+@@ -1224,11 +1333,14 @@
  
      /// Messages' pop of my new tapback (macOS 27, lossless tapback-menu-heart-take1, times from
      /// our react commit, which Messages' rows follow 90 ms later): the badge grows from a dot at
@@ -331,7 +336,7 @@
      private static func pop(box: CALayer, glyph: CALayer, begin: CFTimeInterval) {
          func keyframes(_ f: (Double) -> Double, until end: Double) -> CAKeyframeAnimation {
              let n = CrashGuard.int(end * 240, in: 0...14_400) // at most 60 s of keyframes; never a negative range
-@@ -1357,6 +1468,7 @@
+@@ -1357,6 +1469,7 @@
      /// layer tree (o: the window view's origin there, k: the window's length of one view point along the axis, +1 or
      /// -1 when not scaled), rounded at `scale`. A tie (exactly half a pixel off) rounds up in the window, the same in
      /// every pass.
@@ -339,7 +344,7 @@
      static func snap(_ v: CGFloat, _ o: CGFloat, _ k: CGFloat, scale s: CGFloat) -> CGFloat {
          guard abs(k) > 1e-6 else { return 0 }
          let r = o + k * v
-@@ -1386,7 +1498,7 @@
+@@ -1386,7 +1499,7 @@
          case let .label(_, outgoing, _), let .replies(_, _, outgoing): return outgoing
          case .receipt: return true
          case let .threadPreview(pv): return pv.outgoing
@@ -348,7 +353,7 @@
          }
      }
      /// The x (view pt) of the row's anchored side for a cell at `frame` (snapRow, the send morph's landing place): the
-@@ -1402,7 +1514,7 @@
+@@ -1402,7 +1515,7 @@
      /// Moves the content to the snapped place; true when the snap changed.
      @discardableResult private func snapRow() -> Bool {
  #if !os(iOS) || targetEnvironment(macCatalyst)
@@ -357,7 +362,7 @@
          let x = RowCell.anchorX(spec, layer.frame)
          guard windowY.isFinite, x.isFinite else { return false }
          let d = CGPoint(x: RowCell.snap(x, windowPlace.origin.x, windowPlace.axis.x, scale: s),
-@@ -1451,6 +1563,16 @@
+@@ -1451,6 +1564,16 @@
          clipTypingBody(Springs.typingBreathBody, about: Springs.typingBreathAnchor, begin: c.beginTime - Springs.typingBreathBody.start)
      }
  
@@ -374,32 +379,152 @@
      /// Window y of the cell's top: the outgoing fill shades with it.
      var windowY: CGFloat = 0 {
          didSet {
-@@ -1471,10 +1593,12 @@
-     /// down to this bubble: an arc that hangs from the root and a vertical
-     /// stroke whose bottom stays 8.5 pt above this bubble. When the two rows
-     /// move apart, the arc and the stroke's height animate (no path animation).
+@@ -1467,14 +1590,17 @@
+         }
+     }
+ 
+-    /// Thread connector from the root's vertical center (cell coordinates)
+-    /// down to this bubble: an arc that hangs from the root and a vertical
+-    /// stroke whose bottom stays 8.5 pt above this bubble. When the two rows
+-    /// move apart, the arc and the stroke's height animate (no path animation).
 -    private var connectorState: (CGFloat?, CGFloat, Bool, CGFloat)?
-+    private var connectorState: (CGFloat?, CGFloat, Bool, CGFloat, CGFloat)?
-     func setConnector(top: CGFloat?, bottom: CGFloat, mirrored: Bool) {
+-    func setConnector(top: CGFloat?, bottom: CGFloat, mirrored: Bool) {
 -        let state = (top, bottom, mirrored, spec?.width ?? 0)
 -        if let c = connectorState, c.0 == state.0, c.1 == state.1, c.2 == state.2, c.3 == state.3 { return }
++    /// Thread connector from the root (cell coordinates) down to this bubble:
++    /// - `.topLeft`: top-left elbow (`┌`) from root center + vertical stem ending 8.5 pt above this incoming bubble.
++    /// - `.topLeftLoop`: top-left elbow + Apple Messages' loop-de-loop on the stem when continuing an outgoing-root thread past an outgoing reply.
++    /// - `.verticalLoop`: straight vertical stem + loop-de-loop from under an incoming root/quote past an outgoing reply to this incoming bubble.
++    /// - `.bottomLeft`: bottom-left elbow (`└`) dropping from under an incoming root/quote and curving right at this outgoing bubble's center.
++    private var connectorState: (CGFloat?, CGFloat, PartRow.ConnectorStyle, CGFloat?, CGFloat, CGFloat)?
++    func setConnector(top: CGFloat?, bottom: CGFloat, style: PartRow.ConnectorStyle = .topLeft, loopY: CGFloat? = nil) {
 +        // cmux: a group chat's incoming reply sits right of the avatar column; its connector moves with it.
-+        let indent: CGFloat = { if !mirrored, case let .part(p)? = spec?.kind { return p.cmuxIndent }; return 0 }()
-+        let state = (top, bottom, mirrored, spec?.width ?? 0, indent)
-+        if let c = connectorState, c.0 == state.0, c.1 == state.1, c.2 == state.2, c.3 == state.3, c.4 == state.4 { return }
++        let indent: CGFloat = { if style != .bottomLeft, case let .part(p)? = spec?.kind { return p.cmuxIndent }; return 0 }()
++        let state = (top, bottom, style, loopY, spec?.width ?? 0, indent)
++        if let c = connectorState, c.0 == state.0, c.1 == state.1, c.2 == state.2, c.3 == state.3, c.4 == state.4, c.5 == state.5 { return }
          connectorState = state
          CATransaction.begin(); CATransaction.setDisableActions(true)
          defer { CATransaction.commit() }
-@@ -1487,7 +1611,7 @@
+@@ -1487,26 +1613,100 @@
              contentView.layer.insertSublayer(connector, at: 0)
              contentView.layer.insertSublayer(connectorLine, at: 1)
          }
 -        let r: CGFloat = 19, x: CGFloat = 34.25, endX: CGFloat = 63
+-        let cx = x + r, cy = top + r
+-        let w = spec?.width ?? 628
 +        let r: CGFloat = 19, x: CGFloat = 34.25 + indent, endX: CGFloat = 63 + indent // cmux: + indent
-         let cx = x + r, cy = top + r
-         let w = spec?.width ?? 628
          let p = UIBezierPath()
-@@ -1566,6 +1690,8 @@
+-        p.move(to: CGPoint(x: endX, y: top))
+-        p.addLine(to: CGPoint(x: cx, y: top))
+-        if bottom >= cy {
+-            p.addArc(withCenter: CGPoint(x: cx, y: cy), radius: r, startAngle: -.pi / 2, endAngle: .pi, clockwise: false)
+-        } else {
+-            let ang = CGFloat.pi - asin(max(-1, (bottom - cy) / r))
+-            p.addArc(withCenter: CGPoint(x: cx, y: cy), radius: r, startAngle: -.pi / 2, endAngle: ang, clockwise: false)
++        func addLoop(at ly: CGFloat) {
++            p.addLine(to: CGPoint(x: x, y: ly - 12.5))
++            p.addCurve(to: CGPoint(x: x + 8.2, y: ly + 5.2),
++                       controlPoint1: CGPoint(x: x, y: ly - 5.5),
++                       controlPoint2: CGPoint(x: x + 2.0, y: ly + 5.2))
++            p.addCurve(to: CGPoint(x: x + 13.7, y: ly),
++                       controlPoint1: CGPoint(x: x + 11.4, y: ly + 5.2),
++                       controlPoint2: CGPoint(x: x + 13.7, y: ly + 3.0))
++            p.addCurve(to: CGPoint(x: x + 8.2, y: ly - 5.2),
++                       controlPoint1: CGPoint(x: x + 13.7, y: ly - 3.0),
++                       controlPoint2: CGPoint(x: x + 11.4, y: ly - 5.2))
++            p.addCurve(to: CGPoint(x: x, y: ly + 12.5),
++                       controlPoint1: CGPoint(x: x + 2.0, y: ly - 5.2),
++                       controlPoint2: CGPoint(x: x, y: ly + 5.5))
+         }
+-        if mirrored { p.apply(CGAffineTransform(translationX: w, y: 0).scaledBy(x: -1, y: 1)) }
+-        connector.frame = bounds
+-        connector.path = p.cgPath
+-        let h = max(0, bottom - cy)
+-        connectorHeight = h
+-        connectorLine.isHidden = h <= 0
+-        connectorLine.bounds = CGRect(x: 0, y: 0, width: 2.6, height: h + 1.3)
+-        connectorLine.position = CGPoint(x: mirrored ? w - x : x, y: bottom + 1.3)
++        switch style {
++        case .topLeft:
++            let cx = x + r, cy = top + r
++            p.move(to: CGPoint(x: endX, y: top))
++            p.addLine(to: CGPoint(x: cx, y: top))
++            if bottom >= cy {
++                p.addArc(withCenter: CGPoint(x: cx, y: cy), radius: r, startAngle: -.pi / 2, endAngle: .pi, clockwise: false)
++            } else {
++                let ang = CGFloat.pi - asin(max(-1, (bottom - cy) / r))
++                p.addArc(withCenter: CGPoint(x: cx, y: cy), radius: r, startAngle: -.pi / 2, endAngle: ang, clockwise: false)
++            }
++            connector.frame = bounds
++            connector.path = p.cgPath
++            let h = max(0, bottom - cy)
++            connectorHeight = h
++            connectorLine.isHidden = h <= 0
++            connectorLine.bounds = CGRect(x: 0, y: 0, width: 2.6, height: h + 1.3)
++            connectorLine.position = CGPoint(x: x, y: bottom + 1.3)
++        case .topLeftLoop:
++            let cx = x + r, cy = top + r
++            p.move(to: CGPoint(x: endX, y: top))
++            p.addLine(to: CGPoint(x: cx, y: top))
++            if bottom - cy >= 28 {
++                p.addArc(withCenter: CGPoint(x: cx, y: cy), radius: r, startAngle: -.pi / 2, endAngle: .pi, clockwise: false)
++                // cmux (2026-12-08, macOS Messages 2x reference): symmetric loop on the right side of the stem,
++                // centered beside the intervening outgoing reply.
++                let ly = max(cy + 14, min(bottom - 14, loopY ?? (bottom - 16)))
++                addLoop(at: ly)
++                p.addLine(to: CGPoint(x: x, y: bottom))
++                connector.frame = bounds
++                connector.path = p.cgPath
++                connectorHeight = max(0, bottom - cy)
++                connectorLine.isHidden = true
++            } else {
++                if bottom >= cy {
++                    p.addArc(withCenter: CGPoint(x: cx, y: cy), radius: r, startAngle: -.pi / 2, endAngle: .pi, clockwise: false)
++                } else {
++                    let ang = CGFloat.pi - asin(max(-1, (bottom - cy) / r))
++                    p.addArc(withCenter: CGPoint(x: cx, y: cy), radius: r, startAngle: -.pi / 2, endAngle: ang, clockwise: false)
++                }
++                connector.frame = bounds
++                connector.path = p.cgPath
++                let h = max(0, bottom - cy)
++                connectorHeight = h
++                connectorLine.isHidden = h <= 0
++                connectorLine.bounds = CGRect(x: 0, y: 0, width: 2.6, height: h + 1.3)
++                connectorLine.position = CGPoint(x: x, y: bottom + 1.3)
++            }
++        case .verticalLoop:
++            // cmux (2026-12-08, macOS Messages 2x reference): straight vertical stem from under an incoming
++            // root/quote, looping beside the intervening outgoing reply down to the incoming reply below.
++            p.move(to: CGPoint(x: x, y: top))
++            if bottom - top >= 28 {
++                let ly = max(top + 14, min(bottom - 14, loopY ?? ((top + bottom) / 2)))
++                addLoop(at: ly)
++            }
++            p.addLine(to: CGPoint(x: x, y: bottom))
++            connector.frame = bounds
++            connector.path = p.cgPath
++            connectorHeight = max(0, bottom - top)
++            connectorLine.isHidden = true
++        case .bottomLeft:
++            let cx = x + r, cy = bottom - r
++            if cy >= top {
++                p.move(to: CGPoint(x: x, y: top))
++                p.addLine(to: CGPoint(x: x, y: cy))
++                p.addArc(withCenter: CGPoint(x: cx, y: cy), radius: r, startAngle: .pi, endAngle: .pi / 2, clockwise: false)
++            } else {
++                let startAng = CGFloat.pi - asin(max(-1, min(1, (top - cy) / r)))
++                p.addArc(withCenter: CGPoint(x: cx, y: cy), radius: r, startAngle: startAng, endAngle: .pi / 2, clockwise: false)
++            }
++            p.addLine(to: CGPoint(x: endX, y: bottom))
++            connector.frame = bounds
++            connector.path = p.cgPath
++            connectorHeight = max(0, cy - top)
++            connectorLine.isHidden = true
++        }
+     }
+ 
+     /// The previous receipt text, drawn so it can fade out over the new one. `cached`: the previous
+@@ -1566,6 +1766,8 @@
              a.isRemovedOnCompletion = false
              a.calculationMode = .linear
              if let p = Springs.typingStillPhase { a.speed = 0; a.timeOffset = p }
@@ -408,7 +533,7 @@
              hi.add(a, forKey: "dots")
          }
      }
-@@ -1576,6 +1702,8 @@
+@@ -1576,6 +1778,8 @@
      func startTypingBreath(insert: CFTimeInterval) {
  #if !os(iOS) || targetEnvironment(macCatalyst)
          guard Springs.typingStillPhase == nil else { return }
@@ -417,7 +542,7 @@
          let a = RowDraw.typingAnchor, b = Springs.typingBreathAnchor
          // The container scales about RowDraw.typingAnchor; the opposite offset of a scale e about it moves the
          // fixed point to b: e x (a - b).
-@@ -1610,8 +1738,10 @@
+@@ -1610,8 +1814,10 @@
          // 0 after snapTyping), read from the window's layer tree.
          let o = typingContainer.convert(CGPoint(x: r.minX, y: r.minY), to: nil)
          let o1 = typingContainer.convert(CGPoint(x: r.minX + 1, y: r.minY + 1), to: nil)
@@ -429,7 +554,7 @@
              guard g.isFinite, k.isFinite, abs(k) > 1e-6 else { return 0 }
              let f = (g - (g + 1e-6).rounded()) * (k < 0 ? -1 : 1)
              return abs(f) > 1e-6 ? f : 0
-@@ -1674,7 +1804,8 @@
+@@ -1674,7 +1880,8 @@
      /// The typing row should breathe but does not (macOS, not a still scene): its breathing was stopped or never started.
      var needsTypingBreath: Bool {
  #if !os(iOS) || targetEnvironment(macCatalyst)

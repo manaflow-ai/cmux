@@ -44,14 +44,36 @@
 //! and [`Command::process_group`] cover what the daemon's hooks did); a
 //! descriptor other than 0-2 reaches the child only through
 //! [`Command::inherit_fd`].
+//!
+//! [`Command::output_within`] and [`Command::status_within`] are the bounded calls: one
+//! bound for the whole call, the child's process group ended at it, and an error that names
+//! the program, so a hang is a bug report and never a stuck caller.
+//!
+//! [`Command::spawn_owned`] starts a child that dies with this process
+//! (even by SIGKILL) and with its handle, its descendants too; a
+//! [`ChildGroup`] gives the same to a `std` or `tokio` command, and a
+//! [`GroupTether`] to a child that leads a group of its own.
+//!
+//! [`pid`] answers whether a process runs, a zombie counted as exited: every
+//! liveness check in the cmux crates goes through it, never a bare `kill(pid, 0)`.
 
 mod child;
 mod command;
+#[cfg(unix)]
+mod exec;
+mod group;
+#[cfg(windows)]
+pub mod job;
+#[cfg(unix)]
+pub mod pid;
 #[cfg(target_vendor = "apple")]
 mod spawn_apple;
 mod stdio;
 
 pub use child::{Child, DROP_GRACE};
-pub use command::Command;
+pub use command::{Command, OUTPUT_DRAIN};
+#[cfg(unix)]
+pub use exec::exec_replace;
+pub use group::{ChildGroup, GRACE, GroupTether, OwnedChild};
 pub use std::process::{ExitStatus, Output};
 pub use stdio::Stdio;

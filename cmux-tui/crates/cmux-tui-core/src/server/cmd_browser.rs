@@ -41,7 +41,7 @@ pub(super) fn register_browser_provider(
     client: u64,
     request: BrowserProviderRequest,
 ) -> anyhow::Result<Value> {
-    if !mux.control_clients.is_unix(client) {
+    if !mux.control_clients().is_unix(client) {
         anyhow::bail!("browser provider registration requires a trusted local connection");
     }
     let hosting = browser_provider_hosting(request.hosting.as_deref())?;
@@ -58,14 +58,14 @@ pub(super) fn register_browser_provider(
 }
 
 pub(super) fn get_browser_provider(mux: &Arc<Mux>, client: u64) -> anyhow::Result<Value> {
-    if !mux.control_clients.is_unix(client) {
+    if !mux.control_clients().is_unix(client) {
         anyhow::bail!("browser provider discovery requires a trusted local connection");
     }
     Ok(browser_provider_json(mux.browser_provider_snapshot()))
 }
 
 pub(super) fn unregister_browser_provider(mux: &Arc<Mux>, client: u64) -> anyhow::Result<Value> {
-    if !mux.control_clients.is_unix(client) {
+    if !mux.control_clients().is_unix(client) {
         anyhow::bail!("browser provider registration requires a trusted local connection");
     }
     Ok(json!({"removed":mux.unregister_browser_provider(client)}))
@@ -146,7 +146,7 @@ fn handle_browser_frame_presented(
     surface: SurfaceId,
     frame_seq: u64,
 ) -> anyhow::Result<Value> {
-    if !mux.control_clients.supports_capability(client, GUARDED_BROWSER_POINTER_CAPABILITY) {
+    if !mux.control_clients().supports_capability(client, GUARDED_BROWSER_POINTER_CAPABILITY) {
         anyhow::bail!(
             "browser frame presentation requires client capability \
              {GUARDED_BROWSER_POINTER_CAPABILITY}"
@@ -154,7 +154,7 @@ fn handle_browser_frame_presented(
     }
     let surface = get_surface(mux, surface)?;
     require_browser(mux, &surface)?;
-    let owner = mux.control_clients.browser_pointer_owner(client)?;
+    let owner = mux.control_clients().browser_pointer_owner(client)?;
     let accepted = surface.browser_acknowledge_pointer_frame_from(owner, frame_seq);
     Ok(json!({ "accepted": accepted }))
 }

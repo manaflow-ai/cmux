@@ -1,5 +1,6 @@
 public import SwiftUI
 import CmuxNextDesign
+import CmuxNextCompat
 
 /// The Automations page (docs/automations-platonic-ideal.md section 8, option A;
 /// docs/automations-desktop-parity.md): a list grouped Needs you / Today / Later / Paused on the
@@ -19,6 +20,8 @@ public struct AutomationsPageView: View {
         /// Sign In beside "Sign in to cmux to see your Cloud automations" (the shared ``SignInButton``);
         /// nil shows the line alone.
         public var signIn: (@MainActor @Sendable () -> Void)?
+        /// What that Sign In signs in to ("Signs in to cmux.com"), the line beside it; nil shows none.
+        public var signInBackend: String?
         /// Opens a prompt run's agent chat (its session name, a title for it); nil hides Open chat.
         public var openChat: (@MainActor @Sendable (_ session: String, _ title: String) -> Void)?
 
@@ -26,13 +29,14 @@ public struct AutomationsPageView: View {
                     runNow: (@MainActor @Sendable (AutomationRow) -> Void)? = nil,
                     setEnabled: (@MainActor @Sendable (AutomationRow, Bool) -> Void)? = nil,
                     edit: (@MainActor @Sendable (AutomationRow) -> Void)? = nil,
-                    signIn: (@MainActor @Sendable () -> Void)? = nil,
+                    signIn: (@MainActor @Sendable () -> Void)? = nil, signInBackend: String? = nil,
                     openChat: (@MainActor @Sendable (_ session: String, _ title: String) -> Void)? = nil) {
             self.new = new
             self.runNow = runNow
             self.setEnabled = setEnabled
             self.edit = edit
             self.signIn = signIn
+            self.signInBackend = signInBackend
             self.openChat = openChat
         }
     }
@@ -60,6 +64,7 @@ public struct AutomationsPageView: View {
     private var canAct: Bool { page.cli != nil }
 
     public var body: some View {
+        let _ = LiveCodeTick.observe()
         VStack(spacing: 0) {
             header
             Divider().overlay(palette.separator)
@@ -142,6 +147,10 @@ public struct AutomationsPageView: View {
                     Text(strings.problem(target, code: code)).font(palette.caption).foregroundStyle(palette.attention)
                     if let signIn = Self.signIn(for: target, code: code, actions: actions) {
                         SignInButtonView { signIn() }.fixedSize()
+                        if let line = actions.signInBackend {
+                            Text(line).font(palette.caption).foregroundStyle(palette.secondary).lineLimit(1)
+                                .truncationMode(.middle).accessibilityIdentifier(SignInButton.backendLineIdentifier.rawValue)
+                        }
                     }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 4).frame(maxWidth: .infinity, alignment: .leading)
@@ -250,7 +259,7 @@ public struct AutomationsPageView: View {
                 if let reason = run.reason {
                     Text(strings.reason(reason)).font(palette.caption)
                         .foregroundStyle(run.result == .failed || run.result == .needsYou ? palette.danger : palette.secondary)
-                        .lineLimit(1).help(reason)
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 if let session = run.session, let openChat = actions.openChat {
