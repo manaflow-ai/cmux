@@ -127,14 +127,31 @@ class HelpersMatchBuildScripts(unittest.TestCase):
 
 
 class HelperExecution(unittest.TestCase):
+    @staticmethod
+    def _cargo(status: int) -> mock.Mock:
+        return mock.Mock(stdout=iter(["Finished\n"]), wait=mock.Mock(return_value=status))
+
     def test_runs_each_helper_and_returns_success(self) -> None:
-        with mock.patch.object(npb.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
-            self.assertEqual(npb.run_helpers(Path("/tmp/nightly-pr-build-test")), 0)
-        self.assertEqual(run.call_count, len(npb.HELPERS))
-        self.assertEqual(
-            {call.kwargs["cwd"] for call in run.call_args_list},
-            {Path("/tmp/nightly-pr-build-test") / helper["dir"] for helper in npb.HELPERS},
-        )
+        # The helpers run concurrently through Popen (cmux-infra#3924), each in its own Cargo workspace, with the
+        # release profile its Nightly build script sets.
+        with mock.patch.object(npb.subprocess, "Popen", side_effect=lambda *a, **k: self._cargo(0)) as popen:
+            self.assertEqual(npb.run_helpers(ROOT), 0)
+        self.assertEqual(popen.call_count, len(npb.HELPERS))
+        self.assertEqual({call.kwargs["cwd"] for call in popen.call_args_list},
+                         {ROOT / helper["dir"] for helper in npb.HELPERS})
+        by_dir = {call.kwargs["cwd"]: call for call in popen.call_args_list}
+        for helper in npb.HELPERS:
+            call = by_dir[ROOT / helper["dir"]]
+            self.assertEqual(call.args[0], ["cargo", "check", "--locked", "--release", *helper["args"]])
+            for name, value in helper["profile"].items():
+                self.assertEqual(call.kwargs["env"][name], value)
+
+    def test_one_failing_helper_fails_the_run_and_the_others_still_run(self) -> None:
+        failing = npb.HELPERS[0]["dir"]
+        with mock.patch.object(npb.subprocess, "Popen",
+                               side_effect=lambda *a, **k: self._cargo(101 if k["cwd"] == ROOT / failing else 0)) as popen:
+            self.assertEqual(npb.run_helpers(ROOT), 1)
+        self.assertEqual(popen.call_count, len(npb.HELPERS))
 
 
 class Route(unittest.TestCase):
@@ -191,7 +208,8 @@ class Route(unittest.TestCase):
         self.assertIn("hold_minutes: 30", coalesce)
         self.assertIn("vars.CI_NIGHTLY_PR_BUILD_COALESCE", coalesce)
         route = re.search(r"^  route:\n((?:    .*\n|\n)*?)(?=^  [a-z#])", text, re.M).group(1)
-        self.assertIn("needs: [coalesce]", route)
+        # The route waits for the coalesce window and for the ci-stable scripts/ci it lays (RFD 0284, #79189).
+        self.assertIn("needs: [ci-infra-overlay, coalesce]", route)
         self.assertIn("needs.coalesce.outputs.run != 'false'", route)
         self.assertIn("needs.coalesce.outputs.base", route)
         # A tip push builds and reports on its own sha; no step reads only the pull request's head.
