@@ -1113,15 +1113,93 @@ class RegistrySplitTests(unittest.TestCase):
             (root / "tests" / f"{name}.py").write_text("", encoding="utf-8")
         other_before = (root / registry.FRAGMENTS / "other.toml").read_text(encoding="utf-8")
 
+        ci_before = (root / registry.FRAGMENTS / "ci.toml").read_text(encoding="utf-8")
         self.assertEqual(validator.register_derivable(root, only={"tests/test_ci_beta.py"}), ["tests/test_ci_beta.py"])
 
-        ci = (root / registry.FRAGMENTS / "ci.toml").read_text(encoding="utf-8")
-        self.assertLess(ci.index("test_ci_alpha"), ci.index("test_ci_beta"))
-        self.assertLess(ci.index("test_ci_beta"), ci.index("test_ci_mid"))
+        # RFD 0212: a new entry gets a file of its own; the area fragments never grow.
+        self.assertEqual((root / registry.FRAGMENTS / "ci.toml").read_text(encoding="utf-8"), ci_before)
+        self.assertEqual((root / registry.FRAGMENTS / "test_ci_beta.toml").read_text(encoding="utf-8"),
+                         '[[test]]\npath = "tests/test_ci_beta.py"\nlane = "linux-guard"\n')
         self.assertEqual((root / registry.FRAGMENTS / "other.toml").read_text(encoding="utf-8"), other_before)
         self.assertEqual(validator.register_derivable(root), ["tests/test_new_area.py"])
-        self.assertIn("tests/test_new_area.py", (root / registry.FRAGMENTS / "other.toml").read_text(encoding="utf-8"))
+        self.assertTrue((root / registry.FRAGMENTS / "test_new_area.toml").is_file())
+        self.assertEqual((root / registry.FRAGMENTS / "other.toml").read_text(encoding="utf-8"), other_before)
         self.assertEqual(registry.layout_findings(root), [])
+        self.assertIn("tests/test_ci_beta.py", by_path(registry.load_tree(root)))
+
+    def test_an_entry_file_is_named_for_its_test_and_never_for_an_area(self) -> None:
+        self.assertEqual(registry.entry_name("tests/test_ci_foo.py"), "test_ci_foo.toml")
+        self.assertEqual(registry.entry_name("tests/ui-structure/test_x.py"), "ui-structure__test_x.toml")
+        self.assertEqual(registry.entry_name("tests/smoke.py"), "entry__smoke.toml")
+        self.assertFalse(registry.is_area_name(registry.entry_name("tests/smoke.py")))
+
+    def test_a_one_entry_file_in_the_wrong_name_warns_and_fix_renames_it(self) -> None:
+        root = self.make_legacy_root()
+        registry.split_legacy(root, minimum=2)
+        (root / registry.FRAGMENTS / "test_wrong.toml").write_text(
+            '[[test]]\npath = "tests/test_ci_beta.py"\nlane = "linux-guard"\n', encoding="utf-8")
+        self.assertTrue(any("test_ci_beta.py: registered in" in finding for finding in registry.layout_findings(root)))
+        self.assertEqual(registry.main(["--repo-root", str(root), "fix"]), 0)
+        self.assertFalse((root / registry.FRAGMENTS / "test_wrong.toml").exists())
+        self.assertTrue((root / registry.FRAGMENTS / "test_ci_beta.toml").is_file())
+        self.assertEqual(registry.layout_findings(root), [])
+
+
+class GrownFragmentGateTests(unittest.TestCase):
+    """RFD 0212's gate: a pull request may not add an entry to an area fragment (#80582 conflicted on ci.toml)."""
+
+    def setUp(self) -> None:
+        self.repo = Path(tempfile.mkdtemp(prefix="cmux-registry-gate-"))
+        self.addCleanup(shutil.rmtree, self.repo, ignore_errors=True)
+        self.git("init", "-q", "-b", "main")
+        (self.repo / "tests").mkdir()
+        (self.repo / registry.LEGACY).write_text(LEGACY_REGISTRY, encoding="utf-8")
+        registry.split_legacy(self.repo, minimum=2)
+        self.base = self.commit("fragments")
+
+    def git(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["git", "-c", "user.email=ci@example.com", "-c", "user.name=ci", *args],
+                              cwd=self.repo, check=True, capture_output=True, text=True)
+
+    def commit(self, message: str) -> str:
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+        return self.git("rev-parse", "HEAD").stdout.strip()
+
+    def test_an_appended_area_entry_is_refused_and_fix_base_moves_it_to_its_own_file(self) -> None:
+        ci = self.repo / registry.FRAGMENTS / "ci.toml"
+        ci.write_text(ci.read_text(encoding="utf-8") + '\n[[test]]\npath = "tests/test_ci_beta.py"\nlane = "linux-guard"\n',
+                      encoding="utf-8")
+        self.assertEqual(registry.grown_fragment_entries(self.repo, self.base), {"tests/test_ci_beta.py"})
+
+        self.assertEqual(registry.main(["--repo-root", str(self.repo), "fix", "--base", self.base]), 0)
+
+        self.assertEqual(registry.grown_fragment_entries(self.repo, self.base), set())
+        self.assertNotIn("test_ci_beta", ci.read_text(encoding="utf-8"))
+        self.assertTrue((self.repo / registry.FRAGMENTS / "test_ci_beta.toml").is_file())
+        self.assertEqual(registry.layout_findings(self.repo), [])
+
+    def test_a_moved_or_edited_area_entry_and_a_new_entry_file_pass(self) -> None:
+        ci = self.repo / registry.FRAGMENTS / "ci.toml"
+        ci.write_text(ci.read_text(encoding="utf-8").replace('lane = "legacy"', 'lane = "linux-guard"'),
+                      encoding="utf-8")
+        (self.repo / registry.FRAGMENTS / "test_ci_beta.toml").write_text(
+            '[[test]]\npath = "tests/test_ci_beta.py"\nlane = "linux-guard"\n', encoding="utf-8")
+        self.assertEqual(registry.grown_fragment_entries(self.repo, self.base), set())
+
+    def test_two_branches_adding_tests_to_one_area_merge_without_a_conflict(self) -> None:
+        for branch, name in (("one", "test_ci_beta"), ("two", "test_ci_gamma")):
+            self.git("checkout", "-q", "-b", branch, self.base)
+            (self.repo / "tests" / f"{name}.py").write_text("", encoding="utf-8")
+            fragments = registry.Fragments(self.repo)
+            fragments.put(f"tests/{name}.py", f'[[test]]\npath = "tests/{name}.py"\nlane = "linux-guard"')
+            fragments.write()
+            self.commit(name)
+        self.git("checkout", "-q", "one")
+        # merge-tree runs no merge driver, like GitHub's conflict check.
+        tree = subprocess.run(["git", "merge-tree", "--write-tree", "one", "two"], cwd=self.repo,
+                              capture_output=True, text=True)
+        self.assertEqual(tree.returncode, 0, tree.stdout)
 
 
 class RegistrySplitGitTests(unittest.TestCase):
