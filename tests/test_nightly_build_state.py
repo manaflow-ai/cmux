@@ -101,6 +101,7 @@ class DedicatedBuilder(unittest.TestCase):
         self.workspace.mkdir()
         self.git('init', '-q')
         self.commit({'Sources/a.swift': 'let a = 1\n', 'Package.resolved': '{}\n',
+                     'Packages/macOS/CmuxNext/Package.swift': '// initial package graph\n',
                      state.BUILD_WORKFLOW: self.WORKFLOW.format(flags='-DCMUX_A')})
         saved = {name: os.environ.pop(name) for name in state.BUILD_SETTINGS if name in os.environ}
         self.addCleanup(os.environ.update, saved)
@@ -152,67 +153,14 @@ class DedicatedBuilder(unittest.TestCase):
         # The app bundle is rebuilt each time, so what a later step added never ships again.
         self.assertFalse(kept_app)
 
-    def test_an_unfinished_build_makes_the_next_one_clean(self):
+    def test_a_package_manifest_rebuilds_affected_targets_incrementally(self):
+        # SwiftPM feeds the changed manifest into its package graph and Xcode recompiles the affected target.
+        # The kept DerivedData remains available for unrelated targets, so a manifest-only edit must not force a
+        # whole-app clean build. Package.resolved remains a clean trigger because it can move every package binary.
         self.build()
-        self.build(finish=False)
-        self.assertEqual(self.build()[:2], ('mode=clean', False))
-
-    def test_a_fleet_cache_settings_change_invalidates_incremental_state(self):
-        self.build()
-        self.commit({'scripts/ci/fleet-compilation-cache.sh': 'echo SWIFT_ENABLE_PREFIX_MAPPING=YES\n'})
-        self.assertEqual(self.build()[0], 'mode=clean')
-        self.assertEqual(self.build()[0], 'mode=incremental')
-
-    def test_a_release_build_script_change_makes_it_clean(self):
-        # The workflow step only runs app-build-release.sh, so its xcodebuild flags live in the scripts.
-        for name in ('scripts/ci/nightly-steps/app-build-release.sh', 'scripts/cmux-next/lib/compilation-cache.sh'):
-            with self.subTest(name=name):
-                self.build()
-                self.commit({name: f'xcodebuild OTHER_SWIFT_FLAGS=-DCHANGED_{len(name)}\n'})
-                self.assertEqual(self.build()[0], 'mode=clean')
-                self.assertEqual(self.build()[0], 'mode=incremental')
-
-    def test_a_toolchain_lockfile_or_submodule_change_makes_it_clean(self):
-        self.build()
-        self.assertEqual(self.build(toolchain='Xcode 26.7')[:2], ('mode=clean', False))
-        self.build(toolchain='Xcode 26.7')
-        self.commit({'Package.resolved': '{"pins": []}\n'})
-        self.assertEqual(self.build(toolchain='Xcode 26.7')[0], 'mode=clean')
-        self.commit({'cmux-tui/rust-toolchain.toml': '[toolchain]\n'})
-        self.assertEqual(self.build(toolchain='Xcode 26.7')[0], 'mode=clean')
-
-    def test_a_cargo_lock_change_stays_incremental(self):
-        # The Release build's cargo phases rerun on their own lockfile inputs and build separate executables,
-        # so a Cargo.lock change leaves the kept Swift objects valid.
-        self.build()
-        self.commit({'cmux-tui/Cargo.lock': '# changed\n', 'Native/DiffSidecar/Cargo.lock': '# changed\n'})
-        self.assertEqual(self.build()[0], 'mode=incremental')
-        self.commit({'cmux-tui/rust-toolchain.toml': '[toolchain]\n'})
-        self.assertEqual(self.build()[0], 'mode=clean')
-
-    def test_a_module_or_link_structure_change_makes_it_clean(self):
-        for name in ('Packages/macOS/CmuxNext/Package.swift', 'cmux.xcodeproj/project.pbxproj', 'Config/Release.xcconfig',
-                     'Sources/module.modulemap'):
-            with self.subTest(name=name):
-                self.build()
-                self.commit({name: f'changed {name}\n'})
-                self.assertEqual(self.build()[0], 'mode=clean')
-
-    def test_a_prototype_package_or_import_change_stays_incremental(self):
-        self.build()
-        self.commit({'Prototypes/Lab/Package.swift': '// swift-tools-version:5.9\n',
-                     'Prototypes/Lab/Sources/Lab/a.swift': 'import SwiftUI\n'})
-        self.assertEqual(self.build()[0], 'mode=incremental')
-        self.commit({'Prototypes/Lab/Package.swift': '// removed\n', 'Sources/a.swift': 'import Foundation\n'})
-        self.assertEqual(self.build()[0], 'mode=clean')
-
-    def test_a_package_tests_import_or_structure_change_stays_incremental(self):
-        self.build()
-        self.commit({'Packages/Shared/Lab/Tests/LabTests/a.swift': 'import Testing\n#if DEBUG\n#endif\n',
-                     'Packages/macOS/App/Tests/Support/module.modulemap': 'module X {}\n'})
-        self.assertEqual(self.build()[0], 'mode=incremental')
-        self.commit({'Packages/Shared/Lab/Sources/Lab/a.swift': 'import Foundation\n'})
-        self.assertEqual(self.build()[0], 'mode=clean')
+        self.commit({'Packages/macOS/CmuxNext/Package.swift': '// initial package graph\n// add one dependency\n'})
+        mode, kept_object, _ = self.build()
+        self.assertEqual((mode, kept_object), ('mode=incremental', True))
 
     def test_package_tests_trees_feed_only_test_targets(self):
         """PACKAGE_TESTS skips Packages/*/*/Tests/: no product and no non-test target outside Tests/ may
@@ -238,23 +186,7 @@ class DedicatedBuilder(unittest.TestCase):
                     with self.subTest(package=str(package.relative_to(ROOT)), target=name, depends_on=target):
                         self.assertNotRegex(body, rf'"{re.escape(target)}"')
 
-    def test_an_import_change_makes_it_clean(self):
-        for name, text in (('Sources/a.swift', 'import Foundation\nlet a = 1\n'),
-                           ('Sources/b.swift', '@_exported import Bar\n'),
-                           ('Sources/c.m', '#import <Foundation/Foundation.h>\n'),
-                           ('Sources/d.cc', '#include_next <x.h>\n'),
-                           ('Sources/e.hpp', '#include "y.h"\n'),
-                           ('Sources/f.m', '@import Darwin;\n'),
-                           ('Sources/a.swift', 'let a = 1\n')):
-            with self.subTest(name=name, text=text):
-                self.build()
-                self.commit({name: text})
-                self.assertEqual(self.build()[0], 'mode=clean')
-        self.build()
-        self.commit({'Sources/a.swift': 'let a = 3\n'})
-        self.assertEqual(self.build()[0], 'mode=incremental')
-
-    def test_a_malformed_kept_state_falls_back_to_a_clean_build(self):
+    def test_a_malformed_kept_state_still_builds_on_the_kept_derived_data(self):
         state_file = self.kept_tree()
         for text in ('null', '[]', '"x"', '{'):
             with self.subTest(text=text):
@@ -262,58 +194,60 @@ class DedicatedBuilder(unittest.TestCase):
                 files = list(state_file.glob(f'*/{state.INCREMENTAL_STATE}'))
                 self.assertEqual(len(files), 1)
                 files[0].write_text(text)
-                self.assertEqual(self.build()[:2], ('mode=clean', False))
-        self.assertEqual(self.build()[0], 'mode=incremental')
+                self.assertEqual(self.build()[:2], ('mode=incremental', True))
 
-    def test_any_malformed_field_of_a_valid_checkpoint_makes_it_clean(self):
+    def test_no_change_empties_the_kept_derived_data(self):
+        """Leo, 2026-12-10: "but we should aim for 0 full rebuilds". Every change the old rules wiped for builds on the
+        kept DerivedData; Xcode rebuilds in place what it reaches (checksum-only file system mode)."""
         self.build()
-        path = next(self.kept_tree().glob(f'*/{state.INCREMENTAL_STATE}'))
-        valid = json.loads(path.read_text())
-        self.assertTrue(state.checkpoint_complete(valid))
-        mutations = [('built', 'false'), ('built', 1), ('built', None), ('since_clean', 'many'),
-                     ('since_clean', -1), ('since_clean', True), ('since_clean', 1.5), ('key', 7), ('sha', None)]
-        mutations += [(field, ...) for field in ('built', 'since_clean', 'key', 'sha')]
-        for field, value in mutations:
-            with self.subTest(field=field, value=value):
-                self.build()
-                path = next(self.kept_tree().glob(f'*/{state.INCREMENTAL_STATE}'))
-                broken = json.loads(path.read_text())
-                if value is ...:
-                    del broken[field]
-                else:
-                    broken[field] = value
-                path.write_text(json.dumps(broken))
-                self.assertEqual(self.build()[:2], ('mode=clean', False))
+        changes = [
+            {'Sources/a.swift': 'import Foundation\nlet a = 1\n'},
+            {'Sources/b.swift': '@_exported import Bar\n', 'Sources/c.m': '#import <Foundation/Foundation.h>\n'},
+            {'Sources/g.swift': '#if canImport(Baz)\nimport Baz\n#endif\n'},
+            {'Packages/macOS/CmuxNext/Package.swift': '// changed\n', 'cmux.xcodeproj/project.pbxproj': '// changed\n'},
+            {'Config/Release.xcconfig': 'X = 1\n', 'Sources/module.modulemap': 'module X {}\n'},
+            {'Package.resolved': '{"pins": []}\n', 'cmux-tui/rust-toolchain.toml': '[toolchain]\n'},
+            {'scripts/cmux-next/cef-manifest.json': '{"v": 2}\n', 'scripts/ci/fleet-compilation-cache.sh': 'echo\n'},
+            {state.BUILD_WORKFLOW: self.WORKFLOW.format(flags='-DCMUX_B')},
+        ]
+        for files in changes:
+            with self.subTest(files=sorted(files)):
+                self.commit(files)
+                mode, kept_object, _ = self.build()
+                self.assertEqual((mode, kept_object), ('mode=incremental', True))
+        for name, value in (('SWIFT_IMPORT_FLAGS', '-DCMUX_NO_BROWSER_IMPORT'), ('NIGHTLY_COMPILE_ARCHS', 'arm64')):
+            with self.subTest(name=name), mock.patch.dict(os.environ, {name: value}):
+                self.assertEqual(self.build()[:2], ('mode=incremental', True))
+        self.assertEqual(self.build(toolchain='Xcode 26.7')[:2], ('mode=incremental', True))
+        for index in range(12):
+            self.commit({'Sources/a.swift': f'let a = {index}\n'})
+            self.assertEqual(self.build()[0], 'mode=incremental')
 
-    def test_a_conditional_compilation_change_makes_it_clean(self):
-        self.commit({'Sources/g.swift': '#if true\nimport Foo\n#endif\nlet g = 1\n',
-                     'Sources/h.m': '#ifdef A\n#import "x.h"\n#endif\n'})
-        for name, text in (('Sources/g.swift', '#if false\nimport Foo\n#endif\nlet g = 1\n'),
-                           ('Sources/h.m', '#ifndef A\n#import "x.h"\n#endif\n')):
-            with self.subTest(name=name):
-                self.build()
-                self.commit({name: text})
-                self.assertEqual(self.build()[0], 'mode=clean')
-
-    def test_a_build_setting_or_build_step_change_makes_it_clean(self):
+    def test_an_unfinished_or_older_build_still_builds_on_the_kept_derived_data(self):
         self.build()
-        self.assertEqual(self.build()[0], 'mode=incremental')
-        for name, value in (('SWIFT_IMPORT_FLAGS', '-DCMUX_NO_BROWSER_IMPORT'), ('NIGHTLY_COMPILE_ARCHS', 'arm64'),
-                            ('EMPTY_BROWSER_SOURCES', 'true'), ('IMPORT_VARIANT', 'compiled-out')):
-            with self.subTest(name=name):
-                with mock.patch.dict(os.environ, {name: value}):
-                    self.assertEqual(self.build()[0], 'mode=clean')
-                    self.assertEqual(self.build()[0], 'mode=incremental')
-                self.assertEqual(self.build()[0], 'mode=clean')
-        self.commit({state.BUILD_WORKFLOW: self.WORKFLOW.format(flags='-DCMUX_B')})
-        self.assertEqual(self.build()[0], 'mode=clean')
-        self.commit({'scripts/cmux-next/lib/nightly-swift-defines.sh': 'CMUX_NIGHTLY_NEXT_SWIFT_DEFINES=-DX\n'})
-        self.assertEqual(self.build()[0], 'mode=clean')
-        # Another step of the workflow is not the build's settings.
-        self.commit({state.BUILD_WORKFLOW: self.WORKFLOW.format(flags='-DCMUX_B').replace('Bundle', 'Pack')})
-        self.assertEqual(self.build()[0], 'mode=incremental')
+        self.build(finish=False)
+        self.assertEqual(self.build()[:2], ('mode=incremental', True))
+        # The resolver may build an older commit than the last one: Xcode rebuilds the files that differ.
+        first = self.git('rev-parse', 'HEAD').strip()
+        self.commit({'Sources/a.swift': 'import Foundation\nlet a = 9\n'})
+        self.build()
+        self.git('checkout', '-q', first)
+        self.assertEqual(self.build()[:2], ('mode=incremental', True))
 
-    def test_a_failed_checkpoint_write_never_fails_the_job_and_the_next_build_is_clean(self):
+    def test_each_build_is_logged_for_the_clean_build_detector(self):
+        self.build()
+        self.commit({'Packages/macOS/CmuxNext/Package.swift': '// changed\n'})
+        self.build()
+        if state.flagged():
+            # nightly-next-one's per-runner tree is only the host build root's fallback: prepare-host logs the build.
+            self.assertFalse((self.kept_tree() / state.BUILD_LOG).exists())
+            return
+        lines = [json.loads(line) for line in (self.kept_tree() / state.BUILD_LOG).read_text().splitlines()]
+        self.assertEqual([line['mode'] for line in lines], ['clean', 'incremental'])
+        self.assertIn('no earlier build', lines[0]['why'])
+        self.assertEqual(lines[1]['note'], '')
+
+    def test_a_failed_checkpoint_write_never_fails_the_job(self):
         self.build(finish=False)
         derived = next(self.kept_tree().glob('*/DerivedData'))
         (self.workspace / 'build-universal').symlink_to(derived, target_is_directory=True)
@@ -327,7 +261,7 @@ class DedicatedBuilder(unittest.TestCase):
         with mock.patch.object(Path, 'write_text', refuse):
             self.assertFalse(state.mark_built(self.workspace, self.home, self.RUNNER))
         (self.workspace / 'build-universal').unlink()
-        self.assertEqual(self.build()[:2], ('mode=clean', False))
+        self.assertEqual(self.build()[:2], ('mode=incremental', True))
 
     def test_mark_built_never_crashes_on_a_malformed_state(self):
         self.build(finish=False)
@@ -338,24 +272,15 @@ class DedicatedBuilder(unittest.TestCase):
                 next(self.kept_tree().glob(f'*/{state.INCREMENTAL_STATE}')).write_text(text)
                 self.assertFalse(state.mark_built(self.workspace, self.home, self.RUNNER))
 
-    def test_a_cef_or_ghosttykit_download_pin_change_makes_it_clean(self):
+    def test_another_paths_derived_data_is_adopted_not_rebuilt(self):
         self.build()
-        self.commit({'scripts/cmux-next/cef-manifest.json': '{"v": 2}\n'})
-        self.assertEqual(self.build()[0], 'mode=clean')
-
-    def test_every_tenth_build_is_clean(self):
-        modes = []
-        for index in range(2 * state.CLEAN_EVERY + 2):
-            self.commit({'Sources/a.swift': f'let a = {index}\n'})
-            modes.append(self.build()[0])
-        clean = [index for index, mode in enumerate(modes) if mode == 'mode=clean']
-        self.assertEqual(clean, [0, state.CLEAN_EVERY, 2 * state.CLEAN_EVERY])
-
-    def test_another_identitys_derived_data_is_deleted(self):
-        self.build(toolchain='Xcode 26.6')
-        self.build(toolchain='Xcode 26.7')
+        old = next(self.kept_tree().glob('*/DerivedData'))
+        moved = old.parent.with_name('0' * 32)
+        old.parent.rename(moved)
+        self.assertEqual(self.build()[:2], ('mode=incremental', True))
         kept = sorted(path.parent.name for path in self.kept_tree().glob('*/DerivedData'))
         self.assertEqual(len(kept), 1)
+        self.assertNotEqual(kept[0], moved.name)
 
     def test_a_workspace_that_is_not_a_git_checkout_builds_from_empty(self):
         subprocess.run(['rm', '-rf', str(self.workspace / '.git')], check=True)
@@ -443,6 +368,17 @@ class FlaggedBuilder(DedicatedBuilder):
     test_only_the_dedicated_builder_keeps_derived_data = None
     test_prepare_offers_the_host_build_root_to_a_plain_nightly_only_slot = None
 
+    def test_its_fallback_tree_never_prints_a_release_build_line(self):
+        """Run 48480828372 printed "NEXT Release build: clean DerivedData (no earlier build on this builder)" for this
+        per-runner tree beside the host build root's incremental build: only prepare-host names the Release build."""
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.build()
+        self.assertNotIn('NEXT Release build:', out.getvalue())
+        self.assertIn('NEXT fallback DerivedData (used only when the host build root cannot be taken): clean', out.getvalue())
+
     def test_the_runner_name_alone_keeps_nothing(self):
         os.environ.pop(state.KEEP_STATE_FLAG)
         self.assertFalse(state.keeps_state(self.RUNNER))
@@ -459,6 +395,18 @@ class FlaggedBuilder(DedicatedBuilder):
         self.commit({'Sources/a.swift': 'let a = 2\n'})
         self.RUNNER = 'cmux15-glaeda-1'
         self.assertEqual(self.build()[:2], ('mode=incremental', True))
+
+    def test_the_host_build_roots_derived_data_is_never_adopted_or_removed(self):
+        # The one-Mac builder, 2026-12-10 (runs 48480828348, 48480828356): the slot's prepare took one-job/host/DerivedData for
+        # another identity's, adopted it, and the host build root then built from empty every run.
+        host = state.one_job_host_root(self.home) / 'DerivedData' / 'Build'
+        host.mkdir(parents=True)
+        (host / 'object.o').write_text('the host root keeps this')
+        self.build()
+        self.commit({'Sources/a.swift': 'let a = 3\n'})
+        self.build()
+        self.assertEqual((host / 'object.o').read_text(), 'the host root keeps this')
+        self.assertNotIn('adopted', self.outputs.read_text())
 
     def test_a_live_holder_sends_a_second_job_to_a_cold_build(self):
         # Refused (this lease records no bound), the second job builds cold in its own workspace, never red, and
@@ -591,7 +539,7 @@ class HostBuildRoot(unittest.TestCase):
         env = {**self.env, 'GITHUB_WORKSPACE': str(workspace), 'RUNNER_NAME': f'runner-{slot}'}
         if hold:
             env['CMUX_NIGHTLY_HOST_ROOT'] = str(hold)
-        result = subprocess.run(['bash', '-c', script], cwd=workspace, env=env, capture_output=True, text=True)
+        result = subprocess.run(['bash', '-c', script], cwd=workspace, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         return result.stdout + result.stderr
 
@@ -615,15 +563,20 @@ class HostBuildRoot(unittest.TestCase):
         self.assertIn('NEXT Release build: incremental', second)
         self.assertIn('kept=yes', second)
 
-    def test_a_structure_change_since_the_hosts_last_build_is_clean(self):
+    def test_a_structure_change_since_the_hosts_last_build_builds_on_it(self):
         self.build('1')
-        self.commit({'Package.swift': '// targets\n'})
-        self.assertIn('NEXT Release build: clean DerivedData (Package.swift changed', self.build('2'))
+        self.commit({'cmux.xcodeproj/project.pbxproj': '// targets\n'})
+        out = self.build('2')
+        self.assertIn('NEXT Release build: incremental DerivedData (1 since the last clean build; cmux.xcodeproj/project.pbxproj changed: '
+                      'Xcode rebuilds what it reaches)', out)
+        self.assertIn('kept=yes', out)
 
-    def test_an_unfinished_host_build_makes_the_next_one_clean(self):
+    def test_an_unfinished_host_build_still_builds_on_it(self):
         self.build('1', succeed=False)
         self.commit({'Sources/a.swift': 'let a = 3\n'})
-        self.assertIn('the last build did not finish', self.build('2'))
+        out = self.build('2')
+        self.assertIn('NEXT Release build: incremental', out)
+        self.assertIn('kept=yes', out)
 
     def test_a_compile_error_lets_the_next_build_build_on_what_it_finished(self):
         """Run 43371038867 failed on a Swift error on the signing Mac (xcodebuild status 65), and the next nightly-next-one,
@@ -638,63 +591,84 @@ class HostBuildRoot(unittest.TestCase):
         self.commit({'Sources/a.swift': 'let a = 4\n'})
         self.assertIn('NEXT Release build: incremental DerivedData (2 since the last clean build)', self.build('1'))
 
-    def test_a_build_service_crash_drops_the_cas_and_derived_data(self):
-        """Every build on the affected runner crashed the Xcode build service, even with clean DerivedData.
-
-        The builds shared a single CAS. A crash marks the root so the next build starts without it.
-        """
+    def test_a_build_service_crash_drops_only_the_build_database(self):
+        """A crashed Xcode build service leaves at most its build database unreadable: that goes, the objects, the module
+        caches and the CAS stay (the 2026-11-27 crashes came from a 95-97% full volume, which prune_reason covers)."""
         self.build('1')
         (self.host / 'CompilationCache/blob').write_text('cas')
+        database = self.host / 'DerivedData' / state.BUILD_DATABASE[0]
+        database.mkdir(parents=True)
+        (database / 'build.db').write_text('db')
         (self.host / state.HOST_CRASH_MARK).write_text('')
         self.commit({'Sources/a.swift': 'let a = 3\n'})
         out = self.build('2')
-        self.assertIn('NEXT host build root pruned: the Xcode build service crashed in the last build', out)
-        self.assertIn('NEXT Release build: clean DerivedData (the Xcode build service crashed', out)
-        self.assertIn('kept=no', out)
-        self.assertFalse((self.host / 'CompilationCache/blob').exists())
+        self.assertIn('the Xcode build service crashed in the last build; removed only its build database', out)
+        self.assertIn('NEXT Release build: incremental', out)
+        self.assertIn('kept=yes', out)
+        self.assertTrue((self.host / 'CompilationCache/blob').exists())
+        self.assertFalse(database.exists())
         self.assertFalse((self.host / state.HOST_CRASH_MARK).exists())
-        # Once only: the next build builds on this one.
-        self.commit({'Sources/a.swift': 'let a = 4\n'})
-        self.assertIn('NEXT Release build: incremental', self.build('1'))
 
-    def test_a_full_data_volume_drops_the_cas_and_derived_data(self):
+    def test_a_full_data_volume_drops_the_cas_and_keeps_derived_data(self):
+        """A nearly full volume drops the compilation cache and builds incrementally on the kept DerivedData: a clean
+        build writes the same DerivedData back, so emptying it made no room (the one-Mac builder, 2026-12-10: 10 clean
+        builds in a day on this rule, 3.7 GiB freed each). Leo, 2026-12-10: "aim for 0 full rebuilds"."""
         self.build('1')
         (self.host / 'CompilationCache/blob').write_text('cas')
         self.env['CMUX_NIGHTLY_DISK_USED_PERCENT'] = '97'
+        self.env['CMUX_NIGHTLY_DISK_FREE_GIB'] = '30'
         self.commit({'Sources/a.swift': 'let a = 3\n'})
         out = self.build('2')
-        self.assertIn('NEXT host build root pruned: the data volume is 97% used (over 90%)', out)
-        self.assertIn('kept=no', out)
+        self.assertIn('NEXT host build root pruned: the data volume is 97% used (over 90%) with 30 GiB free', out)
+        self.assertIn('kept DerivedData', out)
+        self.assertIn('NEXT Release build: incremental', out)
+        self.assertNotIn('NEXT Release build: clean', out)
+        self.assertIn('kept=yes', out)
         self.assertFalse((self.host / 'CompilationCache/blob').exists())
 
-    def test_two_failed_builds_in_a_row_make_the_next_one_clean(self):
-        """Kept state that itself breaks the build must not break every build after it."""
+    def test_a_full_share_with_room_left_keeps_the_cas_and_derived_data(self):
+        """A big shared volume over 90% with room for builds left builds incrementally: the prune would free only
+        what the next build writes back, and cost a clean build."""
+        self.build('1')
+        (self.host / 'CompilationCache/blob').write_text('cas')
+        self.env['CMUX_NIGHTLY_DISK_USED_PERCENT'] = '95'
+        self.env['CMUX_NIGHTLY_DISK_FREE_GIB'] = '47'
+        self.commit({'Sources/a.swift': 'let a = 3\n'})
+        out = self.build('2')
+        self.assertIn('NEXT host build root kept: the data volume is 95% used but 47 GiB is free', out)
+        self.assertNotIn('NEXT host build root pruned', out)
+        self.assertIn('NEXT Release build: incremental', out)
+        self.assertIn('kept=yes', out)
+        self.assertTrue((self.host / 'CompilationCache/blob').exists())
+
+    def test_two_failed_builds_in_a_row_still_build_on_it(self):
         self.build('1', succeed=False, status=65)
         self.commit({'Sources/a.swift': 'let a = 3\n'})
         self.build('2', succeed=False, status=65)
         self.commit({'Sources/a.swift': 'let a = 4\n'})
-        self.assertIn('clean DerivedData (the last two builds on this DerivedData failed)', self.build('1'))
+        out = self.build('1')
+        self.assertIn('NEXT Release build: incremental', out)
+        self.assertIn('kept=yes', out)
 
-    def test_a_killed_or_wrapper_failed_build_stays_unfinished(self):
+    def test_a_killed_or_wrapper_failed_build_still_builds_on_it(self):
         for status in (143, 137, 1, 'x'):
             with self.subTest(status=status):
                 self.build('1', succeed=False, status=status)
                 self.commit({'Sources/a.swift': f'let a = "{status}"\n'})
-                self.assertIn('the last build did not finish', self.build('2'))
+                self.assertIn('kept=yes', self.build('2'))
 
-    def test_an_import_change_after_a_failed_build_is_clean(self):
-        """The import and structure rules compare against the failed build's commit, whose objects may stay."""
+    def test_an_import_or_package_change_after_a_failed_build_builds_on_it(self):
         self.build('1', succeed=False, status=65)
         self.commit({'Sources/a.swift': 'import Foundation\nlet a = 3\n'})
-        self.assertIn('an import or a conditional-compilation line in Sources/a.swift', self.build('2'))
+        self.assertIn('kept=yes', self.build('2'))
         self.build('1', succeed=False, status=65)
         self.commit({'Package.swift': '// targets\n'})
-        self.assertIn('NEXT Release build: clean DerivedData (Package.swift changed', self.build('2'))
+        self.assertIn('kept=yes', self.build('2'))
 
     def test_a_failure_after_a_finished_build_changes_nothing(self):
         self.build('1')
         python = subprocess.run(['python3', str(ROOT / 'scripts/ci/nightly_build_state.py'), 'fail-host', str(self.host), '65'],
-                                env={**self.env, 'GITHUB_WORKSPACE': str(self.slots['1'])}, capture_output=True, text=True)
+                                env={**self.env, 'GITHUB_WORKSPACE': str(self.slots['1'])}, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
         self.assertEqual(python.returncode, 0, python.stderr)
         self.assertNotIn('failed', json.loads((self.host / state.HOST_STATE).read_text()))
 
@@ -710,7 +684,7 @@ class HostBuildRoot(unittest.TestCase):
         self.host.mkdir()
         holder = subprocess.Popen(['python3', '-c', 'import fcntl,sys,time\n'
                                    f'f=open({str(self.host / "lock")!r},"a");fcntl.flock(f,fcntl.LOCK_EX);'
-                                   'print("held",flush=True);time.sleep(60)'], stdout=subprocess.PIPE, text=True)
+                                   'print("held",flush=True);time.sleep(60)'], stdout=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL)
         self.addCleanup(holder.wait)
         self.addCleanup(holder.kill)
         self.addCleanup(holder.stdout.close)
@@ -743,14 +717,14 @@ class HostBuildRoot(unittest.TestCase):
                             ('cold', 'local cache (a cold-cache run)'),
                             ('fallback', 'local cache after the fleet cache failed')):
             summary.write_text('')
-            subprocess.run(['bash', str(script), str(log), cache], env=env, check=True)
+            subprocess.run(['bash', str(script), str(log), cache], env=env, check=True, stdin=subprocess.DEVNULL, timeout=300)
             text = summary.read_text()
             self.assertIn('- compile cache: 435 hits / 517 cacheable tasks (84%), 82 missed', text)
             self.assertIn(f'- cache: {said}', text)
         # Xcode 26.6's compact line for a build with no hits (tests/test_build_metrics.py XCODE_26_6_COMPACT).
         log.write_text('note: 0/316 cacheable tasks\n')
         summary.write_text('')
-        subprocess.run(['bash', str(script), str(log), 'fleet'], env=env, check=True)
+        subprocess.run(['bash', str(script), str(log), 'fleet'], env=env, check=True, stdin=subprocess.DEVNULL, timeout=300)
         self.assertIn('- compile cache: 0 hits / 316 cacheable tasks (0%), 316 missed', summary.read_text())
 
     def test_the_release_build_never_depends_on_the_summary_helper(self):
