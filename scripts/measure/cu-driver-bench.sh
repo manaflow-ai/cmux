@@ -307,7 +307,7 @@ KEYS = {"macos", "display", "sip", "xcode_tools", "swiftc", "brew", "python", "n
 guest = {}
 for line in open(sys.argv[1]):
     key, _, value = line.rstrip("\n").partition("=")
-    if key in KEYS:  # Lume's own log lines share this stream
+    if key in KEYS:  # Lume writes its own log lines to this stream too
         guest[key] = value
 print(json.dumps({**json.loads(sys.argv[8]), "schema": "cmux.cu-driver-bench.vm/1", "host": sys.argv[3],
                   "host_macos": sys.argv[2], "image": sys.argv[4], "digest": sys.argv[5], "lume_sha256": sys.argv[6],

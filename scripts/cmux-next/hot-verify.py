@@ -124,6 +124,7 @@ import look_flow  # noqa: E402
 import look_page_log  # noqa: E402
 import ui_routes  # noqa: E402
 import control_settings  # noqa: E402
+from bench_launch import control_socket_for_pid  # noqa: E402
 ROOT = HERE.parents[1]
 BASE_BRANCH = "feat-cmux-next"
 NO_APP = "/nonexistent/hot-verify-no-app"
@@ -1236,23 +1237,8 @@ def process_runs(pid: int, name: str) -> bool:
 
 
 def control_socket(pid: int, named: str | None = None) -> str | None:
-    """The copy's control socket: the one side-instance.sh named (NAMED) when it answers system.identify with
-    PID; else, for a copy made before it named one, each cmux socket is asked and the one that answers with PID
-    is it (scripts/measure/hot-apply-nightly.py)."""
-    if named and os.path.exists(named):
-        return named if rpc(named, "system.identify", timeout=5).get("pid") == pid else None
-    # No socket at the named path: an app older than CMUX_NEXT_SOCKET_PATH puts it by its key hash, so scan.
-    import glob
-    import pwd
-    homes = dict.fromkeys([os.path.expanduser("~"), pwd.getpwuid(os.getuid()).pw_dir])
-    found = set(glob.glob("/tmp/cmux-*.sock"))
-    for home in homes:
-        found.update(glob.glob(os.path.join(home, ".local/state/cmux/*.sock")))
-    for path in sorted(found):
-        reply = rpc(path, "system.identify", timeout=5)
-        if reply.get("pid") == pid:
-            return path
-    return None
+    """Find the side copy's socket and validate its app PID."""
+    return control_socket_for_pid(pid, named, named_authoritative=True)
 
 
 def rpc(path: str, method: str, params: dict | None = None, timeout: float = STEP_SECONDS) -> dict:
@@ -1826,6 +1812,37 @@ def run_steps(steps: list, pid: int, sock: str, app: Path, out: Path, shoot: Sho
     return results
 
 
+# A kit with no text reader: a shot's "with"/"without" check then fails on its own, naming this path.
+NO_OCR = "/nonexistent/ocr"
+
+
+def kit_ocr(kit, run=subprocess.run) -> str:
+    """The kit's text reader (KIT/ocr.swift) compiled once per source version into the cache, as pr-capture's
+    ocr_tool does on a mini. A look passed NO_OCR here, so every shot with a "with"/"without" check failed "the
+    shot's text was not read: /nonexistent/ocr" (cmux#79121's look, 2026-12-10). NO_OCR when there is no source
+    or it does not compile."""
+    source = Path(kit.__file__).with_name("ocr.swift")
+    if not source.is_file():
+        return NO_OCR
+    reader = cache_dir() / f"ocr-{hashlib.sha256(source.read_bytes()).hexdigest()[:16]}"
+    if os.access(reader, os.X_OK):
+        return str(reader)
+    reader.parent.mkdir(parents=True, exist_ok=True)
+    # Compiled to a private name, then moved: two looks on one worker never run a half-written binary.
+    partial = reader.with_name(f"{reader.name}.{os.getpid()}")
+    try:
+        done = run(["swiftc", "-O", str(source), "-o", str(partial)], capture_output=True, text=True, timeout=600)
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f"hot-verify: the kit's text reader did not compile: {str(error)[:200]}", file=sys.stderr)
+        return NO_OCR
+    if done.returncode != 0 or not partial.is_file():
+        print(f"hot-verify: the kit's text reader did not compile: exit {done.returncode}: "
+              f"{(done.stderr or '').strip()[-300:]}", file=sys.stderr)
+        return NO_OCR
+    os.replace(partial, reader)
+    return str(reader)
+
+
 def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path,
                   env: dict | None = None, prepared=None) -> list[dict]:
     """STEPS through the kit's runner (nightly_steps.Steps: pointer, keyboard, chat and recording steps too);
@@ -1838,7 +1855,7 @@ def run_kit_steps(kit, steps: list, pid: int, sock: str, app: Path, out: Path,
         def poll(self):
             return None if process_runs_any(self.pid) else 0
 
-    runner = kit.Steps(steps, out, "/nonexistent/ocr", str(Path(kit.__file__).with_name("private-terms.json")))
+    runner = kit.Steps(steps, out, kit_ocr(kit), str(Path(kit.__file__).with_name("private-terms.json")))
     runner.prepared = prepared
     runner(Process(pid), sock, dict(os.environ) if env is None else env, app, out, {"rendered_at": 0})
     results = json.loads((out / kit.RESULT).read_text()).get("steps") or []
