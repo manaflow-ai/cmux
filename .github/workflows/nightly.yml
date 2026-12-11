@@ -320,6 +320,9 @@ jobs:
           find "$GITHUB_WORKSPACE" -maxdepth 4 -type d -path '*/scripts/ci' -not -path '*/node_modules/*' -prune > "$work/checkouts" 2>/dev/null || exit 0
           [ -s "$work/checkouts" ] || { echo "cmux-infra local overlay: no scripts/ci checkout yet"; exit 0; }
           src="" sha="" how="" pin="${CI_INFRA_PIN:-}"
+          if [[ -n "$pin" && ! "$pin" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::warning::vars.CI_INFRA_PIN is not a full commit sha: this job runs its in-tree scripts/ci"; exit 0
+          fi
           cache="${RUNNER_TOOL_CACHE:-${HOME:-/nonexistent}/.cache}/cmux-ci-infra"
           if [[ "$pin" =~ ^[0-9a-f]{40}$ ]]; then
             if [ -f "$cache/$pin/.complete" ] && [ -d "$cache/$pin/scripts/ci" ]; then
