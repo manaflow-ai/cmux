@@ -83,20 +83,51 @@ jobs:
       - name: Wait through GitHub API rate limits and 5xx in this job
         working-directory: ${{ github.workspace }}
         run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
+      # The job token shares the repository's hourly pool with every workflow; spent, the dispatch 403s. The cmux
+      # bot App's token has its own hour; the job token stays the fallback. Detector: scripts/ci/cron_dispatch_token_lint.py.
+      - name: Mint the cmux bot App token
+        id: cmux-bot-token
+        if: ${{ vars.CMUX_BOT_CLIENT_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ vars.CMUX_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-actions: write
+          permission-contents: read
+      # The move reads and writes on the cmux bot App first (its own hour), not github.token: runs 48671750537,
+      # 48697922073, 48698495849 and 48700243436 (2026-12-10/11) failed here when the repository's shared job-token
+      # hour was spent, and POST git/refs answered 5xx twice before that. The tip comes from git ls-remote (no API
+      # hour). The ref write is retried with backoff; after each failure the ref is read back, since a 5xx can still
+      # have created it. github.token writes first (a ref it writes starts no push run); the App's contents-write token
+      # is the fallback (its write may start a push run on rc-dry/intel-check, which the dispatch below coalesces with).
+      - name: Mint the cmux bot App token for the ref move
+        id: cmux-bot-move-token
+        if: ${{ vars.CMUX_BOT_CLIENT_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          client-id: ${{ vars.CMUX_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-contents: write
       - name: Move rc-dry/intel-check to the commit (no push run)
         id: move
         env:
-          GH_TOKEN: ${{ github.token }}
+          JOB_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.cmux-bot-move-token.outputs.token }}
           SHA_INPUT: ${{ inputs.sha }}
           CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
         run: |
           set -euo pipefail
-          sha="${SHA_INPUT:-$(gh api "repos/$GITHUB_REPOSITORY/commits/feat-cmux-next" -q .sha)}"
+          read_token="${APP_TOKEN:-$JOB_TOKEN}"
+          sha="${SHA_INPUT:-$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/feat-cmux-next | awk 'NR==1{print $1}')}"
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::not a commit: $sha"; exit 1; }
           # grep without -q reads all of base64's output: -q exits at the first match, base64 then dies on a broken
           # pipe, and pipefail read that as a refusal (run 48573095375).
           knows() { # ref path text: the file at ref carries text
-            gh api "repos/$GITHUB_REPOSITORY/contents/$2?ref=$1" -q .content | base64 -d | grep -F "$3" >/dev/null
+            GH_TOKEN="$read_token" gh api "repos/$GITHUB_REPOSITORY/contents/$2?ref=$1" -q .content | base64 -d | grep -F "$3" >/dev/null
           }
           for ref in "$sha" "${CI_INFRA_PIN:-ci-infra/stable}"; do
             if ! knows "$ref" scripts/ci/nightly-steps/decide.cjs "startsWith('rc-dry/')"; then
@@ -109,25 +140,30 @@ jobs:
             echo "::error title=RC dry run refused::nightly.yml or cmux-tui-artifacts.yml at $sha predates rc-dry/. Nothing moved or dispatched."
             exit 1
           fi
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" >/dev/null 2>&1; then
-            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/$BRANCH" -f sha="$sha" -F force=true >/dev/null
-          else
-            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$BRANCH" -f sha="$sha" >/dev/null
-          fi
+          # A plain git push, not the REST refs API: POST and PATCH on git/refs answered GitHub 5xx on every try in
+          # runs 48698495849, 48700243436 and 48710171555 (8 of 8 in the last). The pushed commit is already on
+          # GitHub (the feat-cmux-next tip or the input), so the push sends no objects; a tree-less fetch gives the
+          # local repository the commit git push names. App token first, the job token as the fallback.
+          at() { git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" "refs/heads/$BRANCH" | awk 'NR==1{print $1}'; }
+          work="$RUNNER_TEMP/rc-dry-push"
+          rm -rf "$work" && git init -q "$work"
+          auth() { printf 'AUTHORIZATION: basic %s' "$(printf 'x-access-token:%s' "$1" | base64 | tr -d '\n')"; }
+          remote="https://github.com/$GITHUB_REPOSITORY.git"
+          moved=false
+          for try in 1 2 3; do
+            for token in "$APP_TOKEN" "$JOB_TOKEN"; do
+              [[ -n "$token" ]] || continue
+              if git -C "$work" -c http.extraheader="$(auth "$token")" fetch -q --depth=1 --filter=tree:0 "$remote" "$sha" \
+                  && git -C "$work" -c http.extraheader="$(auth "$token")" push -q --force "$remote" "$sha:refs/heads/$BRANCH"; then
+                moved=true; break 2
+              fi
+              [[ "$(at)" == "$sha" ]] && { moved=true; break 2; }
+            done
+            echo "::notice::git push of $BRANCH to ${sha:0:12} failed on every token (try $try of 3); waiting $((try * 15))s"
+            sleep $((try * 15))
+          done
+          [[ "$moved" == true || "$(at)" == "$sha" ]] || { echo "::error title=RC dry run ref move failed::git push could not move $BRANCH to $sha after 3 tries on both tokens"; exit 1; }
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-      # The job token shares the repository's hourly pool with every workflow; spent, the dispatch 403s. The cmux
-      # bot App's token has its own hour; the job token stays the fallback. Detector: scripts/ci/cron_dispatch_token_lint.py.
-      - name: Mint the cmux bot App token
-        id: cmux-bot-token
-        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          permission-actions: write
-          permission-contents: read
       - name: Read the cmux-bot budget before the dispatch
         id: app-spend
         continue-on-error: true
@@ -186,12 +222,12 @@ jobs:
         run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
       - name: Mint the cmux bot App token
         id: cmux-bot-token
-        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
+        if: ${{ vars.CMUX_BOT_CLIENT_ID != '' }}
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          client-id: ${{ vars.CMUX_BOT_CLIENT_ID }}
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: write
           permission-contents: read
