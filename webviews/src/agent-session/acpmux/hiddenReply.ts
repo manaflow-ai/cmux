@@ -60,17 +60,17 @@ export const hiddenReply = {
 /// What the transcript drew (VirtualTranscript's layout effect, with the rows it draws): the ids of
 /// its rows after its last prompt, O(the running turn's rows); and, while the pane went around a
 /// row, whether this pass drew it from the pane's older rows, so the pane draws the newest at once.
-export function drewHiddenRows(rows: readonly AcpmuxRow[] | undefined): void {
+export function drewHiddenRows(rows: readonly AcpmuxRow[] | undefined, mountedIds?: ReadonlySet<string>): void {
   const tail = new Set<string>();
   if (rows)
     for (let index = rows.length - 1; index >= 0; index -= 1) {
       const row = rows[index]!;
       if (row.kind === "user") break;
-      tail.add(row.id);
+      if (mountedIds === undefined || mountedIds.has(row.id)) tail.add(row.id);
     }
   drawnTail = rows ? tail : undefined;
   if (ahead.size === 0 || !rows) return;
-  if (!rows.some((row) => ahead.has(row.id))) return;
+  if (!rows.some((row) => ahead.has(row.id) && (mountedIds === undefined || mountedIds.has(row.id)))) return;
   ahead.clear();
   flush?.();
 }

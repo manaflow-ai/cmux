@@ -121,9 +121,9 @@ export const liveCallLine = {
 };
 
 /// The running turn's live line among the last rows the transcript drew, else undefined.
-function tailLine(rows: readonly AcpmuxRow[]): AcpmuxRow | undefined {
+function tailLine(rows: readonly AcpmuxRow[], mountedIds?: ReadonlySet<string>): AcpmuxRow | undefined {
   for (let index = rows.length - 1; index >= Math.max(0, rows.length - 8); index -= 1)
-    if (rows[index]!.id === LIVE_THINKING) return rows[index];
+    if (rows[index]!.id === LIVE_THINKING && (mountedIds === undefined || mountedIds.has(rows[index]!.id))) return rows[index];
   return undefined;
 }
 
@@ -147,10 +147,10 @@ function turnOf(turn: readonly AcpmuxRow[], rows: readonly AcpmuxRow[]): boolean
 /// What the transcript drew of the running turn (VirtualTranscript, after liveThought.ts
 /// `drewThoughts` told the fold). While the line is ahead of the pane, a pass that drew another
 /// line, or the turn's work open, draws the pane's older rows: the pane draws the newest at once.
-export function drewLiveLine(rows: readonly AcpmuxRow[] | undefined): void {
-  const line = rows ? tailLine(rows) : undefined;
+export function drewLiveLine(rows: readonly AcpmuxRow[] | undefined, mountedIds?: ReadonlySet<string>): void {
+  const line = rows ? tailLine(rows, mountedIds) : undefined;
   const closed = drewUnderClosedFold();
-  const open = closed || !rows ? undefined : runningTurnRows(rows);
+  const open = closed || !rows ? undefined : runningTurnRows(rows, mountedIds);
   if (ahead) {
     if (line && line === entry?.from && (closed ? !drawn?.open : drawn?.open && sameRows(drawn.open, open))) return;
     drawn = undefined;
@@ -208,11 +208,12 @@ export function drewLiveLine(rows: readonly AcpmuxRow[] | undefined): void {
 }
 
 /// The running turn's rows `rows` holds (back to its prompt), by id.
-function runningTurnRows(rows: readonly AcpmuxRow[]): Map<string, AcpmuxRow> | undefined {
+function runningTurnRows(rows: readonly AcpmuxRow[], mountedIds?: ReadonlySet<string>): Map<string, AcpmuxRow> | undefined {
   const turn = new Map<string, AcpmuxRow>();
   for (let index = rows.length - 1; index >= 0; index -= 1) {
     const row = rows[index]!;
     if (row.kind === "user") return turn;
+    if (mountedIds !== undefined && !mountedIds.has(row.id)) return undefined;
     turn.set(row.id, row);
   }
   return undefined;

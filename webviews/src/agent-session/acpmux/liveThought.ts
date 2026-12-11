@@ -88,7 +88,7 @@ let drawnBare = new Set<string>();
 let drawnRowsSeen: readonly AcpmuxRow[] | undefined;
 /// What the transcript drew of the running turn: each row's last item when it is a thought. Read
 /// from the end back to the turn's prompt, so O(the running turn's rows), not the chat's.
-export function drewThoughts(rows: readonly AcpmuxRow[] | undefined): void {
+export function drewThoughts(rows: readonly AcpmuxRow[] | undefined, mountedIds?: ReadonlySet<string>): void {
   const next = new Map<string, AcpmuxActivity>();
   const bare = new Set<string>();
   drewRunningTurn(rows);
@@ -97,6 +97,7 @@ export function drewThoughts(rows: readonly AcpmuxRow[] | undefined): void {
       const row = rows[index]!;
       if (row.kind === "user") break;
       const last = row.kind === "activity" ? row.items?.at(-1) : undefined;
+      if (mountedIds !== undefined && !mountedIds.has(row.id)) continue;
       if (last && isThought(last)) next.set(row.id, last);
       else if (row.kind === "activity") bare.add(row.id);
     }

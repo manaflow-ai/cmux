@@ -2,7 +2,7 @@
 // text when the pane has not redrawn (streamingRow.ts), the live line's pulse, and the fast-path
 // marks (`drew*`). One hook, so every list that draws a live chat keeps the same contract with the pane.
 
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { createLiveLinePulse } from "../conversation/liveLinePulse";
 import { noteKeptPrefix } from "../conversation/prefixFlatMap";
 import { THINKING } from "../conversation/turns";
@@ -11,6 +11,8 @@ import { drewLiveLine, liveCallLineHeard } from "../liveCallLine";
 import { drewThoughts, lineHeardNow, liveThoughtHeard } from "../liveThought";
 import type { AcpmuxRow } from "../model";
 import { drewStreamingRow, useStreamingRowCatchUp } from "../streamingRow";
+
+export type MountedRowRange = { readonly first: number; readonly last: number };
 
 export function useLiveRows(paneRows: readonly AcpmuxRow[], streams: boolean) {
   // The streaming reply's newer text when the pane has not redrawn (streamingRow.ts): that row only,
@@ -58,26 +60,32 @@ export function useLiveRows(paneRows: readonly AcpmuxRow[], streams: boolean) {
       calls();
     };
   }, [livePulse, streams]);
-  // What this transcript drew of the streaming reply and running turn's thoughts: the pane takes its
-  // fast paths only while those match what the client holds.
-  useLayoutEffect(() => {
-    if (!streams) return;
-    drewThoughts(paneRows);
-    drewHiddenRows(paneRows);
-    for (let index = paneRows.length - 1; index >= 0; index -= 1) {
-      const row = paneRows[index]!;
-      if (row.kind === "assistant" && row.streaming) {
-        drewStreamingRow(row.id, row.text);
-        return;
+  // What this transcript drew of the streaming reply and running turn's thoughts. Row frames are
+  // virtualized, so only mounted ids have live-row consumers that can receive a bypass update. The
+  // full rows still go to the bookkeeping APIs for fold and turn shape semantics.
+  const markRowsDrawn = useCallback(
+    (mountedRanges: readonly MountedRowRange[]) => {
+      if (!streams) return;
+      const mountedIds = new Set<string>();
+      for (const { first, last } of mountedRanges)
+        for (let index = first; index < last && index < rows.length; index += 1) mountedIds.add(rows[index]!.id);
+
+      drewThoughts(paneRows, mountedIds);
+      drewHiddenRows(paneRows, mountedIds);
+      for (let index = paneRows.length - 1; index >= 0; index -= 1) {
+        const row = paneRows[index]!;
+        if (row.kind === "assistant" && row.streaming) {
+          drewStreamingRow(mountedIds.has(row.id) ? row.id : undefined, mountedIds.has(row.id) ? row.text : undefined);
+          break;
+        }
+        if (row.kind === "user") {
+          drewStreamingRow(undefined, undefined);
+          break;
+        }
       }
-      if (row.kind === "user") break;
-    }
-    drewStreamingRow(undefined, undefined);
-  }, [paneRows, streams]);
-  // The live line this transcript drew (`rows`): the pane keeps its hidden-call snapshot only while
-  // the line is drawn from the pane's rows (liveCallLine.ts).
-  useLayoutEffect(() => {
-    if (streams) drewLiveLine(rows);
-  }, [rows, streams]);
-  return { rows, livePulse, catchUp };
+      drewLiveLine(rows, mountedIds);
+    },
+    [paneRows, rows, streams],
+  );
+  return { rows, livePulse, catchUp, markRowsDrawn };
 }
