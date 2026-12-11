@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48689324458",
+  "recorded_at": "2026-12-11T01:59:56Z",
+  "reason": "cmux-tui 4b9fd28b43af changes the image's cmux-tui (pinned 66cd8046404a)",
+  "dry_run": false,
+  "cmux_tui": "4b9fd28b43af4091838752ac8267edeaf2794a6b",
+  "fixes": [
+    {
+      "sha": "afc2bbb50d6dcc52be77b28bac4ce4de42b048a7",
+      "mergedAt": "2026-12-10T16:17:43-08:00",
+      "subject": "base linux reds: guard tests follow the ci-stable overlay; measure harness imports; NSWindow selectors; session_list baseline (#79512)"
+    },
+    {
+      "sha": "e2ad512e6501ca6c2128795f8a76777cb7d4d03e",
+      "mergedAt": "2026-12-10T16:17:21-08:00",
+      "subject": "acpmux: accounts with lifecycle state for the composer and new tab page (#79417)"
+    },
+    {
+      "sha": "ca9bef7720d7c52d84b782a350fec2349dc4e250",
+      "mergedAt": "2026-12-10T15:25:40-08:00",
+      "subject": "acpmux: count a routed Codex (sr2 wrapper, model_provider) as signed in (#79911)"
+    },
+    {
+      "sha": "d6a447aa23869a19f5debb0dfe99fcec5a29cfbf",
+      "mergedAt": "2026-12-10T23:21:11Z",
+      "subject": "git-cache: on an interactive Mac, a first fill and a full repack wait for a quiet host (#79247)"
+    },
+    {
+      "sha": "577e276c398a133722d0515e3342e54b2003d21f",
+      "mergedAt": "2026-12-10T23:16:45Z",
+      "subject": "acpmux: a daemon swap no longer ends the turns it adopts (#70128)"
+    },
+    {
+      "sha": "51ea47d4030f2569311cb0d661a3d78acb4034ac",
+      "mergedAt": "2026-12-10T23:15:06Z",
+      "subject": "acpmux: hub carrier punch offers tailnet addresses first (#79689)"
+    },
+    {
+      "sha": "37d7317eeb8b531d3d07887a23e1942109afcae3",
+      "mergedAt": "2026-12-10T23:01:45Z",
+      "subject": "ci: base red: process_owner builds on Windows; projection.sh fetches into its own mirror (#79616)"
+    },
+    {
+      "sha": "e01498221b8cddd89666b353242c02d948af7270",
+      "mergedAt": "2026-12-10T22:56:27Z",
+      "subject": "git-cache credential: a stalled helper chain ends with its group, in 10 s (#75356)"
+    },
+    {
+      "sha": "304ba5cb96ae1b54fca70aa99bbafb346011dec4",
+      "mergedAt": "2026-12-10T22:48:47Z",
+      "subject": "ci: rebuild launch-draft rescue on insider history (#46038)"
+    },
+    {
+      "sha": "ded20fa01f5cb894f613c21a890c8b335b61ccc1",
+      "mergedAt": "2026-12-10T14:42:46-08:00",
+      "subject": "acpmux test: the rotation test's baseline waits for the maker's attachment to end (#79902)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T01:59:56Z",
+    "snapshot_id": "sh-4d3051963a124ae1ba46deb5aa79f9a5",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48689324458): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3f7d09f44ef94f2b825b726ddaffd3c018503577",
+    "image": "cloud-native-auto-4b9fd28b-48689324458-1",
+    "revision": "ci-48689324458-1",
+    "at": "2026-12-11T01:59:56Z"
+  },
+  "rolled_back": false
+}
