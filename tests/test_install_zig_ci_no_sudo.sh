@@ -317,6 +317,41 @@ if ! grep -Fxq "CMUX_ZIG=$EXPECTED_SUDO_BIN_DIR/zig" "$SUDO_GITHUB_ENV_FILE"; th
   exit 1
 fi
 
+# A ghostty-next-only checkout (no classic ghostty manifest, as the pool's
+# fallback compile jobs) on a host whose shared system zig is another version:
+# 8 pool jobs replaced that zig under the VM's other runner and failed "lib_dir
+# is incomplete" (2026-12-11, e.g. job 149734275865). The system zig stays, and
+# this job installs job-locally.
+SHARED_SYSTEM_PREFIX="$TMP_DIR/shared-system-prefix"
+SHARED_RUNNER_TEMP="$TMP_DIR/shared-system-runner-temp"
+SHARED_OUTPUT_FILE="$TMP_DIR/shared-system-output"
+mkdir -p "$SHARED_SYSTEM_PREFIX/bin" "$SHARED_RUNNER_TEMP"
+printf '%s\n' '#!/bin/sh' 'echo 0.16.0' > "$SHARED_SYSTEM_PREFIX/bin/zig"
+chmod +x "$SHARED_SYSTEM_PREFIX/bin/zig"
+rm -f "$SUDO_LOG"
+if ! PATH="$BIN_DIR:/usr/bin:/bin" \
+  RUNNER_TEMP="$SHARED_RUNNER_TEMP" \
+  GITHUB_PATH="$TMP_DIR/shared-system-github-path" \
+  GITHUB_ENV="$TMP_DIR/shared-system-github-env" \
+  FAKE_ZIG_VERSION="$ZIG_REQUIRED" \
+  FAKE_ZIG_LIB_DIR="$BROKEN_ZIG_LIB_DIR" \
+  ZIG_REQUIRED="$ZIG_REQUIRED" \
+  ZIG_EXPECTED_SHA256="$ARCHIVE_SHA256" \
+  ZIG_SYSTEM_PREFIX="$SHARED_SYSTEM_PREFIX" \
+  ZIG_MIRROR_URL="https://example.invalid/$ZIG_NAME.tar.xz" \
+  "$SCRIPT" > "$SHARED_OUTPUT_FILE" 2>&1; then
+  cat "$SHARED_OUTPUT_FILE"
+  echo "FAIL: the install failed beside a shared system zig of another version" >&2
+  exit 1
+fi
+if [ "$("$SHARED_SYSTEM_PREFIX/bin/zig" version)" != "0.16.0" ] || [ -e "$SHARED_SYSTEM_PREFIX/lib/$ZIG_NAME" ] ||
+   ! grep -Fq "the classic ghostty manifest is absent; installing zig $ZIG_REQUIRED job-locally" "$SHARED_OUTPUT_FILE" ||
+   [ ! -x "$SHARED_RUNNER_TEMP/$ZIG_NAME/zig" ]; then
+  cat "$SHARED_OUTPUT_FILE"
+  echo "FAIL: a ghostty-next-only install replaced the shared system zig instead of installing job-locally" >&2
+  exit 1
+fi
+
 # A runner whose sudo answers `sudo -n true` but asks a password for the install's own writes (a sudoers rule
 # for a few commands, or a cached ticket): the terminal suites job 149188502282 on a Mac runner (2026-12-10)
 # passed the `sudo -n true` probe, then stopped at
