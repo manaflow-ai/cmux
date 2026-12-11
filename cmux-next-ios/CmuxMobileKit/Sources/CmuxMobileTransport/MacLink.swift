@@ -84,6 +84,9 @@ public protocol MacLink: AnyObject, Sendable {
     var states: AsyncStream<LinkState> { get }
     /// Opens a named service channel (`daemon`, `acpmux`, `file`, `echo`).
     func openChannel(service: String, args: [String: String]) async throws -> any LinkChannel
+    /// Opens a channel with the service's raw JSON arguments. This preserves nested arguments
+    /// for services whose request is not a flat string dictionary.
+    func openChannel(service: String, argsJSON: String) async throws -> any LinkChannel
     /// Opens a channel on the input lane (PROTOCOL.md "Lanes"): terminal
     /// keystrokes and their replies, which then never wait behind bulk
     /// output. A link without one opens an ordinary channel.
@@ -288,6 +291,14 @@ extension MacLink {
 
     public func openInputChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
         try await openChannel(service: service, args: args)
+    }
+
+    public func openChannel(service: String, argsJSON: String) async throws -> any LinkChannel {
+        guard let data = argsJSON.data(using: .utf8),
+              let object = try JSONSerialization.jsonObject(with: data) as? [String: String] else {
+            throw LinkError(code: "invalid_arguments", message: "service arguments must be a flat JSON object")
+        }
+        return try await openChannel(service: service, args: object)
     }
 }
 
