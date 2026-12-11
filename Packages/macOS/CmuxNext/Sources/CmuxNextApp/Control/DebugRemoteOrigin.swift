@@ -5,15 +5,10 @@ import CmuxNextDaemonService
 import CmuxNextSettings
 import Foundation
 
-/// `debug.remote.origin` (DEBUG and bench builds): the computer each create beside a tab would take, read where the app
-/// decides it (``RemoteTerminalService/origin(of:home:)``), and the last decisions of New Chat's placement
-/// (``RemoteTerminalService/chatPlace(besides:home:)``). A proof script reads it at the moment of its New Chat, so
-/// a chat that opens on this Mac beside another computer's tab shows why: no tab, another tab selected, or a tab
-/// without its computer's reference.
-///
-/// Params: `pane` (a pane's resource id or key on any daemon; optional). Reply: `home_session`, `machines` (each
-/// connected daemon's name and session), `pane` (its tabs with `kind`, `remote` and `origin`, the window's
-/// `selected` tab and the record's `default` tab), and `places` (the last New Chat placements, newest last).
+/// `debug.remote.origin` (DEBUG and bench builds): the computer each create beside a tab takes (``RemoteTerminalService/origin(of:home:)``)
+/// and the last New Chat placements (``RemoteTerminalService/chatPlace(besides:home:)``), so a proof script sees why a chat opened where it did.
+/// Params: `pane` (resource id or key; optional). Reply: `home_session`, `machines`, `pane` (its tabs with `kind`, `remote`
+/// and `origin`, the `selected` and `default` tab), and `places` (newest last).
 @MainActor
 enum DebugRemoteOrigin {
     typealias JSON = CmuxNextSettings.JSONValue
@@ -39,10 +34,8 @@ enum DebugRemoteOrigin {
         let daemons = [services.machines.local] + services.machines.ssh.map(\.daemon)
         var reply: [String: JSON] = [
             "home_session": services.machines.local.identity?.sessionID.map(JSON.string) ?? .null,
-            "machines": .array(services.machines.ssh.map { session in
-                .object(["name": .string(session.host.label), "session": session.daemon.identity?.sessionID.map(JSON.string) ?? .null,
-                         "connected": .bool(ConnectedMachine(session.daemon) != nil)])
-            }),
+            "machines": .array(services.machines.ssh.map { .object(["name": .string($0.host.label), "session": $0.daemon.identity?.sessionID.map(JSON.string) ?? .null,
+                                                                    "connected": .bool(ConnectedMachine($0.daemon) != nil)]) }),
             "places": .array(places),
         ]
         guard let paneID else { return .object(reply) }

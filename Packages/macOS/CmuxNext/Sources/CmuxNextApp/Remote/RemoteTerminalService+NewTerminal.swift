@@ -8,8 +8,7 @@ extension RemoteTerminalService {
     /// The one resolver of every create without its own target (split, new tab, the New Tab page, New Chat): the
     /// computer and folder of `tab`, the focused tab of a pane homed on `home`.
     func origin(of tab: TabModel?, home: DaemonService) -> WorkOrigin {
-        guard let tab else { return .home }
-        guard let ref = tab.remote else { return tab.kind == .remoteTerminal ? .unknown : .home }
+        guard let tab, let ref = tab.remote else { return tab?.kind == .remoteTerminal ? .unknown : .home }
         guard tab.kind == .remoteTerminal || ref.kind == .conversation, ref.sessionID != home.identity?.sessionID else { return .home }
         let daemon = services.machines.daemon(session: ref.sessionID)
         if daemon === home { return .home }
@@ -29,10 +28,8 @@ extension RemoteTerminalService {
         switch origin(of: tab, home: home) {
         case .home:
             return false
-        case .notConnected(let name):
-            services.registry.refuse(RemoteStrings.notConnected(name))
-        case .unknown:
-            services.registry.refuse(RemoteStrings.computerUnknown)
+        case .notConnected(let name): services.registry.refuse(RemoteStrings.notConnected(name))
+        case .unknown: services.registry.refuse(RemoteStrings.computerUnknown)
         case .machine(let machine, _, let folder):
             if let edge, splitNow(on: machine, beside: pane, home: home, cwd: cwd ?? folder, edge: edge, typing: typing, finished: finished) { return true }
             if let failure = openTerminal(on: machine.daemon, in: pane, home: home, cwd: cwd ?? folder, splitting: edge.map(Self.direction),
@@ -63,10 +60,8 @@ extension RemoteTerminalService {
         switch origin(of: tab, home: home) {
         case .home:
             return .here
-        case .notConnected(let name):
-            throw AgentTabRefusal(message: RemoteStrings.notConnected(name))
-        case .unknown:
-            throw AgentTabRefusal(message: RemoteStrings.computerUnknown)
+        case .notConnected(let name): throw AgentTabRefusal(message: RemoteStrings.notConnected(name))
+        case .unknown: throw AgentTabRefusal(message: RemoteStrings.computerUnknown)
         case .machine(let machine, let name, let folder):
             guard !machine.daemon.isLocal else { throw AgentTabRefusal(message: RemoteStrings.chatNeedsComputerWorkspace(name)) }
             let chats = [DaemonCapability.detachedConversations, .agentSessionStart, .agentSessionAttach].allSatisfy { machine.daemon.supports($0.rawValue) }
@@ -90,8 +85,7 @@ extension RemoteTerminalService {
     /// closes once it exists (a refusal keeps it). False for any other choice or source.
     func openFromPage(_ key: String, request: AgentPaneOpenTab, besides source: TabModel?, in pane: PaneController) -> Bool {
         if request.kind == .agent || request.kind == .terminal, request.cloudTerminal == nil, case .unknown = origin(of: source, home: pane.daemon) {
-            services.registry.refuse(RemoteStrings.computerUnknown)
-            return true
+            services.registry.refuse(RemoteStrings.computerUnknown); return true
         }
         if request.kind == .agent, case .machine = origin(of: source, home: pane.daemon) {
             guard let place = chatPlace(besides: source, home: pane.daemon, asks: true) else { return true }
