@@ -191,20 +191,36 @@ jobs:
     # host, so only the first seed on a host pays that.
     timeout-minutes: 60
     steps:
+      # A queued same-key fallback can outlive the seed that filled the cache.
+      # Recheck before the checkout or a warm/cold Rust build, as fleet does.
+      - name: Saved meanwhile
+        id: recheck
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
+          enableCrossOsArchive: true
+          key: ${{ needs.key.outputs.key }}
+          lookup-only: true
+
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        if: steps.recheck.outputs.cache-hit != 'true'
         with:
           persist-credentials: false
 
       - name: Select Xcode
+        if: steps.recheck.outputs.cache-hit != 'true'
         run: ./scripts/select-ci-xcode.sh
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: steps.recheck.outputs.cache-hit != 'true'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
       - name: Key
+        if: steps.recheck.outputs.cache-hit != 'true'
         id: key
         env:
           SEED_INPUTS: ${{ needs.key.outputs.inputs }}
@@ -221,6 +237,7 @@ jobs:
 
       # cmux-next-ios/rust pins the same toolchain as cmux-tui.
       - name: Set up pinned Rust
+        if: steps.recheck.outputs.cache-hit != 'true'
         uses: ./.github/actions/setup-cmux-tui-rust
 
       # A runner that starts each job in a fresh workspace has no cmux-next-ios/rust/target, so every
@@ -229,6 +246,7 @@ jobs:
       # toolchain-stamped, trimmed); a reused workspace keeps its own warm target. This workflow runs
       # only on push and dispatch, so the slot holds only landed or dispatched code.
       - name: Build CmuxMobileLinkFFI.xcframework
+        if: steps.recheck.outputs.cache-hit != 'true'
         env:
           JOBS: "8"
         run: |
@@ -245,6 +263,7 @@ jobs:
           exit "$code"
 
       - name: Checked-in bindings match the generated ones
+        if: steps.recheck.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           if ! git diff --exit-code -- cmux-next-ios/; then
@@ -254,7 +273,7 @@ jobs:
 
       - name: Save CmuxMobileLinkFFI.xcframework (fleet entry)
         # A seed: only feat-cmux-next's entry is read by other refs (a lane's dispatch saves nothing).
-        if: github.ref == 'refs/heads/feat-cmux-next'
+        if: steps.recheck.outputs.cache-hit != 'true' && github.ref == 'refs/heads/feat-cmux-next'
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -264,7 +283,7 @@ jobs:
 
       - name: Save CmuxMobileLinkFFI.xcframework (this Xcode's entry)
         # A seed: only feat-cmux-next's entry is read by other refs (a lane's dispatch saves nothing).
-        if: github.ref == 'refs/heads/feat-cmux-next'
+        if: steps.recheck.outputs.cache-hit != 'true' && github.ref == 'refs/heads/feat-cmux-next'
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -274,7 +293,7 @@ jobs:
       # CI v2 warm affinity (cmuxterm-hq sched/warm.go, RFD 0106): this Mac's asker reports the marker, and the
       # controller prefers the Mac whose kept ios-ffi tree is nearest the next job's commit (12 s at most).
       - name: Mark the warm ios-ffi tree
-        if: ${{ github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/feat-cmux-next' }}
+        if: ${{ steps.recheck.outputs.cache-hit != 'true' && github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/feat-cmux-next' }}
         continue-on-error: true
         env:
           WARM_COMMIT: ${{ github.sha }}
