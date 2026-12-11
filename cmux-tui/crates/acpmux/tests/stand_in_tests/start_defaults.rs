@@ -500,3 +500,34 @@ async fn a_catalog_default_the_harness_does_not_offer_is_not_used() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn a_saved_default_the_harness_does_not_offer_is_not_used() {
+    // A stale `defaults.<harness>.model` left in config.json from an older version (for example,
+    // an Antigravity-only model saved under legacy `gemini`) must not keep poisoning new chats
+    // once the harness reports its real model list.
+    let (dir, calls) =
+        home_with("saved-not-offered", json!({}), json!({"codex": {"model": "gpt-6.2-sol"}}));
+    let mut config: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("config.json")).unwrap()).unwrap();
+    config["harnesses"]["codex"]["env"]["FAKE_MODELS"] = json!("gpt-5.5,gpt-6-astra");
+    std::fs::write(dir.join("config.json"), serde_json::to_vec_pretty(&config).unwrap()).unwrap();
+    let daemon = hub(&dir);
+    let mut app = client(&daemon);
+
+    // First chat learns the harness's reported model list.
+    app.new_chat("codex").await;
+    take_calls(&calls);
+
+    // Once the reported list is known, the unoffered saved default is ignored in `_acpmux/harnesses`
+    // and never applied to subsequent new chats.
+    let harnesses = app.call("_acpmux/harnesses", json!({})).await;
+    assert!(
+        harnesses["harnesses"]["codex"]["start"]["model"].is_null(),
+        "stale unoffered saved model must be skipped: {}",
+        harnesses["harnesses"]["codex"]["start"]
+    );
+    app.new_chat("codex").await;
+    assert!(!take_calls(&calls).iter().any(|(k, v)| k == "model" && v == "gpt-6.2-sol"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

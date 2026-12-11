@@ -1,4 +1,5 @@
 import { isDefaultChoice } from "./defaultChoice";
+import { setBundledCatalogEpoch } from "./modelCacheEpoch";
 import { FEED_PROVIDERS } from "./feedHarnesses";
 import { isModelRouterKind } from "./routerKinds";
 import { CLAUDE_STDIO_KIND } from "./modelPickerModel";
@@ -233,6 +234,7 @@ export const BUNDLED_MODEL_CATALOG: ModelCatalog = {
   delivery: "bundled",
   harnesses: withProviderHarnesses((bundledCatalog as ModelCatalog).harnesses),
 };
+setBundledCatalogEpoch(BUNDLED_MODEL_CATALOG.generatedAt);
 
 const EFFORT_ORDER: readonly EffortValue[] = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 

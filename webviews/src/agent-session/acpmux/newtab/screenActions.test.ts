@@ -190,3 +190,50 @@ test("a direct Cloud peer send requires proof it belongs to the selected environ
     setCloudMachinesForTest([]);
   }
 });
+
+test("a local queued send passes its text and attachments to leave() so a failed start restores the draft", async () => {
+  const leftWith: Array<{ text: string; attachments: unknown[] } | undefined> = [];
+  const attachment = {
+    id: "att-1",
+    kind: "image" as const,
+    name: "Screenshot.png",
+    mimeType: "image/png",
+    size: 42,
+    data: "AAAA",
+  };
+  const actions = newTabScreenActions({
+    callNative: async (method) => (method === "chat.new" ? "s1" : undefined),
+    cwd: "/tmp/widget",
+    chatCwd: "/tmp/widget",
+    leave: (sent) => {
+      leftWith.push(sent);
+    },
+    selectSession: () => {},
+    showAllChats: () => {},
+    runShell: () => {},
+  });
+  await actions.onAsk("antigravity", "keep this prompt", "/tmp/widget", "gemini-4-neon", false, [attachment]);
+  expect(leftWith).toEqual([{ text: "keep this prompt", attachments: [attachment] }]);
+});
+
+test("a local queued send that rejects after leave() invokes onStartFailed so App returns to New Tab", async () => {
+  const failures: Array<[unknown, string]> = [];
+  const boom = new Error("transport disconnected");
+  const actions = newTabScreenActions({
+    callNative: async (method) => {
+      if (method === "chat.new") throw boom;
+      return undefined;
+    },
+    cwd: "/tmp/widget",
+    chatCwd: "/tmp/widget",
+    leave: () => {},
+    onStartFailed: (error, harness) => {
+      failures.push([error, harness]);
+    },
+    selectSession: () => {},
+    showAllChats: () => {},
+    runShell: () => {},
+  });
+  await expect(actions.onAsk("antigravity", "keep this prompt", "/tmp/widget", "gemini-4-neon")).rejects.toBe(boom);
+  expect(failures).toEqual([[boom, "antigravity"]]);
+});

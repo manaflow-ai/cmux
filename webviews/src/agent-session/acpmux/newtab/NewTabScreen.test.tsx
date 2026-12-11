@@ -3598,3 +3598,60 @@ test("the page reports the project it shows, and each project picked after", asy
   await clickProjectOption("web");
   expect(shown.at(-1)).toBe("/Users/you/src/web");
 });
+
+test("carried draft with inline attachment token parses as an inline atom on first render", async () => {
+  const asks: unknown[][] = [];
+  const image: ComposerAttachment = {
+    id: "b415c447-da7b-441b-906a-c3250c42f4e1",
+    kind: "image",
+    name: "Screenshot.png",
+    mimeType: "image/png",
+    size: 68,
+    data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  };
+  await act(async () => {
+    root!.render(
+      <NewTabScreen
+        {...firstRunProps}
+        snapshot={noChat()}
+        takeDraft={() => ({
+          text: `${inlineToken(image.id)} explain this`,
+          attachments: [image],
+        })}
+        onAsk={(...args) => asks.push(args)}
+      />,
+    );
+  });
+  const field = await promptField();
+  await settleReact();
+  expect(field.acpmuxMarkdownField!.inlineIds()).toEqual([image.id]);
+  expect(field.querySelector("[contenteditable]")?.textContent).not.toContain(image.id);
+  await press(field, "Enter");
+  expect(asks.length).toBe(1);
+  expect(asks[0]![1]).toBe(`${inlineToken(image.id)} explain this`);
+  expect(asks[0]![5]).toEqual([expect.objectContaining({ id: image.id, inline: true })]);
+});
+
+test("orphaned inline attachment tokens are stripped before sending", async () => {
+  const asks: unknown[][] = [];
+  const deadId = "b415c447-da7b-441b-906a-c3250c42f4e1";
+  await act(async () => {
+    root!.render(
+      <NewTabScreen
+        {...firstRunProps}
+        snapshot={noChat()}
+        takeDraft={() => ({
+          text: `${inlineToken(deadId)}this is good now`,
+          attachments: [],
+        })}
+        onAsk={(...args) => asks.push(args)}
+      />,
+    );
+  });
+  const field = await promptField();
+  await settleReact();
+  await press(field, "Enter");
+  expect(asks.length).toBe(1);
+  expect(asks[0]![1]).toBe("this is good now");
+  expect(asks[0]![5]).toBeUndefined();
+});

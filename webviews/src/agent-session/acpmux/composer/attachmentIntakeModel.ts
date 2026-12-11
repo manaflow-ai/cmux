@@ -60,6 +60,9 @@ function intakeErrorText(error: IntakeError, t: Translate): string {
 }
 
 export type AttachmentIntakeOptions = {
+  /// Attachments already staged on mount (e.g. a carried New Tab draft), initialized
+  /// synchronously so inline attachment tokens parse as atoms on first render.
+  initialAttachments?: readonly ComposerAttachment[];
   /// `kind`: how they came (a paste takes the selection's place; a drop or pick replaces nothing).
   place?(chips: readonly PendingAttachment[], kind?: DroppedKind): void;
   /// The agent takes images (`promptCapabilities.image`); false refuses one with a note.
@@ -309,7 +312,9 @@ function isMadeFile(file: File | MadeFile): file is MadeFile {
 /// drop, or a capture). `pending`: files still being read, shown at once (PendingAttachment).
 export function useAttachmentIntake(options: AttachmentIntakeOptions) {
   const t = useT();
-  const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  const [attachments, setAttachments] = useState<ComposerAttachment[]>(() =>
+    options.initialAttachments?.length ? [...options.initialAttachments] : [],
+  );
   const [pending, setPending] = useState<PendingAttachment[]>([]);
   /// Gestures whose files are still read for twins (attachments.ts filesOnce), each with its chat.
   const [twinReads, setTwinReads] = useState<GestureChat[]>([]);

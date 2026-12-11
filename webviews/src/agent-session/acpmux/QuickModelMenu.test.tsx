@@ -1220,6 +1220,35 @@ test("leadRoute: a tab with nothing installed opens on the route it is named for
   expect(leadRoute(installed[0]!, "gemini").id).toBe("antigravity");
 });
 
+test("leadRoute: installed Antigravity never silently falls back to legacy Gemini CLI when unavailable", async () => {
+  const { familyTabs, leadRoute, otherTabRoutes } = await import("./quickModelMenuModel");
+  const geminiReady: QuickFamily = {
+    id: "gemini",
+    name: "Gemini CLI",
+    mark: "gemini",
+    models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon", family: "gemini" }],
+    more: [],
+  };
+  const antigravityUnavailable: QuickFamily = {
+    id: "antigravity",
+    name: "Antigravity",
+    mark: "antigravity",
+    models: [],
+    more: [],
+    unavailable: true,
+    note: "Antigravity sign-in expired.",
+  };
+  const tabs = familyTabs([geminiReady, antigravityUnavailable]);
+  // New chats and switches from other harnesses stay on Antigravity (showing its note/update/sign-in)
+  // rather than silently switching to legacy Gemini CLI (no reasoning levels, YOLO/Auto Edit modes).
+  expect(leadRoute(tabs[0]!, undefined).id).toBe("antigravity");
+  expect(leadRoute(tabs[0]!, "claude").id).toBe("antigravity");
+  // An existing chat already running Gemini CLI keeps its own route.
+  expect(leadRoute(tabs[0]!, "gemini").id).toBe("gemini");
+  // Nor does it surface Gemini CLI as another account: sibling routes show only on SR2 setups (cmux#79447).
+  expect(otherTabRoutes(tabs[0]!, "antigravity").map((route) => route.id)).toEqual([]);
+});
+
 // cmux#57125: "lets move gemini above github copilot and on top of opencode as well.. under codex".
 test("familyTabs: the Gemini tab sits directly under Codex, above GitHub Copilot and OpenCode", async () => {
   const { familyTabs } = await import("./quickModelMenuModel");

@@ -13,6 +13,11 @@ struct ModelReport {
     update: Option<AcpListUpdate>,
 }
 
+enum ProbeFailure {
+    TimedOut(String),
+    Failed(anyhow::Error),
+}
+
 impl ModelReport {
     fn changed(&self) -> bool {
         self.update.as_ref().is_some_and(|update| update.changed)
@@ -359,18 +364,20 @@ impl Hub {
                         tracing::info!(agent = %name, reported_models, kept_models, "model probe done");
                         hub.clear_probe_error(&name).await;
                     }
-                    Ok(Err(e)) => {
+                    Ok(Err(ProbeFailure::Failed(e))) => {
                         tracing::warn!(agent = %name, error = %e, "model probe failed");
-                        let reason = hub.explain_probe_failure(&name, format!("{e:#}"));
-                        hub.record_probe_error(&name, reason).await;
+                        hub.record_acp_probe_failure(&name, format!("{e:#}"), false).await;
+                    }
+                    Ok(Err(ProbeFailure::TimedOut(reason))) => {
+                        hub.record_acp_probe_failure(&name, reason, true).await;
                     }
                     Err(_) => {
-                        tracing::warn!(agent = %name, "model probe timed out");
-                        let reason = hub.explain_probe_failure(
+                        hub.record_acp_probe_failure(
                             &name,
                             "the model probe timed out after 60 s".into(),
-                        );
-                        hub.record_probe_error(&name, reason).await;
+                            true,
+                        )
+                        .await;
                     }
                 }
             }));
@@ -380,6 +387,50 @@ impl Hub {
                 let _ = h.await;
             }
         }
+    }
+
+    /// Single policy for failed model probes (both ACP probes and live CLI probes). A timeout
+    /// while a non-empty cached model list already exists (and no outdated-CLI hint applies)
+    /// leaves `probe_errors` untouched: background probes run at low CPU priority and can time
+    /// out under load without the harness being broken or signed out, whereas recording
+    /// `probeError` marks the harness unavailable in pickers (e.g. falling Antigravity back to
+    /// legacy Gemini CLI without reasoning levels). Non-timeout failures, outdated binaries, and
+    /// first-time timeouts with no cached list still record `probeError`.
+    pub(super) async fn record_model_probe_failure(
+        &self,
+        harness: &str,
+        error: String,
+        timed_out: bool,
+        has_cached_models: bool,
+    ) {
+        let outdated_hint = self.agy_too_old_hint(harness);
+        if timed_out {
+            if outdated_hint.is_none() && has_cached_models {
+                tracing::warn!(
+                    agent = %harness,
+                    error = %error,
+                    "model probe timed out; keeping cached model list"
+                );
+                return;
+            }
+            tracing::warn!(agent = %harness, error = %error, "model probe timed out");
+        }
+        let reason = match outdated_hint {
+            Some(hint) => format!("{hint} ({error})"),
+            None => error,
+        };
+        self.record_probe_error(harness, reason).await;
+    }
+
+    /// Handles a failed ACP model probe using the shared [`Self::record_model_probe_failure`] policy.
+    pub(super) async fn record_acp_probe_failure(
+        &self,
+        harness: &str,
+        error: String,
+        timed_out: bool,
+    ) {
+        let has_cached = self.model_lists.acp(harness).is_some_and(|list| !list.is_empty());
+        self.record_model_probe_failure(harness, error, timed_out, has_cached).await;
     }
 
     /// Records a probe or sign-in start failure for `harness` and notifies watchers if the error
@@ -468,7 +519,10 @@ impl Hub {
         name: &str,
         profile: &HarnessProfile,
     ) -> anyhow::Result<(usize, usize)> {
-        self.probe_one_at(name, profile, false).await
+        self.probe_one_at(name, profile, false).await.map_err(|failure| match failure {
+            ProbeFailure::TimedOut(reason) => anyhow::anyhow!(reason),
+            ProbeFailure::Failed(error) => error,
+        })
     }
 
     /// `quiet`: nobody waits on this probe, so its agent runs in the background class
@@ -478,7 +532,7 @@ impl Hub {
         name: &str,
         profile: &HarnessProfile,
         quiet: bool,
-    ) -> anyhow::Result<(usize, usize)> {
+    ) -> Result<(usize, usize), ProbeFailure> {
         self.acp_ages
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -517,8 +571,9 @@ impl Hub {
             .unwrap_or_else(|_| std::env::temp_dir());
         // MDM forces full access off (#23322): a profile pinning it is never started to probe,
         // and a probe that runs when the off lands ends then (`probe_bound`).
-        let mut bound =
-            self.probe_bound(&latch, &profile.argv).map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
+        let mut bound = self
+            .probe_bound(&latch, &profile.argv)
+            .map_err(|e| ProbeFailure::Failed(anyhow::anyhow!("{name}: {e}")))?;
         let mut resolved = profile.clone();
         resolved.argv = self.resolved_launcher_argv(resolved.argv);
         // Snapshot the binary and auth-file identities before spawning: an upgrade or sign-in
@@ -541,7 +596,9 @@ impl Hub {
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(name.to_owned(), b.clone());
         }
-        let child = crate::agent::ChildAgent::spawn(name, &resolved, &cwd, tx, tap).await?;
+        let child = crate::agent::ChildAgent::spawn(name, &resolved, &cwd, tx, tap)
+            .await
+            .map_err(ProbeFailure::Failed)?;
         if quiet && let Some(pid) = child.pid {
             crate::cpu_class::CpuClass::Background.enter(pid);
         }
@@ -625,7 +682,11 @@ impl Hub {
             crate::probe_cleanup::remove_probe_transcripts(&folder)
         })
         .await;
-        result.map_err(|_| anyhow::anyhow!("model probe timed out"))?
+        match result {
+            Ok(Ok(counts)) => Ok(counts),
+            Ok(Err(error)) => Err(ProbeFailure::Failed(error)),
+            Err(_) => Err(ProbeFailure::TimedOut("model probe timed out".into())),
+        }
     }
 
     /// ACP harnesses (not already covered by `live_models`) whose last probe started
@@ -737,17 +798,13 @@ impl Hub {
         self.probed_binaries.lock().unwrap_or_else(PoisonError::into_inner).get(name).cloned()
     }
 
-    /// Why the probe of `name` failed, as the picker shows it: an Antigravity CLI older than
-    /// [`AGY_ACP_SINCE`] has no `agy acp` at all, so the reason is the version and the update,
-    /// not the error its missing subcommand gave. The Antigravity tab otherwise falls back to the
-    /// legacy Gemini CLI route (Default / Auto Edit / YOLO modes, no reasoning level) with nothing
-    /// saying why (#74400).
-    pub(super) fn explain_probe_failure(&self, name: &str, error: String) -> String {
+    /// Update hint when `name` is an Antigravity CLI older than [`AGY_ACP_SINCE`], which has no
+    /// `agy acp` at all. Showing the version and update command prevents the Antigravity tab from
+    /// silently falling back to the legacy Gemini CLI route (Default / Auto Edit / YOLO modes, no
+    /// reasoning level) with nothing saying why (#74400).
+    fn agy_too_old_hint(&self, name: &str) -> Option<String> {
         let row = self.health.rows().into_iter().find(|row| row.id == name);
-        match row.as_ref().and_then(|row| agy_too_old(name, row.version.as_deref())) {
-            Some(hint) => format!("{hint} ({error})"),
-            None => error,
-        }
+        row.as_ref().and_then(|row| agy_too_old(name, row.version.as_deref()))
     }
 
     /// Stale-while-revalidate for ACP harnesses (Antigravity/Gemini, Gemini CLI, OpenCode, Grok,

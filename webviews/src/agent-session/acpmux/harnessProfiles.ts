@@ -1,4 +1,5 @@
 import type { AcpmuxSnapshot } from "./model";
+import { currentModelCacheEpoch, readEpochCache, writeEpochCache } from "./modelCacheEpoch";
 
 // What each harness's sessions last reported about themselves (model, permission modes, config
 // options), kept per viewer. A harness switch draws the target harness's composer from it in the
@@ -61,26 +62,21 @@ export class HarnessProfiles {
   private load(): Map<string, HarnessProfile> {
     if (this.profiles) return this.profiles;
     this.profiles = new Map();
-    try {
-      const value: unknown = JSON.parse(this.storage()?.getItem(PROFILES_KEY) ?? "[]");
-      if (Array.isArray(value))
-        for (const entry of value as HarnessProfile[])
-          if (typeof entry?.harness === "string") this.profiles.set(entry.harness, entry);
-    } catch {
-      // A broken entry is dropped; the next observation writes a good one.
+    const value = readEpochCache<HarnessProfile[]>(this.storage(), PROFILES_KEY, currentModelCacheEpoch());
+    if (Array.isArray(value)) {
+      for (const entry of value) {
+        if (typeof entry?.harness === "string") this.profiles.set(entry.harness, entry);
+      }
     }
     return this.profiles;
   }
 
   private save(): void {
-    const text = JSON.stringify([...this.load().values()]);
+    const entries = [...this.load().values()];
+    const text = JSON.stringify(entries);
     if (text === this.saved) return;
     this.saved = text;
-    try {
-      this.storage()?.setItem(PROFILES_KEY, text);
-    } catch {
-      // Private windows and blocked storage keep the profiles for this page only.
-    }
+    writeEpochCache(this.storage(), PROFILES_KEY, entries, currentModelCacheEpoch());
   }
 }
 

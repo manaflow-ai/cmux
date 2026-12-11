@@ -91,6 +91,33 @@ pub struct HarnessHealth {
     pub codex_bundle: Option<crate::codex_bundle::Health>,
 }
 
+#[cfg(test)]
+impl Default for HarnessHealth {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            program: String::new(),
+            path: None,
+            channel: Channel::Standalone,
+            package: None,
+            version: None,
+            latest: None,
+            latest_checked_at: None,
+            outdated: false,
+            new_codex_models: None,
+            auth: Auth::Unknown,
+            auth_detail: None,
+            login: None,
+            update: None,
+            problem: None,
+            checked_at: 0,
+            auto_update: false,
+            last_auto_update: None,
+            codex_bundle: None,
+        }
+    }
+}
+
 /// A harness to check, as the hub's configuration describes it.
 #[derive(Clone, Debug)]
 pub struct Subject {

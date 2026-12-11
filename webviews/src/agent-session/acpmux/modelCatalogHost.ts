@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { postNative } from "./native";
 import { NativeError } from "./nativeError";
 import type { AcpmuxSnapshot } from "./model";
+import { isOlderCatalogTimestamp, modelCacheEpoch, readEpochCache, writeEpochCache } from "./modelCacheEpoch";
 import {
   BUNDLED_MODEL_CATALOG,
   buildPickerCatalog,
@@ -27,23 +28,26 @@ type State = { catalog: ModelCatalog; user: unknown; provisional: boolean };
 
 const STORAGE_KEY = "cmux.acpmux.modelCatalog";
 
+function catalogEpoch(): string {
+  return modelCacheEpoch(BUNDLED_MODEL_CATALOG.generatedAt);
+}
+
 function remembered(): State {
-  try {
-    const kept = JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? "null") as ModelCatalogDelivery | null;
-    const catalog = kept && readModelCatalog(kept.catalog);
-    if (catalog) return { catalog, user: kept.user ?? undefined, provisional: true };
-  } catch {
-    // An unreadable entry: the bundled catalog, as on a first launch.
+  const kept = readEpochCache<ModelCatalogDelivery>(globalThis.localStorage, STORAGE_KEY, catalogEpoch());
+  const catalog = kept && readModelCatalog(kept.catalog);
+  if (catalog && !isOlderCatalogTimestamp(catalog.generatedAt, BUNDLED_MODEL_CATALOG.generatedAt)) {
+    return { catalog, user: kept.user ?? undefined, provisional: true };
   }
   return { catalog: BUNDLED_MODEL_CATALOG, user: undefined, provisional: true };
 }
 
 function remember(delivery: ModelCatalogDelivery): void {
-  try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify({ catalog: delivery.catalog, user: delivery.user }));
-  } catch {
-    // Storage full or off: the next launch starts on the bundled catalog.
-  }
+  writeEpochCache(
+    globalThis.localStorage,
+    STORAGE_KEY,
+    { catalog: delivery.catalog, user: delivery.user },
+    catalogEpoch(),
+  );
 }
 
 let state: State = remembered();
@@ -54,7 +58,11 @@ let reload: Promise<void> | undefined;
 /** Folds a host answer or `models.catalog` event into the page's catalog. */
 export function receiveModelCatalog(value: unknown): void {
   const delivery = (value ?? {}) as ModelCatalogDelivery;
-  const catalog = readModelCatalog(delivery.catalog);
+  const parsed = readModelCatalog(delivery.catalog);
+  // Mirror acpmux's CatalogService::attach: never let an older cached/host catalog downgrade the
+  // newer snapshot bundled with this build.
+  const catalog =
+    parsed && !isOlderCatalogTimestamp(parsed.generatedAt, BUNDLED_MODEL_CATALOG.generatedAt) ? parsed : undefined;
   // Older hosts can acknowledge a reload without a catalog. Once settled, that answer changes
   // nothing: notifying the external store would force a synchronous pane render during startup.
   if (!catalog && !state.provisional && state.user === (delivery.user ?? undefined)) return;

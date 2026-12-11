@@ -2,6 +2,7 @@
 // row starts the chat in this page; everything else asks the host to replace the tab.
 import type { AllChatsPage } from "./allChatsListModel";
 import type { NewTabOpenHow, NewTabScreenActions } from "./NewTabScreen";
+import type { ComposerAttachment } from "../attachments";
 import { savedEnvironmentHost } from "../environments";
 import { cloudMachineForRegistry } from "../cloudMachines";
 import { rememberStartedProject } from "./startedProject";
@@ -23,8 +24,13 @@ export function newTabScreenActions(deps: {
   /// The folder a chat from the page starts in: the chat's start folder (startFolder.tsx), which
   /// the host named. Never the inherited folder: a fresh workspace's page sits at `~` (cx-nn3e).
   chatCwd?: string;
-  /// The page leaves the new tab screen (it becomes a chat).
-  leave(): void;
+  /// The page leaves the new tab screen (it becomes a chat). `sent` carries the queued prompt so a
+  /// failed start that returns to New Tab before the chat composer mounts can restore it.
+  leave(sent?: { text: string; attachments: ComposerAttachment[] }): void;
+  /// Called when a queued start rejects after `leave()` already unmounted NewTabScreen (e.g.
+  /// transport error before HarnessSwitch enters `phase: "failed"`), so App can return to New Tab
+  /// with the error and saved draft instead of stranding the pane on an empty chat composer.
+  onStartFailed?(error: unknown, harness: string): void;
   selectSession(sessionId: string): void;
   showAllChats(): void;
   /// Runs a shell mode command in the chat the page becomes, in `cwd` (shell/shellRuns.ts).
@@ -135,7 +141,7 @@ export function newTabScreenActions(deps: {
           // page becomes that chat at once, never after the start: a busy daemon can take a minute
           // and a half to give a harness session (Leo 2026-10-30: "I tshouldn't matter if
           // my computer is loaded" / "I should be always able to satrt new chats").
-          if (asks) deps.leave();
+          if (asks) deps.leave({ text, attachments: attachments ?? [] });
           const accepted = opened.then((started) => {
             if (!current()) throw startCancelled();
             if (started) {
@@ -143,7 +149,13 @@ export function newTabScreenActions(deps: {
               if (!asks) deps.leave();
             } else if (!asks) throw new Error(translate("switch.noSession"));
           });
-          Promise.all([accepted, sent]).then(() => resolve(), reject);
+          Promise.all([accepted, sent]).then(
+            () => resolve(),
+            (error) => {
+              if (asks && current()) deps.onStartFailed?.(error, harness);
+              reject(error);
+            },
+          );
         };
         // The page seeds its project with the inherited folder (`~` in a fresh workspace): that is no
         // pick, so the chat starts in its start folder (the host named it). A real pick goes through

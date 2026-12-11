@@ -41,6 +41,18 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 /// once they run; this bounds a hung or interactive one.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// Typed error returned by [`probe_as`] when the CLI does not answer within its timeout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProbeTimedOut(pub u64);
+
+impl std::fmt::Display for ProbeTimedOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the model list did not arrive within {} s", self.0)
+    }
+}
+
+impl std::error::Error for ProbeTimedOut {}
+
 /// A model as the CLI lists it, in `_acpmux/models` terms.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -107,7 +119,7 @@ pub async fn probe_as(
     })
     .await;
     child.kill().await;
-    listed.map_err(|_| anyhow!("the model list did not arrive within {} s", timeout.as_secs()))?
+    listed.map_err(|_| anyhow::Error::new(ProbeTimedOut(timeout.as_secs())))?
 }
 
 /// Codex's plan usage limits at rest (`account/rateLimits/read`) from one

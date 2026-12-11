@@ -73,6 +73,7 @@ import { useSavedEnvironments } from "./savedEnvironments";
 import {
   inlineTokenIds,
   placeInline,
+  stripDeadInlineTokens,
   withoutInlineTokens,
   type ComposerAttachment,
   type DroppedKind,
@@ -510,7 +511,7 @@ export function NewTabScreen(props: Props) {
   const [commandTrigger, setCommandTrigger] = useState<SlashTrigger>();
   const requestedCommands = useRef<string | undefined>(undefined);
   // The location stays a suggestion until edited: no rows.
-  const [touched, setTouched] = useState(Boolean(carried?.text));
+  const [touched, setTouched] = useState(Boolean(carried?.text || carried?.attachments.length));
   // Highlighted row by rowKey (NO_ROW: none, so Enter is the prompt's). A key, not an index: host tabs
   // or pages can reorder rows under it.
   const [selected, setSelected] = useState<string | undefined>(undefined);
@@ -694,6 +695,7 @@ export function NewTabScreen(props: Props) {
     dropLanded,
     attach,
   } = useAttachmentIntake({
+    ...(carried?.attachments.length ? { initialAttachments: carried.attachments } : {}),
     place: (chips, kind) => inlinePlace.current?.(chips, kind),
     allowImages: snapshot.summary?.promptCapabilities?.image !== false,
     dropZone: () => fieldElement()?.closest(".acpmux-main") ?? null,
@@ -712,9 +714,6 @@ export function NewTabScreen(props: Props) {
     field,
     (file) => void attach([file], true, "paste"),
   );
-  useEffect(() => {
-    if (carried?.attachments.length) setAttachments(carried.attachments);
-  }, [carried, setAttachments]);
   // Unlike a chat composer, the new tab waits for uploads too (#25191): the page goes when the chat
   // starts, so a streaming file has no next prompt. A video's read holds no send (Composer.tsx): the
   // chip goes as its path.
@@ -1144,23 +1143,25 @@ export function NewTabScreen(props: Props) {
   };
   /// False only when a Sandboxed send started nothing, so the caller's one-shot guards stay open.
   const askChat = (agent: string, prompt: string, cwd?: string, model?: string): boolean | void => {
+    const knownAttachmentId = (id: string) =>
+      attachments.some((chip) => chip.id === id) || reading.some((chip) => chip.id === id);
+    // Strip orphaned inline attachment tokens whose attachment is neither staged nor being read
+    // (shared with Composer.tsx via stripDeadInlineTokens) so raw U+FFFC UUID tokens never leak.
+    const cleanPrompt = stripDeadInlineTokens(prompt, knownAttachmentId);
     // Held for Computer Use before anything starts (an Ask row's click too): the prompt stays.
     // cmux's own commands go first (`/import @computer-use` opens its picker); an address is no prompt.
-    if (command.intercept(prompt, agent, attachments.length, true)) return false;
-    if (prompt && !isAddress(prompt, home, commandNames.leading) && holdsSend(prompt)) return false;
+    if (command.intercept(cleanPrompt, agent, attachments.length, true)) return false;
+    if (cleanPrompt && !isAddress(cleanPrompt, home, commandNames.leading) && holdsSend(cleanPrompt)) return false;
     // A Codex skill typed or picked as `/name` goes as `/$name` (slashCommands.ts withSkillDollars),
     // read against the asking harness's list: an Ask row for another harness has none.
     const listed = snapshot.summary?.sessionId ? snapshot.summary.harness : harness;
     // The list the menu showed (a kept chat's too), so a picked skill goes as Codex reads it.
     const skills = agent === listed ? slashCommands : undefined;
-    const inText = placeInline(withSkillDollars(prompt, skills, pickedSkills.current), attachments, {
+    const inText = placeInline(withSkillDollars(cleanPrompt, skills, pickedSkills.current), attachments, {
       dropped: (id) => reading.some((chip) => chip.id === id),
     });
     // As in chat, slash commands lead with their words and carry files after the command.
-    const words = withoutInlineTokens(
-      inText.text,
-      (id) => attachments.some((chip) => chip.id === id) || reading.some((chip) => chip.id === id),
-    ).trim();
+    const words = withoutInlineTokens(inText.text, knownAttachmentId).trim();
     const slash = /^\/(\S+)/.exec(words)?.[1];
     const isCommand =
       slash !== undefined &&
@@ -1182,7 +1183,7 @@ export function NewTabScreen(props: Props) {
       openAddAccount();
       return false;
     }
-    if (command.intercept(prompt, agent, attachments.length)) return false;
+    if (command.intercept(cleanPrompt, agent, attachments.length)) return false;
     if (cloudFolderWaiting || (localGitHubPick && !localGitHubPick.cwd)) return false;
     // A GitHub repository on the chip with This Mac picked: Return checks it out here, then sends.
     const checkoutRepo =
@@ -3559,7 +3560,7 @@ export function NewTabScreen(props: Props) {
     leaving.current = {
       text,
       attachments,
-      typed: Boolean(carried?.text) || text !== untouchedText,
+      typed: Boolean(carried?.text || carried?.attachments.length) || text !== untouchedText,
       onLeaveDraft: props.onLeaveDraft,
     };
   });
