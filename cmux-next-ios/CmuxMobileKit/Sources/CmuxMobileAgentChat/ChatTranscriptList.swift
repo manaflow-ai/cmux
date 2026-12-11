@@ -110,13 +110,12 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
     /// A row's cell, drawing the row as it is now, took another height than the row had (a seed that
     /// was off, an image that loaded): whoever keeps the row's height for later takes the cell's.
     var cellResized: ((String, CGFloat) -> Void)?
-    /// The row a relayout holds for the reader (`ChatTranscriptList.keepingReader`). While it does,
-    /// a row above it that its own cell resizes grows or shrinks upward and a row under it downward,
-    /// by their order in the list: the rule below reads `tops`, which a pass that resizes several
-    /// rows leaves as they were before the first (`markDirty`), against an offset already moved for
-    /// it. With a `depth` the reader is inside the row (it fills the screen): it keeps that part of
-    /// itself at the top edge.
-    var heldRow: () -> (id: String, depth: CGFloat?)? = { nil }
+    /// While a relayout holds a row for the reader (`ChatTranscriptList.keepingReader`): how far
+    /// the offset moves for row `row` resized by `delta` by its own cell, nil when nothing is held.
+    /// A row above the held one grows or shrinks upward and a row from it down downward, by their
+    /// order in the list: the rule below reads `tops`, which a pass that resizes several rows
+    /// leaves as they were before the first (`markDirty`), against an offset already moved for it.
+    var relayoutAdjust: ((_ row: Int, _ delta: CGFloat) -> CGFloat?)?
     /// The reader follows the newest row: a row above that changes height does not move
     /// what they see (the controller keeps the bottom in place instead).
     var followsBottom: () -> Bool = { true }
@@ -540,8 +539,7 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         // So does a row that starts above the top edge (the one coming in under the header as the
         // reader scrolls up): it grows or shrinks upward, out of sight, and every row below it on
         // screen stays where it is. Sized downward, it pushed the whole screen by its error.
-        if !followsBottom(), let held = heldRow(), let heldAt = index[held.id] {
-            let adjust = row < heldAt ? delta : row == heldAt ? delta * (held.depth ?? 0) : 0
+        if !followsBottom(), let adjust = relayoutAdjust?(row, delta) {
             if adjust != 0 { context.contentOffsetAdjustment = CGPoint(x: 0, y: adjust) }
         } else if !followsBottom(), row < tops.count, tops[row] < visibleTop - 0.5 {
             context.contentOffsetAdjustment = CGPoint(x: 0, y: delta)
@@ -1260,7 +1258,15 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // keeps it on its own once the list goes (`AgentChatStore.boundsMemoryOffScreen`).
         if source.pagesHistory { store.shown(by: self) }
         layout.givesShiftOnce = keepsReaderThroughPage
-        layout.heldRow = { [weak self] in self?.relayoutReader.map { ($0.id, $0.depth) } }
+        layout.relayoutAdjust = { [weak self] row, delta in
+            guard let self, let place = self.relayoutReader, let heldAt = self.layout.row(of: place.id) else { return nil }
+            // The reader left the place since (a jump, a seek, a glide): the usual rule.
+            guard abs(self.collectionView.contentOffset.y - self.relayoutOffset) <= 2 else { return nil }
+            // A row that fills the screen keeps the part of itself the reader is in at the top edge.
+            let adjust = row < heldAt ? delta : row == heldAt ? delta * (place.depth ?? 0) : 0
+            self.relayoutOffset = self.collectionView.contentOffset.y + adjust
+            return adjust
+        }
         if landsWhole {
             store.stager = self
             warmHostedSizing()
@@ -2169,6 +2175,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// at an estimate has its height (`lateOut` is 0 after a reload): each reload until then holds
     /// this row, not whichever row the estimates put at the reader's offset.
     private var relayoutReader: ReaderPlace?
+    /// The offset the hold last left the list at (`ChatTranscriptLayout.relayoutAdjust`).
+    private var relayoutOffset: CGFloat = 0
     /// Rows the last reload left in the list at estimates (`steadyCommit`); unknown (`.max`) while
     /// a relayout's reload is owed.
     private var lateOut = 0
@@ -2271,10 +2279,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         relayout()
         heldReader = nil
         holdReaderPlace()
+        relayoutOffset = collectionView.contentOffset.y
         // The controller keeps a reader's offset inside the content height it last heard of, and at a
         // larger text size the reader's place can be past it: it hears the new height now.
         collectionView.layoutIfNeeded()
         holdReaderPlace()
+        relayoutOffset = collectionView.contentOffset.y
         #if DEBUG
         ChatShiftRecorder.cause("relayout held late\(lateOut == .max ? -1 : lateOut)")
         #endif
@@ -3145,6 +3155,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // its depth), and the hold's end, once no row in the list is at an estimate.
         if relayoutReader != nil, heldReader == nil {
             holdReaderPlace()
+            relayoutOffset = collectionView.contentOffset.y
             if lateOut == 0 { relayoutReader = nil }
         }
         holdsReaderInUpdate = false
