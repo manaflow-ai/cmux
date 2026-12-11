@@ -1,17 +1,24 @@
-# The prebuild publishes its hand-off to R2, and a failed publish fails the build
+# The prebuild publishes its hand-off to R2 when its job has the CI-cache keys
 
 Run 48757528629 (2026-12-11): `nightly-next-build` packed the app and uploaded the GitHub artifact, but no step
 ever ran `nightly_prebuild.py publish`, so R2 had no `cmux-prebuilt-app.json`. The signer's take found no R2 copy,
 fell back to the 723 MB GitHub artifact at about 1 MB/s and timed out, and Leo's NIGHTLY stayed on the old build.
 
 `Publish the prebuilt app to R2` runs right after `Pack the prebuilt app`, in the shared prebuild steps (so both
-`nightly-next-prebuild` and `nightly-next-build` run it). It has no `continue-on-error`: a publish that fails
-(missing keys, endpoint, bucket, or an upload error) turns the build job red with the error annotation from
-`nightly_prebuild.py publish`, instead of handing the signer a GitHub-only copy it cannot download in time. The
-step uses the `NIGHTLY_NEXT_R2_ACCESS_KEY_ID`, `NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY`, and
-`NIGHTLY_NEXT_R2_ACCOUNT_ID` repository secrets because the `ci-routing-agent` environment leaves the legacy
-`CI_CACHE_R2_*` secret names empty. Run 48793725119 proved the old mapping by reporting missing AWS credentials and
-an endpoint of `https://.r2.cloudflarestorage.com`.
+`nightly-next-prebuild` and `nightly-next-build` run it), through `scripts/ci/nightly-steps/prebuild-publish-r2.sh`.
+
+The `CI_CACHE_R2_*` secrets live only in the `ci-cache-writer` environment, and `NIGHTLY_NEXT_R2_*` only in
+`release-next`; the prebuild jobs run in `ci-routing-agent`, where both sets expand empty. Run 48805536335 (and
+48793725119 before it) uploaded to `https://.r2.cloudflarestorage.com`, failed, and so skipped the GitHub artifact
+upload and the direct LAN seed: the signer's take then had nothing at all. The script therefore:
+
+- with none of the three keys, warns (`nightly prebuild R2 publish skipped`) and exits 0, so the artifact upload
+  and the direct LAN seed still run;
+- with only some keys, or no `vars.CI_CACHE_R2_BUCKET`, fails naming what is empty;
+- with all of them, builds the endpoint from the account id and runs `nightly_prebuild.py publish`, whose failure
+  fails the build.
+
+Giving this job the CI-cache keys is a secrets-scope decision for their owner, not a workflow edit.
 
 The signer side (cmux-infra overlay `nightly_prebuild.py take`) reads only R2 or the direct LAN hand-off, never the
 GitHub artifact download.
