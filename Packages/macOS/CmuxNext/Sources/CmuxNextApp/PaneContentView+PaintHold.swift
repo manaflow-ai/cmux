@@ -3,26 +3,17 @@ public import CmuxNextAgentPane
 import CmuxNextCloudUI
 import CmuxNextDesign
 import CmuxNextPages
+public import CmuxNextTerminal
 import CmuxNextWakeups
 
-/// One that painted and is shown again waits for its frame at the size it
-/// shows at (`AgentPageRedraw`, a moved Chromium page: `AgentPaneView.movedPageWaits`).
-extension AgentPaneView: PaneFirstPaintGated {
-    public var awaitsFirstPaint: Bool { !model.hasPainted || redraw.awaits(self) || movedPageWaits }
-
-    public func whenFirstPainted(_ body: @escaping () -> Void) {
-        guard model.hasPainted else { return model.whenPainted(body) }
-        // It may answer from this view's own layout(): the hold ends once the window's pass is done.
-        whenDrawnAtItsSize { [weak self] in
-            if let window = self?.window as? ShellWindow { window.afterLayoutPass(body) } else { body() }
-        }
-    }
-}
+/// AgentPaneView's gate is in its own module (AgentPaneView+FirstPaintGated.swift); the shell window runs its blocks
+/// after the layout pass.
+extension ShellWindow: AfterLayoutPassScheduling {}
 
 /// A page tab: transparent until its document paints, like an agent page
-/// (no-flicker audit). Content that is not a page has nothing to wait for.
-extension InternalPageView: PaneFirstPaintGated {
-    public var awaitsFirstPaint: Bool { (content as? PageWebView).map { !$0.hasPainted } ?? false }
+/// (no-flicker audit). Content that is not a page has nothing to wait for, and neither has a tab that came back and stands in for its page (`PageUnseenPlacement.standIn`).
+extension InternalPageView: PaneFirstPaintGated, PanePaintHoldPagePlacing {
+    public var awaitsFirstPaint: Bool { (content as? PageWebView).map { !$0.hasPainted && !pagePlacement.standsIn } ?? false }
 
     public func whenFirstPainted(_ body: @escaping () -> Void) {
         guard let page = content as? PageWebView else { return body() }
@@ -30,8 +21,15 @@ extension InternalPageView: PaneFirstPaintGated {
     }
 }
 
-/// The Cloud progress page in a window's content area: transparent until it paints, like a page tab.
-extension CloudProgressHost: PaneFirstPaintGated {}
+/// Zero-copy reveal gate for a terminal whose target size/scale changed or whose volatile IOSurface
+/// was purged while parked: holds the outgoing tab up to 100 ms (0 ms when unchanged) while keyboard
+/// focus and keystrokes go straight to the incoming terminal.
+extension TerminalHostView: PaneFirstPaintGated {
+    public var awaitsFirstPaint: Bool { awaitsRevealPaint }
+    public var neverPainted: Bool { false }
+    public var paintHoldLimit: Duration? { .milliseconds(100) }
+    public func whenFirstPainted(_ body: @escaping () -> Void) { whenRevealPainted(body) }
+}
 
 extension PaneContentView {
     /// Re-applies page visibility after an outer alpha hold is released (for example, launch
@@ -59,9 +57,10 @@ extension PaneContentView {
             guard let self else { return }
             let keptStrip = holdKeepsStrip
             holdKeepsStrip = false
-            refreshContentFrame()
+            paintHold.retireOrphans(in: contentHost, keeping: content, eligible: { $0 is PaneParkableContent }) { retire($0) }; refreshContentFrame()
             refreshNativeToolOwner()
-            guard keptStrip else { return }
+            syncStripSiteChrome()
+            guard keptStrip || OmnibarPlacement.current != .separate else { return } // a field in the tab row stayed the kept view's until now (`OmnibarPlacement`): the incoming view's takes it
             needsLayout = true
             layoutSubtreeIfNeeded()
         })
@@ -71,7 +70,7 @@ extension PaneContentView {
     /// shown height (the content already takes its place, unseen).
     var shownStripHeight: CGFloat {
         guard holdKeepsStrip, paintHold.kept != nil else { return stripHeight }
-        return PaneChromeMetrics.current.resolvedStripHeight(scale: window?.backingScaleFactor ?? 2)
+        return PaneChromeMetrics.current.resolvedStripHeight(scale: targetBackingScale)
     }
 
     /// Ends the hold: the outgoing view goes and the incoming one shows, in one frame.

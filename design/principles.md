@@ -46,7 +46,7 @@ symbols), it never clips, overlaps or wraps into a second row that pushes its ne
 
 > the f\*\*\*ing buttons on the top right NEED to be done right, especially when things are at
 > compressed width panes. we have an ellipsis. maybe it can go from horizontal to vertical with a
-> sweet -ass animation (ask-6a24624c5c)
+> sweet -bad animation (ask-6a24624c5c)
 
 **Fail:** a clipped control, overlapping text, or a wrapped control row at the matrix's narrow width.
 

@@ -28,6 +28,7 @@ import Testing
         let home = HomeSidebarView(frame: NSRect(x: 0, y: 0, width: 320, height: 800))
         let chat = NSView(frame: NSRect(x: 0, y: 0, width: 880, height: 800))
         let split = HomeSidebarSplitView(sidebar: home, content: chat, widths: HomeSidebarWidth(defaults: defaults))
+        split.tunables = HomeMessagingTogglesTests.tunables(topLeftButtons: true)
         split.showsList = true // the person showed the list (folded by default: ChiefReplacesHomeTests)
         split.windowKey = { "w" }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
@@ -98,6 +99,8 @@ import Testing
         let home = HomeSidebarView(frame: NSRect(x: 0, y: 0, width: 320, height: 800))
         let split = HomeSidebarSplitView(sidebar: home, content: NSView(frame: NSRect(x: 0, y: 0, width: 880, height: 800)),
                                          widths: HomeSidebarWidth(defaults: defaults))
+        split.tunables = HomeMessagingTogglesTests.tunables(topLeftButtons: true)
+        split.showsList = true
         split.windowKey = { "w" }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],

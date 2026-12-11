@@ -257,12 +257,13 @@ main() {
   cp scripts/measure/launch-ready-summary.py "$out/summary.py"
   cp scripts/cmux-next/launch_shift.py "$out/launch_shift.py" # summary.py's PERCEIVED numbers (record=1)
   cp scripts/ci/fresh_home_launch_smoke.py "$out/fresh_home_launch_smoke.py"
+  cp scripts/ci/apfs_clone.py "$out/apfs_clone.py" # fresh_home_launch_smoke.py imports it beside itself
   cp scripts/measure/launch-ready-cef.py "$out/cef.py"
   cp scripts/measure/launch-ready-applog.py "$out/applog.py"
   echo "LR session $session workspaces ${workspaces:-add60} windows $windows prerun $prerun copy $copy machines $machines engines ${engines:-none}"
   local sides=(head)
   if [[ -n "$engines" ]]; then
-    IFS=, read -r -a sides <<<"$engines"
+    IFS=, read -r -a sides < <(printf '%s\n' "$engines")
     for side in "${sides[@]}"; do
       mkdir -p "$out/home-$side" && chmod 0777 "$out/home-$side"
       printf '{"browser": {"defaultEngine": "%s"}}\n' "$side" >"$out/home-$side/cmux-next.json" && chmod 0666 "$out/home-$side/cmux-next.json" || exit 3
@@ -839,6 +840,7 @@ guest_copy() {
   id="$(plutil -extract CFBundleIdentifier raw -o - "$info")" || return 1
   [[ "$id" == *.launch-ready ]] || id="$id.launch-ready"
   plutil -replace CFBundleIdentifier -string "$id" "$info" || return 1
+  plutil -replace CrProductDirName -string "$id/Chromium" "$info" || return 1
   for key in CFBundleURLTypes CFBundleDocumentTypes UTExportedTypeDeclarations NSServices; do
     plutil -remove "$key" "$info" 2>/dev/null || true # absent is fine
   done
@@ -853,7 +855,7 @@ guest_forget() {
   [[ -n "${LR_GUEST_APPS:-}" && -x "$lsregister" ]] || return 0
   while IFS= read -r app; do
     [[ -z "$app" ]] || "$lsregister" -u "$app" >/dev/null 2>&1 || true
-  done <<<"$LR_GUEST_APPS"
+  done < <(printf '%s\n' "$LR_GUEST_APPS")
   return 0
 }
 

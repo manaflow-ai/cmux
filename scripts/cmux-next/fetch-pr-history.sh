@@ -22,7 +22,7 @@ merge="${1:?usage: $0 MERGE_SHA BASE_SHA HEAD_SHA [REMOTE]}"
 base="${2:?usage: $0 MERGE_SHA BASE_SHA HEAD_SHA [REMOTE]}"
 head="${3:?usage: $0 MERGE_SHA BASE_SHA HEAD_SHA [REMOTE]}"
 remote="${4:-origin}"
-read -r -a depths <<< "${CMUX_PR_HISTORY_DEPTHS:-64 512 4096}"
+read -r -a depths < <(printf '%s\n' "${CMUX_PR_HISTORY_DEPTHS:-64 512 4096}")
 
 found() {
   git cat-file -e "$base^{commit}" 2>/dev/null && git cat-file -e "$head^{commit}" 2>/dev/null &&

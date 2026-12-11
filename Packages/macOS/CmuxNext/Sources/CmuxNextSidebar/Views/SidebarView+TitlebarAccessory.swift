@@ -29,11 +29,12 @@ extension SidebarView {
 }
 
 extension SidebarViewComponents {
-    /// The titlebar row's middle in window coordinates: the top row's shared line (`TopRowLine`), else the
-    /// traffic lights' center, else nil (no lights: the row's own middle).
+    /// The titlebar row's middle in window coordinates: the top row's shared line (`TopRowLine`, also in full screen,
+    /// where no lights show), else the traffic lights' center, else nil (the row's own middle).
     static func titlebarRowMidY(in window: NSWindow) -> CGFloat? {
-        guard let lights = WindowTitlebar.trafficLightsFrame(in: window) else { return nil }
-        guard let line = WindowTitlebar.topRowLine(in: window), let content = window.contentView else { return lights.midY }
+        guard let line = WindowTitlebar.topRowLine(in: window), let content = window.contentView else {
+            return WindowTitlebar.trafficLightsFrame(in: window)?.midY
+        }
         return content.convert(CGPoint(x: 0, y: content.bounds.maxY - line.centerY), to: nil).y
     }
 }

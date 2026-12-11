@@ -22,7 +22,7 @@ ok() { echo "push=ok"; echo "why=$*"; exit 0; }
 ids="$(gh api "repos/$repo/rules/branches/$branch?per_page=100" \
   --jq '.[] | select(.type == "pull_request") | .ruleset_id' 2>/dev/null)" \
   || ok "could not read the rules on $branch; repairing as before"
-ids="$(sort -u <<<"$ids" | grep -E '^[0-9]+$' || true)"
+ids="$(sort -u < <(printf '%s\n' "$ids") | grep -E '^[0-9]+$' || true)"
 [[ -n "$ids" ]] || ok "no pull_request rule on $branch"
 
 refused=()

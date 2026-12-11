@@ -6,7 +6,7 @@ import { importWithDom } from "../../../test/support/importWithDom";
 
 const { SWAP_HANDOFF_KEY } = await importWithDom(() => import("../../pages/shared/swapHandoff"));
 const { drawnAwayScript } = await importWithDom(() => import("../../../test/support/drawnAwayScript"));
-const { installHiddenRebuild, LAST_REBUILD_KEY, noteWireFrame, resetHiddenRebuild } = await importWithDom(
+const { askHostSight, installHiddenRebuild, LAST_REBUILD_KEY, noteWireFrame, resetHiddenRebuild } = await importWithDom(
   () => import("./hiddenRebuild"),
 );
 
@@ -267,4 +267,40 @@ test("a page that comes back while the host answers keeps its document", async (
   await clock.run();
   expect(reloads).toBe(0);
   stop();
+});
+
+test("a host without the sight op leaves the page to its own visibility; a failed ask is said once", async () => {
+  // grown x5 at 3a0cba28 (run 46589731116): the dev host (dev-host/host.ts, every browser tab and chat-100k-flat's
+  // pages) answered the sight ask "native.unsupported", which read as a failed ask: 4 grown pages, 0 rebuilds, no hold.
+  const refusing = (code: string) => ({
+    call: () => Promise.reject(Object.assign(new Error(`cmux.page.sight needs the cmux host`), { code })),
+  });
+  expect(await askHostSight(refusing("native.unsupported"))).toBeNull();
+  expect(await askHostSight(refusing("cmux.protocol.unknown_op"))).toBeNull();
+  expect(await askHostSight(null)).toBeNull();
+  await expect(askHostSight(refusing("native.failed"))).rejects.toThrow();
+  expect(await askHostSight({ call: async <R>() => ({ inSight: false }) as R })).toBe(false);
+
+  const { view, hide } = page();
+  const clock = manual();
+  const said: string[] = [];
+  const info = console.info;
+  console.info = (line: string) => void said.push(line);
+  try {
+    const stop = installHiddenRebuild(view.document, {
+      grownFrames: 1,
+      hiddenMs: 5,
+      recheckMs: 5,
+      reload: () => undefined,
+      timers: clock.timers,
+      askHost: () => Promise.reject(new Error("host gone")),
+    });
+    grow(5);
+    hide(true);
+    for (let i = 0; i < 3; i++) await clock.run();
+    stop();
+  } finally {
+    console.info = info;
+  }
+  expect(said.filter((line) => line.startsWith("cmux.hiddenRebuildHeld sight"))).toHaveLength(1);
 });

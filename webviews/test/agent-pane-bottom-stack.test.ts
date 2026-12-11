@@ -293,7 +293,7 @@ await requireBrowserLane("agent-pane-bottom-stack.test.ts", async () => {
     await page.close();
   });
   // Leo 2026-10-22: "how did the bottom overflow!? maybe not overflow... the access to the composer
-  // got fucked". In a short pane the stack over the transcript (a question, the
+  // got stuck". In a short pane the stack over the transcript (a question, the
   // queue) gave the composer less height than its card and quiet row need, so the quiet row (the
   // mode, the model, the context ring) ran past the pane's bottom edge and could not be clicked. The
   // other parts give up their height first, then the queue, then the card's draft, which scrolls.

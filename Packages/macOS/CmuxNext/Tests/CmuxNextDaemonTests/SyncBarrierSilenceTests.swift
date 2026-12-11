@@ -53,6 +53,12 @@ import Testing
         let heartbeat = ConnectionHeartbeat()
         heartbeat.start(transport, every: .milliseconds(40), misses: 2)
         defer { heartbeat.stop() }
+        // A request in flight: a local connection's heartbeat asks only while one waits on a reply.
+        let create = Task {
+            try await transport.request(cmd: "create-workspace", timeout: nil) { id in
+                Data(#"{"id":\#(id),"cmd":"create-workspace"}"#.utf8)
+            }
+        }
         #expect(await daemon.waitForAsks(3) == .asked)
 
         let barrier = try await heartbeat.untilSilent { () async throws -> Int in
@@ -60,6 +66,8 @@ import Testing
             return 1
         }
         #expect(barrier == nil)
+        daemon.answerEverything()
+        _ = await create.result
     }
 
     /// An answering daemon's barrier gets its value: the bound never fails a reply that comes.

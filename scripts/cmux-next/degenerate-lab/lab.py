@@ -224,7 +224,15 @@ def failure_lines(code: int, text: str) -> list[str]:
     if code == 0:
         return []
     lines = text.splitlines()
-    picked = [line for line in lines if PANIC.search(line)][:40]
+    picked = []
+    for i, line in enumerate(lines):
+        if PANIC.search(line) and line not in picked:
+            picked.append(line)
+        # A panic's message is the line after "panicked at": it holds the numbers (restart_ms,
+        # split) the other patterns never match (run 47244232091, daemon-x1-idle).
+        if "panicked at" in line and i + 1 < len(lines) and lines[i + 1] not in picked:
+            picked.append(lines[i + 1])
+    picked = picked[:40]
     tail = [line for line in lines[-FAIL_TAIL:] if line not in picked]
     # cargo's "process didn't exit successfully: `rustc ...` (signal: 9, SIGKILL: kill)" is a
     # several-KiB line whose cause sits at its end, past LOG_LINE (runs 46145570589, 46148652685).
@@ -353,7 +361,12 @@ def part_daemon(args, scale: float, load: str, out: Path) -> dict:
     if args.heap:
         env["ACPMUX_GOD_DHAT"] = "1"
     perf = start_perf_watch(args, out) if args.profile else None
-    code, text = run_logged(daemon_command(args), env, TUI, out / "daemon.log", args.timeout)
+    # The phase the run is under (idle, cpu, mem, recovered), for the test's prints.
+    env["ACPMUX_GOD_LOAD"] = load
+    # The whole ignored suite under a held stressor ran past 3600 s (exit 124, run
+    # 46249700897): a loaded phase gets 90 minutes, which the 150-minute job still holds.
+    timeout = args.timeout if load in ("idle", "recovered") else max(args.timeout, 5400)
+    code, text = run_logged(daemon_command(args), env, TUI, out / "daemon.log", timeout)
     if perf:
         perf.stop()
     runs = [json.loads(m) for m in re.findall(r"^GOD-BASELINE (\{.*\})$", text, re.M)]

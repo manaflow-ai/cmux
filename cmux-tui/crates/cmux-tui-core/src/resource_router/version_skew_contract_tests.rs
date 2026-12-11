@@ -83,7 +83,7 @@ fn every_operation_result_tolerates_a_field_from_a_newer_daemon() {
             continue;
         };
         let (_, descriptor) = operation_descriptor(operation).unwrap();
-        let mut result = super::tests::catalog_fixture(&descriptor["result"], &HashMap::new());
+        let mut result = tests::catalog_fixture(&descriptor["result"], &HashMap::new());
         if validate_operation_result(operation, &result).is_err() {
             continue; // the generated fixture does not fit this result; nothing to compare
         }

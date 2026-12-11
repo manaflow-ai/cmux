@@ -14,6 +14,8 @@ fork_foreign_browsers and the cmux tab count change.
 
 Page actions run in the tab through the in-process DevTools protocol
 (debug.cef.devtools), keys through debug.key: nothing reaches other apps.
+The "in page" sources send their keys to the page's child window, which exists only with in-tree pages off (on by
+default): run them on an app launched with CMUX_IN_TREE_PAGES=0 (in_tree_mode.py), or the run stops with exit 2.
 Exits 1 when a source leaves a Chromium window on screen, 2 on setup errors.
 """
 import argparse
@@ -25,6 +27,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bench_cli_storm import Client  # noqa: E402
 from state_wait import wait_stable, wait_until  # noqa: E402
+import in_tree_mode  # noqa: E402
 
 PAGE = (
     "data:text/html,<title>nochw</title>"
@@ -175,9 +178,18 @@ def main():
         time.sleep(0.5)
     wait_until(lambda: app.js("document.readyState === 'complete'"), "the first Chromium tab's page to load",
                timeout=15, interval=0.1)
+    chosen = lambda name: not args.only or any(part.lower() in name.lower() for part in args.only)  # noqa: E731
+    # The "in page" sources send keys to the page's child window (App.key: debug.key target page), which exists only
+    # with in-tree pages off, and they are on by default. This script attaches, so it can only check the mode.
+    if any(name.endswith(" in page") for name, _ in SOURCES if chosen(name)):
+        problem = in_tree_mode.mismatch("off", in_tree_mode.read(in_tree_mode.from_reply(app.call)))
+        if problem:
+            print(f"{problem}: launch the app with CMUX_IN_TREE_PAGES=0, or leave out the 'in page' sources (--only)",
+                  file=sys.stderr)
+            return 2
     failures = 0
     for name, run in SOURCES:
-        if args.only and not any(part.lower() in name.lower() for part in args.only):
+        if not chosen(name):
             continue
         before = app.windows()
         tabs_before = len(app.tabs())

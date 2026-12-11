@@ -4,10 +4,10 @@ import Foundation
 
 /// The one path every "Send Message…" entry point takes into the Home chat
 /// (plans/cmux-next/home-chat-pipeline-DESIGN.md: it never orders or streams anything itself).
-/// A right-click on a workspace, a tab or a Home row, "Send to Chief" and "Send To…" on selected
-/// text, Forward… on a bubble, Cmd+Shift+P, `cmux chat send` and MCP all resolve their recipient
-/// here, then either put text in that conversation's message box (``compose(_:into:)``) or send
-/// it through ``HomeGroupActions/send(_:to:)``, the same send the message box makes.
+/// A right-click on a workspace, a tab or a Home row, "Send To…" on selected text, Forward… on a
+/// bubble, Cmd+Shift+P, `cmux chat send` and MCP all resolve their recipient here, then either
+/// put text in that conversation's message box (``compose(_:into:)``) or send it through
+/// ``HomeGroupActions/send(_:to:)``, the same send the message box makes.
 ///
 /// ```swift
 /// let routing = HomeMessageRouting(store: store, actions: actions, chief: { ConversationID("conv_chief") })
@@ -19,6 +19,7 @@ public struct HomeMessageRouting: Sendable {
     private let actions: HomeGroupActions
     private let chief: @MainActor @Sendable () -> ConversationID?
     private let chiefNames: @MainActor @Sendable () -> [ConversationID: String]
+    private let visibleRows: @MainActor @Sendable ([InboxRow]) -> [InboxRow]
 
     /// - Parameters:
     ///   - store: The app's HomeStore (the single writer of drafts and sends).
@@ -26,17 +27,20 @@ public struct HomeMessageRouting: Sendable {
     ///   - chief: The conversation with the user's Chief (Home's default conversation), if any.
     ///   - chiefNames: Each Chief's own name by its conversation (the app's `HomeChiefNames`), the
     ///     one its tile and header show; a conversation not in it goes by its row title.
+    ///   - visibleRows: Filters the store's rows under the active Home messaging policy.
     public init(store: HomeStore, actions: HomeGroupActions, chief: @escaping @MainActor @Sendable () -> ConversationID?,
-                chiefNames: @escaping @MainActor @Sendable () -> [ConversationID: String] = { [:] }) {
+                chiefNames: @escaping @MainActor @Sendable () -> [ConversationID: String] = { [:] },
+                visibleRows: @escaping @MainActor @Sendable ([InboxRow]) -> [InboxRow] = { $0 }) {
         self.store = store
         self.actions = actions
         self.chief = chief
         self.chiefNames = chiefNames
+        self.visibleRows = visibleRows
     }
 
     /// The inbox as the routing rules read it (`compose.routing.*`): rows in inbox order.
     func routing(source: String? = nil, members: [HomeContact]? = nil) -> HomeComposeRules.Routing {
-        HomeComposeRules.Routing(rows: store.rows, me: store.me?.id, chief: chief(), chiefNames: chiefNames(),
+        HomeComposeRules.Routing(rows: visibleRows(store.rows), me: store.me?.id, chief: chief(), chiefNames: chiefNames(),
                                  source: source, members: members)
     }
 
@@ -59,7 +63,7 @@ public struct HomeMessageRouting: Sendable {
     public func resolve(_ text: String) -> ConversationID? {
         let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return nil }
-        let rows = store.rows.orderedForInbox()
+        let rows = visibleRows(store.rows).orderedForInbox()
         if let row = rows.first(where: { $0.id.rawValue == name }) { return row.id }
         if name.caseInsensitiveCompare("chief") == .orderedSame { return chiefConversation }
         let me = store.me?.id

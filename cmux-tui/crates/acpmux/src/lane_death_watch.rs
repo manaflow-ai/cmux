@@ -1,7 +1,7 @@
 //! Lane death watch: a session on a peer that died tells the session that started it, once.
 //!
 //! Leo: "well we just need to move over to using our stuff. start feeling more nih syndrome
-//! because we genuinley have good-ass shit." The fleet found dead lanes with a Python pass every
+//! because we genuinley have good stuff." The fleet found dead lanes with a Python pass every
 //! five minutes on one host (leo-workspace `tools/lane_deaths.py`), which read every host's
 //! session list, decided which lanes were dead and sent their coordinator a line. Over the week
 //! to 2026-11-26 it saw 23 deaths a median 63 minutes after they happened. Each daemon already
@@ -68,8 +68,10 @@ pub const UNREACHABLE_WHY: &str =
 /// is starved, not down, and whose fix is to shed work, not to start it again. `None` when the
 /// reading is missing or not past its cores, so the notice keeps [`UNREACHABLE_WHY`].
 pub fn overloaded_why(health: &Value, health_at_ms: Option<u64>) -> Option<String> {
-    let cpus = health["cpus"].as_f64().filter(|c| *c > 0.0)?;
-    let load = health["load"][0].as_f64().or_else(|| health["load"].as_f64())?;
+    let cpus = health.get("cpus").and_then(Value::as_f64).filter(|c| *c > 0.0)?;
+    // The 1-minute load: the first of the load averages, or a lone number.
+    let load = health.get("load")?;
+    let load = load.get(0).and_then(Value::as_f64).or_else(|| load.as_f64())?;
     if load < cpus {
         return None;
     }

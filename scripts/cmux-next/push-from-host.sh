@@ -129,10 +129,10 @@ PYREG
 fi
 while IFS= read -r candidate; do
     [[ -z "$candidate" ]] || DEFAULT_HOSTS+=("$candidate")
-done <<< "$REGISTRY_HOSTS"
+done < <(printf '%s\n' "$REGISTRY_HOSTS")
 if (( ${#HOSTS[@]} == 0 )); then
     if [[ -n "${CMUX_PUSH_HOST:-}" ]]; then
-        read -r -a HOSTS <<< "$CMUX_PUSH_HOST"
+        read -r -a HOSTS < <(printf '%s\n' "$CMUX_PUSH_HOST")
     elif (( ${#DEFAULT_HOSTS[@]} > 0 )); then
         HOSTS=("${DEFAULT_HOSTS[@]}")
     else

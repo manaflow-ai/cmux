@@ -17,7 +17,8 @@
 # Any MODE that boots a simulator also takes, as further `--arg`s (see "The simulator's options"
 # below): device=NAME (an iPhone type other than the default, e.g. --arg device=iPhone,16e or
 # --arg device=iPhone,17,Pro,Max; commas stand for spaces; an unknown type exits 3 with the list;
-# device=ipad-13 is App Review's 13-inch iPad, built iPhone-only as ios-review-gate.yml's iPad leg is)
+# device=ipad-13 is App Review's 13-inch iPad and device=ipad-air-11 its iPad Air 11-inch (M3), built
+# iPhone-only as ios-review-gate.yml's iPad leg is)
 # and reducemotion=1 (Reduce Motion on, read back in the simulator and in SUMMARY.md).
 # Through the fleet controller (hq build-fleet/cmd/controller/ios_next_sim_step.go), until its
 # change for these lands, they pass only after `shots` with at least one real scene, e.g.
@@ -30,7 +31,14 @@
 #           CmuxMobileLinkFFI.xcframework, xcodegen, and an unsigned Release app
 #           for generic iOS Simulator, without injected DEBUG or demo conditions.
 #           Compile only: no simulator runtime, install, launch or publication.
-#           Takes no further arguments; retains build logs and evidence.zip.
+#           Takes no further arguments but sign=adhoc; retains build logs and evidence.zip.
+#   release-build sign=adhoc
+#           The same Release app signed ad hoc (CODE_SIGN_IDENTITY=-), so the linker
+#           embeds project.yml's simulator entitlements (App/CmuxMobileApp-Simulator.entitlements:
+#           keychain and app groups). An unsigned app has none, and in a simulator its keychain
+#           writes fail (errSecMissingEntitlement, -34018): the sign-in and the phone's pairing
+#           identity are never kept, so every pairing ask is refused. An always-on simulator rig
+#           installs this one.
 #   ui-build config=debug|demo
 #           Build once, test on many hosts (Leo, 2026-11-27: "potentially the build/test
 #           dichotomy that xcode sometimes have too"): CmuxMobileLinkFFI.xcframework, xcodegen
@@ -84,7 +92,7 @@
 #               (24 hex; the same commit and config=, which is required), passed by the fleet
 #               worker as the input ui-products (CMUX_CI_UI_PRODUCTS, the build's evidence.zip):
 #               `xcodebuild test-without-building -xctestrun` on this host's iPhone, no FFI,
-#               xcodegen or app build and no launch check. Only warm ui= suites (no only=,
+#               xcodegen or app build. The ordinary isolated launch check still runs. Only warm ui= suites (no only=,
 #               cold suites, duress=, net= or profile). The controller pins the input to JOB.
 #             video   record the UI tests' iPhone screen (simctl recordVideo)
 #               to ui-video.mp4 in the artifact: before/after videos of a change;
@@ -161,6 +169,17 @@
 #             base=SHA           the commit before the highlight (with before)
 #           The artifact whats-new-clips.zip holds only the clips folder; the
 #           media workflow's iphone-clips job fetches it.
+#   ux-parity ui=SUITE base=SHA   (through the fleet controller: shots ux-parity=SUITE base=SHA)
+#           The UX parity gate (rule 8 of cmux-next-ios/docs/infinite-lists.md; how to add a list:
+#           cmux-next-ios/verify/ux-parity/README.md): `test ui=SUITE config=demo slim` with Reduce
+#           Motion on and the status bar at 9:41, then the same UI test products run again against
+#           the app built at SHA (the shipped look; like listperf's base=, nothing grafted: the
+#           .xctestrun's target app is pointed at the base app), on the same simulator, the app
+#           uninstalled before each run. scripts/ci/ios_ux_parity.py pairs the two runs' stills
+#           (uistate~~GROUP~~STATE~~LOOK) and writes ux-parity/ (REPORT.md: the pass/fail table,
+#           verdict.json, STATE-LOOK-before/after/diff.png). The step fails when a state differs in
+#           more than 1% of its pixels (channel tolerance 16, status bar masked) or either side
+#           missed it. The base's attachments are in ui-base-attachments/.
 #   theme-relaunch [N]   (through the fleet controller: shots theme-relaunch=N, the same step)
 #           build, plus the cached Mac theme across relaunch (R&D card rc-3586df8c): mock data,
 #           setup marked complete, no Mac. One launch with no theme ever applied (the stock
@@ -206,6 +225,12 @@
 #           -cmux-mobile-web-pane) against the rig Mac's acpmux; passes when the
 #           page loads, acpmux answers its connection and the pane draws its
 #           composer (screens/web-pane.png, the times in SUMMARY.md).
+#           terminal (in place of the theme, upload, attach and restart legs): the
+#           phone driving the paired Mac's real terminal (DEBUG live-terminal demo,
+#           composer typed by AXe, key bar ^C): echo round trip, a 5000-line burst,
+#           less on the alternate screen, Ctrl-C, output printed while the phone is
+#           gone shown after its relaunch, input after it; each step checked on the
+#           phone's screen rows and on the Mac (the iOS E2E workflow's mac-ios-e2e).
 #   open-live [runs=N]   (also `pair-e2e open-live=N`, `shots open-live=N`)
 #           pair-e2e, then one Claude chat on the paired Mac and N (5-20, default 5)
 #           launches of the phone into it (CMUX_MOBILE_OPEN_URL=cmux://tab/ID): launch
@@ -244,9 +269,14 @@
 #                          events-burst (events-500, then 2000 records in 1 s)
 #                          events-filter (events-500 at 20 records/s while "tool_call"
 #                          is typed into Filter and cleared, repeating)
+#                          ws-10000 (10,000 workspaces, one pass at 8000 pt/s: MEM-CAP)
 #                          ws-heavy-live feed-live ws-2000 (the first two: a
 #                          busy Mac on the real live path, ListStressSettings
 #                          CMUX_MOBILE_LIST_FLOOD)
+#                          ws-heavy-live-ls ws-500-live8-ls (those cases with the
+#                          Workspaces list's live structure on, DEV
+#                          workspaces.liveStructure: no reorder held while
+#                          scrolling, every structure change animated)
 #                          coord-sim (a heavy coordinator chat from coord-sim
 #                          streaming at 10x while it scrolls; its attach ms and
 #                          memory lines are in listperf/<run>.jsonl)
@@ -269,8 +299,12 @@
 #             reps=N       repetitions of every case (1-5, default 1)
 #             seconds=S    seconds sampled per case (10-1800, default 30)
 #             cases=A,B    cases by label (default: every case but drift-30m,
-#                          hidden-terminals-4 and the running-chat ones):
+#                          hidden-terminals-4, the running-chat ones and the
+#                          ws-10000 ones):
 #                          idle-home idle-home-5000 idle-chat-400 tabs-10
+#                          idle-ws-10000 scroll-ws-10000 (10,000 workspaces held, then
+#                          scrolled top to bottom and back at 8000 pt/s, always
+#                          sampled 120 s: the Workspaces list's MEM-CAP)
 #                          scroll-chat-200 stream-chat background-home drift-30m
 #                          hidden-terminals-4 (4 warm terminal tabs streaming,
 #                          hidden behind the workspaces list)
@@ -301,17 +335,6 @@
 #           simulator verdict), the screens and the recording. A simulator
 #           check that fails keeps the step green with the verdict in
 #           handoff.json, so the device app still comes back.
-#   try     (through the fleet controller until it lists try: shots try=dev, the same step)
-#           the cmux Dev iPhone app for `cmux-next-ios/scripts/try.sh`: only the
-#           unsigned device app, no simulator, no sign-in. The Demo configuration
-#           (optimized, DEBUG developer surface) with bundle dev.cmux.mobile.dev,
-#           home-screen name "cmux Dev" and this commit in Info.plist, and no dev
-#           tag: it sends no X-Cmux-Build-Space, so like the shared Demo build it
-#           pairs with the person's NIGHTLY Mac and shows their real data. Every try
-#           build has the same bundle id, so it installs over the last one and keeps
-#           its sign-in and pairing (cmuxterm-hq docs/design/ios-dev-channels.md).
-#           The artifact (evidence.zip) holds CmuxMobileApp-Dev-device-unsigned.app.zip,
-#           try.json (commit, bundle id, build seconds) and SUMMARY.md.
 #
 # Isolation: the step makes its own simulator device set under its checkout
 # (`simctl --set`), so it never lists, boots or deletes another simulator, and
@@ -338,7 +361,8 @@ mode="${1:-build}"
 #                    is that type. A type the runtime lacks fails the step with exit 3 and the
 #                    runtime's iPhone types, before anything is built; never another device.
 #                    device=ipad-13 (or a 13-inch iPad's name) is the 13-inch iPad App Review judges
-#                    the app on (ios_sim_runtime.py IPAD_13, ios-review-gate.yml's iPad leg). Every
+#                    the app on, device=ipad-air-11 the iPad Air 11-inch (M3) of the 2026-12-03
+#                    rejection (ios_sim_runtime.py IPAD_REVIEW, ios-review-gate.yml's iPad leg). Every
 #                    app the step builds is then TARGETED_DEVICE_FAMILY=1, as that leg's is and as
 #                    every App Store build is (project.yml): on the iPad it runs in compatibility
 #                    mode, the layout a person and App Review get. Debug alone also targets iPad
@@ -372,6 +396,40 @@ fi
 if [[ ( "$mode" == release-build || "$mode" == ui-build ) && ( -n "$sim_device" || $reduce_motion -eq 1 ) ]]; then
   echo "cmux-next-ios-sim.sh: $mode boots no simulator; it takes no device= or reducemotion=" >&2; exit 2
 fi
+# ux-parity (MODE above), also through the shots form until the controller lists it:
+# `shots ux-parity=SUITE base=SHA` is `ux-parity ui=SUITE base=SHA`. It becomes a `test ui=SUITE config=demo
+# slim` (Demo: the base app's configuration, build_base_app) with parity_base set, Reduce Motion on (no shimmer
+# or transition mid-flight in a still) and the status bar overridden.
+parity_base=""
+if [[ ( "$mode" == shots || "$mode" == ux-parity ) && $# -eq 3 ]]; then
+  parity_suite="" parity_sha=""
+  for word in "${@:2}"; do
+    case "$mode:$word" in
+      shots:ux-parity=*) parity_suite="${word#ux-parity=}" ;;
+      ux-parity:ui=*) parity_suite="${word#ui=}" ;;
+      *:base=*) parity_sha="${word#base=}" ;;
+    esac
+  done
+  if [[ "$mode" == ux-parity || -n "$parity_suite" ]]; then
+    [[ "$parity_suite" =~ ^[A-Za-z0-9_]+$ && "$parity_suite" != *ColdUITests && "$parity_suite" != *ColdLiveUITests ]] ||
+      { echo "cmux-next-ios-sim.sh: ux-parity wants ui=SUITE (one warm CmuxMobileAppUITests suite, not a cold one), got '$parity_suite'" >&2; exit 2; }
+    [[ "$parity_sha" =~ ^[0-9a-f]{40}$ ]] ||
+      { echo "cmux-next-ios-sim.sh: ux-parity wants base=SHA (40 hex: the shipped look), got '$parity_sha'" >&2; exit 2; }
+    # Parity stills are compared only on a standard iPhone (Aziz, 2026-12-03: never an iPad, never a
+    # foldable or dual-screen variant): iPhone 17 Pro unless device= names another standard iPhone.
+    case "${sim_device:-iPhone,17,Pro}" in
+      "iPhone,17,Pro"|"iPhone 17 Pro"|"iPhone-17-Pro"|"iPhone,17,Pro,Max"|"iPhone 17 Pro Max"|"iPhone-17-Pro-Max"|\
+      "iPhone,16e"|"iPhone 16e"|"iPhone-16e"|"iPhone-SE-3rd-generation") sim_device="${sim_device:-iPhone,17,Pro}" ;;
+      *) echo "cmux-next-ios-sim.sh: ux-parity runs only on a standard iPhone (iPhone 17 Pro, 17 Pro Max, 16e, SE), got device=$sim_device" >&2; exit 2 ;;
+    esac
+    parity_base="$parity_sha"
+    reduce_motion=1
+    set -- test "ui=$parity_suite" config=demo slim
+    mode=test
+  fi
+elif [[ "$mode" == ux-parity ]]; then
+  echo "cmux-next-ios-sim.sh: ux-parity takes ui=SUITE and base=SHA" >&2; exit 2
+fi
 # handoff through the fleet controller's shots form: the controller's MODE list (hq
 # build-fleet/cmd/controller/ios_next_sim_step.go iosNextSimModes) does not name handoff yet, and
 # shots takes name=WORDS scenes, so `shots handoff=TAG` (exactly that one scene) is handoff tag=TAG.
@@ -385,10 +443,11 @@ if [[ "$mode" == shots && $# -eq 2 && "${2:-}" == theme-relaunch=* ]]; then
   set -- theme-relaunch "${2#theme-relaunch=}"
   mode=theme-relaunch
 fi
-# try through the shots form too (shots try=dev), until the controller lists try.
-if [[ "$mode" == shots && $# -eq 2 && "${2:-}" == try=dev ]]; then
-  set -- try
-  mode=try
+# try (also sent as `shots try=dev`) built the shared, untagged cmux Dev app for cmux-next-ios/scripts/try.sh.
+# Both are gone (2026-12-08): an iPhone dev build to hand over is the tagged hand-off, review.sh.
+if [[ "$mode" == try || ( "$mode" == shots && "${2:-}" == try=dev ) ]]; then
+  echo "cmux-next-ios-sim.sh: try mode is removed. For an iPhone dev build to hand over, run cmux-next-ios/scripts/review.sh --tag <task-slug> from the worktree" >&2
+  exit 2
 fi
 # open-live: pair-e2e (the tagged Mac app, QR pairing with no seed), then one Claude chat on that Mac
 # and RUNS launches of the phone straight into it, each timed from process start to the chat's latest
@@ -407,9 +466,14 @@ if [[ "$mode" == open-live || ( ( "$mode" == pair-e2e || "$mode" == shots ) && $
   set -- pair-e2e
   mode=pair-e2e
 fi
-case "$mode" in build|release-build|test|bench|all|pair-e2e|screen-proof|shots|clips|chief-live-perf|chief-live-perf-baseline|listperf|energy|handoff|try|theme-relaunch|ui-build) ;; *) echo "cmux-next-ios-sim.sh: MODE is build, release-build, ui-build, test, bench, all, pair-e2e, screen-proof, shots, clips, chief-live-perf, chief-live-perf-baseline, listperf, energy, handoff, try or theme-relaunch, got '$mode'" >&2; exit 2 ;; esac
-if [[ ( "$mode" == release-build || "$mode" == try ) && $# -ne 1 ]]; then
-  echo "cmux-next-ios-sim.sh: $mode takes no further arguments" >&2; exit 2
+case "$mode" in build|release-build|test|bench|all|pair-e2e|screen-proof|shots|clips|chief-live-perf|chief-live-perf-baseline|listperf|energy|handoff|theme-relaunch|ui-build) ;; *) echo "cmux-next-ios-sim.sh: MODE is build, release-build, ui-build, test, bench, all, pair-e2e, screen-proof, shots, clips, chief-live-perf, chief-live-perf-baseline, listperf, energy, handoff or theme-relaunch, got '$mode'" >&2; exit 2 ;; esac
+release_sign=""
+if [[ "$mode" == release-build && $# -eq 2 && "$2" == sign=adhoc ]]; then
+  release_sign=adhoc
+  set -- "$1"
+fi
+if [[ "$mode" == release-build && $# -ne 1 ]]; then
+  echo "cmux-next-ios-sim.sh: $mode takes no further arguments but sign=adhoc" >&2; exit 2
 fi
 if [[ "$mode" == screen-proof ]]; then
   [[ $# -eq 1 && "${GITHUB_ACTIONS:-}" == true ]] || {
@@ -438,10 +502,10 @@ if [[ "$mode" == theme-relaunch ]]; then
 fi
 # handoff's one argument: the task tag (already a slug: lowercase letters, digits, dashes).
 # With nightly=BUILD (latest or a NIGHTLY build number) it is the NIGHTLY attach instead: the untagged cmux
-# Dev app (dev.cmux.mobile.dev, the default build space a published NIGHTLY Mac is in, as try mode's) on the
+# Dev app (dev.cmux.mobile.dev, the default build space a published NIGHTLY Mac is in) on the
 # simulator, signed in from the step's session, attached to a side copy of that NIGHTLY's terminal on this
 # Mac, both screens recorded (scripts/ci/cmux_next_nightly_attach.py). Leo, 2026-11-28 (ask-ef11d55db3):
-# "can't connect to cosmic-gray (NIGHTLY) on my connected iphone". Send it with
+# "can't connect to [his Mac] (NIGHTLY) on my connected iphone". Send it with
 #   cmux-ci run --class simulator --label gui-session-v1 --sign-in agent --script scripts/ci/cmux-next-ios-sim.sh \
 #     --arg=shots --arg=handoff=TAG --arg=nightly=latest
 handoff_tag="" handoff_nightly=""
@@ -451,8 +515,8 @@ if [[ "$mode" == handoff ]]; then
   handoff_tag="${2#tag=}"
   [[ $# -eq 3 ]] && handoff_nightly="${3#nightly=}"
   # The one tag rule of every build entry point (reload.sh, review.sh): a canonical tag (its own slug, so
-  # no two spellings share the space dev:<tag>), and none of the reserved ones: default, dev (the cmux Dev
-  # app, try mode, which shows the person's real data), demo and prod (demo-build.sh's installs).
+  # no two spellings share the space dev:<tag>), and none of the reserved ones: default, dev (the untagged cmux
+  # Dev app of the NIGHTLY attach, which shows the person's real data), demo and prod (demo-build.sh's installs).
   # shellcheck source=scripts/lib/mobile-attach.sh
   source "$(dirname "${BASH_SOURCE[0]}")/../lib/mobile-attach.sh"
   cmux_attach_validate_dev_tag "$handoff_tag" || { echo "cmux-next-ios-sim.sh: handoff tag=$handoff_tag refused" >&2; exit 2; }
@@ -476,6 +540,7 @@ if [[ "$mode" == pair-e2e && $# -gt 1 ]]; then
         pair_upload+=(--upload-wait "$n") ;;
       upload-random) pair_upload+=(--upload-random) ;;
       webpane|webpane=1) pair_upload+=(--web-pane) ;;
+      terminal) pair_upload+=(--terminal) ;;
       upload-relay) pair_upload+=(--upload-relay-only) ;;
       upload-block-udp) pair_upload+=(--upload-block-udp) ;;
       reconnect-drops=*)
@@ -486,7 +551,7 @@ if [[ "$mode" == pair-e2e && $# -gt 1 ]]; then
         n="${word#flaps=}"
         [[ "$n" =~ ^([1-9][0-9]?|duration:[1-9][0-9]{1,3},every:[1-9][0-9]?-[1-9][0-9]?)$ ]] || { echo "cmux-next-ios-sim.sh: flaps= wants 1-99 flips or duration:S,every:A-B (seconds), got '$n'" >&2; exit 2; }
         pair_upload+=(--flaps "$n") ;;
-      *) echo "cmux-next-ios-sim.sh: pair-e2e takes upload-mb=N, upload-wait=S, upload-random, upload-relay, upload-block-udp, reconnect-drops=S,S, flaps=N|duration:S,every:A-B and webpane, got '$word'" >&2; exit 2 ;;
+      *) echo "cmux-next-ios-sim.sh: pair-e2e takes upload-mb=N, upload-wait=S, upload-random, upload-relay, upload-block-udp, reconnect-drops=S,S, flaps=N|duration:S,every:A-B, webpane and terminal, got '$word'" >&2; exit 2 ;;
     esac
   done
 fi
@@ -514,7 +579,7 @@ if [[ "$mode" == test && $# -gt 1 ]]; then
   for sel in "${@:2}"; do
     case "$sel" in
       only=?*)
-        IFS=',' read -r -a items <<< "${sel#only=}"
+        IFS=',' read -r -a items < <(printf '%s\n' "${sel#only=}")
         for item in "${items[@]}"; do
           [[ "$item" =~ ^[A-Za-z0-9_]+(/[A-Za-z0-9_]+){0,2}$ ]] ||
             { echo "cmux-next-ios-sim.sh: only= wants TARGET/SUITE names, got '$item'" >&2; exit 2; }
@@ -527,7 +592,7 @@ if [[ "$mode" == test && $# -gt 1 ]]; then
           [[ "$item" == */Resume*BenchTests* ]] && kit_env+=(TEST_RUNNER_CMUX_RESUME_LIVE_BENCH=1)
         done ;;
       ui=?*)
-        IFS=',' read -r -a items <<< "${sel#ui=}"
+        IFS=',' read -r -a items < <(printf '%s\n' "${sel#ui=}")
         for item in "${items[@]}"; do
           item="${item#CmuxMobileAppUITests/}"
           [[ "$item" =~ ^[A-Za-z0-9_]+(/[A-Za-z0-9_]+)?$ ]] ||
@@ -623,8 +688,11 @@ listperf_table=(
   "events-burst       inspector   LIST_COUNT=500 LIST_STREAM=1"
   "events-filter      inspector   LIST_COUNT=500 LIST_LIVE_HZ=20 LIST_FILTER=tool_call"
   "ws-heavy-live   workspaces  LIST_FLOOD=45 LIST_FLOOD_ROWS=200 LIST_FLOOD_ADD_SECONDS=3 LIST_FLOOD_BURST=500 LIST_PASSES=3 LIST_SPEED=2400"
+  "ws-heavy-live-ls  workspaces  LIST_FLOOD=45 LIST_FLOOD_ROWS=200 LIST_FLOOD_ADD_SECONDS=3 LIST_FLOOD_BURST=500 LIST_PASSES=3 LIST_SPEED=2400 LIST_LIVE_STRUCTURE=1"
+  "ws-500-live8-ls   workspaces  LIST_COUNT=500 LIST_LIVE_HZ=8 LIST_LIVE_STRUCTURE=1"
   "feed-live       feed        LIST_FLOOD=45 LIST_FLOOD_ROWS=200 LIST_FLOOD_ADD_SECONDS=3 FEED_STRESS=320 LIST_PASSES=2 LIST_SPEED=2400"
   "ws-2000         workspaces  LIST_COUNT=2000 LIST_PASSES=1"
+  "ws-10000        workspaces  LIST_COUNT=10000 LIST_PASSES=1 LIST_SPEED=8000"
   "coord-sim       chat        LIST_EVENTS=coord-sim LIST_PASSES=3"
 )
 listperf_base="" listperf_reps=2
@@ -639,7 +707,7 @@ if [[ "$mode" == listperf ]]; then
         listperf_reps="${sel#reps=}"
         [[ "$listperf_reps" =~ ^[1-5]$ ]] || { echo "cmux-next-ios-sim.sh: reps= wants 1 to 5, got '$listperf_reps'" >&2; exit 2; } ;;
       cases=?*)
-        IFS=',' read -r -a listperf_cases <<< "${sel#cases=}"
+        IFS=',' read -r -a listperf_cases < <(printf '%s\n' "${sel#cases=}")
         for item in "${listperf_cases[@]}"; do
           printf '%s\n' "${listperf_table[@]}" | awk '{ print $1 }' | grep -qxF -- "$item" ||
             { echo "cmux-next-ios-sim.sh: no listperf case '$item'" >&2; exit 2; }
@@ -654,6 +722,8 @@ fi
 energy_table=(
   "idle-home        home    idle        -     LIST_COUNT=20 LIST_PASSES=0"
   "idle-home-5000   home    idle        -     LIST_COUNT=5000 LIST_PASSES=0"
+  "idle-ws-10000    workspaces idle     -     LIST_COUNT=10000 LIST_PASSES=0"
+  "scroll-ws-10000  workspaces scroll   120   LIST_COUNT=10000 LIST_PASSES=1 LIST_SPEED=8000"
   "idle-chat-400    chat    idle        -     LIST_COUNT=400 LIST_PASSES=0"
   "tabs-10          tabs    idle        -     LIST_COUNT=10 LIST_PASSES=0"
   "hidden-terminals-4 terminals stream -    LIST_COUNT=4 LIST_STREAM=1 LIST_PASSES=0"
@@ -686,7 +756,7 @@ if [[ "$mode" == energy ]]; then
         [[ "$energy_seconds" =~ ^[0-9]+$ && "$energy_seconds" -ge 10 && "$energy_seconds" -le 1800 ]] ||
           { echo "cmux-next-ios-sim.sh: seconds= wants 10 to 1800, got '$energy_seconds'" >&2; exit 2; } ;;
       cases=?*)
-        IFS=',' read -r -a energy_cases <<< "${sel#cases=}"
+        IFS=',' read -r -a energy_cases < <(printf '%s\n' "${sel#cases=}")
         for item in "${energy_cases[@]}"; do
           printf '%s\n' "${energy_table[@]}" | awk '{ print $1 }' | grep -qxF -- "$item" ||
             { echo "cmux-next-ios-sim.sh: no energy case '$item'" >&2; exit 2; }
@@ -704,7 +774,7 @@ if [[ "$mode" == clips ]]; then
         clip_id="${sel#id=}"
         [[ "$clip_id" =~ ^[a-z0-9][a-z0-9-]{0,79}$ ]] || { echo "cmux-next-ios-sim.sh: id= wants a highlight id, got '$clip_id'" >&2; exit 2; } ;;
       roles=after|roles=before|roles=after,before)
-        IFS=',' read -r -a clip_roles <<< "${sel#roles=}" ;;
+        IFS=',' read -r -a clip_roles < <(printf '%s\n' "${sel#roles=}") ;;
       base=*)
         listperf_base="${sel#base=}"
         [[ "$listperf_base" =~ ^[0-9a-f]{40}$ ]] || { echo "cmux-next-ios-sim.sh: base= wants a 40-character commit SHA, got '$listperf_base'" >&2; exit 2; } ;;
@@ -783,7 +853,7 @@ compile_close() { [[ -z "$compile_group" ]] || { printf '::endgroup::\n'; compil
 # which takes the shared RUSTUP_HOME's install lock for every `rustup target add`
 # and cargo auto-install. Homebrew's rustup ahead of it installed the iOS std
 # targets with no lock, and concurrent simulator steps left the toolchain's
-# component records disagreeing (cmuxs-Mac-mini-4 and cmux14, 2026-11-19:
+# component records disagreeing (two fleet minis, 2026-11-19:
 # "detected conflict: 'lib/rustlib/aarch64-apple-ios-sim/...'" and "the 'cargo'
 # binary ... is not applicable"). It also kept Homebrew's bun ahead of the pin.
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.cargo/bin"
@@ -803,10 +873,21 @@ fi
 xcodegen_dir=""
 sims=""
 sim_proc_watch=""  # sim_proc_bound.py watch, once the step has its device set
+enospc_watch=""  # ios_sim_enospc.py watch, from the trap's setup below
 perf_udid=""
+simctl_install_err=""  # the last `simctl install`'s stderr (simctl below), for cleanup's full-disk scan
 cleanup() {
-  local result=$?
+  local result=$? enospc_line="" enospc_said=0
   if [[ -n "${sim_proc_watch:-}" ]]; then kill "$sim_proc_watch" 2>/dev/null || true; wait "$sim_proc_watch" 2>/dev/null || true; fi
+  # The full-disk watch's verdict (ios_sim_enospc.py), asked before anything here frees space: the simulator set this
+  # removes can be the space that ran out, and a scan after it found a disk with room (review of cmux#74521: the step
+  # the watch stopped exited 143, not 75). 28: it stopped the step for a full disk (it outlives the stop and answers
+  # this kill with 28); 27: a volume was nearly full at some read; else 0.
+  if [[ -n "${enospc_watch:-}" ]]; then
+    kill "$enospc_watch" 2>/dev/null || true
+    wait "$enospc_watch" 2>/dev/null || enospc_said=$?
+  fi
+  local enospc_low=""; [[ "$enospc_said" != 27 ]] || enospc_low=1
   if [[ -n "${work:-}" && -s "$work/sim-proc-bound.json" ]]; then
     note "$(python3 -I scripts/ci/sim_proc_bound.py summary "$work/sim-proc-bound.json" 2>&1)" || true
     if [[ -n "${out:-}" && -d "${out:-}" ]]; then cp "$work/sim-proc-bound.json" "$out/" || true; fi
@@ -838,8 +919,9 @@ cleanup() {
   # pair-e2e's Mac app build (its DerivedData, app included), reload.sh's
   # /tmp/cmux-<tag> link to it, and the host's last-debug-log pointer as it was.
   if [[ -n "${mac_dd:-}" ]]; then
-    # The tag is this run's own (its PID is in it), so its link and state are too. The rig removes
-    # them in its own finally; this runs the same list (forget_tag) for a rig cut short.
+    # The tag is this run's own (a PID is in it; a reused one is its slot's, and a slot runs one step at a time), so
+    # its link and state are too. The rig removes them in its own finally; this runs the same list (forget_tag) for a
+    # rig cut short.
     if [[ -n "${mac_tag:-}" ]]; then
       if [[ -L "/tmp/cmux-$mac_tag" ]]; then rm -f "/tmp/cmux-$mac_tag" || true; fi
       if [[ -n "${mac_app:-}" && -d "$mac_app" ]]; then
@@ -848,10 +930,21 @@ cleanup() {
     fi
     rm -rf "$work/pair-rig" || true
     if [[ -n "${mac_tag:-}" ]] && grep -qF -- "$mac_tag" /tmp/cmux-last-debug-log-path 2>/dev/null; then
-      if [[ -n "${prev_last_log:-}" ]]; then printf '%s\n' "$prev_last_log" > /tmp/cmux-last-debug-log-path || true
-      else rm -f /tmp/cmux-last-debug-log-path || true; fi
+      if [[ -n "${prev_last_log:-}" ]]; then { printf '%s\n' "$prev_last_log" > /tmp/cmux-last-debug-log-path; } 2>/dev/null || true
+      else rm -f /tmp/cmux-last-debug-log-path 2>/dev/null || true; fi
     fi
-    rm -rf "$mac_dd" || true
+    # The slot's kept one (ios_pair_mac_dd.py) stays for the next run of its tree when its build passed (its key is
+    # there) and the volume keeps CMUX_IOS_PAIR_MAC_DD_KEEP_MIN_GIB (50) free with it; ios-live's disk trim removes
+    # it first (host.sh disk_py). Anything else goes, as every run's did.
+    local mac_keep_room=""
+    if [[ -n "${mac_keep_tree:-}" && "$mac_dd" == "${dd_root:-}/mac-dd" && -f "$dd_root/mac-dd.key" ]] &&
+      mac_keep_room="$(python3 -I scripts/ci/ios_pair_mac_dd.py room "$mac_dd" "${CMUX_IOS_PAIR_MAC_DD_KEEP_MIN_GIB:-50}")"; then
+      echo "cmux-next-ios-sim.sh: kept the Mac app's DerivedData ($mac_dd) for the next run of tree ${mac_keep_tree:0:12}" >&2
+    else
+      [[ -z "$mac_keep_room" ]] || echo "cmux-next-ios-sim.sh: removed the Mac app's DerivedData: $mac_keep_room" >&2
+      [[ "$mac_dd" != "${dd_root:-}/mac-dd" ]] || rm -f "$dd_root/mac-dd.key"
+      rm -rf "$mac_dd" || true
+    fi
   fi
   # Cloud routing payloads contain machine/team/session ids; remove this exact
   # file even when SIGTERM/INT interrupts the Python leg before its finally.
@@ -872,10 +965,23 @@ cleanup() {
       (cd "$out" && rm -f evidence.zip && zip -qr evidence.zip . -x evidence.zip) || result=1
     fi
   fi
-  # try: a host that could not set up (exit 3) is no verdict on the head. cmux-next-ios-try-ahead.yml hands the
-  # verdict to the controller (report_check.go), which posts 69 as neutral and 3 as failure, and the picker
-  # (try.sh list) would then call a head that builds "failed".
-  if [[ "$mode" == try && "$result" == 3 ]]; then result=69; fi
+  # A full disk is the host's, never the change's verdict (2026-12-04: on a fleet mini a UI test's app install found
+  # no space and xcodebuild retried it for 3490 s with no test run). A failed step exits 75, the no-verdict exit the
+  # SwiftPM fetch uses, when the full-disk watch stopped it (28 above), or when its own logs or its last simctl install
+  # say the disk is full (ios_sim_enospc.py FULL_DISK: "No space left on device", NSPOSIXErrorDomain code 28, the
+  # installer's "not enough storage") while a volume was nearly full (27 above, or now). The controller reads 75 as no
+  # verdict, and this line's "No space left on device" as the host's disk_full class (build-fleet's fleet_alerts.go
+  # infraSignatures): host evidence toward holding the host. Guard: tests/test_ios_sim_enospc.py.
+  if [[ "$result" -ne 0 && "$enospc_said" == 28 ]]; then
+    enospc_line="the full-disk watch stopped the step (its ios_sim_enospc line above)"
+  elif [[ "$result" -ne 0 && -n "${work:-}" && -d "${work:-}" ]]; then
+    enospc_line="$(printf '%s\n' "${simctl_install_err:-}" | python3 -I scripts/ci/ios_sim_enospc.py scan \
+      ${enospc_low:+--low} --volume "${HOME:-/}" - "$work" 2>/dev/null)" || enospc_line=""
+  fi
+  if [[ -n "$enospc_line" ]]; then
+    note "- host fault: the disk is full (No space left on device): $enospc_line. No verdict (exit 75): run it again on a host with room" || true
+    result=75
+  fi
   if [[ -n "${CMUX_IOS_CLOUD_PROOF_FILE:-}" || "${CMUX_IOS_OWNER_ACCESS_PROOF:-0}" == 1 ]]; then
     python3 -I scripts/ci/cmux_next_cloud_pair_proof.py --export-out "$out" --status "$result" || result=1
   fi
@@ -883,12 +989,21 @@ cleanup() {
     python3 -I scripts/ci/cmux_next_screen_sharing_proof.py --finalize-cleanup --status "$result" --sims "$sims" --out "$out" || result=1
     exit "$result"
   fi
+  # An EXIT trap's return does not change the script's exit status; the full-disk verdict must be the step's.
+  [[ -z "$enospc_line" ]] || exit 75
   return "$result"
 }
 trap cleanup EXIT
 # A cancelled step gets SIGTERM: exit, so the EXIT trap cleans up.
 trap 'exit 143' TERM
 trap 'exit 130' INT
+# The full-disk watch (cleanup above): every 5 s it reads the run's own logs ($work/*.log) and the free space of $work's
+# volume and of $HOME's (the default simulator device set's), and at a full-disk line while a volume is nearly full (or
+# two reads under 64 MiB free) stops the step's processes and the step (SIGTERM: exit 143, which cleanup makes 75), so
+# a retry loop on a full disk (an xcodebuild app install, 3490 s) ends in seconds. It lives until cleanup asks for its
+# verdict, or the step ends.
+python3 -I scripts/ci/ios_sim_enospc.py watch --dir "$work" --volume "${HOME:-/}" --pid $$ &
+enospc_watch=$!
 
 # sim_create NAME DEVICE_TYPE RUNTIME [SET]: every simulator this step makes, printed as its UDID and
 # shut down. On a build fleet worker that offers it, $CMUX_CI_SIM_CREATE (hq
@@ -922,12 +1037,30 @@ sim_create() {
 }
 sim_create_once() {
   local name=$1 type=$2 rt=$3 set=${4:-}
+  local err out
   if [[ -n "${CMUX_CI_SIM_CREATE:-}" && -x "${CMUX_CI_SIM_CREATE}" ]]; then
     "${CMUX_CI_SIM_CREATE}" "$name" "$type" "$rt" ${set:+"$set"}
-  elif [[ -n "$set" ]]; then
-    xcrun simctl --set "$set" create "$name" "$type" "$rt"
   else
-    xcrun simctl create "$name" "$type" "$rt"
+    # CoreSimulatorService can keep a runtime in simctl's available list after its path has gone
+    # stale ("runtime path not found"). Retry once after restarting this user's service, only when
+    # no simulator process of this user is running (moved from cmux#76813).
+    err="$(mktemp "${TMPDIR:-/tmp}/sim-create.XXXXXX")"
+    if out="$(xcrun simctl ${set:+--set "$set"} create "$name" "$type" "$rt" 2>"$err")"; then
+      cat "$err" >&2
+      rm -f "$err"
+      printf '%s\n' "$out"
+      return 0
+    fi
+    cat "$err" >&2
+    if ! grep -q "runtime path not found" "$err" || pgrep -u "$(id -u)" -x launchd_sim >/dev/null; then
+      rm -f "$err"
+      return 1
+    fi
+    rm -f "$err"
+    ( trap '' PIPE; echo "cmux-next-ios-sim: runtime path not found with no simulator running; restarting this user's CoreSimulatorService and retrying" >&2 ) || true
+    launchctl kill SIGTERM "user/$(id -u)/com.apple.CoreSimulator.CoreSimulatorService" || true
+    sleep 2
+    xcrun simctl ${set:+--set "$set"} create "$name" "$type" "$rt"
   fi
 }
 # sim_delete_named NAME [SET]: deletes every device named exactly NAME in SET (default set without one).
@@ -952,7 +1085,7 @@ for runtime in devices.values():
 ' "$name" || true)
 }
 # sim_set_dir WORK MOUNT: the step's simulator device set. WORK/sims when WORK's volume (MOUNT) is the boot
-# volume; else a fresh directory under $TMPDIR. TCC refuses CoreSimulatorService on another volume: aws-m4pro-3's
+# volume; else a fresh directory under $TMPDIR. TCC refuses CoreSimulatorService on another volume: a cloud Mac's
 # job root is the instance store /Volumes/ephemeral0, where every `simctl --set ... create` failed EINVAL
 # (2026-11-17..21; tests/test_ios_sim_set_volume.py). The EXIT trap's cleanup removes either.
 sim_set_dir() {
@@ -966,25 +1099,112 @@ sim_set_dir() {
 # sim_reduce_motion UDID [SET] and reduce_motion_app_verdict LOG (reducemotion=1).
 # shellcheck source-path=SCRIPTDIR source=lib/ios-sim-reduce-motion.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/ios-sim-reduce-motion.sh"
+# sim_boot_and_wait [--set SET] UDID: boot a simulator and wait for bootstatus -b under a host-wide
+# flock (/tmp/cmux-ios-sim-boot.d, default 1 concurrent boot) shared with scripts/ios-live/host.sh.
+# Prevents 4-5 simultaneous 245-process simulator boots from driving 14-core Macs past load 900.
+sim_boot_and_wait() {
+  local set_dir="" udid
+  if [[ "${1:-}" == "--set" ]]; then set_dir="$2"; shift 2; fi
+  udid="${1:?sim_boot_and_wait UDID}"
+  local slots="${CMUX_IOS_SIM_BOOT_SLOTS:-1}"
+  [[ "$slots" =~ ^[1-9][0-9]?$ ]] || slots=1
+  python3 -I - "${CMUX_IOS_SIM_BOOT_LOCK_DIR:-/tmp/cmux-ios-sim-boot.d}" "$slots" "${CMUX_IOS_SIM_BOOT_WAIT_S:-300}" "$set_dir" "$udid" <<'PYBOOT'
+import fcntl, os, subprocess, sys, time
+lock_dir, slots, wait_s, set_dir, udid = sys.argv[1], int(sys.argv[2]), float(sys.argv[3]), sys.argv[4], sys.argv[5]
+old_umask = os.umask(0)
+try:
+    os.makedirs(lock_dir, mode=0o1777, exist_ok=True)
+    try: os.chmod(lock_dir, 0o1777)
+    except OSError: pass
+finally:
+    os.umask(old_umask)
+t0 = time.monotonic()
+held = None
+warned = False
+while held is None:
+    for i in range(1, slots + 1):
+        path = os.path.join(lock_dir, f"boot.{i}.lock")
+        old_u = os.umask(0)
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o666)
+        except OSError:
+            continue
+        finally:
+            os.umask(old_u)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held = fd
+            break
+        except OSError:
+            os.close(fd)
+    if held is not None:
+        break
+    if time.monotonic() - t0 >= wait_s:
+        sys.stderr.write(f"cmux-next-ios-sim.sh: sim boot lock wait exceeded {int(wait_s)}s; proceeding\n")
+        sys.stderr.flush()
+        break
+    if not warned:
+        sys.stderr.write(f"cmux-next-ios-sim.sh: waiting for host simulator boot slot (max {slots} concurrent)\n")
+        sys.stderr.flush()
+        warned = True
+    time.sleep(1.0)
+base = ["xcrun", "simctl"] + (["--set", set_dir] if set_dir else [])
+try:
+    subprocess.run(base + ["boot", udid], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    rc = subprocess.run(base + ["bootstatus", udid, "-b"], stdout=subprocess.DEVNULL).returncode
+finally:
+    if held is not None:
+        try: os.close(held)
+        except OSError: pass
+sys.exit(rc)
+PYBOOT
+}
+
 # sim_boot_reduce_motion UDID WHAT: boots a default-set simulator (unless booted) and turns Reduce Motion on.
 sim_boot_reduce_motion() {
   local value
-  xcrun simctl boot "$1" >/dev/null 2>&1 || true
-  xcrun simctl bootstatus "$1" -b >/dev/null
+  sim_boot_and_wait "$1"
   value="$(sim_reduce_motion "$1")" || {
     note "- reduce motion ($2 simulator): FAIL: ReduceMotionEnabled read back in the simulator: '$value'"; exit 3; }
   note "- reduce motion ($2 simulator): on, ReduceMotionEnabled read back in the simulator: $value"
 }
 
+# sim_prime_appearance UDID [LOOK] [SET]: two real `simctl ui` changes, so XCUIDevice.shared.appearance works.
+# shellcheck source-path=SCRIPTDIR source=lib/ios-sim-appearance.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/ios-sim-appearance.sh"
+# sim_skip_keyboard_intro UDID [SET]: marks the keyboard's slide-to-type card as shown, so it never covers keys.
+# shellcheck source-path=SCRIPTDIR source=lib/ios-sim-keyboard.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/ios-sim-keyboard.sh"
+# sim_boot_appearance UDID WHAT: boots a default-set simulator (unless booted) and primes its appearance, ending
+# light (a new iPhone's look), before any UI test: without it a test's `XCUIDevice.shared.appearance = .dark`
+# reads back dark while the app and every screenshot stay light (lib/ios-sim-appearance.sh). Lasts across reboots.
+sim_boot_appearance() {
+  local value
+  sim_boot_and_wait "$1"
+  if value="$(sim_prime_appearance "$1" light)"; then
+    note "- appearance ($2 simulator): primed for XCUIDevice.appearance, simctl reads $value"
+  else
+    note "- appearance ($2 simulator): WARNING: the prime did not take (simctl reads '$value'); a test's XCUIDevice.appearance may not change the screen"
+  fi
+  if value="$(sim_skip_keyboard_intro "$1")"; then
+    note "- keyboard ($2 simulator): slide-to-type intro marked shown, $sim_keyboard_intro_key reads $value"
+  else
+    note "- keyboard ($2 simulator): WARNING: $sim_keyboard_intro_key reads '$value'; the \"Speed up your typing\" card may cover the keyboard"
+  fi
+}
+
 # xcodegen: a pinned release, checksum-verified, in a temp dir of this step's
-# own, never the host's (aws-m4pro-2 has none, and the fleet's AWS Macs are not
+# own, never the host's (one cloud Mac has none, and the fleet's AWS Macs are not
 # provisioned by hand). Bump the version and the zip's sha256 together.
 xcodegen_version=2.46.0
 xcodegen_sha256=4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
-xcodegen_dir="$(mktemp -d "${TMPDIR:-/tmp}/cmux-next-ios-sim-xcodegen.XXXXXX")"
 # The helper caches per host, authenticates when a token or gh is there, and verifies the sha256.
-xcodegen="$(bash "$(dirname "${BASH_SOURCE[0]}")/fetch-xcodegen.sh" "$xcodegen_version" "$xcodegen_sha256" "$xcodegen_dir")" || exit 3
-[[ -x "$xcodegen" ]] || exit 3
+# A consumer of prebuilt test products never generates or compiles the project.
+if [[ -z "$ui_products_job" ]]; then
+  xcodegen_dir="$(mktemp -d "${TMPDIR:-/tmp}/cmux-next-ios-sim-xcodegen.XXXXXX")"
+  xcodegen="$(bash "$(dirname "${BASH_SOURCE[0]}")/fetch-xcodegen.sh" "$xcodegen_version" "$xcodegen_sha256" "$xcodegen_dir")" || exit 3
+  [[ -x "$xcodegen" ]] || exit 3
+fi
 if [[ -z "${DEVELOPER_DIR:-}" ]]; then
   if [[ -n "${CMUX_CI_XCODE_APP:-}" ]]; then
     export DEVELOPER_DIR="$CMUX_CI_XCODE_APP/Contents/Developer"
@@ -998,16 +1218,16 @@ fi
 # The simulator runtime and iPhone, chosen before anything is built: the runtime the fleet declares
 # (CMUX_CI_IOS_SIM_RUNTIME, set by the build fleet's controller), else the newest (ios_sim_runtime.py).
 # A host without the declared runtime fails here, with the runtimes it has.
-if [[ "$mode" != release-build && "$mode" != try && "$mode" != ui-build ]]; then
+if [[ "$mode" != release-build && "$mode" != ui-build ]]; then
   phone_class=()
   if [[ "$appstore" == 1 ]]; then phone_class=(--phone-class appstore-6.9); fi
   sim_choice="$(xcrun simctl list -j runtimes devicetypes |
     python3 -I scripts/ci/ios_sim_runtime.py --with-name ${phone_class[@]+"${phone_class[@]}"} ${sim_device:+--device "$sim_device"})" || exit 3
-  read -r runtime device_type device_name <<< "$sim_choice"
+  read -r runtime device_type device_name < <(printf '%s\n' "$sim_choice")
   echo "cmux-next-ios-sim.sh: simulator device type: $device_name ($device_type)${sim_device:+, from device=$sim_device}"
-  # App Review's 13-inch iPad (device= above): the iPhone-only app, as ios-review-gate.yml builds it.
+  # App Review's iPads (device= above): the iPhone-only app, as ios-review-gate.yml builds it.
   case "$device_name" in
-    "iPad Pro 13-inch"* | "iPad Air 13-inch"*) family_settings=(TARGETED_DEVICE_FAMILY=1) ;;
+    "iPad Pro 13-inch"* | "iPad Air 13-inch"* | "iPad Air 11-inch"*) family_settings=(TARGETED_DEVICE_FAMILY=1) ;;
   esac
   # The step's iPhone is made before anything is built (booted after the build), so a creation that
   # cannot succeed fails the step in seconds, not after the build.
@@ -1039,7 +1259,7 @@ sim_display() {  # UDID [SET]
     if err="$(xcrun simctl ${2:+--set "$2"} io "$1" screenshot "$probe.png" 2>&1 >/dev/null)"; then
       : >"$cache"
     else
-      display="$(sed -n 's/^ *--display=\([0-9][0-9]*\) .*(primary).*/\1/p' <<<"$err" | head -n 1)"
+      display="$(sed -n 's/^ *--display=\([0-9][0-9]*\) .*(primary).*/\1/p' < <(printf '%s\n' "$err") | head -n 1)"
       [[ -z "$display" ]] || printf -- '--display=%s' "$display" >"$cache"
     fi
     rm -f "$probe" "$probe.png"
@@ -1053,6 +1273,14 @@ simctl() {
     xcrun simctl --set "$sims" io "$2" "$3" ${display:+"$display"} "${@:4}"
     return
   fi
+  if [[ "${1-}" == install ]]; then
+    # Its stderr is kept for cleanup's full-disk scan ("App installation failed" for storage), in memory: a file in
+    # $work could not be written on the full disk it is there to name.
+    local status=0
+    simctl_install_err="$(xcrun simctl --set "$sims" "$@" 2>&1 >/dev/null)" || status=$?
+    [[ -z "$simctl_install_err" ]] || printf '%s\n' "$simctl_install_err" >&2
+    return "$status"
+  fi
   xcrun simctl --set "$sims" "$@"
 }
 
@@ -1060,33 +1288,52 @@ note "# cmux-next-ios simulator step ($mode)"
 note ""
 note "- commit: $(git rev-parse HEAD)"
 note "- host: $(hostname -s), $(sysctl -n machdep.cpu.brand_string), $(sysctl -n hw.ncpu) cores, macOS $(sw_vers -productVersion)"
-note "- Xcode: $(xcodebuild -version | tr '\n' ' ')"
-note "- xcodegen: $xcodegen_version (pinned, sha256 verified)"
+xcode_identity="$(xcodebuild -version | tr '\n' ' ')"
+note "- Xcode: $xcode_identity"
+if [[ -z "$ui_products_job" ]]; then
+  note "- xcodegen: $xcodegen_version (pinned, sha256 verified)"
+else
+  note "- xcodegen: skipped (prebuilt UI products)"
+fi
 [[ ${#family_settings[@]} -eq 0 ]] ||
-  note "- simulator: $device_name, App Review's 13-inch iPad: every app built ${family_settings[*]} (iPhone-only, compatibility mode, as ios-review-gate.yml's iPad leg)"
+  note "- simulator: $device_name, an iPad App Review uses: every app built ${family_settings[*]} (iPhone-only, compatibility mode, as ios-review-gate.yml's iPad leg)"
 
 # --- UI products from a ui-build step (test ui=... products=JOB) ------------
-# The build's evidence.zip, restored digest-checked by the worker: its Build/Products (the apps and the
-# .xctestrun) go to this step's work directory, and the build and launch sections below are skipped.
+# The worker checks the artifact digest. The consumer checks the build identity and exact
+# xctestrun before extracting the products. It still runs the ordinary isolated launch check.
 ui_xctestrun=""
 if [[ -n "$ui_products_job" ]]; then
   t0=$SECONDS
   dd_root="${CMUX_DERIVED_DATA_SLOT:-$kept_dd}"
+  [[ ${#family_settings[@]} -eq 0 ]] || { echo "error: prebuilt UI products do not carry a device-family override" >&2; exit 3; }
   mkdir -p "$work/ui-products"
-  unzip -q -o "$CMUX_CI_UI_PRODUCTS" ui-products.tar.gz ui-build.json -d "$work/ui-products" ||
-    { echo "error: the ui-products input is not a ui-build evidence.zip (no ui-products.tar.gz)" >&2; exit 3; }
+  unzip -q -o "$CMUX_CI_UI_PRODUCTS" ui-build.json -d "$work/ui-products" ||
+    { echo "error: the ui-products input has no ui-build.json" >&2; exit 3; }
+  descriptor="$(python3 -I - "$work/ui-products/ui-build.json" "$(git rev-parse HEAD)" "$ui_config" "$xcode_identity" <<'PY'
+import json, re, sys
+with open(sys.argv[1]) as f:
+    info = json.load(f)
+if (info.get("schema"), info.get("sha"), info.get("config"), info.get("xcode")) != ("cmux.ios-ui-build.v2", *sys.argv[2:]):
+    raise SystemExit("error: UI products build identity mismatch (schema, source, configuration or Xcode)")
+name = info.get("xctestrun")
+if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]*iphonesimulator[A-Za-z0-9_.-]*\.xctestrun", name):
+    raise SystemExit("error: invalid UI products xctestrun name")
+print(name)
+PY
+)" || exit 3
+  unzip -q -o "$CMUX_CI_UI_PRODUCTS" ui-products.tar.gz -d "$work/ui-products" ||
+    { echo "error: the ui-products input has no ui-products.tar.gz" >&2; exit 3; }
   tar -xzf "$work/ui-products/ui-products.tar.gz" -C "$work/ui-products"
   rm -f "$work/ui-products/ui-products.tar.gz"
-  built_sha="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["sha"])' "$work/ui-products/ui-build.json")"
-  built_config="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["config"])' "$work/ui-products/ui-build.json")"
-  [[ "$built_sha" == "$(git rev-parse HEAD)" && "$built_config" == "$ui_config" ]] ||
-    { echo "error: products $ui_products_job are $built_config at $built_sha, not $ui_config at $(git rev-parse HEAD)" >&2; exit 3; }
-  ui_xctestrun="$(find "$work/ui-products/Products" -maxdepth 1 -name '*iphonesimulator*.xctestrun' | head -n 1)"
-  [[ -n "$ui_xctestrun" ]] || { echo "error: products $ui_products_job hold no .xctestrun" >&2; exit 3; }
+  ui_xctestrun="$work/ui-products/Products/$descriptor"
+  [[ -f "$ui_xctestrun" ]] || { echo "error: products $ui_products_job hold no declared .xctestrun" >&2; exit 3; }
+  configuration="$ui_config"
+  app="$work/ui-products/Products/$configuration-iphonesimulator/CmuxMobileApp.app"
+  bundle_id="$(python3 -I -c 'import plistlib,sys; v=plistlib.load(open(sys.argv[1], "rb"))["CFBundleIdentifier"]; assert isinstance(v, str) and v; print(v)' "$app/Info.plist")" || exit 3
   ui_prebuild_status=0
   note "- UI products: ui-build job $ui_products_job ($ui_config), restored in $((SECONDS - t0)) s; no build on this host"
 fi
-if [[ -z "$ui_products_job" ]]; then  # (not indented) the build and the app's launch, through "handoff" below
+if [[ -z "$ui_products_job" ]]; then  # compile only if products were not supplied
 
 # --- Build ------------------------------------------------------------------
 t0=$SECONDS
@@ -1197,6 +1444,9 @@ if [[ "$mode" == ui-build ]]; then
   [[ "$ui_config" != Demo ]] || ui_build_args+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CMUX_MOBILE_DEMO')
   ffi_s=$((SECONDS - t0))
   ios_sim_dd_guard "$dd_root/dd-ui"
+  # Keep incremental compilation products, but make the test descriptor generation-specific.
+  products="$dd_root/dd-ui/Build/Products"
+  rm -f "$products/"*iphonesimulator*.xctestrun
   ui_t0=$SECONDS
   status=0
   ui_build_for_testing "${ui_build_args[@]}" || status=$?
@@ -1204,15 +1454,25 @@ if [[ "$mode" == ui-build ]]; then
   [[ $status -eq 0 ]] || { tail -40 "$work/ui-build.log"; note "- UI test build: exit $status"; exit 1; }
   ios_sim_built
   xcodebuild_s=$((SECONDS - ui_t0))
-  products="$dd_root/dd-ui/Build/Products"
-  ls "$products"/*iphonesimulator*.xctestrun >/dev/null 2>&1 || { echo "error: build-for-testing left no .xctestrun in $products" >&2; exit 1; }
+  ui_descriptors=("$products/"*iphonesimulator*.xctestrun)
+  [[ ${#ui_descriptors[@]} -eq 1 && -f "${ui_descriptors[0]}" ]] ||
+    { echo "error: build-for-testing must leave exactly one .xctestrun in $products" >&2; exit 1; }
+  descriptor="${ui_descriptors[0]##*/}"
+  [[ -d "$products/$ui_config-iphonesimulator/CmuxMobileApp.app" ]] ||
+    { echo "error: build-for-testing left no $ui_config simulator app" >&2; exit 1; }
   pack_t0=$SECONDS
   tar -czf "$out/ui-products.tar.gz" -C "$dd_root/dd-ui/Build" Products
   pack_s=$((SECONDS - pack_t0))
   build_s=$((SECONDS - t0))
-  printf '{"schema": "cmux.ios-ui-build.v1", "sha": "%s", "config": "%s", "host": "%s", "build_seconds": %s, "ffi_xcodegen_seconds": %s, "build_for_testing_seconds": %s, "pack_seconds": %s, "bytes": %s}\n' \
-    "$(git rev-parse HEAD)" "$ui_config" "$(hostname -s)" "$build_s" "$ffi_s" "$xcodebuild_s" "$pack_s" \
-    "$(stat -f %z "$out/ui-products.tar.gz")" >"$out/ui-build.json"
+  python3 -I - "$(git rev-parse HEAD)" "$ui_config" "$(hostname -s)" "$xcode_identity" "$descriptor" \
+    "$build_s" "$ffi_s" "$xcodebuild_s" "$pack_s" "$(stat -f %z "$out/ui-products.tar.gz")" >"$out/ui-build.json" <<'PY'
+import json, sys
+sha, config, host, xcode, descriptor, *numbers = sys.argv[1:]
+print(json.dumps(dict(schema="cmux.ios-ui-build.v2", sha=sha, config=config, host=host,
+                      xcode=xcode, xctestrun=descriptor,
+                      **dict(zip(("build_seconds", "ffi_xcodegen_seconds", "build_for_testing_seconds",
+                                  "pack_seconds", "bytes"), map(int, numbers))))))
+PY
   note "- ui-build ($ui_config): $build_s s (FFI + xcodegen $ffi_s s, build-for-testing $xcodebuild_s s, pack $pack_s s), ui-products.tar.gz $(du -h "$out/ui-products.tar.gz" | cut -f1)"
   (cd "$out" && rm -f evidence.zip && zip -qr evidence.zip . -x evidence.zip)
   cat "$summary"
@@ -1226,10 +1486,12 @@ build_settings=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CMUX_MOB
 if [[ "$mode" == release-build ]]; then
   configuration=Release
   build_settings=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO)
+  # sign=adhoc: the command's CODE_SIGN_IDENTITY=- signs it, with the simulator entitlements linked in.
+  [[ "$release_sign" == adhoc ]] && build_settings=()
 fi
 build_settings+=(${family_settings[@]+"${family_settings[@]}"})
 if [[ "$mode" == handoff && -n "$handoff_nightly" ]]; then
-  # The NIGHTLY attach: the cmux Dev app (try mode's settings), no dev tag, so no build space.
+  # The NIGHTLY attach: the untagged cmux Dev app, no dev tag, so no build space.
   build_settings+=("CMUX_MOBILE_TAG=.dev" "CMUX_MOBILE_DISPLAY_NAME=cmux Dev" "CMUX_MOBILE_SOURCE_COMMIT=$(git rev-parse HEAD)")
 elif [[ "$mode" == handoff ]]; then
   # The task's own install beside every other build: its bundle id, home-screen name and commit, and
@@ -1250,11 +1512,26 @@ if [[ "$mode" == pair-e2e ]]; then
   # hand-off's): the tagged Mac's dev auto-approve pairs only its own tag's phone (IPhoneDevAutoApprove),
   # the one way a phone pairs with no person since the QR code went (#48532). The rig installs by the
   # bundle id the build reports (CFBundleIdentifier, below).
+  # The Mac app's DerivedData is kept per slot ($dd_root/mac-dd, one at most), keyed on the tree (ios_pair_mac_dd.py):
+  # a rerun of the same tree reuses its tag and builds into it (nothing to compile), where it used to build the whole
+  # Mac app again (#74771 run 21, the tree of run 20: about 46 min on a fleet mini, 2026-12-06). A checkout with tracked
+  # changes over HEAD (an ios-live patch) keeps none. CMUX_IOS_PAIR_KEEP_MAC_DD=0: never kept, as before.
+  mac_keep_tree=""
+  if [[ "${CMUX_IOS_PAIR_KEEP_MAC_DD:-1}" != 0 ]] && git diff --quiet --ignore-submodules=all HEAD -- 2>/dev/null; then
+    mac_keep_tree="$(git rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null || true)"
+  fi
   mac_tag="iospair-$(git rev-parse --short=8 HEAD)-$$"
+  mac_new_tag="$mac_tag"
+  mac_dd_how=fresh
+  if ! read -r mac_dd_how mac_tag < <(python3 -I scripts/ci/ios_pair_mac_dd.py pick "$dd_root" "$mac_keep_tree" \
+    "$xcode_identity" "$mac_new_tag") || [[ "$mac_tag" != iospair-* ]]; then
+    mac_dd_how=fresh
+    mac_tag="$mac_new_tag"
+  fi
   build_settings+=("CMUX_MOBILE_DEV_TAG=.$mac_tag")
   build_settings+=("CMUX_MOBILE_TAG=.$mac_tag")
 fi
-# device_app_build: the unsigned Demo device app (try, handoff) into $dd_root/dd-device, its log in
+# device_app_build: the unsigned Demo device app (handoff) into $dd_root/dd-device, its log in
 # $work/build-device.log, with Xcode's compilation cache (2026-11-29, Leo: "speaking of. can we do faster iphone
 # builds?"). Every device build compiled every module cold: DerivedData is this step's own $work. The cache is
 # content-addressed, so a hit is the output of the same inputs, never a stale incremental state. On a fleet Mac
@@ -1266,7 +1543,9 @@ device_app_xcodebuild() {
   local settings=() setting
   if [[ "${CMUX_IOS_DEVICE_COMPILATION_CACHE:-1}" != 0 ]]; then
     settings=(COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=3221225472)
-    while IFS= read -r setting; do settings+=("$setting"); done < <(bash scripts/ci/fleet-compilation-cache.sh)
+    # DerivedData's own root maps too, so a hit holds across checkouts and DerivedData slots.
+    while IFS= read -r setting; do settings+=("$setting"); done < <(
+      CMUX_FLEET_CAS_DERIVED_DATA="$dd_root/dd-device" bash scripts/ci/fleet-compilation-cache.sh)
     [[ " ${settings[*]} " == *" COMPILATION_CACHE_CAS_PATH="* ]] ||
       settings+=(COMPILATION_CACHE_CAS_PATH="$root/.build/compilation-cache")
   fi
@@ -1295,37 +1574,14 @@ device_app_build() {
   note "- device app compilation cache: $where, ${tally:-no hits line}; xcodebuild $((SECONDS - started)) s"
   return "$status"
 }
-if [[ "$mode" == try ]]; then
-  # The cmux Dev app: device only. No CMUX_MOBILE_DEV_TAG (Demo's is empty), so no build space: the
-  # person's real data, paired with their NIGHTLY Mac. Unsigned; try.sh signs it on the Mac with the phone.
-  build_settings+=("CMUX_MOBILE_TAG=.dev" "CMUX_MOBILE_DISPLAY_NAME=cmux Dev" "CMUX_MOBILE_SOURCE_COMMIT=$(git rev-parse HEAD)")
-  set +e
-  device_app_build
-  status=$?
-  set -e
-  grep -E "error:|BUILD (SUCCEEDED|FAILED)" "$work/build-device.log" | sort -u | head -40 || true
-  cp "$work/build-device.log" "$out/build-device.log" 2>/dev/null || true
-  [[ $status -eq 0 ]] || { tail -40 "$work/build-device.log"; exit 1; }
-  device_app="$dd_root/dd-device/Build/Products/Demo-iphoneos/CmuxMobileApp.app"
-  bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$device_app/Info.plist")"
-  [[ "$bundle_id" == dev.cmux.mobile.dev ]] || { echo "error: the cmux Dev app is $bundle_id, not dev.cmux.mobile.dev" >&2; exit 1; }
-  build_s=$((SECONDS - t0))
-  note "- try build: $build_s s (FFI + xcodegen + Demo device app, unsigned), bundle $bundle_id"
-  ditto -c -k --keepParent "$device_app" "$out/CmuxMobileApp-Dev-device-unsigned.app.zip"
-  printf '{"schema": "cmux.ios-try.v1", "sha": "%s", "bundle_id": "%s", "build_seconds": %s, "host": "%s"}\n' \
-    "$(git rev-parse HEAD)" "$bundle_id" "$build_s" "$(hostname -s)" >"$out/try.json"
-  (cd "$out" && rm -f evidence.zip && zip -qr evidence.zip . -x evidence.zip)
-  cat "$summary"
-  exit 0
-fi
 build_command=(xcodebuild -project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration "$configuration"
   -destination 'generic/platform=iOS Simulator' -derivedDataPath "$dd"
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= ARCHS=arm64 ONLY_ACTIVE_ARCH=YES
-  "${build_settings[@]}" build)
+  ${build_settings[@]+"${build_settings[@]}"} build)
 if [[ "$mode" == release-build ]]; then
   printf '%q ' "${build_command[@]}" >"$out/build-command.txt"
   printf '\n' >>"$out/build-command.txt"
-  note "- configuration: Release; destination: generic/platform=iOS Simulator; signing: disabled"
+  note "- configuration: Release; destination: generic/platform=iOS Simulator; signing: ${release_sign:-disabled}"
   note "- compilation conditions: Release defaults; no injected DEBUG or CMUX_MOBILE_DEMO"
 fi
 # The UI tests' own build (test ui=SUITE, $ui_config in dd-ui). Only for plain UI suites (no cold suites,
@@ -1443,6 +1699,12 @@ build_base_app() {
     git cat-file -e "$listperf_base:$f" 2>/dev/null ||
       { echo "error: base $listperf_base has no $f (graft the rig onto the base first)" >&2; exit 2; }
   done
+  # A step killed before its EXIT trap ran (a cancel's SIGKILL) leaves base-src registered after the next
+  # checkout cleared its folder, and every later `worktree add` here fails "is a missing but already
+  # registered worktree" (a cloud Mac's step-warm/slot-2, steps 8998954a then ad817338, 2026-12-03). Drop that
+  # registration, and anything left at the path, before adding it again.
+  git worktree remove --force "$base_src" >/dev/null 2>&1 || rm -rf "$base_src" || true
+  git worktree prune >/dev/null 2>&1 || true
   git worktree add --quiet --detach "$base_src" "$listperf_base" || exit 1
   base_ffi="$("${ffi_cache[@]}" key "$base_src" "$work/ffi-inputs-base.json" 2>>"$ffi_log")" || base_ffi=""
   if [[ -n "$ffi_key" && "$base_ffi" == "$ffi_key" ]]; then
@@ -1486,6 +1748,13 @@ elif [[ "$mode" == clips && -n "$listperf_base" ]]; then
     tail -40 "$work/base-app.log" || true
     note "- before: no app at $listperf_base: $(tail -n 1 "$work/base-app.log")"
   fi
+elif [[ -n "$parity_base" ]]; then
+  # ux-parity: the shipped app, built as the head's UI-test app is (Demo, the same conditions, Sign in with Apple).
+  listperf_base="$parity_base"
+  build_settings+=(CMUX_MOBILE_APPLE_SIGN_IN=YES)
+  compile_open "ux-parity base app"
+  build_base_app
+  compile_close
 fi
 
 # --- Simulator --------------------------------------------------------------
@@ -1502,8 +1771,8 @@ if [[ -n "$ui_prebuild_pid" ]]; then
   fi
 fi
 compile_close
-simctl boot "$udid"
-simctl bootstatus "$udid" -b >/dev/null
+fi  # end local build; the launch check below is shared with restored products
+sim_boot_and_wait --set "$sims" "$udid"
 if [[ "${CMUX_CI_SIM_SLIM:-0}" == 1 && -f "${CMUX_CI_SIM_STATE:-/nonexistent}/fallback" ]]; then
   note "- simulators: stock (slimming fell back: $(head -c 300 "$CMUX_CI_SIM_STATE/fallback"))"
 elif [[ "${CMUX_CI_SIM_SLIM:-0}" == 1 ]]; then
@@ -1560,7 +1829,7 @@ if [[ -n "${CMUX_CI_SIMSLIM:-}" && -x "${CMUX_CI_SIMSLIM}" ]] &&
 else
   rm -f "$out/simulator-memory.json"
 fi
-fi  # the build and the app's launch (skipped with products=JOB)
+
 
 # --- handoff: the simulator check, signed in ---------------------------------
 # The agent account the worker keeps for simulator sign-in (hq build-fleet README, "Sign-in"):
@@ -1711,13 +1980,16 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
   # Guard: tests/test_ios_sim_kit_build_test_split.py.
   # A stale precompiled module in the kept dd-test is cleared and the build runs ONE more time, as dd and dd-ui are
   # built again: the FFI header this step rebuilt changed under dd-test's modules ("CmuxMobileLinkFFIFFI.h has been
-  # modified since the module file ... (size changed from expected 307661 to 307670)", step 7e3195c5 on aws-m4pro-7
-  # slot-3; 306641 to 307670 in step 5c6e1116 on cmux29 slot-1; 2026-11-30) and the suite died at compile time with
+  # modified since the module file ... (size changed from expected 307661 to 307670)", step 7e3195c5 on a cloud Mac's
+  # slot-3; 306641 to 307670 in step 5c6e1116 on a fleet mini's slot-1; 2026-11-30) and the suite died at compile time with
   # no test run. No test runs inside this loop (test-without-building runs after it), so a stale-module line in its
   # log is the build's own. A clear the helper refuses leaves no clean retry, and the second build is the last,
   # whatever it says. Any other failure is the verdict. Tested by tests/test_ios_sim_warm_dd.py (ci-guards.yml).
   kit_xcb=(-scheme CmuxMobileKit-Package -destination "id=$test_udid,arch=arm64" -enableCodeCoverage NO
-    -derivedDataPath "$dd_root/dd-test" CODE_SIGNING_ALLOWED=NO -quiet ${kit_only[@]+"${kit_only[@]}"})
+    -derivedDataPath "$dd_root/dd-test" CODE_SIGNING_ALLOWED=NO -quiet)
+  # The products and iPhone without the filter: the measured pass below adds its own -only-testing ids.
+  kit_xcb_products=("${kit_xcb[@]}")
+  kit_xcb+=(${kit_only[@]+"${kit_only[@]}"})
   kit_build_t0=$SECONDS
   compile_open "CmuxMobileKit tests, build-for-testing"
   for kit_try in 1 2; do
@@ -1753,6 +2025,16 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
     (cd cmux-next-ios/CmuxMobileKit && env ${kit_env[@]+"${kit_env[@]}"} xcodebuild test-without-building "${kit_xcb[@]}" \
       -resultBundlePath "$work/kit.xcresult") >>"$work/test.log" 2>&1 || test_status=$?
     kit_test_s=$((SECONDS - kit_test_t0))
+    # The tests that read the main thread's CPU time (CMUX_KIT_MEASURED_ALONE) run after the rest, alone, when the
+    # filter selects them: beside the other @MainActor suites their frames measured those suites' work too (T43).
+    # Same products and iPhone, no build; their own result bundle (kit-measured-*), lines in SUMMARY.md.
+    kit_measured_status=0
+    : > "$work/kit-measured.txt"
+    (cd cmux-next-ios/CmuxMobileKit && python3 -I ../../scripts/ci/ios_kit_measured_alone.py run \
+      --result "$work/kit-measured.xcresult" --summary "$work/kit-measured.txt" ${kit_only[@]+"${kit_only[@]}"} -- \
+      xcodebuild test-without-building "${kit_xcb_products[@]}") >"$work/test-measured.log" 2>&1 || kit_measured_status=$?
+    while IFS= read -r line || [[ -n "$line" ]]; do note "$line"; done < "$work/kit-measured.txt"
+    [[ $test_status -ne 0 ]] || test_status=$kit_measured_status
   else
     tail -60 "$work/test.log"
   fi
@@ -1781,12 +2063,18 @@ for root in json.load(sys.stdin).get("testNodes", []):
 ' > "$out/test-failures.txt" 2>/dev/null || true
   cat "$out/test-failures.txt"
   keep_test_logs "$work/test.log" "$work/kit.xcresult" kit
+  [[ ! -d "$work/kit-measured.xcresult" ]] || keep_test_logs "$work/test-measured.log" "$work/kit-measured.xcresult" kit-measured
   # -only-testing that names no test (a suite in another target, a typo) runs nothing and exits 0:
-  # a filtered run that selected no test fails, naming the filter (ios_sim_test_filter.py).
-  if [[ ${#kit_only[@]} -gt 0 ]] && ! python3 -I scripts/ci/ios_sim_test_filter.py "$out/kit-tests.json" "${kit_only[@]}" | tee "$out/kit-filter.txt"; then
-    note "- kit filter selected no test: $(tr '\n' ' ' < "$out/kit-filter.txt")"
+  # a filtered run that selected no test fails, naming the filter (ios_sim_test_filter.py). A measured test runs in
+  # its own pass (skipped in the main one), so that pass's tree counts too.
+  kit_trees=("$out/kit-tests.json")
+  [[ ! -f "$out/kit-measured-tests.json" ]] || kit_trees+=(--also "$out/kit-measured-tests.json")
+  if [[ ${#kit_only[@]} -gt 0 ]] && ! python3 -I scripts/ci/ios_sim_test_filter.py "${kit_trees[@]}" "${kit_only[@]}" | tee "$out/kit-filter.txt"; then
+    note "- kit filter selected no test: $(grep '^test filter: FAIL' "$out/kit-filter.txt" | tr '\n' ' ')"
     [[ $test_status -ne 0 ]] || test_status=1
   fi
+  # An item whose tests skipped themselves (XCTSkip, by design) is said as a skip, never as a filter miss.
+  sed -n 's/^test filter: skipped: /- kit filter: skipped, not missing: /p' "$out/kit-filter.txt" 2>/dev/null | tee -a "$summary" || true
   [[ ${#kit_only[@]} -eq 0 ]] || note "- kit filter: ${kit_only[*]}"
   note "- CmuxMobileKit tests (iOS simulator): exit $test_status, $counts, $((SECONDS - t0)) s"
 fi
@@ -1800,7 +2088,7 @@ profiler="" profile_waiter="" profile_trace="" profile_status=0 profile_t0=0
 
 # stop_profiler PID SECONDS: SIGINT makes xctrace save the trace (it
 # symbolicates; a 10 s recording of every process took 45 s to save on a busy
-# aws-m4pro-6); after SECONDS, TERM, then KILL. A step is never held by a stuck
+# a cloud Mac); after SECONDS, TERM, then KILL. A step is never held by a stuck
 # xctrace, also not in cleanup.
 stop_profiler() {
   local pid=$1 limit=${2:-900} i
@@ -1810,7 +2098,7 @@ stop_profiler() {
     sleep 1
   done
   if kill -0 "$pid" 2>/dev/null; then
-    echo "cmux-next-ios-sim.sh: xctrace did not save within $limit s of SIGINT; stopping it" >&2
+    ( trap '' PIPE; echo "cmux-next-ios-sim.sh: xctrace did not save within $limit s of SIGINT; stopping it" >&2 ) || true
     kill -TERM "$pid" 2>/dev/null || true
     for ((i = 0; i < 30; i++)); do
       kill -0 "$pid" 2>/dev/null || break
@@ -1950,7 +2238,7 @@ ui_cold_tests() {
       for ((run = 1; run <= runs; run++)); do
         xcrun simctl shutdown "$ui_udid" >/dev/null 2>&1 || true
         # A run counts as cold only after a confirmed fresh boot; a failed transition is no sample.
-        if ! { xcrun simctl boot "$ui_udid" && xcrun simctl bootstatus "$ui_udid" -b >/dev/null; }; then
+        if ! sim_boot_and_wait "$ui_udid"; then
           ui_status=1; note "- cold $suite/$test run $run: simulator reboot failed, no sample"; continue
         fi
         local bundle="$work/ui-cold-${test}-${run}.xcresult"
@@ -2041,8 +2329,7 @@ ui_duress_runs() {
     fi
     note "- duress: cmux-duress built in $((SECONDS - t1)) s"
   fi
-  xcrun simctl boot "$ui_udid" >/dev/null 2>&1 || true
-  xcrun simctl bootstatus "$ui_udid" -b >/dev/null
+  sim_boot_and_wait "$ui_udid"
   for spec in "${duress_specs[@]}"; do
     slug="$(printf '%s' "$spec" | tr ',=' '__')"
     # The replay files stay in the work folder (heavy's history is tens of MB); the artifact keeps
@@ -2090,12 +2377,18 @@ if [[ $((${#ui_suites[@]} + ${#ui_cold[@]})) -gt 0 ]]; then
   # tolerates a booted device.
   ui_udid="$(CMUX_CI_SIM_WARM_OK=1 sim_create "cmux-next-ios-sim-ui-${CMUX_CI_STEP_KEY:-local}" "$device_type" "$runtime")"
   recorder=""
-  if [[ $ui_video -eq 1 || $ui_profile -eq 1 ]]; then
-    # Booted first so the recording covers the whole run; the test run uses the booted device.
-    xcrun simctl boot "$ui_udid" >/dev/null 2>&1 || true
-    xcrun simctl bootstatus "$ui_udid" -b >/dev/null
-  fi
+  # Booted here, before any UI test, so the recording covers the whole run and XCUIDevice.appearance works
+  # (sim_boot_appearance); the test runs use the booted device. The cold suites' reboots keep the prime.
+  sim_boot_appearance "$ui_udid" "UI test"
   [[ $reduce_motion -eq 0 ]] || sim_boot_reduce_motion "$ui_udid" "UI test"
+  if [[ -n "$parity_base" ]]; then
+    # ux-parity: both runs see the same clock and bars, and start with no app data (a warm pool iPhone may
+    # hold an earlier step's app).
+    sim_boot_and_wait "$ui_udid"
+    xcrun simctl status_bar "$ui_udid" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
+      --cellularMode active --cellularBars 4 --operatorName "" --batteryState charged --batteryLevel 100 || true
+    xcrun simctl uninstall "$ui_udid" "$bundle_id" >/dev/null 2>&1 || true
+  fi
   ui_xcodebuild=(-project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -configuration "$ui_config"
     -destination "id=$ui_udid,arch=arm64" -enableCodeCoverage NO -derivedDataPath "$dd_root/dd-ui"
     CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= CMUX_MOBILE_APPLE_SIGN_IN=YES -quiet
@@ -2187,6 +2480,29 @@ print(f"MOBILEBENCH video-start t={t0:.3f} source=launch")
       ui_cold_tests plain
     fi
   fi
+  if [[ -n "$parity_base" ]]; then
+    # ux-parity's base run: the same UI test products, their target app pointed at the base app, on this
+    # iPhone with the head's app (and its data) removed first.
+    parity_status=0
+    # The newest: a kept DerivedData can still hold an older SDK's .xctestrun.
+    parity_xctestrun="$(ls -t "$dd_root/dd-ui/Build/Products/"*iphonesimulator*.xctestrun 2>/dev/null | head -n 1 || true)"
+    if [[ $ui_status -ne 0 ]]; then
+      note "- ux-parity: the head's UI run exited $ui_status; no base run"
+      parity_status=1
+    elif [[ -z "$parity_xctestrun" || -z "$base_app" ]] ||
+      ! python3 -I scripts/ci/ios_ux_parity.py retarget "$parity_xctestrun" "$work/parity-base.xctestrun" "$base_app"; then
+      note "- ux-parity: could not point the UI test products at the base app (xctestrun '${parity_xctestrun:-none}')"
+      parity_status=1
+    else
+      xcrun simctl uninstall "$ui_udid" "$bundle_id" >/dev/null 2>&1 || true
+      parity_t0=$SECONDS
+      xcodebuild test-without-building -xctestrun "$work/parity-base.xctestrun" -destination "id=$ui_udid,arch=arm64" \
+        -quiet -resultBundlePath "$work/ui-base.xcresult" "${ui_suites[@]}" >"$work/ui-base-test.log" 2>&1
+      parity_base_exit=$?
+      note "- ux-parity base run (${parity_base:0:12}): exit $parity_base_exit, $((SECONDS - parity_t0)) s"
+      [[ $parity_base_exit -eq 0 ]] || parity_status=1
+    fi
+  fi
   ui_seconds=$((SECONDS - ui_t0))
   if [[ -n "$recorder" ]]; then
     # recordVideo finishes the file on SIGINT.
@@ -2196,7 +2512,12 @@ print(f"MOBILEBENCH video-start t={t0:.3f} source=launch")
     ffmpeg_bin="$(command -v ffmpeg || true)"
     [[ -n "$ffmpeg_bin" || ! -x /opt/homebrew/bin/ffmpeg ]] || ffmpeg_bin=/opt/homebrew/bin/ffmpeg
     if [[ -s "$out/ui-video.mp4" && -n "$ffmpeg_bin" ]]; then
-      if "$ffmpeg_bin" -v error -y -i "$out/ui-video.mp4" -vf "scale=540:-2" -c:v libx264 -preset veryfast \
+      # Threads at the step's granted cores (CMUX_CI_CPU_BUDGET, from the fleet worker), not one per host core: the
+      # simulator cores budget does not count this encode. Same cap in flicker-check.py's decode.
+      video_threads="${CMUX_CI_CPU_BUDGET:-0}"
+      [[ "$video_threads" =~ ^[1-9][0-9]*$ ]] || video_threads="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+      if "$ffmpeg_bin" -v error -y -threads "$video_threads" -i "$out/ui-video.mp4" -filter_threads 1 \
+          -vf "scale=540:-2" -c:v libx264 -preset veryfast -threads "$video_threads" \
           -crf 30 -pix_fmt yuv420p -an -movflags +faststart "$out/ui-video-small.mp4" </dev/null; then
         note "- UI test video, small copy: ui-video-small.mp4 ($(du -h "$out/ui-video-small.mp4" | cut -f1))"
       else
@@ -2225,12 +2546,33 @@ print(f"MOBILEBENCH video-start t={t0:.3f} source=launch")
   ui_udid=""
   keep_test_logs "$work/ui-test.log" "$work/ui.xcresult" ui
   if [[ ${#ui_suites[@]} -gt 0 && -d "$work/ui.xcresult" ]] && ! python3 -I scripts/ci/ios_sim_test_filter.py "$out/ui-tests.json" "${ui_suites[@]}" | tee "$out/ui-filter.txt"; then
-    note "- UI filter selected no test: $(tr '\n' ' ' < "$out/ui-filter.txt")"
+    note "- UI filter selected no test: $(grep '^test filter: FAIL' "$out/ui-filter.txt" | tr '\n' ' ')"
     [[ $ui_status -ne 0 ]] || ui_status=1
   fi
+  # An item whose tests skipped themselves (XCTSkip, by design) is said as a skip, never as a filter miss.
+  sed -n 's/^test filter: skipped: /- UI filter: skipped, not missing: /p' "$out/ui-filter.txt" 2>/dev/null | tee -a "$summary" || true
   grep -h "^FAILED:" -A3 "$out/ui-tests-failures.txt" 2>/dev/null || true
   # Bash 3.2 treats an empty array as unset under nounset (warm-only or cold-only).
   note "- UI tests ${ui_suites[*]-} ${ui_cold[*]-}: exit $ui_status, $(cat "$out/ui-tests-counts.txt" 2>/dev/null || echo "no result bundle"), xcodebuild $ui_action $ui_seconds s, $((SECONDS - t0)) s in all"
+  if [[ -n "$parity_base" && -d "$work/ui-base.xcresult" ]]; then
+    keep_test_logs "$work/ui-base-test.log" "$work/ui-base.xcresult" ui-base
+    set +e
+    python3 -I scripts/ci/ios_ux_parity.py --base "$out/ui-base-attachments" --head "$out/ui-attachments" \
+      --out "$out/ux-parity" --base-ref "$parity_base" --head-ref "$(git rev-parse HEAD)" >"$work/ux-parity.log" 2>&1
+    parity_compare=$?
+    set -e
+    cat "$work/ux-parity.log"
+    note ""
+    if [[ -s "$out/ux-parity/REPORT.md" ]]; then
+      while IFS= read -r line; do note "$line"; done <"$out/ux-parity/REPORT.md"
+    else
+      note "- ux-parity: no report ($(tail -n 1 "$work/ux-parity.log"))"
+    fi
+    [[ $parity_compare -eq 0 ]] || parity_status=1
+  elif [[ -n "$parity_base" ]]; then
+    note "- ux-parity: FAIL, the base run left no result bundle"
+    parity_status=1
+  fi
   # Launch marks (LaunchTTIUITests): every LAUNCHTTI line, and per flow and phase the p50 of each span.
   if ! python3 -I scripts/ci/ios_launch_samples.py "$out" --cold-runs "${ui_cold_runs:-10}" \
     --suites ${ui_suites[@]+"${ui_suites[@]}"} ${ui_cold[@]+"${ui_cold[@]}"}; then
@@ -2439,7 +2781,7 @@ if [[ "$mode" == shots ]]; then
   for scene in "${scenes[@]}"; do
     name="${scene%%=*}"
     [[ "$name" =~ ^[A-Za-z0-9._-]+$ && "$scene" == *=?* ]] || { note "- skipped scene '$scene': want name=WORD,WORD,..."; continue; }
-    IFS=',' read -r -a words <<< "${scene#*=}"
+    IFS=',' read -r -a words < <(printf '%s\n' "${scene#*=}")
     envs=(SIMCTL_CHILD_CMUX_MOBILE_MOCK_AUTH=1)
     args=()
     wait_s="${CMUX_NEXT_IOS_SHOT_WAIT:-5}"
@@ -2574,7 +2916,7 @@ if [[ "$mode" == listperf ]]; then
   for rep in $(seq 1 "$listperf_reps"); do
     for case_name in "${listperf_cases[@]}"; do
       line="$(printf '%s\n' "${listperf_table[@]}" | awk -v c="$case_name" '$1 == c')"
-      read -r _label screen settings <<< "$line"
+      read -r _label screen settings < <(printf '%s\n' "$line")
       for side in "${sides[@]}"; do
         run="$side-$case_name-r$rep"
         side_app="$app"
@@ -2718,7 +3060,7 @@ if [[ "$mode" == energy ]]; then
   for rep in $(seq 1 "$energy_reps"); do
     for case_name in "${energy_cases[@]}"; do
       line="$(printf '%s\n' "${energy_table[@]}" | awk -v c="$case_name" '$1 == c')"
-      read -r _label screen phase case_seconds settings <<< "$line"
+      read -r _label screen phase case_seconds settings < <(printf '%s\n' "$line")
       [[ "$case_seconds" != "-" ]] || case_seconds="$energy_seconds"
       # The rig's frames log says when its screen is ready: `holding SCREEN` once a still
       # (LIST_PASSES=0: idle, stream, background) has opened and settled, `list-stress SCREEN scroll=`
@@ -2746,7 +3088,7 @@ if [[ "$mode" == energy ]]; then
         pid="$(env "${envs[@]}" xcrun simctl --set "$sims" launch --terminate-running-process "$udid" "$bundle_id" \
           -cmuxMobile.setupComplete YES -cmux-mobile-no-restore | awk -F': ' '{ print $NF }' | tr -dc '0-9')"
         if [[ -z "$pid" ]]; then
-          echo "$run: no PID from simctl launch"; energy_status=1
+          ( trap '' PIPE; echo "$run: no PID from simctl launch" ) || true; energy_status=1
           kill "$log_pid" 2>/dev/null || true; wait "$log_pid" 2>/dev/null || true
           continue
         fi
@@ -2755,7 +3097,7 @@ if [[ "$mode" == energy ]]; then
           sleep 1
         done
         if ! grep -qF -- "$ready" "$logf"; then
-          echo "$run: no '$ready' within 180 s of launch; not sampled"; energy_status=1
+          ( trap '' PIPE; echo "$run: no '$ready' within 180 s of launch; not sampled" ) || true; energy_status=1
           kill "$log_pid" 2>/dev/null || true; wait "$log_pid" 2>/dev/null || true
           simctl terminate "$udid" "$bundle_id" >/dev/null 2>&1 || true
           continue
@@ -2815,7 +3157,10 @@ if [[ "$mode" == pair-e2e ]]; then
   t0=$SECONDS
   # mac_tag: this run's own tag, set before the phone build (the phone shares its build space).
   prev_last_log="$(cat /tmp/cmux-last-debug-log-path 2>/dev/null || true)"
+  # The slot's kept one (picked with the tag, above), else this run's own, which goes at the end. The key goes before
+  # the build and comes back only once it passed, so a build cut short is never reused (cleanup removes it).
   mac_dd="$work/mac-dd"
+  if [[ -n "$mac_keep_tree" ]]; then mac_dd="$dd_root/mac-dd"; rm -f "$dd_root/mac-dd.key"; fi
   # A fleet step checks out no submodules (only their empty gitlink directories): the Mac app
   # needs Ghostty's headers, the ghostty-next tree and GhosttyKit.xcframework (a prebuilt
   # download), as the measure steps do (scripts/measure/action-signposts.sh). Without them
@@ -2853,6 +3198,16 @@ if [[ "$mode" == pair-e2e ]]; then
   ZIG="$vt_zig" CMUX_FLEET_BUILD_TAG="$mac_tag" ./scripts/reload.sh --tag "$mac_tag" --derived-data "$mac_dd" \
     --no-global-cli-links >"$work/mac-build.log" 2>&1
   status=$?
+  # A reused DerivedData that fails (stale modules, a half-written index) builds once more from nothing.
+  if [[ $status -ne 0 && "$mac_dd_how" == reuse ]]; then
+    note "- Mac app: the kept DerivedData's build failed (exit $status); building it once more from nothing"
+    mv "$work/mac-build.log" "$work/mac-build.reused.log"
+    rm -rf "$mac_dd"
+    mac_dd_how=fresh
+    ZIG="$vt_zig" CMUX_FLEET_BUILD_TAG="$mac_tag" ./scripts/reload.sh --tag "$mac_tag" --derived-data "$mac_dd" \
+      --no-global-cli-links >"$work/mac-build.log" 2>&1
+    status=$?
+  fi
   set -e
   cp "$work/mac-build.log" "$out/mac-build.log"
   mac_app="$mac_dd/Build/Products/Debug/cmux DEV $mac_tag.app"
@@ -2868,7 +3223,14 @@ if [[ "$mode" == pair-e2e ]]; then
     echo "error: tagged cmux NEXT Mac app build failed" >&2
     exit 1
   fi
-  note "- Mac app: $((SECONDS - t0)) s (reload.sh --tag $mac_tag, Debug)"
+  mac_dd_say="DerivedData not kept (tracked changes over HEAD, or CMUX_IOS_PAIR_KEEP_MAC_DD=0)"
+  if [[ -n "$mac_keep_tree" ]]; then
+    python3 -I scripts/ci/ios_pair_mac_dd.py keep "$dd_root" "$mac_keep_tree" "$xcode_identity" "$mac_tag" \
+      "$(git rev-parse HEAD)" || true
+    mac_dd_say="the slot's kept DerivedData of tree ${mac_keep_tree:0:12}, reused"
+    [[ "$mac_dd_how" == reuse ]] || mac_dd_say="a new DerivedData, kept for the next run of tree ${mac_keep_tree:0:12}"
+  fi
+  note "- Mac app: $((SECONDS - t0)) s (reload.sh --tag $mac_tag, Debug; $mac_dd_say)"
   set +e
   python3 -I scripts/ci/cmux_next_pair_e2e.py --mac-app "$mac_app" --ios-app "$app" --sims "$sims" \
     --udid "$udid" --bundle-id "$bundle_id" --work "$work" --out "$out" --summary "$summary" \
@@ -2922,5 +3284,6 @@ if [[ "${pair_status:-0}" -ne 0 ]]; then exit "$pair_status"; fi
 if [[ "${listperf_status:-0}" -ne 0 ]]; then exit "$listperf_status"; fi
 if [[ "${energy_status:-0}" -ne 0 ]]; then exit "$energy_status"; fi
 if [[ "${clip_status:-0}" -ne 0 ]]; then exit "$clip_status"; fi
+if [[ "${parity_status:-0}" -ne 0 ]]; then exit "$parity_status"; fi
 
 if [[ "${perf_status:-0}" -ne 0 ]]; then exit "$perf_status"; fi
