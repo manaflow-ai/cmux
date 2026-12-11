@@ -19,6 +19,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import type { ServerWebSocket } from "bun";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
+import { installPaintedFrames } from "./support/paintedFrames";
 
 await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
   setDefaultTimeout(120_000);
@@ -128,6 +129,8 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
       port: 0,
       hostname: "127.0.0.1",
       fetch(request, server) {
+        if (new URL(request.url).pathname === "/__test/state")
+          return Response.json({ attaches: knobs.attaches, chatMissing: knobs.chatMissing });
         return server.upgrade(request, { data: undefined }) ? undefined : new Response("acpmux", { status: 426 });
       },
       websocket: {
@@ -199,26 +202,34 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
   };
   /// Sends the app's `subagent:a1` reveal once the page's bridge takes it, then records each frame:
   /// a frame drawing the chat's own composer or its queued prompt is the parent shown in its place.
-  const revealAndWatch = (page: Page) =>
-    page.evaluate(async () => {
+  const revealAndWatch = async (page: Page) => {
+    await installPaintedFrames(page);
+    await page.waitForFunction(
+      () => Boolean((window as unknown as { cmuxAcpmuxBridge?: { revealTurn?: unknown } }).cmuxAcpmuxBridge?.revealTurn),
+      undefined,
+      { timeout: 60_000 },
+    );
+    await page.evaluate(() => {
       type Bridge = { revealTurn?(value: string): void };
-      const w = window as unknown as { cmuxAcpmuxBridge?: Bridge; __parentFrames?: string[]; __frames?: number };
-      // A cold dev server's first page can take tens of seconds to install its bridge.
-      for (let n = 0; n < 2400 && !w.cmuxAcpmuxBridge?.revealTurn; n += 1)
-        await new Promise((resolve) => setTimeout(resolve, 25));
+      const w = window as unknown as {
+        cmuxAcpmuxBridge?: Bridge;
+        cmuxAfterPaint?: (read: (frame: number) => boolean | void) => () => void;
+        __parentFrames?: string[];
+        __frames?: number;
+      };
       w.cmuxAcpmuxBridge!.revealTurn!("subagent:a1");
       w.__parentFrames = [];
       w.__frames = 0;
-      const look = () => {
+      w.cmuxAfterPaint!(() => {
         w.__frames! += 1;
         const chatComposer = document.querySelectorAll(".acpmux-composer:not([data-composer-relay])").length;
         const queued = document.querySelectorAll(".acpmux-queued").length;
         if (chatComposer > 0 || queued > 0)
           w.__parentFrames!.push(`${performance.now().toFixed(0)}ms composer=${chatComposer} queued=${queued}`);
-        requestAnimationFrame(look);
-      };
-      requestAnimationFrame(look);
+        return true;
+      });
     });
+  };
   const parentFrames = (page: Page) =>
     page.evaluate(() => (window as unknown as { __parentFrames?: string[] }).__parentFrames ?? []);
   const showsSubagent = (page: Page) =>
@@ -243,9 +254,11 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
     knobs.attachDelayMs = 2_500;
     const before = knobs.attaches;
     dropSockets();
-    await page.waitForFunction(() => true);
-    for (let n = 0; n < 200 && knobs.attaches === before; n += 1) await Bun.sleep(50);
-    await Bun.sleep(knobs.attachDelayMs + 1_500);
+    await page.waitForFunction(
+      (target) => fetch("/__test/state").then((response) => response.json()).then((state) => state.attaches > target),
+      before,
+      { timeout: 20_000 },
+    );
     await showsSubagent(page);
     expect(await parentFrames(page)).toEqual([]);
     await page.close();
@@ -259,8 +272,11 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
     knobs.attachDelayMs = 1_000;
     const before = knobs.attaches;
     dropSockets();
-    for (let n = 0; n < 400 && knobs.attaches < before + 2; n += 1) await Bun.sleep(50);
-    await Bun.sleep(2_500);
+    await page.waitForFunction(
+      (target) => fetch("/__test/state").then((response) => response.json()).then((state) => state.attaches >= target + 2),
+      before,
+      { timeout: 20_000 },
+    );
     await showsSubagent(page);
     expect(await parentFrames(page)).toEqual([]);
     await page.close();
@@ -273,17 +289,23 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
     knobs.chatMissing = true;
     const before = knobs.attaches;
     dropSockets();
-    for (let n = 0; n < 400 && knobs.attaches === before; n += 1) await Bun.sleep(50);
+    await page.waitForFunction(
+      (target) => fetch("/__test/state").then((response) => response.json()).then((state) => state.attaches > target),
+      before,
+      { timeout: 20_000 },
+    );
     // The page read the chat as missing; the restored daemon lists it again and says so.
-    await Bun.sleep(1_500);
     const missingTimeAttaches = knobs.attaches;
     knobs.chatMissing = false;
     for (const ws of sockets)
       ws.send(
         JSON.stringify({ jsonrpc: "2.0", method: "_acpmux/session_changed", params: { kind: "updated", session } }),
       );
-    for (let n = 0; n < 200 && knobs.attaches === missingTimeAttaches; n += 1) await Bun.sleep(50);
-    await Bun.sleep(1_500);
+    await page.waitForFunction(
+      (target) => fetch("/__test/state").then((response) => response.json()).then((state) => state.attaches > target),
+      missingTimeAttaches,
+      { timeout: 20_000 },
+    );
     expect(knobs.attaches).toBeGreaterThan(missingTimeAttaches);
     await showsSubagent(page);
     expect(await parentFrames(page)).toEqual([]);
@@ -295,7 +317,6 @@ await requireBrowserLane("subagent-pane-at-load.test.ts", async () => {
     const page = await goto();
     await revealAndWatch(page);
     await showsSubagent(page);
-    await Bun.sleep(2_000);
     expect(await parentFrames(page)).toEqual([]);
     await page.close();
   });
