@@ -1,8 +1,23 @@
 //! A sleep loop in an agent's background task keeps the shell and any remote probes alive.
 //! Recognize simple loop bodies and return a bounded event wait for the same condition.
 
+use std::borrow::Cow;
+
 use crate::run_elsewhere::shell_quote;
 use crate::shell_words::{Command, lex};
+
+pub(super) fn without_wait_tail(script: &str) -> Cow<'_, str> {
+    let mut words = script.split_whitespace();
+    match (words.next(), words.next()) {
+        (Some("cmux-gh" | "glaeda-gh" | "wait_for"), Some("wait" | "file" | "time" | "pid")) => {
+            if let Some((command, _)) = crate::acpmux_mcp::bg::without_trailing_truncation(script) {
+                return Cow::Owned(command);
+            }
+        }
+        _ => {}
+    }
+    Cow::Borrowed(script)
+}
 
 pub(super) fn polling_refusal(script: &str) -> Option<String> {
     // The normal launcher path does no shell parsing.

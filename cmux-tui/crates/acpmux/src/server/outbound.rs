@@ -107,6 +107,7 @@ pub(crate) fn is_tool_read(method: &str) -> bool {
             | method::MUX_MACHINE_PORTS_CALL
             | method::MUX_COMPUTER_USE_STATE
             | method::MUX_BG_OUTPUT
+            | method::MUX_BG_WAIT
             | method::MUX_BG_LIST
             | method::MUX_GOAL_GET
             | method::MUX_WATCH_LS

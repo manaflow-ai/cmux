@@ -38,6 +38,7 @@ const START_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// (`{id, type}`, plain words) whose MCP call starts it.
 struct BgSpawn<'a> {
     fixed_id: Option<&'a str>,
+    timeout_seconds: Option<u64>,
     subagent: Option<Value>,
     /// The harness tool call that started it (`bg_run::Spec::tool_call_id`).
     tool_call_id: Option<String>,
@@ -148,8 +149,9 @@ impl Hub {
         subagent: Option<Value>,
         tool_call_id: Option<String>,
         class: crate::session_budget::TaskClass,
+        timeout_seconds: Option<u64>,
     ) -> Result<Value, RpcError> {
-        let spawn = BgSpawn { fixed_id: None, subagent, tool_call_id, class };
+        let spawn = BgSpawn { fixed_id: None, subagent, tool_call_id, class, timeout_seconds };
         self.bg_start_as(session, command, cwd, spawn, description, notify, result_line).await
     }
 
@@ -168,7 +170,13 @@ impl Hub {
         notify: bool,
         result_line: bool,
     ) -> Result<Value, RpcError> {
-        let spawn = BgSpawn { fixed_id, subagent, tool_call_id: None, class: Default::default() };
+        let spawn = BgSpawn {
+            fixed_id,
+            subagent,
+            tool_call_id: None,
+            class: Default::default(),
+            timeout_seconds: None,
+        };
         self.bg_start_as(session, command, cwd, spawn, description, notify, result_line).await
     }
 
@@ -182,7 +190,7 @@ impl Hub {
         notify: bool,
         result_line: bool,
     ) -> Result<Value, RpcError> {
-        let BgSpawn { fixed_id, subagent, tool_call_id, class } = spawn;
+        let BgSpawn { fixed_id, subagent, tool_call_id, class, timeout_seconds } = spawn;
         if command.trim().is_empty() {
             return Err(RpcError::invalid_params("command is empty"));
         }
@@ -265,6 +273,7 @@ impl Hub {
             env,
             segment,
             retain_all: fixed_id.is_some(),
+            timeout_seconds,
             generation,
             gate: false,
             description: description.map(|d| d.trim().to_owned()).filter(|d| !d.is_empty()),

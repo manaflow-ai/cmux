@@ -124,6 +124,7 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
         let sub = params.get("callerSubagent").cloned().unwrap_or(Value::Null);
         params = json!({"sessionId": session, "command": wait.script(),
             "description": wait.description, "notify": true, "resultLine": true,
+            "timeoutSeconds": crate::bg_run::MAX_TIMEOUT_SECONDS,
             "callerSubagent": sub});
         return match daemon.request(method::MUX_BG_START, params).await {
             Ok(r) => {
@@ -169,6 +170,9 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
     let m = match name {
         "bg_start" => method::MUX_BG_START,
         "bg_list" => method::MUX_BG_LIST,
+        "bg_output" if task_wait.as_ref().is_some_and(|(_, bound)| bound.is_some()) => {
+            method::MUX_BG_WAIT
+        }
         "bg_output" => method::MUX_BG_OUTPUT,
         "bg_stop" => method::MUX_BG_STOP,
         other => return error_result(crate::mcp_hint::unknown_tool(other, TOOLS)),
@@ -505,7 +509,7 @@ fn dropped_stage_notice(stage: &str) -> String {
 /// and never with a heredoc or a backtick anywhere in the command. A `tail -f` (following IS
 /// progress) and a `tail` or `head` that is not the final stage (the caller's own filter) are left
 /// alone.
-fn without_trailing_truncation(command: &str) -> Option<(String, String)> {
+pub(crate) fn without_trailing_truncation(command: &str) -> Option<(String, String)> {
     // A heredoc's body is data, not pipeline: its text may hold anything.
     if command.contains("<<") {
         return None;
@@ -1319,8 +1323,9 @@ const GH_INTERVAL_S: u64 = 120;
 /// `why` names an outcome other than pass or fail. TARGET is `run OWNER/REPO/ID` or `pr OWNER/REPO#N`
 /// (with `--sha "$head"`), every value checked by `RunWait::of`.
 fn glaeda_wait(target: &str) -> String {
+    let timeout = crate::bg_run::MAX_TIMEOUT_SECONDS;
     format!(
-        "if command -v glaeda-gh >/dev/null 2>&1; then glaeda-gh wait {target} --timeout 21600 >/dev/null 2>&1; rc=$?; else rc=3; fi\n\
+        "if command -v glaeda-gh >/dev/null 2>&1; then glaeda-gh wait {target} --timeout {timeout} >/dev/null 2>&1; rc=$?; else rc=3; fi\n\
          case $rc in 2) why='timed out after 6 h' ;; 4) why='conflicts with its base' ;; 6) why='no check ever reported' ;; 7) why='inconclusive' ;; esac"
     )
 }
