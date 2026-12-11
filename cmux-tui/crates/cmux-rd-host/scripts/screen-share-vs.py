@@ -2417,13 +2417,21 @@ class Remote:
     def put(self, local, remote_path, mode="0755"):
         with open(local, "rb") as f:
             data = f.read()
-        p = subprocess.run(self.argv(f"mkdir -p {shlex.quote(os.path.dirname(remote_path))} && "
-                                     f"cat > {shlex.quote(remote_path)}.tmp && chmod {mode} "
-                                     f"{shlex.quote(remote_path)}.tmp && mv {shlex.quote(remote_path)}.tmp "
-                                     f"{shlex.quote(remote_path)}"),
-                           input=data, capture_output=True, timeout=300 + self.admit_s)
-        if p.returncode != 0:
-            raise RuntimeError(f"{self.name}: put {remote_path}: {p.stderr.decode()[-300:]}")
+        q = shlex.quote(remote_path)
+        # The relay has dropped stdin (12-11): `cat` wrote 0 bytes and exited 0, and the run
+        # later failed far from the cause. The copy only lands at its full size; short ones retry.
+        cmd = (f"mkdir -p {shlex.quote(os.path.dirname(remote_path))} && cat > {q}.tmp && "
+               f"n=$(wc -c < {q}.tmp) && {{ [ $n -eq {len(data)} ] || "
+               f"{{ echo \"short copy: $((n)) of {len(data)} bytes\" >&2; rm -f {q}.tmp; exit 75; }}; }} && "
+               f"chmod {mode} {q}.tmp && mv {q}.tmp {q}")
+        for attempt in range(3):
+            p = subprocess.run(self.argv(cmd), input=data, capture_output=True,
+                               timeout=300 + self.admit_s)
+            if p.returncode == 0:
+                return
+            if p.returncode != 75 or attempt == 2:
+                raise RuntimeError(f"{self.name}: put {remote_path}: {p.stderr.decode()[-300:]}")
+            time.sleep(2 * (attempt + 1))
 
 
 # The remote half of SpoolRemote.popen: runs CMD in its own process group with stdin fed from
