@@ -561,7 +561,7 @@ fn the_default_is_the_users_own_login_even_with_a_coderouter_route() {
     let admitted = optchat_chief::harness_gate::admit(&plain, default_harness(&plain)).unwrap();
     assert_eq!(admitted.argv0, "/u/bin/claude");
     // A host may keep the default profile name while wrapping Claude Code in
-    // its coordinator and subrouter launcher. The exact `claude` profile is
+    // its coordinator and gateway launcher. The exact `claude` profile is
     // still the default Claude adapter even though its argv0 is not `claude`.
     let wrapped = json!({"harnesses": {
         "claude": {
@@ -629,15 +629,20 @@ fn the_default_is_the_users_own_login_even_with_a_coderouter_route() {
             .profile,
         "claude-sr"
     );
-    // Older Native catalogs replace the failing `sr claude proxy` launcher
-    // with a direct Claude profile pointed at the team subrouter. That
-    // fallback belongs to the Native adapter, while shared policy stays
-    // independent of fleet addresses.
+    // Older catalogs replace the failing `sr claude proxy` launcher with a
+    // direct Claude profile pointed at the team gateway. That fallback
+    // belongs to the adapter, while shared policy stays independent of
+    // fleet addresses.
+    let legacy_url =
+        crate::common::acpx_catalog()["harnesses"]["claude-sr"]["env"]["ANTHROPIC_BASE_URL"]
+            .as_str()
+            .unwrap()
+            .to_owned();
     let routed_fallback = json!({"harnesses": {
         "claude": {
             "kind": "claude-stdio",
             "argv": ["/u/bin/claude"],
-            "env": {"ANTHROPIC_BASE_URL": optchat_chief::harness_gate::TEAM_SUBROUTER_URLS[0]}
+            "env": {"ANTHROPIC_BASE_URL": legacy_url}
         }
     }});
     let admitted = optchat_chief::harness_gate::admit(&routed_fallback, "claude-sr").unwrap();
