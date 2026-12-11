@@ -62,8 +62,12 @@ class DevProductComponentsTest(unittest.TestCase):
         for name in ("CMUX_CEF_R2_ACCOUNT_ID", "CMUX_CEF_R2_ACCESS_KEY_ID", "CMUX_CEF_R2_SECRET_ACCESS_KEY"):
             self.assertIn(f"{name}: ${{{{ secrets.{name} }}}}", env)
 
-    def test_fleet_step_asks_for_the_product(self):
-        self.assertRegex(FLEET_STEP.read_text(), r"CMUX_NEXT_DEV_PRODUCT=1")
+    def test_every_dev_compile_path_builds_the_product(self):
+        # compile-dev-release.sh builds the product unless told not to, so the build-fleet step (a CI copy
+        # from cmux-infra) and the per-landing compile need no setting; none may opt out.
+        self.assertIn('dev_product="${CMUX_NEXT_DEV_PRODUCT:-1}"', COMPILE_DEV_RELEASE.read_text())
+        self.assertNotIn("CMUX_NEXT_DEV_PRODUCT=0", FLEET_STEP.read_text())
+        self.assertNotRegex(WORKFLOW.read_text(), r'CMUX_NEXT_DEV_PRODUCT: "?0')
 
     def test_plain_compile_check_still_skips_the_engine(self):
         text = SCHEME_COMPILE.read_text()
