@@ -647,12 +647,13 @@ class NightlyNextOneJobTests(unittest.TestCase):
         # The source archive's own condition, after it passed (it blocks), never its soft outcome.
         archive = steps[names.index("Build the cmux-next source archive")]
         self.assertNotIn("continue-on-error", archive)
-        # The marker is narrower than the archive (it only applies to nightly-next, not RC), but it must
-        # still wait for the successful archive step and the same warm-cache prerequisites.
+        # The marker waits for the successful archive step and follows its track/fast_build prerequisites
+        # (#77506 widened the mark to include rc alongside nightly-next).
         self.assertEqual(
             one_line(steps[mark].get("if")),
             "success() && inputs.nightly_next_unsigned_run == '' && "
-            "(needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true') && "
+            "((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') "
+            "&& needs.decide.outputs.fast_build != 'true') && "
             "!env.LEFT_SLOT",
         )
         key = "zig-packages-${{ hashFiles('ghostty/build.zig.zon', 'ghostty/build.zig.zon.json') }}"
