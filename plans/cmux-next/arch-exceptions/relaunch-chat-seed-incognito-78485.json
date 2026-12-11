@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-11",
+  "row": "app_lines",
+  "allow": 8,
+  "why": "Restores the one App wiring Cloud v1's removal (#76577) deleted: AgentTabStore.makeView sets each pane's AgentPaneModel.sendIsIncognito from its tab's window (AgentQuitFiles.isIncognito, wired in AgentTabs+Wiring). Unset, every chat counted as incognito and no chat copy or render seed was ever kept, so a relaunch drew no rows (#78485). It needs App types (the tab store's views and AppServices' windows); the rationale lives in CmuxNextAgentPane (AgentPaneModel.sendIsIncognito) and the refusal reasons in AgentPaneChatSnapshots.",
+  "author": "claude session for Leo (relaunch continuity, #78485)",
+  "owner": "lane/relaunch-continuity (moves with AgentTabStore when it leaves CmuxNextApp)",
+  "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at e27607a3df4c241850c6370e9fe2bc4805955d41",
+  "expiry": "2027-03-11"
+}
