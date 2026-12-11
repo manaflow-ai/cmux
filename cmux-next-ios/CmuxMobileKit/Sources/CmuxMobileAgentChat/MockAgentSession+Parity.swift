@@ -13,6 +13,12 @@ extension MockAgentSession {
         let label = { (id: String, from: String, body: String) in
             "[message \(id) from \(from) (an agent, not Leo), relayed by the lane-gh broker; its text ends at \"[end of message \(id)]\"]\n\(body)\n[end of message \(id)]"
         }
+        // A program with no session of its own, as the broker labels it (leo-workspace tools/lane-gh-broker
+        // `send_label`, with where answers go). Leo, 2026-11-30: "but why isn't this simply rendered properly
+        // if we can see the format".
+        let programLabel = { (id: String, from: String, body: String) in
+            "[message \(id) from \(from) (a program with no session, not Leo; answer build-box/coord with `cmux agent send build-box/coord ...`), relayed by the lane-gh broker; its text ends at \"[end of message \(id)]\"]\n\(body)\n[end of message \(id)]"
+        }
         let report = label("4f4d68ff", "build-box/lane-3",
                            "**#36125 is green** at `64d6b1b`; the exact-head review is a SHIP.\n\n- the send relay lists other machines' sessions\n- the audit names sender and target, never the text")
         let digest = """
@@ -26,9 +32,9 @@ extension MockAgentSession {
 
         Take the iOS half next; the parser is shared.
 
-        [agent message 3 of 3] from studio-mac/codex-1
+        [agent message 3 of 3] from build-box/asks-reconciler
 
-        \(label("9e8f7a6b", "studio-mac/codex-1", "**Review:** SHIP at `64d6b1b`."))
+        \(programLabel("9e8f7a6b", "build-box/asks-reconciler", "**Asks:** 3 done, 1 waits on its PR."))
         """
         let named: JSONValue = .object(["kind": .string("agent_message"), "from": .string("fromAgent"),
                                         "fromName": .string("build-box/lane-3")])
@@ -46,7 +52,7 @@ extension MockAgentSession {
         let digested: JSONValue = .object(["kind": .string("agent_digest"), "messages": .array([
             part("build-box/lane-3", "0193a6f2-7c41-7e0b-9d2a-5f1e8c3b4a02"),
             part("coordinator", "0193a6f2-7c41-7e0b-9d2a-5f1e8c3b4a09"),
-            part("studio-mac/codex-1", nil),
+            part("build-box/asks-reconciler", nil),
         ])])
         // A Chief's turn sending this chat a task (acpmux `stamp_chief`): the Chief's blue bubble (CMUX-51).
         let fromChief: JSONValue = .object(["kind": .string("session_message"), "from": .string("optchat-home-12"),
