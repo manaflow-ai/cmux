@@ -17,6 +17,10 @@ text = open(p).read()
 conds = dict(re.findall(r"^ *if: &([A-Za-z0-9_-]+) (.*)$", text, flags=re.M))
 text = re.sub(r"^( *if: )&[A-Za-z0-9_-]+ ", r"\1", text, flags=re.M)
 text = re.sub(r"^( *if: )\*([A-Za-z0-9_-]+)[ \t]*$", lambda m: m.group(1) + conds[m.group(2)], text, flags=re.M)
+# #80393 also shares repeated scalar values as YAML anchors (`KEY: &same-... VALUE`, then `KEY: *same-...`).
+scalars = dict(re.findall(r"^ *[A-Za-z0-9_-]+: &(same-[A-Za-z0-9_-]+) (.*)$", text, flags=re.M))
+text = re.sub(r"^( *[A-Za-z0-9_-]+: )&same-[A-Za-z0-9_-]+ ", r"\1", text, flags=re.M)
+text = re.sub(r"^( *[A-Za-z0-9_-]+: )\*(same-[A-Za-z0-9_-]+)[ \t]*$", lambda m: m.group(1) + scalars[m.group(2)], text, flags=re.M)
 open(p, "w").write(text)
 ' "$WORKFLOW_FILE"
 # #80049 leads every runs-on that can name a nightly-only label with the rc-dry/** clause (mac-std, publishes nothing);
