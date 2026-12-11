@@ -8,7 +8,9 @@ import json
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from argparse import Namespace
 from pathlib import Path
+from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "cmux-next" / "classic-upgrade-local-lab.py"
@@ -395,6 +397,96 @@ class StaleBackupTests(unittest.TestCase):
             sess.write_text(json.dumps(mod.build_seed_session(tmp_path / "fixture")), encoding="utf-8")
             again = mod.backup_real_state(lab, backup_session=True, backup_migration=True)
             self.assertIn("real-real", Path(again["classic_session_backup"]).read_text(encoding="utf-8"))
+
+    def _restore_fixture(self, mod, root: Path):
+        lab = root / "lab"
+        backup = lab / "backup" / "session.json"
+        backup.parent.mkdir(parents=True)
+        backup.write_text(self._session(mod, root, "old"), encoding="utf-8")
+        (backup.parent / "manifest.json").write_text(json.dumps({
+            "had_classic_session": True,
+            "classic_session_backup": str(backup),
+            "had_next_migration": False,
+        }), encoding="utf-8")
+        session = root / "session.json"
+        migration = root / "classic-migration"
+        migration.mkdir()
+        mod.classic_session_path = lambda: session
+        mod.next_migration_dir = lambda: migration
+        mod.find_running_stable_processes = Mock(return_value=[])
+        return Namespace(lab_dir=str(lab), clean=True), session, backup, migration
+
+    def test_both_restore_actions_preserve_the_newer_session(self):
+        """test-category: guard why=restore must not overwrite a newer Classic session or delete its lab backup."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mod = load_module()
+            args, session, backup, migration = self._restore_fixture(mod, root)
+            current = self._session(mod, root, "new")
+            session.write_text(current, encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "differs from the lab backup"):
+                mod.cmd_restore(args)
+            with self.assertRaisesRegex(RuntimeError, "differs from the lab backup"):
+                mod.use_real_classic_session(Path(args.lab_dir))
+            self.assertEqual(session.read_text(encoding="utf-8"), current)
+            self.assertTrue(backup.is_file())
+            self.assertTrue(migration.is_dir())
+
+    def test_restore_leaves_running_classic_and_the_backup_alone(self):
+        """test-category: guard why=restore must leave a running Classic app and its live session alone."""
+        with tempfile.TemporaryDirectory() as tmp:
+            mod = load_module()
+            args, session, backup, migration = self._restore_fixture(mod, Path(tmp))
+            mod.find_running_stable_processes.return_value = [{"pid": 123, "kind": "app"}]
+            with self.assertRaisesRegex(RuntimeError, "Quit Classic"):
+                mod.cmd_restore(args)
+            self.assertFalse(session.exists())
+            self.assertTrue(backup.is_file())
+            self.assertTrue(migration.is_dir())
+
+    def test_restore_can_replace_the_lab_fixture_after_classic_quits(self):
+        """test-category: guard why=safe cleanup must still restore the backup over the lab's own fixture."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mod = load_module()
+            args, session, backup, _ = self._restore_fixture(mod, root)
+            saved = backup.read_bytes()
+            session.write_text(json.dumps(mod.build_seed_session(root / "fixture")), encoding="utf-8")
+            self.assertEqual(mod.cmd_restore(args), 0)
+            self.assertEqual(session.read_bytes(), saved)
+            self.assertFalse(Path(args.lab_dir).exists())
+
+    def test_fresh_upgrade_menu_action_leaves_live_classic_alone(self):
+        """test-category: guard why=fresh upgrade must not force quit the live app or reset its state."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mod = load_module()
+            args, session, backup, migration = self._restore_fixture(mod, root)
+            lab = Path(args.lab_dir)
+            (lab / "staging-classic" / "cmux.app").mkdir(parents=True)
+            (lab / "state.json").write_text(json.dumps({"lab_app": str(lab / "app" / "cmux.app")}))
+            current = self._session(mod, root, "current")
+            session.write_text(current)
+            mod.find_running_stable_processes.return_value = [{"pid": 123, "kind": "app"}]
+            mod.backup_real_state = Mock(side_effect=AssertionError("fresh reset must stop before backup"))
+            with self.assertRaisesRegex(RuntimeError, "Quit Classic"):
+                mod.switch_lab_bundle(lab, "classic", fresh=True)
+            self.assertEqual(session.read_text(), current)
+            self.assertTrue(migration.is_dir())
+            self.assertTrue(backup.is_file())
+            self.assertFalse((lab / "app").exists())
+
+    def test_running_repackaged_next_is_detected_as_a_stable_app(self):
+        """test-category: guard why=the lab upgrades to a stable bundle with the dev executable name."""
+        mod = load_module()
+        with unittest.mock.patch.object(mod.subprocess, "run") as ps:
+            ps.return_value.stdout = (
+                "100011 /Applications/cmux.app/Contents/MacOS/cmux\n"
+                "100012 /isolated upgrade lab/app/cmux.app/Contents/MacOS/cmux DEV\n"
+                "100013 /Applications/cmux NIGHTLY.app/Contents/MacOS/cmux\n"
+                "100014 /Applications/cmux DEV other.app/Contents/MacOS/cmux DEV --onboarding\n"
+            )
+            self.assertEqual([row["pid"] for row in mod.find_running_stable_processes()], [100011, 100012])
 
 
 if __name__ == "__main__":
