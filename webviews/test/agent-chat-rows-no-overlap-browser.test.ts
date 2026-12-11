@@ -173,16 +173,11 @@ await requireBrowserLane("agent-chat-rows-no-overlap-browser.test.ts", async () 
   ];
 
   const browsers = new Map<string, Browser>();
-  let pane: Pane | undefined;
-  let current: Browser | undefined;
   let serial = 0;
   beforeAll(async () => {
     for (const [name, engine] of engines) browsers.set(name, await engine.launch({ headless: true }));
-    const first = browsers.values().next().value!;
-    pane = await papercutPane(() => current ?? first, { turns: 14, running: false });
   });
   afterAll(async () => {
-    await pane?.close();
     for (const browser of browsers.values()) await browser.close();
   });
 
@@ -190,9 +185,10 @@ await requireBrowserLane("agent-chat-rows-no-overlap-browser.test.ts", async () 
     describe(engine, () => {
       for (const arm of ARMS)
         test(`${arm.name}: no row draws over the next once the turn rests`, async () => {
-          current = browsers.get(engine)!;
+          // Its own chat: an arm's turn is in no other arm's history.
+          const pane = await papercutPane(() => browsers.get(engine)!, { turns: 14, running: false });
           const turn = `${engine}-${++serial}`;
-          const page = await pane!.open({ width: 900, height: 760 });
+          const page = await pane.open({ width: 900, height: 760 });
           const stale: string[] = [];
           page.on("console", (message) => {
             if (message.text().startsWith("chat.row.stale")) stale.push(message.text());
@@ -203,8 +199,8 @@ await requireBrowserLane("agent-chat-rows-no-overlap-browser.test.ts", async () 
               await arm.before(page);
               await settle(page);
             }
-            await send(pane!, page, turn);
-            await streamTurn(pane!, turn, arm.during ? () => arm.during!(page) : undefined);
+            await send(pane, page, turn);
+            await streamTurn(pane, turn, arm.during ? () => arm.during!(page) : undefined);
             // What the reader sees right after the turn, before any rest, then at rest.
             const early = await overlaps(page);
             await settle(page);
@@ -223,6 +219,7 @@ await requireBrowserLane("agent-chat-rows-no-overlap-browser.test.ts", async () 
             expect(latest.found).toEqual([]);
           } finally {
             await page.close();
+            await pane.close();
           }
         });
     });
