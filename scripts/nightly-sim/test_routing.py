@@ -47,6 +47,38 @@ class Routing(unittest.TestCase):
         self.assertEqual((job.start, job.end, job.result), (25, 29, "success"))
         self.assertEqual(runner.end_time, 29)
 
+    def test_idle_small_slots_cannot_take_memory_heavy_jobs(self):
+        workflow = {"jobs": {"light": {"runs-on": "linux-4vcpu"}, "typecheck": {"runs-on": "linux-4vcpu"}}}
+        scenario = {
+            "runs": [{"id": "pr", "event": "push", "sha": "a" * 40}],
+            "runners": {"ram_gib_by_job": {"typecheck": 16}, "hosts": [
+                {"served_labels": ["linux-4vcpu"], "vcpu": 4, "ram_gib": 8},
+                {"served_labels": ["linux-4vcpu"], "vcpu": 4},  # Capacity is unverified.
+                {"served_labels": ["linux-4vcpu"], "vcpu": 4, "ram_gib": 16, "available_at": 25},
+            ]},
+        }
+        for hosts, expected in ((scenario["runners"]["hosts"], 25), (scenario["runners"]["hosts"][:-1], None)):
+            with self.subTest(start=expected):
+                runners = {**scenario["runners"], "hosts": hosts}
+                replay = sim.Sim(workflow, {**scenario, "runners": runners}, HERE.parents[1])
+                replay.simulate()
+                jobs = replay.runs[0].jobs
+                self.assertEqual(jobs["light"].start, 0)
+                self.assertEqual(jobs["typecheck"].start, expected)
+                if expected is None:
+                    self.assertIn("known RAM >= 16 GiB", jobs["typecheck"].why)
+
+    def test_ram_expectations_fail_fast_on_typos_or_invalid_capacity(self):
+        workflow = {"jobs": {"typecheck": {"runs-on": "linux"}}}
+        for runners in (
+            {"hosts": [], "ram_gib_by_job": {"typo": 16}},
+            {"hosts": [], "ram_gib_by_job": {"typecheck": -1}},
+            {"hosts": [{"ram_gib": "inf"}]},
+            {"ram_gib_by_job": {"typecheck": 16}},
+        ):
+            with self.subTest(runners=runners), self.assertRaisesRegex(ValueError, "ram_gib"):
+                sim.Sim(workflow, {"runs": [], "runners": runners}, HERE.parents[1])
+
     def test_superseded_job_does_not_start_when_runner_appears(self):
         workflow = {"concurrency": {"group": "rc", "cancel-in-progress": True},
                     "jobs": {"compile": {"runs-on": "mac-build"}}}

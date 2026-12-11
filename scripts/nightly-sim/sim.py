@@ -175,7 +175,18 @@ class Sim:
         # (all labels are live, as before) and an explicitly empty one (nothing
         # can start).
         self.runner_hosts = self._runner_hosts(scenario)
+        ram_by_job = runners.get("ram_gib_by_job", {}) if isinstance(runners, dict) else {}
+        if not isinstance(ram_by_job, dict) or (ram_by_job and self.runner_hosts is None):
+            raise ValueError("runner ram_gib_by_job requires a job mapping and explicit hosts")
+        self.ram_by_job = {
+            name: self._positive_ram_gib(value, f"job {name}") for name, value in ram_by_job.items()
+        }
+        unknown_jobs = self.ram_by_job.keys() - self.jobs.keys()
+        if unknown_jobs:
+            raise ValueError(f"runner ram_gib_by_job names unknown jobs: {', '.join(sorted(unknown_jobs))}")
         for host in self.runner_hosts or []:
+            if "ram_gib" in host:
+                host["ram_gib"] = self._positive_ram_gib(host["ram_gib"], "runner host")
             ready = self._vcpu_number(host.get("available_at", 0))
             if ready is None or not math.isfinite(ready) or ready < 0:
                 raise ValueError(f"invalid runner available_at for {host.get('name', 'unnamed host')}")
@@ -547,6 +558,13 @@ class Sim:
                 return None
         return None
 
+    @classmethod
+    def _positive_ram_gib(cls, value: Any, subject: str) -> float:
+        number = cls._vcpu_number(value)
+        if number is None or not math.isfinite(number) or number <= 0:
+            raise ValueError(f"invalid ram_gib for {subject}: expected a positive finite value")
+        return number
+
     def _required_vcpu(self, job: dict, rendered_runs_on: Any, labels: list[str]) -> float | None:
         candidates = []
         if isinstance(rendered_runs_on, dict):
@@ -588,7 +606,9 @@ class Sim:
             rendered = self._runs_on_value(run, job, ev)
             required = self._required_vcpu(job, rendered, labels)
             label_missing = []
-            any_vcpu_fit = False
+            matching_labels = False
+            matching_cpu = False
+            ram = self.ram_by_job.get(name)
             next_ready = math.inf
             for host in self.runner_hosts:
                 served = self._label_list(host.get("served_labels", host.get("labels", [])))
@@ -597,15 +617,22 @@ class Sim:
                 if missing:
                     label_missing.extend(missing)
                     continue
-                if self._host_vcpu_fits(host, required):
-                    ready = host["available_at"]
-                    if ready <= t:
-                        return None
-                    next_ready = min(next_ready, ready)
-                any_vcpu_fit = True
+                matching_labels = True
+                if not self._host_vcpu_fits(host, required):
+                    continue
+                matching_cpu = True
+                # A scenario with a measured RAM floor cannot assume an unknown slot fits.
+                if ram is not None and (host.get("ram_gib") or 0) < ram:
+                    continue
+                ready = host["available_at"]
+                if ready <= t:
+                    return None
+                next_ready = min(next_ready, ready)
             if math.isfinite(next_ready):
                 return f"queued: eligible runner becomes available at simulated minute {next_ready:g}"
-            if labels and label_missing and not any_vcpu_fit:
+            if matching_cpu and ram is not None:
+                return f"queued: no label- and vCPU-matched runner has known RAM >= {ram:g} GiB"
+            if labels and label_missing and not matching_labels:
                 missing = sorted(set(label_missing))
                 return f"queued: no live runner serves label(s) {missing} (scenario hosts served_labels)"
             if required is not None:

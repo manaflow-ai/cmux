@@ -76,7 +76,10 @@ job's requested vCPU count. The legacy `runners.labels` form remains glob matchi
 label live. A numeric `vcpu_fits` is a host capacity, while a boolean is a direct fit result.
 A host can specify `available_at` in simulated minutes (default 0). A job with a matching label and
 capacity waits until that point; the replay jumps there without sleeping. This models a recorded runner
-coming online, not consumption or release of live fleet slots. `test_routing.py` also fast-forwards a recorded
+coming online, not consumption or release of live fleet slots. Set `runners.ram_gib_by_job` to map
+workflow job IDs to measured minimum slot RAM, and put `ram_gib` on compatible hosts. An idle slot
+with unknown or insufficient RAM cannot admit a job with an explicit floor; unprofiled jobs retain
+the existing routing behavior. The floor is scenario data, not a change to production job placement. `test_routing.py` also fast-forwards a recorded
 docs fallback run using observed admission times, kept separately from the synthetic runner-registration scenarios.
 That fixture validates timing readback, not whether the replay can predict a particular host's availability.
 
