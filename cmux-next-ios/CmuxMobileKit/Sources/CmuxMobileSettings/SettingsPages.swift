@@ -96,19 +96,31 @@ struct AccountPage: View {
             } header: {
                 Text("Sign-in methods")
             }
+            // Sign out above Delete Account: the same row, confirmation and path as the end of Settings.
+            Section {
+                // Not while a deletion is checked or in flight, like Delete Account below.
+                SignOutRow(auth: auth)
+                    .disabled(deleting || checkingDeletion)
+            }
             Section {
                 Button(role: .destructive) {
                     // Set here, before the next render, so a second tap
                     // cannot start a second check.
                     checkingDeletion = true
                 } label: {
-                    HStack {
-                        Text("Delete Account").foregroundStyle(theme.colors.danger).cmuxMobileTextColumn()
-                        if deleting || checkingDeletion {
-                            Spacer()
-                            CmuxSpinner()
+                    // The same icon column, size and tint as Sign out above it, so the two labels align.
+                    CmuxMobileGutterRow {
+                        SettingsIcon("trash").accessibilityHidden(true)
+                    } content: {
+                        HStack {
+                            Text("Delete Account").font(theme.type.rowTitle)
+                            if deleting || checkingDeletion {
+                                Spacer()
+                                CmuxSpinner()
+                            }
                         }
                     }
+                    .foregroundStyle(theme.colors.danger)
                 }
                 .disabled(deleting || checkingDeletion)
                 .accessibilityIdentifier("settings.deleteAccount")

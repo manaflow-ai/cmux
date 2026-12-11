@@ -309,7 +309,9 @@ class LiveBase(unittest.TestCase):
 
     def test_the_callee_merges_onto_the_live_base_then_fails_fast(self) -> None:
         block = job_block(CALLEE.read_text(), "web")
-        merge = block.index("compile_preflight.py merge-live-base")
+        merge = block.index("merge-live-base")
+        self.assertIn('preflight="$RUNNER_TEMP/ci-infra-overlay/compile_preflight.py"', block)
+        self.assertIn('python3 -I "$preflight" merge-live-base', block)
         # The check that reads the merged root (source_ref == '') runs after the merge; the early one runs only when
         # the bundle source is the checkout's own GitHub merge commit, whose answer the merge does not change.
         touched = block.index('compile_preflight.py web-touched "$WEB_SOURCE_ROOT"')
@@ -412,6 +414,10 @@ class NeverSkipped(unittest.TestCase):
         block = job_block(text, "web")
         conditions = re.findall(r"^    if: (.*)$", block, re.M)
         self.assertEqual(conditions, ["${{ inputs.web != 'false' || inputs.force_web }}"], "web=false skips unless a bundle consumer forces it")
+        overlay = job_block(text, "ci-infra-overlay")
+        self.assertEqual(re.findall(r"^    if: (.*)$", overlay, re.M), conditions,
+                         "the overlay takes a runner only when its web consumer does")
+        self.assertIn("needs: ci-infra-overlay", block)
         self.assertIn('compile_preflight.py never-web-check "$WEB_SOURCE_ROOT"', block)
         router = job_block(ROUTER.read_text(), "compile-preflight")
         self.assertIn("web: ${{ needs.route.outputs.preflight_web || 'true' }}", router)
@@ -507,6 +513,22 @@ class PreflightWeb(unittest.TestCase):
 
 
 class SharedWebArtifact(unittest.TestCase):
+    def test_live_base_reset_runs_before_the_root_overlay_is_laid(self) -> None:
+        import yaml
+        steps = yaml.safe_load(CALLEE.read_text())["jobs"]["web"]["steps"]
+        stage_at, stage = next((i, step) for i, step in enumerate(steps)
+                               if step.get("name") == "Stage the ci-stable overlay outside the checkout for the live-base reset")
+        merge_at, merge = next((i, step) for i, step in enumerate(steps)
+                               if step.get("name") == "Merge the head onto the live base")
+        lay_at, lay = next((i, step) for i, step in enumerate(steps)
+                           if step.get("name") == "Lay ci-stable scripts/ci (RFD 0284)"
+                           and (step.get("with") or {}).get("path") == "scripts/ci")
+        self.assertLess(stage_at, merge_at)
+        self.assertLess(merge_at, lay_at)
+        self.assertEqual((stage.get("with") or {}).get("path"), "${{ runner.temp }}/ci-infra-overlay")
+        self.assertIn("$RUNNER_TEMP/ci-infra-overlay/compile_preflight.py", merge["run"])
+        self.assertIn("steps.touched-early.outputs.web != 'false'", lay["if"])
+
     def test_an_older_source_tree_keeps_current_transport_helpers(self) -> None:
         import yaml
         document = yaml.safe_load(CALLEE.read_text())
