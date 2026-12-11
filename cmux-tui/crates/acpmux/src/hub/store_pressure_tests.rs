@@ -48,6 +48,21 @@ fn cold_archive_runs_on_a_new_or_worsening_breach() {
 }
 
 #[test]
+fn steady_pressure_allows_a_bounded_archive_recheck() {
+    let pressure = pressure(100, Some(300), Some(250), Some(15));
+    let at = Instant::now();
+    let mut archive = ArchivePressure::default();
+    assert!(archive.due(pressure, at));
+    archive.observe(pressure, true);
+    archive.last_pass = Some(at);
+    assert!(!archive.due(pressure, at + ARCHIVE_RETRY_GAP));
+    assert!(!archive.due(pressure, at + STUCK_CHECK_MAX - Duration::from_secs(1)));
+    assert!(archive.due(pressure, at + STUCK_CHECK_MAX));
+    archive.last_pass = Some(at + STUCK_CHECK_MAX);
+    assert!(!archive.due(pressure, at + STUCK_CHECK_MAX));
+}
+
+#[test]
 fn cold_archive_attempts_have_a_per_chat_cooldown() {
     let mut archive = ArchivePressure::default();
     let start = Instant::now();
@@ -195,17 +210,21 @@ async fn a_store_over_its_cap_compacts_and_archives_closed_chats_and_leaves_open
 
     let relieve = hub.clone();
     let cfg2 = store_cfg.clone();
-    let (report, next_report) = tokio::task::spawn_blocking(move || {
+    let (report, next_report, retry_report) = tokio::task::spawn_blocking(move || {
         let mut archive = ArchivePressure::default();
         let report = relieve.relieve_store_pressure(&cfg2, &mut archive);
         let next_report = relieve.relieve_store_pressure(&cfg2, &mut archive);
-        (report, next_report)
+        // Advance the archive-pass clock without a real-time sleep.
+        archive.last_pass = Instant::now().checked_sub(STUCK_CHECK_MAX);
+        let retry_report = relieve.relieve_store_pressure(&cfg2, &mut archive);
+        (report, next_report, retry_report)
     })
     .await
     .unwrap();
     let report = report.expect("a pass ran");
     assert_eq!(report["coldArchiveRan"], json!(true));
     assert_eq!(next_report.expect("still over the cap")["coldArchiveRan"], json!(false));
+    assert_eq!(retry_report.expect("steady breach gets another pass")["coldArchiveRan"], json!(true));
     let after = report["after"]["storeBytes"].as_u64().unwrap();
     assert!(after < before.store_bytes.unwrap(), "{report}");
     assert_eq!(report["stillOver"], json!(true), "a one-byte cap stays over: {report}");
