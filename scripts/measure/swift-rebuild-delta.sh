@@ -34,6 +34,7 @@ printf "\n// swift-delta %s\n" "$RANDOM" >> "$file"
 t=$SECONDS
 measure_quiet warm "$out/warm.log" ./scripts/live-code/build.sh "$out/warm" swift-delta debug; rc=$?
 echo "warm_one_file_build_s $((SECONDS - t)) rc=$rc" >> "$res"
+grep -h "^live-code build: built in" "$out/warm.log" | sed "s/^/warm_/" >> "$res" || true
 # Where the warm seconds go. build.sh runs reload.sh twice (build, then the relink), each quiet: warm.log holds only
 # the progress lines, the xcodebuild output (timing summary, driver jobs) is in each pass's own "==> log:" file.
 : > "$out/warm-breakdown.txt"
@@ -89,7 +90,8 @@ else
   echo "no app at '$app'" > "$out/live-probe.log"; rc=1
 fi
 echo "patched_function_runs_in_app_s $((SECONDS - t)) rc=$rc" >> "$res"
-grep "^live_probe" "$out/live-probe.log" >> "$res" || tail -n 3 "$out/live-probe.log" >> "$res"
+grep -E "^(live_probe|patch.py)" "$out/live-probe.log" >> "$res" || tail -n 3 "$out/live-probe.log" >> "$res"
+[ -f "$out/live-probe-live-code.log" ] && tail -n 5 "$out/live-probe-live-code.log" | sed "s/^/live-code.log: /" >> "$res"
 git checkout -- Packages/macOS/CmuxNext/Sources/CmuxNextControl/Routing/LiveCodeProbe.swift
 cat "$res"
 exit "$rc"

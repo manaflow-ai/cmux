@@ -1011,7 +1011,7 @@ async fn reads_allowed_from(hub: &Hub, from: &str) -> bool {
         crate::mesh_relay_config::upgrade_join_entries(&mut allowed);
     }
     let own_user = if allowed.iter().any(|entry| entry.same_user) {
-        tokio::task::spawn_blocking(crate::cli::cloud_join::machine_user_id).await.ok().flatten()
+        tokio::task::spawn_blocking(crate::cloud_join::machine_user_id).await.ok().flatten()
     } else {
         None
     };

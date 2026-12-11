@@ -198,6 +198,22 @@ pub(super) fn upgrade_with(
         }
         Prepared::Swap(swap) => swap,
     };
+    // `--from nightly` only ever moves the engine forward. 2026-12-10 07:32Z, two fleet Macs:
+    // the fleet worker's hourly upgrade ran right after NIGHTLY 4848082832201 installed, while the
+    // channel still named 5623e96 (published 04:25Z, before that build), and swapped the older
+    // helper into the new app. That broke the bundle's seal (`codesign --verify --deep --strict`:
+    // "a sealed resource is missing or invalid") and every exec of its `cmux` then stalled in
+    // Gatekeeper. A named PR or SHA may still go back on purpose.
+    if receipt.get("from").and_then(Value::as_str) == Some("nightly")
+        && swap.staged_is_older() == Some(true)
+    {
+        receipt.insert("did".into(), json!("untouched"));
+        receipt.insert(
+            "why".into(),
+            json!("the installed helper is newer than the nightly channel's build; it is never downgraded"),
+        );
+        return Ok(Value::Object(receipt));
+    }
     receipt.insert("bundle".into(), json!(swap.installed.to_string_lossy()));
     receipt.insert("from_digest".into(), json!(swap.from));
     receipt.insert("to_digest".into(), json!(swap.to));

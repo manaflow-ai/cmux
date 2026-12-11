@@ -1329,7 +1329,8 @@ test("the symbols row draws one tab per family and the Account row switches its 
   await act(async () => routes()[2]!.click());
   await settle();
   expect(launched).toEqual(["claude-work"]);
-  // Codex is one tab: its default route is its first.
+  // Codex is one tab: its default route is its first, and internal transport routes (app-server)
+  // stay hidden from the Account switcher when no SR2 routes or chat accounts are present.
   if (!document.querySelector(".acpmux-quick-account")) {
     await act(async () => container.querySelector<HTMLButtonElement>("button[data-menu='model']")!.click());
     await settle();
@@ -1337,7 +1338,7 @@ test("the symbols row draws one tab per family and the Account row switches its 
   await act(async () => document.querySelector<HTMLElement>('.acpmux-quick-rail-tab[aria-label="Codex"]')!.click());
   await settle();
   expect(labels(list())).toContain("Codex model");
-  expect(account().textContent).toContain("Codex");
+  expect(document.querySelector(".acpmux-quick-account")).toBeNull();
 });
 
 test("ordinary placement changes the open picker and resetting it restores the legacy choice", async () => {
@@ -1477,4 +1478,98 @@ test("picking a new model in the compact menu clamps thinking to the new model's
   expect(picked).toHaveLength(1);
   expect(picked[0]?.id).toBe("gemini-4-carbon");
   expect(picked[0]?.effort).toBe("high");
+});
+
+test("QuickModelMenu deduplicates duplicate-email accounts, enables family-scoped built-in switch, and registers Add account opener", async () => {
+  await loadQuickModelMenu();
+  const { setAccountLabel, rememberAccountEmails } = await import("../../pages/shared/accountLabels");
+  const { openAddAccount } = await import("./pickerOpeners");
+  rememberAccountEmails({ "codex-login": "lucas@cmux.dev" });
+  const container = installDom();
+  const sets: (string | null)[] = [];
+  const defaults: string[] = [];
+  function MenuHost() {
+    const [open, setOpen] = useState(false);
+    const trigger = useRef<HTMLButtonElement | null>(null);
+    return (
+      <QuickModelMenu
+        open={open}
+        onOpenChange={setOpen}
+        trigger={trigger}
+        chip={{ "data-menu": "model", label: "Model", title: "Model" }}
+        onMore={() => {}}
+        menu={{
+          models: [{ id: "sol", name: "Sol" }],
+          current: "sol",
+          onModel() {},
+          routeLayout: "inline",
+          account: {
+            sessionId: "chat-1",
+            family: "codex",
+            accounts: {
+              list: async () => ({
+                family: "codex",
+                active: "work-sub",
+                scope: "family",
+                builtins: { codex: { email: "lucas@cmux.dev", signedIn: true } },
+                accounts: [
+                  {
+                    id: "chatgpt-dup",
+                    name: "ChatGPT 2",
+                    kind: "direct-subscription",
+                    email: "lucas@cmux.dev",
+                    signedIn: false,
+                  },
+                  {
+                    id: "work-sub",
+                    name: "Work Sub",
+                    kind: "direct-subscription",
+                    email: "work@acme.com",
+                    signedIn: true,
+                  },
+                ],
+              }),
+              set: async (_sid, routeId) => {
+                sets.push(routeId);
+              },
+              setDefault: async (family, routeId) => {
+                defaults.push(`${family}:${routeId}`);
+              },
+              add: async () => {},
+            },
+          },
+        }}
+      >
+        Model
+      </QuickModelMenu>
+    );
+  }
+  try {
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(<MenuHost />);
+    });
+    await act(async () => container.querySelector<HTMLButtonElement>("button[data-menu='model']")!.click());
+    await settle();
+    const accountItems = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"].acpmux-quick-item')].filter(
+      (el) => el.textContent === "lucas@cmux.dev" || el.textContent === "Work Sub" || el.textContent === "ChatGPT 2",
+    );
+    // Duplicate lucas@cmux.dev collapses into ONE row (not ChatGPT 2 + CLI login).
+    expect(accountItems.map((el) => el.textContent)).toEqual(["lucas@cmux.dev", "Work Sub"]);
+    // Built-in lucas@cmux.dev row is NOT disabled under scope: "family".
+    expect(accountItems[0]!.hasAttribute("data-disabled")).toBe(false);
+    await act(async () => accountItems[0]!.click());
+    await settle();
+    expect(sets).toEqual([null]);
+    expect(defaults).toEqual(["codex:null"]);
+    // Add account opener is registered in QuickModelMenu mode (non-dead UnsignedTopStrip).
+    let openedAdd = false;
+    await act(async () => {
+      openedAdd = openAddAccount();
+    });
+    expect(openedAdd).toBe(true);
+  } finally {
+    setAccountLabel("codex-login", null);
+    rememberAccountEmails({ "codex-login": null });
+  }
 });
