@@ -304,5 +304,85 @@ class TestRcPublishScripts(unittest.TestCase):
             self.assertEqual((out / "cmux-rc-macos.dmg").read_text(encoding="utf-8"), "universal")
 
 
+class TestRequireCefArchs(unittest.TestCase):
+    """scripts/cmux-next/require-cef-archs.sh: an RC or release never ships an app without its engine slice."""
+
+    def run_check(self, slices: str | None, archs: str) -> subprocess.CompletedProcess[str]:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            app = tmp / "cmux.app"
+            if slices is not None:
+                binary = app / "Contents/Frameworks/Chromium Embedded Framework.framework/Versions/A/Chromium Embedded Framework"
+                binary.parent.mkdir(parents=True)
+                binary.write_text("cef", encoding="utf-8")
+            stubs = tmp / "bin"
+            write_exec(stubs / "lipo", f'#!/bin/sh\n[ "$1" = -archs ] && echo "{slices or ""}"\n')
+            env = {**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}"}
+            return subprocess.run(["bash", str(ROOT / "scripts/cmux-next/require-cef-archs.sh"), str(app), archs],
+                                  env=env, capture_output=True, text=True)
+
+    def test_passes_with_every_slice(self) -> None:
+        for archs in ("arm64 x86_64", "x86_64,aarch64", "arm64"):
+            with self.subTest(archs=archs):
+                result = self.run_check("x86_64 arm64", archs)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_fails_when_the_intel_slice_is_missing(self) -> None:
+        result = self.run_check("arm64", "arm64 x86_64")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing: x86_64", result.stderr)
+
+    def test_fails_when_no_engine_is_embedded(self) -> None:
+        result = self.run_check(None, "arm64 x86_64")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("No Chromium engine", result.stderr)
+
+
+class TestIntelGuardsInWorkflows(unittest.TestCase):
+    """The RC (nightly.yml, track rc) and the release (release.yml) refuse a build that would leave Intel broken."""
+
+    @staticmethod
+    def steps(workflow: str) -> list[dict]:
+        import yaml
+
+        data = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8"))
+        return [step for job in data["jobs"].values() for step in job.get("steps", [])]
+
+    @staticmethod
+    def index(steps: list[dict], name: str) -> int:
+        return next(i for i, step in enumerate(steps) if step.get("name") == name)
+
+    def test_release_pins_a_universal_app_ffi_before_the_build(self) -> None:
+        steps = self.steps("release.yml")
+        pin = self.index(steps, "Pin the app FFI to this commit's FFI sources (arm64 + x86_64)")
+        self.assertLess(pin, self.index(steps, "Build universal app (Release)"))
+        step = steps[pin]
+        self.assertEqual(step["env"]["NIGHTLY_COMPILE_ARCHS"], "arm64 x86_64")
+        self.assertIn("check_app_ffi_ops.py --check-modified", step["run"])
+        self.assertIn("nightly-app-ffi-tip-pin.sh", step["run"])
+        self.assertIn("--prepare-app-ffi", step["run"])
+
+    def test_release_requires_both_engine_slices(self) -> None:
+        steps = self.steps("release.yml")
+        report = steps[self.index(steps, "Report the embedded Chromium engine")]
+        self.assertIn('require-cef-archs.sh "$app" "arm64 x86_64"', report["run"])
+        self.assertNotIn("ships the browser as unavailable", report["run"])
+
+    def test_release_tag_refuses_an_arm64_only_cli(self) -> None:
+        run = next(step["run"] for step in self.steps("release.yml") if "cmux-tui-x86_64-apple-darwin" in step.get("run", ""))
+        refusal = run.index('if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]')
+        refused = run.index("exit 1", refusal)
+        self.assertIn("::error title=No Intel CLI::", run[refusal:refused])
+        self.assertLess(refused, run.index("tui_arch=arm64"))
+
+    def test_rc_requires_every_engine_slice_it_ships(self) -> None:
+        steps = self.steps("nightly.yml")
+        require = self.index(steps, "Require the Chromium engine for every RC architecture")
+        self.assertEqual(require, self.index(steps, "Report the embedded Chromium engine") + 1)
+        step = steps[require]
+        self.assertIn("needs.decide.outputs.track == 'rc'", step["if"])
+        self.assertIn('require-cef-archs.sh build-universal/Build/Products/Release/cmux.app "$NIGHTLY_COMPILE_ARCHS"', step["run"])
+
+
 if __name__ == "__main__":
     unittest.main()

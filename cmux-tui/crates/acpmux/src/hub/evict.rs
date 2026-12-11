@@ -603,6 +603,7 @@ impl Hub {
         drop(sessions);
         drop(order);
         self.live_session_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        self.agent_session_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         self.chat_activity_cache.invalidate();
         self.evicted.evictions.fetch_add(1, Ordering::Relaxed);
         tracing::debug!(session = %id, "evicted: an idle chat is a row");

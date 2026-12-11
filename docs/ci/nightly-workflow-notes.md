@@ -111,7 +111,7 @@ The notices read no build output (git fetches of the pinned crates' sources, car
 
 nightly-next-one (the job):
 
-nightly-next on one Mac, end to end (Leo, 2026-11-12: "Why isn't it just like the single machine does the thing end to end?"). With vars.NIGHTLY_NEXT_ONE_JOB=on, decide sets one_job and the split jobs skip: this one job compiles warm, prepares, signs, notarizes, verifies and writes the feed in one workspace, with the split jobs' own steps (YAML aliases, or a copy where the one job differs: note-15) and no artifact between them. tests/test_nightly_next_one_job.py.
+nightly-next on one Mac, end to end (Leo, 2026-11-12: "Why isn't it just like the single machine does the thing end to end?"). With vars.NIGHTLY_NEXT_ONE_JOB unset or set to on, decide sets one_job and the split jobs skip. Setting it to off selects the split path. The one job compiles warm, prepares, signs, notarizes, verifies and writes the feed in one workspace, with the split jobs' own steps (YAML aliases, or a copy where the one job differs: note-15) and no artifact between them. tests/test_nightly_next_one_job.py.
 
 ## note-19
 
@@ -452,7 +452,10 @@ Macs sign (cmux15, ultra1), so that tail spaces the train. When nightly-next has
 commit, a newer push is waiting and replaces this item within one build, so after the feed is written
 `newer-push-waiting.sh` sets NEWER_PUSH_WAITING and both skip: the live item stays full-only until the next one,
 and the Mac goes to the next build 6-7 min sooner. The dSYMs, variant artifacts and cleanup still run (later jobs
-and the next build's warm workspace need them). A ref read that fails keeps the tail.
+and the next build's warm workspace need them). The live ref check follows the required uploads so it sees a
+push that arrived while they were running. Git protocol v2 limits the advertisement to branches. A ref read that
+fails keeps the tail. The order and Git query are covered by
+`test_a_newer_push_takes_the_mac_after_the_feed` and `test_newer_push_waiting_reads_the_moved_ref`.
 
 ## note-52
 

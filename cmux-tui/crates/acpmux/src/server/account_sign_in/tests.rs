@@ -585,3 +585,28 @@ fn codex_signs_in_with_chatgpt_in_the_browser_unless_on_a_cloud_image() {
     assert_eq!(sign_in_flow(None, true), Flow::Default);
     assert_eq!(sign_in_flow(Some("browser"), true), Flow::Browser);
 }
+
+/// cmux#79890: Codex with no signed-in account (no `auth.json`) but a working route of its own
+/// (the sr2 wrapper, a `model_provider` with its credential) is ready, so Chief and first run
+/// do not ask for a ChatGPT sign-in. A signed-in account or a missing CLI is answered as before.
+#[test]
+fn codex_with_a_working_route_is_ready_without_an_account() {
+    let route = "`codex` runs Codex through the `sr2` gateway, which routes it";
+    let mut out = signed("codex-login", "codex", None, true);
+    out["signedIn"] = json!(false);
+    assert_eq!(
+        routed(provider("codex", true, None, &[out.clone()]), Some(route)),
+        json!({"family": "codex", "state": "ready", "ways": ways("codex"), "route": route})
+    );
+    assert_eq!(
+        routed(provider("codex", true, None, &[out]), None),
+        json!({"family": "codex", "state": "signInRequired", "ways": ways("codex")})
+    );
+    assert_eq!(
+        routed(provider("codex", false, None, &[]), Some(route)),
+        json!({"family": "codex", "state": "notInstalled", "ways": ways("codex")})
+    );
+    let rows = [signed("codex-2", "codex", Some("work@example.com"), true)];
+    let signed_in = provider("codex", true, None, &rows);
+    assert_eq!(routed(signed_in.clone(), Some(route)), signed_in);
+}
