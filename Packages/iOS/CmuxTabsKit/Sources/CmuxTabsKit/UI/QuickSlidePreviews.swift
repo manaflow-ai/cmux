@@ -96,7 +96,41 @@ import SwiftUI
     /// gets no still while it is on screen (not even its first), and two stills are never drawn in
     /// frames next to each other (`spacing`).
     @ObservationIgnored var paced = false {
-        didSet { if paced != oldValue { wake() } }
+        didSet {
+            guard paced != oldValue else { return }
+            watchKeyboard(paced)
+            wake()
+        }
+    }
+    /// With `paced`: a keyboard is up. No still is drawn until it is down again and `openHold` has
+    /// passed: a still under its rise, or between two letters typed, is a stall the person feels,
+    /// and the stills there are stay as they were until then.
+    @ObservationIgnored private var keyboardUp = false
+    @ObservationIgnored private var keyboardWatch: [any NSObjectProtocol] = []
+
+    private func watchKeyboard(_ on: Bool) {
+        let center = NotificationCenter.default
+        for token in keyboardWatch { center.removeObserver(token) }
+        keyboardWatch = []
+        keyboardUp = false
+        guard on else { return }
+        keyboardWatch = [
+            center.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.keyboardUp = true }
+            },
+            center.addObserver(forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.keyboardUp = false
+                    self.notBefore = max(self.notBefore, CACurrentMediaTime() + Self.openHold)
+                    self.wake()
+                }
+            },
+        ]
+    }
+
+    isolated deinit {
+        for token in keyboardWatch { NotificationCenter.default.removeObserver(token) }
     }
     /// With `paced`: from the page appearing or changing size, or a card changing what it shows,
     /// until the next still. The push, then the pages beside it (`StripNeighbourWake`), are done by
@@ -246,6 +280,11 @@ import SwiftUI
         guard !held, let next = order.first(where: { stale.contains($0) && due($0) }) else {
             stopLink()
             if !held, stale.contains(where: { !followsScreen($0) }) { wakeLater() }
+            return false
+        }
+        // Paced, a keyboard up: nothing until it is down (its hide wakes the link).
+        if paced, keyboardUp {
+            stopLink()
             return false
         }
         // Paced: this frame is left to the page; the still is drawn on a later one.

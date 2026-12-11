@@ -21,8 +21,9 @@ enum TabsKitDevSwitch {
     /// or fall change every card's insets), one a frame, under the push. `settled`: none until the
     /// page has kept its size and its cards what they show for `QuickSlidePreviewStore.openHold`
     /// (the push or the keyboard is over; a page that is closing is gone by then), then one at a
-    /// time with frames between them (`spacing`), and none at all for the tab on screen whose page
-    /// the dock copies when it opens (its still is drawn once the tab is left).
+    /// time with frames between them (`spacing`), none while a keyboard is up, and none at all for
+    /// the tab on screen whose page the dock copies when it opens (its still is drawn once the tab
+    /// is left).
     static let stillsOnOpenKey = "devswitch.tabs.stillsOnOpen"
     static let stillsNow = "now"
     static let stillsSettled = "settled"
