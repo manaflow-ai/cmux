@@ -611,7 +611,8 @@ async fn serve_sidecar(
     let (daemon, clients) = RemoteDaemon::with_policy(
         auth.clone(),
         SessionLimits::default(),
-        DaemonSessionPolicy::default(),
+        // Held, not timed, as the Unix SSH sidecar: a link back after days resumes the session.
+        DaemonSessionPolicy::held(),
     )?;
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     watch_mux_owner(monitor, shutdown_tx.clone())?;

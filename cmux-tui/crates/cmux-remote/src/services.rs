@@ -542,6 +542,22 @@ impl DaemonServices {
             Service::TcpTunnel if loopback::requested(&incoming.metadata) => {
                 loopback::serve(mux_socket, mux_role, incoming.stream, incoming.metadata).await
             }
+            // A host without the splice (a Windows host) still grants tunnel-resume-v1 for routed
+            // tunnels, so a client opens its loopback forwards here first: `unsupported` makes
+            // the client keep `loopback-open` on mux-control (`bridge_loopback.rs`).
+            #[cfg(not(unix))]
+            Service::TcpTunnel
+                if incoming
+                    .metadata
+                    .contains_key(cmux_remote_protocol::TCP_TUNNEL_LOOPBACK_HOST)
+                    || incoming
+                        .metadata
+                        .contains_key(cmux_remote_protocol::TCP_TUNNEL_LOOPBACK_PORT) =>
+            {
+                let message = "this host serves loopback forwards on mux-control only";
+                incoming.stream.reject("unsupported".into(), message.into()).await?;
+                Ok(())
+            }
             Service::TcpTunnel => {
                 Self::serve_tcp_tunnel(workspace, incoming.stream, incoming.metadata).await
             }
