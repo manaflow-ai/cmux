@@ -4,7 +4,7 @@
 
 Leo, 2026-12-09: "78234 is just too big. it conflicts. we need to just not need to do this", and earlier "man ok i
 want us to not need ot rely on this tho" (the pin bump). Each workflow's one ci-infra-overlay job calls
-ci-infra-overlay.yml, the only place that holds CI_INFRA_READ_TOKEN: it fetches cmux-infra's cmux/scripts/ci at
+ci-infra-overlay.yml, the only place that holds CI_INFRA_DEPLOY_KEY (a read-only deploy key: no expiry): it fetches cmux-infra's cmux/scripts/ci at
 ci-stable (or the full sha vars.CI_INFRA_PIN) and uploads it as a one-day artifact; each reading job downloads it with
 the run's own runtime token ("Lay ci-stable scripts/ci"), so an infra fix reaches cmux CI with no cmux PR. Design:
 cmuxterm-hq docs/design/cmux-ci-live-infra-ref.md.
@@ -16,7 +16,7 @@ This guard refuses:
   ever called): it could run before the upload;
 - an overlay job that is not a bare call of ci-infra-overlay.yml, or a fetch there whose ref a pull request could
   pick: only ci-stable or vars.CI_INFRA_PIN;
-- CI_INFRA_READ_TOKEN in any job but ci-infra-overlay.
+- CI_INFRA_DEPLOY_KEY (or the retired CI_INFRA_READ_TOKEN) in any job but ci-infra-overlay.
 """
 from __future__ import annotations
 
@@ -89,8 +89,9 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
 
     for job_name, job in jobs.items():
         dumped = str(job)
-        if "CI_INFRA_READ_TOKEN" in dumped and job_name != JOB:
-            out.append(f"{name}:{job_name} holds CI_INFRA_READ_TOKEN (only {JOB} may)")
+        for secret in ("CI_INFRA_DEPLOY_KEY", "CI_INFRA_READ_TOKEN"):
+            if secret in dumped and job_name != JOB:
+                out.append(f"{name}:{job_name} holds {secret} (only {JOB} may)")
         if (name, job_name) in EXEMPT_JOBS:
             continue
         if job_name == JOB:
@@ -141,7 +142,7 @@ jobs:
   build:
     runs-on: x
     env:
-      T: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      T: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
     steps:
       - uses: actions/checkout@abc
       - run: scripts/ci/check.sh
@@ -149,7 +150,7 @@ jobs:
         got = findings("w.yml", wf, {"scripts/ci"})
         self.assertEqual(len(got), 2, got)
         self.assertIn("no lay step since", got[1])
-        laid = wf.replace("    env:\n      T: ${{ secrets.CI_INFRA_READ_TOKEN }}\n", "    needs: ci-infra-overlay\n") \
+        laid = wf.replace("    env:\n      T: ${{ secrets.CI_INFRA_DEPLOY_KEY }}\n", "    needs: ci-infra-overlay\n") \
             .replace("      - run: scripts", f"      - name: \"{LAY}\"\n        uses: actions/download-artifact@x\n"
                      "      - run: scripts")
         self.assertEqual(findings("w.yml", laid, {"scripts/ci"}), [])
