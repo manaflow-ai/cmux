@@ -1743,7 +1743,7 @@ jobs:
           NIGHTLY_PRODUCT_ICON_NAME: ${{ needs.decide.outputs.icon_name }}
           NIGHTLY_PRODUCT_VARIANTS: ${{ needs.decide.outputs.variants }}
           NIGHTLY_PRODUCT_COMPILE_ARCHS: *same-nightly-compile-archs-14
-          NIGHTLY_PRODUCT_IMPORT_VARIANT: *import-variant
+          NIGHTLY_PRODUCT_IMPORT_VARIANT: ${{ needs.decide.outputs.import_variant }}
           NIGHTLY_PRODUCT_SWIFT_IMPORT_FLAGS: *same-swift-import-flags-19
           NIGHTLY_PRODUCT_EMPTY_BROWSER_SOURCES: *same-empty-browser-sources-28
           NIGHTLY_PRODUCT_PASSWORD_READERS_OUT: ${{ needs.decide.outputs.password_readers_out }}
