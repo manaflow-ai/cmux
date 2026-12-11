@@ -18,7 +18,7 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "acpmux")
 @Observable
 public final class AcpmuxHub {
     /// Where chats keep messages the Mac has not recorded yet across an app close (`PendingPromptStore`).
-    @ObservationIgnored public var pendingPrompts = PendingPromptStore()
+    @ObservationIgnored public var pendingPrompts = PendingPromptStore.appDefault()
     /// How old a message kept across an app close may be and still go by itself when its chat
     /// opens again; older, it comes back to the composer.
     @ObservationIgnored public var pendingResendWindow: Duration = .seconds(300)

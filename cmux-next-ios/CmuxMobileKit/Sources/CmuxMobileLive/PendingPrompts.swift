@@ -24,11 +24,38 @@ public struct PendingPromptStore: Sendable {
     public var suite: String?
     static let key = "cmuxMobile.chat.pendingPrompts.v1"
 
+    /// Set: the messages live in memory only (`inMemory`).
+    private var memory: Memory?
+
     public init(suite: String? = nil) { self.suite = suite }
+
+    /// A store that writes nothing to disk and shares nothing with another store.
+    public static func inMemory() -> PendingPromptStore {
+        var store = PendingPromptStore()
+        store.memory = Memory()
+        return store
+    }
+
+    /// The store a hub starts with: the app's defaults; in a test process, memory. Tests give
+    /// every fake Mac and chat the same names, and one test's unrecorded message kept in the
+    /// process's defaults was resent by the next test's chat. A test of the keeping itself sets
+    /// its own suite.
+    public static func appDefault() -> PendingPromptStore {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || NSClassFromString("XCTestCase") != nil ? inMemory() : PendingPromptStore()
+    }
+
+    private final class Memory: @unchecked Sendable {
+        private let lock = NSLock()
+        private var kept: [String: [Entry]] = [:]
+        func read() -> [String: [Entry]] { lock.withLock { kept } }
+        func write(_ value: [String: [Entry]]) { lock.withLock { kept = value } }
+    }
 
     private var defaults: UserDefaults { suite.flatMap { UserDefaults(suiteName: $0) } ?? .standard }
 
     private func all() -> [String: [Entry]] {
+        if let memory { return memory.read() }
         guard let data = defaults.data(forKey: Self.key) else { return [:] }
         return (try? JSONDecoder().decode([String: [Entry]].self, from: data)) ?? [:]
     }
@@ -42,6 +69,7 @@ public struct PendingPromptStore: Sendable {
     public func save(_ chat: String, _ entries: [Entry]) {
         var kept = all()
         if entries.isEmpty { kept[chat] = nil } else { kept[chat] = entries }
+        if let memory { return memory.write(kept) }
         if kept.isEmpty {
             defaults.removeObject(forKey: Self.key)
         } else if let data = try? JSONEncoder().encode(kept) {
