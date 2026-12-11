@@ -67,7 +67,7 @@ extension PageWebView {
         madeWebView.onUserEvent = { [weak self] press in self?.noteTouch(press: press) }
         madeWebView.pageAcceptsFirstMouse = { [weak self] in
             guard let self else { return false }
-            return descriptor.acceptsFirstMouse || engineOptions.acceptsFirstMouse
+            return engineOptions.acceptsFirstMouse(for: descriptor)
         }
         madeWebView.refusesKeyFocus = storedRefusesKeyFocus
         madeWebView.passesScrollWheel = storedPassesScrollWheel

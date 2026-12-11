@@ -39,6 +39,8 @@ import Testing
         PageDescriptor.settings.id: .pooledInstantOpen,
         // The onboarding window is not key when it comes up; Chromium's page window drops that first click.
         PageDescriptor.onboarding.id: .firstClick,
+        // Channels declares click-through on its descriptor and uses the standard host options.
+        PageDescriptor.homeChannels.id: .firstClick,
     ]
 
     /// A bundle with a resource folder for every shipped page, and the table Chromium gets for it.
