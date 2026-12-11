@@ -16,6 +16,7 @@ from unittest.mock import patch
 import yaml
 # workflow_jobs and job_lists_routing are beside this file: `python3 -I` puts no script folder on sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import job_lists_routing  # noqa: E402
 import workflow_jobs  # noqa: E402
 from job_lists_routing import (  # noqa: E402
     NIGHTLY,
@@ -139,8 +140,16 @@ RELEASE_JOBS_FORK_GATED = {
     "restore-historical-notes": "restores nightly-next release notes under the publish lease; runs only on manaflow-ai/cmux (an owner-only job), on the nightly JIT runner",
     "nightly-next-pkg": "builds, signs, notarizes and uploads the pre-warming .pkg on the signing Mac; starts with the owner fork branch",
     "nightly-next-variant-from-r2": "reads the tested DMG back from R2 and uploads the variant artifact; ubuntu-24.04 behind the owner fork branch",
+    "admit-nightly-next-source": "takes the nightly-next signer admission under release-next; runs only on manaflow-ai/cmux's "
+    "nightly-next ref (an owner-only job), on the nightly JIT runner behind the owner fork branch",
+    "release-unadopted-nightly-next-source": "hands back an admission nightly-next-one did not adopt, under release-next; "
+    "needs admit-nightly-next-source (owner-only), on the nightly JIT runner behind the owner fork branch",
     "shadow-release-publisher": "writes the shadow appcast and comparison rows under R2's nightly-next/shadow/ (no app reads "
     "them, #75046); runs only on manaflow-ai/cmux's nightly-next ref (an owner-only job), on cmux-linux",
+    "admit-nightly-next-source": "reserves the build source's signer lease under release-next (#76932); runs only on "
+    "manaflow-ai/cmux's nightly-next ref (an owner-only job), on the nightly JIT runner behind the owner fork branch",
+    "release-unadopted-nightly-next-source": "frees that lease when nightly-next-one did not adopt it; runs only when "
+    "admit-nightly-next-source ran this attempt (owner-only), on the nightly JIT runner behind the owner fork branch",
 }
 
 
@@ -1729,6 +1738,21 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
             errors.extend(workflow_run_gate_errors(path.name, path.read_text(encoding="utf-8")))
         self.assertEqual(errors, [], "\n" + "\n".join(errors))
+    def test_the_required_set_is_per_branch(self) -> None:
+        """Each branch's routing guard reads its own required set, kept in git (no API call in the test)."""
+        by_branch = job_lists_routing.required_checks_by_branch()
+        self.assertEqual(by_branch["feat-cmux-next"], ())
+        # main still requires all four; this fails if any of them goes missing from the mirror.
+        self.assertLessEqual({"CLA Assistant", "CLA policy guard", "backend migrations applied", "web / Web status"},
+                             set(by_branch["main"]))
+        self.assertIn(job_lists_routing.THIS_BRANCH, by_branch)
+        # A main context a job here still reports stays required here; one whose reporter is gone does not.
+        reporter = "on: pull_request\njobs:\n  cla:\n    name: CLA Assistant\n    runs-on: ubuntu-24.04\n    steps: []\n"
+        texts = dict(workflow_texts())
+        self.assertNotIn("CLA Assistant", required_checks(texts))
+        texts["cla.yml"] = reporter
+        self.assertIn("CLA Assistant", required_checks(texts))
+
     def test_merge_gating_checks_route_through_the_trusted_runner(self) -> None:
         """A GitHub Actions outage must not stop every merge; Blacksmith carries them."""
         texts = workflow_texts()
