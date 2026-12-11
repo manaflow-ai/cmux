@@ -136,4 +136,14 @@ public enum IPhoneUseRules {
             return (false, false, next)
         }
     }
+
+    /// `saved` without `phone`'s remembered answer (`iphone_use_forget`).
+    public static func forget(_ phone: String, saved: IPhoneUseSavedApprovals) -> IPhoneUseSavedApprovals {
+        struct Reply: Decodable { let saved: IPhoneUseSavedApprovals }
+        let fields: [String: Any] = ["phone": phone, "saved": PhoneRules.field(saved)]
+        if let reply = try? PhoneRules.reply(Reply.self, "iphone_use_forget", fields, what: "the saved approvals") { return reply.saved }
+        var next = saved
+        next.forget(phone)
+        return next
+    }
 }

@@ -66,6 +66,10 @@ public final class IPhoneUseSession {
     /// How long a phone shows as driven after the last agent action.
     @ObservationIgnored public var idleAfter: Duration = .seconds(8)
     @ObservationIgnored private var expiry: [PhoneDeviceID: DemandTimer] = [:]
+    /// How long a question waits for the person before it counts as Deny: under the `ip_*` tools' 210 s wait, so
+    /// the agent hears `approval_denied` rather than a timeout.
+    @ObservationIgnored public var questionTimeout: Duration = .seconds(200)
+    @ObservationIgnored private var questionTimers: [String: DemandTimer] = [:]
 
     /// - Parameter file: where saved approvals persist (nil: memory only, tests); ``loadSaved()`` reads it.
     public init(file: URL?) {
@@ -96,7 +100,7 @@ public final class IPhoneUseSession {
         let approvals = sessionApprovals[agent.session] ?? []
         switch IPhoneUseRules.decide(mode: mode(), phone: phone, access: access, saved: saved, session: approvals) {
         case .allow: return
-        case .deny(_, let message): throw PhoneError.iPhoneUseDenied(message)
+        case .deny(let code, let message): throw PhoneError.iPhoneUseDenied(code: code, message: message)
         case .ask(let remember):
             nextID += 1
             let question = IPhoneUseQuestion(id: "iphone-\(nextID)", phone: phone, phoneName: phoneName, agent: agent, remember: remember)
@@ -104,6 +108,9 @@ public final class IPhoneUseSession {
                 waiting[question.id] = continuation
                 questions.append(question)
                 present?(question)
+                let timer = DemandTimer(owner: "phone.iphone-use.question")
+                questionTimers[question.id] = timer
+                timer.schedule(after: questionTimeout) { @MainActor [weak self] in self?.answer(question.id, .deny) }
             }
             let result = IPhoneUseRules.apply(answer, phone: phone, remember: remember, saved: saved)
             if result.session { sessionApprovals[agent.session, default: []].insert(phone.description) }
@@ -120,6 +127,7 @@ public final class IPhoneUseSession {
     @discardableResult
     public func answer(_ id: String, _ answer: IPhoneUseAnswer) -> Bool {
         guard let continuation = waiting.removeValue(forKey: id) else { return false }
+        questionTimers.removeValue(forKey: id)?.cancel()
         questions.removeAll { $0.id == id }
         withdraw?(id)
         continuation.resume(returning: answer)
@@ -171,9 +179,8 @@ public final class IPhoneUseSession {
 
     /// Forgets the saved answer for `phone` (Settings' Forget).
     public func forget(_ phone: String) {
-        var next = saved
-        next.forget(phone)
-        save(next)
+        let next = IPhoneUseRules.forget(phone, saved: saved)
+        if next != saved { save(next) }
     }
 
     /// Saves Always (`allowed`) or Never for `phone`.

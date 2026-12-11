@@ -97,4 +97,27 @@ import Testing
     @Test func anAnswerToNoQuestionAnswersNothing() {
         #expect(!IPhoneUseSession(file: nil).answer("iphone-9", .always))
     }
+
+    @Test func refusalsCarryTheCodesAgentsRead() async {
+        let use = IPhoneUseSession(file: nil)
+        use.mode = { .off }
+        do {
+            try await use.authorize(sim, phoneName: "Sim", agent: agent, access: .act)
+            Issue.record("off must refuse")
+        } catch let error as PhoneError {
+            #expect(error.code == "iphone_use_off")
+        } catch { Issue.record("\(error)") }
+        #expect(PhoneError.iPhoneUseRefused.code == "approval_denied")
+        #expect(PhoneError.stoppedByPerson.code == "approval_denied")
+        #expect(PhoneError.outsideScreen.code == nil)
+    }
+
+    @Test func anUnansweredQuestionDeniesInTime() async {
+        let use = IPhoneUseSession(file: nil)
+        use.questionTimeout = .milliseconds(50)
+        await #expect(throws: PhoneError.iPhoneUseRefused) {
+            try await use.authorize(phone, phoneName: "iPhone", agent: agent, access: .act)
+        }
+        #expect(use.questions.isEmpty)
+    }
 }

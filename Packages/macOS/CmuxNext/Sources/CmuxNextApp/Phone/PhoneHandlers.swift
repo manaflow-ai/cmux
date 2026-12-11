@@ -43,7 +43,7 @@ enum PhoneHandlers {
             let file = invocation["path"]?.stringValue.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
             let saved = try await phones.screenshot(device.id, to: file)
             if invocation.origin == .user { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(saved.path, forType: .string) }
-            return ["path": .string(saved.path), "device": .string(device.id.description)]
+            return ["path": .string(saved.path), "device": .string(device.id.description)].merging((await PhoneLookAnswers.scale(saved, device, phones)).map { ["scale": .double($0)] } ?? [:]) { $1 }
         }
         answer("phone.list") { _, phones in
             let listed = try await phones.reload()
@@ -78,14 +78,7 @@ enum PhoneHandlers {
             }
             try await phones.send(.button(button), to: try await device(invocation, phones).id)
         }
-        answer("phone.ui") { invocation, phones in
-            let device = try await device(invocation, phones)
-            let tree = try await phones.accessibilityTree(device.id)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys]
-            return ["device": .string(device.id.description), "elements": .int(tree.flattened.count),
-                    "tree": .string(String(decoding: try encoder.encode(tree), as: UTF8.self))]
-        }
+        answer("phone.ui") { try await PhoneLookAnswers.tree($0, $1) } // each element with its id
         work("phone.appearance") { invocation, phones in
             guard let name = invocation["appearance"]?.stringValue, let appearance = PhoneAppearance(rawValue: name) else {
                 throw PhoneError.unreadable(what: "the appearance")

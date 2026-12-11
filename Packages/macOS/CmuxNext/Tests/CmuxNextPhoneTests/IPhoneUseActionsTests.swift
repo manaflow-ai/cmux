@@ -84,4 +84,18 @@ import Testing
         phones.iPhoneUse.forget("dev:A")
         #expect(IPhoneUsePage.rows(phones).map(\.phoneID) == ["dev:B"])
     }
+
+    @Test func phoneUINumbersElementsAsTheLookupReadsThem() throws {
+        let button = PhoneElement(role: "Button", label: "Done", frame: PhoneRect(x: 0, y: 0, width: 10, height: 10))
+        let tree = PhoneElement(role: "Application", frame: PhoneRect(x: 0, y: 0, width: 100, height: 100), children: [button])
+        let json = try PhoneLookAnswers.treeJSON(tree)
+        #expect(json.contains("\"id\":\"e0\"") && json.contains("\"id\":\"e1\""))
+        #expect(PhoneElementLookup.find("e1", in: tree) == button)
+    }
+
+    @Test func refusalsKeepTheirCode() {
+        let failure = PhoneActionBinding.failure(PhoneError.iPhoneUseDenied(code: "phone_never_allowed", message: "Never"))
+        #expect(failure.code == "phone_never_allowed")
+        #expect(PhoneActionBinding.failure(PhoneError.outsideScreen).code == nil)
+    }
 }

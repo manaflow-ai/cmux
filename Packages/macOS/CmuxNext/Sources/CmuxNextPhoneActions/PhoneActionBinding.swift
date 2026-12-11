@@ -17,9 +17,9 @@ public enum PhoneActionBinding {
                     try await PhoneAgentGate.run(id, invocation, phones) { try await body(invocation, phones) }
                     return nil
                 } catch {
-                    let reason = (error as? PhoneError)?.description ?? String(describing: error)
-                    registry.refuse(reason)
-                    return ActionWorkFailure(stringLiteral: reason)
+                    let failure = Self.failure(error)
+                    registry.refuse(failure.message)
+                    return failure
                 }
             })
         })
@@ -35,12 +35,21 @@ public enum PhoneActionBinding {
                 do {
                     return .success(try await PhoneAgentGate.run(id, invocation, phones) { try await body(invocation, phones) })
                 } catch {
-                    let reason = (error as? PhoneError)?.description ?? String(describing: error)
-                    registry.refuse(reason)
-                    return .failure(ActionWorkFailure(stringLiteral: reason))
+                    let failure = Self.failure(error)
+                    registry.refuse(failure.message)
+                    return .failure(failure)
                 }
             })
         })
+    }
+
+    /// A phone action's failure: an iPhone Use refusal carries its code (`iphone_use_off`, `phone_never_allowed`,
+    /// `approval_denied`) so the `ip_*` tools tell the agent to stop rather than retry.
+    public static func failure(_ error: any Error) -> ActionWorkFailure {
+        let phone = error as? PhoneError
+        let reason = phone?.description ?? String(describing: error)
+        if let code = phone?.code { return ActionWorkFailure(code: code, reason: reason) }
+        return ActionWorkFailure(stringLiteral: reason)
     }
 }
 
