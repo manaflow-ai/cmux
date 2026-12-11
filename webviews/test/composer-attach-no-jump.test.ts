@@ -362,8 +362,11 @@ await requireBrowserLane("composer-attach-no-jump.test.ts", async () => {
       const last = frames.at(-1)!.tiles;
       const fresh = last.find((each) => each.fresh)!;
       const old = last.find((each) => !each.fresh)!;
-      // Beside the attachment, on its line: the 48 px tile fit in the 60 px left.
-      expect(Math.abs(fresh.rect.y - old.rect.y)).toBeLessThanOrEqual(1);
+      // Beside the attachment, on its line: the 48 px tile fits in the 60 px left and
+      // bottom-aligns with the shorter rendered tile.
+      const freshBottom = fresh.rect.y + fresh.rect.height;
+      const oldBottom = old.rect.y + old.rect.height;
+      expect(Math.abs(freshBottom - oldBottom)).toBeLessThanOrEqual(1);
     });
 
     test(`${engine}: a tall image pasted beside an attachment takes its final slot from its first frame`, async () => {
