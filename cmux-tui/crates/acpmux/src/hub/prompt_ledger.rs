@@ -630,7 +630,7 @@ impl Hub {
                 {
                     digest = field("digestPromptId").map(str::to_owned);
                 }
-                ("queued", Some(_))
+                ("queued", _)
                     if digest.is_none()
                         && super::digest::inbox_digest::took(&rec.msg)
                             .iter()
