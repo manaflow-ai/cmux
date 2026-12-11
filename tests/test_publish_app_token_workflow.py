@@ -121,6 +121,26 @@ class WorkflowTests(unittest.TestCase):
         # A classified name that no longer holds the credentials is stale.
         self.assertEqual(declared - classified, set())
 
+    def test_retry_dispatch_mints_only_its_required_permissions(self) -> None:
+        steps = self.jobs["retry-nightly-next"]["steps"]
+        mint = [i for i, step in enumerate(steps) if step.get("id") == "retry-gh-app-token"]
+        install = [i for i, step in enumerate(steps) if APP_INSTALL.search(str(step.get("run", "")))]
+        dispatch = [i for i, step in enumerate(steps)
+                    if "scripts/ci/nightly-steps/retry-ask-push-group.sh" in str(step.get("run", ""))]
+        self.assertEqual((len(mint), len(install), len(dispatch)), (1, 1, 1))
+        self.assertLess(mint[0], install[0])
+        self.assertLess(install[0], dispatch[0])
+        step = steps[mint[0]]
+        self.assertIn("actions/create-github-app-token@", step["uses"])
+        self.assertTrue(step.get("continue-on-error"))
+        self.assertEqual(step["with"]["app-id"], "${{ secrets.CMUX_RELEASE_APP_ID }}")
+        self.assertEqual(step["with"]["private-key"], "${{ secrets.CMUX_RELEASE_APP_KEY }}")
+        self.assertEqual({k: v for k, v in step["with"].items() if k.startswith("permission-")},
+                         {"permission-contents": "read", "permission-actions": "write"})
+        self.assertEqual(steps[install[0]]["env"],
+                         {"GH_APP_TOKEN": "${{ steps.retry-gh-app-token.outputs.token }}",
+                          "GH_FALLBACK_TOKEN": "${{ github.token }}"})
+
     def test_a_new_release_app_job_must_be_classified(self) -> None:
         tail = "${{ github.ref == 'refs/heads/nightly-next' && 'release-next' || 'release' }}"
         for name, job in (
