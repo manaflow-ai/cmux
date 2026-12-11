@@ -474,6 +474,10 @@ path = "tests/test_ci_guards_skip_when_checkout_failed.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_head_compile_workflow.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_head_fail_fast.py"
 lane = "linux-guard"
 
@@ -889,10 +893,6 @@ path = "tests/test_ci_owned_mac_jobs_no_sudo.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_owned_pool_rescue.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_owned_pool_sources.py"
 lane = "linux-guard"
 
@@ -1146,10 +1146,6 @@ path = "tests/test_ci_push_trigger_branches.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_queue_janitor.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_quota_hold_gate.py"
 lane = "linux-guard"
 
@@ -1372,6 +1368,10 @@ path = "tests/test_ci_rust_workspaces_test_stall.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_next_safe_storage_keys.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_same_head_compile_wait.py"
 lane = "linux-guard"
 
@@ -1482,10 +1482,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_standalone_files.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_starved_labels.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1779,3 +1775,8 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_xcodebuild_noninteractive_helper.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_session_move_test_threads.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_session_move_test_threads.py"

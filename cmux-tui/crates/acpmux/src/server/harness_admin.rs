@@ -240,7 +240,7 @@ pub(super) async fn handle(
                         &sources,
                         &admin::EndpointKey {
                             value: key.as_deref().map(String::as_str),
-                            store: &crate::cli::harness_secret::run_store,
+                            store: &crate::harness_secret::run_store,
                             taken: &endpoint_id_taken(&cfg, &sources, p.replace),
                         },
                     )
@@ -254,12 +254,12 @@ pub(super) async fn handle(
             }
             let registry = match &p.registry {
                 Some(rid) => {
-                    let reg = crate::cli::harness_registry::registry(false)
+                    let reg = crate::harness_registry::registry(false)
                         .await
                         .map_err(|e| RpcError::internal(format!("{e:#}")))?;
                     // An agent the saved copy lacks may be new: fetch once.
                     let reg = if reg.agent(rid).is_none() {
-                        crate::cli::harness_registry::registry(true)
+                        crate::harness_registry::registry(true)
                             .await
                             .map_err(|e| RpcError::internal(format!("{e:#}")))?
                     } else {
@@ -287,7 +287,7 @@ pub(super) async fn handle(
             let revision = text("endpointRevision").map(str::to_owned);
             let cfg = hub.config.read().await.clone();
             let removed = tokio::task::spawn_blocking(move || {
-                let forget: &dyn Fn(&_) -> _ = &crate::cli::harness_secret::run_delete;
+                let forget: &dyn Fn(&_) -> _ = &crate::harness_secret::run_delete;
                 admin::remove_checked(
                     &id,
                     &cfg,
@@ -375,7 +375,7 @@ pub(super) async fn handle(
             let cfg = hub.config.read().await.clone();
             let stored = tokio::task::spawn_blocking(move || {
                 admin::secret_set(&id, &key, value.as_str(), &cfg, &|cmd| {
-                    crate::cli::harness_secret::run_store(cmd)
+                    crate::harness_secret::run_store(cmd)
                 })
             })
             .await
@@ -420,7 +420,7 @@ pub(super) async fn handle(
         }
         method::MUX_REGISTRY => {
             let refresh = params.get("refresh").and_then(Value::as_bool).unwrap_or(false);
-            let reg = crate::cli::harness_registry::registry(refresh)
+            let reg = crate::harness_registry::registry(refresh)
                 .await
                 .map_err(|e| RpcError::internal(format!("{e:#}")))?;
             admin::registry_value(&reg, &crate::config::which)

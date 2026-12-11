@@ -43,7 +43,7 @@ jobs:
     with:
       name: ios-link-ffi-cache-seed
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # Cheap on every push: a blobless sparse checkout, the key (git objects only) and a lookup. The FFI inputs changed
   # 5 times over 150 feat-cmux-next commits (2026-11-24), so almost every run ends here.
