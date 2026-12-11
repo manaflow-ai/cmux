@@ -994,12 +994,15 @@ def second_window_chat():
                                and t.get("kind") == "conversation"), None), "the second window's chat", 30) or {}
     if decoy.get("id"):
         act("tab.focus", target={"kind": "tab", "id": decoy["id"]})
+    # Its state while its window is in front (a window behind another may not draw its selection).
+    decoy_state = wait(lambda: (lambda r: r if "error" not in r else None)(chat("chat_state", tab=decoy["id"])),
+                       "the second window's chat page", 30) if decoy.get("id") else None
     back = bring_to_front(main)
     S["main_window"] = main
     act("space.switch", {"space": S["space"]}, target={"kind": "window", "id": main})
     act("tab.focus", target={"kind": "tab", "id": S["browser"]})
     S["c8"] = {"windows": window_ids(), "main": main, "second": second, "decoy": decoy.get("id"), "opened": opened,
-               "main_in_front": back, "decoy_state": chat("chat_state", tab=decoy.get("id")) if decoy.get("id") else None}
+               "main_in_front": back, "decoy_state": decoy_state}
     note("C8: a second window shows a chat of this Mac", **{k: v for k, v in S["c8"].items() if k != "decoy_state"},
          decoy_origin=((S["c8"]["decoy_state"] or {}).get("composerInputs") or {}).get("origin"))
     if not back:
@@ -1017,7 +1020,11 @@ def second_window_judge():
                c1_judged="c1_passed" in S, **c8)
         return
     space_chat = chat_state(S.get("chat_pane")) if S.get("chat_pane") else {}
-    decoy = chat("chat_state", tab=c8["decoy"])
+    # The decoy is read with its window in front, then the run's window comes back for the steps after C8.
+    bring_to_front(c8["second"])
+    decoy = wait(lambda: (lambda r: r if "error" not in r else None)(chat("chat_state", tab=c8["decoy"])),
+                 "the second window's chat page", 30) or chat("chat_state", tab=c8["decoy"])
+    bring_to_front(c8["main"])
     decoy_state = decoy.get("result") if isinstance(decoy.get("result"), dict) else decoy
     prompts = [r for r in (decoy_state or {}).get("transcript") or [] if r.get("kind") in ("user", "assistant")]
     origin = (space_chat.get("composerInputs") or {}).get("origin")
