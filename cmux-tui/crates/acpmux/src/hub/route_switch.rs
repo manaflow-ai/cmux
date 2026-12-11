@@ -65,32 +65,12 @@ impl Hub {
     ) -> Result<Option<PathBuf>, RpcError> {
         let (dir, state) = routes::places(&*self.config.read().await);
         let family = crate::config::derive_family(harness, profile);
-        let mut bindings = routes::bindings(&state);
-        // No chat: no chat binding applies.
-        if session.is_none() {
-            bindings.chats.clear();
-        }
-        // A profile's own route (the `cmux` harness) replaces a family or
-        // global binding; a chat or workspace binding still wins; your own
-        // endpoint is never rewritten by a family or global one.
-        let automatic = match family.as_str() {
-            "github-copilot" | "openrouter" => {
+        let bindings = routes::bindings(&state);
+        let Some((id, scope)) =
+            routes::launch_route(&bindings, session, workspace, &family, &profile.env, || {
                 routes::automatic_connection(dir.as_deref(), &bindings, &family)
-                    .map(|id| (id, "profile"))
-            }
-            _ => None,
-        };
-        let Some((id, scope)) = routes::spawn_route(
-            &bindings,
-            session.unwrap_or_default(),
-            workspace,
-            &family,
-            &profile.env,
-        )
-        .filter(|(_, scope)| {
-            !matches!(family.as_str(), "github-copilot" | "openrouter") || *scope == "chat"
-        })
-        .or(automatic) else {
+            })
+        else {
             return Ok(None);
         };
         let route = if let Some(session) = session.filter(|_| scope == "chat") {

@@ -737,12 +737,14 @@ pub fn load(dir: Option<&Path>) -> (Vec<Route>, Vec<String>) {
 pub fn find(dir: Option<&Path>, id: &str) -> Result<Route, RouteError> {
     // A route file wins; the built-in routes are found only by id (they are
     // not listed, so `route list` shows the user's own routes).
-    load(dir)
-        .0
-        .into_iter()
-        .find(|r| r.id == id)
-        .or_else(|| builtin_routes().into_iter().find(|r| r.id == id))
-        .ok_or_else(|| RouteError::NotFound(format!("no route {id:?}")))
+    find_in(&load(dir).0, id).ok_or_else(|| RouteError::NotFound(format!("no route {id:?}")))
+}
+
+pub(crate) fn find_in(list: &[Route], id: &str) -> Option<Route> {
+    list.iter()
+        .find(|route| route.id == id)
+        .cloned()
+        .or_else(|| builtin_routes().into_iter().find(|route| route.id == id))
 }
 
 /// The route file the RPC `add`/`edit` params (camelCase) describe.
@@ -1511,14 +1513,36 @@ pub(crate) fn automatic_connection(
     bindings: &Bindings,
     family: &str,
 ) -> Option<String> {
-    load(dir)
-        .0
-        .into_iter()
+    automatic_connection_from(&load(dir).0, bindings, family)
+}
+
+pub(crate) fn automatic_connection_from(
+    list: &[Route],
+    bindings: &Bindings,
+    family: &str,
+) -> Option<String> {
+    list.iter()
         .filter(|route| !route.file.disabled && route.serves(family))
         .min_by_key(|route| {
             bindings.connection_order.iter().position(|id| id == &route.id).unwrap_or(usize::MAX)
         })
-        .map(|route| route.id)
+        .map(|route| route.id.clone())
+}
+
+/// The route selected by a launch. Providers that keep their own connection list use its first
+/// compatible account unless this chat has an explicit account.
+pub(crate) fn launch_route(
+    bindings: &Bindings,
+    session: Option<&str>,
+    workspace: Option<&str>,
+    family: &str,
+    profile_env: &BTreeMap<String, String>,
+    automatic: impl FnOnce() -> Option<String>,
+) -> Option<(String, &'static str)> {
+    let managed = matches!(family, "github-copilot" | "openrouter");
+    choose_spawn_route(bindings, session, workspace, family, profile_env)
+        .filter(|(_, scope)| !managed || *scope == "chat")
+        .or_else(|| if managed { automatic().map(|id| (id, "profile")) } else { None })
 }
 
 pub fn bindings(home: &Path) -> Bindings {
@@ -1711,8 +1735,18 @@ pub fn spawn_route(
     family: &str,
     profile_env: &BTreeMap<String, String>,
 ) -> Option<(String, &'static str)> {
-    b.chats
-        .get(session_id)
+    choose_spawn_route(b, Some(session_id), workspace, family, profile_env)
+}
+
+fn choose_spawn_route(
+    b: &Bindings,
+    session: Option<&str>,
+    workspace: Option<&str>,
+    family: &str,
+    profile_env: &BTreeMap<String, String>,
+) -> Option<(String, &'static str)> {
+    session
+        .and_then(|id| b.chats.get(id))
         .map(|id| (id, "chat"))
         .or_else(|| workspace.and_then(|w| b.workspaces.get(w)).map(|id| (id, "workspace")))
         .or_else(|| profile_env.get(PROFILE_ROUTE_KEY).map(|id| (id, "profile")))

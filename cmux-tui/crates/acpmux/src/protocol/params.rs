@@ -311,7 +311,7 @@ keyed! {
     /// `_acpmux/resolve`.
     ResolveParams: ["query", "sessionId", "exactSessionId"];
     /// `_acpmux/route/list`.
-    RouteListParams: ["sessionId"];
+    RouteListParams: ["sessionId", "accountPreview"];
     /// `_acpmux/secret_submit`.
     SecretSubmitParams: ["sessionId", "secretId", "value", "keepAs"];
     /// `session/cancel`.

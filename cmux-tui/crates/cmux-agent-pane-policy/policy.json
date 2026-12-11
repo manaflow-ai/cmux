@@ -227,7 +227,7 @@
     "_acpmux/run_elsewhere/start": {"params": ["sessionId", "command", "peer", "digest", "sendSecrets"], "acpmux": []},
     "_acpmux/bg/output": {"params": ["sessionId", "id", "fromByte", "maxBytes"], "acpmux": []},
     "_acpmux/bg/stop": {"params": ["sessionId", "id"], "acpmux": []},
-    "_acpmux/route/list": {"params": ["sessionId"], "acpmux": []},
+    "_acpmux/route/list": {"params": ["sessionId", "accountPreview"], "acpmux": []},
     "_acpmux/route/default.set": {"params": ["scope", "routeId"], "acpmux": []},
     "_acpmux/session/auth": {"params": ["sessionId", "target", "refresh"], "acpmux": []},
     "_acpmux/chat/route.set": {"params": ["sessionId", "routeId", "when"], "acpmux": []},

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { agentBrand, hasAgentMark } from "../shared/AgentMark";
 import { AGENT_BRANDS } from "../shared/agentBrands.generated";
 import { agentKey } from "../shared/agentKey";
-import type { ChatAccountList, ChatAccounts } from "./chatAccounts";
+import type { AccountPreviews, ChatAccountList, ChatAccounts } from "./chatAccounts";
 import { type Choice } from "./composerPickerModel";
 import { type ReasoningSliderStyle, type HarnessPlacement } from "./composerSettings";
 import { harnessIcon } from "../shared/harnessIcons";
@@ -39,6 +39,7 @@ export type QuickMenu = {
   };
   /// The chat's or family's accounts (acpmux routes); absent off this Mac or on Cloud.
   account?: { sessionId?: string; family?: string; accounts: ChatAccounts };
+  accountPreview?: ChatAccounts["preview"];
   /// How the chat's agent signs in, as acpmux reports it (the session's `authSource`, as `/status`
   /// shows it): "SR2 account pool (sr2 claude)", "Claude subscription (keychain)". The Account row and card
   /// name it while no account route is bound, in place of a "CLI login" the harness may not have
@@ -535,6 +536,26 @@ export function twinRows(groups: readonly QuickSearchGroup[]): Set<QuickModel> {
 /// provider's than the row lands, when the running one is unavailable.
 export const runsOffers = (model: Pick<QuickModel, "id" | "offers">, current: string | undefined) =>
   !!model.offers?.some((offer) => offer.id === current);
+
+/// Read the local launch accounts once per opening, including the families the user may browse.
+export function useAccountPreviews(open: boolean, read: QuickMenu["accountPreview"]) {
+  const [result, setResult] = useState<{ read: NonNullable<typeof read>; accounts: AccountPreviews }>();
+  useEffect(() => {
+    setResult(undefined);
+    if (!open || !read) return;
+    let live = true;
+    void read().then(
+      (accounts) => {
+        if (live) setResult({ read, accounts });
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [open, read]);
+  return open && result?.read === read ? result?.accounts : undefined;
+}
 
 export async function applySessionAccountPick(
   accounts: ChatAccounts,

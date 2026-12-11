@@ -48,6 +48,51 @@ fn params_of(file: &routes::RouteFile) -> Value {
     v
 }
 
+/// The account a new local chat uses without a chat or a workspace route in its session env.
+/// The local pane starts it this way. The bridge only needs the account’s display fields.
+fn preview_account(
+    profile: &crate::config::HarnessProfile,
+    family: &str,
+    bindings: &routes::Bindings,
+    list: &[routes::Route],
+) -> Option<Value> {
+    let launcher = crate::session_status::launcher(&profile.argv).is_some()
+        || crate::codex_app_server::is_profile_launcher(&profile.argv);
+    let own_account = || {
+        (launcher || crate::byo_endpoint::Kind::of_env(&profile.env).is_some())
+            .then(|| json!({"source": "profile"}))
+    };
+    let Some((id, scope)) =
+        routes::launch_route(bindings, None, None, family, &profile.env, || {
+            routes::automatic_connection_from(list, bindings, family)
+        })
+    else {
+        return own_account();
+    };
+    let Some(route) = routes::find_in(list, &id) else {
+        return Some(json!({"source": "unavailable"}));
+    };
+    if !route.serves(family) {
+        return if scope == "profile" {
+            Some(json!({"source": "unavailable"}))
+        } else {
+            own_account()
+        };
+    }
+    if route.check_local_harness(Some(profile)).is_err() {
+        return Some(json!({"source": "unavailable"}));
+    }
+    if launcher {
+        return own_account();
+    }
+    Some(json!({
+        "source": "route",
+        "id": route.id,
+        "name": route.name(),
+        "kind": route.file.kind.as_str()
+    }))
+}
+
 fn is_builtin_route_id(id: &str) -> bool {
     id == routes::CODEX_LOGIN_ROUTE_ID || id == routes::CLAUDE_LOGIN_ROUTE_ID
 }
@@ -226,6 +271,21 @@ pub(super) async fn handle(
     };
     match m {
         method::MUX_ROUTE_LIST => {
+            if params["accountPreview"] == true {
+                let (list, _) = routes::load(dir.as_deref());
+                let bindings = routes::bindings(&state);
+                let config = hub.config.read().await;
+                let previews = config
+                    .harnesses
+                    .iter()
+                    .filter_map(|(harness, profile)| {
+                        let family = crate::config::derive_family(harness, profile);
+                        preview_account(profile, &family, &bindings, &list)
+                            .map(|account| (harness.clone(), account))
+                    })
+                    .collect::<serde_json::Map<_, _>>();
+                return Ok(json!({"accountPreviews": previews}));
+            }
             // With a session: its family, and which routes serve it (the
             // composer's Account menu lists only those).
             let session_info = match text("sessionId") {

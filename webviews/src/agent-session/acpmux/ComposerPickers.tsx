@@ -1705,7 +1705,7 @@ export function ComposerPickers({
     chipEntry?.family ??
     snapshot.catalog.find((entry) => entry.id === chipHarness)?.family ??
     (chipHarness ? agentKey(chipHarness) : undefined);
-  const quickAccount: QuickMenuExtras["account"] =
+  const localAccounts =
     menuAccountRow &&
     chatAccounts &&
     !summary?.host &&
@@ -1714,12 +1714,15 @@ export function ComposerPickers({
     snapshot.origin !== "remote" &&
     snapshot.origin !== "peer" &&
     // A Cloud v2 chat runs on its machine with Cloud's model connection: this Mac's accounts are not its own.
-    !isCloudV2Chat(summary) &&
-    (Boolean(summary?.sessionId) || Boolean(chatAccounts.listFamily || chatAccounts.add))
+    !isCloudV2Chat(summary)
+      ? chatAccounts
+      : undefined;
+  const quickAccount: QuickMenuExtras["account"] =
+    localAccounts && (Boolean(summary?.sessionId) || Boolean(localAccounts.listFamily || localAccounts.add))
       ? {
           ...(summary?.sessionId ? { sessionId: summary.sessionId } : {}),
           ...(quickAccountFamily ? { family: quickAccountFamily } : {}),
-          accounts: chatAccounts,
+          accounts: localAccounts,
         }
       : undefined;
   // Fast mode is one checkbox row after Account: on is any tier past off; a click turns it off, or on
@@ -1735,6 +1738,7 @@ export function ComposerPickers({
   const quick: QuickMenuExtras = {
     ...(quickEffort ? { effort: quickEffort } : {}),
     ...(quickAccount ? { account: quickAccount } : {}),
+    ...(localAccounts?.preview ? { accountPreview: localAccounts.preview } : {}),
     // The sign-in the chat's agent runs on, this Mac or Cloud (cmux#63167).
     ...(summary?.authSource ? { signIn: summary.authSource } : {}),
     ...(quickFast ? { fast: quickFast } : {}),

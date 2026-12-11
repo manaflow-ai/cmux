@@ -4,7 +4,7 @@ import { afterEach, expect, test } from "bun:test";
 import React, { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { ChatAccounts, NewChatAccount, ChatAccountList } from "./chatAccounts";
+import { readAccountPreviews, type ChatAccounts, type NewChatAccount, type ChatAccountList } from "./chatAccounts";
 import { menuSizeNames, type QuickFamily, type QuickModel } from "./quickModelMenuModel";
 import { authText, type SessionAuth } from "./sessionAuth";
 import { SignInContext, type SignIn } from "./signIn";
@@ -254,9 +254,14 @@ function Harness({
             calls.fast.push(on);
           },
         },
-        account: session.noSessionId
-          ? { family: session.family ?? "claude", accounts }
-          : { sessionId: "chat-1", accounts },
+        ...(session.newChat
+          ? {}
+          : {
+              account: session.noSessionId
+                ? { family: session.family ?? "claude", accounts }
+                : { sessionId: "chat-1", accounts },
+            }),
+        ...(session.accountPreview ? { accountPreview: session.accountPreview } : {}),
         search: {
           // A trailing level word names the level a match lands with, as the real search's does ("sol high").
           find: (query) => {
@@ -305,6 +310,8 @@ function Harness({
 /// `family`: the harness it runs (the rail's current, "claude" by default); `accounts`: its route list;
 /// `signIn`: the sign-in acpmux reports for it (`authSource`).
 type Session = {
+  newChat?: boolean;
+  accountPreview?: ChatAccounts["preview"];
   current?: string | null;
   fastOn?: boolean;
   family?: string;
@@ -1313,6 +1320,50 @@ const cardWho = () => {
   };
 };
 const openCard = () => click(profileFooter()!);
+
+const launchAccounts = readAccountPreviews({
+  accountPreviews: {
+    claude: { source: "route", id: "claude-new", name: "Claude New Chat", kind: "direct-subscription" },
+    codex: { source: "route", id: "codex-work", name: "Codex Work", kind: "direct-api-key" },
+  },
+});
+
+test("the account corner shows the selected harness's launch account before a chat exists", async () => {
+  let requests = 0;
+  const calls = await openMenu([claude, codex], "medium", undefined, {
+    newChat: true,
+    current: null,
+    accountPreview: async () => {
+      requests += 1;
+      return launchAccounts;
+    },
+  });
+  expect(profileFooter()?.getAttribute("aria-label")).toContain("Claude New Chat");
+  await click(tab("Codex"));
+  expect(profileFooter()?.getAttribute("aria-label")).toContain("Codex Work");
+  await click(tab("Claude"));
+  expect(profileFooter()?.getAttribute("aria-label")).toContain("Claude New Chat");
+  await openCard();
+  // The card names the launch account as the current row, marked as the default it starts on.
+  expect(cardWho().name).toBe("Claude New Chat");
+  expect(accountsPanel()!.querySelector("[data-current] .acpmux-cols-acct-sub")?.textContent).toContain("Default");
+  expect(requests).toBe(1);
+  expect(calls.picks).toEqual([]);
+  expect(calls.routes).toEqual([]);
+});
+
+test("browsing an inactive family shows its launch account and returning shows the chat's binding", async () => {
+  const calls = await openMenu([claude, codex], "medium", undefined, {
+    accountPreview: async () => launchAccounts,
+  });
+  const label = () => profileFooter()?.getAttribute("aria-label");
+  expect(label()).toContain("Max");
+  await click(tab("Codex"));
+  expect(label()).toContain("Codex Work");
+  await click(tab("Claude"));
+  expect(label()).toContain("Max");
+  expect(calls.routes).toEqual([]);
+});
 const onSr2 = { family: "claude-sr2", current: "claude-sr2-Opus", signIn: "SR2 account pool (sr2 claude)" };
 
 test("a chat on SR2 names its harness, not CLI login nor the launcher's pool, and the tab under it (#63167, #66547)", async () => {

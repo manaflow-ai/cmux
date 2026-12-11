@@ -83,15 +83,16 @@ import {
   initialOf,
   leadRoute,
   menuSizeNames,
+  otherTabRoutes,
   runsOffers,
   searchGroups,
   symbolOf,
   twinRows,
   useAccountList,
+  useAccountPreviews,
   type QuickFamily,
   type QuickMenu,
   type QuickModel,
-  otherTabRoutes,
 } from "./quickModelMenuModel";
 import { RESIZE_HANDLE_PROPS } from "../../scrollers";
 import { ModelRowWindow } from "./ModelRowWindow";
@@ -457,6 +458,7 @@ function Columns({
   );
   const { families, current, effort, fast, auth, search, setup } = menu;
   const account = menu.ownModel ? undefined : menu.account;
+  const previews = useAccountPreviews(open, menu.ownModel ? undefined : menu.accountPreview);
 
   const [tab, setTab] = useState(families.current);
   const [query, setQuery] = useState("");
@@ -1507,6 +1509,11 @@ function Columns({
   const rawActiveAccount = showAccountsForOwner
     ? accounts.list?.accounts.find((choice) => choice.id === accounts.list?.active)
     : undefined;
+  // The launch account acpmux would start this harness on: a new chat's, or a harness browsed
+  // away from the chat's own, when the route list names none for it.
+  const preview =
+    owner && !(onChatTab && account?.sessionId) && !rawActiveAccount ? previews?.get(owner.id) : undefined;
+  const previewAccount = preview?.source === "route" ? preview : undefined;
   // No route bound on the chat's own harness: show the sign-in acpmux reports (SR2, subscription, API key), never a "CLI login" a launcher harness lacks (cmux#63167).
   // Only while the chat is known to be on its default: routes read with none bound (or none to read, a Cloud chat), and no account picked in this opening, whose agent has not reported yet.
   const onDefault = !account || (!!accounts.list && !accounts.list.active && !accounts.picked);
@@ -1536,7 +1543,11 @@ function Columns({
     (authAppliesToOwner && !!auth && canSessionLogin(auth.verdict));
   // No harness (empty Starred tab) or one this Mac lacks: no account to open.
   const avatarShown = !!owner && !owner.setUp;
-  const routeFace: Face | undefined = hasOtherRoutes && owner ? { id: owner.id, name: owner.name } : undefined;
+  const routeFace: Face | undefined =
+    owner && preview?.source !== "unavailable" && (hasOtherRoutes || preview?.source === "profile")
+      ? { id: owner.id, name: owner.name }
+      : undefined;
+  const fallbackName = preview?.source === "unavailable" ? t("picker.unavailable") : t("picker.harnessLogin");
   // An entry whose models run on no login of the harness's (the plan's included models) names that, never "CLI login".
   const planAccount = owner?.accountName;
   const healthDisconnected =
@@ -1710,6 +1721,10 @@ function Columns({
     ? accountLabels[activeAccount.id]?.trim() ||
       defaultAccountLabel(activeAccount.id, activeAccount.name, fallbackRouteEmail)
     : undefined;
+  // A launch account the user renamed shows that name, as a bound one does.
+  const previewLabel = previewAccount ? accountLabels[previewAccount.id]?.trim() || undefined : undefined;
+  // The launch account acpmux names but cannot start (a missing or refused route) says so, never "CLI login".
+  const previewFallback = preview?.source === "unavailable" ? fallbackName : login;
   const shortAccountBrand = addFamily === "claude" ? "Claude" : addFamily === "codex" ? "Codex" : ownerName;
   const emptyAccountLabel = shortAccountBrand ? `No ${shortAccountBrand} account` : t("picker.notSignedIn");
   const face: Face | undefined = planAccount
@@ -1720,11 +1735,13 @@ function Columns({
         ? activeGroupInfo.face
         : showAccountsForOwner && activeAccount
           ? faceOf({ ...activeAccount, name: fallbackActiveLabel ?? activeAccount.name }, login)
-          : builtinFace
-            ? builtinFace
-            : signIn
-              ? faceOf(undefined, signIn)
-              : (routeFace ?? faceOf(undefined, login));
+          : previewAccount
+            ? faceOf({ ...previewAccount, name: previewLabel ?? previewAccount.name }, login)
+            : builtinFace
+              ? builtinFace
+              : signIn
+                ? faceOf(undefined, signIn)
+                : (routeFace ?? faceOf(undefined, previewFallback));
   const faceName = planAccount
     ? planAccount
     : notConnected
@@ -1733,12 +1750,16 @@ function Columns({
         ? activeGroupInfo.name
         : showAccountsForOwner && activeAccount
           ? (fallbackActiveLabel ?? activeAccount.name)
-          : (customBuiltinLabel ?? builtinEmail ?? signIn ?? (hasOtherRoutes && owner ? owner.name : login));
+          : previewAccount
+            ? (previewLabel ?? previewAccount.name)
+            : (customBuiltinLabel ?? builtinEmail ?? signIn ?? routeFace?.name ?? previewFallback);
   const activeKind = activeGroupInfo
     ? activeGroupInfo.kind
     : showAccountsForOwner && activeAccount
       ? kindLabel(activeAccount.kind)
-      : undefined;
+      : previewAccount
+        ? kindLabel(previewAccount.kind)
+        : undefined;
   const fallbackEmailDiffers =
     !!fallbackRouteEmail && faceName.trim().toLowerCase() !== fallbackRouteEmail.trim().toLowerCase();
   const activeSub = planAccount
@@ -1749,16 +1770,22 @@ function Columns({
         ? fallbackEmailDiffers
           ? fallbackRouteEmail
           : activeKind
-        : customBuiltinLabel
-          ? (builtinEmail ?? signIn ?? "Default")
-          : builtinEmail
-            ? (signIn ?? undefined)
-            : hasOtherRoutes
-              ? undefined
-              : "Default";
+        : previewAccount
+          ? [t("picker.default"), activeKind].filter(Boolean).join(" · ")
+          : preview?.source === "profile"
+            ? t("picker.default")
+            : customBuiltinLabel
+              ? (builtinEmail ?? signIn ?? "Default")
+              : builtinEmail
+                ? (signIn ?? undefined)
+                : hasOtherRoutes
+                  ? undefined
+                  : "Default";
   const activeApiKey = activeGroupInfo
     ? activeGroupInfo.apiKey
-    : showAccountsForOwner && activeAccount?.kind === "direct-api-key";
+    : showAccountsForOwner && activeAccount
+      ? activeAccount.kind === "direct-api-key"
+      : previewAccount?.kind === "direct-api-key";
   const showFooterHarness =
     !!ownerName &&
     faceName !== emptyAccountLabel &&

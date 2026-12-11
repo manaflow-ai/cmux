@@ -14911,6 +14911,9 @@ export class AcpmuxDirectClient {
   async routes(sessionId?: string): Promise<unknown> {
     return this.request("_acpmux/route/list", sessionId ? { sessionId } : {});
   }
+  async routeAccountPreviews(): Promise<unknown> {
+    return this.request("_acpmux/route/list", { accountPreview: true });
+  }
   /// Chats' dot signatures (`session/signature`, cmux-wallpaper signature.rs): `{signatures: {<id>: Glyph}}`.
   /// Asked only while appearance.agentSignature is on (conversation/agentSignatureModel.ts), max 512 ids.
   async signatures(sessionIds: string[]): Promise<unknown> {

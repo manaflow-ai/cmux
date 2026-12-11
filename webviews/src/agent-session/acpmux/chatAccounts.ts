@@ -28,6 +28,10 @@ export type ChatAccount = {
   builtin?: boolean;
 };
 
+export type AccountPreview = ({ source: "route" } & ChatAccount) | { source: "profile" | "unavailable" };
+
+export type AccountPreviews = ReadonlyMap<string, AccountPreview>;
+
 /// A new local account, sent only through the native host.
 export type NewChatAccount = {
   id: string;
@@ -60,6 +64,8 @@ export type ChatAccountList = {
 /// this Mac's acpmux has them: acpmux refuses routes to Web and peer connections.
 export type ChatAccounts = {
   list(sessionId: string): Promise<ChatAccountList>;
+  /// The accounts a new chat can start on, keyed by exact local harness profile.
+  preview?(): Promise<AccountPreviews>;
   /// Lists routes and the active family/global binding for `family` without an active chat session
   /// (used on New Tab and non-started chats).
   listFamily?(family: string): Promise<ChatAccountList>;
@@ -105,6 +111,27 @@ export function signInName(source: string | undefined): string | undefined {
   // "No sign-in found" on a chat that works.
   if (!text || /^no sign-in/i.test(text) || LAUNCHER_SIGN_IN.test(text)) return undefined;
   return text.replace(/\s*\(.*\)\s*$/, "") || text;
+}
+
+/// An older daemon can answer the preview request with a regular route list.
+export function readAccountPreviews(reply: unknown): AccountPreviews {
+  const raw = (reply as { accountPreviews?: unknown } | null)?.accountPreviews;
+  const previews = new Map<string, AccountPreview>();
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return previews;
+  for (const [harness, value] of Object.entries(raw)) {
+    const entry = value as { source?: unknown; id?: unknown; name?: unknown; kind?: unknown } | null;
+    if (entry?.source === "profile" || entry?.source === "unavailable") {
+      previews.set(harness, { source: entry.source });
+    } else if (entry?.source === "route" && typeof entry.id === "string" && typeof entry.name === "string") {
+      previews.set(harness, {
+        source: "route",
+        id: entry.id,
+        name: entry.name,
+        ...(typeof entry.kind === "string" ? { kind: entry.kind } : {}),
+      });
+    }
+  }
+  return previews;
 }
 
 type RawRouteRow = {
