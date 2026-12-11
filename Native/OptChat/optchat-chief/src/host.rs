@@ -1796,12 +1796,9 @@ fn start(
                 }
             };
             let fallback = match (&follower, fallback) {
-                (Some(f), Some(fb)) => {
-                    Some(Arc::new(crate::compactor_follow::ClaudeOnlyFallback::new(
-                        f.clone(),
-                        fb,
-                    )) as Arc<dyn CompactModel>)
-                }
+                (Some(f), Some(fb)) => Some(Arc::new(
+                    crate::compactor_follow::ClaudeOnlyFallback::new(f.clone(), fb),
+                ) as Arc<dyn CompactModel>),
                 (_, fb) => fb,
             };
             (compact, fallback, text, Some(describer))
