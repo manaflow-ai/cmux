@@ -388,10 +388,10 @@ def local_terminals():
 
 
 def chat(action, **params):
-    # A chat this script found by its tab (chat_pane_of) is driven by that tab, never by a pane key that another tab
-    # or window can take over: debug.agent_pane answers the tab's own page wherever it shows now.
-    if params.get("pane") and not params.get("tab") and S.get("chat_tabs", {}).get(params["pane"]):
-        params = dict(params, tab=S["chat_tabs"][params["pane"]], pane=None)
+    # A chat this script found by its tab (chat_pane_of's handle `tab:<id>`) is driven by that tab, never by a pane key:
+    # another tab or window can take a pane over, and two daemons can give the same pane id.
+    if str(params.get("pane") or "").startswith("tab:") and not params.get("tab"):
+        params = dict(params, tab=params["pane"][4:], pane=None)
     result = rpc("debug.agent_pane", dict({k: v for k, v in params.items() if v is not None}, action=action), timeout=40)
     if isinstance(result, dict) and isinstance(result.get("result"), str):
         try:
@@ -402,7 +402,7 @@ def chat(action, **params):
 
 
 def chat_pane_of(opened, ws, before, exclude=()):
-    """The pane key debug.agent_pane knows for the chat newAgentChat opened, found by the chat's own tab: the tab is
+    """The handle (`tab:<id>`, which chat() drives by tab) of the chat newAgentChat opened, once its page answers: the tab is
     selected (`tab.focus`, as a person clicks it) and debug.agent_pane answers the pane of any window that shows it.
     Never an untargeted read: with two windows that takes the first window's focused pane, which can be another
     window's chat on this Mac (rs-int-6/7: "The folder ... no longer exists" from a chat on this Mac). `exclude` names
@@ -422,8 +422,7 @@ def chat_pane_of(opened, ws, before, exclude=()):
     pane = wait(found, "the agent view of the chat's tab", 120) if tab.get("id") else None
     note("the chat tab and its pane", opened_result=made, tab={k: tab.get(k) for k in ("id", "kind", "pane", "agent", "agent_session")},
          pane=pane, replies=replies[-3:], windows=len(rpc("debug.windows", {}).get("windows") or []) if pane is None else None)
-    S.setdefault("chat_tabs", {})[pane] = tab.get("id")
-    return pane, pane is not None
+    return (f"tab:{tab['id']}" if pane else None), pane is not None
 
 
 def trust_then_session(pane, seconds=60):
@@ -693,7 +692,7 @@ def chat_lane():
                     "the split's new pane", 30)
     opened = act("palette.newAgentChat", {"cwd": REMOTE_DIR, "harness": HARNESS}, target={"kind": "pane", "id": new_pane})
     pane, shown = chat_pane_of(opened, S["ws"], set(), exclude=set(S.get("other_chat_tabs") or ()))
-    S["chat_pane"], S["chat_tab"] = pane, (S.get("chat_tabs") or {}).get(pane)
+    S["chat_pane"], S["chat_tab"] = pane, (pane[4:] if pane else None)
     if not shown:
         raise RuntimeError("no pane shows the chat's agent view: debug.agent_pane cannot drive it")
     state = wait(lambda: (lambda s: s if s.get("connection") else None)(chat_state(pane)), "the chat page", 60) or {}
