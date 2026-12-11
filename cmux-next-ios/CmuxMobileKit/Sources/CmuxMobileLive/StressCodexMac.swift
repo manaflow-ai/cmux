@@ -28,6 +28,8 @@ public actor StressCodexMac {
         var result: JSONValue
         var afterAllow: Tail?
         var afterDecline: Tail?
+        /// Images the prompt sent (`user_message.images`; an event turn's: `StressCodexEvents`).
+        var promptImages: [JSONValue] = []
         var asks: Bool { afterAllow != nil }
     }
 
@@ -60,10 +62,14 @@ public actor StressCodexMac {
         var liveTurns = 0
         /// Turns in `records` (`turn_started`): the row's `turnCount`, as acpmux lists a chat.
         var turnsBegun = 0
+        /// The turn that runs now: a message steered in goes into it.
+        var runningTurnID: String?
+        /// The answers the last `_acpmux/permission_respond` carried (a question's).
+        var lastAnswers: JSONValue?
     }
 
     /// Whether opened chats run turns by themselves (`CMUX_MOBILE_STRESS_STREAM`).
-    public enum Stream: Sendable {
+    public enum Stream: Sendable, Equatable {
         /// As the stress fleet runs: a turn every 4 to 12 s in the last few chats opened.
         case normal
         /// No turn starts by itself (`0`).
@@ -85,6 +91,9 @@ public actor StressCodexMac {
         case fourK
         /// The same answer 2,000 characters at a time, one delta every 0.4 s (`4kburst`).
         case fourKBurst
+        /// One answer with one thing arriving in the middle of it, or one worst-case answer
+        /// (`StressCodexEvents.eventTurn`: `perm`, `question`, `steer`, `subagent`, `fail`, `image`, `big200k`, ...).
+        case event(String)
 
         public init(environment value: String?) {
             switch value {
@@ -147,6 +156,8 @@ public actor StressCodexMac {
     private var outbox: AsyncStream<Data>.Continuation?
     private var rng = StressRandom(seed: 7)
     private var turnCount = 0
+    /// Event turns built so far (`Stream.event`): each names its own subagent and image.
+    private var eventSerial = 0
     /// Bumped by each seed: a turn of the last seed's chats stops writing.
     private var generation = 0
     /// Chats that run turns by themselves: the last few opened.
@@ -273,6 +284,15 @@ public actor StressCodexMac {
             guard sessions[sessionID] != nil else { return fail(id, "no session \(sessionID)") }
             let text = (params["prompt"]?.arrayValue ?? []).compactMap { $0["text"]?.stringValue }.joined(separator: "\n")
             let promptID = params["_meta"]?["acpmux"]?["promptId"]?.stringValue ?? UUID().uuidString.lowercased()
+            // A message steered into the running turn: a second `user_message` of that turn, where it went in.
+            if params["_meta"]?["acpmux"]?["steer"] == .bool(true), sessions[sessionID]?.turn != nil,
+               let running = sessions[sessionID]?.runningTurnID {
+                append(sessionID, "mux", "user_message", .object([
+                    "turnId": .string(running), "promptId": .string(promptID), "steer": .bool(true), "text": .string(text),
+                ]))
+                reply(id, .object(["stopReason": .string("end_turn")]))
+                return
+            }
             sessions[sessionID]?.queue.append((text, promptID, id ?? .null))
             startNext(sessionID)
         case "session/cancel":
@@ -285,8 +305,16 @@ public actor StressCodexMac {
                 return fail(id, "no open permission request \(permissionID ?? "")")
             }
             sessions[sessionID]?.ask = nil
+            sessions[sessionID]?.lastAnswers = params["answers"]
             ask.answer.resume(returning: params["optionId"]?.stringValue)
             reply(id, .object([:]))
+        case "_acpmux/attachment":
+            // An event turn's prompt image, late (`StressCodexEvents.imageDelayMs`): the row is on screen first.
+            guard let data = Self.eventImage(params["id"]?.stringValue ?? "") else { return reply(id, .object([:])) }
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(Self.imageDelayMs))
+                await self?.reply(id, .object(["data": .string(data)]))
+            }
         default:
             reply(id, .object([:]))
         }
@@ -390,6 +418,13 @@ public actor StressCodexMac {
             start(turn, text: turn.prompt, promptID: nil, reply: nil, in: sessionID)
             return
         }
+        if case .event(let kind) = stream {
+            eventSerial += 1
+            let asking = turns.first { $0.asks && $0.afterAllow?.result["status"]?.stringValue == "completed" } ?? turns.first(where: \.asks)
+            let turn = Self.eventTurn(kind, serial: eventSerial, asking: asking)
+            start(turn, text: turn.prompt, promptID: nil, reply: nil, in: sessionID)
+            return
+        }
         let pool = stream == .continuous ? turns.filter { !$0.asks } : turns
         guard !pool.isEmpty else { return }
         let turn = pool[rng.below(pool.count)]
@@ -437,9 +472,10 @@ public actor StressCodexMac {
         let cwd = session.cwd
         let generation = self.generation
         sessions[sessionID]?.lastPrompt = text
-        append(sessionID, "mux", "user_message", .object([
-            "turnId": .string(turnID), "text": .string(text), "promptId": .string(promptID),
-        ]))
+        sessions[sessionID]?.runningTurnID = turnID
+        var prompt: [String: JSONValue] = ["turnId": .string(turnID), "text": .string(text), "promptId": .string(promptID)]
+        if !turn.promptImages.isEmpty { prompt["images"] = .array(turn.promptImages) }
+        append(sessionID, "mux", "user_message", .object(prompt))
         append(sessionID, "mux", "turn_started", .object(["turnId": .string(turnID)]))
         await setStatus(sessionID, "running", kind: "turn_started")
         var result = turn.result
@@ -483,9 +519,13 @@ public actor StressCodexMac {
                 }
                 var after = localize(after, tag: tag, cwd: cwd, sessionID: sessionID)
                 if after["kind"]?.stringValue == "permission_decision" {
+                    var outcome: [String: JSONValue] = ["outcome": .string("selected"), "optionId": .string(option)]
+                    // A question's answers, as acpmux puts them into the tool's input.
+                    if let answers = sessions[sessionID]?.lastAnswers {
+                        outcome["_meta"] = .object(["updatedInput": .object(["answers": answers])])
+                    }
                     after = .object(["dir": .string("mux"), "kind": .string("permission_decision"), "msg": .object([
-                        "permissionId": .string(permissionID),
-                        "outcome": .object(["outcome": .string("selected"), "optionId": .string(option)]),
+                        "permissionId": .string(permissionID), "outcome": .object(outcome),
                     ])])
                 }
                 append(sessionID, after)
@@ -502,6 +542,8 @@ public actor StressCodexMac {
         sessions[sessionID]?.lastTurn = .object(last)
         sessions[sessionID]?.turn = nil
         sessions[sessionID]?.ask = nil
+        sessions[sessionID]?.runningTurnID = nil
+        sessions[sessionID]?.lastAnswers = nil
         await setStatus(sessionID, "idle", kind: "turn_result")
         if let replyID, replyID != .null {
             reply(replyID, .object(["stopReason": .string(cancelled ? "cancelled" : "end_turn")]))
@@ -948,7 +990,8 @@ public enum StressCodexLink {
             let giant = note.userInfo?["giant"] as? Bool ?? false
             let fourK = note.userInfo?["fourk"] as? Bool ?? false
             let burst = note.userInfo?["burst"] as? Bool ?? false
-            let kind: StressCodexMac.Stream = fourK ? (burst ? .fourKBurst : .fourK) : giant ? .giant : long ? .long : .continuous
+            let event = note.userInfo?["event"] as? String
+            let kind: StressCodexMac.Stream = event.map { .event($0) } ?? (fourK ? (burst ? .fourKBurst : .fourK) : giant ? .giant : long ? .long : .continuous)
             Task { @MainActor in await StressCodexLink.mac?.setStream(on ? kind : .off) }
         }
         makeMac = {

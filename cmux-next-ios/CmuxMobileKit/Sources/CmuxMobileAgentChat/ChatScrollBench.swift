@@ -1,5 +1,6 @@
 // DEBUG and Demo builds only (compiled out of Release): the agent chat transcript's scroll bench.
 #if DEBUG && os(iOS)
+import CmuxAgentQuestion
 import Darwin
 import Foundation
 import QuartzCore
@@ -58,6 +59,16 @@ import UIKit
 /// `textsize` changes the chat's text size and back, and `width` turns the window to landscape and
 /// back, each following, two screens above and far above: `watch` is the reader's first row.
 ///
+/// The `ev…` passes are one thing arriving in the middle of a streaming answer (`StressCodexMac.eventTurn`), once
+/// under a reader who follows and once under one half a screen above: `evperm` (an approval asked and allowed),
+/// `evquestion` (a question asked and answered), `evsteer` (a message steered in), `evsubagent` (a subagent that
+/// starts, works and ends), `evstop` (Stop), `evfail` (retries, then a failed turn), `evfind` (Find in Chat opened,
+/// stepped and closed) and `evimage` (a prompt's image that loads two seconds late). Each phase's `event` says
+/// when the thing came, `watch` how far the reader's first row moved, `follow` whether the newest row left its pin.
+/// The `worst…` passes are the chat's worst cases, each ending in a memory warning under a reader above the
+/// newest row: `worstlong` (a long chat: a minute's drag through its pages, a jump to each end, a seek to the
+/// middle), `worstbig200k`, `worstcode5k`, `worsttable60`, `worstedits40` (one giant block or forty edit cards in
+/// one answer), `worstfast` (2,000 characters a second for two minutes) and `worstflings` (four flings up and back).
 /// `sendturn` is a person's own turns, sent from the composer as the send button sends them (a draft put in
 /// the field, then sent; the stress Mac answers `bench:N` with its recorded turn N, `CMUX_MOBILE_CHAT_BENCH_TURNS`
 /// lists them, `4,10,5` by default): each `turn-N` phase runs from the send to a second and a half after the
@@ -234,6 +245,12 @@ final class ChatScrollBench: NSObject {
         case zoom(step: Int)
         /// The window turns to landscape, or back.
         case rotate(landscape: Bool)
+        /// The stress Mac streams one event turn of this kind (`StressCodexMac.Stream.event`): waits for it to start.
+        case streamEvent(String)
+        /// Nothing moves the offset until `what` holds, and for `tail` seconds after it (or the step's time is up).
+        case until(Await, tail: Double)
+        /// One thing done through the chat's own entry points at the step's first frame; then nothing moves the offset.
+        case act(Act)
         /// A draft goes into the composer's field (the `sendturn` pass).
         case compose(String)
         /// The draft is sent as the send button sends it; the step runs until the turn it started has ended
@@ -246,6 +263,30 @@ final class ChatScrollBench: NSObject {
         /// `kindTaps` taps or the step's time is up: reading up the chat (the steps under each
         /// "Worked for" line as it opens), or (`stream`) following a turn that streams.
         case tapKinds(stream: Bool)
+    }
+
+    /// What an `until` step waits for.
+    private enum Await {
+        /// An approval is asked, or a question.
+        case ask, question
+        /// No turn runs.
+        case idle
+        /// Nothing: the step runs its whole time.
+        case never
+        /// The newest subagent runs, or has ended.
+        case subagent(running: Bool)
+    }
+
+    /// What an `act` step does.
+    private enum Act {
+        /// Allow on the approval asked; the first option of each of the question's items.
+        case allow, answer
+        /// A message steered into the running turn; Stop.
+        case steer, stop
+        /// Find in Chat: opened on a query, the next match, the one before, Done.
+        case findOpen(String), findNext, findPrevious, findClose
+        /// The system's memory warning.
+        case memoryWarning
     }
 
     /// Every frame of a `sendTurn` step (`trace` in its line).
@@ -418,6 +459,11 @@ final class ChatScrollBench: NSObject {
         var followOver = 0, followOverWorst = 0.0, chaseLate = 0, chaseStepWorst = 0.0, endRoomMax = 0.0
         var followOvers: [[String: Any]] = []
         var pinTrace: [Int] = [], moveTrace: [Int] = []
+        /// An `until` step: when what it waited for came (ms into the step; nil: it never did). An `act`: what it did.
+        var eventAtMs: Double?
+        var eventDid = ""
+        /// The pictures of text kept (`chat.textPictureMB`) at their most in the step.
+        var pictureMaxMB = 0.0
         /// The streaming answer's size in the store (UTF-8 bytes) when the step began, and the
         /// time on the wall then (`ChatFrameSampler` reads the step's samples by it).
         var bytesStart = 0
@@ -623,6 +669,7 @@ final class ChatScrollBench: NSObject {
     @objc private func perfGauge(_ note: Notification) {
         guard let name = note.userInfo?["name"] as? String, let value = note.userInfo?["value"] as? Double else { return }
         gauges[name] = value
+        if name == "chat.textPictureMB" { stats.pictureMaxMB = max(stats.pictureMaxMB, value) }
     }
 
     /// What the main thread did from the last tick's end to now goes to the step's `after` numbers:
@@ -1224,6 +1271,120 @@ final class ChatScrollBench: NSObject {
                 steps.append(Step(pass: name, name: "streamOff", drive: .stream(on: false), seconds: 0.2, quiet: true))
                 continue
             }
+            if name.hasPrefix("ev") {
+                // One thing arrives in the middle of a streaming answer: under a reader who follows the
+                // newest row, and under one half a screen above it.
+                let kind = String(name.dropFirst(2))
+                for place in ["Following", "Above"] {
+                    let above = place == "Above"
+                    func step(_ label: String, _ drive: Drive, _ seconds: Double) -> Step { Step(pass: name, name: label + place, drive: drive, seconds: seconds) }
+                    let goUp = [quiet("dragUpHalf", .drag(velocity: -0.5 * screen / 0.4), 0.4), quiet("rest", .rest, 0.3)]
+                    steps += toNewest
+                    if kind == "find" {
+                        steps.append(quiet("streamOn", .stream(on: true), 20))
+                        steps += toNewest
+                        if above { steps += goUp }
+                        steps += [
+                            step("streamBefore", .until(.never, tail: 0), 1.5),
+                            step("findOpened", .act(.findOpen("the")), 2.5), step("findNext1", .act(.findNext), 1.2),
+                            step("findNext2", .act(.findNext), 1.2), step("findPrevious", .act(.findPrevious), 1.2),
+                            step("findClosed", .act(.findClose), 2),
+                            quiet("streamOff", .stream(on: false), 0.2), quiet("turnEnds", .until(.idle, tail: 0.5), 40),
+                        ]
+                        continue
+                    }
+                    steps.append(quiet("eventOn", .streamEvent(kind), 20))
+                    // The prompt's image stays on screen for the reader above: a third of a screen up.
+                    if above { steps += kind == "image" ? [quiet("dragUpThird", .drag(velocity: -0.3 * screen / 0.4), 0.4)] : goUp }
+                    switch kind {
+                    case "perm":
+                        steps += [step("permArrives", .until(.ask, tail: 1.5), 14), step("permAllowed", .act(.allow), 3)]
+                    case "question":
+                        steps += [step("questionArrives", .until(.question, tail: 1.5), 14), step("questionAnswered", .act(.answer), 3)]
+                    case "steer":
+                        steps += [step("streamBefore", .until(.never, tail: 0), 1.5), step("steerSent", .act(.steer), 3), quiet("stop", .act(.stop), 0.3)]
+                    case "stop":
+                        steps += [step("streamBefore", .until(.never, tail: 0), 1.5), step("stopped", .act(.stop), 3)]
+                    case "fail":
+                        steps.append(step("retriesAndFails", .until(.idle, tail: 2), 16))
+                    case "subagent":
+                        steps += [step("subagentStarts", .until(.subagent(running: true), tail: 1.5), 14),
+                                  step("subagentEnds", .until(.subagent(running: false), tail: 1.5), 14)]
+                    default:
+                        // `image`: the bytes come two seconds after the row asks for them.
+                        steps.append(step("imageLoads", .until(.never, tail: 0), 4.5))
+                        steps.append(quiet("stop", .act(.stop), 0.3))
+                    }
+                    // The turn's end: its work folds into "Worked for Ns" under the same reader.
+                    steps.append(step("turnEnds", .until(.idle, tail: 1.5), 40))
+                }
+                continue
+            }
+            if name.hasPrefix("worst") {
+                let kind = String(name.dropFirst(5))
+                func step(_ label: String, _ drive: Drive, _ seconds: Double) -> Step { Step(pass: name, name: label, drive: drive, seconds: seconds) }
+                // The warning comes under a reader two screens above the newest row; then the chat is left at rest.
+                let warned = [quiet("dragUpTwoScreens", .drag(velocity: -2 * screen / 0.8), 0.8), quiet("rest", .rest, 0.6),
+                              step("memoryWarning", .act(.memoryWarning), 1), step("restAfterWarning", .rest, 4)] + toNewest
+                switch kind {
+                case "long":
+                    steps += [
+                        step("restAfterOpen", .rest, 2),
+                        step("dragUpThroughPages", .drag(velocity: -2 * screen), 60),
+                        step("restAfterDrag", .rest, 10),
+                        step("jumpToTop", .jump(toTop: true), 30), step("restAtTop", .rest, 12),
+                        step("jumpToBottom", .jump(toTop: false), 8), step("restAtBottom", .rest, 2),
+                        step("seekToMiddle", .knob(place: 0.5), 20), step("restAtMiddle", .rest, 10),
+                        step("memoryWarning", .act(.memoryWarning), 1), step("restAfterWarning", .rest, 4),
+                    ] + toNewest + [step("restEnd", .rest, 10)]
+                case "top":
+                    // A memory warning under a reader at the chat's first turns, with every page the jump to
+                    // the top read still in memory.
+                    steps += [
+                        step("restAfterOpen", .rest, 2),
+                        step("jumpToTop", .jump(toTop: true), 30), step("restAtTop", .rest, 12),
+                        step("memoryWarningAtTop", .act(.memoryWarning), 1), step("restAfterWarningAtTop", .rest, 6),
+                    ] + toNewest + [step("restEnd", .rest, 10)]
+                case "seek":
+                    // The indicator's seek alone (run with `CMUX_MOBILE_CHAT_INDICATOR=length`: the default
+                    // indicator has no place outside the turns the list holds).
+                    steps += [
+                        step("restAfterOpen", .rest, 2),
+                        step("seekToMiddle", .knob(place: 0.5), 20), step("restAtMiddle", .rest, 10),
+                        step("memoryWarning", .act(.memoryWarning), 1), step("restAfterWarning", .rest, 4),
+                        step("jumpToBottom", .jump(toTop: false), 8), step("restEnd", .rest, 10),
+                    ]
+                case "fast":
+                    steps += toNewest
+                    steps += [
+                        quiet("eventOn", .streamEvent("fast120"), 20),
+                        step("followFast1", .rest, 30), step("followFast2", .rest, 30),
+                        quiet("dragUpTwoScreens", .drag(velocity: -2 * screen / 0.8), 0.8),
+                        step("aboveFast1", .rest, 25), step("memoryWarning", .act(.memoryWarning), 1),
+                        step("aboveFast2", .until(.idle, tail: 2), 60),
+                    ] + toNewest + [step("restEnd", .rest, 10)]
+                case "flings":
+                    steps += toNewest
+                    steps.append(step("restBefore", .rest, 2))
+                    for n in 1...4 {
+                        steps += [step("flingUp\(n)", .fling(velocity: -speed), 3), step("flingDown\(n)", .fling(velocity: speed), 3)]
+                    }
+                    steps.append(step("restAfterFlings", .rest, 3))
+                    steps += warned + [step("restEnd", .rest, 10)]
+                default:
+                    // One answer with a giant block (`big200k`, `code5k`, `table60`) or forty edit cards (`edits40`).
+                    steps += toNewest
+                    steps += [
+                        quiet("eventOn", .streamEvent(kind), 20),
+                        step("followGiant", .until(.idle, tail: 2), 90),
+                        step("dragUpThroughIt", .drag(velocity: -2 * screen), 6),
+                        step("flingDownToBottom", .flingToEdge(up: false), edgeSeconds),
+                        step("restAfter", .rest, 3),
+                    ]
+                    steps += warned + [step("restEnd", .rest, 10)]
+                }
+                continue
+            }
             let streams = name == "stream"
             if streams { steps.append(Step(pass: name, name: "streamOn", drive: .stream(on: true), seconds: 20, quiet: true)) }
             if index > 0 || streams {
@@ -1461,7 +1622,10 @@ final class ChatScrollBench: NSObject {
         // with nothing asking for it: the follow took them there.
         var watchesGrab = false
         switch step.drive {
-        case .rest, .restAtTop, .flingToEdge(up: true): watchesGrab = true
+        case .rest, .restAtTop, .flingToEdge(up: true), .until: watchesGrab = true
+        // A message sent is the reader's own way to the newest row: every other act is watched.
+        case .act(let act):
+            if case .steer = act {} else { watchesGrab = true }
         default: break
         }
         if watchesGrab, stepFrames > 0, surface.following, !lastFollowing, lastFromBottom > 80, !list.endsBeforeNewest {
@@ -1707,6 +1871,73 @@ final class ChatScrollBench: NSObject {
                 if Self.answerBytes(store) >= marks[index] { done = true }
             } else if stepFrames > 60 {
                 done = true
+            }
+        case .streamEvent(let kind):
+            checksAnchors = false
+            if stepFrames == 0 {
+                NotificationCenter.default.post(name: Self.streamNotification, object: nil, userInfo: ["on": true, "event": kind])
+            }
+            if store.isRunning, store.turns.last?.prompt.hasPrefix("bench: ") == true {
+                // The one turn is under way: no turn follows it.
+                NotificationCenter.default.post(name: Self.streamNotification, object: nil, userInfo: ["on": false])
+                done = true
+            }
+        case .until(let what, let tail):
+            if stepFrames == 0 { watchReader(rows, offset: offset, bandTop: bandTop, following: surface.following) }
+            if stats.eventAtMs == nil {
+                let met: Bool = switch what {
+                case .ask: store.pendingPermission != nil
+                case .question: store.pendingQuestion != nil
+                case .idle: !store.isRunning
+                case .never: false
+                case .subagent(let running): store.subagents.last.map { ($0.state == .running) == running } ?? false
+                }
+                if met { stats.eventAtMs = elapsed * 1000 }
+            }
+            if let at = stats.eventAtMs, elapsed * 1000 >= at + tail * 1000 { done = true }
+        case .act(let act):
+            if stepFrames == 0 {
+                watchReader(rows, offset: offset, bandTop: bandTop, following: surface.following)
+                switch act {
+                case .allow:
+                    if let asked = store.pendingPermission?.request, let option = asked.options.first(where: \.isAllow) {
+                        store.respond(to: asked, option: option)
+                        stats.eventDid = "allowed"
+                    } else {
+                        stats.eventDid = "no approval asked"
+                    }
+                case .answer:
+                    if let question = store.pendingQuestion {
+                        var picked: [String: AgentQuestionAnswer.Selection] = [:]
+                        for item in question.items { picked[item.id] = .init(optionIDs: item.options.first.map { [$0.id] } ?? []) }
+                        store.answer(question, with: AgentQuestionAnswer(selections: picked))
+                        stats.eventDid = "answered \(question.items.count)"
+                    } else {
+                        stats.eventDid = "no question asked"
+                    }
+                case .steer:
+                    stats.eventDid = store.isRunning ? "steered" : "sent with no turn running"
+                    store.send(prompt: "Also keep the old timer for the relays, and say which file owns the backoff.", steer: true)
+                case .stop:
+                    stats.eventDid = store.isRunning ? "stopped" : "no turn running"
+                    store.cancel()
+                case .findOpen(let query):
+                    surface.openFind()
+                    surface.find?.query = query
+                    stats.eventDid = "find " + query
+                case .findNext:
+                    surface.find?.next()
+                    stats.eventDid = surface.find?.countText ?? "find closed"
+                case .findPrevious:
+                    surface.find?.previous()
+                    stats.eventDid = surface.find?.countText ?? "find closed"
+                case .findClose:
+                    stats.eventDid = "closed at " + (surface.find?.countText ?? "none")
+                    surface.closeFind()
+                case .memoryWarning:
+                    stats.eventDid = "warned"
+                    NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: UIApplication.shared)
+                }
             }
         case .streamLong:
             checksAnchors = false
@@ -2177,6 +2408,13 @@ final class ChatScrollBench: NSObject {
         watched.find = lastFind
         lastFind = ""
         watch = watched
+    }
+
+    /// The reader's own row (the first that starts under the header) is watched through the step, when the
+    /// chat does not follow: where it goes is what the reader sees move.
+    private func watchReader(_ rows: [VisibleRow], offset: CGFloat, bandTop: CGFloat, following: Bool) {
+        guard !following, let reader = rows.filter({ $0.frame.minY - offset >= bandTop - 0.5 }).min(by: { $0.frame.minY < $1.frame.minY }) else { return }
+        beginWatch(reader, among: rows, offset: offset, base: bandTop, kind: "reader", following: following)
     }
 
     /// One frame of the watched row: its place as laid out and as drawn against where it began, the
@@ -2700,8 +2938,22 @@ final class ChatScrollBench: NSObject {
         line["upS"] = [num(stats.upStart, 3), num(ProcessInfo.processInfo.systemUptime, 3)]
         var watches = false
         switch step.drive {
-        case .toggle, .showAll, .zoom, .rotate: watches = true
+        case .toggle, .showAll, .zoom, .rotate, .until, .act: watches = true
         default: break
+        }
+        if pass.hasPrefix("ev") || pass.hasPrefix("worst") {
+            var event: [String: Any] = ["met": stats.eventAtMs != nil, "following0": watch?.following0 ?? true,
+                                        "following1": port.surface?.following ?? false,
+                                        "bytes": Self.answerBytes(store) - stats.bytesStart, "running": store.isRunning,
+                                        "pictureMaxMB": num(stats.pictureMaxMB, 1), "subagents": store.subagents.count,
+                                        "lastStatus": store.turns.last.map { String(describing: $0.status) } ?? ""]
+            if let at = stats.eventAtMs { event["atMs"] = num(at, 0) }
+            if !stats.eventDid.isEmpty { event["did"] = stats.eventDid }
+            line["event"] = event
+            if ChatShiftRecorder.keepsNotes {
+                line["notes"] = ChatShiftRecorder.noteLog
+                ChatShiftRecorder.noteLog = []
+            }
         }
         if watches {
             var seen: [String: Any] = ["kind": "none"]

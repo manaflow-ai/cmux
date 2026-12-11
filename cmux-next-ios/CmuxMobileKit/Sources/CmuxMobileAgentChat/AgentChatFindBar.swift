@@ -58,8 +58,18 @@ struct AgentChatFindBar: View {
         .glassEffect(.regular, in: .capsule)
         .padding(.horizontal, 12)
         .onAppear { focused = surface.findFieldFocused }
-        .onChange(of: surface.findFieldFocused) { _, wanted in if wanted != focused { focused = wanted } }
-        .onChange(of: focused) { _, now in surface.findFieldFocused = now }
+        .onChange(of: surface.findFieldFocused) { _, wanted in
+            if wanted != focused {
+                focused = wanted
+            } else if !wanted {
+                // Done with a field that had no keyboard: nothing to wait for.
+                surface.findFieldResigned()
+            }
+        }
+        .onChange(of: focused) { _, now in
+            surface.findFieldFocused = now
+            if !now { surface.findFieldResigned() }
+        }
         .onChange(of: find.query) { find.search(Array(store.shownTurns)) }
         .onChange(of: find.step) { surface.revealFindMatch() }
         // Output that arrives while the bar is up is searched too, streamed text included (a

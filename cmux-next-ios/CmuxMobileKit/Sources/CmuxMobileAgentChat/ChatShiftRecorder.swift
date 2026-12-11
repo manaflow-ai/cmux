@@ -90,6 +90,42 @@ final class ChatShiftRecorder {
 
     /// Something the list or its controller did that can move rows: kept for a moment and sent with
     /// a shift that follows. `readerAsked`: a jump, a seek, a find, which is not a shift.
+    /// `CMUX_MOBILE_CHAT_BENCH_NOTES=1`: every note is kept with its time, and the scroll bench puts the
+    /// last 500 of a phase in its line (`notes`): what the list and the controller did, in order.
+    static let keepsNotes = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_NOTES"] == "1"
+    static var noteLog: [String] = []
+
+    /// The Swift and UIKit calls above the caller, innermost first, as short names (`keepsNotes`).
+    static func callers() -> String {
+        Thread.callStackSymbols.dropFirst(2).prefix(30).compactMap { line -> String? in
+            let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+            guard parts.count > 3 else { return nil }
+            let symbol = String(parts[3])
+            guard symbol.hasPrefix("$s") else { return parts[3..<min(parts.count - 2, 5)].joined(separator: " ") }
+            var names: [String] = []
+            var at = symbol.startIndex
+            while at < symbol.endIndex {
+                guard symbol[at].isNumber else {
+                    at = symbol.index(after: at)
+                    continue
+                }
+                var end = at
+                var count = 0
+                while end < symbol.endIndex, let digit = symbol[end].wholeNumberValue {
+                    count = count * 10 + digit
+                    end = symbol.index(after: end)
+                }
+                if count >= 4, let last = symbol.index(end, offsetBy: count, limitedBy: symbol.endIndex) {
+                    names.append(String(symbol[end..<last]))
+                    at = last
+                } else {
+                    at = end
+                }
+            }
+            return names.dropFirst().prefix(3).joined(separator: ".")
+        }.joined(separator: " < ")
+    }
+
     static func cause(_ text: @autoclosure () -> String, readerAsked: Bool = false) {
         guard let current else { return }
         current.note(text(), readerAsked: readerAsked)
@@ -231,6 +267,10 @@ final class ChatShiftRecorder {
         let now = CACurrentMediaTime()
         if readerAsked { askedUntil = now + 0.6 }
         causes.append((now, String(text.prefix(48))))
+        if Self.keepsNotes, text != "reload +0 c1 held0" {
+            Self.noteLog.append(String(format: "%.0f ", (now * 1000).truncatingRemainder(dividingBy: 1_000_000)) + text)
+            if Self.noteLog.count > 500 { Self.noteLog.removeFirst(100) }
+        }
         if causes.count > 16 { causes.removeFirst(causes.count - 16) }
     }
 

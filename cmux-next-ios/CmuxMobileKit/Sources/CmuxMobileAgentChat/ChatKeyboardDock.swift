@@ -1019,7 +1019,13 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         let sinceLastTick = dt
         if ChatTranscriptList.followsByFrame { dt = min(dt, max(link.targetTimestamp - link.timestamp, 1.0 / 120)) }
         chaseTime = link.targetTimestamp
-        let target = bottomOffset.y
+        // `chat.foldLand` at `rise`: toward the newest row by the list's height now. A reload earlier in
+        // this frame (a turn's work folding into "Worked for" at its end) has already moved the offset
+        // with its rows; by the height of the transcript's last layout pass the offset then looked most
+        // of a screen short of the newest row, the excess over `maxLagShare` went at once, and the
+        // pass that followed landed the rest (the scroll bench, 2026-12-11: 106 to 222 pt in one frame).
+        let target = ChatEventSwitches.foldRises
+            ? max(-pinnedTop, list.layout.liveContentHeight + pinnedBottom - view.bounds.height) : bottomOffset.y
         // `devswitch.chat.followSteps` at `frame` or `even`: no part of the way is moved at once, and a
         // frame's step is bounded. Rows more than `ChatFollowChase.maxLagShare` of the screen under the
         // stack (a 2,000-character delta, a block of rows in one reload) had the excess cut in their
@@ -1381,6 +1387,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// (I36, agent tab, 16e and 17 Pro).
     private var externalStackRests: Bool {
         guard !surface.composerFocused, !keyboardUp, CACurrentMediaTime() >= keyboardSettlesAt else { return false }
+        // `chat.findClose` at `resign`: Find's field has the keyboard as the composer's would. The
+        // stack's place read then is on the keyboard, not at rest: kept as the rest, the transcript
+        // stayed up there while the keyboard went down and came back in one frame once it had.
+        if ChatEventSwitches.findResignsFirst, surface.findFieldFocused || surface.findClosing { return false }
         if !Self.layoutGuideStalls, view.keyboardLayoutGuide.layoutFrame.minY < view.bounds.maxY - 1 { return false }
         if let drawn = surface.drawnStackHeight, let height = surface.stackHeight, abs(drawn - height) >= 0.5 { return false }
         return true

@@ -720,6 +720,7 @@ final class ChatTranscriptCollectionView: UICollectionView {
         #if DEBUG
         laidOut?()
         openLaidOut?()
+        watchPage()
         #endif
     }
 
@@ -773,6 +774,19 @@ final class ChatTranscriptCollectionView: UICollectionView {
 
     /// An animated scroll is starting and where it ends (`ChatTranscriptList.picturesToward`).
     var animatedTarget: ((CGFloat) -> Void)?
+
+    /// A bench run that keeps notes (`ChatShiftRecorder.keepsNotes`): who moved the page by more than a snap.
+    private var pageWatch: NSKeyValueObservation?
+
+    func watchPage() {
+        guard ChatShiftRecorder.keepsNotes, pageWatch == nil else { return }
+        pageWatch = observe(\.contentOffset, options: [.old, .new]) { _, change in
+            guard let old = change.oldValue?.y, let new = change.newValue?.y, abs(new - old) > 40 else { return }
+            MainActor.assumeIsolated {
+                ChatShiftRecorder.cause(String(format: "page %.0f>%.0f by ", Double(old), Double(new)) + ChatShiftRecorder.callers())
+            }
+        }
+    }
 
     override func setContentOffset(_ contentOffset: CGPoint, animated: Bool) {
         if animated { animatedTarget?(contentOffset.y) }

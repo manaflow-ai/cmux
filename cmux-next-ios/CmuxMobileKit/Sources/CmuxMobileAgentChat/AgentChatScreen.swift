@@ -249,8 +249,27 @@ public final class AgentChatSurface {
 
     /// Done: the bar closes and the marks go.
     public func closeFind() {
+        // `chat.findClose` at `resign`: the field gives the keyboard up while it is still in the
+        // window, so the keyboard goes down on its own animation and the transcript rides it; the
+        // bar leaves once the field has let go (`findFieldResigned`).
+        if ChatEventSwitches.findResignsFirst, find != nil, findFieldFocused {
+            findClosing = true
+            findFieldFocused = false
+            return
+        }
+        findClosing = false
         find = nil
         findFieldFocused = false
+    }
+
+    /// Done was pressed with the keyboard up and the bar waits for its field to let go of it.
+    var findClosing = false
+
+    /// The find bar's field no longer has the keyboard (`AgentChatFindBar`).
+    func findFieldResigned() {
+        guard findClosing else { return }
+        findClosing = false
+        find = nil
     }
 
     /// Scrolls the transcript to the find bar's current match: the top of the rendered block
@@ -1305,9 +1324,13 @@ struct SentAttachments: View {
         .task(id: picture?.id) {
             guard let picture else { return }
             var data = picture.data ?? fetched[picture.id]
+            let asked = CACurrentMediaTime()
             if data == nil, let loaded = await loader.load(picture) {
                 fetched[picture.id] = loaded
                 data = loaded
+                // An image that came after its row was on screen, and how long after (DEBUG counters).
+                ChatPerfSignal.count("chat.imageFetched")
+                ChatPerfSignal.count("chat.imageFetchMs", (CACurrentMediaTime() - asked) * 1000)
             }
             guard let data, decoded[picture.id] == nil else { return }
             if let image = await thumbnails.decode(picture, data: data, side: side) { decoded[picture.id] = image }
