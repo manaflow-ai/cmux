@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48857875806",
+  "recorded_at": "2026-12-11T19:37:49Z",
+  "reason": "cmux-tui e1775e3c9ac6 changes the image's cmux-tui (pinned cca120a4a108)",
+  "dry_run": false,
+  "cmux_tui": "e1775e3c9ac6a4fb82facfaafe9f33a524250335",
+  "fixes": [
+    {
+      "sha": "412070b89bb5e822e947dfec2e60bfa1dcd6c654",
+      "mergedAt": "2026-12-11T18:22:02Z",
+      "subject": "screen-share-vs: the app-viewer leg looks for NEXT's socket in its own state folder first (#80669)"
+    },
+    {
+      "sha": "fb6529862a49ea0067b51b4305708cb56d43a15c",
+      "mergedAt": "2026-12-11T18:09:58Z",
+      "subject": "acpmux: hook providers, served to every chat on its own stream (no process per hook call) (#75638)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T19:37:49Z",
+    "snapshot_id": "sh-d01ac128acdd4a768489b8cc6a50d572",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48857875806): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "b5713ee9b9440664610a4c82d53e9883b468373c",
+    "image": "cloud-native-auto-e1775e3c-48857875806-1",
+    "revision": "ci-48857875806-1",
+    "at": "2026-12-11T19:37:49Z"
+  },
+  "rolled_back": false
+}
