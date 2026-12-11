@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.91"
 license = "GPL-3.0-or-later"
 publish = false
-description = "The one Rust static library the cmux macOS app links: the C ABIs of the remote desktop core, the sidebar layout reducer, the palette ranker, cmux-motion, the agent pane policy, the action catalog, the daemon connection rules, the daemon launch rules, the staged-update pre-warm record, the app health model, the launch images, the pane pictures schedule, the chat markdown parser, the Screenshots pane rules, the cmux SDK daemon client, the agent list client, the Chrome cookie sync, live wallpapers, the background ready copy's decisions, the screen stream's protocol and policy and a bare launch's held message box"
+description = "The one Rust static library the cmux macOS app links: the C ABIs of the remote desktop core, the sidebar layout reducer, the palette ranker, cmux-motion, the agent pane policy, the action catalog, the daemon connection rules, the daemon launch rules, the staged-update pre-warm record, the app health model, the launch images, the pane pictures schedule, the chat markdown parser, the Screenshots pane rules, the cmux SDK daemon client, the agent list client, the Chrome cookie sync, the browser profile lifecycle, live wallpapers, the background ready copy's decisions, the screen stream's protocol and policy and a bare launch's held message box"
 
 # The workspace of the app's C ABIs, with one Cargo.lock for all four: this
 # crate and the FFI crates it links, which name it in `package.workspace`.
@@ -47,6 +47,8 @@ cmux-url-input = { path = "../cmux-url-input", features = ["ffi"] }
 cmux-daemon-conn-core = { path = "../cmux-daemon-conn-core" }
 # Which imported Chrome cookie domains changed (src/ffi.rs: a watching thread that calls the app back).
 cmux-cookie-sync = { path = "../cmux-cookie-sync" }
+# The browser profile lifecycle (src/ffi.rs: lock, stamp, launch plan, snapshots, cookie-drop detector).
+cmux-browser-profile = { path = "../cmux-browser-profile" }
 # How the app starts and keeps its daemon (src/ffi.rs: JSON ops, the watch, stderr lines).
 cmux-daemon-launch-core = { path = "../cmux-daemon-launch-core" }
 # The staged-update pre-warm record (src/ffi.rs: the marker line and the launch verdict as JSON ops).
