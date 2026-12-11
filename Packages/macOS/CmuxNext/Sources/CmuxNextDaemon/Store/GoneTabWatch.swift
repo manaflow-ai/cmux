@@ -29,6 +29,10 @@ public final class GoneTabWatch {
         if store.liveTreeLists(tab: key) == true { seenLive.insert(key) }
         let id = ObjectIdentifier(store)
         guard watches[id] == nil else { return }
+        store.heldTabsGone[ObjectIdentifier(self)] = { [weak self, weak store] in
+            guard let self, let store else { return }
+            for key in self.gone(in: store) { release(key) }
+        }
         // task-owner: stored in watches; cancelled once no tracked terminal belongs to the store
         watches[id] = Task { [weak self] in
             for await revision in ObservationStream({ store.liveTabListRevision }) where revision != nil {
@@ -46,8 +50,8 @@ public final class GoneTabWatch {
             tabsVisited += 1
             if listed {
                 seenLive.insert(key)
-            } else if seenLive.contains(key) {
-                gone.append(key)
+            } else if seenLive.remove(key) != nil {
+                gone.append(key) // once: a held tab's sweep and the stream both see it go
             }
         }
         return gone

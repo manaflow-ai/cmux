@@ -87,6 +87,9 @@ public final class DaemonStore: StateResourceQueries {
     @ObservationIgnored public private(set) var tabLookupsWoken = 0
     /// Tabs a pending close only hides while the daemon's read decides (``holdTabs(_:)``); the live tree still lists them.
     @ObservationIgnored var heldTabIDs: Set<String> = []
+    /// Gone-tab watchers' sweeps, by watcher, run in the turn held tabs are let go (``releaseHeldTabs(_:)``): a closed
+    /// workspace's teardown follows in that turn, and a chat page let go after it had left the window, not parked drawn.
+    @ObservationIgnored public var heldTabsGone: [ObjectIdentifier: @MainActor () -> Void] = [:]
     /// The last records of the tabs closed lately, and the reopens that show one (``ClosedTabLook``).
     @ObservationIgnored var closedLooks = ClosedTabLooks()
     public let session = SessionStateStore()

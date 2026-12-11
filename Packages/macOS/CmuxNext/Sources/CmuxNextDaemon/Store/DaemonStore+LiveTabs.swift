@@ -34,7 +34,9 @@ extension DaemonStore {
     /// the tab list changed for its watchers, which otherwise heard it only with the next tree change.
     public func releaseHeldTabs(_ ids: Set<String>) {
         heldTabIDs.subtract(ids)
-        if liveTabListRevision != nil, ids.contains(where: { tab(id: $0) == nil }) { tabListRevision &+= 1 }
+        guard liveTabListRevision != nil, ids.contains(where: { tab(id: $0) == nil }) else { return }
+        tabListRevision &+= 1
+        for sweep in heldTabsGone.values { sweep() } // now, before a teardown in this turn; their streams find nothing more
     }
 
     /// Holds the tabs `workspace` lists now (``holdTabs(_:)``): a closed workspace its window still shows, whose chats and
