@@ -219,13 +219,6 @@ def item_end(code: str, start: int) -> int:
     turbo = 0
     for m in TOKEN_RE.finditer(code, start):
         t = m.group()
-        if t.startswith("::"):
-            turbo += 1
-            continue
-        if turbo and t in ("<", "<<", ">", ">>"):
-            turbo += {"<": 1, "<<": 2, ">": -1, ">>": -2}[t]
-            turbo = max(turbo, 0)
-            continue
         if t == "where":
             where = level == 0 or where
             continue
@@ -260,7 +253,7 @@ def item_end(code: str, start: int) -> int:
         if t == ";":
             return m.end()
         if t == ",":
-            if angle <= 0 and not where and not turbo:
+            if angle <= 0 and not where:
                 return m.end()
             continue
         if not track_angle:

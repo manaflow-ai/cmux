@@ -67,30 +67,9 @@ def render(root: Path = ROOT) -> str:
             + "".join(f"{g}\n" for g in derived_inputs(root)))
 
 
-# The lane's seconds before no more tests start (run_python_test_lane.py --budget; a running one gets 60 s more).
-# The step (900 s) holds two runs, this one and new_red_only.sh's on the base when this one is red, each also
-# selecting (about 50 s): 2 x (50 + 300 + 60) = 820 s. Without one, a wide base-tier selection (every path since the
-# last green tip) ran past the step's 900 s and showed no verdict (base linux run 46582641561, 2026-12-01).
-BUDGET_SECONDS = 300.0
-
-
-def budget() -> float:
-    try:
-        value = float(os.environ.get("PYTHON_TESTS_READING_CHANGES_BUDGET", BUDGET_SECONDS))
-    except ValueError:
-        return BUDGET_SECONDS
-    return value if 0 < value < float("inf") else BUDGET_SECONDS
-
-
 def changed(paths_file: str | None) -> list[str]:
     if paths_file and Path(paths_file).is_file():
         return sorted({line.strip() for line in Path(paths_file).read_text().splitlines() if line.strip()})
-    # In the base's own tree (scripts/ci/new_red_only.sh) HEAD is the base: CMUX_GUARDS_HEAD_SHA names the change's
-    # head, and the base selects what the head selected. Without it the base diffed its own last commit, selected
-    # none (0 of 187 when a workflow changed) and passed, so every red the base already had read as the change's own.
-    head = (os.environ.get("CMUX_GUARDS_HEAD_SHA") or "").strip()
-    if head:
-        return focused_tests.changed_files(ROOT, "HEAD", head)
     return focused_tests.changed_files(ROOT, "HEAD^1", "HEAD")
 
 
@@ -233,9 +212,8 @@ def main(argv: list[str]) -> int:
     print(f"{len(files)} changed path(s) select {len(tests)} {LANE} test(s)")
     if args.list or not tests:
         return 0
-    # A budget, so the run and new_red_only.sh's second run on the base both end inside the step's 900 s (BUDGET).
     cmd = [sys.executable, str(ROOT / "scripts/ci/run_python_test_lane.py"), "--lane", LANE,
-           "--jobs", str(worker_jobs(os.cpu_count())), "--budget", str(budget())]
+           "--jobs", str(worker_jobs(os.cpu_count()))]
     for t in tests:
         cmd += ["--path", t["path"]]
     child_env = {k: v for k, v in os.environ.items() if k not in (HEAD_OUT_ENV, SHARD_ENV)}
