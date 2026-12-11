@@ -464,7 +464,8 @@ spare_dir() {
   done
   return 0
 }
-app_inode() { stat -f %i "$1" 2>/dev/null || true; }
+# The inode, one line (BSD and GNU stat differ: python's is the same everywhere).
+app_inode() { python3 -c 'import os, sys; print(os.stat(sys.argv[1]).st_ino)' "$1" 2>/dev/null || true; }
 # Wait (up to 120 s) for NAME's spare that the background is making, so `clone` and `spare` never pick the same
 # NAME-fN as it: a clone right after a rebuild takes that spare when it is done, no slower than its own copy and seal.
 spare_wait() {
