@@ -6,8 +6,10 @@ samples), and the `gh-call` lines of every job that finished in 22:15-22:30Z nam
 those 294 runs, 307 set BASH_ENV to ${GITHUB_WORKSPACE}/scripts/ci/api_call_log/env.sh, but 149 checked out a sparse
 tree without that file and 46 checked out nothing, so bash read no file and their calls went unnamed (only 112 jobs,
 22%, could log). Every workflow now sets BASH_ENV to one command substitution, which bash expands when each step's
-shell starts: the checkout's env.sh when it is there; else the same files at a fixed commit, fetched once a job from
-raw.githubusercontent.com at the job's own commit (GITHUB_SHA; no API call, no token); else a file that unsets BASH_ENV, so a step that appends to
+shell starts: the checkout's env.sh when it is there; else the same files, fetched once a job from raw.githubusercontent.com at cmux's
+ci-infra/stable branch (RFD 0284: the published cmux-infra tree, which a cmux commit no longer carries; the job's own
+commit, GITHUB_SHA, is the older form, accepted until every workflow carries the branch; no API call, no token); else
+a file that unsets BASH_ENV, so a step that appends to
 "$BASH_ENV" (scripts/install-rust-ci.sh) skips it, as it does when env.sh switches off.
 
 This test runs each distinct BASH_ENV value the workflows set, in bash -e steps, with a fake curl that serves the
@@ -42,6 +44,10 @@ OWN_FORM = {"nightly-sign.yml"}
 # language-boundaries.yml fails its own check unless Leo approves it (leo-approved-port; scripts/ci/one_linux_label.py
 # LEO_GATED), so its BASH_ENV moves in a PR of its own; the rest move together.
 LEO_GATED = {"language-boundaries.yml"}
+
+# Where a job with no copy fetches the log: cmux's ci-infra/stable branch (RFD 0284), or, until every workflow carries
+# that, the job's own commit (the GITHUB_SHA step() sets).
+FETCH_REFS = ("refs/heads/ci-infra/stable", "0123456789abcdef0123456789abcdef01234567")
 
 
 def bash_env_values() -> dict[str, list[str]]:
@@ -156,7 +162,7 @@ class Bootstrap(unittest.TestCase):
             named = [c for c in self.lines(first, second) if "gh-bucket" not in c[-1]]
             self.assertEqual(len(named), 2, first.stderr + second.stderr)
             self.assertEqual(len(self.fetches()), 4, self.fetches())
-            self.assertTrue(all("/manaflow-ai/cmux/0123456789abcdef0123456789abcdef01234567/" in url
+            self.assertTrue(all(any(f"/manaflow-ai/cmux/{ref}/scripts/ci/api_call_log/" in url for ref in FETCH_REFS)
                                 for url in self.fetches()), self.fetches())
         self.each_value(check)
 

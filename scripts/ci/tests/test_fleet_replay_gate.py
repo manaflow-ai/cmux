@@ -10,6 +10,10 @@ SCRIPT = ROOT / "cmux/scripts/ci/fleet_replay_gate.py"
 
 
 class FleetReplayGateTests(unittest.TestCase):
+    def test_workflow_has_non_empty_runner_fallback(self):
+        workflow = (ROOT / ".github/workflows/fleet-replay-gate.yml").read_text(encoding="utf-8")
+        self.assertIn("runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}", workflow)
+
     def test_fixture_records_queue_and_label_starvation(self):
         result = subprocess.run(
             [sys.executable, str(SCRIPT), "side", "--tree", str(ROOT)],

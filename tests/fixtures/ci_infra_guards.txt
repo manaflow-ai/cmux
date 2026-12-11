@@ -173,6 +173,7 @@ tests/test_ci_layout_reducer_warm_target.py
 tests/test_ci_linux_compile_runners.py
 tests/test_ci_linux_overflow_switch_read.py
 tests/test_ci_lipo_verify_arch_one_per_call.py
+tests/test_ci_llvm_r2.sh
 tests/test_ci_mac_grants.py
 tests/test_ci_macho_minos_floor_symbols.py
 tests/test_ci_macho_parity.py

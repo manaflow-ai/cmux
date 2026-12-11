@@ -1,0 +1,3 @@
+product
+# One router per push (RFD 0023): its route job lists changed files; it calls the routed workflows
+# (scripts/ci/pr_router.json), whose check names carry the `pr router / ` prefix, as the fallback's do.

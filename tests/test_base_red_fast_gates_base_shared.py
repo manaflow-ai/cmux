@@ -40,6 +40,10 @@ class Fake:
         self.runs, self.logs, self.read = runs, logs, []
 
     def json(self, route, *, paginate=False, per_page=100):
+        if "/status" in route:  # the head's combined status: the fast gates' status, posted by run 1
+            return {"statuses": [{"context": excuse.FAST_GATES_STATUS, "state": "failure",
+                                  "description": f"fast gates failed on the merge with base {BASE_A}",
+                                  "target_url": f"https://github.com/{REPO}/actions/runs/1"}]}
         rid = int(route.split("/actions/runs/")[1].split("/")[0])
         if route.endswith(f"/actions/runs/{rid}"):
             return next(r for r in self.runs if r["id"] == rid)
@@ -109,6 +113,29 @@ class BaseSharedFastGatesRed(unittest.TestCase):
     def test_a_base_push_run_is_evidence(self):
         push = dict(run(2, 0, BASE_B), event="push", display_title="cmux-next fast gates")
         self.assertIsNotNone(judge([run(1, 79645, BASE_A), push], {1: log(BASE_A), 2: log(BASE_B)}))
+
+
+class NamedAsLandJudgeNamesTheRed(unittest.TestCase):
+    """cmux#79645 at fa2dc50659f9 (2026-12-11 09:39Z): land-judge refused "never named 'cmux-next/fast-gates' as
+    excused (it said: excused 'fast gates' (run 48751195060) ...)". land-judge covers a red only by a line starting
+    "excused '<its name>'" (tools/land_judge/rules/base_red.covered_by), so the line names the red it was asked about."""
+    HEAD = "f" * 40
+
+    def test_the_fast_gates_status_is_named_by_its_context(self):
+        runs = [run(1, 79645, BASE_A), run(2, 80123, BASE_B)]
+        github = Fake(runs, {1: log(BASE_A), 2: log(BASE_B)})
+        said = excuse.status_job(REPO, self.HEAD, excuse.FAST_GATES_STATUS, github, "feat-cmux-next",
+                                 evidence=Base(github, runs))
+        self.assertIsInstance(said, str)
+        self.assertTrue(said.startswith("excused 'cmux-next/fast-gates' (run 1)"), said)
+        self.assertNotIn("excused 'fast gates'", said)
+
+    def test_a_job_red_keeps_its_own_name(self):
+        runs = [run(1, 79645, BASE_A), run(2, 80123, BASE_B)]
+        github = Fake(runs, {1: log(BASE_A), 2: log(BASE_B)})
+        said = excuse.fast_gates_base_shared(REPO, 1, None, github, Base(github, runs),
+                                             "cmux-next fast gates / fast gates")
+        self.assertTrue(said.startswith("excused 'cmux-next fast gates / fast gates' (run 1)"), said)
 
 
 if __name__ == "__main__":

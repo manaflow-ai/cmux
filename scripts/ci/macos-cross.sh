@@ -32,7 +32,8 @@
 #   cctools                        build the pinned cctools-port ld64, libtool and lipo
 #   ffi [out-dir]                  CCmuxAppFFI slices + universal library, like build-app-ffi.sh
 #   parity-ffi <mac-lib.a>         compare the FFI slices with the Mac-built universal library
-# Environment: XC_ROOT (default $RUNNER_TEMP/macos-cross or $HOME/xc), LLVM_VERSION (default 19),
+# Environment: XC_ROOT (default $RUNNER_TEMP/macos-cross or $HOME/xc), LLVM_VERSION (default 19), LLVM_BIN (default
+#   /usr/lib/llvm-$LLVM_VERSION/bin),
 #   XC_TARGETS (default: both macOS targets; one target for a per-target package job),
 #   XC_CARGO_TARGET_DIR (default: one directory per command under XC_ROOT).
 # bash32-parse: skip (it builds the macOS binaries on Linux, with no Apple SDK; no Mac job runs it; declare -A)
@@ -41,7 +42,8 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 XC_ROOT="${XC_ROOT:-${RUNNER_TEMP:-$HOME}/macos-cross}"
 LLVM_VERSION="${LLVM_VERSION:-19}"
-LLVM_BIN="/usr/lib/llvm-$LLVM_VERSION/bin"
+# LLVM_BIN: a job-local LLVM (llvm-r2.sh fetch, the pinned LLVM 21 of macos-cross-parity.yml); else the apt one.
+LLVM_BIN="${LLVM_BIN:-/usr/lib/llvm-$LLVM_VERSION/bin}"
 SYSROOT="$XC_ROOT/sysroot"
 read -r -a TARGETS < <(printf '%s\n' "${XC_TARGETS:-aarch64-apple-darwin x86_64-apple-darwin}")
 STUBS_DIR="$repo_root/scripts/ci/macos-stubs"

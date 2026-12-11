@@ -189,6 +189,19 @@ write_once() { # OBJECT LABEL [SAME-BUILD-ARGS...]
     case "$code" in
       200)
         python3 "$ptr" same-build --pointer "$signed" --current "$dir/release-current.json" --keys "$keys" "$@" || {
+          # MAC_LIVE_ONLY: a PR try build (cmux-tui-artifacts.yml publish-try-mac-live) wrote this commit's
+          # mac-live.json from its darwin leg, every file under cmux-tui/<commit>/machine/. A full build of the
+          # commit (fast-forwarded onto feat-cmux-next) keeps it, still valid, and moves the channel to its own.
+          if [[ "$purpose" == cmux-mac-live-update && $# == 0 ]] && python3 "$ptr" verify --pointer "$dir/release-current.json" \
+              --keys "$keys" --purpose "$purpose" --allow-expired 2>/dev/null | python3 -c '
+import json, sys
+v = json.load(sys.stdin)
+base = "https://files.cmux.com/cmux-tui/%s/machine/" % v["commit"]
+files = [f for t in v["targets"].values() for f in t.values()]
+sys.exit(0 if files and all(f["url"].startswith(base) for f in files) else 1)'; then
+            echo "::notice title=try build kept::$release is the try build's (cmux-tui/<commit>/machine/); kept, and the channel takes this build"
+            break
+          fi
           echo "::error title=immutable-r2-conflict::$release already holds another build; it is never replaced"
           exit 1
         }

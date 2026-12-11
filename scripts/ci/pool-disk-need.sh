@@ -39,7 +39,30 @@ need=$((need_gib << 30))
 avail() { df -B1 --output=avail "$disk" 2>/dev/null | tail -n 1 | tr -d ' '; }
 gib() { awk -v b="$1" 'BEGIN {printf "%.1f", b / 1073741824}'; }
 
+# Report the filesystems the job writes, not just the host reclamation target.
+# These readings are advisory: df can still report backing space, not a slot quota.
+report_job_disk() {
+  local label="$1" path="$2" bytes inodes
+  [ -n "$path" ] || return 0
+  bytes="$(df -B1 --output=avail -- "$path" 2>/dev/null | tail -n 1 | tr -d ' ')"
+  inodes="$(df --output=iavail -- "$path" 2>/dev/null | tail -n 1 | tr -d ' ')"
+  if [[ ! "$bytes" =~ ^[0-9]+$ ]]; then
+    echo "pool disk: $label space unreadable"
+    return 0
+  fi
+  [[ "$inodes" =~ ^[0-9]+$ ]] || inodes=unknown
+  echo "pool disk: $label $(gib "$bytes") GiB free, $inodes free inodes (filesystem view, not slot quota)"
+  if [[ "$label" == workspace ]] && [[ "$free" =~ ^[0-9]+$ ]] && ((free >= need && bytes < need)); then
+    echo "::warning::pool disk: workspace reports $(gib "$bytes") GiB free, below this leg's ${need_gib} GiB budget"
+  fi
+  if [[ "$inodes" == 0 ]] || ((bytes == 0)); then
+    echo "::warning::pool disk: $label has no free bytes or inodes"
+  fi
+}
 free="$(avail)"
+report_job_disk workspace "${GITHUB_WORKSPACE:-$PWD}"
+report_job_disk runner-temp "${RUNNER_TEMP:-}"
+report_job_disk compiler-temp "${TMPDIR:-/tmp}"
 [[ "$free" =~ ^[0-9]+$ ]] || { echo "pool disk: df $disk unreadable; not checked"; exit 0; }
 if [[ ! -x "$hook" ]]; then
   echo "pool disk: $(gib "$free") GiB free on $disk, this leg needs ${need_gib} GiB (no $hook: not a pool VM)"

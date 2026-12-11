@@ -16,6 +16,11 @@ script="$ROOT/scripts/ci/pool-disk-need.sh"
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/df" <<EOF
 #!/usr/bin/env bash
+case "\$*" in
+  *--output=iavail*fake-compiler-temp*) printf 'IAvail\\n0\\n'; exit 0 ;;
+  *--output=iavail*) printf 'IAvail\\n100\\n'; exit 0 ;;
+  *fake-workspace*) printf 'Avail\\n12884901888\\n'; exit 0 ;;
+esac
 printf 'Avail\n%s\n' "\$(cat "$TMP/free")"
 EOF
 cat > "$TMP/hook" <<EOF
@@ -60,6 +65,14 @@ run "$TMP/hook" 45
 grep -q '::warning::.*20.0 -> 30.0 GiB free.*need 45 GiB' "$TMP/log" || fail "still short: $(cat "$TMP/log")"
 grep -q ', short' "$TMP/summary" || fail "still short: summary $(cat "$TMP/summary")"
 [[ "$(cat "$TMP/need" 2>&1)" == "$((45 * G))" ]] || fail "still short: need file $(cat "$TMP/need" 2>&1)"
+
+echo $((149 * G)) > "$TMP/free"
+GITHUB_WORKSPACE="$TMP/fake-workspace" TMPDIR="$TMP/fake-compiler-temp" run "$TMP/no-such-hook" 45
+[[ "$(cat "$TMP/status")" == 0 ]] || fail "audit-only check must not change policy"
+grep -q '149.0 GiB free on /' "$TMP/log" || fail "root evidence missing"
+grep -q 'workspace reports 12.0 GiB free, below this leg' "$TMP/log" || fail "workspace pressure hidden by root"
+grep -q 'compiler-temp has no free bytes or inodes' "$TMP/log" || fail "compiler temp inode exhaustion missing"
+[[ ! -e "$TMP/called" ]] || fail "non-pool host unexpectedly called cleanup"
 
 run "$TMP/hook" lots
 [[ "$(cat "$TMP/status")" == 2 ]] || fail "bad argument: exit $(cat "$TMP/status")"

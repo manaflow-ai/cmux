@@ -261,7 +261,13 @@ CALL_GRANT_NOTES = {
 
 # The gh-call log every workflow loads (#67351, tests/test_ci_api_call_log_bootstrap.py):
 # --sync writes it as the workflow-level env, so a sync keeps it.
-API_CALL_LOG_ENV = 'env:\n  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job\'s own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).\n  BASH_ENV: \'$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)\'\n\n'
+API_CALL_LOG_ENV = 'env:\n  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux\'s ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).\n  BASH_ENV: \'$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)\'\n\n'
+# The older form, which fetched at the job's own commit (GITHUB_SHA): a cmux commit no longer carries scripts/ci, so that
+# fetch 404s. --check accepts a fallback written with it until cmux's workflows all carry the branch, so neither repo
+# reddens the other in between; --sync writes the branch form.
+API_CALL_LOG_ENV_BY_COMMIT = API_CALL_LOG_ENV.replace(
+    "refs/heads/ci-infra/stable/scripts/ci/api_call_log", "$GITHUB_SHA/scripts/ci/api_call_log").replace(
+    "cmux's ci-infra/stable branch when", "the job's own commit when")
 
 
 def render_fallback(root: Path) -> str:
@@ -614,7 +620,8 @@ def main(argv: list[str] | None = None) -> int:
     drifted = []
     fallback = args.root / FALLBACK
     rendered = render_fallback(args.root)
-    if not fallback.is_file() or fallback.read_text() != rendered:
+    accepted = (rendered,) if args.sync else (rendered, rendered.replace(API_CALL_LOG_ENV, API_CALL_LOG_ENV_BY_COMMIT))
+    if not fallback.is_file() or fallback.read_text() not in accepted:
         if args.sync:
             fallback.write_text(rendered)
             print(f"rewrote {FALLBACK}")

@@ -214,7 +214,7 @@ class MoveGoldenTest(unittest.TestCase):
                                   return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
             self.assertTrue(golden.push_ref("o/r", self.B, self.A))
         fetch = run.call_args_list[0].args[0]
-        self.assertEqual(fetch, ["git", "fetch", "--no-tags", "https://github.com/o/r.git", self.A])
+        self.assertEqual(fetch, ["git", "fetch", "--no-recurse-submodules", "--no-tags", "https://github.com/o/r.git", self.A])
 
     def test_push_ref_leases_the_ref_and_keeps_the_token_off_the_command_line(self):
         with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "tok-secret"}), \
@@ -224,7 +224,7 @@ class MoveGoldenTest(unittest.TestCase):
             self.assertTrue(golden.push_ref("o/r", self.B, self.A))
         fetch, push = [c.args[0] for c in run.call_args_list]
         # the shallow checkout learns the ref's commit first, so the push sends the difference, not the tree
-        self.assertEqual(fetch, ["git", "fetch", "--no-tags", "--depth=1", "https://github.com/o/r.git", self.A])
+        self.assertEqual(fetch, ["git", "fetch", "--no-recurse-submodules", "--no-tags", "--depth=1", "https://github.com/o/r.git", self.A])
         cmd, kw = push, run.call_args.kwargs
         self.assertEqual(cmd[:2], ["git", "push"])
         self.assertIn(f"--force-with-lease=refs/golden/compile:{self.A}", cmd)

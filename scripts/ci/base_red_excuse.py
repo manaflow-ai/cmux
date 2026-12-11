@@ -5740,6 +5740,10 @@ def fast_gates_job_red(name: str, job: dict, log: str | None = None) -> str | No
 # runs. A failed gate is the base's when another run of the workflow on a recent base commit, for another PR (or the
 # base's own push), failed the same gate and printed every line this run's section of it printed (timings and shas
 # aside). Anything else stays the PR's own. Detector: cmux/tests/test_base_red_fast_gates_base_shared.py.
+# The audit line leads with the red it excuses as land-judge names it (NAME: the status context, or the job's own name):
+# land-judge covers a red at exit 0 only by a line starting "excused '<that name>'" (rules/base_red.covered_by), and
+# cmux#79645 at fa2dc506 (2026-12-11 09:39Z) was refused "never named 'cmux-next/fast-gates' as excused" when the line
+# for that status said "excused 'fast gates' (run 48751195060)". Same contract as the same-tree status (cmux#37038).
 FAST_GATES_WORKFLOW = "cmux-next-fast-gates.yml"
 FAST_GATES_SHARED_RUNS = 4  # other runs' logs read at most, newest first
 FAST_GATE_NOISE = re.compile(r"^(?:real|user|sys) [\d.]+$")
@@ -5761,10 +5765,12 @@ def _fast_gate_sections(log: str) -> dict[str, set[str]]:
     return sections
 
 
-def fast_gates_base_shared(repo: str, run_id: int, log: str | None, github, evidence: "Evidence") -> str | None:
-    """The audit line excusing run RUN_ID's failed `fast gates` job (its LOG, read here when None) when every gate it
-    failed also failed, with each line it printed, in another run of FAST_GATES_WORKFLOW on one of the base's newest
-    commits (Evidence.status_commits) that gated another PR or the base itself; None otherwise."""
+def fast_gates_base_shared(repo: str, run_id: int, log: str | None, github, evidence: "Evidence",
+                           name: str = "fast gates") -> str | None:
+    """The audit line excusing NAME, the red that run RUN_ID's failed `fast gates` job gave (the job itself, or the
+    FAST_GATES_STATUS it posted), when every gate the job failed (its LOG, read here when None) also failed, with each
+    line it printed, in another run of FAST_GATES_WORKFLOW on one of the base's newest commits
+    (Evidence.status_commits) that gated another PR or the base itself; None otherwise."""
     if evidence.parent is not None:
         return None
     if log is None:
@@ -5807,7 +5813,7 @@ def fast_gates_base_shared(repo: str, run_id: int, log: str | None, github, evid
             left = [gate for gate in left if gate not in shared]
     if left:
         return None
-    return (f"excused 'fast gates' (run {run_id}): every gate it failed failed the same way on the base, in fast gates "
+    return (f"excused '{name}' (run {run_id}): every gate it failed failed the same way on the base, in fast gates "
             f"runs that gated other changes: {'; '.join(proof)}")[:900]
 # The controller's required-checks pool posts its verdicts as commit statuses (manaflow-checks[bot]); a failed one says
 # "failed on the cmux pool (exit 1); rerun: POST /v1/required-checks/rerun?head=<sha>". cmux#49885 at 8b11f0c2
@@ -6009,8 +6015,8 @@ def status_job(repo: str, sha: str, name: str, github, base: str | None = None,
         if run and base:
             try:  # a red the base's other fast gates runs share is the base's (fast_gates_base_shared)
                 if (shared := fast_gates_base_shared(repo, int(run[1]), None, github,
-                                                     evidence or Evidence(repo, base, github))) is not None:
-                    return f"{shared}; status '{name}' on {sha}"
+                                                     evidence or Evidence(repo, base, github), name)) is not None:
+                    return f"{shared}; status on {sha}"
             except (Refused, RuntimeError, OSError, ValueError, KeyError, TypeError):
                 pass  # unread: the refusal below stands
         raise Refused(f"'{name}': {state} at base {tested[1][:12] if tested else '(none named)'}"
@@ -11655,7 +11661,7 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                     log = lost_runner_log(repo, name, job, github)
                     own = fast_gates_job_red(name, job, log)
                     if job.get("run_id") and (shared := fast_gates_base_shared(
-                            repo, int(job["run_id"]), log, github, evidence or Evidence(repo, base, github))):
+                            repo, int(job["run_id"]), log, github, evidence or Evidence(repo, base, github), name)):
                         audit.append(shared)
                         continue
                 except Exception:  # noqa: BLE001  the refusal is the same either way; only its detail is lost

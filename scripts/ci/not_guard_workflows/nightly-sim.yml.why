@@ -1,0 +1,2 @@
+own-guard
+# Simulates nightly.yml job graph and lints it (scripts/nightly-sim): reads the pull request own tree, no cmux-infra overlay, so a red is the change own.

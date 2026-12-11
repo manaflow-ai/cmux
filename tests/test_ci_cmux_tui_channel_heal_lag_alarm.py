@@ -43,6 +43,10 @@ class LagAlarm(unittest.TestCase):
         lines = heal.lag_alarm_lines({"Cloud machine": None}, self.BOUNDS)
         self.assertTrue(lines[0].startswith("::warning"))
 
+    def test_a_channel_without_its_own_hint_names_the_next_step(self):
+        lines = heal.lag_alarm_lines({"other": 200.0}, {"other": 90.0})
+        self.assertTrue(lines[0].endswith(heal.LAG_ALARM_DEFAULT_HINT), lines)
+
     def test_a_zero_bound_turns_a_channel_off(self):
         self.assertEqual(heal.lag_alarm_lines({"acpmux": 999.0}, {"acpmux": 0.0}), [])
 
