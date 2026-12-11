@@ -2382,6 +2382,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: |
           python3 tests/test_accounts_nightly_workflow.py
+          python3 tests/test_allowlist_json.py
           python3 tests/test_app_token_admin_mints.py
           python3 tests/test_base_coalesce_failed_lookup.py
           python3 tests/test_base_coalesce_until_done.py
@@ -2420,6 +2421,7 @@ jobs:
           python3 tests/test_ci_rust_cache_never_saves_a_linked_target.py
           python3 tests/test_ci_rust_workspaces_reads_past_post_merge.py
           python3 tests/test_ci_shadow_digest_budget.py
+          python3 tests/test_ci_source_mtime_index_flags.py
           python3 tests/test_ci_tui_clippy_pool_warm.py
           python3 tests/test_ci_tui_clippy_red_skips_ratchet.py
           python3 tests/test_ci_tui_clippy_seed_marker_rerun.py
@@ -2437,6 +2439,7 @@ jobs:
           python3 tests/test_cmux_next_fast_tier_seed_reserved.py
           python3 tests/test_cmux_next_fast_tier_seed_retry_window.py
           python3 tests/test_cmux_tui_tree_loop_waits_out_limit.py
+          python3 tests/test_device_glyph_generator.py
           python3 tests/test_fast_gates_queued_max.py
           python3 tests/test_fast_tier_cargo_key.py
           python3 tests/test_github_refs_wasm_cache.py
@@ -2449,6 +2452,8 @@ jobs:
           python3 tests/test_nightly_light_jobs_not_xl.py
           python3 tests/test_nightly_next_github_feed_attempt.py
           python3 tests/test_nightly_next_hedge_place.py
+          python3 tests/test_nightly_next_retry_guard.py
+          python3 tests/test_nightly_next_same_sha.py
           python3 tests/test_nightly_next_supersede_queued.py
           python3 tests/test_nightly_overlay_after_warm_checkout.py
           python3 tests/test_nightly_overlay_source_outside_workspace.py
@@ -2467,6 +2472,7 @@ jobs:
           python3 tests/test_rc_cut_own_commit.py
           python3 tests/test_rc_intel_mac_support.py
           python3 tests/test_rc_no_same_sha_owner.py
+          python3 tests/test_real_app_proof.py
           python3 tests/test_release_resolve_cmux_tui_client.py
           python3 tests/test_screen_share_budget_gate.py
           python3 tests/test_screen_stream_eval_host_class.py
@@ -2475,7 +2481,10 @@ jobs:
           python3 tests/test_sparse_checkout_imports.py
           python3 tests/test_test_reds_counts_in_units.py
           python3 tests/test_tui_clippy_seed_cargo_home.py
+          python3 tests/test_ui_edit_to_see.py
           python3 tests/test_ui_proof_checked_outputs.py
+          python3 tests/test_ui_shell_edit_shoot.py
+          python3 tests/test_update_e2e_fetch_retry.py
           python3 tests/test_webviews_batch_half.py
           python3 tests/test_workflow_mac_nounset_empty_array.py
 
