@@ -75,6 +75,7 @@ def sweep(
     rerun: Callable[[int], bool],
     coalesced: Callable[[int], bool] = lambda run_id: False,
     started_no_jobs: Callable[[int], bool] = lambda run_id: False,
+    same_failure: Callable[[Mapping[str, Any]], str | None] = lambda run: None,
 ) -> tuple[list[str], list[str]]:
     """(the commits whose run was re-run, the problems that fail the step)."""
     rerun_commits: list[str] = []
@@ -107,11 +108,19 @@ def sweep(
         if coalesced(int(run["id"])):
             print(f"{rev[:12]}: tree published, manifest missing; run {run['id']} was coalesced (tree-preflight skipped), not re-run")
             continue
+        same = same_failure(run)
+        if same:
+            print(f"::notice title=re-run skipped::{rev[:12]}: tree published, manifest missing; run {run['id']} "
+                  f"not re-run: {same}")
+            continue
         if rerun(int(run["id"])):
             print(f"{rev[:12]}: tree published, manifest missing; re-ran run {run['id']} ({why}), which writes it")
             rerun_commits.append(rev)
         else:
-            problems.append(f"could not re-run run {run['id']} of {rev[:12]}")
+            # A refused re-run (already running, or GitHub will not retry it) is not this job's failure: failing here
+            # made this sweep's own run red, and that run was then re-run in turn (runs 48756431360, 48757528473).
+            print(f"::warning title=commit manifest missing::could not re-run run {run['id']} of {rev[:12]}; the next "
+                  "push's sweep reads it again")
     return rerun_commits, problems
 
 
@@ -218,7 +227,10 @@ def main(argv: list[str]) -> int:
         rerun_commits, problems = sweep(git_revs(args.window, args.tip_branch), adopts=adopts,
                                         status=cdn_status, find_run=push_run_lookup(args.repo, args.tip_branch),
                                         rerun=rerun, coalesced=coalesced,
-                                        started_no_jobs=started_no_jobs)
+                                        started_no_jobs=started_no_jobs,
+                                        same_failure=lambda run: handoff.same_failure(
+                                            run, *handoff._job_reader(args.repo),
+                                            prior_jobs=handoff.prior_attempt_jobs(args.repo)))
     except (RuntimeError, subprocess.CalledProcessError) as error:
         print(f"::error title=manifest sweep failed::{error}")
         return 1
