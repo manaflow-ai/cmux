@@ -1383,10 +1383,12 @@ def control_route_failures(doc):
                     failures[job] = f'runs-on reads {needle}'
             if job in failures:
                 break
-            # Both routes are reserved for Nightly. Keep checking main and RC separately from NEXT.
+            # decide also runs on main and rc pushes; every ref takes the same owned route, so check all three.
             refs = ('refs/heads/nightly-next', 'refs/heads/main', 'refs/heads/rc') if job == 'decide' else ('refs/heads/nightly-next',)
-            expected = CMUX_LINUX if job in JIT_LINUX_JOBS or job in RESERVED_LINUX_CONTROLS else NIGHTLY_ONLY
             for ref in refs:
+                expected = (CMUX_LINUX
+                            if job in JIT_LINUX_JOBS or job in RESERVED_LINUX_CONTROLS
+                            else NIGHTLY_ONLY)
                 for pool in ('', '{}', '{"linux":"blacksmith-16vcpu-ubuntu-2404"}', '{"linux":"cmux-fleet-linux-x64"}'):
                     for attempt in (1, 2, 3):
                         for variable in ('', NIGHTLY_ONLY):
