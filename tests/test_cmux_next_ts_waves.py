@@ -4,8 +4,14 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
-import cmux_next_fast_gates as g  # noqa: E402
+import importlib.util
+
+# Load this trees gate by path: the changed-test runner puts ci-infra/stables scripts/ci first on sys.path.
+_SPEC = importlib.util.spec_from_file_location(
+    "cmux_next_fast_gates_under_test", Path(__file__).resolve().parents[1] / "scripts" / "ci" / "cmux_next_fast_gates.py")
+g = importlib.util.module_from_spec(_SPEC)
+sys.modules[_SPEC.name] = g
+_SPEC.loader.exec_module(g)
 
 
 class TsWaves(unittest.TestCase):
