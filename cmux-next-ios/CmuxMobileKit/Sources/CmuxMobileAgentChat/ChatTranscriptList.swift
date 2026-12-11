@@ -936,6 +936,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     let edgeSpinners = ChatEdgeSpinners()
     /// Called at the end of each reload, after the reader's rows are held where they were.
     var reloaded: (() -> Void)?
+    /// `chat.openArrival` `rise`: a live change (not a replay) put rows under every row the list
+    /// showed: a turn began. Called before the rows are applied.
+    var turnBegan: (() -> Void)?
     /// An edge waits for a page: the spinners are placed again as the list scrolls.
     private var edgeWaits = false
     /// Steady: turns built but not in the list yet.
@@ -968,11 +971,21 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     /// `devswitch.chat.landing = whole`, read when the list is made: a page of older turns is made
     /// ready before its turns go into the chat (`stageEarlier`) and goes in with one reload.
-    let landsWhole: Bool
-    /// `chat.landing` at `whole`: the list is inside its own update with the reader's row held (a
-    /// page going in above them). The offsets UIKit writes inside the update are not the reader's:
-    /// the controller takes up no following from them (`ChatTranscriptController.scrollViewDidScroll`).
+    private let landsWhole: Bool
+    /// `chat.landing` at `whole`: a page goes in as one change, often taller than all that was loaded,
+    /// and a reader at rest is kept where they are through it (`ChatTranscriptLayout.givesShiftOnce`,
+    /// `holdsReaderInUpdate`, and the controller's inset pass, which then reads the live content height).
+    let keepsReaderThroughPage: Bool
+    /// The list is inside its own update with the reader's row held (a page going in above them).
+    /// The offsets UIKit writes inside the update are not the reader's: the controller takes up no
+    /// following from them (`ChatTranscriptController.scrollViewDidScroll`).
     private(set) var holdsReaderInUpdate = false
+    #if DEBUG
+    /// `CMUX_MOBILE_CHAT_BENCH_SHIFT_TWICE=1`: `keepsReaderThroughPage` is off, so a bench run can show
+    /// that it sees the page take a resting reader to the newest row (the `topwaitstream` pass with
+    /// `CMUX_MOBILE_STRESS_PAGE_MS=3000`: one grab).
+    static let benchShiftTwice = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_SHIFT_TWICE"] == "1"
+    #endif
     /// The longest a page is held back while its rows are made ready. Past it the page goes in as it
     /// is, and the list takes what is not ready in over later reloads, as with the switch off.
     static let stageSeconds: Double = 1.5
@@ -1089,6 +1102,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let source = source ?? .chat(store)
         self.source = source
         landsWhole = steady != nil && source.pagesHistory && ChatListEngine.landsWhole
+        #if DEBUG
+        keepsReaderThroughPage = landsWhole && !Self.benchShiftTwice
+        #else
+        keepsReaderThroughPage = landsWhole
+        #endif
         let lookup = ChatRowLookup(context: ChatRowContext(store: store, surface: surface, turns: source.turns))
         self.lookup = lookup
         builder = ChatTranscriptBuilder(diffs: store.diffs, mode: source.mode)
@@ -1147,7 +1165,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         if source.pagesHistory { store.shown(by: self) }
         if landsWhole {
             store.stager = self
-            layout.givesShiftOnce = true
+            layout.givesShiftOnce = keepsReaderThroughPage
             warmHostedSizing()
         }
         if let steady {
@@ -2697,8 +2715,27 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         }
         #if DEBUG
         let rowsBefore = shownIDs.count
+        #if DEBUG
+        // The rows this reload puts into a list that had rows, by kind (`ChatShiftRecorder`'s cause).
+        var wentIn = ""
+        if ChatShiftRecorder.isWanted, rowsBefore > 0, ids.count > rowsBefore, ids.count - rowsBefore <= 12 {
+            let had = Set(shownIDs)
+            wentIn = " [" + ids.filter { !had.contains($0) }.map { String($0.prefix(2)) }.joined(separator: ",") + "]"
+        }
+        #endif
         var sprung = false
         #endif
+        if ChatListEngine.risesToOpenArrival, loaded, !shownIDs.isEmpty, ids.count > shownIDs.count {
+            let had = Set(shownIDs)
+            var under = false
+            if let lastKept = ids.lastIndex(where: had.contains), let firstNew = ids.firstIndex(where: { !had.contains($0) }) {
+                under = firstNew > lastKept
+            }
+            #if DEBUG
+            ChatShiftRecorder.cause("arrival under=\(under) replay=\(store.lastChangeWasReplay)")
+            #endif
+            if under, !store.lastChangeWasReplay { turnBegan?() }
+        }
         if ids != shownIDs {
             var snapshot = NSDiffableDataSourceSnapshot<Int, String>()
             snapshot.appendSections([0])
@@ -2742,7 +2779,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     if abs(top - held.top) > 0.5 { layout.updateShift = top - held.top }
                     break
                 }
-                if landsWhole, layout.updateShift != 0 { holdsReaderInUpdate = true }
+                if keepsReaderThroughPage, layout.updateShift != 0 { holdsReaderInUpdate = true }
                 dataSource.apply(snapshot, animatingDifferences: false)
                 layout.updateShift = 0
             }
@@ -2791,7 +2828,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                                   anchorShift, layout.contentHeight, UIView.inheritedAnimationDuration))
         // What this reload did to the reader's rows, for a shift seen in its frame (`ChatShiftRecorder`).
         let heldBy = steadyAnchors.lazy.compactMap { held in self.layout.top(of: held.id).map { $0 - held.top } }.first ?? anchorShift
-        ChatShiftRecorder.cause(String(format: "reload %+d c%d held%.0f", ids.count - rowsBefore, changed.count, Double(heldBy)) + (sprung ? " spring" : ""))
+        ChatShiftRecorder.cause(String(format: "reload %+d c%d held%.0f", ids.count - rowsBefore, changed.count, Double(heldBy)) + wentIn + (sprung ? " spring" : ""))
         #endif
         loaded = true
         readFirstPageAheadOnce()

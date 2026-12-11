@@ -370,9 +370,14 @@ struct ChatNativeWidgets {
         let titleSize = size(title)
         drawn.texts.append(.init(text: title, frame: CGRect(x: x, y: mid - titleSize.height / 2, width: titleSize.width, height: titleSize.height)))
         x += titleSize.width + 8
-        let countText = counts(additions: changes.additions, deletions: changes.deletions)
+        // A card whose diff is still being made (`ChatTranscriptBuilder.pendingChanges`) has its
+        // files and no line of them: it draws no counts until the diff lands.
+        let pending = changes.subtitle == ChatTranscriptBuilder.pendingSubtitle
+        let countText = pending ? NSAttributedString() : counts(additions: changes.additions, deletions: changes.deletions)
         let countSize = size(countText)
-        drawn.texts.append(.init(text: countText, frame: CGRect(x: x, y: mid - countSize.height / 2, width: countSize.width, height: countSize.height)))
+        if !pending {
+            drawn.texts.append(.init(text: countText, frame: CGRect(x: x, y: mid - countSize.height / 2, width: countSize.width, height: countSize.height)))
+        }
         var chevron = chevronSymbol()
         chevron.frame.origin = CGPoint(x: width - 16 - chevron.frame.width, y: mid - chevron.frame.height / 2)
         drawn.symbols.append(chevron)
@@ -391,8 +396,8 @@ struct ChatNativeWidgets {
             // The viewed mark is drawn by the cell (it changes without the layout).
             drawn.viewedMarks.append((drawn.symbols.count, fileIndex))
             placeSymbol(&drawn, file.status == .added ? "doc.badge.plus" : "doc.text", fixed(13), .secondaryLabel, x: 16, width: 18, midY: rowMid)
-            let rowCounts = counts(additions: file.additions, deletions: file.deletions)
-            let rowCountSize = size(rowCounts)
+            let rowCounts = pending ? NSAttributedString() : counts(additions: file.additions, deletions: file.deletions)
+            let rowCountSize = pending ? size(counts(additions: 0, deletions: 0)) : size(rowCounts)
             let nameX: CGFloat = 16 + 18 + 10
             let available = width - 16 - rowCountSize.width - 4 - 10 - nameX
             let name = text(file.fileName, mono, .label, lineBreak: .byTruncatingMiddle)
@@ -406,8 +411,10 @@ struct ChatNativeWidgets {
                 drawn.texts.append(.init(text: folder, frame: CGRect(x: nameX + widths.name + 10, y: rowMid - folderHeight / 2,
                                                                       width: widths.folder, height: folderHeight)))
             }
-            drawn.texts.append(.init(text: rowCounts, frame: CGRect(x: width - 16 - rowCountSize.width, y: rowMid - rowCountSize.height / 2,
-                                                                     width: rowCountSize.width, height: rowCountSize.height)))
+            if !pending {
+                drawn.texts.append(.init(text: rowCounts, frame: CGRect(x: width - 16 - rowCountSize.width, y: rowMid - rowCountSize.height / 2,
+                                                                         width: rowCountSize.width, height: rowCountSize.height)))
+            }
             drawn.hits.append(.init(frame: CGRect(x: 0, y: y, width: width, height: 44), hit: .openDiff(fileID: file.id),
                                     label: "\(file.fileName), \(file.additions) additions, \(file.deletions) deletions", file: fileIndex))
             y += 44

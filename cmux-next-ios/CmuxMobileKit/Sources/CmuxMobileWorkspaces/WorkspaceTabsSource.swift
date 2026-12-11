@@ -1440,8 +1440,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     // MARK: Content
 
-    public func content(for kit: TabsKitTab, context: TabsKitContentContext) -> some View {
-        WorkspaceTabPage(source: self, tabID: kit.id, context: context)
+    @ViewBuilder public func content(for kit: TabsKitTab, context: TabsKitContentContext) -> some View {
+        // `devswitch.tabs.pageInsets` `settled`: the page's body runs when what it is laid out from
+        // changes, not each time the tabs screen's own body runs (`SettledTabPage`).
+        if WorkspaceTabPage.runsOnChange {
+            SettledTabPage(source: self, tabID: kit.id, context: context, inputs: .init(context)).equatable()
+        } else {
+            WorkspaceTabPage(source: self, tabID: kit.id, context: context)
+        }
     }
 
     public func card(for kit: TabsKitTab) -> some View {

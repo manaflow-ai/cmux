@@ -85,5 +85,9 @@ extension DevSwitches {
         .tabsOverviewRest,
         .tabsStillsAtRest,
         .chatNativeKinds,
+        .chatEditedCard,
+        .tabsPageInsets,
+        .chatOpenArrival,
+        .chatOpenEmpty,
     ]
 }
