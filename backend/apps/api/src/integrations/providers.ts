@@ -9,7 +9,7 @@ import type { Env } from "../env.ts"
  * Tokens are returned to the ConnectionDO only, which seals them.
  */
 
-import { effectCall, failed, form, json, MAX_LINKED_REPOS, ProviderError, rateLimitMessage, rateLimitWait, type Credential, type Http, type ProviderImpl } from "./provider-core.ts"
+import { effectCall, failed, form, json, MAX_LINKED_REPOS, ProviderError, rateLimitMessage, rateLimitWait, type Approved, type Credential, type Http, type LinkPolicy, type ProviderImpl } from "./provider-core.ts"
 import { grantOf } from "./github-user-tokens.ts"
 import { verifyActionsOidc } from "./github-actions-connect.ts"
 
@@ -233,62 +233,12 @@ export const github: ProviderImpl = {
     if (limited !== null) throw new ProviderError("provider.error", rateLimitMessage("github", limited), true, tok.status)
     if (!tok.ok || typeof t.access_token !== "string") throw new ProviderError("integration.state_invalid", "GitHub code exchange failed")
     const userToken = t.access_token
-    const res = await http(new Request(`${GH_API}/user/installations?per_page=100`, { headers: ghHeaders(userToken) }))
-    if (!res.ok) throw failed("github", res, "installation check")
-    const list = ((await json(res)).installations ?? []) as Array<{ id: number; account?: { login?: string; type?: string; html_url?: string }; permissions?: Record<string, string> }>
-    const inst = list.find((i) => i.id === installation)
+    const inst = (await githubUserInstallations(http, userToken)).find((i) => i.id === installation)
     if (!inst) throw new ProviderError("integration.state_invalid", "this GitHub user cannot access that installation")
-    const login = inst.account?.login ?? ""
-    // The linking user's GitHub account (GET /user), read at most once per link.
-    let me: Promise<{ ok: boolean; body: Record<string, unknown> }> | undefined
-    const linkingUser = () =>
-      (me ??= http(new Request(`${GH_API}/user`, { headers: ghHeaders(userToken) })).then(async (r) => ({ ok: r.ok, body: await json(r) })))
-
-    if (p.policy.requireOrgAdmin) {
-      if (inst.account?.type === "Organization") {
-        // Needs the App's organization permission "Members: read".
-        const m = await http(new Request(`${GH_API}/user/memberships/orgs/${encodeURIComponent(login)}`, { headers: ghHeaders(userToken) }))
-        const mb = await json(m)
-        if (!m.ok || mb.state !== "active" || mb.role !== "admin") throw new ProviderError("integration.state_invalid", `the team policy requires a ${login} organization admin to link GitHub`)
-      } else {
-        const { body: user } = await linkingUser()
-        if (String(user.login ?? "").toLowerCase() !== login.toLowerCase()) throw new ProviderError("integration.state_invalid", "the team policy requires the account owner to link GitHub")
-      }
-    }
-
-    // The repositories this user can reach through the installation bound what the connection may do.
-    let repos: Array<string> | null = null
-    if (p.policy.githubScope === "linking_user_repos") {
-      repos = []
-      for (let page = 1; page <= MAX_LINKED_REPOS / 100; page++) {
-        const r = await http(new Request(`${GH_API}/user/installations/${installation}/repositories?per_page=100&page=${page}`, { headers: ghHeaders(userToken) }))
-        if (!r.ok) throw failed("github", r, "repository list")
-        const batch = ((await json(r)).repositories ?? []) as Array<{ full_name?: string }>
-        for (const x of batch) if (typeof x.full_name === "string") repos.push(x.full_name)
-        if (batch.length < 100) break
-        // A full last page means more repositories than we record: refuse instead of silently truncating.
-        if (page === MAX_LINKED_REPOS / 100) throw new ProviderError("integration.state_invalid", `this installation gives you more than ${MAX_LINKED_REPOS} repositories; ask a team admin to set the GitHub scope to the whole installation`)
-      }
-      repos.sort()
-    }
-    // Who linked, so a repository this same GitHub user later adds to the installation joins the recorded
-    // list (connection-do.ts githubInstallationEvent). Unreadable: the connection records no id and an
-    // added repository waits for a relink, as before.
-    let linkedBy: number | undefined
-    if (repos !== null) {
-      const user = await linkingUser().catch(() => undefined)
-      const id = user?.ok ? user.body.id : undefined
-      if (typeof id === "number" && Number.isSafeInteger(id) && id > 0) linkedBy = id
-    }
-    return {
-      account: { key: `github:installation:${installation}`, name: login || String(installation), ...(inst.account?.html_url ? { url: inst.account.html_url } : {}) },
-      scopes_granted: githubScopesOf(inst.permissions ?? {}),
-      credential: { kind: "github_installation", installation_id: installation },
-      resources: { repos, ...(linkedBy !== undefined ? { linked_by_github_id: linkedBy } : {}) },
-      // With expiring user tokens on, the exchange also gave a refresh token: effects this person starts
-      // then run as them (fix 7 of github-integration-audit.md), not as the App bot.
-      ...userGrant(t, linkedBy)
-    }
+    const linked = await githubLinkInstallation(http, userToken, inst, p.policy)
+    // With expiring user tokens on, the exchange also gave a refresh token: effects this person starts
+    // then run as them (fix 7 of github-integration-audit.md), not as the App bot.
+    return { ...linked, ...userGrant(t, linked.resources?.linked_by_github_id) }
   },
   call: async (env, http, credential, op, params, beforeEffect, asUser) => {
     if (credential.kind !== "github_installation") throw new ProviderError("provider.error", "wrong credential kind")
@@ -360,6 +310,79 @@ const USER_TOKEN_FALLBACK = new Set([401, 403, 404])
 const userGrant = (t: Record<string, unknown>, githubId: number | undefined) => {
   const grant = grantOf(t, Date.now())
   return grant ? { user_grant: { ...grant, ...(githubId !== undefined ? { github_id: githubId } : {}) } } : {}
+}
+
+/** One installation of the cmux GitHub App as GET /user/installations names it. */
+export type GithubUserInstallation = { readonly id: number; readonly account?: { readonly login?: string; readonly type?: string; readonly html_url?: string }; readonly permissions?: Record<string, string>; readonly suspended_at?: string | null }
+
+/** The App's installations this GitHub user can reach (their user-to-server token), at most 500. Throws a ProviderError on a refusal. */
+export const githubUserInstallations = async (http: Http, userToken: string): Promise<Array<GithubUserInstallation>> => {
+  const all: Array<GithubUserInstallation> = []
+  for (let page = 1; page <= 5; page++) {
+    const res = await http(new Request(`${GH_API}/user/installations?per_page=100&page=${page}`, { headers: ghHeaders(userToken) }))
+    if (!res.ok) throw failed("github", res, "installation check")
+    const batch = ((await json(res)).installations ?? []) as Array<GithubUserInstallation>
+    all.push(...batch.filter((i) => Number.isSafeInteger(i?.id) && i.id > 0))
+    if (batch.length < 100) break
+  }
+  return all
+}
+
+/**
+ * What linking installation `inst` gives, for the GitHub user whose token proved they reach it: the Connect callback's
+ * checks and record (the team policy's org-admin rule, the repositories they can see under the default scope, who
+ * linked), shared with the ConnectionDO's discovery of installations the person reaches (cmux#66109).
+ */
+export const githubLinkInstallation = async (http: Http, userToken: string, inst: GithubUserInstallation, policy: LinkPolicy): Promise<Omit<Approved, "user_grant">> => {
+  const installation = inst.id
+  const login = inst.account?.login ?? ""
+  // The linking user's GitHub account (GET /user), read at most once per link.
+  let me: Promise<{ ok: boolean; body: Record<string, unknown> }> | undefined
+  const linkingUser = () =>
+    (me ??= http(new Request(`${GH_API}/user`, { headers: ghHeaders(userToken) })).then(async (r) => ({ ok: r.ok, body: await json(r) })))
+
+  if (policy.requireOrgAdmin) {
+    if (inst.account?.type === "Organization") {
+      // Needs the App's organization permission "Members: read".
+      const m = await http(new Request(`${GH_API}/user/memberships/orgs/${encodeURIComponent(login)}`, { headers: ghHeaders(userToken) }))
+      const mb = await json(m)
+      if (!m.ok || mb.state !== "active" || mb.role !== "admin") throw new ProviderError("integration.state_invalid", `the team policy requires a ${login} organization admin to link GitHub`)
+    } else {
+      const { body: user } = await linkingUser()
+      if (String(user.login ?? "").toLowerCase() !== login.toLowerCase()) throw new ProviderError("integration.state_invalid", "the team policy requires the account owner to link GitHub")
+    }
+  }
+
+  // The repositories this user can reach through the installation bound what the connection may do.
+  let repos: Array<string> | null = null
+  if (policy.githubScope === "linking_user_repos") {
+    repos = []
+    for (let page = 1; page <= MAX_LINKED_REPOS / 100; page++) {
+      const r = await http(new Request(`${GH_API}/user/installations/${installation}/repositories?per_page=100&page=${page}`, { headers: ghHeaders(userToken) }))
+      if (!r.ok) throw failed("github", r, "repository list")
+      const batch = ((await json(r)).repositories ?? []) as Array<{ full_name?: string }>
+      for (const x of batch) if (typeof x.full_name === "string") repos.push(x.full_name)
+      if (batch.length < 100) break
+      // A full last page means more repositories than we record: refuse instead of silently truncating.
+      if (page === MAX_LINKED_REPOS / 100) throw new ProviderError("integration.state_invalid", `this installation gives you more than ${MAX_LINKED_REPOS} repositories; ask a team admin to set the GitHub scope to the whole installation`)
+    }
+    repos.sort()
+  }
+  // Who linked, so a repository this same GitHub user later adds to the installation joins the recorded
+  // list (connection-do.ts githubInstallationEvent). Unreadable: the connection records no id and an
+  // added repository waits for a relink, as before.
+  let linkedBy: number | undefined
+  if (repos !== null) {
+    const user = await linkingUser().catch(() => undefined)
+    const id = user?.ok ? user.body.id : undefined
+    if (typeof id === "number" && Number.isSafeInteger(id) && id > 0) linkedBy = id
+  }
+  return {
+    account: { key: `github:installation:${installation}`, name: login || String(installation), ...(inst.account?.html_url ? { url: inst.account.html_url } : {}) },
+    scopes_granted: githubScopesOf(inst.permissions ?? {}),
+    credential: { kind: "github_installation", installation_id: installation },
+    resources: { repos, ...(linkedBy !== undefined ? { linked_by_github_id: linkedBy } : {}) }
+  }
 }
 
 const commentReceipt = (params: Record<string, unknown>, b: Record<string, unknown>) => {

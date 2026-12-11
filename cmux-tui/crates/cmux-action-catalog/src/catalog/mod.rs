@@ -14,6 +14,7 @@ mod agent_share;
 mod agent_side_question;
 mod agent_transcript;
 mod app_store;
+mod appearance_mode;
 pub mod args;
 mod auto_archive;
 mod automations;
@@ -35,6 +36,7 @@ mod computer_use_approval;
 mod density;
 mod divider;
 mod extension;
+mod feed;
 mod file_page;
 mod files_pane;
 mod forum;
@@ -83,6 +85,7 @@ mod tab_icon;
 mod tasks;
 mod terminal;
 mod theme;
+mod usage;
 mod vertical_tabs;
 mod viewer;
 mod voice_room;
@@ -149,9 +152,11 @@ pub static GROUPS: &[&[Action]] = &[
     cloud_team::ACTIONS,
     machine_icon::ACTIONS,
     settings::ACTIONS,
+    usage::ACTIONS,
     help_link::ACTIONS,
     density::ACTIONS,
     chrome_style::ACTIONS,
+    appearance_mode::ACTIONS,
     backdrop::ACTIONS,
     pane_background::ACTIONS,
     divider::ACTIONS,
@@ -171,6 +176,7 @@ pub static GROUPS: &[&[Action]] = &[
     joined_machine::ACTIONS,
     app_store::ACTIONS,
     automations::ACTIONS,
+    feed::ACTIONS,
     forum::ACTIONS,
     tasks::ACTIONS,
     phone::ACTIONS,

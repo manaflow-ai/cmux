@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! An attachment that asked for no `timeBreakdown` (`omitTimeBreakdown: true`, the phone) hears
 //! its chat's `_acpmux/session_changed` rows without it; one that did not still gets it whole.
 //! A full row of a long chat is mostly that field: a phone's resume read 32 KiB of breakdown per

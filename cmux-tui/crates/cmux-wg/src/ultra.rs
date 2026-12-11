@@ -72,6 +72,7 @@ use tokio::time::Instant;
 
 use crate::pacing::Priority;
 use crate::ultra_auto::{LossMeter, LossSample};
+use crate::ultra_loss::InboundLoss;
 use crate::underlay::{DueProbes, Origin, Received, Underlay};
 
 /// First byte of a parity datagram. WireGuard messages start with 1 to 4 and
@@ -143,6 +144,55 @@ pub const ENV: &str = "CMUX_WG_ULTRA";
 /// stream window); for benches, as it is unfair to other traffic on a
 /// congested link.
 pub const CC_ENV: &str = "CMUX_WG_ULTRA_CC";
+
+/// Parities per group for bulk data (the pacer's bulk class: paced TCP
+/// transfers), at most the mode's own. Bulk needs its repair at any loss (a
+/// loss gate cut 50 ms / 2 % echo-flood goodput from 18.1 to 2.1 Mbit/s,
+/// RFD 0164 row 106), but not the four parities per four data datagrams
+/// input gets: a lost bulk datagram costs TCP a fast retransmit, a lost
+/// keystroke costs a visible stall. Two parities rebuild any two losses of a
+/// group of four. Measured at 50 ms (median of 3, echo-flood goodput in
+/// Mbit/s, bulk parity 4 / 2 / 1): 0.5 % loss 70.5 / 82.4 / 75.8, 1 % loss
+/// 68.5 / 74.4 / 45.5, 2 % loss 49.1 / 55.6 / 33.6; one parity loses goodput
+/// from 1 % loss up, two match four at half the parity bytes.
+const BULK_PARITY: u8 = 2;
+/// Benches only: the cap on bulk parities per group (1 to 15), in place of
+/// [`BULK_PARITY`]. A cap, not a count: a bulk group sends the smaller of
+/// this and the mode's own parities, so a value above the mode's changes
+/// nothing (`Fec { group: 4, parity: 4 }` with 8 still sends 4).
+pub const BULK_PARITY_ENV: &str = "CMUX_WG_ULTRA_BULK_PARITY";
+
+/// Bulk parities per group: [`BULK_PARITY_ENV`] when set and in range, else
+/// [`BULK_PARITY`]. Read once per process.
+fn bulk_parity() -> u8 {
+    static PARITY: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *PARITY.get_or_init(|| bulk_parity_from(std::env::var(BULK_PARITY_ENV).ok().as_deref()))
+}
+
+pub(crate) fn bulk_parity_from(value: Option<&str>) -> u8 {
+    value
+        .and_then(|value| value.trim().parse::<u8>().ok())
+        .filter(|parity| (1..=MAX_PARITY).contains(parity))
+        .unwrap_or(BULK_PARITY)
+}
+
+/// Benches only: `class` makes remote desktop media (`Priority::Media`) follow
+/// its Braid class's repair rule (class 1, state: copies or parity only above
+/// 1 % measured loss) instead of being repaired at any loss, so the two can be
+/// measured against each other (RFD 0164 B6; numbers at [`UltraUnderlay::repairs`]).
+/// Anything else, or unset, keeps media repaired at any loss.
+pub const MEDIA_REPAIR_ENV: &str = "CMUX_WG_ULTRA_MEDIA_REPAIR";
+
+/// Whether media follows its class's repair rule ([`MEDIA_REPAIR_ENV`]). Read
+/// once per process.
+pub(crate) fn media_follows_class() -> bool {
+    static CLASS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CLASS.get_or_init(|| media_follows_class_from(std::env::var(MEDIA_REPAIR_ENV).ok().as_deref()))
+}
+
+pub(crate) fn media_follows_class_from(value: Option<&str>) -> bool {
+    value.is_some_and(|value| value.trim() == "class")
+}
 
 /// Whether `datagram` is an ultra-mode parity datagram. A carrier that
 /// classifies datagrams by shape should give parity the class the tunnel's
@@ -343,6 +393,18 @@ impl UltraMode {
         mode.normalized()
     }
 
+    /// The mode a bulk group closes in: the same code and group, at most
+    /// [`bulk_parity`] parities. Copies are not cut: duplicating bulk is a
+    /// mode someone chose by hand.
+    fn for_bulk(self) -> Self {
+        let cut = |parity: u8| parity.min(bulk_parity());
+        match self {
+            Self::Fec { group, parity } => Self::Fec { group, parity: cut(parity) },
+            Self::Rs { group, parity } => Self::Rs { group, parity: cut(parity) },
+            other => other,
+        }
+    }
+
     /// Parities for a group of `members`: in proportion to `parity / group`,
     /// at least one, so a small group pays no more than a full one would.
     fn parities_for(group: u8, parity: u8, members: usize) -> usize {
@@ -427,33 +489,6 @@ pub(crate) fn data_id(datagram: &[u8]) -> Option<([u8; 4], u64)> {
 /// handshake, and the responder cannot send until it arrives.
 fn is_idle_keepalive(datagram: &[u8]) -> bool {
     datagram.len() == WG_KEEPALIVE_LEN && data_id(datagram).is_some_and(|(_, counter)| counter > 0)
-}
-
-/// Datagrams the loss window spans before it halves.
-const LOSS_WINDOW: u64 = 2000;
-
-/// Loss on the way in over a recent window of datagrams: `lost` of `total`,
-/// both halved when `total` passes [`LOSS_WINDOW`].
-#[derive(Debug, Default, Clone, Copy)]
-struct LossWindow {
-    lost: u64,
-    total: u64,
-}
-
-impl LossWindow {
-    fn add(&mut self, sample: LossSample) {
-        self.lost += sample.lost;
-        self.total += sample.received + sample.lost;
-        if self.total > LOSS_WINDOW {
-            self.lost /= 2;
-            self.total /= 2;
-        }
-    }
-
-    /// Measured loss is above 1 %.
-    fn above_one_percent(&self) -> bool {
-        self.lost * 100 > self.total
-    }
 }
 
 /// The data datagrams of the group being sent.
@@ -774,7 +809,8 @@ pub(crate) struct UltraUnderlay {
     meter: LossMeter,
     /// Loss on the way in over about the last 1000 datagrams: what the
     /// screen class's repair threshold reads.
-    window: LossWindow,
+    /// It also holds the loss reports each way (RFD 0164 B6).
+    window: InboundLoss,
     /// What the meter saw since Auto last read it (`take_loss`).
     unread: LossSample,
     group: Option<Group>,
@@ -810,6 +846,7 @@ impl UltraUnderlay {
         counters: Arc<UltraCounters>,
     ) -> Self {
         let mode = mode.normalized();
+        let reorders = inner.reorders();
         Self {
             inner,
             decoding: matches!(mode, UltraMode::Fec { .. } | UltraMode::Rs { .. }),
@@ -817,8 +854,8 @@ impl UltraUnderlay {
             configured: mode,
             metered: false,
             floor: false,
-            meter: LossMeter::default(),
-            window: LossWindow::default(),
+            meter: LossMeter::on_carrier(reorders),
+            window: InboundLoss::default(),
             unread: LossSample::default(),
             group: None,
             received: Kept::default(),
@@ -842,6 +879,7 @@ impl UltraUnderlay {
     /// Carry on over a new carrier after a network change; the mode stays.
     pub(crate) fn replace(&mut self, inner: Box<dyn Underlay>) {
         self.close_group();
+        self.meter.set_reorders(inner.reorders());
         self.inner = inner;
         self.rebuilt.clear();
         self.pending.clear();
@@ -870,21 +908,39 @@ impl UltraUnderlay {
 
     /// Whether a datagram of this class gets copies or parity: input at any
     /// loss (Auto decides when repair is on at all), screen state only above
-    /// 1 % measured loss. Bulk keeps the mode's repair: the pacer's bulk
+    /// 1 % measured loss. Bulk keeps repair, with fewer parities per group
+    /// ([`BULK_PARITY`]): the pacer's bulk
     /// class is mostly paced TCP connections, and with no repair their
     /// goodput at 50 ms / 2 % loss fell from 16.8 to 2.1 Mbit/s
     /// (`link_stream_bench --workload echo-flood`). Datagrams of no class
     /// (handshakes, the tunnel's own) keep the mode's repair too.
     fn repairs(&mut self, priority: Option<Priority>) -> bool {
         match priority {
-            // Remote desktop media keeps its repair at any loss: its loss behaviour under
-            // the 1 % rule has not been measured (RFD 0164 B6).
-            None | Some(Priority::Media) => true,
-            Some(priority) => priority.braid_class().repairs_at(|| {
-                self.fold_loss();
-                self.window.above_one_percent()
-            }),
+            // Remote desktop media keeps its repair at any loss. Measured under the 1 %
+            // rule (RFD 0164 B6, MEDIA_REPAIR_ENV=class; 50 ms, 10 s, 60 fps): the rule
+            // never turns repair on, since the window reads loss on the way in after
+            // repair, not the media direction's; 5 % loss then lost 101 of 596 frames
+            // (49.5 on-time fps) against 2 (59.4) for 1.8x to 2x parity bytes.
+            None => true,
+            Some(Priority::Media) if !media_follows_class() => true,
+            Some(priority) => priority.braid_class().repairs_at(|| self.class_loss(priority)),
         }
+    }
+
+    /// The loss a class's repair rule reads: above 1 % on the way in, and
+    /// for media (only under [`MEDIA_REPAIR_ENV`]) also the peer's report.
+    fn class_loss(&mut self, priority: Priority) -> bool {
+        self.fold_loss();
+        self.window.lossy_for(priority == Priority::Media)
+    }
+
+    /// Take the peer's latest report of its loss on the way in, and return
+    /// whether to tell the peer this side loses media on the way in (media's line)
+    /// ([`InboundLoss::report`]).
+    pub(crate) fn trade_loss(&mut self, peer_lossy: bool) -> bool {
+        self.fold_loss();
+        self.window.set_peer(peer_lossy);
+        self.window.report()
     }
 
     fn send_with(&mut self, datagram: &[u8], priority: Option<Priority>) {
@@ -971,6 +1027,7 @@ impl UltraUnderlay {
     fn close_group(&mut self) {
         let Some(group) = self.group.take() else { return };
         let mode = if self.mode == UltraMode::Off && self.floor { FLOOR_MODE } else { self.mode };
+        let mode = if group.priority == Some(Priority::Bulk) { mode.for_bulk() } else { mode };
         let parities = match mode {
             UltraMode::Fec { group: k, parity: m } => parity_datagrams(&group, k, m),
             UltraMode::Rs { group: k, parity: m } => {
@@ -1315,6 +1372,14 @@ impl Underlay for UltraUnderlay {
 
     fn take_path_change(&mut self) -> bool {
         self.inner.take_path_change()
+    }
+
+    fn moved_to_new_route(&self) -> bool {
+        self.inner.moved_to_new_route()
+    }
+
+    fn reorders(&self) -> bool {
+        self.inner.reorders()
     }
 
     fn peer_hint(&self) -> Option<SocketAddr> {

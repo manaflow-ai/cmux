@@ -17,7 +17,8 @@
  *   send       no resume call: the prompt alone, sent to a machine cmux paused by itself (an idle pause), the app's wake
  *              on message; a person's pause is woken only by a start (cmux-platform PERSON_PAUSED)
  *
- * The three main arms send exactly as the app does: one client dial held through the pause, the prompt sent at the
+ * The three main arms send exactly as the app does: one client dial, parked on the platform's pausing frame and redialed
+ * at the wake (CloudService.swift onPausing), the prompt sent at the
  * event. Two extra arms, labelled, are not the app's path:
  *
  *   reattach   platform's resume, but the harness ends its dial before the pause and redials and reattaches the chat
@@ -80,6 +81,18 @@ export type ResumeSample = {
   paused_ms: number | null;
   /** From the pause call's start until the platform read the machine `paused`, ms: the hold starts there, not at the call's answer. */
   pause_landed_ms?: number | null;
+  /** Clock times (runner, ISO) of the pause call and the first `paused` read, to match the platform's own events
+   * (cloud.machine.person_pause_rewoken) against the carrier sleep gate's 10 s idle window. */
+  pause_called_at?: string;
+  paused_at?: string;
+  /** The client dial's last events before the pause call, each stamped with its clock time: the last send before it. */
+  dial_before_pause?: string[];
+  /** From the pause call to the platform's `cloud.machine.pausing` frame, ms, on which the harness parked its dial as
+   * the app does (CloudService.swift onPausing: session.suspend()); null when listened for and none came. */
+  pausing_frame_ms?: number | null;
+  /** The client the hold ran under: `park` (the app's: parked on the pausing frame), `held` (a dial kept open through
+   * the pause, as cmux-tui's carrier does), `held+gate` (the same with CMUX_CARRIER_PAUSING_GATE=1, cmux#67586). */
+  client?: string;
   answered_ms: number | null;
   running_ms: number | null;
   registered_ms: number | null;
@@ -149,6 +162,15 @@ export type ResumeDeps = {
    * lasts about an hour, and a 5 s cell runs longer; the first run's 900 s and 3600 s cells read 401 after it).
    */
   refreshAuth?: () => Promise<void>;
+  /**
+   * Listens on the team's cloud wire for the platform's `cloud.machine.pausing` frame for this machine (sent before the
+   * provider pause, MachinePausing.ts) and calls `onFrame` on it; returns the listener's close. The app parks its link
+   * on that frame so its heartbeat cannot wake the VM; every arm with a held dial parks on it the same way. Absent: no
+   * arm parks (the dial is held through the pause regardless).
+   */
+  pausingFrame?: (onFrame: () => void) => () => void;
+  /** The label for a held dial that no pausing frame parks (`held`, `held+gate`): the sample's `client`. */
+  heldClient?: string;
   fetchImpl?: typeof fetch;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -173,6 +195,61 @@ export type ResumeDeps = {
 
 /** Why a cell or arm took fewer samples than asked. */
 export type ResumeStop = { pause_s: number; arm?: AnyArm; after: number; reason: string };
+
+/**
+ * A matrix machine the provider never gave: its create answered `cloud.provider.unavailable` (the VM API's 503,
+ * createPastDeadline or createSendUncertain) or the platform settled it `cloud.machine.create_overdue` after such
+ * refusals. Staging runs 46299098184 (both attempts) and 46410851052 lost every machine of the held shard this way, so
+ * the `platform (held)` row was empty and read like a product failure. Such a create is asked again (createWithProviderRetry).
+ */
+export const PROVIDER_LOST = /cloud\.provider\.unavailable|cloud\.machine\.create_overdue/;
+/** The waits between a lost create and the next ask: 30 s, 1, 2 and 4 min (about 7.5 min in all). */
+export const CREATE_RETRY_BACKOFF_MS = [30_000, 60_000, 120_000, 240_000];
+/** One lost create: which ask (from 1), the machine it made (if any), the provider's answer, and the wait before the next. */
+export type CreateRetry = { attempt: number; machine: string | null; error: string; waited_ms: number };
+/** The provider never gave a machine in the time the matrix had: `retries` names every lost ask. */
+export class CreateLost extends Error {
+  constructor(message: string, readonly retries: CreateRetry[]) { super(message); }
+}
+
+/**
+ * Asks `attempt(n)` (n from 0; it makes a machine and waits for it to run) again after each provider loss
+ * (PROVIDER_LOST), waiting CREATE_RETRY_BACKOFF_MS between asks, and never starts an ask whose wait ends past
+ * `latestStartAt` (the shard's --resume-deadline less the time one sample needs). Any other error is the product's
+ * and is thrown at once. `machineOf` names the machine a lost ask made, for the record.
+ */
+export async function createWithProviderRetry<T>(
+  attempt: (n: number) => Promise<T>,
+  opts: { backoffMs?: number[]; latestStartAt?: number; now?: () => number; sleep?: (ms: number) => Promise<void>; log?: (l: string) => void; machineOf?: (e: unknown) => string | null } = {},
+): Promise<{ value: T; retries: CreateRetry[] }> {
+  const backoff = opts.backoffMs ?? CREATE_RETRY_BACKOFF_MS;
+  const now = opts.now ?? Date.now;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const retries: CreateRetry[] = [];
+  for (let n = 0; ; n++) {
+    try {
+      return { value: await attempt(n), retries };
+    } catch (e) {
+      const error = String((e as Error)?.message ?? e).slice(0, 400);
+      if (!PROVIDER_LOST.test(error)) throw e;
+      const wait = backoff[n];
+      const late = wait === undefined || (opts.latestStartAt !== undefined && now() + wait > opts.latestStartAt);
+      retries.push({ attempt: n + 1, machine: opts.machineOf?.(e) ?? null, error, waited_ms: late ? 0 : wait });
+      if (late) throw new CreateLost(`create lost to the provider after ${n + 1} ask(s): ${error}`, retries);
+      opts.log?.(`resume matrix: create ${n + 1} lost to the provider (${error.slice(0, 160)}); asking again in ${Math.round(wait / 1000)} s`);
+      await sleep(wait);
+    }
+  }
+}
+
+/** Per resume-matrix.json: machines asked, the ones the provider never gave, and the lost asks that were retried. */
+export function createLosses(runs: { create_retries?: CreateRetry[]; create_lost?: boolean }[]): { machines: number; lost: number; retried: number } {
+  return {
+    machines: runs.length,
+    lost: runs.filter((r) => r.create_lost).length,
+    retried: runs.reduce((a, r) => a + (r.create_retries?.length ?? 0), 0),
+  };
+}
 
 /** Default K for ResumeDeps.failStreak. */
 export const FAIL_STREAK = 3;
@@ -237,7 +314,7 @@ export const RELAY_REGISTERED = /relay registration on \S+: (registered|resumed 
  * Resolves with ms from `startedAt` to the read; throws, naming the last status, at the deadline.
  */
 export async function awaitPaused(
-  read: () => Promise<string>,
+  read: (timeoutMs?: number) => Promise<string>,
   startedAt: number,
   deadlineMs: number,
   now: () => number = Date.now,
@@ -246,10 +323,13 @@ export async function awaitPaused(
 ): Promise<number> {
   let last = "unread";
   for (;;) {
-    last = await read().catch((e: Error) => `unread (${e.message})`);
-    if (last === "paused") return now() - startedAt;
-    if (now() - startedAt >= deadlineMs) throw new Error(`pause did not land: the machine read ${last} ${Math.round(deadlineMs / 1000)} s after the pause call`);
-    await wait(pollMs);
+    const before = now() - startedAt;
+    if (before >= deadlineMs) throw new Error(`pause did not land: the machine read ${last} ${Math.round(deadlineMs / 1000)} s after the pause call`);
+    last = await read(Math.max(1, deadlineMs - before)).catch((e: Error) => `unread (${e.message})`);
+    const elapsed = now() - startedAt;
+    if (last === "paused" && elapsed < deadlineMs) return elapsed;
+    if (elapsed >= deadlineMs) throw new Error(`pause did not land: the machine read ${last} ${Math.round(deadlineMs / 1000)} s after the pause call`);
+    await wait(Math.min(pollMs, deadlineMs - elapsed));
   }
 }
 
@@ -471,20 +551,46 @@ export async function runResumeMatrix(deps: ResumeDeps, pauses: number[], n: num
             }
             await chat.caughtUp(chat.held, 30_000);
             const before = parseAgents((await ctx.exec(`${ctx.guest}${AGENT_PIDS_COMMAND}`, 60_000).catch(() => ({ stdout: "" }))).stdout);
-            // Only the reattach arm (labelled, not the app's path) ends the client's dial before the pause; every main
-            // arm holds its dial through the pause, as the app does.
+            // Only the reattach arm (labelled, not the app's path) ends the client's dial before the pause call; every
+            // main arm holds its dial until the platform's pausing frame, then parks it, as the app does.
             const reattach = arm === "reattach";
             if (reattach) chat.suspend();
+            s.dial_before_pause = (chat.dial.events ?? []).slice(-4);
             const pauseCalledAt = now();
+            s.pause_called_at = new Date().toISOString();
             const pauseNow = pauseOf(arm, deps);
             if (typeof pauseNow === "string") { s.cause = "unavailable"; throw new Error(pauseNow); }
-            try { await pauseNow(); } catch (e) { s.cause = "pause"; throw new Error(`pause: ${(e as Error).message}`); }
-            // The hold starts when the machine reads paused, not at the pause call's answer.
-            if (deps.status) {
-              try { s.pause_landed_ms = await awaitPaused(deps.status, pauseCalledAt, PAUSE_LAND_DEADLINE_MS, now, sleep); } catch (e) { s.cause = "pause"; throw e; }
+            // The app parks its link on the platform's pausing frame (CloudService.swift onPausing); so does the harness.
+            let parked = false;
+            let closeFrame: (() => void) | null = null;
+            if (!reattach) s.client = deps.pausingFrame ? "park" : deps.heldClient ?? "held";
+            if (!reattach && deps.pausingFrame) {
+              s.pausing_frame_ms = null;
+              closeFrame = deps.pausingFrame(() => {
+                if (parked) return;
+                parked = true;
+                s.pausing_frame_ms = now() - pauseCalledAt;
+                chat.suspend();
+              });
             }
+            try {
+              try { await pauseNow(); } catch (e) { s.cause = "pause"; throw new Error(`pause: ${(e as Error).message}`); }
+              // The hold starts when the machine reads paused, not at the pause call's answer.
+              if (deps.status) {
+                try { s.pause_landed_ms = await awaitPaused(deps.status, pauseCalledAt, PAUSE_LAND_DEADLINE_MS, now, sleep); } catch (e) { s.cause = "pause"; throw e; }
+              }
+            } finally {
+              closeFrame?.();
+            }
+            // A parked dial (reattach's, or one the pausing frame parked) redials at the wake, as the app reconnects.
+            const redial = reattach || parked;
             const pausedAt = now();
+            s.paused_at = new Date().toISOString();
             await sleep(pause_s * 1000);
+            // The account's Stack token lives about an hour (RESIGN_AFTER_MS): a 3600 s hold always outlives it, so
+            // sign in again before the hold's read and the wake, or the read 401s and the sample reads `unread`
+            // (runs 46183236460 and 46183263817: 7 of 7 long-pause samples).
+            await deps.refreshAuth?.();
             if (deps.status) {
               const st = await deps.status().catch((e: Error) => `unread (${e.message})`);
               if (st !== "paused") { s.cause = "pause"; throw new Error(`pause did not hold: the machine read ${st} after the ${pause_s} s hold`); }
@@ -518,9 +624,9 @@ export async function runResumeMatrix(deps: ResumeDeps, pauses: number[], n: num
             // Main arms: the prompt goes out at the event on the dial held through the pause, as the app's Send does.
             // The reattach arm first redials and waits, bounded, for the chat to attach again on the new dial.
             const until = t0 + FIRST_BYTE_DEADLINE_MS;
-            if (reattach) chat.wake();
+            if (redial) chat.wake();
             const [felt] = await Promise.all([
-              (reattach ? chat.waitAttached(until) : Promise.resolve(true)).then((ok) => ok
+              (redial ? chat.waitAttached(until) : Promise.resolve(true)).then((ok) => ok
                 ? feltAfterSend(chat, `${marker} back.`, FIRST_BYTE_DEADLINE_MS, floor ?? chat.held, t0)
                 : { felt_ms: null, ack_ms: null, tries: 0, error: `the client's new dial did not attach the chat within ${FIRST_BYTE_DEADLINE_MS / 1000} s${chat.lastError ? ` (last: ${chat.lastError})` : ""}; dial: ${(chat.dial.events ?? []).slice(-4).join("; ")}`, attachFailed: true }),
               wake.catch((e: Error) => { wakeError = e.message; }),
@@ -671,6 +777,11 @@ export function percentile(xs: number[], p: number): number | null {
   return s[Math.min(s.length - 1, Math.max(0, Math.ceil((p / 100) * s.length) - 1))];
 }
 
+/** A sample whose client held its dial through the pause reads as its own arm, so the table keeps it apart. */
+export function clientArm(s: ResumeSample): ResumeSample {
+  return s.client && s.client !== "park" ? { ...s, arm: `${s.arm} (${s.client})` as AnyArm } : s;
+}
+
 export type ResumeCell = { pause_s: number; arm: AnyArm; point: ResumePoint; n: number; failed: number; p50: number | null; p95: number | null };
 
 /** The arms present in `samples`, in table order: the fixed arms, then each provider arm by name. */
@@ -717,7 +828,7 @@ export function largestPhase(samples: ResumeSample[]): string {
  * The table: one row per pause length and arm, p50 / p95 seconds per point, n, and the gap the stop condition judges:
  * the arm's first-byte p95 less the direct arm's answered p95 (our whole path over the provider's own resume).
  */
-export function resumeMarkdown(samples: ResumeSample[], stops: (ResumeStop & { machine?: string })[] = [], providers: string[] = []): string {
+export function resumeMarkdown(samples: ResumeSample[], stops: (ResumeStop & { machine?: string })[] = [], providers: string[] = [], creates?: { machines: number; lost: number; retried: number }): string {
   const cells = resumeCells(samples);
   const get = (pause_s: number, arm: AnyArm, point: ResumePoint) => cells.find((c) => c.pause_s === pause_s && c.arm === arm && c.point === point);
   const lines = [
@@ -756,7 +867,9 @@ export function resumeMarkdown(samples: ResumeSample[], stops: (ResumeStop & { m
   for (const x of samples) if (x.turn) turns.set(`${x.pause_s} s ${x.arm}: ${x.turn.slice(0, 200)}`, (turns.get(`${x.pause_s} s ${x.arm}: ${x.turn.slice(0, 200)}`) ?? 0) + 1);
   const turnLines = [...turns].map(([t, c]) => `- ${t} (${c}x)`);
   const fill = [...new Set(samples.map((x) => x.fill_mib).filter((x): x is number => typeof x === "number"))];
-  const head = `${providers.length ? `Provider: ${[...new Set(providers)].join(", ")}. ` : ""}${fill.length ? `Resident through each pause: ${fill.join(", ")} MiB (--resume-fill). ` : ""}`;
+  // A row the provider emptied reads as that, not as the product failing (createWithProviderRetry).
+  const lostLine = creates && (creates.lost || creates.retried) ? `Creates lost to the provider: ${creates.lost} of ${creates.machines} machines never ran (${creates.retried} lost ask(s) in all, each asked again after a wait). ` : "";
+  const head = `${providers.length ? `Provider: ${[...new Set(providers)].join(", ")}. ` : ""}${fill.length ? `Resident through each pause: ${fill.join(", ")} MiB (--resume-fill). ` : ""}${lostLine}`;
   return `${head ? `${head}\n\n` : ""}${lines.join("\n")}${extra}${turnLines.length ? `\n\nTurns that did not complete:\n\n${turnLines.join("\n")}` : ""}\n\nArms marked (extra) are not the app's path: reattach redials and reattaches the chat before it sends, resume calls POST /v1/machines/{id}/resume for its Server-Timing. product-suspect: a failure the harness does not cause (agent_session.not_attached, a lost Claude login), counted apart until it is judged. largest server phase: the resume answer's largest Server-Timing phase other than total, the most common one, with its p50 and how many answers sent a split; none sent: the answers had no Server-Timing header.\n\nrestored: samples whose agent processes were the same before the pause and after the wake and whose turn completed, of those read. Causes: infra (the model gateway refused the turn, not counted in a fail streak), pause (did not land or hold), unavailable, wake (the resume call), attach (the client's new dial did not attach the chat), reply, turn, read.\n\nSeconds from the wake's event. answered: the resume call's answer (send: none). running: the guest's first tick after the pause. registered: the relay registration line. first byte: the agent reply's first record on the client. page-in: with --resume-fill, the guest's walk over its held memory after the reply (cold pages load on first touch; about 0.85 s per GiB in hq#17877). n counts samples; a point's p50/p95 uses the samples that reached it.\n`;
 }
 
@@ -766,9 +879,10 @@ if (import.meta.main && process.argv[2] === "aggregate") {
   const md = mdAt >= 0 ? args[mdAt + 1] : undefined;
   const files = args.filter((a, k) => a !== "--md" && k !== mdAt + 1);
   const runs = files.map((f) => JSON.parse(readFileSync(f, "utf8")));
-  const samples: ResumeSample[] = runs.flatMap((j) => (Array.isArray(j) ? j : j.samples ?? []));
+  // A held client (no park on the pausing frame) is its own row: `platform (held)`, `platform (held+gate)`.
+  const samples: ResumeSample[] = runs.flatMap((j) => (Array.isArray(j) ? j : j.samples ?? [])).map(clientArm);
   const stops: ResumeStop[] = runs.flatMap((j) => (Array.isArray(j) ? [] : (j.stops ?? []).map((x: ResumeStop) => ({ ...x, machine: j.machine }))));
-  const table = resumeMarkdown(samples, stops, runs.flatMap((j) => (typeof j?.provider === "string" ? [j.provider] : [])));
+  const table = resumeMarkdown(samples, stops, runs.flatMap((j) => (typeof j?.provider === "string" ? [j.provider] : [])), createLosses(runs.filter((j) => !Array.isArray(j))));
   if (md) writeFileSync(md, table);
   console.log(table);
 }

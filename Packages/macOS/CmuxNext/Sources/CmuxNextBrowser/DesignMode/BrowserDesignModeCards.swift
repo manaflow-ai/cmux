@@ -112,6 +112,23 @@ public nonisolated struct BrowserDesignModeCards: Sendable {
             + values.map { "\($0)" }.joined(separator: ", ") + "); true"
     }
 
+    /// Every card the latest snapshot holds, in pin order: what Send delivers.
+    public var all: [BrowserDesignModeCard] {
+        sent.values.map(\.card).sorted { ($0.number, $0.id) < ($1.number, $1.id) }
+    }
+
+    /// What the dock's Send asks of the app: `{type: "send_all", target}` sends every pick to target
+    /// `target` (nil: the default), `{type: "send_targets_requested"}` asks for the target list. Nil for
+    /// any other message.
+    public static func sendRequest(_ message: Data) -> BrowserDesignModeSendRequest? {
+        guard let body = object(message) else { return nil }
+        switch body["type"] as? String {
+        case "send_all": return .send(target: (body["target"] as? String).flatMap { $0.isEmpty ? nil : $0 })
+        case "send_targets_requested": return .targets
+        default: return nil
+        }
+    }
+
     /// Forgets what was sent (a new document) without taking cards out.
     public mutating func reset() { sent = [:] }
 
@@ -156,7 +173,7 @@ public nonisolated struct BrowserDesignModeCards: Sendable {
             text = "Picked design variation \(picked)" + (stripped.isEmpty ? "" : ": \(stripped)") + "\n\n" + text
         }
         return BrowserDesignModeCard(
-            id: "design-" + stableHash(key + "|" + (pageURL?.absoluteString ?? "")),
+            id: BrowserDesignModeCard.id(selector: key, pageURL: pageURL),
             name: Strings.designModeCardName(number: number, comment: comment, tag: tag, host: host),
             text: text,
             bounds: CGRect(x: Self.number(bounds?["x"]), y: Self.number(bounds?["y"]),
@@ -219,16 +236,6 @@ public nonisolated struct BrowserDesignModeCards: Sendable {
     private static func number(_ value: Any?) -> Double {
         (value as? NSNumber)?.doubleValue ?? 0
     }
-
-    /// FNV-1a, stable across launches (Swift's `hashValue` is seeded per process).
-    private static func stableHash(_ text: String) -> String {
-        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
-        for byte in text.utf8 {
-            hash ^= UInt64(byte)
-            hash = hash &* 0x0000_0100_0000_01b3
-        }
-        return String(hash, radix: 16)
-    }
 }
 
 /// A pick's thread request from the page (``BrowserDesignModeCards/threadRequest(_:)``).
@@ -237,4 +244,12 @@ public nonisolated enum BrowserDesignModeThreadRequest: Sendable, Equatable {
     case send(selector: String)
     /// The thread card's Resolve: the thread is done.
     case resolve(selector: String)
+}
+
+/// The dock's Send request from the page (``BrowserDesignModeCards/sendRequest(_:)``).
+public nonisolated enum BrowserDesignModeSendRequest: Sendable, Equatable {
+    /// Send (or Command-Return): every pick to `target`, an id from the list the app gave; nil for the default.
+    case send(target: String?)
+    /// The caret's menu opened: the app gives the targets again (panes come and go).
+    case targets
 }

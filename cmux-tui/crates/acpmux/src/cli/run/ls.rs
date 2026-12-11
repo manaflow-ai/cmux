@@ -17,12 +17,12 @@ use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 
 use super::ls_pages::{self, PAGE_ROWS, Plan, Step};
-use crate::cli::errors;
 use crate::cli::list_read::{self, Via};
-use crate::cli::ls_table::{self, View};
 use crate::cli::select::{self, parse_fields, project_fields, text_field};
 use crate::client::Client;
 use crate::daemon::connect_running;
+use crate::errors;
+use crate::ls_table::{self, View};
 use crate::rpc::method;
 
 /// `acpmux ls`'s flags (`cli/command.rs` `Command::Ls`).
@@ -48,6 +48,10 @@ pub struct LsArgs {
     /// Only sessions carrying this tag (key or key=value).
     #[arg(long)]
     tag: Option<String>,
+    /// Only settled chats (archived with a reason, `hub/auto_settle.rs`): the same as
+    /// `--tag settled`.
+    #[arg(long, conflicts_with = "tag")]
+    settled: bool,
     /// Return at most N sessions, newest first. With `--json`, `nextCursor` names where the
     /// next ones start (`--cursor`); null when none is left.
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
@@ -89,7 +93,7 @@ pub struct LsArgs {
     /// `lane.reportsTo`), once, with `reports` (those sessions' names), most reports first
     /// (`ls_leads.rs`). The coordinator, its deputies and the area owners each are one.
     #[arg(long, conflicts_with_all = [
-        "patterns", "name_patterns", "status", "pending", "tag", "limit", "cursor", "since", "host", "all",
+        "patterns", "name_patterns", "status", "pending", "tag", "settled", "limit", "cursor", "since", "host", "all",
     ])]
     leads: bool,
     /// Only the archived chats (the chat menu's Archive, `acpmux archive`, or the setting
@@ -116,7 +120,7 @@ const LS_STEP_DEADLINE: Duration = Duration::from_secs(4);
 pub(crate) const LS_TOTAL_DEADLINE: Duration = Duration::from_secs(15);
 // RFD 0050 rule 5: the relay listing inside `ls` ends before `ls` does.
 const _: () = assert!(
-    crate::cli::send_relay::LS_DEADLINE.as_millis() < LS_TOTAL_DEADLINE.as_millis(),
+    crate::send_relay::LS_DEADLINE.as_millis() < LS_TOTAL_DEADLINE.as_millis(),
     "the relay listing's bound must nest inside the ls budget"
 );
 
@@ -177,12 +181,15 @@ async fn bounded_total<T>(
 /// budget, never a daemon that is gone (it answered the connect).
 fn timeout_error(budget: &ListBudget, step: &str, waited: Duration) -> anyhow::Error {
     let next = if budget.route == LOCAL_ROUTE {
-        format!("the daemon is busy; retry, or `{} daemon status`", crate::cli::entry::program())
+        format!(
+            "the daemon is not answering (`{} daemon status` shows why)",
+            crate::program_name::program()
+        )
     } else {
-        "retry after the machine reconnects".to_owned()
+        "the machine is not answering (`acpmux machine ls` shows its link)".to_owned()
     };
     errors::AppError::timeout(format!(
-        "acpmux ls for machine {:?} via {}: {} step stalled after {:.0?} (ls budget {:.0?}); {next}",
+        "acpmux ls for machine {:?} via {}: {} step stalled after {:.0?} (ls budget {:.0?}): {next}",
         budget.machine, budget.route, step, waited, LS_TOTAL_DEADLINE
     ))
     .retryable()
@@ -205,14 +212,14 @@ pub(super) async fn run(args: LsArgs, json_out: bool) -> Result<()> {
     // A listing never starts a daemon (hq#4897 failure 4: an empty one on a dead socket read as
     // a host with no sessions).
     if args.refresh_relay_cache {
-        return crate::cli::ls_far::refresh_now().await;
+        return crate::ls_far::refresh_now().await;
     }
     let budget = ListBudget::new(args.host.as_deref());
     let client = bounded_step(&budget, "connect", connect_running()).await??;
     // The far reads (relay, down ssh peers) run beside the local read on a short budget of
     // their own: they never make it fail or wait past that budget (`cli/ls_far.rs`).
-    let far = wants_far(&args)
-        .then(|| crate::cli::ls_far::start(client.clone(), crate::cli::ls_far::budget()));
+    let far =
+        wants_far(&args).then(|| crate::ls_far::start(client.clone(), crate::ls_far::budget()));
     let via = Via::daemon();
     let (out, scope) = bounded_total(
         &budget,
@@ -248,8 +255,8 @@ pub(super) async fn cells(json_out: bool) -> Result<()> {
     let args = <Ls as clap::Parser>::try_parse_from(["ls", "--live"])?.args;
     let budget = ListBudget::new(None);
     let client = bounded_step(&budget, "connect", connect_running()).await??;
-    let far = wants_far(&args)
-        .then(|| crate::cli::ls_far::start(client.clone(), crate::cli::ls_far::budget()));
+    let far =
+        wants_far(&args).then(|| crate::ls_far::start(client.clone(), crate::ls_far::budget()));
     let now = crate::store::now_ms();
     let (out, _) = bounded_total(
         &budget,
@@ -262,8 +269,8 @@ pub(super) async fn cells(json_out: bool) -> Result<()> {
         Value::Array(r) => r.as_slice(),
         other => other.get("sessions").and_then(Value::as_array).map_or(&[][..], Vec::as_slice),
     };
-    let registry = crate::placement::load_registry();
-    let report = crate::cell_report::report(registry.as_ref(), rows, now);
+    let (registry, own) = (crate::placement::load_registry(), crate::pairing::machine_name());
+    let report = crate::cell_report::report(registry.as_ref(), rows, now, &own);
     if json_out {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
@@ -298,6 +305,21 @@ pub(crate) async fn scoped_output(
     scoped_output_with_budget(args, json_out, client, via, now, None, None).await
 }
 
+/// [`scoped_output`] with the same total bound as the command path. The bounded path uses the
+/// cheap counts status read before opening the v2 list, so compact text output keeps its live-only
+/// view instead of falling back to the legacy full-session pages.
+#[cfg(test)]
+pub(crate) async fn scoped_output_with_test_budget(
+    args: LsArgs,
+    client: &Arc<Client>,
+    via: Via,
+    now: u64,
+    far: crate::ls_far::FarRead,
+) -> Result<(String, Option<String>)> {
+    let budget = ListBudget::new(None);
+    scoped_output_with_budget(args, false, client, via, now, Some(&budget), Some(far)).await
+}
+
 /// [`scoped_output`] with the far reads given (a stub relay in the tests).
 #[cfg(test)]
 pub(crate) async fn scoped_output_with_far(
@@ -306,7 +328,7 @@ pub(crate) async fn scoped_output_with_far(
     client: &Arc<Client>,
     via: Via,
     now: u64,
-    far: crate::cli::ls_far::FarRead,
+    far: crate::ls_far::FarRead,
 ) -> Result<(String, Option<String>)> {
     scoped_output_with_budget(args, json_out, client, via, now, None, Some(far)).await
 }
@@ -328,7 +350,7 @@ async fn scoped_output_with_budget(
     via: Via,
     now: u64,
     budget: Option<&ListBudget>,
-    far: Option<crate::cli::ls_far::FarRead>,
+    far: Option<crate::ls_far::FarRead>,
 ) -> Result<(String, Option<String>)> {
     let LsArgs {
         mut patterns,
@@ -336,6 +358,7 @@ async fn scoped_output_with_budget(
         status,
         pending,
         tag,
+        settled,
         limit,
         cursor,
         fields,
@@ -350,12 +373,14 @@ async fn scoped_output_with_budget(
         closed,
         refresh_relay_cache: _,
     } = args;
+    let tag = tag.or_else(|| settled.then(|| crate::hub::auto_settle::SETTLED_TAG.to_owned()));
     // `--closed` is `--status closed` (clap refuses the two together).
     let status = if closed { Some("closed".to_owned()) } else { status };
     // The leaders need every live row: the sessions that report are read with them.
     let live = live || leads;
     patterns.extend(name_patterns);
     let named = !patterns.is_empty();
+    let machines = named_machines(&patterns, host.as_deref());
     let since_ms = since.as_deref().map(parse_duration_ms).transpose()?;
     let selected = limit.is_some() || fields.is_some() || since_ms.is_some();
     let fields = fields.as_deref().map(parse_fields).transpose()?;
@@ -369,10 +394,24 @@ async fn scoped_output_with_budget(
         || named
         || cursor.is_some()
         || archived;
-    // The text view says which peers are down; read alongside the list.
-    let mut peers = (budget.is_none() && !json_out && fields.is_none()).then(|| {
+    // The compact view: closed rows are hidden and counted, so only the live view is read and
+    // the count comes from `_acpmux/status`.
+    let compact = !json_out && fields.is_none() && !filtered && !all;
+    // The text view says which peers are down; read alongside the list. A bounded compact listing
+    // only needs the cheap counts form, which supplies `closedListed` before opening the v2 list.
+    let mut peers = (!json_out && fields.is_none() && (budget.is_none() || compact)).then(|| {
         let client = client.clone();
-        tokio::spawn(async move { client.request(method::MUX_STATUS, json!({})).await })
+        let budget = budget.cloned();
+        tokio::spawn(async move {
+            match budget {
+                Some(budget) => {
+                    let mut counts = json!({});
+                    counts.set(crate::rpc::LIST_COUNTS, json!(true));
+                    request_bounded(&client, method::MUX_STATUS, counts, Some(&budget)).await
+                }
+                None => client.request(method::MUX_STATUS, json!({})).await,
+            }
+        })
     });
     // The daemon drops what it can before it pages (`hub/session_pages.rs`): closed rows for
     // `--live`, other statuses for `--status`, peers' rows for `--host` this machine. One too
@@ -398,6 +437,20 @@ async fn scoped_output_with_budget(
     }
     if rows.local_only() {
         params.set("localOnly", json!(true));
+    }
+    // `--fields` with no filter of this side's that reads other members: the daemon sends only
+    // those members of each row (`hub/page_first.rs` `row_fields`), not whole rows to be cut
+    // here. A daemon from before it sends whole rows, cut below as before.
+    let reads_more = named
+        || tag.is_some()
+        || pending
+        || leads
+        || with_tools
+        || matches!(status.as_deref(), Some("stuck" | "waiting"));
+    if let Some(fields) = fields.as_deref()
+        && !reads_more
+    {
+        params.set("fields", json!(fields));
     }
     let cutoff = since_ms.map(|duration| crate::store::now_ms().saturating_sub(duration));
     let keeps = |s: &Value| {
@@ -447,9 +500,6 @@ async fn scoped_output_with_budget(
     };
     let cursor = cursor.filter(|c| !c.is_empty());
     let one_page = cursor.is_some();
-    // The compact view: closed rows are hidden and counted, so only the live view is read and
-    // the count comes from `_acpmux/status`.
-    let compact = !json_out && fields.is_none() && !filtered && !all;
     let live_status = status.as_deref().is_some_and(|s| s != "closed");
     // The v1 list a `--limit` read's `nextCursor` speaks of holds closed rows unless a daemon
     // filter drops them: such a read walks the whole view to know.
@@ -466,9 +516,12 @@ async fn scoped_output_with_budget(
     {
         status_read = Some(read.await.ok().and_then(Result::ok));
     }
+    // Only the counts and peers (`listCounts`): the full status waits on its host, disk and
+    // agent reads, and this read runs before the list (#58414).
     if walks_all && status_read.is_none() {
-        status_read =
-            Some(request_bounded(client, method::MUX_STATUS, json!({}), budget).await.ok());
+        let mut counts = json!({});
+        counts.set(crate::rpc::LIST_COUNTS, json!(true));
+        status_read = Some(request_bounded(client, method::MUX_STATUS, counts, budget).await.ok());
     }
     let closed_listed = status_read
         .as_ref()
@@ -605,9 +658,9 @@ async fn scoped_output_with_budget(
     let mut remote = None;
     let mut far_line = None;
     if !one_page && !rows.local_only() {
-        let far = far.unwrap_or_else(|| {
-            crate::cli::ls_far::start(client.clone(), crate::cli::ls_far::budget())
-        });
+        let far = far
+            .unwrap_or_else(|| crate::ls_far::start(client.clone(), crate::ls_far::budget()))
+            .only_machines(machines);
         let far = far.finish().await;
         let wanted = |s: &Value| {
             keeps(s)
@@ -619,13 +672,13 @@ async fn scoped_output_with_budget(
             remote = Some(relay.json(now));
             far_line = relay.line(now);
             let rows: Vec<Value> = relay.rows.into_iter().filter(|s| wanted(s)).collect();
-            merged = crate::cli::send_relay::merge_rows(&mut sessions, rows);
+            merged = crate::send_relay::merge_rows(&mut sessions, rows);
         }
         // A down `ssh://` peer's rows are the ones its link left: read again over ssh and put
         // in their place (`cli/ls_ssh.rs`).
         if !far.ssh_hosts.is_empty() {
             let rows: Vec<Value> = far.ssh_rows.into_iter().filter(|s| wanted(s)).collect();
-            merged += crate::cli::ls_ssh::replace_rows(&mut sessions, &far.ssh_hosts, rows).max(1);
+            merged += crate::ls_ssh::replace_rows(&mut sessions, &far.ssh_hosts, rows).max(1);
         }
     }
     if leads {
@@ -768,11 +821,11 @@ fn outbox_line(status: &Value) -> Option<String> {
     let s = if n == 1 { "" } else { "s" };
     Some(format!(
         "{n} message{s} queued here, not delivered yet ({} send --status)",
-        crate::cli::entry::program()
+        crate::program_name::program()
     ))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 mod outbox_line_tests {
     use super::*;
 
@@ -787,7 +840,7 @@ mod outbox_line_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 mod timeout_tests {
     use super::*;
 
@@ -833,16 +886,16 @@ mod timeout_tests {
     #[tokio::test]
     async fn a_relay_listing_that_never_answers_gives_up_before_the_total() {
         let budget = ListBudget {
-            deadline: tokio::time::Instant::now() + crate::cli::ls_far::FAR_BUDGET * 2,
+            deadline: tokio::time::Instant::now() + crate::ls_far::FAR_BUDGET * 2,
             machine: "local".to_owned(),
             route: "local daemon",
         };
         let dir = tempfile::tempdir().unwrap();
-        let far = crate::cli::ls_far::start_with(
-            Some(crate::cli::ls_far::tests::stalled_relay()),
-            dir.path().join(crate::cli::ls_far::CACHE_FILE),
+        let far = crate::ls_far::start_with(
+            Some(crate::ls_far::tests::stalled_relay()),
+            dir.path().join(crate::ls_far::CACHE_FILE),
             None,
-            crate::cli::ls_far::FAR_BUDGET,
+            crate::ls_far::FAR_BUDGET,
         );
         let read = bounded_total(&budget, "read", far.finish()).await;
         let relay = read.expect("the relay listing outlived the listing's total").relay.unwrap();
@@ -966,92 +1019,41 @@ impl RowFilter {
     }
 }
 
+/// The machines a listing can keep rows of (lowercase), when it names them: `--machine HOST`,
+/// or patterns that are each `HOST/...` with no glob in HOST (a slash pattern matches only a
+/// peer's row, `select::name_matches`). `None`: any machine's row may be kept.
+pub(super) fn named_machines(
+    patterns: &[String],
+    host: Option<&str>,
+) -> Option<std::collections::BTreeSet<String>> {
+    let host = host.map(str::trim).filter(|h| !h.is_empty()).map(str::to_ascii_lowercase);
+    let from_patterns: Option<std::collections::BTreeSet<String>> = if patterns.is_empty() {
+        None
+    } else {
+        patterns
+            .iter()
+            .map(|pattern| {
+                let (machine, _) = pattern.split_once('/')?;
+                (!machine.is_empty() && !machine.contains(['*', '?']))
+                    .then(|| machine.to_ascii_lowercase())
+            })
+            .collect()
+    };
+    match (host, from_patterns) {
+        (Some(host), Some(mut machines)) => {
+            machines.retain(|m| *m == host);
+            Some(machines)
+        }
+        (Some(host), None) => Some(std::collections::BTreeSet::from([host])),
+        (None, machines) => machines,
+    }
+}
+
 /// Whether a row is a live session: any status but closed.
 pub(super) fn is_live(row: &Value) -> bool {
     row["status"].as_str() != Some("closed")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn rows() -> Vec<Value> {
-        vec![
-            json!({"name": "hb/old", "peer": "hb", "status": "closed"}),
-            json!({"name": "claude-sr2/mac-ci-3", "status": "running"}),
-            json!({"name": "hb/review-1", "peer": "hb", "status": "ready"}),
-            json!({"name": "done", "status": "closed"}),
-            json!({"name": "idle-one", "status": "idle"}),
-        ]
-    }
-
-    fn kept(filter: &RowFilter) -> Vec<String> {
-        rows()
-            .iter()
-            .filter(|r| filter.keeps(r))
-            .map(|r| r["name"].as_str().unwrap().into())
-            .collect()
-    }
-
-    #[test]
-    fn projected_listings_only_refresh_usage_when_they_show_it() {
-        let plain = vec!["sessionId".to_owned(), "name".to_owned(), "status".to_owned()];
-        assert!(!shows_usage(false, true, Some(&plain)));
-        assert!(!shows_usage(true, false, Some(&plain)));
-        assert!(shows_usage(false, false, Some(&["usageStats.cost".to_owned()])));
-        assert!(shows_usage(false, true, None));
-        assert!(shows_usage(true, false, None));
-        assert!(!shows_usage(false, false, None));
-    }
-
-    #[test]
-    fn ls_selection_parses_duration_and_projects_fields() {
-        assert_eq!(parse_duration_ms("1h30m").unwrap(), 5_400_000);
-        assert!(parse_duration_ms("oops").is_err());
-        let fields = parse_fields("name, status").unwrap();
-        assert_eq!(fields, ["name", "status"]);
-        assert_eq!(
-            project_fields(&json!({"name": "one", "status": "idle", "cwd": "/tmp"}), &fields),
-            json!({"name": "one", "status": "idle"})
-        );
-    }
-
-    #[test]
-    fn scope_line_names_the_machines_only_when_a_row_is_remote() {
-        let local = [json!({"name": "a"}), json!({"name": "b", "peer": ""})];
-        assert_eq!(scope_line(&local), None);
-        assert_eq!(scope_line(&[]), None);
-        let mixed = [
-            json!({"name": "a"}),
-            json!({"peer": "hb"}),
-            json!({"peer": "HB"}),
-            json!({"peer": "far"}),
-        ];
-        assert_eq!(
-            scope_line(&mixed).as_deref(),
-            Some("ls: 4 sessions on 3 machines; --machine local lists only this one")
-        );
-        assert_eq!(
-            scope_line(&[json!({"peer": "far"})]).as_deref(),
-            Some(
-                "ls: 1 session on 1 machine, none of them this one; --machine local lists only this one"
-            )
-        );
-    }
-
-    #[test]
-    fn live_and_host_filter_the_rows() {
-        let own = || "this-mac".to_owned();
-        let live = RowFilter::new(true, None, own()).unwrap();
-        assert_eq!(kept(&live), ["claude-sr2/mac-ci-3", "hb/review-1", "idle-one"]);
-        let peer = RowFilter::new(true, Some("HB"), own()).unwrap();
-        assert_eq!(kept(&peer), ["hb/review-1"]);
-        let here = RowFilter::new(false, Some("this-mac"), own()).unwrap();
-        assert_eq!(kept(&here), ["claude-sr2/mac-ci-3", "done", "idle-one"]);
-        let local = RowFilter::new(false, Some("local"), own()).unwrap();
-        assert_eq!(kept(&local), kept(&here));
-        assert!(!RowFilter::new(false, None, own()).unwrap().narrows());
-        assert!(live.narrows() && peer.narrows());
-    }
-}
+#[cfg(all(test, acpmux_tests_cli))]
+#[path = "ls_tests.rs"]
+mod tests;

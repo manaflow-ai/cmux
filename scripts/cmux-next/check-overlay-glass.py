@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Reads (scripts/ci/guard_step_inputs.py; check_pool_affected.py --verify --match check-overlay-glass.py holds it):
+# guard-inputs: Packages/macOS/CmuxNext/Sources/**/*.swift
 """Fails when cmux NEXT's Swift paints a floating surface solid instead of the shared glass.
 
 Leo 2026-10-21: "STOP DOING SOLID. WE HAVE GLASS, SO JUST USE GLASS." Popovers, tooltips, hover
@@ -253,7 +255,6 @@ ALLOWED: dict[str, dict[str, str]] = {
     P + "CmuxNextDesign/CardSurfaceView.swift": {"elevated-fill": "Reduce Transparency's sidebar card"},
     # Not a floating surface: content and in-pane chrome that sits on its own page.
     P + "CmuxNextTerminal/TerminalCopyModeBadge.swift": {"elevated-fill": "an in-pane badge over terminal text that must stay readable"},
-    P + "CmuxNextTerminal/TerminalSizedForChip.swift": {"elevated-fill": "an in-pane chip over terminal text that must stay readable"},
     P + "CmuxNextTerminal/TerminalStatusBanner.swift": {"elevated-fill": "an in-pane banner over terminal text that must stay readable"},
     P + "CmuxNextLayout/Views/DropOverlay/DropOverlayOutlineRenderer.swift": {
         "elevated-fill": "the drop target's label chip over the moving pane outline",

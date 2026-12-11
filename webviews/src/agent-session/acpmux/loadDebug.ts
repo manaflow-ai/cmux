@@ -266,12 +266,48 @@ export async function loadRun(
   };
 }
 
+export type LoadStreamStartOptions = { seconds?: number; chunk_chars?: number; chunk_ms?: number; tool_every?: number };
+
+let loadStreaming: Promise<Record<string, unknown>> | undefined;
+
+/// Starts a reply streaming into the open load session and returns at once: the caller scrolls (the round-trip
+/// bench's STREAM=1 wheels up and back down while it runs), unlike `loadRun`, which pins and drives the scroll.
+export function startLoadStream(
+  session: string | undefined,
+  options: LoadStreamStartOptions = {},
+): Record<string, unknown> {
+  const mock = MockAcpmuxSocket.live;
+  if (!mock || !session) return { error: "no load session (run load_seed first)" };
+  let deltas = 0;
+  // The bench reads deltas sent so far to divide a still window's renders by (renders per streamed token).
+  (window as unknown as { __cmuxStreamDeltas?: () => number }).__cmuxStreamDeltas = () => deltas;
+  loadStreaming = mock
+    .streamLoadTurn(session, {
+      seconds: Math.max(0.5, options.seconds ?? 20),
+      chunkChars: Math.max(1, Math.floor(options.chunk_chars ?? 24)),
+      chunkMs: Math.max(1, options.chunk_ms ?? 16),
+      toolEvery: Math.max(0, Math.floor(options.tool_every ?? 0)),
+      progress: (counts) => {
+        deltas = counts.deltas;
+      },
+    })
+    .then((counts) => ({ ...counts }));
+  return { started: true };
+}
+
+export function loadStreamDone(): Promise<Record<string, unknown>> {
+  return loadStreaming ?? Promise.resolve({ error: "no stream started" });
+}
+
 export type LoadToolsOptions = {
   /// Tool calls to add, and milliseconds between a call and its result (and its result and the next call).
   count?: number;
   gap_ms?: number;
   /// Leave the turn running after them (the next `loadTools` adds to it); false ends it.
   keep_open?: boolean;
+  /// The turn's closing answer, marked the final one, so the rows only a concluded turn draws take
+  /// part (a tagged ask card, a walkthrough). Empty: the turn ends on its calls, as before.
+  reply?: string;
 };
 
 /// `debug.agent_pane load_tools`: short tool calls arrive in the open chat's running turn, each its
@@ -289,6 +325,7 @@ export async function loadTools(
     count: Math.max(0, Math.floor(options.count ?? 10)),
     gapMs: Math.max(0, options.gap_ms ?? 60),
     keepOpen: options.keep_open ?? false,
+    ...(options.reply ? { reply: options.reply } : {}),
   });
   return { ...added, rows_before: before };
 }
@@ -641,6 +678,7 @@ export async function sessionChurn(options: SessionChurnOptions = {}): Promise<R
         case 1:
           return { unread: !current.unread };
         case 2:
+          // l10n-allow: load-test chat titles, a developer harness
           return { title: `Renamed chat ${index} (${round})` };
         default:
           return { usageStats: { costUsd24h: 1 + round / 100, tokens24h: 1000 + round, updatedAt: Date.now() } };

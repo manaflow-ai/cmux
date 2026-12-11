@@ -4,8 +4,8 @@
 // makes more sense to have at baseline", each kind with its icon to hover across.
 import { expect, test } from "bun:test";
 import { translate } from "../i18n";
-import { trayHead, trayHeadForms, trayHeadGroups, trayHeadParts } from "./trayHeadKinds";
-import { finishedTrayItems, trayItems } from "./runningTray";
+import { trayHead, trayHeadParts, trayHeadForms, trayHeadGroups } from "./trayHeadKinds";
+import { trayItems, finishedTrayItems } from "./runningTray";
 import type { BackgroundCommand } from "../session-info/processes";
 
 const command = (id: string, line: string): BackgroundCommand => ({
@@ -46,7 +46,7 @@ test("nothing running draws no kinds", () => {
 });
 
 // The `tally` arm (trayFoldHead.experiment.ts; Leo, 2026-11-23: "just listing the # of each type of
-// ongoing thing would be better. symbol for subagents, potentially per harness"; "state can fucking
+// ongoing thing would be better. symbol for subagents, potentially per harness"; "state can
 // only be relevant when you may need to investigate/take action").
 test("the tally counts subagents per harness family and keeps only the ended work that needs the person", () => {
   const subagent = (id: string, harness: string | undefined, state = "running") => ({

@@ -80,12 +80,12 @@ public final class SidebarView: NSView {
     let footerRegion = SidebarRegionView(region: .bottom)
     let aboveScroll = OverlayScrollView()
     let belowScroll = OverlayScrollView()
-    /// Fade the bands' rows out at an edge while more are hidden there.
-    // Built in the sections setup (no IUOs).
+    /// Fade the bands' rows out at an edge while more are hidden there; built in the sections setup (no IUOs).
     lazy var aboveFade = ScrollEdgeFadeView(scrollView: aboveScroll)
     lazy var belowFade = ScrollEdgeFadeView(scrollView: belowScroll)
-    /// The hairline between the top band and the list (quiet look). The
-    /// footer has none (SIDEBAR-FOOTER-MINIMAL).
+    /// The theme's header picture (`appearance.sidebarHeader.*`, `SidebarView+HeaderArt`); nil makes no view.
+    var headerArt: BackdropPictureView?
+    /// The hairline between the top band and the list (quiet look). The footer has none (SIDEBAR-FOOTER-MINIMAL).
     let aboveLine = CALayer()
     let newButton = SidebarIconButton(plus: Strings.newWorkspace)
     /// The +'s menu segment, right of the + as one split button (Lawrence 2026-10-30: "the dropdown
@@ -142,7 +142,7 @@ public final class SidebarView: NSView {
     var minimalHiddenBands: (top: Bool, bottom: Bool) = (false, false)
     /// The hover chrome's last fade target; nil until the first reveal pass sets every piece.
     var appliedChromeReveal: SidebarChromeReveal?
-    var accessories: [SidebarAccessorySlot: NSView] = [:]
+    var accessories: [SidebarAccessorySlot: NSView] = [:]; var composer = SpaceComposerSlot()
     let footer = NSView()
     /// Edit mode's Add Items and Done (`SidebarView+EditItems`); nil out of edit mode.
     var editBar: SidebarEditBar?
@@ -251,6 +251,7 @@ public final class SidebarView: NSView {
     public var appSections: (any SidebarAppSectionProvider)? {
         didSet {
             appSections?.onContentChange = { [weak self] in self?.bandsDirty = true; self?.needsLayout = true }
+            listReplacement = appSections?.workspaceList
             for region in bandRegions {
                 region.appView = { [weak self] section in section.contribution.flatMap { self?.appSections?.makeView(for: $0) } }
             }
@@ -258,6 +259,16 @@ public final class SidebarView: NSView {
             needsLayout = true
         }
     }
+
+    /// The person's own workspace list (`cmux.sidebar/1`, `sidebar.workspaceListApp`); the App
+    /// injects it. The built-in list draws while it is nil or its content is not drawn (SidebarListSwap).
+    public var listReplacement: (any SidebarListReplacement)? {
+        didSet {
+            listReplacement?.onContentChange = { [weak self] in self?.needsLayout = true }
+            needsLayout = true
+        }
+    }
+    let listSwap = SidebarListSwap()
 
     /// The React update surfaces (cx-urd.61.2): the staged card's highlights
     /// popover and the "cmux Updated!" card. Set by the App; without them the
@@ -275,6 +286,15 @@ public final class SidebarView: NSView {
     /// The footer's Search button was pressed: the App opens Search (`palette.open`, scope
     /// `search`), the same centered palette as Cmd-P. Nil leaves the button doing nothing.
     public var onSearch: ((NSView) -> Void)?
+    /// Keeps the Search button's tooltip key (the Command Palette's, "⇧⌘P") current through a rebind.
+    private var searchShortcutObservation: Task<Void, Never>?
+    public func followSearchShortcut(_ shortcut: @escaping @MainActor () -> String?) {
+        searchShortcutObservation?.cancel()
+        // task-owner: the sidebar view (cancelled on the next call); event-driven (Observation)
+        searchShortcutObservation = Task { [weak self] in
+            for await key in ObservationStream({ shortcut() }) { self?.searchButton.themedToolTipShortcut = key }
+        }
+    }
 
     /// The profile menu the footer's profile control opens
     /// (SIDEBAR-FOOTER-AND-SPACE-MENU amendment 2); the App builds it from
@@ -327,7 +347,7 @@ public final class SidebarView: NSView {
         // toolbar menu item's does.
         newWorkspaceOptionsButton.presentMenu = { [weak self] menu, button in
             let anchor: NSView = self?.newButton ?? button
-            menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: anchor, gap: Metrics.space1), in: anchor)
+            menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: anchor, gap: PopupPlacement.defaultGap), in: anchor)
         }
         newWorkspaceOptionsButton.pressMenu = { [weak self] in self?.list.contextMenuProvider?(.newButton) }
         newWorkspaceOptionsButton.target = self
@@ -397,7 +417,7 @@ public final class SidebarView: NSView {
     }
 
     private func clipBoundsChanged() {
-        list.realizeVisibleRows()
+        list.clipMoved()
         // The list updates row hover as rows move. A window-wide refresh here
         // rescans every chrome target on every scroll tick and adds no state
         // change for the sidebar's fixed chrome.
@@ -412,11 +432,13 @@ public final class SidebarView: NSView {
     private func syncListSize() { list.fitToClip() }
 
     override public func layout() { // perf-hot: 1ms window-resize-step
+        let liveStart = ResizeStepTimes.startIfLive(window?.inLiveResize)
+        defer { ResizeStepTimes.recordLive("sidebar_layout", since: liveStart) }
         super.layout()
         let b = bounds
         // Tokens are read here, never cached, so density changes apply live.
-        // The list starts right under the titlebar row: no search field.
-        let y = titlebarHeight
+        // The list starts right under the titlebar row (and a theme's header picture under it): no search field.
+        let y = titlebarHeight + layoutHeaderArt(top: titlebarHeight, width: b.width)
 
         // Titlebar row: buttons trail the traffic lights at a stable frame.
         // Every control in the row centers on the traffic lights' line (the
@@ -484,7 +506,7 @@ public final class SidebarView: NSView {
         // What the footer's space switcher shows changed (`render` sets `bandsDirty` for the spaces, the current space,
         // the sidebar's metrics, the switcher's own tokens and the app sections): a layout for a new size only does not
         // make the switcher again (a window resize step).
-        let spacesChanged = bandsDirty
+        let spacesChanged = bandsDirty, widthChanged = bandsSize.map { $0.width != b.width } ?? false
         if bandsDirty || bandsSize?.width != b.width || (bandsFollowHeight && bandsSize?.height != b.height) {
             (bandsDirty, bandsSize) = (false, b.size)
             updateBands()
@@ -493,14 +515,15 @@ public final class SidebarView: NSView {
         let footerHeight: CGFloat = noFade ? 0 : (footerBand.needsDedicatedSearchRow ||
             !(spacesPosition == .bottom && footerBand.dotsShareBandRow) ? SidebarStyle.footerHeight : 0)
         // The list makes room for a card (and takes it back) on a spring; the card sits at its place.
-        let cardsHeight = attachFooterCards(), slotHeight = cardSlot.height(width: b.width)
+        let cardsHeight = attachFooterCards(), measured = cardSlot.height(width: b.width), slotHeight = spaceComposerView == nil ? measured : 0
         // The Updated card after a relaunch takes its room in the frame it shows (Leo 2026-11-04).
-        let landsAtOnce = cardSlot.updatedLandsAtOnce
+        // A resized sidebar rewraps the card: its room follows the drag at once, never on a spring that stretches it.
+        let landsAtOnce = cardSlot.updatedLandsAtOnce || widthChanged
         // The Updated card dragged to the top takes its room there; the bottom slot's closes (Leo 2026-11-07).
         let atTop = cardSlot.updatedAtTop
         let updateHeight = cardSlotMotion.height(toward: atTop ? 0 : slotHeight, in: self, snaps: landsAtOnce)
         let topCardHeight = topCardMotion.height(toward: atTop ? slotHeight : 0, in: self, snaps: landsAtOnce)
-        if landsAtOnce { updatedCardView.landed() }
+        if cardSlot.updatedLandsAtOnce { updatedCardView.landed() }
         // From the bottom up (R112/R114): the pinned footer section (the
         // profile control, then the dots), the band below the list, the
         // staged update card (UPDATE-CARD), the cards.
@@ -526,6 +549,7 @@ public final class SidebarView: NSView {
         // from nothing in it.
         footerBand.placeExperimentsMark(above: footer.frame.minY - updateHeight - cardsHeight)
         edgeFade.frame = listFrame
+        listSwap.apply(listReplacement?.content, in: self, frame: listFrame, native: edgeFade)
         clipBandsUnderTrafficLights()
         layoutEditBar(over: listFrame)
         layoutNeedsYou(over: listFrame)

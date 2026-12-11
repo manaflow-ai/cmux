@@ -45,7 +45,7 @@ public nonisolated struct ImportFinding: Codable, Sendable, Hashable, Identifiab
         }
     }
 
-    /// `browser.<id>`, `agents.claudeCode`, `agents.codex`, `terminal.ghostty`, `terminal.iterm2`, `cmux.classic`, `agents.conductor`.
+    /// `browser.<id>`, `agents.claudeCode`, `agents.codex`, `terminal.ghostty`, `terminal.iterm2`, `cmux.classic`, `agents.conductor`, `cloud.moveThisMac`.
     public var id: String
     public var kind: ImportSourceKind
     /// The browser, for `.browser`.

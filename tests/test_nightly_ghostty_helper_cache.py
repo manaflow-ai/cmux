@@ -16,13 +16,24 @@ restored and then rebuilt into the same key.
 from __future__ import annotations
 
 import importlib.util
+import io
+import os
 import re
 import struct
+import subprocess
 import tempfile
+import urllib.error
 import unittest
 from pathlib import Path
 import sys
 from unittest import mock
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nightly_workflow_text import expand as nightly_expand  # noqa: E402  (moved step scripts back inline)
 import workflow_jobs  # noqa: E402
@@ -240,11 +251,36 @@ class WorkflowTests(unittest.TestCase):
         self.assertTrue(helper["if"].startswith("!cancelled() && "), helper["if"])
         self.assertIn("needs.resolve-nightly-ghostty-cli-helper.result == 'success'", helper["if"])
         # Every step that can fail is a miss, and a hit needs this run's own artifact.
-        for step in lookup["steps"]:
+        # The ci-stable overlay stops no job on a token or fetch failure (its own script); workflow_jobs drops it.
+        for step in workflow_jobs.without_ci_stable_overlay(lookup["steps"]):
+            # The token step runs only on a Mac (runner.os == 'macOS'); this job runs on Linux, so it never runs here.
+            if step.get("if") == "runner.os == 'macOS'" and step["name"].startswith("Give git this job's token"):
+                continue
             if "Record" not in step["name"]:
                 self.assertTrue(step.get("continue-on-error"), step["name"])
                 self.assertIn("timeout-minutes", step, step["name"])
         self.assertEqual(lookup["outputs"]["hit"], "${{ steps.upload.outcome == 'success' && 'true' || 'false' }}")
+
+class MainTests(unittest.TestCase):
+    """Any failure to ask GitHub is a miss: hit=false in GITHUB_OUTPUT and exit 0, so the helper is built."""
+
+    def run_main(self, error):
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "out"
+            argv = ["reuse", "--build-sha", B, "--archs", "arm64", "--out", str(Path(temp) / "helper")]
+            env = {"GITHUB_REPOSITORY": REPO, "GH_TOKEN": "token", "GITHUB_OUTPUT": str(output)}
+            with mock.patch.object(sys, "argv", argv), mock.patch.dict(os.environ, env), \
+                    mock.patch.object(reuse, "find", side_effect=error), \
+                    mock.patch("sys.stdout", new_callable=io.StringIO):
+                self.assertIn(reuse.main(), (None, 0))
+            return output.read_text()
+
+    def test_an_api_failure_is_a_clean_miss(self):
+        for error in (urllib.error.HTTPError("https://api.github.com/x", 403, "rate limited", {}, None),
+                      urllib.error.URLError("timed out"), TimeoutError("read timed out"),
+                      SystemExit("ghostty is not a submodule at " + B), ValueError("bad json")):
+            with self.subTest(error=repr(error)):
+                self.assertIn("hit=false\n", self.run_main(error))
 
 
 if __name__ == "__main__":

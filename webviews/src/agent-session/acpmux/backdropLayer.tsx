@@ -42,15 +42,25 @@ export function ComposerListLayer({ children }: { children: ReactNode }) {
     const parent = node.offsetParent instanceof HTMLElement ? node.offsetParent : null;
     const place = () => {
       const at = box.getBoundingClientRect();
-      const origin = parent?.getBoundingClientRect() ?? { left: 0, top: 0, width: 0, height: 0 };
-      // A zoomed page (the pane's text size) scales the parent's box: its CSS pixels are what we write.
-      const scaleX = parent && parent.offsetWidth ? origin.width / parent.offsetWidth || 1 : 1;
-      const scaleY = parent && parent.offsetHeight ? origin.height / parent.offsetHeight || 1 : 1;
-      const left = (at.left - origin.left) / scaleX - (parent?.clientLeft ?? 0) + (parent?.scrollLeft ?? 0);
-      const top = (at.top - origin.top) / scaleY - (parent?.clientTop ?? 0) + (parent?.scrollTop ?? 0);
+      // Where the layer lands and how much its CSS pixels are scaled, read off the layer itself rather
+      // than derived from its offset parent. New Tab's `.nt-composer` carries the density's zoom
+      // (`--cmux-composer-zoom`) and `.nt-screen` around it does not, and WebKit names `.nt-screen` (a
+      // size container) the offset parent while it places the layer against a box further up. So at
+      // Compact the `@` and `/` lists drew 0.9 times the box's size, left of it and far over it.
+      // One frame at the last place (or the origin) and the box's size measures both; the second is it.
+      const was = { left: Number.parseFloat(node.style.left) || 0, top: Number.parseFloat(node.style.top) || 0 };
       Object.assign(node.style, {
-        left: `${left}px`,
-        top: `${top}px`,
+        left: `${was.left}px`,
+        top: `${was.top}px`,
+        width: `${at.width}px`,
+        height: `${at.height}px`,
+      });
+      const drawn = node.getBoundingClientRect();
+      const scaleX = at.width > 0 && drawn.width > 0 ? drawn.width / at.width : 1;
+      const scaleY = at.height > 0 && drawn.height > 0 ? drawn.height / at.height : scaleX;
+      Object.assign(node.style, {
+        left: `${was.left + (at.left - drawn.left) / scaleX}px`,
+        top: `${was.top + (at.top - drawn.top) / scaleY}px`,
         // The rect's own fractions, not offsetHeight's rounding: the list's bottom stays 6 px off the box.
         width: `${at.width / scaleX}px`,
         height: `${at.height / scaleY}px`,

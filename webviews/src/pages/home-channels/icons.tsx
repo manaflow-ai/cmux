@@ -40,7 +40,8 @@ export type HomeIconName =
   | "chevronLeft"
   | "chevronDown"
   | "clock"
-  | "sparkles";
+  | "sparkles"
+  | "camera";
 
 const PATHS: Record<HomeIconName, ReactNode> = {
   bold: <path d="M6 4h5a3 3 0 0 1 0 6H6zM6 10h6a3 3 0 0 1 0 6H6z" strokeWidth="2" />,
@@ -157,6 +158,13 @@ const PATHS: Record<HomeIconName, ReactNode> = {
   ),
   command: (
     <path d="M7.5 7.5h5v5h-5zM7.5 7.5V6a1.5 1.5 0 1 0-1.5 1.5zM12.5 7.5V6A1.5 1.5 0 1 1 14 7.5zM7.5 12.5V14A1.5 1.5 0 1 1 6 12.5zM12.5 12.5V14a1.5 1.5 0 1 0 1.5-1.5z" />
+  ),
+  camera: (
+    <>
+      <path d="M3 7.5a2 2 0 0 1 2-2h1.7l1.1-1.6a1.2 1.2 0 0 1 1-.5h2.4a1.2 1.2 0 0 1 1 .5l1.1 1.6H15a2 2 0 0 1 2 2v6.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+      <circle cx="10" cy="10.75" r="2.75" />
+      <circle cx="14.3" cy="8.1" r=".7" fill="currentColor" stroke="none" />
+    </>
   ),
 };
 

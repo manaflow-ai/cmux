@@ -6,7 +6,7 @@ import CmuxNextTestSupport
 import Foundation
 import Testing
 
-/// #48512: the footer's "Search", "Run Command", "Actions" and the ↩ and ⇥ keycaps did not share
+/// #48512: the footer's "Search", "Run Command", "Actions" and their keycaps (now ↩ and ⌘K) did not share
 /// one center line. Each label's line box was centered, which puts the capitals of a 13 pt label
 /// lower than an 11 pt one's, and each keycap centered its glyph's line box, which puts ↩ and ⇥
 /// under the middle of their caps. Draws the real footer at 2x, in light and dark, at every density
@@ -67,23 +67,25 @@ struct PaletteFooterAlignmentTests {
         }
         #expect(glyphs[0].0.mid < glyphs[0].1 - 1, "\",\" sits low in its cap: \(glyphs[0])")
         #expect(glyphs[1].0.mid < glyphs[1].1 - 1, "\".\" sits low in its cap: \(glyphs[1])")
-        #expect(abs(glyphs[2].0.mid - glyphs[2].1) <= 0.75, "↩ (\"return\") centers in its cap: \(glyphs[2])")
+        #expect(abs(glyphs[2].0.mid - glyphs[2].1) <= 0.75, "↩ centers in its cap: \(glyphs[2])")
     }
 
-    /// Leo 2026-11-22: "not even properly depicting the keys". ↩ and ⇥ print as the keyboard's "return"
-    /// and "tab", and a chord (New Agent Chat's ⌘J then S) draws "then" between its strokes: wider than
-    /// three caps side by side.
+    /// Yab's plates (KeyGlyphs): ↩ prints as the keyboard's glyph on a square plate, a word ("esc") gets side
+    /// padding, each modifier is its own plate 2 pt from the next, and a chord (New Agent Chat's ⌘J then S) draws
+    /// "then" between its strokes: wider than three plates side by side.
     @Test func keycapsNameTheKeysAndSplitAChord() {
         _ = NSApplication.shared
         let keys = PaletteKeycapsView()
-        #expect(keys.capWidth("↩") == keys.capWidth("return"))
-        #expect(keys.capWidth("↩") > PaletteLayout.keycapSize, "\"return\" is wider than a square cap")
+        #expect(PaletteKeycapsView.legend("↩") == "↩" && PaletteKeycapsView.legend("⎋") == "esc")
+        #expect(keys.capWidth("↩") == PaletteLayout.keycapSize, "↩ sits on a square plate")
+        #expect(keys.capWidth("⌘") == PaletteLayout.keycapSize, "a modifier sits on a square plate")
+        #expect(keys.capWidth("⎋") >= PaletteLayout.keycapSize, "\"esc\" is at least a square plate")
         keys.keycaps = ["⇧", "⌘", "P"]
         let one = keys.intrinsicContentSize.width
-        #expect(one == ["⇧", "⌘", "P"].map(keys.capWidth).reduce(0, +) + Metrics.space1 * 2)
+        #expect(one == ["⇧", "⌘", "P"].map(keys.capWidth).reduce(0, +) + PaletteLayout.keycapGap * 2)
         keys.keycaps = ["⌘", "J", "S"]
-        let caps = ["⌘", "J", "S"].map(keys.capWidth).reduce(0, +) + Metrics.space1 * 2
-        #expect(keys.intrinsicContentSize.width > caps + Metrics.space1, "the chord's \"then\" sits between J and S")
+        let caps = ["⌘", "J", "S"].map(keys.capWidth).reduce(0, +) + PaletteLayout.keycapGap * 2
+        #expect(keys.intrinsicContentSize.width > caps + PaletteLayout.keycapGap, "the chord's \"then\" sits between J and S")
     }
 
     private static func check(_ model: PaletteModel, appearance: NSAppearance.Name, _ label: String, windows: inout [NSWindow]) throws {
@@ -108,10 +110,12 @@ struct PaletteFooterAlignmentTests {
             let font = try #require(text.font, "\(label)")
             let frame = footer.convert(text.bounds, from: text)
             let span = try #require(ink.rows(in: frame), "\(label): \"\(text.stringValue)\" draws no ink")
-            // The ink's bottom is the baseline (none of these words has a descender); its top is an
-            // ascender, taller than the capitals, so the capitals' middle is measured up from the baseline.
-            #expect(!text.stringValue.contains(where: { "gjpqy,".contains($0) }), "\(label): \"\(text.stringValue)\" has a descender")
-            let capsMid = span.min + font.capHeight / 2
+            // The capitals' middle is measured up from the baseline (the ink's top is an ascender, taller than the
+            // capitals). A word with no descender has its baseline at its ink's bottom; one with a descender ("Open",
+            // "All Scopes") has it where the field lays its first line out, the ink's bottom being the descender.
+            let hasDescender = text.stringValue.contains(where: { "gjpqy,".contains($0) })
+            let baseline = hasDescender ? frame.maxY - text.firstBaselineOffsetFromTop : span.min
+            let capsMid = baseline + font.capHeight / 2
             #expect(abs(capsMid - midY) <= tolerance,
                     "\(label): \"\(text.stringValue)\" capitals center at \(capsMid), the footer's middle is \(midY)")
             measured.append(text.stringValue)
@@ -130,7 +134,7 @@ struct PaletteFooterAlignmentTests {
             measured.append(keys.keycaps.joined())
         }
         #expect(measured.contains(PaletteStrings.actions), "\(label): measured \(measured)")
-        #expect(measured.contains("↩") && measured.contains("⇥"), "\(label): measured \(measured)")
+        #expect(measured.contains("↩") && measured.contains("⌘K"), "\(label): measured \(measured)")
         #expect(measured.contains(model.primaryTitle ?? "-"), "\(label): measured \(measured)")
     }
 

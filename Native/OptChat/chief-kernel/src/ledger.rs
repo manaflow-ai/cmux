@@ -730,7 +730,7 @@ fn no_reply_note(due: &[Awaiting]) -> String {
         })
         .collect();
     format!(
-        "{NO_REPLY_TAG} These messages of the user got no reply:\n{}\nReply to each now, in words (send, reply, or your final text). NO_REPLY and a stop with nothing sent are not allowed for a person's message in this chat. If you cannot do what it asks, say so and why.",
+        "{NO_REPLY_TAG} These messages of the user got no reply:\n{}\nReply to each now, in words (send, reply, or your final text), or with a like reaction (react) to one that only acknowledges. NO_REPLY and a stop with nothing sent are not allowed for a person's message in this chat. If you cannot do what it asks, say so and why.",
         lines.join("\n")
     )
 }

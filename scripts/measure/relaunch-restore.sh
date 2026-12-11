@@ -19,6 +19,8 @@
 #                round, load_1m, quit_to_usable_ms, launch_to_usable_ms, relaunch_ms) and L5-PAIRS {json}, per side
 #                medians and how many pairs head was faster (relaunch-restore-pairs.py). rounds= is the pair count.
 #   fronts=LIST  what each round leaves in front at the quit (the check's --fronts; default terminal,chat)
+#   stall_ms=N   the relaunched app's main-thread watchdog threshold (default 50): each round's `stalls` then lists
+#                the short turns (up to 64, app frames named with atos) that add up to a gap between two launch marks
 #   film=1       film the relaunched sidebar per display frame and report its shifts and settle time per round
 #                (sidebar_film in l5.json; a bench-hooks build); shift_gate=1 also fails a round on any shift
 # Prints L5-ROUND lines per relaunch and one L5 {json} verdict; keeps l5.json, report.json and app.log in report.tgz.
@@ -33,6 +35,7 @@ for arg in "$@"; do
     rounds=*) rounds="${arg#rounds=}" ;;
     budget_ms=*) extra+=(--budget-ms "${arg#budget_ms=}") ;;
     fronts=*) extra+=(--fronts "${arg#fronts=}") ;;
+    stall_ms=*) extra+=(--stall-ms "${arg#stall_ms=}") ;;
     film=1) extra+=(--layout-film) ;;
     shift_gate=1) extra+=(--layout-film --fail-on-shift) ;;
     config=bench|config=Release|config=Debug) config="${arg#config=}" ;;
@@ -64,7 +67,7 @@ if [[ -n "$base_sha$head_sha" ]]; then
   echo "L5 driver $(git rev-parse HEAD)"
   . scripts/measure/app-at-commit.sh
   at_dir="$(mktemp -d)"
-  trap 'rm -rf -- "$at_dir"' EXIT
+  trap 'measure_remove_scratch "$at_dir"' EXIT
   base_app="$(measure_app_at_commit "$base_sha" l5b "$at_dir/base" --no-global-cli-links ${configuration[@]+"${configuration[@]}"} 2>"$out/reload-base.log")"
   if [[ $? -ne 0 || ! -d "$base_app" ]]; then
     echo "L5 build failed: base $base_sha printed no app path" >&2; tail -n 60 "$out/reload-base.log" >&2; exit 3
@@ -75,7 +78,7 @@ if [[ -n "$base_sha$head_sha" ]]; then
     python3 scripts/cmux-next/tag_teardown.py "$base_app" >/dev/null 2>&1; exit 3
   fi
   [[ "$base_app" != "$head_app" ]] || { echo "L5 base and head built to one path: $base_app" >&2; exit 3; }
-  trap 'python3 scripts/cmux-next/tag_teardown.py "$base_app" >/dev/null 2>&1; python3 scripts/cmux-next/tag_teardown.py "$head_app" >/dev/null 2>&1; rm -rf -- "$at_dir"' EXIT
+  trap 'python3 scripts/cmux-next/tag_teardown.py "$base_app" >/dev/null 2>&1; python3 scripts/cmux-next/tag_teardown.py "$head_app" >/dev/null 2>&1; measure_remove_scratch "$at_dir"' EXIT
   for ((i = 1; i <= pair_rounds; i++)); do
     for side in base head; do
       if [[ "$side" == base ]]; then app="$base_app"; else app="$head_app"; fi
@@ -95,7 +98,7 @@ elif [[ -n "$build_sha" ]]; then
   . scripts/measure/app-at-commit.sh
   # The commit's worktree lives outside $out, so report.tgz holds its build log and not its tree.
   at_dir="$(mktemp -d)"
-  trap 'rm -rf -- "$at_dir"' EXIT
+  trap 'measure_remove_scratch "$at_dir"' EXIT
   app="$(measure_app_at_commit "$build_sha" l5relaunch "$at_dir/at" --no-global-cli-links ${configuration[@]+"${configuration[@]}"} 2>"$out/reload.log")"
   build_status=$?
   if [[ "$build_status" -ne 0 || -z "$app" || ! -d "$app" ]]; then
@@ -103,7 +106,7 @@ elif [[ -n "$build_sha" ]]; then
     tail -n 60 "$out/reload.log" >&2
     exit 3
   fi
-  trap 'python3 scripts/cmux-next/tag_teardown.py "$app" >/dev/null 2>&1; rm -rf -- "$at_dir"' EXIT
+  trap 'python3 scripts/cmux-next/tag_teardown.py "$app" >/dev/null 2>&1; measure_remove_scratch "$at_dir"' EXIT
   python3 scripts/ci/relaunch_restore_check.py --app "$app" --out "$out/run" ${extra[@]+"${extra[@]}"} 2>&1 | tee "$out/run.log"
   rc=${PIPESTATUS[0]}
 elif [[ "$dmg" == build ]]; then
@@ -138,7 +141,7 @@ else
     curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-relaunch-restore/1 -H "Cache-Control: no-cache" -o "$out/feed.xml" "$feed" || { echo "L5 feed download failed"; exit 3; }
     picked="$(python3 scripts/ci/nightly_next_launch_smoke.py pick --feed "$out/feed.xml")" || { echo "L5 no nightly build on the feed"; exit 3; }
     echo "$picked" | sed 's/^/L5 pick /'
-    dmg="$(sed -n 's/^url=//p' <<<"$picked")"
+    dmg="$(sed -n 's/^url=//p' < <(printf '%s\n' "$picked"))"
   fi
   echo "L5 dmg $dmg"
   curl -fsSL --proto '=https' --retry 3 --retry-all-errors -A cmux-relaunch-restore/1 -o "$out/in.dmg" "$dmg" || { echo "L5 download failed"; exit 3; }

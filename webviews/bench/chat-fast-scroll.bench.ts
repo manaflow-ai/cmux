@@ -207,7 +207,10 @@ async function traced<T>(page: Page, label: string, run: () => Promise<T>): Prom
 
 async function openChat(page: Page, port: number, size: number, turns: number) {
   await page.addInitScript((count) => {
-    (globalThis as { cmuxAcpmuxMockListSize?: number }).cmuxAcpmuxMockListSize = count;
+    const mock = globalThis as { cmuxAcpmuxMockListSize?: number; cmuxAcpmuxMockPaged?: boolean };
+    mock.cmuxAcpmuxMockListSize = count;
+    // The list in pages of the client's `limit`, as acpmux sends it (mock.ts `listPage`).
+    mock.cmuxAcpmuxMockPaged = true;
   }, size);
   await installPaintedFrames(page);
   await installReactWatch(page);
@@ -431,7 +434,8 @@ const { createServer } = await import("vite");
 const vite = await createServer({
   mode: "production",
   configFile: path.join(webviews, "vite.config.acpmux-pane.mjs"),
-  server: { port: 0, host: "127.0.0.1", strictPort: false },
+  // A bench reads no edits: no file watcher (a shared host runs out of inotify instances, EMFILE, and the warm stalls).
+  server: { port: 0, host: "127.0.0.1", strictPort: false, watch: null },
   logLevel: "error",
 });
 const results: Record<string, unknown>[] = [];

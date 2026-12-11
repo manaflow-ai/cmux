@@ -114,7 +114,7 @@ class Classify(unittest.TestCase):
             [sys.executable, "-I", str(SCRIPT), "--verdict-dir", str(self.dir)],
             check=True,
             capture_output=True,
-            text=True,
+            text=True, stdin=subprocess.DEVNULL
         ).stdout.splitlines()
         self.assertEqual(out, ["infra=5 10 12", "fail=1"])
 
@@ -163,7 +163,7 @@ class GateRerunStep(unittest.TestCase):
             **{k: str(v) for k, v in self.step.get("env", {}).items()},
         }
         proc = subprocess.run(
-            ["bash", "-e", "-c", self.step["run"]], cwd=self.tmp, env=env, capture_output=True, text=True
+            ["bash", "-e", "-c", self.step["run"]], cwd=self.tmp, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         ran = self.ran.read_text().split() if self.ran.exists() else []
@@ -240,7 +240,7 @@ class ShardScript(unittest.TestCase):
             env["API_WORKERD_NO_VERDICT_FILE"] = str(self.marker)
         proc = subprocess.run(
             ["bash", str(ROOT / "scripts" / "ci" / "api-workerd-shard.sh"), "10", "12"],
-            cwd=self.tmp, env=env, capture_output=True, text=True,
+            cwd=self.tmp, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL
         )
         return proc.returncode, self.calls.read_text().splitlines() if self.calls.exists() else []
 
@@ -306,12 +306,20 @@ class WorkflowWiring(unittest.TestCase):
         self.assertTrue(upload["uses"].startswith("actions/upload-artifact@"))
         self.assertTrue(upload.get("continue-on-error"))
         self.assertEqual(upload["with"]["path"], "${{ runner.temp }}/api-workerd-verdict/${{ matrix.shard }}")
-        self.assertGreaterEqual(upload["with"]["retention-days"], 30, "a re-run needs the passing shards' verdicts")
+        # A re-run needs the passing shards' verdicts, inside the 1-3 day upload cap (#60144,
+        # tests/test_ci_upload_artifact_retention.py MAX_DAYS): a re-run comes within hours, not weeks.
+        self.assertIn(upload["with"]["retention-days"], (1, 2, 3), "verdicts outlive a re-run but stay under the cap")
         self.assertIn("${{ github.run_attempt }}", record["run"])
         marker = test_step["env"]["API_WORKERD_NO_VERDICT_FILE"]
         self.assertEqual(marker, "${{ runner.temp }}/api-workerd-no-verdict")
         self.assertIn('"$RUNNER_TEMP/api-workerd-no-verdict"', record["run"])
         self.assertEqual(upload["with"]["if-no-files-found"], "ignore")
+        # A tree-result hit skips the tests (this input tree already passed them): it still records `success`, or the
+        # gate would take the missing verdict for a dead runner and rerun a green shard.
+        if "steps.tree.outputs.hit" in str(test_step.get("if", "")):
+            for s in (record, upload):
+                self.assertIn("steps.tree.outputs.hit == 'true'", s["if"])
+            self.assertIn('[ "${{ steps.tree.outputs.hit }}" = true ] && outcome=success', record["run"])
 
         gate = self.jobs["test"]["steps"]
         download = find_step(gate, "Download the API Worker shards' test verdicts")
@@ -334,10 +342,12 @@ class WorkflowWiring(unittest.TestCase):
             steps = self.jobs[job]["steps"]
             setup = [i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("actions/setup-node@")]
             self.assertEqual(len(setup), 1, job)
-            version = steps[setup[0]]["with"]["node-version"]
+            # The exact pin lives in .node-version, which every setup-node step and the restore read (cmux#44131).
+            self.assertEqual(steps[setup[0]]["with"]["node-version-file"], ".node-version", job)
+            version = (ROOT / ".node-version").read_text().strip()
             self.assertRegex(version, r"^\d+\.\d+\.\d+$", job)
             restore = steps[setup[0] - 1]
-            self.assertIn(f"toolchain-r2.sh\" restore node {version}", restore["run"], job)
+            self.assertIn("toolchain-r2.sh\" restore node \"$(tr -d '[:space:]' < .node-version)\"", restore["run"], job)
             self.assertEqual(restore["env"]["TOOLCHAIN_R2_ALL"], "1", job)
             self.assertTrue(restore.get("continue-on-error"), job)
             pins = (ROOT / "scripts" / "ci" / "toolchain-archives.sha256").read_text()

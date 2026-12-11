@@ -53,3 +53,42 @@ import Testing
         #expect(CEFPermissionPrompts.kind(of: CEFPermissionPrompts.displayCapture | CEFPermissionPrompts.camera) == nil)
     }
 }
+
+@Suite struct CEFClipboardPermissionPromptTests {
+    @Test func clipboardReadAsksForTheClipboardSiteSetting() throws {
+        let clipboard: Int64 = 1 << 4 // CEF_PERMISSION_TYPE_CLIPBOARD
+        let kind = try #require(CEFPermissionPrompts.kind(of: clipboard))
+        #expect(kind.siteKinds == [.clipboard])
+        let prompt = BrowserPrompt(kind: .permission(kind), origin: "https://example.test") { _ in }
+        #expect(prompt.dismissalResponse == .cancel)
+        #expect(CEFPermissionPrompts.kind(of: clipboard | CEFPermissionPrompts.camera) == nil)
+    }
+}
+
+@Suite struct CEFLocalNetworkPermissionPromptTests {
+    @Test func localNetworkBitsAskForLocalNetworkSiteSetting() throws {
+        for bits in [CEFPermissionPrompts.localNetworkAccess, CEFPermissionPrompts.localNetwork] {
+            let kind = try #require(CEFPermissionPrompts.kind(of: bits))
+            #expect(kind == .localNetwork)
+            #expect(kind.siteKinds == [.localNetwork])
+            let prompt = BrowserPrompt(kind: .permission(kind), origin: "https://example.test") { _ in }
+            #expect(prompt.dismissalResponse == .cancel)
+        }
+    }
+
+    @Test func loopbackNetworkBitAsksForLoopbackSiteSetting() throws {
+        let kind = try #require(CEFPermissionPrompts.kind(of: CEFPermissionPrompts.loopbackNetwork))
+        #expect(kind == .loopbackNetwork)
+        #expect(kind.siteKinds == [.loopbackNetwork])
+        let prompt = BrowserPrompt(kind: .permission(kind), origin: "https://example.test") { _ in }
+        #expect(prompt.dismissalResponse == .cancel)
+    }
+
+    @Test func localNetworkDoesNotMixWithOtherPermissions() {
+        #expect(CEFPermissionPrompts.kind(of: CEFPermissionPrompts.localNetwork | CEFPermissionPrompts.camera) == nil)
+        #expect(CEFPermissionPrompts.kind(of: CEFPermissionPrompts.loopbackNetwork | CEFPermissionPrompts.geolocation) == nil)
+        #expect(CEFPermissionPrompts.kind(of: CEFPermissionPrompts.localNetwork | CEFPermissionPrompts.loopbackNetwork) == nil)
+        #expect(CEFPermissionPrompts.kind(of: CEFPermissionPrompts.localNetworkAccess | CEFPermissionPrompts.loopbackNetwork) == nil)
+        #expect(CEFPermissionPrompts.kind(of: CEFPermissionPrompts.localNetworkAccess | CEFPermissionPrompts.localNetwork) == nil)
+    }
+}

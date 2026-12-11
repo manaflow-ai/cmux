@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,6 +17,8 @@ from unittest import mock
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 WORKFLOW = ROOT / ".github/workflows/cmux-next.yml"
 STEP = "Say why this runs on a Mac (fleet fallback)"
 
@@ -114,7 +117,7 @@ class Workflow(unittest.TestCase):
             for key, value in gates.items():
                 with self.subTest(mac=mac, gate=key):
                     self.assertIn(f'--gate "${key}"', step["run"])
-                    expr = re.fullmatch(r"[^=]+=\$\{\{ (.*) \}\}", value).group(1)
+                    expr = gh_expressions.STRIPPED.fullmatch(value.split("=", 1)[1]).group(1)
                     # A per-event gate is "<other event> || <the fleet job's condition>".
                     leaf = expr.split(" || ", 1)[-1]
                     self.assertIn(leaf, fleet_ifs)
@@ -122,7 +125,7 @@ class Workflow(unittest.TestCase):
     def test_the_scheme_step_runs_exactly_when_the_fleet_app_is_not_taken(self):
         step = next(s for s in self.jobs["cmux-scheme-compile"]["steps"] if s.get("name") == STEP)
         self.assertEqual(step["if"], "${{ inputs.dev_daily != true && env.CMUX_SCHEME_FLEET_JOB == '' }}")
-        self.assertIn("vars.CI_SCHEME_COMPILE_FLEET != '0'", step["env"]["FLEET_GATE_0"])
+        self.assertIn("(vars.CI_SCHEME_COMPILE_FLEET || '1') != '0'", step["env"]["FLEET_GATE_0"])
 
 
 if __name__ == "__main__":

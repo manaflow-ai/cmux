@@ -31,26 +31,33 @@ use super::carrier_server::{BindGeneration, CarrierServer, Resumes};
 use super::client::{BindResult, CloudClient, Http, Store, ensure_install_key, ensure_wg_key};
 use super::github;
 use super::github_minter::{Ask, Minter, Stop};
-use super::handoff::{self, HandoffReport};
 use super::sender::{Answer, Backoff, OpRequest};
 use super::session::Session;
-use super::trajectory::Layout;
-use super::trajectory_thread::{AcpmuxImporter, Trajectories};
 use super::wire::{
     AGENT_SOCKET, AGENT_STATE_FILE, BIND_FILE, BOUND_FILE, Bound, DAEMON_ACTIVITY_CAPABILITY,
     DAEMON_INFO_FILE, DAEMON_SOCKET_FILE, DESKTOP_CAPABILITY, DESKTOP_SOCKET_UNIT, DaemonInfo,
     STATE_DIR, daemon_info_from_identify, heartbeat_ms_for,
 };
 use crate::config::Paths;
-use crate::daemon_spec::{ROOT_HOME, WORK_HOME, WORK_USER, binary_path};
 use crate::linux::fds::Inotify;
-use crate::linux::spawn::lookup_user;
 
 /// The dev-only heartbeat test override (read once at role start).
 pub const HEARTBEAT_ENV: &str = "CMUX_VM_AGENT_HEARTBEAT_MS";
-/// Where a trajectory restore stages its bundles (the work user's, 0700).
-pub const TRAJECTORY_STAGING: &str = "/var/lib/cmux-trajectory-restore";
 const MAX_LINE: usize = 64 * 1024;
+/// The ceiling of the activity stream's reconnect backoff (`Worker::activity_reset`).
+const ACTIVITY_RETRY_MAX_MS: u64 = 5_000;
+/// How often a session host without `subscribe-activity` is asked again. One `identify` that
+/// answered without it used to latch the stream off for the process's life: a session host that
+/// came up (or was swapped) later stayed `blind_report`, never paused.
+const ACTIVITY_UNSUPPORTED_RETRY_MS: u64 = 30_000;
+
+/// What the Auto mode socket runs when `_acpmux/watchdog_hold` says the VM is about to pause: every Cloud poster's
+/// idle keep-alive closes while the guest still runs, every request in flight fails, and none goes out until the
+/// resume ([`cmux_server::cloud_http::pausing_now`], cmux#68285). It was `network_changed`, which fails only the
+/// requests in flight: the idle pools (carrier ticket asks, reports, the heartbeat sender) stayed open, and the far
+/// end's answer or idle close woke the paused VM (cmuxterm-hq run 46583327754, 1 h round: `lastrcv=4` on this
+/// process's socket to `:443` at the 05:04:39Z wake).
+pub(crate) const PAUSE_HOOK: fn() = cmux_server::cloud_http::pausing_now;
 
 fn log(line: &str) {
     eprintln!("cmux-host: cloud: {line}");
@@ -460,6 +467,10 @@ impl Role for CloudRole {
         if self.worker.is_some() {
             return Ok(());
         }
+        // The pausing mark the platform writes runs the same hook as the pausing line from
+        // acpmux, so the host goes quiet before a pause even when acpmux does not tell it
+        // (`pausing_mark.rs`).
+        super::pausing_mark::watch_once(PAUSE_HOOK);
         let bootstrap = self.bootstrap.as_mut().and_then(|bridge| bridge.start().ok());
         let (ours, theirs) = UnixStream::pair().map_err(|e| RoleError(e.to_string()))?;
         let paths = self.paths.clone();
@@ -504,6 +515,8 @@ impl Role for CloudRole {
     fn on_event(&mut self, event: &HostEvent) -> Result<(), RoleError> {
         match event {
             HostEvent::Resumed => {
+                // Before anything asks: the pause's quiet (`cloud_http::pausing`) ends, so the asks below go out.
+                cmux_server::cloud_http::resumed();
                 // First: the carrier ticket thread asks for a fresh ticket while the session host finds its
                 // registration from before the pause dead.
                 if let Some(worker) = &self.worker {
@@ -536,6 +549,13 @@ fn bind_retry_wait(backoff: &mut Backoff, network_changed: bool) -> u64 {
     if network_changed { 0 } else { backoff.next(0, random_unit()) }
 }
 
+/// When an unbound worker's bind retries after a resume at `now` (monotonic ms): at once when a
+/// retry was waiting (`retry_at` later than now), else as it was (None: nothing to move).
+/// A bound worker has no bind to retry; its session's own resume runs instead.
+fn bind_retry_after_resume(bound: bool, retry_at: Option<u64>, now: u64) -> Option<u64> {
+    (!bound && retry_at.is_some_and(|at| at > now)).then_some(now)
+}
+
 struct Client {
     stream: UnixStream,
     buf: Vec<u8>,
@@ -551,7 +571,8 @@ struct Activity {
     connected: bool,
     retry_at: Option<u64>,
     backoff: Backoff,
-    /// The daemon does not serve `subscribe-activity`: no sender at all.
+    /// The last `identify` lacked `subscribe-activity`: asked again every
+    /// [`ACTIVITY_UNSUPPORTED_RETRY_MS`], logged once.
     unsupported: bool,
 }
 
@@ -577,19 +598,16 @@ struct Worker {
     github: Minter<PosterHttp>,
     /// The session host's relay Register tickets, on their own socket and thread (`carrier_server.rs`).
     carrier: Option<CarrierServer<PosterHttp>>,
-    /// Auto mode's store for the machine's daemon, on its own socket and threads
-    /// (`auto_session_server.rs`).
-    auto_sessions: Option<super::auto_session_server::AutoSessions<PosterHttp>>,
     /// The carrier grant keyset's own fetch (`carrier_keyset.rs`).
     keyset: super::carrier_keyset::Refresher<PosterHttp>,
-    /// ACP chats kept in cmux Cloud and restored on a replacement (`trajectory_thread.rs`).
-    trajectories: Option<Trajectories<PosterHttp>>,
     /// This machine's inference gateway bearer, while the person made it their gateway (gateway_token.rs).
     gateway_token: Option<super::gateway_token::GatewayToken>,
     /// The person's usage-sharing choice and the idle edge, from the status report replies
     /// (`additions.rs`), and the thread that lists and sends their additions at that edge.
     additions_gate: super::additions::Gate,
     additions: Option<super::additions_thread::Additions>,
+    /// The cmux vault's pull: what devices sealed to this machine, into machine-secrets.env (`vault_thread.rs`).
+    vault: Option<super::vault_thread::VaultPull>,
     bind_retry_at: Option<u64>,
     bind_backoff: Backoff,
     /// A carrier bind waiting for the session host's Noise key (its
@@ -602,6 +620,8 @@ struct Worker {
     /// The pressure probe (`pressure.rs`): its memory and when it reads next (while bound).
     pressure: super::pressure::Tracker,
     pressure_at: Option<u64>,
+    /// A failed hotplug write was logged (`hotplug.rs`): once a process, not once a second.
+    hotplug_failed_logged: bool,
     rng: SystemRandom,
     epoch: Instant,
     /// This service is the restart a flip or a rollback queued: the first session starts
@@ -624,23 +644,8 @@ impl Worker {
         let inotify = Inotify::new()?;
         inotify.watch_dir(&state_dir)?;
         control.set_nonblocking(true)?;
-        let trajectories =
-            spawn_trajectories(&paths).map_err(|e| log(&format!("trajectory mirror: {e}"))).ok();
         forget_harness_login_state(&paths);
         let keyset = super::carrier_keyset::Refresher::spawn(paths.clone(), log)?;
-        // Before the bind, like the carrier socket: a call made meanwhile is answered `vm.unbound`.
-        let auto_sessions = listen(&paths, super::auto_session_server::AUTO_SESSION_SOCKET)
-            .and_then(|l| {
-                let hooks = super::auto_session_server::Hooks { now: wall_ms, log };
-                super::auto_session_server::AutoSessions::spawn(
-                    l,
-                    hooks,
-                    Arc::clone(&github_stop),
-                    &resumes,
-                )
-            })
-            .map_err(|e| log(&format!("auto-session socket: {e}")))
-            .ok();
         // Before the bind: a ticket asked meanwhile waits for it there, not in the poll loop.
         let carrier = listen(&paths, super::carrier_server::CARRIER_SOCKET)
             .and_then(|l| {
@@ -669,18 +674,17 @@ impl Worker {
                 buf: Vec::new(),
                 connected: false,
                 retry_at: None,
-                backoff: Backoff::new(1_000, 60_000),
+                backoff: Backoff::new(500, ACTIVITY_RETRY_MAX_MS),
                 unsupported: false,
             },
             live: None,
             github: Minter::spawn(wall_ms, log, github_stop)?,
             carrier,
-            auto_sessions,
             keyset,
-            trajectories,
             gateway_token: None,
             additions_gate: super::additions::Gate::default(),
             additions: None,
+            vault: None,
             bind_retry_at: None,
             bind_backoff: Backoff::new(2_000, 600_000),
             noise_key_wait: None,
@@ -688,6 +692,7 @@ impl Worker {
             workload_at: None,
             pressure: super::pressure::Tracker::default(),
             pressure_at: None,
+            hotplug_failed_logged: false,
             rng: SystemRandom::new(),
             epoch: Instant::now(),
             restarted: false,
@@ -810,10 +815,16 @@ impl Worker {
                     return Ok(true);
                 }
                 "resume" => {
+                    // What may have woken the guest, before the pooled connection below is dropped: a peer's
+                    // close of it reads CLOSE_WAIT only until then (wake_sockets.rs).
+                    let sockets = super::wake_sockets::read_wake_sockets();
                     // Connections from before a pause are stale: the resume report below gets a fresh HTTPS
                     // connection instead of hanging.
                     if let Some(live) = &self.live {
                         live.client.reset_transport();
+                    }
+                    if let Some(vault) = &self.vault {
+                        vault.wake();
                     }
                     if let Some(bridge) = &mut self.bootstrap {
                         bridge.resume();
@@ -823,8 +834,18 @@ impl Worker {
                     }
                     let now = self.now();
                     if let Some(live) = self.live.as_mut() {
-                        let reqs = live.session.resume(now, wall_ms());
+                        let reqs = live.session.resume_with_sockets(now, wall_ms(), Some(sockets));
                         self.drive(reqs);
+                    }
+                    // A bind waiting out its backoff from before the stop retries now: the
+                    // stop froze the monotonic clock its retry runs on, and what failed it
+                    // (the network, a clock set to the snapshot's time) changed with the resume.
+                    if let Some(at) =
+                        bind_retry_after_resume(self.live.is_some(), self.bind_retry_at, now)
+                    {
+                        self.bind_backoff.reset();
+                        // This pass's `fire_deadlines` binds.
+                        self.bind_retry_at = Some(at);
                     }
                 }
                 _ => {}
@@ -875,7 +896,7 @@ impl Worker {
             if closed.contains(&i) {
                 continue;
             }
-            if let Some(ask) = carrier_keyset_ask(&line) {
+            if let Some(ask) = super::carrier_keyset::ask_of_line(&line) {
                 let reply = match ask {
                     Ok(kid) => {
                         self.keyset.unknown_kid(kid);
@@ -1006,6 +1027,10 @@ impl Worker {
             return;
         }
         self.noise_key_wait = None;
+        // A never-bound machine takes the channel's build before this bind
+        // (`updater::role::before_first_bind`), not five minutes after it.
+        #[cfg(target_os = "linux")]
+        crate::updater::role::before_first_bind(&self.paths);
         let changes = cmux_server::cloud_http::network_changes();
         // The bind writes carrier.json; the keyset refresher's write waits.
         let carrier_lock = self.keyset.carrier_lock();
@@ -1120,24 +1145,9 @@ impl Worker {
                 Err(e) => log(&format!("carrier ticket: {e}")),
             }
         }
-        if let Some(auto_sessions) = self.auto_sessions.as_ref() {
-            // Each call's thread makes or reuses a client of this bind: the same install key,
-            // its own HTTPS connection.
-            let (bind, pkcs8) = (bound.clone(), key.pkcs8().to_vec());
-            auto_sessions.bound(&bound.machine, move || {
-                let key = InstallKey::from_pkcs8(&pkcs8, &SystemRandom::new())?;
-                github_client(&bind, &key)
-            });
-        }
         match github_client(&bound, &key) {
             Ok(client) => self.keyset.bound(client),
             Err(e) => log(&format!("carrier keyset: {e}")),
-        }
-        if let Some(trajectories) = self.trajectories.as_ref() {
-            match github_client(&bound, &key) {
-                Ok(client) => trajectories.bound(client),
-                Err(e) => log(&format!("trajectory mirror: {e}")),
-            }
         }
         self.gateway_token = None;
         match github_client(&bound, &key) {
@@ -1167,17 +1177,36 @@ impl Worker {
             }
             Err(e) => log(&format!("additions: {e}")),
         }
-        // The first report carries the updater's block: after an update's restart, its swap.
-        // After a flip's or a rollback's restart, degraded until the restarted session host
-        // answers `identify` (`connect_activity`, `Session::daemon_identified`).
+        // The vault's first pull runs as its thread starts: at bind, and at an agent start on a bound machine.
+        self.vault = None;
+        match github_client(&bound, &key) {
+            Ok(client) => {
+                self.vault = super::vault_thread::VaultPull::spawn(
+                    client,
+                    self.paths.clone(),
+                    FileStore::new(self.paths.clone()),
+                    wall_ms,
+                    random_unit,
+                    log,
+                )
+                .map_err(|e| log(&format!("vault: {e}")))
+                .ok();
+            }
+            Err(e) => log(&format!("vault: {e}")),
+        }
+        // The first report carries the updater's block: after an update's restart, its swap. After a flip's
+        // or a rollback's restart, degraded until the session host answers `identify` (`connect_activity`).
         let restarted = std::mem::take(&mut self.restarted);
         if restarted {
             log("the restart a flip or rollback queued: degraded until the session host answers");
         }
+        // Each machine its own hostname (it was `cmux` on every one), before anything reads it.
+        super::hostname::apply_logged(&self.paths, &bound.machine, log);
         let mut session = Session::new(&bound.machine, daemon, heartbeat)
             .with_updater(crate::updater::look::report(&self.paths))
             .after_restart(restarted);
         let reqs = session.start(self.now());
+        super::wake_sockets::learn_peers(&self.paths, &bound.api_origin);
         self.live = Some(Live { client: CloudClient::new(http, bound, key), session });
         if let Some(bridge) = &self.bootstrap {
             bridge.enrolled();
@@ -1198,7 +1227,10 @@ impl Worker {
             buf: Vec::new(),
             connected: false,
             retry_at: None,
-            backoff: Backoff::new(1_000, 60_000),
+            // Until the stream is live the Cloud reads the machine as `blind_report` and never pauses
+            // it, and a start's session host comes up seconds after the agent: a 60 s ceiling left a
+            // stream up to a minute late. A connect to an absent socket costs nothing, so 5 s at most.
+            backoff: Backoff::new(500, ACTIVITY_RETRY_MAX_MS),
             unsupported: false,
         }
     }
@@ -1206,7 +1238,7 @@ impl Worker {
     /// Opens one `subscribe-activity` stream when the daemon serves it.
     fn connect_activity(&mut self) {
         self.activity.retry_at = None;
-        if self.activity.unsupported || self.live.is_none() {
+        if self.live.is_none() {
             return;
         }
         let paths = self.paths.clone();
@@ -1235,10 +1267,17 @@ impl Worker {
             }
         }
         match attempt {
-            Ok(Some(stream)) => self.activity.stream = Some(stream),
+            Ok(Some(stream)) => {
+                if std::mem::take(&mut self.activity.unsupported) {
+                    log("activity: the session host now serves subscribe-activity");
+                }
+                self.activity.stream = Some(stream);
+            }
             Ok(None) => {
-                self.activity.unsupported = true;
-                log("activity: the daemon does not serve subscribe-activity; no activity sender");
+                if !std::mem::replace(&mut self.activity.unsupported, true) {
+                    log("activity: the daemon does not serve subscribe-activity; asking again");
+                }
+                self.activity.retry_at = Some(self.now() + ACTIVITY_UNSUPPORTED_RETRY_MS);
             }
             Err(_) => self.activity_dropped(),
         }
@@ -1325,9 +1364,33 @@ impl Worker {
     fn probe_pressure(&mut self) {
         let now = self.now();
         self.pressure_at = Some(now + super::pressure::PROBE_INTERVAL_MS);
+        // A grow's hot-added memory and vCPUs online now, not behind udev (`hotplug.rs`).
+        let onlined = super::hotplug::online_hot_added(self.paths.root());
+        if onlined.memory_auto_online || !onlined.cpus.is_empty() {
+            log(&format!(
+                "hotplug: memory auto-online {}, vCPUs onlined {:?} at {}",
+                onlined.memory_auto_online,
+                onlined.cpus,
+                wall_ms()
+            ));
+        }
+        if !onlined.failed.is_empty() && !self.hotplug_failed_logged {
+            self.hotplug_failed_logged = true;
+            log(&format!("hotplug: could not online: {}", onlined.failed.join("; ")));
+        }
         let Some(live) = self.live.as_mut() else { return };
         let block = super::pressure::read(self.paths.root())
             .and_then(|r| self.pressure.observe(&r, wall_ms()).to_json());
+        if block.as_ref() != live.session.pressure_block() {
+            // One line a change (the read-back reads it: `journalctl -u cmux-host | grep pressure`).
+            let shown = |b: Option<&Value>| b.map_or_else(|| "none".to_owned(), Value::to_string);
+            log(&format!(
+                "pressure: {} (was {}) at {}",
+                shown(block.as_ref()),
+                shown(live.session.pressure_block()),
+                wall_ms()
+            ));
+        }
         let reqs = live.session.pressure(block, now);
         self.drive(reqs);
     }
@@ -1412,42 +1475,9 @@ impl Worker {
 }
 
 /// The acpmux home of the user whose home is `home`: the default `~/.acpmux`, as the image runs
-/// acpmux. The one place cmux-host names it (the trajectory mirror, `clone_mark::marker`).
+/// acpmux.
 pub fn acpmux_home(home: &Path) -> PathBuf {
     home.join(".acpmux")
-}
-
-/// Where the trajectory mirror finds acpmux: the work user's home when the
-/// image has that user (the session host's layout, `linux/spawn.rs`
-/// `select_layout`), else root's. Its staging folder for restores is that
-/// user's (0700): the thread writes bundles as that user.
-fn spawn_trajectories(paths: &Paths) -> io::Result<Trajectories<PosterHttp>> {
-    let user = lookup_user(WORK_USER)
-        .or_else(|| lookup_user("root"))
-        .ok_or_else(|| io::Error::other("no work user and no root user"))?;
-    let home = if user.uid == 0 { PathBuf::from(ROOT_HOME) } else { PathBuf::from(WORK_HOME) };
-    let staging = paths.at(TRAJECTORY_STAGING);
-    match fs::symlink_metadata(&staging) {
-        Ok(meta) if !meta.is_dir() => {
-            return Err(io::Error::other(format!("{} is not a folder", staging.display())));
-        }
-        Ok(_) => {}
-        Err(_) => fs::create_dir_all(&staging)?,
-    }
-    std::os::unix::fs::lchown(&staging, Some(user.uid), Some(user.gid))?;
-    fs::set_permissions(&staging, fs::Permissions::from_mode(0o700))?;
-    let acpmux = acpmux_home(&home);
-    let layout = Layout { sessions: acpmux.join("sessions"), home: home.clone(), staging };
-    let importer = AcpmuxImporter {
-        bin: binary_path(&home),
-        user: user.name.clone(),
-        uid: user.uid,
-        gid: user.gid,
-        home,
-        socket: acpmux.join("acpmux.sock"),
-    };
-    let identity = Some((user.uid, user.gid));
-    Trajectories::spawn(layout, Box::new(importer), identity, wall_ms, random_unit, log)
 }
 
 /// The harness-login sync (removed) kept its state here on machines that ran
@@ -1472,13 +1502,6 @@ fn github_client(bound: &Bound, key: &InstallKey) -> Result<CloudClient<PosterHt
     Ok(CloudClient::new(PosterHttp(JsonPoster::new()?), bound.clone(), key))
 }
 
-/// The kid of a `{"carrier_keyset": {"kid": ...}}` line (checked): the
-/// session host's verifier saw a grant signed by a kid it does not hold.
-fn carrier_keyset_ask(line: &str) -> Option<Result<String, String>> {
-    let msg: Value = serde_json::from_str(line).ok()?;
-    msg.get(super::carrier_keyset::REQUEST_KEY).map(super::carrier_keyset::check_ask)
-}
-
 /// The ask of a `{"github_token": {...}}` or `{"handoff_report": {...}}`
 /// line (checked), or `None` for every other line (the session's).
 fn agent_ask(line: &str, paths: &Paths) -> Option<Ask> {
@@ -1489,8 +1512,14 @@ fn agent_ask(line: &str, paths: &Paths) -> Option<Ask> {
     if let Some(ask) = msg.get(super::github_repos::REQUEST_KEY) {
         return Some(super::github_repos::ReposAsk::from_json(ask).into());
     }
+    if let Some(ask) = msg.get(super::preview::REQUEST_KEY) {
+        return Some(Ask::Preview(super::preview::PreviewAsk::from_json(ask)));
+    }
     if let Some(ask) = msg.get(super::github_status::REQUEST_KEY) {
         return Some(Ask::GithubStatus(super::github_status::check_ask(ask)));
+    }
+    if let Some(ask) = msg.get(super::agent_home_pull::REQUEST_KEY) {
+        return Some(Ask::AgentHomePull(super::agent_home_pull::check_ask(ask)));
     }
     if let Some(ask) = msg.get(super::carrier_ticket::REQUEST_KEY) {
         return Some(Ask::CarrierTicket(super::carrier_ticket::check_ask(ask)));
@@ -1498,9 +1527,8 @@ fn agent_ask(line: &str, paths: &Paths) -> Option<Ask> {
     if let Some(ask) = msg.get(super::apps_call::CALL_KEY) {
         return Some(Ask::AppsCall(Box::new(super::apps_call::check_call(ask))));
     }
-    if let Some(ask) = msg.get(super::machine_request::REQUEST_KEY) {
-        let ask = super::machine_request::check_ask(ask);
-        return Some(Ask::MachineRequest(Box::new(ask)));
+    if let Some(ask) = super::github_minter::machine_ask(&msg) {
+        return Some(ask);
     }
     if let Some(ask) = msg.get(super::mcp_call::CALL_KEY) {
         return Some(Ask::McpCall(Box::new(super::mcp_call::check_call(ask))));
@@ -1518,8 +1546,7 @@ fn agent_ask(line: &str, paths: &Paths) -> Option<Ask> {
             return Some(Ask::AppsRun(Box::new((check_run(key, ask), run))));
         }
     }
-    let report = msg.get(handoff::REQUEST_KEY)?;
-    Some(HandoffReport::from_json(report).into())
+    None
 }
 
 /// Reads what is available; `Ok(false)` at end of stream.

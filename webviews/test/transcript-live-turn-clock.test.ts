@@ -51,9 +51,13 @@ test("the turn's end puts Worked for in Working for's place, at the same height"
   expect(after.heights[worked]).toBe(during.heights[header]);
 });
 
-test("a turn of only a reply so far draws no Working for: its end has no fold line to take its place", () => {
+// A reply-only turn's end keeps its Worked for line in this place (turns.ts `holdsHeader`, #51896), so it draws
+// Working for from its first row, as every turn does; it once drew none, then the heading arrived with the first
+// work row and moved the reply down. Leo, 2026-11-22: "accounting for space for the worked for/working heading should always be there anyways so it disappearing means there's multiple problems".
+test("a turn of only a reply so far draws Working for under its prompt, where its end draws Worked for", () => {
   const live = shown(turnView(turn.slice(0, 2), new Set(), { now: 60_000, agentFamily: "codex", working: true }));
-  expect(live.some((each) => each.turnPhase === "running")).toBe(false);
+  expect(live.map((each) => each.id)).toEqual(["u", "worked-u", "plan", expect.any(String)]);
+  expect(live[1]).toMatchObject({ kind: WORKED, turnPhase: "running" });
 });
 
 test("the line arm keeps the clock on the bottom line and draws nothing over the work", () => {
@@ -61,4 +65,19 @@ test("the line arm keeps the clock on the bottom line and draws nothing over the
   const live = shown(turnView(turn, new Set(), { now: 60_000, agentFamily: "codex", working: true }));
   expect(live.some((each) => each.turnPhase === "running")).toBe(false);
   expect(live.at(-1)!.untimed).toBeUndefined();
+});
+
+// The live line says what the chat waits on only when no header over it says it (Thinking.tsx
+// `headed`): the running header and the line's `headed` come together, never one without the other.
+test("the bottom line is headed exactly when the turn draws its running header", () => {
+  const headed = (rows: AcpmuxRow[]) => ({
+    header: rows.some((each) => each.kind === WORKED && each.turnPhase === "running"),
+    line: rows.find((each) => each.kind === THINKING)?.headed === true,
+  });
+  const live = headed(turnView(turn, new Set(), { now: 60_000, agentFamily: "codex", working: true }));
+  expect(live).toEqual({ header: true, line: true });
+  // The clock on the line (no header over the turn): the line keeps saying what the chat waits on.
+  scope.cmuxExperiments = { "live-turn-clock": "line" };
+  const lined = headed(turnView(turn, new Set(), { now: 60_000, agentFamily: "codex", working: true }));
+  expect(lined).toEqual({ header: false, line: false });
 });

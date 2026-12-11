@@ -3,8 +3,8 @@
 //! request per connection (`Connection: close`). `http://` and `ws://` are accepted only for
 //! a loopback hub (development).
 
-use crate::b64;
 use crate::Res;
+use crate::b64;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
@@ -157,6 +157,12 @@ impl Drop for Conn {
     fn drop(&mut self) {
         let _ = self.tcp.shutdown(std::net::Shutdown::Both);
     }
+}
+
+/// [`tls_config`] for a `wss` connect through tokio-tungstenite, which given no connector reads
+/// the platform's roots again at every connect (cmux-remote's `websocket::native_tls`).
+pub fn native_tls_config() -> Option<Arc<rustls::ClientConfig>> {
+    tls_config().ok()
 }
 
 fn tls_config() -> Res<Arc<rustls::ClientConfig>> {
@@ -406,7 +412,7 @@ impl WebSocket {
                             | io::ErrorKind::Interrupted
                     ) =>
                 {
-                    return Ok(None)
+                    return Ok(None);
                 }
                 Err(e) => return Err(e.into()),
             }

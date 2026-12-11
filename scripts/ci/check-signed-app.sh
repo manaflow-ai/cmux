@@ -38,8 +38,8 @@ SIGNED_ENTITLEMENTS="$work/signed.entitlements"
   echo "error: unable to read signed app entitlements" >&2
   exit 1
 }
-APP_ID="$(/usr/libexec/PlistBuddy -c "Print :com.apple.application-identifier" \
-  /dev/stdin <<<"$(plutil -convert xml1 -o - "$APP_ENTITLEMENTS")" 2>/dev/null || true)"
+# PlistBuddy reads the file itself (XML or binary): from a pipe it reads only the first 64 KB.
+APP_ID="$(/usr/libexec/PlistBuddy -c "Print :com.apple.application-identifier" "$APP_ENTITLEMENTS" 2>/dev/null || true)"
 if [[ -n "$APP_ID" ]] && ! grep -q "$APP_ID" "$SIGNED_ENTITLEMENTS"; then
   echo "error: signed app missing application-identifier $APP_ID" >&2
   exit 1
@@ -75,7 +75,8 @@ for helper_dir in bin libexec; do
     [[ ! -L "$helper" ]] || continue
     [[ -f "$helper" && -x "$helper" ]] || continue
     /usr/bin/file -b "$helper" | grep -q 'Mach-O' || continue
-    if /usr/bin/codesign -d --entitlements :- "$helper" 2>&1 | grep -q "application-identifier"; then
+    # Read whole, then match: `codesign | grep -q` under pipefail misses a match when grep's exit SIGPIPEs codesign.
+    if [[ "$(/usr/bin/codesign -d --entitlements :- "$helper" 2>&1 || true)" == *application-identifier* ]]; then
       echo "error: helper $(basename "$helper") unexpectedly carries application-identifier" >&2
       exit 1
     fi
@@ -91,7 +92,7 @@ check_screen_share_helper() {
   for share in "$APP_PATH/Contents/Library/"*" Helper.app"; do
     [[ -e "$share/Contents/MacOS/cmux-screen-sharing" ]] || continue
     /usr/bin/codesign --verify --strict --verbose=2 "$share"
-    if /usr/bin/codesign -d --entitlements :- "$share" 2>&1 | grep -q "application-identifier"; then
+    if [[ "$(/usr/bin/codesign -d --entitlements :- "$share" 2>&1 || true)" == *application-identifier* ]]; then
       echo "error: nested Screen Sharing helper unexpectedly carries application-identifier" >&2
       exit 1
     fi

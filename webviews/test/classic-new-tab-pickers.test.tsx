@@ -13,6 +13,7 @@ const saved = new Map<string, { had: boolean; value: unknown }>();
 let dom: JSDOM;
 let host: HTMLElement;
 let root: Root | undefined;
+let uninstallPageKey: (() => void) | undefined;
 
 type Call = { method: string; params: Record<string, unknown> };
 type PaneWindow = Window & {
@@ -20,6 +21,7 @@ type PaneWindow = Window & {
   cmuxAcpmuxRegistry?: { register(kind: string, renderer: unknown): void };
   cmuxAcpmuxActions?: Record<string, (params: Record<string, unknown>) => Promise<unknown>>;
   cmuxAcpmuxBridge?: { receive(value: unknown): void };
+  cmuxAcpmuxDebug?: { runMode(mode?: string): { runMode?: string | null; error?: string } };
 };
 const paneWindow = () => dom.window as unknown as PaneWindow;
 
@@ -66,8 +68,11 @@ beforeAll(() => {
 });
 
 afterEach(async () => {
+  uninstallPageKey?.();
+  uninstallPageKey = undefined;
   await act(async () => root?.unmount());
   root = undefined;
+  (await import("../src/agent-session/acpmux/cloudAgentPick")).clearCloudAgentPick();
   host.replaceChildren();
   dom.window.localStorage.clear();
   delete paneWindow().cmuxAcpmuxRegistry;
@@ -87,6 +92,8 @@ async function mount(
   options: {
     noSummary?: boolean;
     noOptions?: boolean;
+    linkedCloudMachine?: boolean;
+    cloudDraft?: boolean;
     plugin?: React.ComponentType<{ snapshot: AcpmuxSnapshot; cwd?: string }>;
   } = {},
 ) {
@@ -96,6 +103,8 @@ async function mount(
   const { BUNDLED_MODEL_CATALOG } = await import("../src/agent-session/acpmux/modelCatalogData");
   const { resetModelCatalogForTests } = await import("../src/agent-session/acpmux/modelCatalogHost");
   resetModelCatalogForTests();
+  const draftHarness = options.cloudDraft ? "codex" : "claude";
+  const startsOnCloud = options.linkedCloudMachine || options.cloudDraft;
   const catalog = BUNDLED_MODEL_CATALOG.harnesses.map((entry) => ({
     id: entry.id,
     name: entry.name,
@@ -103,9 +112,18 @@ async function mount(
     // A live model probe can report only id/name; the bundled catalog supplies its capabilities.
     models: entry.models.map((model) => ({ id: model.id, name: model.name })),
   }));
+  const builder = { id: "vm_builder", name: "builder", stage: "ready", cloudRegistryId: "registry-builder" };
   const snapshot = noChat([], {
     catalog,
-    ...(!options.noSummary
+    ...(options.linkedCloudMachine
+      ? {
+          peers: [builder.name],
+          peerKinds: { [builder.name]: "cloud" },
+          peerCloudRegistries: { [builder.name]: builder.cloudRegistryId },
+          peerConnected: { [builder.name]: true },
+        }
+      : {}),
+    ...(!options.noSummary && !options.cloudDraft
       ? {
           switching: { harness: "claude", name: "Claude Code", phase: "deferred" },
           summary: {
@@ -139,11 +157,30 @@ async function mount(
       : {}),
   } as Partial<AcpmuxSnapshot>);
   const calls: Call[] = [];
+  let claudeConnected = false;
   paneWindow().webkit = {
     messageHandlers: {
       agentSession: {
         postMessage: (message: Call) => {
           calls.push(message);
+          if (options.cloudDraft) {
+            if (message.method === "cloud.connect") claudeConnected = true;
+            if (message.method === "cloud.setup.state")
+              return Promise.resolve({
+                ok: true,
+                value: { runnableFamilies: ["claude", "codex"], families: { claude: claudeConnected, codex: true } },
+              });
+          }
+          if (options.linkedCloudMachine) {
+            if (message.method === "cloudMachine.list")
+              return Promise.resolve({ ok: true, value: { signedIn: true, loaded: true, machines: [builder] } });
+            if (message.method === "cloud.setup.state")
+              return Promise.resolve({
+                ok: true,
+                value: { runnableFamilies: ["claude"], families: { claude: message.params.machine !== builder.id } },
+              });
+          }
+          if (startsOnCloud && message.method === "sandbox.state") return Promise.resolve({ ok: true, value: {} });
           return Promise.resolve({
             ok: true,
             value:
@@ -154,10 +191,11 @@ async function mount(
                     newSession: true,
                     machineName: "Mac",
                     cwd: "/tmp/classic-project",
+                    ...(startsOnCloud ? { sandboxState: true, pickCloud: true } : {}),
                     newTab: {
-                      template: "classic",
+                      template: startsOnCloud ? "default" : "classic",
                       cwd: "/tmp/classic-project",
-                      lastAgent: "claude",
+                      lastAgent: draftHarness,
                       projects: ["/tmp/classic-project", "/Users/sample/other-project"],
                     },
                   }
@@ -171,7 +209,7 @@ async function mount(
   await act(async () => root!.render(<AcpmuxApp />));
   if (options.plugin) await act(async () => paneWindow().cmuxAcpmuxRegistry!.register("composerChips", options.plugin));
   await act(async () => paneWindow().cmuxAcpmuxBridge!.receive(snapshot));
-  expect(host.querySelector(".acpmux-newtab-field")).not.toBeNull();
+  expect(Boolean(host.querySelector(startsOnCloud ? ".nt-field" : ".acpmux-newtab-field"))).toBe(true);
   // Direct hosts install these actions after the handshake. Recording them checks ordering at
   // the page boundary without starting a real daemon session.
   paneWindow().cmuxAcpmuxActions = Object.fromEntries(
@@ -182,6 +220,7 @@ async function mount(
   );
   return {
     calls,
+    builder,
     chatCalls: () => calls.filter((call) => call.method.startsWith("chat.")),
     report: async (harness: string, model: string) =>
       act(async () =>

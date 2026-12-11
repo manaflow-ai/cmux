@@ -37,7 +37,7 @@ hdiutil detach "$mnt" -force >/dev/null 2>&1 || true
 xattr -w com.apple.quarantine "0081;$(printf '%x' "$(date +%s)");Safari;" "$app"
 step "codesign" codesign --verify --deep --strict "$app"
 out="$(spctl -a -vv --type execute "$app" 2>&1)"; rc=$?; echo "$out"
-if [ "$rc" = 0 ] && grep -Fq 'source=Notarized Developer ID' <<<"$out"; then echo "PASS app Gatekeeper (notarized, online)"; pass=$((pass+1)); else echo "FAIL app Gatekeeper"; fail=$((fail+1)); fi
+if [ "$rc" = 0 ] && grep -Fq 'source=Notarized Developer ID' < <(printf '%s\n' "$out"); then echo "PASS app Gatekeeper (notarized, online)"; pass=$((pass+1)); else echo "FAIL app Gatekeeper"; fail=$((fail+1)); fi
 step "syspolicy_check distribution" syspolicy_check distribution "$app"
 
 bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")"
@@ -54,7 +54,7 @@ else
     log show --last 2m --style compact --predicate 'process == "syspolicyd" OR subsystem == "com.apple.syspolicy"' 2>/dev/null | tail -20
   else
     sleep 20  # sleep-ok: the check is that the app stays up 20 s after launch
-    if kill -0 "$pid" 2>/dev/null; then echo "PASS launch: pid $pid up 20 s"; pass=$((pass+1)); else echo "FAIL launch: pid $pid exited"; fail=$((fail+1)); fi
+    if kill -0 "$pid" 2>/dev/null; then ( trap '' PIPE; echo "PASS launch: pid $pid up 20 s" ) || true; pass=$((pass+1)); else ( trap '' PIPE; echo "FAIL launch: pid $pid exited" ) || true; fail=$((fail+1)); fi
     kill "$pid" 2>/dev/null; for _ in $(seq 1 10); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
     kill -9 "$pid" 2>/dev/null || true
   fi

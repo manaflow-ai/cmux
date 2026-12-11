@@ -41,7 +41,7 @@ pub(super) const OWNER_WAIT: Duration = Duration::from_secs(35);
 pub(super) const FILES: &[(&str, &str)] = &[
     ("cmux-tui", "cmux"),
     ("cmux-tui-app-host", "cmux-app-host"),
-    ("cmux-tui-cloud-server", "cmux-cloud"),
+    ("cmux-tui-cloud-server", "cmux-cloud-plugin"),
     ("cmux-tui-browser-host", "cmux-browser-host"),
     ("cmux-tui-host", "cmux-tui-host"),
     ("cmux-tui-holder", "cmux-holder"),
@@ -138,6 +138,14 @@ pub(super) struct ChannelPayload {
     /// As [`LivePayload::tree_key`]: the daemon updater of a Team-signed app waits for a pointer naming it.
     #[serde(default)]
     pub tree_key: Option<String>,
+    /// Commits no Mac keeps (hq RFD 0224's kill switch). A daemon on one takes the channel's
+    /// commit at any `rollout.pct` (`daemon_updates::look`). Missing on older files: none.
+    #[serde(default)]
+    pub revoked: Vec<String>,
+    /// The staged share of Macs that take the commit (`cmux_rollout::Rollout::takes`, the
+    /// bucket acpmux and the Cloud updater use). Missing on older files: every Mac.
+    #[serde(default)]
+    pub rollout: cmux_rollout::Rollout,
 }
 
 /// The payload of `body` when a `keys` signature covers it, it is a Mac live
@@ -198,6 +206,15 @@ pub(super) fn verify_channel(
     {
         return Err("the channel's daemon_from does not start at its commit".to_owned());
     }
+    payload.rollout.checked().map_err(|e| format!("the channel's {e}"))?;
+    for entry in &payload.revoked {
+        if !channel::lower_hex(entry, 40) {
+            return Err(format!("the channel revokes {entry:?}, not a full commit"));
+        }
+        if *entry == payload.commit {
+            return Err(format!("the channel revokes its own commit ({entry})"));
+        }
+    }
     Ok(payload)
 }
 
@@ -244,6 +261,10 @@ pub(super) struct Wanted {
     pub binary: Option<Binary>,
     /// Where the bytes are read from: the binary's url under [`files_base`].
     pub fetch_url: Option<String>,
+    /// The size of the zstd copy published beside it (`<fetch_url>.zst`), when the set names one
+    /// (`zst_size`, scripts/ci/cmux_tui_team_sign.py pack): [`Store::fetch`] reads that copy,
+    /// decompressing and hashing as it arrives, and falls back to the plain file on any failure.
+    pub zst_size: Option<u64>,
 }
 
 /// `https://files.cmux.com/cmux-tui/`, or [`BASE_ENV`], ending in `/`.
@@ -281,7 +302,12 @@ pub(super) fn wanted(payload: &LivePayload, base: &str) -> Result<Vec<Wanted>, S
             if *name == "cmux-tui" {
                 return Err(format!("the live build has no cmux-tui for {TARGET}"));
             }
-            out.push(Wanted { file: (*file).to_owned(), binary: None, fetch_url: None });
+            out.push(Wanted {
+                file: (*file).to_owned(),
+                binary: None,
+                fetch_url: None,
+                zst_size: None,
+            });
             continue;
         };
         let published = format!("{name}-{TARGET}");
@@ -303,6 +329,7 @@ pub(super) fn wanted(payload: &LivePayload, base: &str) -> Result<Vec<Wanted>, S
             file: (*file).to_owned(),
             binary: Some(binary.clone()),
             fetch_url: Some(fetch_url),
+            zst_size: None,
         });
     }
     Ok(out)
@@ -362,10 +389,16 @@ pub(super) fn team_signed(
                 wanted.file
             );
             let fetch_url = url.replacen(channel::FILES_PREFIX, base, 1);
+            // The zstd copy beside it (`pack`), its size bounding the download; a set from before
+            // `pack` names none and the plain file is read.
+            let zst_size = field("zst_size")
+                .and_then(Value::as_u64)
+                .filter(|zst| *zst > 0 && *zst <= channel::BINARY_MAX_BYTES);
             Ok(Wanted {
                 file: wanted.file,
                 binary: Some(Binary { url, sha256: sha256.to_owned(), size }),
                 fetch_url: Some(fetch_url),
+                zst_size,
             })
         })
         .collect()
@@ -433,6 +466,78 @@ pub(super) fn download(url: &str, to: &Path, max: u64) -> Result<(), String> {
     }
 }
 
+/// `url`, a zstd frame of at most `max` bytes, decompressed into `to` as it arrives and hashed on
+/// the way: `to` holds `binary`'s bytes (its size and sha256) or this fails.
+pub(super) fn download_zst(url: &str, to: &Path, max: u64, binary: &Binary) -> Result<(), String> {
+    let mut child = None;
+    let source: Box<dyn std::io::Read> = if let Some(path) = url.strip_prefix("file://") {
+        let file = fs::File::open(path).map_err(|e| format!("{url}: {e}"))?;
+        if file.metadata().map_err(|e| format!("{url}: {e}"))?.len() > max {
+            return Err(format!("{url} is over {max} bytes"));
+        }
+        Box::new(file.take(max))
+    } else {
+        let mut spawned = cmux_process::Command::new("curl")
+            .args(["-fsS", "--proto", "=https", "--max-time", "900", "-A", "cmux-app-try/1"])
+            .args(["--max-filesize", &max.to_string(), "-o", "-"])
+            .arg(url)
+            .stdin(cmux_process::Stdio::null())
+            .stdout(cmux_process::Stdio::piped())
+            .stderr(cmux_process::Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("curl: {e}"))?;
+        let stdout = spawned.stdout.take().ok_or("curl: no stdout")?;
+        child = Some(spawned);
+        Box::new(stdout.take(max))
+    };
+    let unpacked = unpack_into(source, to, binary);
+    if let Some(mut child) = child {
+        // Read to the end (or failed): curl has written all it will; a short read kills it.
+        if unpacked.is_err() {
+            let _ = child.kill();
+        }
+        let output = child.wait_with_output().map_err(|e| format!("curl: {e}"))?;
+        if !output.status.success() {
+            return Err(format!("{url}: {}", String::from_utf8_lossy(&output.stderr).trim()));
+        }
+    }
+    unpacked.map_err(|error| format!("{url}: {error}"))
+}
+
+/// `source`'s zstd frame decompressed into `to`, its size and sha256 `binary`'s.
+fn unpack_into(source: Box<dyn std::io::Read>, to: &Path, binary: &Binary) -> Result<(), String> {
+    use std::io::Write as _;
+    let mut decoder = zstd::stream::read::Decoder::new(source).map_err(|e| e.to_string())?;
+    let mut out = std::io::BufWriter::new(
+        fs::File::create(to).map_err(|e| format!("{}: {e}", to.display()))?,
+    );
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 1 << 20];
+    let mut size = 0u64;
+    loop {
+        let read = decoder.read(&mut buffer).map_err(|e| e.to_string())?;
+        if read == 0 {
+            break;
+        }
+        size += read as u64;
+        if size > binary.size {
+            return Err(format!("unpacks to over {} bytes", binary.size));
+        }
+        let chunk = buffer.get(..read).unwrap_or_default();
+        hasher.update(chunk);
+        out.write_all(chunk).map_err(|e| e.to_string())?;
+    }
+    out.flush().map_err(|e| e.to_string())?;
+    if size != binary.size {
+        return Err(format!("unpacks to {size} bytes, not {}", binary.size));
+    }
+    let have = format!("{:x}", hasher.finalize());
+    if have != binary.sha256 {
+        return Err(format!("unpacks to sha256 {have}, not {}", binary.sha256));
+    }
+    Ok(())
+}
+
 pub(super) fn sha256_file(path: &Path) -> Result<String, String> {
     let mut file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut hasher = Sha256::new();
@@ -482,7 +587,9 @@ impl Store {
     }
 
     /// The build's bytes of `wanted` in the store, downloaded unless already
-    /// there, size and sha256 checked before anything else reads them.
+    /// there, size and sha256 checked before anything else reads them. A file whose set names a
+    /// zstd copy is read from that (about a third of the bytes: `cmux-tui` 211 MB is 73 MB),
+    /// decompressed and hashed as it arrives; any failure there reads the plain file instead.
     pub(super) fn fetch(&self, wanted: &Wanted) -> Result<Option<PathBuf>, String> {
         let (Some(binary), Some(url)) = (&wanted.binary, &wanted.fetch_url) else {
             return Ok(None);
@@ -493,6 +600,14 @@ impl Store {
         }
         let dir = blob.parent().ok_or("the store has no folder")?;
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        if let Some(zst_size) = wanted.zst_size {
+            let part = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+            let packed = format!("{url}.zst");
+            if download_zst(&packed, part.path(), zst_size, binary).is_ok() {
+                part.persist(&blob).map_err(|e| e.to_string())?;
+                return Ok(Some(blob));
+            }
+        }
         let part = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
         download(url, part.path(), binary.size)?;
         let size = fs::metadata(part.path()).map_err(|e| e.to_string())?.len();
@@ -505,6 +620,18 @@ impl Store {
         }
         part.persist(&blob).map_err(|e| e.to_string())?;
         Ok(Some(blob))
+    }
+
+    /// [`Store::fetch`] of every file at once (each its own download), the results in `files`' order.
+    pub(super) fn fetch_all(&self, files: &[Wanted]) -> Vec<Result<Option<PathBuf>, String>> {
+        std::thread::scope(|scope| {
+            let running: Vec<_> =
+                files.iter().map(|wanted| scope.spawn(move || self.fetch(wanted))).collect();
+            running
+                .into_iter()
+                .map(|fetch| fetch.join().unwrap_or_else(|_| Err("a fetch panicked".to_owned())))
+                .collect()
+        })
     }
 
     /// A copy of `path` by its sha256, so a rollback or `undo` has its bytes.
@@ -577,16 +704,103 @@ impl Store {
 
     /// Holds the store's lock while it lives: one try or undo at a time.
     pub(super) fn lock(&self) -> Result<cmux_file_lock::FileLock, String> {
-        fs::create_dir_all(&self.root).map_err(|e| format!("{}: {e}", self.root.display()))?;
-        let file = fs::OpenOptions::new()
+        store_lock(&self.root)
+    }
+}
+
+/// How long a try waits for another try's hold on the same store (`CMUX_APP_TRY_LOCK_WAIT_S`).
+pub(super) const LOCK_WAIT: Duration = Duration::from_secs(300);
+pub(super) const LOCK_WAIT_ENV: &str = "CMUX_APP_TRY_LOCK_WAIT_S";
+
+/// The store's `lock` under ROOT, exclusive, waited for at most [`LOCK_WAIT`]. The holder writes
+/// its pid and start into the file, so a waiter says at once who it waits on, and a wait that
+/// runs out ends with that holder named instead of printing nothing.
+///
+/// Before (2026-12-09, a fleet Mac): `cmux app try .` printed nothing for 25 minutes once and hit a
+/// 15-minute timeout once; `Store::lock` was an unbounded `flock`, so a try behind a wedged
+/// earlier try (or its swap) waited forever with no output.
+pub(super) fn store_lock(root: &Path) -> Result<cmux_file_lock::FileLock, String> {
+    let budget = std::env::var(LOCK_WAIT_ENV)
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map_or(LOCK_WAIT, Duration::from_secs);
+    store_lock_within(root, budget)
+}
+
+pub(super) fn store_lock_within(
+    root: &Path,
+    budget: Duration,
+) -> Result<cmux_file_lock::FileLock, String> {
+    use cmux_file_lock::{FileLock, Kind, LockError};
+    fs::create_dir_all(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let path = root.join("lock");
+    let open = || {
+        fs::OpenOptions::new()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
-            .open(self.root.join("lock"))
-            .map_err(|e| e.to_string())?;
-        cmux_file_lock::FileLock::take(file, cmux_file_lock::Kind::Exclusive)
-            .map_err(|e| e.to_string())
+            .open(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let lock = match FileLock::try_take(open()?, Kind::Exclusive) {
+        Ok(lock) => lock,
+        Err(LockError::Io(error)) => return Err(format!("{}: {error}", path.display())),
+        Err(LockError::Busy(file)) => {
+            let holder = lock_holder(&path);
+            eprintln!(
+                "cmux app try: another try holds {} ({holder}); waiting up to {} s",
+                path.display(),
+                budget.as_secs()
+            );
+            match FileLock::take_within(file, Kind::Exclusive, budget, Duration::from_millis(250)) {
+                Ok(lock) => lock,
+                Err(LockError::Busy(_)) => {
+                    return Err(format!(
+                        "another cmux app try still holds {} after {} s ({}); let it finish or end that process, then run this again (wait longer: {LOCK_WAIT_ENV}=SECONDS)",
+                        path.display(),
+                        budget.as_secs(),
+                        lock_holder(&path)
+                    ));
+                }
+                Err(LockError::Io(error)) => return Err(format!("{}: {error}", path.display())),
+            }
+        }
+    };
+    let _ = write_holder(lock.file());
+    Ok(lock)
+}
+
+fn write_holder(mut file: &fs::File) -> std::io::Result<()> {
+    use std::io::{Seek as _, Write as _};
+    file.set_len(0)?;
+    file.seek(std::io::SeekFrom::Start(0))?;
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    writeln!(file, "pid={} started_unix={started}", std::process::id())
+}
+
+/// Who wrote the lock last, as it reads ("pid=N started_unix=T"), or "holder unknown".
+pub(super) fn lock_holder(path: &Path) -> String {
+    let text = fs::read_to_string(path).unwrap_or_default();
+    let line = text.lines().next().unwrap_or("").trim();
+    let Some(pid) = line.strip_prefix("pid=").and_then(|r| r.split_whitespace().next()) else {
+        return "holder unknown".to_owned();
+    };
+    let started = line
+        .split_whitespace()
+        .find_map(|w| w.strip_prefix("started_unix="))
+        .and_then(|t| t.parse::<u64>().ok());
+    let age = started.and_then(|t| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|now| now.as_secs().saturating_sub(t))
+    });
+    match age {
+        Some(age) => format!("pid {pid}, holding for {age} s"),
+        None => format!("pid {pid}"),
     }
 }
 
@@ -649,8 +863,11 @@ impl Daemon for AppDaemon {
             };
         }
         let pid = status_pid(&out).ok_or_else(|| format!("{probe}: an answer with no pid"))?;
-        let exe = super::super::super::live_code::process_executable(i64::from(pid))
-            .ok_or_else(|| format!("no executable for the daemon pid {pid}"))?;
+        // A daemon whose executable the platform cannot name (its file is gone, as after an
+        // update removed a Sparkle staging copy) is still the owner: an empty path, which
+        // `replaceable_exe` treats as one to hand over, not a reason to refuse.
+        let exe =
+            super::super::super::live_code::process_executable(i64::from(pid)).unwrap_or_default();
         // Linux names a file renamed over since the process started "PATH (deleted)".
         let exe = exe.to_string_lossy().trim_end_matches(" (deleted)").to_owned();
         Ok(Some((pid, PathBuf::from(exe))))
@@ -682,6 +899,15 @@ pub(super) fn status_error(err: &str) -> Option<String> {
     let value: Value = serde_json::from_str(err.trim()).ok()?;
     let code = |value: &Value| value.get("code").and_then(Value::as_str).map(str::to_owned);
     code(&value).or_else(|| value.get("error").and_then(code))
+}
+
+/// An owner executable the hand-over may replace whatever app it came from: none named, a file
+/// that is gone, or a copy inside Sparkle's staging folder (`org.sparkle-project.Sparkle`, which
+/// the updater deletes after the install, so a daemon run from there is stale).
+pub(super) fn replaceable_exe(exe: &Path) -> bool {
+    exe.as_os_str().is_empty()
+        || !exe.exists()
+        || exe.components().any(|part| part.as_os_str() == "org.sparkle-project.Sparkle")
 }
 
 fn same_file(left: &Path, right: &Path) -> bool {
@@ -800,6 +1026,7 @@ pub(super) fn apply(
         .owner()
         .map_err(|error| format!("{error}: the daemon is unknown; nothing changed"))?;
     if let Some((_, exe)) = &owner
+        && !replaceable_exe(exe)
         && !same_file(exe, &cmux)
     {
         return Err(format!(
@@ -978,4 +1205,22 @@ pub(super) fn undo_changes(app: &Path, receipt: &Value) -> Result<Vec<Change>, S
             Ok(Change { file: file.clone(), to, expect })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod store_lock_tests {
+    use super::*;
+
+    #[test]
+    fn a_busy_store_lock_ends_within_its_bound_naming_the_holder() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = store_lock_within(dir.path(), Duration::from_secs(1)).unwrap();
+        let started = Instant::now();
+        let error = store_lock_within(dir.path(), Duration::from_millis(300)).unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(5), "waited {:?}", started.elapsed());
+        assert!(error.contains(&format!("pid {}", std::process::id())), "{error}");
+        assert!(error.contains(LOCK_WAIT_ENV), "{error}");
+        drop(held);
+        store_lock_within(dir.path(), Duration::from_millis(300)).unwrap();
+    }
 }

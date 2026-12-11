@@ -312,6 +312,11 @@ final class PaneHostView: NSView, RestingPlacement {
         PaneChromeGeometry.roundedRect(inPadded: clipView.frame, headerHeight: headerHeight, footerHeight: footerHeight, leadingWidth: leadingWidth)
     }
 
+    /// The radius with which the content rounds its own content area (`PaneContentChrome`, ``roundedRect``) while the
+    /// clip stays square; 0 when the clip rounds or nothing does. A move of the clip rounds its moving corners with it
+    /// (`PaneCommitMotion/roundMovingClip(of:)`).
+    private(set) var contentRoundsItselfWith: CGFloat = 0
+
     /// Applies the pane padding and corner radius (live style values).
     func applyShape(padding: CGFloat, cornerRadius: CGFloat, wholeCard: Bool = false) {
         guard padding != self.padding || cornerRadius != self.cornerRadius || wholeCard != self.wholeCard else { return }
@@ -374,18 +379,6 @@ final class PaneHostView: NSView, RestingPlacement {
         (content as? PaneMotionHolding)?.paneMotionHoldArea?.aheadOfHoldShown()
     }
 
-    /// The held snap shows in this turn (``ScreenContentView`` `presentHeldSnap`, RESIZE P0 21): the pane's content shows
-    /// at its new size in the snap's commit (``PaneContentAreaView/aheadOfHoldWillShow()``).
-    func snapWillShow() {
-        (content as? PaneMotionHolding)?.paneMotionHoldArea?.aheadOfHoldWillShow()
-    }
-
-    /// Whether a key press's held snap must keep waiting for this pane's content drawn ahead for it (RESIZE P0 20,
-    /// ``PaneContentAreaView/aheadOfHoldAwaitsContent(refreshesWaited:)``).
-    func snapAwaitsContent(refreshesWaited: Int) -> Bool {
-        (content as? PaneMotionHolding)?.paneMotionHoldArea?.aheadOfHoldAwaitsContent(refreshesWaited: refreshesWaited) ?? false
-    }
-
     /// The held area rides the key hold's edges in each frame, and lets go when the hold ends, before the content hears
     /// the landing (its terminal then sizes its surface from its final frame).
     private func syncHeldArea() {
@@ -417,9 +410,11 @@ final class PaneHostView: NSView, RestingPlacement {
         if let reporter, !wholeCard {
             clipView.setCornerRadius(0)
             reporter.setPaneContentCornerRadius(radius)
+            contentRoundsItselfWith = radius
         } else {
             reporter?.setPaneContentCornerRadius(0)
             clipView.setCornerRadius(radius)
+            contentRoundsItselfWith = 0
         }
         if chrome.showsContentFrame != framesContent {
             chrome.showsContentFrame = framesContent
@@ -578,20 +573,20 @@ final class PaneHostView: NSView, RestingPlacement {
     }
 
     func setChrome(showsRing: Bool, dim: CGFloat, dimFill: PaneOverlayView.DimFill = .pane, focusRing: FocusRingSettings,
-                   ringAlphaOverride: CGFloat? = nil, tabEmphasis: ChromeEmphasis = .full, border: PaneOverlayView.Border,
+                   accentGlow: ThemeFlourishes.Glow? = nil, ringAlphaOverride: CGFloat? = nil, tabEmphasis: ChromeEmphasis = .full, border: PaneOverlayView.Border,
                    attention: AttentionMark?, attentionSettings: AttentionSettings, readByEntry: Bool = false,
                    focused: Bool = false, flashesFocus: Bool = false, animated: Bool) {
         // A split or close re-runs every pane's chrome; a pane whose ring, dim, border, emphasis and
         // attention are what they were keeps them as they are (no layer transactions per pane). A
         // focus flash always runs: it is an event, not a state.
-        let inputs = PaneChromeInputs(showsRing: showsRing, dim: dim, dimFill: dimFill, focusRing: focusRing,
+        let inputs = PaneChromeInputs(showsRing: showsRing, dim: dim, dimFill: dimFill, focusRing: focusRing, accentGlow: accentGlow,
                                       ringAlphaOverride: ringAlphaOverride, tabEmphasis: tabEmphasis, border: border,
                                       attention: attention, attentionSettings: attentionSettings, readByEntry: readByEntry,
                                       focused: focused)
         guard flashesFocus || inputs != chromeInputs else { return }
         chromeInputs = inputs
         reporter?.setChromeEmphasis(tabEmphasis, animated: animated)
-        chrome.update(showsRing: showsRing, dim: dim, dimFill: dimFill, focusRing: focusRing, ringAlphaOverride: ringAlphaOverride, border: border,
+        chrome.update(showsRing: showsRing, dim: dim, dimFill: dimFill, focusRing: focusRing, accentGlow: accentGlow, ringAlphaOverride: ringAlphaOverride, border: border,
                       attention: attention, attentionSettings: attentionSettings, readByEntry: readByEntry,
                       focused: focused, flashesFocus: flashesFocus, animated: animated)
     }

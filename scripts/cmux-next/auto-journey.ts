@@ -10,7 +10,9 @@
  *
  *   1. sign in        Stack password sign-in as the agent test account; a `cli` install of its own, whose token the
  *                     daemon gets the way it gets the app's (`cmux --json auth token`, a stub that mints it here).
- *   2. store          GET /v1/auto-sessions answers (a 404 is a stack with no AUTO_SESSION_DO bound).
+ *   2. store          GET /v1/auto-sessions answers. A 404 is expected since cmux#76577 (2026-12-08) retired the
+ *                     Auto store (AUTO_SESSION_DO unbound, routes deleted; Leo, 2026-12-07: "we dont need to serve
+ *                     autocloud"): not a staging outage.
  *   3. machine        a new Cloud machine for this run, running, and the owner's Auto machine
  *                     (GET/PUT /v1/auto-sessions/machine). The same stand-in harness is installed on it.
  *   4. Mac daemon     `cmux-tui acp daemon run` in a fresh HOME with AutoCloud's switch `cloud.autoCloud` on (this
@@ -19,7 +21,9 @@
  *   5. chat on Mac    a checkout with a local commit and uncommitted work; `session/new`, Auto on
  *                     (`_acpmux/auto_session/set`), a prompt answered on the Mac; the store holds it as
  *                     `device:<id>` with a snapshot that covers its last event.
- *   6. to the Cloud   POST /v1/auto-sessions/:id/move {to: "cloud"}; the holder becomes `vm:<machine>`; the machine's
+ *   6. to the Cloud   POST /v1/auto-sessions/:id/move {to: "cloud"}; the holder becomes `vm:<machine>`; S4 with the Mac
+ *                     daemon stopped (auto-journey-s4.ts: the phone's read, then timed inbox sends that each run once on
+ *                     the machine; OUT/s4.json); the machine's
  *                     folder has the Mac's commit and uncommitted work; a message sent to the chat
  *                     (POST /v1/auto-sessions/:id/inbox) is answered by the harness on the machine.
  *   7. back home      POST /v1/auto-sessions/:id/move {to: "local", device}; the holder becomes `device:<id>`; the
@@ -38,13 +42,15 @@
  *   bun scripts/cmux-next/auto-journey.ts --backend staging --cleanup DIR
  */
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { phoneSends, s4Detail, type S4Result } from "./auto-journey-s4.ts";
 import { Api, CHAT_START_SIZE, STACK, directExec, http, listAllMachines, passwordSignIn, resolveBackend, scrub, sleep, staleJourneyInstalls, staleJourneyMachines, waitRunning } from "./cloud-journey.ts";
+import { guestScript, writeGuestHarnessProfile } from "./guest-harness-profile";
 
 type Step = { step: string; status: "pass" | "fail" | "skip"; ms: number; detail: string };
 type View = { id: string; holder: string; epoch: number; version: number; lastSeq: number; snapshot: number; standby: string[]; auto: boolean; move?: unknown; leaseExpiresAt?: number };
@@ -52,10 +58,17 @@ type View = { id: string; holder: string; epoch: number; version: number; lastSe
 const MOVE_BUDGET_MS = 6 * 60_000;
 const TURN_BUDGET_MS = 4 * 60_000;
 const HARNESS = "auto-journey";
+/** The Mac stops with no move, this many times (auto-journey-sleep.ts); 0, the default, skips the leg. */
+const SLEEP_TRIES = Math.max(0, Math.min(20, Number(process.env.AUTO_JOURNEY_SLEEP_TRIES) || 0));
+/** S4's phone sends a run (auto-journey-s4.ts); AUTO_JOURNEY_S4_SENDS changes it. */
+const S4_SENDS = Math.max(1, Math.min(100, Number(process.env.AUTO_JOURNEY_S4_SENDS) || 20));
 /** cmux NEXT's config folder on this side: `cmux-next` on macOS (cmux-config NEXT_DIR, location.rs; #53567), where the
  * daemon reads harness profiles. The Linux guest keeps `cmux`. */
 const NEXT_DIR = process.platform === "darwin" ? "cmux-next" : "cmux";
 const RAN_FILE = "auto-journey-ran.txt";
+/** The move to the Cloud: `store` (the owner's POST move, as the app's banner sends it) or `chat` (`_acpmux/chat_move
+ * {on: cloud}` on the Mac daemon, what `cmux chat move SESSION --on cloud` sends; ask-9337ad71cb). */
+const MOVE_VIA = process.env.AUTO_JOURNEY_MOVE === "chat" ? "chat" : "store";
 
 const argValue = (name: string, argv = process.argv): string | undefined => {
   const i = argv.indexOf(name);
@@ -66,20 +79,26 @@ const short = (v: unknown) => JSON.stringify(v ?? null).slice(0, 300);
 /** The guest's shell prelude (cloud-journey.ts GUEST): HOME, and `$c` the guest's cmux-tui. */
 const GUEST = 'export HOME="${HOME:-/home/cmux}"; cd "$HOME" 2>/dev/null || cd /; c=cmux-tui; [ -x "$HOME/.cmux/bin/cmux-tui" ] && c="$HOME/.cmux/bin/cmux-tui"; c="$(command -v "$c" || echo "$c")"; ';
 
+/** A failed turn's records in full (the error, stop reason or failed status), not the last 400 characters of all of them. */
+const turnFailure = (records: Array<{ seq: number; record: unknown }>): string => {
+  const said = records.map((e) => `seq ${e.seq} ${JSON.stringify(e.record)}`).filter((t) => /error|fail|stopReason|stop_reason|turn_result|refus/i.test(t));
+  return (said.length ? said.slice(-6).map((t) => t.slice(0, 600)).join(" | ") : `no error record in ${records.length} event(s)`).slice(-3000);
+};
+
 /** The stand-in agent: answers where it ran and leaves a line in the chat's folder. */
 const agentScript = (side: "mac" | "vm") => `#!/bin/sh
 p="$(cat | tr '\\n' ' ' | cut -c1-200)"
 printf '%s\\n' "side=${side} prompt=$p" >> ${RAN_FILE}
-echo "AUTO_JOURNEY_REPLY side=${side} prompt=$p"
+${side === "mac" ? 'case "$p" in *slow*) sleep 150;; esac\n' : ""}echo "AUTO_JOURNEY_REPLY side=${side} prompt=$p host=$(hostname -s 2>/dev/null || hostname)"
 `;
 const harnessProfile = (cmuxTui: string, script: string) =>
   `schema = 1\nid = "${HARNESS}"\nprotocol = "acp"\ncommand = ${JSON.stringify(cmuxTui)}\nargs = ["acp", "cli-agent", "--", ${JSON.stringify(script)}]\n`;
 
 // ---------------------------------------------------------------- the install's token, for the Mac daemon
 
-type InstallState = { api: string; user: string; install: string; jwk: JsonWebKey; team?: string };
+export type InstallState = { api: string; user: string; install: string; jwk: JsonWebKey; team?: string };
 
-async function mintInstallToken(state: InstallState): Promise<{ access_token: string; expires_in?: number }> {
+export async function mintInstallToken(state: InstallState): Promise<{ access_token: string; expires_in?: number }> {
   const key = await crypto.subtle.importKey("jwk", state.jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
   const ch = await http("POST", `${state.api}/v1/auth/challenge`, { user: state.user, install: state.install }, {});
   if (ch.status !== 200) throw new Error(`challenge HTTP ${ch.status} ${short(ch.body)}`);
@@ -100,11 +119,22 @@ async function mintMode(stateFile: string): Promise<number> {
 
 // ---------------------------------------------------------------- the Mac daemon's socket (ACP + acpmux methods)
 
-class Socket {
+export class Socket {
   private buf = "";
   private next = 1;
   private waiting = new Map<number, { ok: (v: any) => void; err: (e: Error) => void }>();
   readonly notes: any[] = [];
+  private changes = new Set<() => void>();
+  private closeWaiters = new Set<() => void>();
+  private closed = false;
+  private markClosed() {
+    if (this.closed) return;
+    this.closed = true;
+    for (const w of this.waiting.values()) w.err(new Error("the daemon's socket closed"));
+    this.waiting.clear();
+    for (const changed of this.changes) changed();
+    for (const closed of this.closeWaiters) closed();
+  }
   private constructor(private conn: net.Socket) {
     conn.setEncoding("utf8");
     conn.on("data", (chunk: string) => {
@@ -122,6 +152,7 @@ class Socket {
           else w.ok(msg.result);
         } else if (msg.method) {
           this.notes.push(msg);
+          for (const changed of this.changes) changed();
           // A permission request: the stand-in never asks, but a request left unanswered would hang the turn.
           if (msg.id !== undefined && msg.method === "session/request_permission") {
             const allow = (msg.params?.options ?? []).find((o: any) => /allow/.test(String(o.kind ?? "")))?.optionId;
@@ -130,7 +161,9 @@ class Socket {
         }
       }
     });
-    conn.on("close", () => { for (const w of this.waiting.values()) w.err(new Error("the daemon's socket closed")); this.waiting.clear(); });
+    conn.on("close", () => {
+      this.markClosed();
+    });
   }
   static open(socketPath: string): Promise<Socket> {
     return new Promise((ok, err) => {
@@ -140,6 +173,7 @@ class Socket {
     });
   }
   call(method: string, params: unknown, timeoutMs = 60_000): Promise<any> {
+    if (this.closed) return Promise.reject(new Error("the daemon's socket closed"));
     const id = this.next++;
     return new Promise((ok, err) => {
       const timer = setTimeout(() => { this.waiting.delete(id); err(new Error(`${method}: no answer in ${timeoutMs} ms`)); }, timeoutMs);
@@ -147,7 +181,46 @@ class Socket {
       this.conn.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
     });
   }
-  close() { this.conn.destroy(); }
+  /** Wait on socket notifications, not a repeated status read. Register before reading so
+   * a change between the read and wait cannot be lost. */
+  async waitUntil(read: () => Promise<boolean>, timeoutMs: number): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      if (this.closed) throw new Error("the daemon's socket closed");
+      let wake!: () => void;
+      const changed = new Promise<void>(resolve => { wake = resolve; });
+      this.changes.add(wake);
+      let closeWake!: () => void;
+      const closed = new Promise<void>(resolve => { closeWake = resolve; });
+      this.closeWaiters.add(closeWake);
+      const timers = new Set<ReturnType<typeof setTimeout>>();
+      const timeout = (ms: number) => new Promise<"timeout">(resolve => {
+        const timer = setTimeout(() => { timers.delete(timer); resolve("timeout"); }, ms);
+        timers.add(timer);
+      });
+      try {
+        if (Date.now() >= deadline) return false;
+        const first = await Promise.race([
+          Promise.resolve().then(read).then(value => ({ kind: "read" as const, value })),
+          closed.then(() => ({ kind: "closed" as const })),
+          timeout(deadline - Date.now()),
+        ]);
+        if (first === "timeout") return false;
+        if (first.kind === "closed") throw new Error("the daemon's socket closed");
+        if (first.value) return Date.now() < deadline;
+        const left = deadline - Date.now();
+        if (left <= 0) return false;
+        const next = await Promise.race([changed.then(() => "changed" as const), closed.then(() => "closed" as const), timeout(left)]);
+        if (next === "closed") throw new Error("the daemon's socket closed");
+        if (next === "timeout") return false;
+      } finally {
+        for (const timer of timers) clearTimeout(timer);
+        this.changes.delete(wake);
+        this.closeWaiters.delete(closeWake);
+      }
+    }
+  }
+  close() { this.markClosed(); this.conn.destroy(); }
 }
 
 /** The text of every agent_message_chunk and user_message_chunk the socket saw for `session` since `from`. */
@@ -220,6 +293,7 @@ async function main(): Promise<number> {
   const keep = () => writeFileSync(path.join(out, "owned.json"), JSON.stringify(owned));
   const api = new Api(backend.api);
   let daemon: ChildProcess | null = null;
+  let s4Failed = false;
   let sock: Socket | null = null;
   const store = async (method: string, route: string, body?: unknown, timeoutMs = 30_000) => {
     const r = await http(method, `${backend.api}/v1/auto-sessions${route}`, body, { authorization: `Bearer ${api.bearer}` }, timeoutMs, method === "GET");
@@ -277,7 +351,7 @@ async function main(): Promise<number> {
     // 2. The store.
     await J.step("store answers (GET /v1/auto-sessions)", async () => {
       const r = await store("GET", "?limit=1");
-      if (r.status === 404) throw new Error("HTTP 404: the staging API has no Auto store bound (AUTO_SESSION_DO), or it runs a build older than the Auto routes");
+      if (r.status === 404) throw new Error("HTTP 404: the Auto store is retired (cmux#76577 removed AUTO_SESSION_DO and /v1/auto-sessions on 2026-12-08); this journey tests a removed feature, not a staging outage");
       if (r.status !== 200) throw new Error(`HTTP ${r.status} ${short(r.body?.error ?? r.body)}`);
       return { value: null, detail: `${r.body.sessions?.length ?? 0} session(s) on the first page` };
     });
@@ -289,7 +363,7 @@ async function main(): Promise<number> {
       const t0 = Date.now();
       const err = (e: unknown) => String((e as Error)?.message ?? e).slice(0, 300);
       try {
-        const rows = await listAllMachines((params) => api.read("cloud.machine.list", params));
+        const rows = await listAllMachines((params) => api.read("cloud.machine.list", params), 20, { partial: true });
         const stale = staleJourneyMachines(rows, Date.now());
         const failed: string[] = [];
         for (const m of stale) {
@@ -338,10 +412,17 @@ async function main(): Promise<number> {
       const r = await exec(`${GUEST}{ sudo -n journalctl -u acpmux.service --since '15 min ago' --no-pager -o cat 2>/dev/null; tail -n 2000 "$HOME"/.acpmux/daemon.log "$HOME"/.cmux/acpmux/daemon.log 2>/dev/null; } | grep -iE 'auto.session|import|mirror|folder' | tail -n 8 | cut -c1-300`, 60_000).catch((e: unknown) => ({ stdout: `unread: ${String(e)}`, stderr: "" }));
       return r.stdout.trim().split("\n").join(" / ").slice(-1500) || "no import lines";
     };
+    /** The guest daemon's last words about running a turn (harness, cli-agent, a failed turn), for a failure's message:
+     * on 11-29 (run 46277684701) the turn ended `status: failed` and the message kept only the record's tail, not why. */
+    const turnLines = async (): Promise<string> => {
+      const r = await exec(`${GUEST}{ journalctl -u acpmux.service --since '15 min ago' --no-pager -o cat 2>/dev/null; tail -n 4000 "$HOME"/.acpmux/daemon.log "$HOME"/.cmux/acpmux/daemon.log 2>/dev/null; } | grep -iE 'harness|${HARNESS}|cli.agent|turn|prompt|spawn|error|fail' | tail -n 12 | cut -c1-300`, 60_000).catch((e: unknown) => ({ stdout: `unread: ${String(e)}`, stderr: "" }));
+      return r.stdout.trim().split("\n").join(" / ").slice(-2500) || "no turn lines";
+    };
     await J.step("stand-in harness on the machine", async () => {
-      const script = "$HOME/.cmux/auto-journey-agent.sh";
-      const cmd = `${GUEST}set -e; mkdir -p "$HOME/.config/cmux/harnesses"; cat > "${script}" <<'AJ_AGENT'\n${agentScript("vm")}AJ_AGENT\nchmod 755 "${script}"; ` +
-        `printf '%s\\n' 'schema = 1' 'id = "${HARNESS}"' 'protocol = "acp"' "command = \\"$c\\"" "args = [\\"acp\\", \\"cli-agent\\", \\"--\\", \\"${script.replace("$HOME", "'\"$HOME\"'")}\\"]" > "$HOME/.config/cmux/harnesses/${HARNESS}.toml"; ` +
+      const scriptRel = ".cmux/auto-journey-agent.sh";
+      const script = guestScript(scriptRel);
+      const cmd = `${GUEST}set -e; mkdir -p "$HOME/.cmux"; cat > "${script}" <<'AJ_AGENT'\n${agentScript("vm")}AJ_AGENT\nchmod 755 "${script}"; ` +
+        writeGuestHarnessProfile(HARNESS, scriptRel) +
         `"$c" acp daemon reload >/dev/null 2>&1 || true; "$c" --version 2>/dev/null | head -1; echo "@@ok"`;
       const r = await exec(cmd, 120_000);
       if (!/@@ok/.test(r.stdout)) throw new Error(`exit ${r.code}: ${(r.stdout + r.stderr).slice(-400)}`);
@@ -350,7 +431,9 @@ async function main(): Promise<number> {
 
     // 4. The Mac daemon: a fresh HOME, AutoCloud on, the stand-in harness, the install's sign-in.
     const home = path.join(out, "home");
-    const socketPath = path.join(os.tmpdir(), `aj-${process.pid}.sock`);
+    // The daemon refuses a state directory under a writable, non-sticky ancestor (the runner's _temp is one), so the
+    // socket lives in its own 0700 folder under /tmp, which is sticky.
+    const socketPath = path.join(mkdtempSync(path.join("/tmp", "aj-")), "d.sock");
     const env: Record<string, string> = { ...(process.env as Record<string, string>) };
     for (const k of ["CMUX_DOGFOOD_STACK_EMAIL", "CMUX_DOGFOOD_STACK_PASSWORD"]) delete env[k];
     const work = path.join(home, "work");
@@ -359,7 +442,9 @@ async function main(): Promise<number> {
       const settings = path.join(home, ".config", "cmux", "cmux-next.json");
       // The settings folder is not the profile folder on macOS (`cmux` vs `cmux-next`), so make it on its own.
       mkdirSync(path.dirname(settings), { recursive: true });
-      writeFileSync(settings, JSON.stringify({ cloud: { autoCloud: true } }, null, 2));
+      // AutoCloud is behind the labs.autoCloud flag (#74266, off by default): this run's daemon opts in, as the
+      // acpmux auto_journey tests do with CMUX_LABS_AUTOCLOUD=1.
+      writeFileSync(settings, JSON.stringify({ labs: { autoCloud: true }, cloud: { autoCloud: true } }, null, 2));
       const script = path.join(home, "auto-journey-agent.sh");
       writeFileSync(script, agentScript("mac"));
       chmodSync(script, 0o755);
@@ -427,8 +512,22 @@ async function main(): Promise<number> {
       return { value: null, detail: `answered side=mac; store lastSeq ${v.lastSeq}` };
     });
 
+    // 5b. Opt-in: the Mac stops with no move, before any explicit move, so a red move leg does not hide it.
+    if (SLEEP_TRIES > 0) {
+      const { sleepTries } = await import("./auto-journey-sleep.ts");
+      const r = await sleepTries({ id, device, machine, work, tag, ranFile: RAN_FILE, out, daemon: daemon as unknown as ChildProcess, sock: S, store, view, until, events, record: (s) => J.record(s), sleep }, SLEEP_TRIES);
+      Object.assign(meta, r.summary);
+      if (r.rows.some((x) => !x.ok)) s4Failed = true;
+    }
+
     // 6. To the Cloud, and a turn there.
-    await J.step("move to the Cloud (POST move {to: cloud})", async () => {
+    await J.step(MOVE_VIA === "chat" ? "move to the Cloud (cmux chat move --on cloud: _acpmux/chat_move)" : "move to the Cloud (POST move {to: cloud})", async () => {
+      if (MOVE_VIA === "chat") {
+        // Leo, 2026-12-01 (ask-9337ad71cb): "i supposed a hard move to cloud is doable".
+        const r = await S.call("_acpmux/chat_move", { sessionId: id, on: "cloud", reason: "auto-journey" }, MOVE_BUDGET_MS);
+        if (!["moved", "moving"].includes(r?.status)) throw new Error(`chat_move answered ${short(r)}`);
+        return { value: null, detail: `${r.status} ${r.from}->${r.to}; row ${short(r.autoSession)}` };
+      }
       const r = await store("POST", `/${encodeURIComponent(id)}/move`, { to: "cloud" });
       if (r.status !== 200) throw new Error(`HTTP ${r.status} ${short(r.body?.error ?? r.body)}`);
       return { value: null, detail: `wish ${short(r.body.session?.move)} keepInCloud ${r.body.session?.keepInCloud}` };
@@ -438,6 +537,31 @@ async function main(): Promise<number> {
       if (!v.standby.includes(device)) console.log(`note: the Mac is not listed standby yet (${v.standby.join(",") || "none"})`);
       return { value: v, detail: `holder ${v.holder} epoch ${v.epoch} standby ${v.standby.join(",") || "none"}` };
     });
+    // S4 (the slice's phone step): the Mac asleep, the phone reads and sends to the chat on the machine. It runs here,
+    // before the folder check, so its numbers come in even when a later step fails; a failure still fails the run.
+    await J.step(`S4: the phone reads and sends ${S4_SENDS} messages with the Mac asleep`, async () => {
+      const mac = daemon as ChildProcess | null;
+      if (!mac?.pid || mac.exitCode !== null) throw new Error("the Mac daemon is not running, so it cannot be put to sleep");
+      process.kill(mac.pid, "SIGSTOP");
+      let r: S4Result;
+      try {
+        r = await phoneSends({
+          store, now: () => performance.now(), sleep,
+          ranOnMachine: async () => {
+            const got = await exec(`${GUEST}cat "$HOME/Projects/auto/${id}/${RAN_FILE}" 2>/dev/null; echo "@@done"`, 60_000);
+            if (!/@@done/.test(got.stdout)) throw new Error(`reading the machine's ${RAN_FILE}: exit ${got.code}`);
+            return got.stdout;
+          },
+        }, id, machine, tag, S4_SENDS);
+      } finally {
+        process.kill(mac.pid, "SIGCONT");
+      }
+      writeFileSync(path.join(out, "s4.json"), JSON.stringify(r, null, 2));
+      for (const [k, l] of [["post", r.post], ["ack", r.ack], ["vm_answer", r.turn]] as const) if (l) meta[`s4_${k}_ms`] = `p50 ${l.p50} p99 ${l.p99} max ${l.max} n ${r.n}`;
+      meta.s4_read_ms = String(Math.round(r.readMs));
+      if (!r.ok) throw new Error(s4Detail(r));
+      return { value: null, detail: s4Detail(r) };
+    }).catch(() => { s4Failed = true; });
     // The store moves the holder at once (`assign`, leaseExpiresAt 0); the machine lays the folder out after that (git
     // init, fetch the base, the bundle, the patch: import/folder.rs) and acks the assignment only once the import is
     // done (holder/machine.rs `ImportDone` -> AckAssignment), which is when the store first gives it a lease. A folder
@@ -469,9 +593,29 @@ async function main(): Promise<number> {
           if (v.holder !== `vm:${machine}`) throw new Error(`holder moved during the turn: ${v.holder}`);
           return { value: null, detail: `delivery ${posted.body.state}; answered side=vm through seq ${all.at(-1)?.seq}` };
         }
-        if (Date.now() > deadline) throw new Error(`no side=vm answer in the store's events after seq ${inCloud.lastSeq}: ${text.slice(-400)}`);
+        if (Date.now() > deadline) throw new Error(`no side=vm answer in the store's events after seq ${inCloud.lastSeq}: ${turnFailure(all.filter((e) => e.seq > inCloud.lastSeq))}; the machine's turn: ${await turnLines()}`);
         await sleep(3000);
       }
+    });
+    // The hard move's proof (ask-9337ad71cb): the moved chat keeps its history, its Cloud turn ran on another host than
+    // this runner, and a shell on the chat's machine (the Cloud API's exec: no app here to open a terminal tab) is that host.
+    await J.step("history kept on the Cloud (the Mac's turn in the chat's events)", async () => {
+      const text = (await events(id)).map((e) => JSON.stringify(e.record)).join("\n");
+      if (!/side=mac prompt=mac-1/.test(text)) throw new Error(`the chat's events lack the Mac's turn: ${text.slice(-400)}`);
+      return { value: null, detail: "mac-1 and its side=mac reply are in the chat's events" };
+    });
+    await J.step("the Cloud turn ran on the machine (hostname), and a shell there is the same host", async () => {
+      const text = (await events(id)).map((e) => JSON.stringify(e.record)).join("\n");
+      const hosts = [...text.matchAll(/side=vm prompt=cloud-1 host=([A-Za-z0-9][A-Za-z0-9._-]*)/g)].map((m) => m[1].split(".")[0].toLowerCase());
+      const agentHost = hosts.at(-1) ?? "";
+      const runner = os.hostname().split(".")[0].toLowerCase();
+      if (!agentHost) throw new Error(`the Cloud turn's reply carries no host=: ${text.slice(-400)}`);
+      if (agentHost === runner) throw new Error(`the Cloud turn ran on this runner (${runner})`);
+      const r = await exec(`hostname -s 2>/dev/null || hostname; echo "@@done"`, 60_000);
+      const shell = r.stdout.split("\n")[0].trim().split(".")[0].toLowerCase();
+      if (shell !== agentHost) throw new Error(`a shell on machine ${machine} is ${shell || "?"}, the agent ran on ${agentHost}`);
+      meta.cloud_host = agentHost;
+      return { value: null, detail: `agent ${agentHost}, shell on ${machine} ${shell}, runner ${runner}` };
     });
 
     // 7. Back home.
@@ -520,7 +664,7 @@ async function main(): Promise<number> {
       if (v.holder !== device) throw new Error(`holder ${v.holder}`);
       return { value: null, detail: `answered side=mac; holder ${v.holder} epoch ${v.epoch}` };
     });
-    return 0;
+    return s4Failed ? 1 : 0;
   } catch (e) {
     console.error(scrub(String((e as Error)?.stack ?? e), J.secrets));
     return 1;

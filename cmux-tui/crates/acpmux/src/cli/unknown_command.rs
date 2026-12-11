@@ -5,7 +5,7 @@
 //! `data.reason` of `usage.*`, never clap's plain text. A lone `-` among `new`'s prompt words is
 //! refused: it would go as the text "-", and only `--prompt-file -` reads stdin.
 
-use crate::cli::errors::{AppError, Code};
+use crate::errors::{AppError, Code};
 use crate::harness_health::channel::quote;
 use clap::error::{ContextKind, ContextValue, ErrorKind};
 use cmux_json::JsonSet as _;
@@ -173,6 +173,6 @@ pub(crate) fn stdin_dash(
     Some(AppError::new(Code::Usage, "prompt_stdin", message).with_data(data))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "unknown_command_tests.rs"]
 mod tests;

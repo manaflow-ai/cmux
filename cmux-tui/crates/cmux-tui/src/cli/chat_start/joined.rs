@@ -899,15 +899,27 @@ pub(in crate::cli) fn acp_json(
         .map_err(|e| error("acpmux.unreachable", &format!("cannot find cmux: {e}"), true))?;
     let mut command = Command::new(exe);
     command.arg0("cmux");
-    run_acp(acp_command(command, words), words, stdin, limit)
+    run_acp(acp_command(command, words, None), words, stdin, limit)
 }
 
 /// `command` (this binary, in production) as `… acp WORDS`, with no cmux credential in its
 /// environment: an acpmux daemon `cmux acp` auto-starts, and the harnesses it runs, would keep
 /// them for their lifetime ([`crate::devices::CREDENTIAL_ENV`], the list every `cmux` child
 /// is started without).
-pub(in crate::cli) fn acp_command(mut command: Command, words: &[&str]) -> Command {
+///
+/// `socket` is the acpmux it reaches: a chat verb passes the app's own (`chat::app_acpmux`), as
+/// `chat new` reaches it. Without it, `cmux acp` derives a home from `$HOME`; under a HOME that is
+/// not the app's (a CI step's, a copy of the app's) that is another acpmux, which `session place`
+/// then starts and fails to (`Permission denied`), and the chat the app shows is never moved.
+pub(in crate::cli) fn acp_command(
+    mut command: Command,
+    words: &[&str],
+    socket: Option<&std::path::Path>,
+) -> Command {
     command.arg("acp").args(words);
+    if let Some(socket) = socket {
+        command.env("ACPMUX_SOCKET", socket);
+    }
     for name in crate::devices::CREDENTIAL_ENV {
         command.env_remove(name);
     }
@@ -997,9 +1009,16 @@ pub(in crate::cli) fn run_acp(
     });
     if let Err(err_bytes) = err_bytes {
         let stderr = String::from_utf8_lossy(&err_bytes).trim().to_owned();
+        // acpmux prints a failed request's error as JSON on stderr: a refusal it says may be
+        // asked again (`auto.unreachable`, `auto.signed_out`) stays one here. Pass 5 of the
+        // chat-move readback (run 46331554035) read `retryable: false` around an inner `true`.
+        let retryable = [stderr.as_str(), stdout.trim()]
+            .into_iter()
+            .filter_map(|text| serde_json::from_str::<Value>(text).ok())
+            .any(|answer| said_retryable(&answer));
         let message = if stderr.is_empty() { stdout.trim().to_owned() } else { stderr };
         let mut failure =
-            error("acpmux.failed", &format!("cmux acp {}: {message}", words.join(" ")), false);
+            error("acpmux.failed", &format!("cmux acp {}: {message}", words.join(" ")), retryable);
         if let (Some(map), Some(parsed)) = (failure.as_object_mut(), parsed) {
             map.insert("details".to_owned(), json!({"answer": parsed}));
         }
@@ -1012,6 +1031,14 @@ pub(in crate::cli) fn run_acp(
             false,
         )
     })
+}
+
+/// Whether acpmux's error answer says the same request may succeed later: `error.retryable`,
+/// or `error.data.retryable` (the request's own refusal data).
+fn said_retryable(answer: &Value) -> bool {
+    let error = answer.get("error").unwrap_or(answer);
+    error.get("retryable") == Some(&Value::Bool(true))
+        || error.pointer("/data/retryable") == Some(&Value::Bool(true))
 }
 
 fn error(code: &str, message: &str, retryable: bool) -> Value {

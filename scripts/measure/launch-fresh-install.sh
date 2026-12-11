@@ -35,7 +35,8 @@
 # before it is before the executable's first instruction), when it opened CmuxNextApp.framework and Chromium's
 # framework, and the checkers' first and last read of the copy's files.
 # Prints LF-LAYOUT once (the build's layout; layout.txt in the report has the ls, otool -L and codesign -dv it rests
-# on), LF-RUN per launch, LF-TABLE per row, LF-TRACE per traced launch. Deletes every copy and DMG it made.
+# on), LF-RUN per launch, LF-TABLE per row, LF-TRACE per traced launch. The report keeps the measured app's
+# Info.plist for its CFBundleVersion and CMUXCommit after the copies and DMG have been deleted.
 # With row q or m it declares the Gatekeeper prompts it raises to the fleet's dialog alarm (a marker in
 # /Users/Shared/cmux-build-fleet/expected-dialogs, removed on exit) and answers each itself: Open for the measured open, Cancel for one still up after a launch or at exit (LF-PROMPT lines). It never presses
 # anything on a keychain or password panel; each launch's home gets its own login keychain so none comes up.
@@ -100,7 +101,7 @@ main() {
   console /bin/test -w /Applications || APPS="$(console /bin/sh -c 'mkdir -p "$HOME/Applications" && echo "$HOME/Applications"')"
   echo "LF applications $APPS"
   RUN_ID="lf$$-$(date +%s)"
-  local list; IFS=, read -r -a list <<<"$rows"
+  local list; IFS=, read -r -a list < <(printf '%s\n' "$rows")
   # The prompts on screen before the first row are not this job's: no sweep presses them.
   PROMPT_BASELINE="$(prompts ids 2>/dev/null)"
   # Rows q and m raise Gatekeeper's prompt on purpose: say so to the fleet's dialog alarm for this run, and take the
@@ -283,7 +284,7 @@ first() {
     local exe t_warm
     exe="$app/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
     t_warm="$(now_ms)"
-    console /usr/bin/perl -e 'alarm 60; exec @ARGV' "$exe" --cmux-prewarm-launch >/dev/null 2>&1
+    console /usr/bin/perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 60 "$exe" --cmux-prewarm-launch >/dev/null 2>&1
     prewarm_ms=$(($(now_ms) - t_warm))
   elif [[ "$name" == k ]]; then
     local t_warm
@@ -348,7 +349,7 @@ r.update(row=sys.argv[1], rep=sys.argv[2] if sys.argv[2] == "T" else int(sys.arg
          prepare_checker_ms=int(sys.argv[13]))
 print(json.dumps(r, sort_keys=True))' "$name" "$rep" "$copied_by" "$cpu_before" "$cpu_after" "$before" "$after" "$fwq" "$(load1)" \
     "$mounted_by" "$mount_ms" "$prewarm_ms" "$prepare_checker_ms")"
-  echo "LF-RUN $json"
+  ( trap '' PIPE; echo "LF-RUN $json" ) || true
   # Every process this copy left (the app, its helpers, the daemons a quit keeps), from the copy or where it ran
   # translocated.
   local ran pids
@@ -369,6 +370,10 @@ print(json.dumps(r, sort_keys=True))' "$name" "$rep" "$copied_by" "$cpu_before" 
   [[ "$name" == q || "$name" == m ]] && sweep_prompts Cancel "after $tag"
   echo "$json" >>"$OUT/runs.jsonl"
   [[ "$rep" == T ]] && trace_row "$tag" "$app" "$json"
+  # Capture the build identity after timing, while the measured copy still exists.
+  if [[ ! -f "$OUT/Info.plist" ]]; then
+    cp "$app/Contents/Info.plist" "$OUT/Info.plist" || rc=1
+  fi
   # Only what this launch made: the copy (or the mount) and its DMG file.
   case "$name" in
     n|p|k|s|x) rm -rf "$OUT/copy-$tag" "$OUT/pkgscripts-$tag" ;;

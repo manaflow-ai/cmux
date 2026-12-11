@@ -117,7 +117,7 @@ import Testing
         try await clock.waitForSleeper()
         clock.advance(by: .seconds(TerminalStatusBanner.disconnectedRevealDelay))
         try await Self.until { view.statusText != nil }
-        #expect(view.statusText == "Disconnected: connection lost · Click or type to reconnect")
+        #expect(view.statusText == "Disconnected: connection lost · Still retrying")
         #expect(view.statusLabel.banner?.showsMark == false)
     }
 
@@ -139,7 +139,7 @@ import Testing
         try await clock.waitForSleeper()
         clock.advance(by: .seconds(TerminalStatusBanner.disconnectedRevealDelay))
         try await Self.until { view.statusText != nil }
-        #expect(view.statusText == "Disconnected: the stream ended · Click or type to reconnect")
+        #expect(view.statusText == "Disconnected: the stream ended · Still retrying")
     }
 
     /// A daemon restart, a handoff or a drop puts no "Reconnecting…" mark on any pane, however long it lasts: the
@@ -164,7 +164,7 @@ import Testing
         #expect(!view.statusLabelWaits)
     }
 
-    /// Leo, 2026-11-14: "i also want all our connectivity stuff to shut the f*** up". "Disconnected" over the
+    /// Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet". "Disconnected" over the
     /// last frame (a daemon restart, a hidden pane's drop, quiet re-attaches that ran out) waits the same 10 s
     /// as "Reconnecting…": it showed after 1.5 s on every pane a daemon restart dropped.
     @Test func aDisconnectThatHealsWithinTenSecondsShowsNothing() async throws {
@@ -189,7 +189,7 @@ import Testing
         #expect(view.statusText == nil)
         clock.advance(by: .milliseconds(100))
         try await Self.until { view.statusText != nil }
-        #expect(view.statusText == "Disconnected: the stream ended · Click or type to reconnect")
+        #expect(view.statusText == "Disconnected: the stream ended · Still retrying")
         #expect(view.statusLabel.banner?.showsMark == false)
     }
 
@@ -215,7 +215,7 @@ import Testing
         #expect(view.statusText == nil)
         clock.advance(by: .milliseconds(100))
         try await Self.until { view.statusText != nil }
-        #expect(view.statusText == "Disconnected: connection lost · Click or type to reconnect")
+        #expect(view.statusText == "Disconnected: connection lost · Still retrying")
     }
 
     /// A state the app knows is final waits for nothing: the session ended (its shell exited, its host was

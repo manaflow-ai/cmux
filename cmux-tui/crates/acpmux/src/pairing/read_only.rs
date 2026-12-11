@@ -2,7 +2,7 @@
 //! (`server/chats.rs` checks every request before any other dispatcher):
 //! a closed allow list of reads. Anything else, including every method
 //! added later, is refused, and no notification from such a connection is
-//! acted on (`server/mod.rs` `serve_connection_from` drops them).
+//! acted on (`server/connection_loop.rs` `serve_connection_from` drops them).
 //!
 //! Allowed: the handshake, the session lists, watching and attaching
 //! (always hidden, so the person's unread and seen state do not change),
@@ -30,13 +30,16 @@ const ALLOWED: &[&str] = &[
     // A row this client missed, whole again (`server/session_patch.rs`).
     method::MUX_SESSION_RESYNC,
     method::MUX_EVENTS,
+    method::MUX_LAST_REPLIES,
     method::MUX_ATTACHMENT,
     method::MUX_TURN_SHOTS,
     method::MUX_TURN_FRAMES,
     method::MUX_QUEUE_TEXT,
     method::MUX_ROWS,
     method::MUX_HISTORY,
+    method::MUX_LAST,
     method::MUX_SESSION_SEARCH,
+    method::MUX_SESSION_RESOURCES,
     method::MUX_WAIT,
     method::MUX_SCHEMA,
     method::MUX_RESOLVE,
@@ -47,9 +50,11 @@ const ALLOWED: &[&str] = &[
     method::MUX_SYNC_PULL,
 ];
 
-/// Whether a read-only connection may call `m`.
-pub fn allows(m: &str) -> bool {
+/// Stored frames may be read, but requesting a new capture changes a turn.
+pub fn allows(m: &str, params: &Value) -> bool {
     ALLOWED.contains(&m)
+        && !(m == method::MUX_TURN_FRAMES
+            && (params.get("built").is_some() || params["look"].as_bool() == Some(true)))
 }
 
 /// The params a read-only request runs with: an attach never shows the

@@ -99,6 +99,7 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
   const [ownScope, setOwnScope] = useState(false);
   const own = ownScope ? workspaceBackground : null;
   const revealedTile = useRef(false);
+  const revealing = useRef(false);
   useLayoutEffect(() => {
     if (focus !== BACKGROUND_KEY) revealedTile.current = false;
   }, [focus]);
@@ -108,7 +109,11 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
     if (!tile || revealedTile.current) return;
     revealedTile.current = true;
     tile.scrollIntoView?.({ block: "center" });
+    // The reveal's own focus previews nothing: the tile is the saved background already, and a
+    // preview here would race the person's first edit on the page (an opacity drag's preview).
+    revealing.current = true;
     tile.focus({ preventScroll: true });
+    revealing.current = false;
   };
   const backdrops = host?.backdrops ?? [];
   const cancelDwell = () => {
@@ -287,7 +292,9 @@ export function Backdrops({ focus = null, workspace = null }: { focus?: string |
         onClick={() => void (pending ? store.openWallpaperSettings() : choose(id))}
         onPointerEnter={pending ? undefined : () => preview(id, PREVIEW_DWELL_MS)}
         onPointerLeave={pending ? undefined : endPreview}
-        onFocus={(event) => !pending && focusRingShown(event.currentTarget) && preview(id, PREVIEW_DWELL_MS)}
+        onFocus={(event) =>
+          !pending && !revealing.current && focusRingShown(event.currentTarget) && preview(id, PREVIEW_DWELL_MS)
+        }
         onBlur={pending ? undefined : endPreview}
       >
         {id === "none" || id === FOLLOW_ID ? (
@@ -583,33 +590,47 @@ export function AdvancedInfo() {
     <>
       {host?.settings_file && (
         <section className="group" data-card="advanced">
+          <h3 className="group-title">Configuration</h3>
           <div className="rows">
+            {/* One row: the file's path, Show in Finder and Open (Leo 2026-12-08: the separate Open
+                cmux-next.json card merged in). */}
             <ActionRow title={t("settingsWindow.settingsFile")} help="">
-              <span className="row-help selectable">{host.settings_file}</span>
-              <Button type="button" className="button" onClick={() => store.revealSettingsFile()}>
+              <span className="row-help selectable" data-settings-file="">
+                {host.settings_file}
+              </span>
+              <Button
+                type="button"
+                className="button"
+                data-settings-file-action="reveal"
+                onClick={() => store.revealSettingsFile()}
+              >
                 {t("settingsWindow.showInFinder")}
+              </Button>
+              <Button
+                type="button"
+                className="button"
+                data-settings-file-action="open"
+                onClick={() => store.openNative("cmuxJSON")}
+              >
+                {t("settingsPage.settingsFile.open")}
               </Button>
             </ActionRow>
           </div>
         </section>
       )}
-      <section className="group" data-card="problems">
-        <h3 className="group-title">{t("settingsWindow.problems", settingsFileName(host))}</h3>
-        <div className="rows">
-          {problems.length === 0 ? (
-            <div className="row">
-              <div className="empty">{t("settingsWindow.noProblems")}</div>
-            </div>
-          ) : (
-            problems.map((problem, index) => (
+      {problems.length > 0 && (
+        <section className="group" data-card="problems">
+          <h3 className="group-title">{t("settingsWindow.problems", settingsFileName(host))}</h3>
+          <div className="rows">
+            {problems.map((problem, index) => (
               <div className="row selectable" key={`${problem.path}-${index}`} data-problem="">
                 <div className="row-title">{problem.path || settingsFileName(host)}</div>
                 <div className="row-help">{problem.message}</div>
               </div>
-            ))
-          )}
-        </div>
-      </section>
+            ))}
+          </div>
+        </section>
+      )}
     </>
   );
 }

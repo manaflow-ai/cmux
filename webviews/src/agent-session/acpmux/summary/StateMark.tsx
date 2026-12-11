@@ -1,5 +1,5 @@
 // One state, drawn only when someone may have to look (Leo, 2026-11-23: ""running" doesn't need text.
-// it can usually just be. you can put symbols for state. and state can fucking only be relevant when
+// it can usually just be. you can put symbols for state. and state can only be relevant when
 // you may need to investigate/take action."). Every agent-pane row, card and header that names a
 // state goes through here, so no surface words "Running" again on its own:
 // - running: a spinner, no word (`mark`), or nothing where the row already spins;
@@ -10,10 +10,10 @@ import { Spinner } from "../conversation/icons";
 import "./LiveCount.css";
 
 /// The states that need no word: the row's own glyph (a spinner, a check) says them.
-export const QUIET_STATES: ReadonlySet<string> = new Set(["running", "active", "completed", "done", "complete"]);
+const QUIET_STATES: ReadonlySet<string> = new Set(["running", "active", "completed", "done", "complete"]);
 
 /// Whether a state is worded on screen.
-export const stateWorded = (state: string) => !QUIET_STATES.has(state);
+const stateWorded = (state: string) => !QUIET_STATES.has(state);
 
 export function StateMark({
   state,

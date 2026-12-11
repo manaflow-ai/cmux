@@ -94,8 +94,10 @@ export async function mountMarkdownPage(state: MarkdownPageVariant, context: Sta
   const dir = state.path.replace(/[^/]*$/, "");
   const host = installMockHost(
     {
-      "cmux.markdown.config": () =>
-        state.text === null ? { pick: true, appearance: context.appearance } : config(state.path),
+      "cmux.markdown.config": () => {
+        if (state.disconnected) throw new HostError("cmux.protocol.closed", "the markdown owner is unavailable");
+        return state.text === null ? { pick: true, appearance: context.appearance } : config(state.path);
+      },
       "cmux.markdown.open": (params: { path: string }) => config(params.path),
       "cmux.markdown.read": () => {
         const file = files.get(state.path);
@@ -105,6 +107,28 @@ export async function mountMarkdownPage(state: MarkdownPageVariant, context: Sta
         const next = { text: params.text, hash: hash(params.text) };
         files.set(params.path, next);
         return { hash: next.hash };
+      },
+      "cmux.markdown.rename": (params: { path: string; name: string }) => {
+        const trimmed = params.name.trim();
+        if (!trimmed || trimmed.includes("/") || trimmed === "." || trimmed === "..") {
+          throw new HostError("cmux.markdown.rename_failed", "invalid file name");
+        }
+        const slash = params.path.lastIndexOf("/");
+        const folder = slash >= 0 ? params.path.slice(0, slash + 1) : "";
+        const oldName = slash >= 0 ? params.path.slice(slash + 1) : params.path;
+        const ext = oldName.includes(".") ? oldName.slice(oldName.lastIndexOf(".")) : ".md";
+        const finalName = trimmed.includes(".") ? trimmed : `${trimmed}${ext}`;
+        const nextPath = `${folder}${finalName}`;
+        if (nextPath !== params.path) {
+          if (files.has(nextPath)) throw new HostError("cmux.markdown.rename_exists", finalName);
+          const entry = files.get(params.path);
+          if (entry) {
+            files.delete(params.path);
+            files.set(nextPath, entry);
+          }
+          state.path = nextPath;
+        }
+        return { path: nextPath };
       },
       "cmux.markdown.resolveLinks": (params: { paths: string[] }) => ({
         links: Object.fromEntries(
@@ -251,12 +275,10 @@ export async function mountDiffPage(state: DiffPageVariant, context: StageContex
           appearance: context.appearance,
           labels,
           commentsSend: state.commentsSend,
-          reviewBrief: state.reviewBrief != null,
         },
         ops: [
           "cmux.diff.comments",
           ...(state.fingerprintError ? ["cmux.diff.git.fingerprint"] : []),
-          ...(state.reviewBrief != null ? ["cmux.diff.brief"] : []),
           ...(state.summaries ? ["cmux.diff.summary", "cmux.diff.summaryCheck"] : []),
         ],
       }),
@@ -277,7 +299,6 @@ export async function mountDiffPage(state: DiffPageVariant, context: StageContex
         if (state.fingerprintError) throw new HostError(state.fingerprintError.code, state.fingerprintError.message);
         return { fingerprint: hash(patch) };
       },
-      "cmux.diff.brief": () => state.reviewBrief,
       "cmux.diff.summaryCheck": () =>
         state.summaries && "refused" in state.summaries
           ? { ready: false, reason: state.summaries.refused }
@@ -406,7 +427,8 @@ export async function mountCloudPage(state: CloudPageVariant, _context: StageCon
   provider.snapshots = JSON.parse(JSON.stringify(state.snapshots));
   if (state.ports) provider.edge.forwards = JSON.parse(JSON.stringify(state.ports)) as PortForward[];
   if (state.maxActive !== undefined) provider.account.plan.max_active = state.maxActive;
-  if (state.snapshotsFail) provider.failNext = CloudOps.snapshotList;
+  // The list stays down: the sheet reads it again on its own, so a one-time failure would heal at once.
+  if (state.snapshotsFail) provider.failAlways = CloudOps.snapshotList;
   if (state.retention) provider.retention = JSON.parse(JSON.stringify(state.retention));
   if (state.machinesCap !== undefined) provider.machinesCap = state.machinesCap;
   if (state.freeUp) provider.freeUp = state.freeUp;
@@ -414,6 +436,8 @@ export async function mountCloudPage(state: CloudPageVariant, _context: StageCon
   if (state.retentionForbidden) provider.retentionForbidden = true;
   if (state.spendCap) provider.spendCap = { ...state.spendCap };
   if (state.memberBudget) provider.memberBudget = { ...state.memberBudget };
+  // The page reads auth again on its own after a failure: an error frame keeps failing, or it heals at once.
+  if (state.mode === "error") provider.failAlways = CloudOps.authStatus;
   if (state.pool) provider.pool = { ...state.pool };
   if (state.spendLimitForbidden) provider.spendLimitForbidden = true;
   if (state.surge) provider.surge = JSON.parse(JSON.stringify(state.surge));
@@ -422,7 +446,7 @@ export async function mountCloudPage(state: CloudPageVariant, _context: StageCon
   if (state.usage !== undefined)
     provider.usage = typeof state.usage === "string" ? state.usage : structuredClone(state.usage);
   const operations = pageOps(provider, [...Object.values(CloudOps), CLOUD_ACTION_RUN, CLOUD_PAGE_COMMAND], {
-    mode: state.mode === "normal" ? undefined : state.mode,
+    mode: state.mode === "normal" || state.mode === "error" ? undefined : state.mode,
     firstOperation: CloudOps.authStatus,
     error: state.error,
   });
@@ -451,7 +475,7 @@ export async function mountCloudPage(state: CloudPageVariant, _context: StageCon
   document.documentElement.dataset.cmuxPage = "cloud";
   document.documentElement.dataset.cmuxWebviewKind = "cloud";
   document.documentElement.dataset.cloudMachinesLayout = state.layout ?? "rows";
-  document.documentElement.dataset.cloudSpendLimit = state.pool ? "on" : "off";
+  document.documentElement.dataset.cloudSpendLimit = state.pool || state.spendLimitSwitch ? "on" : "off";
   if (state.hash) location.hash = state.hash;
   await import("../../pages/cloud/main");
   if (state.action === "select-machine") clickLater(".cloud-machine");

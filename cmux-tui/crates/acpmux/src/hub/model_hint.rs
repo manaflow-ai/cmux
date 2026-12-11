@@ -21,7 +21,6 @@ impl Hub {
             Some(m) => format!("{head}/{m}"),
             None => head.to_owned(),
         };
-        let known = self.known_models.lock().unwrap();
         let mut hits: Vec<String> = Vec::new();
         let mut claude_harness: Option<&str> = None;
         for (name, p) in &cfg.harnesses {
@@ -34,7 +33,7 @@ impl Hub {
                     ids.extend(crate::claude_stdio::models().iter().map(|(id, _)| id.to_string()))
                 }
                 crate::config::HarnessKind::Acp => {
-                    ids.extend(known.get(name).into_iter().flatten().map(|(id, _)| id.clone()))
+                    ids.extend(self.model_lists.acp(name).into_iter().flatten().map(|(id, _)| id))
                 }
                 crate::config::HarnessKind::Terminal => {}
             }
@@ -89,7 +88,7 @@ fn missing_harness_step(spec: &str) -> Option<String> {
              or the Install button in Settings > Agents"
         ));
     }
-    if crate::cli::harness::example(id).is_some() {
+    if crate::harness_examples::example(id).is_some() {
         return Some(format!(
             "{id:?} is not set up here: install its CLI, then add it with \
              `cmux harness add {id} --example {id}`"
@@ -126,6 +125,6 @@ pub(super) fn looks_like_claude_model_id(spec: &str) -> bool {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "model_hint_tests.rs"]
 mod tests;

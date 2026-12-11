@@ -120,15 +120,16 @@ test("every overlay role's veil and rim is the design scale's glass material", (
 });
 
 // Session Info stays the popover level. The composer's stack (the card, the running tray, the Goal banner)
-// is the popups' transient material, one family with the pickers it opens (Leo 2026-11-21: "our shitty
+// is the popups' transient material, one family with the pickers it opens (Leo 2026-11-21: "our poor
 // multi layer glass + web view. we need to properly do that once and for all."); it was the popover level.
 test("Session Info is the popover level; the composer and the running tray share the popups' material", () => {
   const info = source("agent-session/acpmux/session-info/sessionInfo.css");
   expect(info).toContain("var(--ds-glass-popover-blur)");
   expect(info).toContain("var(--ds-glass-popover-art-tint)");
   const composer = source("agent-session/acpmux/composerStates.css");
+  // The theme's hat fill (--cmux-composer-hat-fill, #50119) may stand in front of the material.
   expect(composer).toMatch(
-    /--acpmux-stack-tint: color-mix\(in srgb, var\(--acpmux-composer-solid\) var\(--ds-transient-web-tint\)/,
+    /--acpmux-stack-tint: (?:var\(\s*--cmux-composer-hat-fill,\s*)?color-mix\(in srgb, var\(--acpmux-composer-solid\) var\(--ds-transient-web-tint\)/,
   );
   expect(composer).toContain(
     "--acpmux-stack-backdrop: blur(var(--ds-transient-web-blur)) saturate(var(--ds-transient-web-saturation))",

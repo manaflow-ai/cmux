@@ -1,4 +1,5 @@
 public import AppKit
+public import CmuxNextDesign
 
 /// A tab content view that holds more than the page (docked DevTools).
 protocol BrowserPageViewportProviding: NSView {
@@ -56,4 +57,9 @@ extension CEFTabContentView: BrowserPageViewportProviding {
         return rect
     }
     var presentedPageScale: CGFloat { tab?.devToolsController.deviceModeOn == true ? 1 : tab?.deviceEmulationViewport?.scale ?? 1 }
+}
+
+/// A frame strip judges the page area, not the toolbar over it (``FrameStripContentArea``).
+extension BrowserChromeView: FrameStripContentArea {
+    public var frameStripContentArea: NSView { pageArea }
 }
