@@ -114,7 +114,8 @@ class AdmissionStopsWhenPublished(unittest.TestCase):
 
     def test_the_step_cites_rfd_0021_and_keeps_the_6_h_bound(self) -> None:
         self.assertIn("acquire --wait-seconds 21600 --public-owner-status", admit_step()["run"])
-        self.assertIn("RFD 0021", WORKFLOW.read_text(encoding="utf-8"))
+        note = "docs/ci/nightly-workflow-notes/2026-12-10-admission-stops-once-published.md"
+        self.assertIn("RFD 0021", (ROOT / note).read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
