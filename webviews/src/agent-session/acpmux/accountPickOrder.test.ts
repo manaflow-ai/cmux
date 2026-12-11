@@ -104,3 +104,118 @@ test("a pending pick in another chat does not delay a fork", async () => {
   gate.release(true);
   await order.settled("s:1");
 });
+
+test("a chat pick and a family pick serialize their shared default while another family proceeds", async () => {
+  const order = new AccountPickOrder();
+  const gate = deferred();
+  const calls: string[] = [];
+  let familyDefault = "old";
+  const first = order.enqueue("s:1", async () => {
+    calls.push("chat A");
+    await gate.promise;
+    familyDefault = "A";
+    calls.push("default A");
+    return true;
+  }, "f:claude");
+  const second = order.enqueue("f:claude", async () => {
+    familyDefault = "B";
+    calls.push("default B");
+    return true;
+  });
+  await order.enqueue("f:codex", async () => {
+    calls.push("codex");
+    return true;
+  }).result;
+  const before = calls.slice();
+  gate.release(true);
+  await Promise.all([first.result, second.result]);
+  expect(before).toEqual(["chat A", "codex"]);
+  expect(familyDefault).toBe("B");
+  expect(calls).toEqual(["chat A", "codex", "default A", "default B"]);
+});
+
+test("two chats in one family serialize their defaults and a fork waits for its own pick", async () => {
+  const order = new AccountPickOrder();
+  const gate = deferred();
+  const calls: string[] = [];
+  let familyDefault = "old";
+  const first = order.enqueue("s:1", async () => {
+    calls.push("A:start");
+    await gate.promise;
+    familyDefault = "A";
+    calls.push("A:commit");
+    return true;
+  }, "f:claude");
+  const second = order.enqueue("s:2", async () => {
+    familyDefault = "B";
+    calls.push("B:commit");
+    return true;
+  }, "f:claude");
+  const fork = order.afterPending("s:2", async () => {
+    calls.push("fork");
+    return familyDefault;
+  }, refused);
+  await order.enqueue("s:3", async () => {
+    calls.push("other");
+    return true;
+  }, "f:codex").result;
+  const before = calls.slice();
+  gate.release(true);
+  await Promise.all([first.result, second.result]);
+  const result = await fork;
+  expect(before).toEqual(["A:start", "other"]);
+  expect(familyDefault).toBe("B");
+  expect(result).toBe("B");
+  expect(calls).toEqual(["A:start", "other", "A:commit", "B:commit", "fork"]);
+});
+
+test("a refusal does not strand the shared family queue", async () => {
+  const order = new AccountPickOrder();
+  const gate = deferred();
+  let route = "old";
+  const first = order.enqueue("s:1", async () => {
+    await gate.promise;
+    throw new Error("rpc");
+  }, "f:claude");
+  const second = order.enqueue("f:claude", async () => {
+    route = "new";
+    return true;
+  });
+  gate.release(false);
+  await first.result.catch(() => undefined);
+  expect(await second.result).toBe(true);
+  expect(route).toBe("new");
+});
+
+test("family revision and pending read track a chat's default write", async () => {
+  const order = new AccountPickOrder();
+  const gate = deferred();
+  const revision = order.revision("f:claude");
+  const first = order.enqueue("s:1", () => gate.promise, "f:claude");
+  const nextRevision = order.revision("f:claude");
+  const pending = order.settled("f:claude");
+  gate.release(true);
+  await first.result;
+  await pending;
+  expect(nextRevision).not.toBe(revision);
+  expect(pending).toBeDefined();
+  expect(order.settled("f:claude")).toBeUndefined();
+});
+
+test("same session stays ordered across different family keys", async () => {
+  const order = new AccountPickOrder();
+  const gate = deferred();
+  const calls: string[] = [];
+  const first = order.enqueue("s:1", async () => {
+    await gate.promise;
+    calls.push("A");
+    return true;
+  }, "f:claude");
+  const second = order.enqueue("s:1", async () => {
+    calls.push("B");
+    return true;
+  }, "f:codex");
+  gate.release(true);
+  await Promise.all([first.result, second.result]);
+  expect(calls).toEqual(["A", "B"]);
+});
