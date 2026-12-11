@@ -53,7 +53,9 @@ class CmuxNextCheckoutRetryTests(unittest.TestCase):
         self.assertIn("generated-files-linux", reused)
         for name, steps in reused.items():
             with self.subTest(job=name):
-                checkouts = [i for i, step in enumerate(steps) if CHECKOUT in str(step.get("uses", ""))]
+                # The CI pool mint's own sparse checkout (path .ci-pool-mint) is not the job's workspace checkout.
+                checkouts = [i for i, step in enumerate(steps) if CHECKOUT in str(step.get("uses", ""))
+                             and (step.get("with") or {}).get("path") != ".ci-pool-mint"]
                 self.assertGreaterEqual(len(checkouts), 2, "one checkout and at least one retry")
                 first = steps[checkouts[0]]
                 self.assertEqual(first.get("id"), "checkout")

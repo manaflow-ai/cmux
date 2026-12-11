@@ -41,11 +41,41 @@ jobs:
               "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/scripts/ci/$name"
           done
 
+      # The CI pool's tokens, minted in this job from the CI pool Apps (vars.CMUX_CI_POOL_APPS,
+      # secrets.CMUX_CI_POOL_KEYS) instead of leaning on the key home's hourly CI_POOL_TOKEN_N refresh alone
+      # (2026-12-11 01:37Z-03:50Z it failed). Over HTTP like the cancel script, never a checkout; the base sha's
+      # copy, never the pull request head's.
+      - name: Fetch the CI pool mint
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/ci-pool-mint/scripts/ci"
+          for name in ci_pool_tokens.py gh_http.py deadline_http.py gh_budget_wait.sh; do
+            curl -fsSL --retry 2 --max-time 10 -o "$RUNNER_TEMP/ci-pool-mint/scripts/ci/$name" \
+              "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$BASE_SHA/scripts/ci/$name"
+          done
+      - name: Mint the CI pool's tokens
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
+          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
+          CI_POOL_PERMISSIONS: '{"actions":"write","checks":"read","contents":"read","pull_requests":"read","statuses":"write"}'
+          GH_HTTP_DEADLINE_S: "30"
+        run: python3 "$RUNNER_TEMP/ci-pool-mint/scripts/ci/ci_pool_tokens.py"
+      - name: Wait through GitHub API rate limits in this job's gh calls
+        continue-on-error: true
+        run: bash "$RUNNER_TEMP/ci-pool-mint/scripts/ci/gh_budget_wait.sh" --install --job-minutes 3
+
       - name: Cancel this pull request's runs on older heads
         env:
           # The CI pool Apps' tokens first, each its own hour; github.token (the repository's shared 1,000 an hour,
           # spent at #65985's ios verify dispatch) last, held at its floor (the script's GITHUB_TOKEN_FLOOR).
-          GH_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          GH_TOKENS: ${{ env.CI_POOL_GH_TOKEN }} ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}

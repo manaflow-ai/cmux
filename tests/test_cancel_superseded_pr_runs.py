@@ -178,7 +178,12 @@ class TokenPools(unittest.TestCase):
     def test_the_workflow_hands_the_pool_tokens_and_github_token_last(self):
         doc = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
         env = doc["jobs"]["cancel"]["steps"][-1]["env"]
-        self.assertEqual(env["GH_TOKENS"], "${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}")
+        # The job's own minted CI pool tokens first (fetched from the base sha over HTTP, never a checkout), the key
+        # home's refreshed secrets behind them.
+        self.assertEqual(env["GH_TOKENS"], "${{ env.CI_POOL_GH_TOKEN }} ${{ env.CI_POOL_GH_TOKEN_SPARES }} "
+                                           "${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}")
+        names = [step.get("name") for step in doc["jobs"]["cancel"]["steps"]]
+        self.assertLess(names.index("Mint the CI pool's tokens"), len(names) - 1)
         self.assertEqual(env["GH_TOKEN"], "${{ github.token }}")
 
 
