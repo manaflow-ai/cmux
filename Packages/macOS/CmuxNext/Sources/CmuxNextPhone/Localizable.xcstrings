@@ -5521,6 +5521,923 @@
           }
         }
       }
+    },
+    "phone.xctest.automation": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "افتح قفل هذا الـ iPhone، وشغّل الإعدادات > المطوّر > تمكين أتمتة واجهة المستخدم، وأدخل رمز الدخول إن طُلب."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otključajte ovaj iPhone, uključite Settings > Developer > Enable UI Automation i unesite šifru ako je zatraži."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Lås denne iPhone op, slå Indstillinger > Udvikler > Aktiver UI-automatisering til, og indtast adgangskoden, hvis den beder om det."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Entsperre dieses iPhone, aktiviere Einstellungen > Entwickler > UI-Automatisierung aktivieren und gib den Code ein, falls danach gefragt wird."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unlock this iPhone, turn on Settings > Developer > Enable UI Automation, and enter the passcode if it asks."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Desbloquea este iPhone, activa Ajustes > Desarrollador > Activar automatización de la interfaz e introduce el código si te lo pide."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Déverrouillez cet iPhone, activez Réglages > Développeur > Activer l’automatisation de l’interface, et saisissez le code s’il le demande."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sblocca questo iPhone, attiva Impostazioni > Sviluppatore > Abilita automazione UI e inserisci il codice se richiesto."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "この iPhone のロックを解除し、「設定」>「デベロッパ」>「UI オートメーションを有効にする」をオンにして、求められたらパスコードを入力してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ដោះសោ iPhone នេះ បើក Settings > Developer > Enable UI Automation ហើយបញ្ចូលលេខសម្ងាត់ ប្រសិនបើវាសួរ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 iPhone의 잠금을 해제하고 설정 > 개발자 > UI 자동화 활성화를 켠 다음, 요청하면 암호를 입력하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Lås opp denne iPhonen, slå på Innstillinger > Utvikler > Aktiver UI-automatisering, og skriv inn koden hvis den ber om det."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Odblokuj tego iPhone'a, włącz Ustawienia > Deweloper > Włącz automatyzację UI i wpisz kod, jeśli zostaniesz o to poproszony."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Desbloqueie este iPhone, ative Ajustes > Desenvolvedor > Ativar Automação da Interface e digite o código se ele pedir."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Разблокируйте этот iPhone, включите Настройки > Разработчик > Включить автоматизацию интерфейса и введите код-пароль, если он попросит."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ปลดล็อก iPhone เครื่องนี้ เปิด การตั้งค่า > นักพัฒนา > เปิดใช้การทำงานอัตโนมัติของ UI แล้วป้อนรหัสหากระบบถาม"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu iPhone'un kilidini açın, Ayarlar > Geliştirici > UI Otomasyonunu Etkinleştir'i açın ve isterse parolayı girin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Розблокуйте цей iPhone, увімкніть Параметри > Розробник > Увімкнути автоматизацію інтерфейсу і введіть код, якщо він попросить."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mở khóa iPhone này, bật Cài đặt > Nhà phát triển > Bật Tự động hóa UI và nhập mật mã nếu được hỏi."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "解锁这台 iPhone，打开 设置 > 开发者 > 启用 UI 自动化，如有提示请输入密码。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "解鎖這部 iPhone，開啟 設定 > 開發者 > 啟用 UI 自動化，如有提示請輸入密碼。"
+          }
+        }
+      }
+    },
+    "phone.xctest.developerMode": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "شغّل وضع المطوّر على هذا الـ iPhone: الإعدادات > الخصوصية والأمن > وضع المطوّر، ثم أعد تشغيله."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Uključite Developer Mode na ovom iPhoneu: Settings > Privacy & Security > Developer Mode, zatim ga ponovo pokrenite."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Slå Udviklertilstand til på denne iPhone: Indstillinger > Anonymitet & sikkerhed > Udviklertilstand, og genstart den."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Aktiviere den Entwicklermodus auf diesem iPhone: Einstellungen > Datenschutz & Sicherheit > Entwicklermodus, und starte es dann neu."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on Developer Mode on this iPhone: Settings > Privacy & Security > Developer Mode, then restart it."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Activa el modo de desarrollador en este iPhone: Ajustes > Privacidad y seguridad > Modo de desarrollador, y reinícialo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Activez le mode développeur sur cet iPhone : Réglages > Confidentialité et sécurité > Mode développeur, puis redémarrez-le."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Attiva la modalità sviluppatore su questo iPhone: Impostazioni > Privacy e sicurezza > Modalità sviluppatore, poi riavvialo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "この iPhone でデベロッパモードをオンにしてください: 設定 > プライバシーとセキュリティ > デベロッパモード。その後、再起動します。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "បើក Developer Mode នៅលើ iPhone នេះ៖ Settings > Privacy & Security > Developer Mode បន្ទាប់មកចាប់ផ្ដើមវាឡើងវិញ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 iPhone에서 개발자 모드를 켜세요: 설정 > 개인정보 보호 및 보안 > 개발자 모드, 그런 다음 재시동하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Slå på utviklermodus på denne iPhonen: Innstillinger > Personvern og sikkerhet > Utviklermodus, og start den på nytt."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Włącz tryb dewelopera na tym iPhonie: Ustawienia > Prywatność i ochrona > Tryb dewelopera, a potem uruchom go ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Ative o Modo de Desenvolvedor neste iPhone: Ajustes > Privacidade e Segurança > Modo de Desenvolvedor e reinicie-o."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Включите режим разработчика на этом iPhone: Настройки > Конфиденциальность и безопасность > Режим разработчика, затем перезагрузите его."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เปิดโหมดนักพัฒนาบน iPhone เครื่องนี้: การตั้งค่า > ความเป็นส่วนตัวและความปลอดภัย > โหมดนักพัฒนา แล้วรีสตาร์ท"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu iPhone'da Geliştirici Modu'nu açın: Ayarlar > Gizlilik ve Güvenlik > Geliştirici Modu, sonra yeniden başlatın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Увімкніть режим розробника на цьому iPhone: Параметри > Приватність і безпека > Режим розробника, потім перезапустіть його."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bật Chế độ nhà phát triển trên iPhone này: Cài đặt > Quyền riêng tư & Bảo mật > Chế độ nhà phát triển, rồi khởi động lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在这台 iPhone 上打开开发者模式：设置 > 隐私与安全性 > 开发者模式，然后重启。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在這部 iPhone 上開啟開發者模式：設定 > 隱私權與安全性 > 開發者模式，然後重新啟動。"
+          }
+        }
+      }
+    },
+    "phone.xctest.install": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ثبّت مشغّل cmux لهذا الـ iPhone."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Instalirajte cmux drajver za ovaj iPhone."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Installer cmux-driveren til denne iPhone."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Installiere den cmux-Treiber für dieses iPhone."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Install the cmux driver for this iPhone."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Instala el controlador de cmux para este iPhone."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Installez le pilote cmux pour cet iPhone."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Installa il driver cmux per questo iPhone."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "この iPhone 用の cmux ドライバをインストールしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ដំឡើងកម្មវិធីបញ្ជា cmux សម្រាប់ iPhone នេះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 iPhone용 cmux 드라이버를 설치하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Installer cmux-driveren for denne iPhonen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Zainstaluj sterownik cmux dla tego iPhone'a."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Instale o driver do cmux para este iPhone."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Установите драйвер cmux для этого iPhone."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ติดตั้งไดรเวอร์ cmux สำหรับ iPhone เครื่องนี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu iPhone için cmux sürücüsünü yükleyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Установіть драйвер cmux для цього iPhone."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cài trình điều khiển cmux cho iPhone này."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "为这台 iPhone 安装 cmux 驱动。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "為這部 iPhone 安裝 cmux 驅動程式。"
+          }
+        }
+      }
+    },
+    "phone.xctest.notConnected": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "وصّل هذا الـ iPhone بالـ Mac بكابل."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Povežite ovaj iPhone s Macom kablom."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Slut denne iPhone til Mac'en med et kabel."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Verbinde dieses iPhone per Kabel mit dem Mac."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect this iPhone to the Mac with a cable."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Conecta este iPhone al Mac con un cable."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Connectez cet iPhone au Mac avec un câble."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Collega questo iPhone al Mac con un cavo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "この iPhone をケーブルで Mac に接続してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ភ្ជាប់ iPhone នេះទៅ Mac ដោយខ្សែ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 iPhone을 케이블로 Mac에 연결하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Koble denne iPhonen til Macen med en kabel."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Podłącz tego iPhone'a do Maca kablem."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Conecte este iPhone ao Mac com um cabo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Подключите этот iPhone к Mac кабелем."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "เชื่อมต่อ iPhone เครื่องนี้กับ Mac ด้วยสายเคเบิล"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu iPhone'u Mac'e kabloyla bağlayın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Під’єднайте цей iPhone до Mac кабелем."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Kết nối iPhone này với máy Mac bằng cáp."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "用数据线将这台 iPhone 连接到 Mac。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "用連接線將這部 iPhone 連接到 Mac。"
+          }
+        }
+      }
+    },
+    "phone.xctest.trustDeveloper": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "على هذا الـ iPhone، افتح الإعدادات > عام > VPN وإدارة الجهاز ووثّق بمطوّر cmux."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Na ovom iPhoneu otvorite Settings > General > VPN & Device Management i označite cmux developera kao pouzdanog."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Åbn Indstillinger > Generelt > VPN og enhedsadministration på denne iPhone, og hav tillid til cmux-udvikleren."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Öffne auf diesem iPhone Einstellungen > Allgemein > VPN und Geräteverwaltung und vertraue dem cmux-Entwickler."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On this iPhone, open Settings > General > VPN & Device Management and trust the cmux developer."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "En este iPhone, abre Ajustes > General > VPN y gestión de dispositivos y confía en el desarrollador de cmux."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sur cet iPhone, ouvrez Réglages > Général > VPN et gestion de l’appareil et faites confiance au développeur cmux."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Su questo iPhone apri Impostazioni > Generali > VPN e gestione dispositivi e autorizza lo sviluppatore cmux."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "この iPhone で「設定」>「一般」>「VPN とデバイス管理」を開き、cmux のデベロッパを信頼してください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "នៅលើ iPhone នេះ បើក Settings > General > VPN & Device Management ហើយទុកចិត្តអ្នកអភិវឌ្ឍ cmux។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 iPhone에서 설정 > 일반 > VPN 및 기기 관리를 열고 cmux 개발자를 신뢰하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "På denne iPhonen åpner du Innstillinger > Generelt > VPN og enhetsadministrering og stoler på cmux-utvikleren."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Na tym iPhonie otwórz Ustawienia > Ogólne > VPN i zarządzanie urządzeniem i zaufaj deweloperowi cmux."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Neste iPhone, abra Ajustes > Geral > VPN e Gerenciamento de Dispositivos e confie no desenvolvedor do cmux."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "На этом iPhone откройте Настройки > Основные > VPN и управление устройством и доверьтесь разработчику cmux."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "บน iPhone เครื่องนี้ เปิด การตั้งค่า > ทั่วไป > VPN และการจัดการอุปกรณ์ แล้วเชื่อถือผู้พัฒนา cmux"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu iPhone'da Ayarlar > Genel > VPN ve Aygıt Yönetimi'ni açın ve cmux geliştiricisine güvenin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "На цьому iPhone відкрийте Параметри > Загальні > VPN і керування пристроєм і довіртеся розробнику cmux."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Trên iPhone này, mở Cài đặt > Cài đặt chung > VPN & Quản lý thiết bị và tin cậy nhà phát triển cmux."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在这台 iPhone 上打开 设置 > 通用 > VPN 与设备管理，并信任 cmux 开发者。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "在這部 iPhone 上打開 設定 > 一般 > VPN 與裝置管理，並信任 cmux 開發者。"
+          }
+        }
+      }
+    },
+    "phone.xctest.trustMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "افتح قفل هذا الـ iPhone واضغط «ثقة» لإقرانه بهذا الـ Mac."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otključajte ovaj iPhone i dodirnite Trust da ga uparite s ovim Macom."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Lås denne iPhone op, og tryk på Har tillid for at parre den med denne Mac."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Entsperre dieses iPhone und tippe auf „Vertrauen“, um es mit diesem Mac zu koppeln."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unlock this iPhone and tap Trust to pair it with this Mac."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Desbloquea este iPhone y toca Confiar para enlazarlo con este Mac."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Déverrouillez cet iPhone et touchez Se fier pour le jumeler avec ce Mac."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sblocca questo iPhone e tocca Autorizza per abbinarlo a questo Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "この iPhone のロックを解除し、「信頼」をタップしてこの Mac とペアリングしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ដោះសោ iPhone នេះ ហើយចុច Trust ដើម្បីផ្គូផ្គងវាជាមួយ Mac នេះ។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 iPhone의 잠금을 해제하고 신뢰를 탭하여 이 Mac과 페어링하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Lås opp denne iPhonen og trykk på Stol på for å pare den med denne Macen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Odblokuj tego iPhone'a i stuknij Zaufaj, aby sparować go z tym Makiem."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Desbloqueie este iPhone e toque em Confiar para pareá-lo com este Mac."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Разблокируйте этот iPhone и нажмите «Доверять», чтобы связать его с этим Mac."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ปลดล็อก iPhone เครื่องนี้ แล้วแตะ เชื่อถือ เพื่อจับคู่กับ Mac เครื่องนี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu iPhone'un kilidini açın ve bu Mac ile eşlemek için Güven'e dokunun."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Розблокуйте цей iPhone і торкніться «Довіряти», щоб з’єднати його з цим Mac."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mở khóa iPhone này và chạm Tin cậy để ghép đôi với máy Mac này."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "解锁这台 iPhone，轻点“信任”以与这台 Mac 配对。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "解鎖這部 iPhone，點一下「信任」以與這部 Mac 配對。"
+          }
+        }
+      }
+    },
+    "phone.xctest.unlock": {
+      "extractionState": "manual",
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "افتح قفل هذا الـ iPhone ثم حاول مرة أخرى."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otključajte ovaj iPhone pa pokušajte ponovo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Lås denne iPhone op, og prøv igen."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Entsperre dieses iPhone und versuche es erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unlock this iPhone, then try again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Desbloquea este iPhone e inténtalo de nuevo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Déverrouillez cet iPhone, puis réessayez."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sblocca questo iPhone e riprova."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "この iPhone のロックを解除してから、もう一度お試しください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ដោះសោ iPhone នេះ រួចសាកល្បងម្ដងទៀត។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "이 iPhone의 잠금을 해제한 다음 다시 시도하세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Lås opp denne iPhonen, og prøv igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Odblokuj tego iPhone'a i spróbuj ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Desbloqueie este iPhone e tente novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Разблокируйте этот iPhone и повторите попытку."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ปลดล็อก iPhone เครื่องนี้ แล้วลองอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu iPhone'un kilidini açın ve tekrar deneyin."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Розблокуйте цей iPhone і спробуйте ще раз."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mở khóa iPhone này rồi thử lại."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "解锁这台 iPhone，然后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "解鎖這部 iPhone，然後再試一次。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

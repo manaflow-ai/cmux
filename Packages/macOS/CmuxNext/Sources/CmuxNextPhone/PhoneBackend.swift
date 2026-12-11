@@ -68,6 +68,8 @@ public enum PhoneError: Error, Sendable, Hashable, CustomStringConvertible {
     case unreadable(what: String)
     /// A real iPhone's driver was asked for by name and is not set up for that phone.
     case driverNotReady(kind: IPhoneDriverKind, why: IPhoneDriverReadiness)
+    /// The phone took a request and did not answer it in time.
+    case timedOut(what: String)
     /// iPhone Use refused an agent's call (the mode, a saved Never, the person's Deny): `code` for agents and the
     /// `ip_*` tools (`iphone_use_off`, `phone_never_allowed`, `approval_denied`), the sentence says why.
     case iPhoneUseDenied(code: String, message: String)
@@ -108,6 +110,7 @@ public enum PhoneError: Error, Sendable, Hashable, CustomStringConvertible {
         case .iPhoneUseDenied(_, let why): why
         case .stoppedByPerson:
             "the person stopped agents on this phone; it takes no agent actions until they allow it again in its tab"
+        case .timedOut(let what): "the iPhone stopped answering (\(what))"
         }
     }
 }
