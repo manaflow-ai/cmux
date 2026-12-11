@@ -789,14 +789,17 @@ class AppViewerArgs(unittest.TestCase):
 class AppViewerHelpers(unittest.TestCase):
     def test_socket_paths_follow_control_socket_path(self):
         self.assertEqual(vs.app_socket_paths("com.cmuxterm.app.debug.ssultra54ea", "/Users/u"),
-                         ["/Users/u/.local/state/cmux/cmux-debug-ssultra54ea.sock",
-                          "/tmp/cmux-debug-ssultra54ea.sock"])
+                         ["/Users/u/.local/state/cmux-next/cmux-debug-ssultra54ea.sock",
+                          "/tmp/cmux-debug-ssultra54ea.sock",
+                          "/Users/u/.local/state/cmux/cmux-debug-ssultra54ea.sock"])
+        # NEXT's folder first: a NIGHTLY from before the move left a dead socket in classic's (12-11).
         self.assertEqual(vs.app_socket_paths("com.cmuxterm.app.nightly", "/Users/u"),
-                         ["/Users/u/.local/state/cmux/cmux-nightly.sock", "/tmp/cmux-nightly.sock"])
+                         ["/Users/u/.local/state/cmux-next/cmux-nightly.sock", "/tmp/cmux-nightly.sock",
+                          "/Users/u/.local/state/cmux/cmux-nightly.sock"])
         self.assertEqual(vs.app_socket_paths("com.cmuxterm.app.debug.SS Ultra_1", "/Users/u")[1],
                          "/tmp/cmux-debug-ss-ultra-1.sock")
         self.assertEqual(vs.app_socket_paths("com.cmuxterm.app", "/Users/u"),
-                         ["/Users/u/.local/state/cmux/cmux.sock"])
+                         ["/Users/u/.local/state/cmux-next/cmux.sock", "/Users/u/.local/state/cmux/cmux.sock"])
         long_home = "/Users/" + "u" * 90
         self.assertEqual(vs.app_socket_paths("com.cmuxterm.app.debug.x", long_home),
                          ["/tmp/cmux-debug-x.sock"])
