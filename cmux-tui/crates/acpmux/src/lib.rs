@@ -241,6 +241,7 @@ pub mod fork_spec;
 #[cfg(all(test, unix))]
 mod fork_tests;
 pub mod forum;
+pub(crate) mod forum_hosted_env;
 pub mod forum_mcp;
 pub mod frame_compress;
 /// The always-on frame tally of the visible chat (`_acpmux/perf {op:"frames"}`).
@@ -262,6 +263,8 @@ pub mod github_rest_op;
 #[cfg(unix)]
 pub mod github_session_env;
 pub mod god_fixture;
+pub mod hook_owned_settings;
+pub mod hook_providers;
 pub mod hypervisor;
 pub mod install_share;
 /// Bounded journal reads reduced once into timestamped replay states.
@@ -332,6 +335,7 @@ mod home_writers_by_path_tests;
 #[path = "cli/host_broker_forward.rs"]
 pub mod host_broker_forward;
 pub(crate) mod host_fingerprint;
+pub mod host_label;
 pub mod host_load;
 pub mod host_load_watch;
 pub mod host_pressure;
@@ -659,6 +663,8 @@ pub mod usage_insights;
 pub mod usage_stats;
 pub mod user_settings;
 pub mod vault;
+#[cfg(target_os = "macos")]
+mod warm_shell;
 pub mod web_modes;
 pub mod web_tailnet;
 pub mod wire_size;
