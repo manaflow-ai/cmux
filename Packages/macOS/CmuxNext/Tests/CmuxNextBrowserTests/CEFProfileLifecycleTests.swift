@@ -199,7 +199,7 @@ private struct Fixture {
 
     /// The real step before `CefInitialize`, with cmux's own item holding `password`.
     func launch(password: Data = Data("the old password".utf8), ephemeral: URL? = nil) -> CEFProfileStep {
-        CEFRuntime.profileStep(identity: identity, frameworkDirectory: framework,
+        CEFProfileLifecycle.profileStep(identity: identity, frameworkDirectory: framework,
                                item: CEFKeychainItem(service: CEFKeychainItem.service, account: Self.bundleID), switches: [],
                                useMockKeychain: false, keychain: Keychain(secret: password),
                                ephemeralRoot: ephemeral ?? base.appending(path: "ephemeral/Chromium"),
