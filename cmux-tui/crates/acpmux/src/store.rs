@@ -371,6 +371,18 @@ pub trait Store: Send + Sync {
     ) -> Result<Vec<TurnOffset>> {
         turn_index::default_turn_offsets_before(self, id, before, max_turns)
     }
+    /// [`Self::turn_offsets_before`] from turn indexes already built only: `None` when a segment
+    /// it would walk has more than a few KB of log no index covers yet (the newest segment after
+    /// a restart, whose `.tidx` only a full segment or a read writes). The caller then reads back
+    /// some other way instead of indexing the segment whole (`Hub::turn_opener_before`).
+    fn warm_turn_offsets_before(
+        &self,
+        _id: &str,
+        _before: u64,
+        _max_turns: usize,
+    ) -> Result<Option<Vec<TurnOffset>>> {
+        Ok(None)
+    }
     /// Newest turn-opening prompt with `turn.seq <= seq` (`store/turn_index.rs`).
     fn turn_offset_at_or_before(&self, id: &str, seq: u64) -> Result<Option<TurnOffset>> {
         Ok(self.turn_offsets_before(id, seq.saturating_add(1), 1)?.pop())
@@ -1784,6 +1796,15 @@ impl Store for LocalStore {
         max_turns: usize,
     ) -> Result<Vec<TurnOffset>> {
         self.turn_offsets_before_in(id, before, max_turns)
+    }
+
+    fn warm_turn_offsets_before(
+        &self,
+        id: &str,
+        before: u64,
+        max_turns: usize,
+    ) -> Result<Option<Vec<TurnOffset>>> {
+        self.warm_turn_offsets_before_in(id, before, max_turns)
     }
 
     fn turn_offset_at_or_before(&self, id: &str, seq: u64) -> Result<Option<TurnOffset>> {
