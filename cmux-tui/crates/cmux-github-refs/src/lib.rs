@@ -795,7 +795,8 @@ impl Store {
     /// named up to `upto`, and at least two of them. One pass over what the chat named: a chat names
     /// a few hundred numbers, and a draw resolves only the bare ones nothing else named.
     fn dominant(state: &Chat, digits: u32, upto: u32) -> Option<RepoId> {
-        let mut counts: [(RepoId, u32); 8] = [(0, 0); 8];
+        const SLOTS: usize = 8;
+        let mut counts: [(RepoId, u32); SLOTS] = [(0, 0); SLOTS];
         let mut used = 0;
         let mut total = 0u32;
         for &(at, repo, length) in &state.tally {
@@ -805,7 +806,7 @@ impl Store {
             total += 1;
             match counts.iter_mut().take(used).find(|(kept, _)| *kept == repo) {
                 Some((_, count)) => *count += 1,
-                None if used < counts.len() => {
+                None if used < SLOTS => {
                     if let Some(slot) = counts.get_mut(used) {
                         *slot = (repo, 1);
                     }
