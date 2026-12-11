@@ -17,8 +17,8 @@ enum CloudHandlers {
         bindMove(into: registry, context: context)
         bindOwnMachineSecrets(into: registry, context: context)
         PaletteVerbActions(host: context.services).bindSecretRemove(into: registry)
-        // Any retired or unbound .cloud catalog action stays covered.
-        registry.bindUnavailable(registry.unboundActionIDs(in: [.cloud]), ActionFailure(message: MiscHandlerStrings.cloud))
+        // Any retired or unbound .cloud catalog action stays covered and names the action.
+        for id in registry.unboundActionIDs(in: [.cloud]) { registry.bindUnavailable(id, reason: MiscHandlerStrings.cloudUnbound(id)) }
     }
 
     /// Binds `id` with an availability reason and a throwing body; a thrown `not_found` stays one.

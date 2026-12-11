@@ -146,7 +146,10 @@ extension CEFTab {
             findRequests.result(count: count, active: active, isFinal: isFinal)
         case .closeRequested:
             emit(.close)
-        case .navigationReroute(_, let url, _): if let url = URL(string: url) { emit(.rerouteStore(url)) }
+        case .navigationReroute(_, let url, _):
+            if let url = URL(string: url) {
+                if delegate != nil { emit(.rerouteStore(url)) } else { pendingRerouteURL = url }
+            }
         case .localFileHandoff(_, let url): if let url = URL(string: url) { emit(.openLocalFile(url)) }
         case .externalURL(_, let url, let userGesture): if let url = URL(string: url) { BrowserExternalApps.shared.open(url, from: committedURL, engine: engineKind, userGesture: userGesture, firstPage: firstCommittedURL ?? committedURL, requestedPage: firstRequestedURL, tab: ObjectIdentifier(self), close: { [weak self] in self?.closeAfterHandoff() }, ask: enqueuePrompt) }
         case .keyUnhandled(_, let keyCode, let shift):
@@ -377,5 +380,16 @@ extension CEFTab {
     func clearTitleBeforeCommit() {
         titleBeforeCommit = nil
         capturesTitleBeforeCommit = false
+    }
+
+    /// Holds a cross-store navigation reroute emitted before this page joined a daemon tab.
+    public func rememberPendingReroute(_ url: URL) {
+        pendingRerouteURL = url
+    }
+
+    /// Consumes a held cross-store navigation reroute once the tab is mounted in `TabContentCache`.
+    public func takePendingRerouteURL() -> URL? {
+        defer { pendingRerouteURL = nil }
+        return pendingRerouteURL
     }
 }
