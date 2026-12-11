@@ -275,6 +275,9 @@ struct Args {
     /// `--reopen-at-ms MS`: MS after the prompt the phone closes the open chat's channel and
     /// opens it again from the word it has not seen (0: never; not with `--policy before`).
     reopen_at_ms: u64,
+    /// `--without-lanes chat,body,list`: with `--policy after`, the lanes not offered (what
+    /// would ride them rides the main stream, or the input lane for the list).
+    without_lanes: String,
     /// An upload from the phone (a file attached to a prompt), started with the media.
     upload_mb: f64,
     /// When the stop (interrupt) is sent, after the prompt (0: never).
@@ -306,6 +309,7 @@ fn args() -> Args {
         outage_ms: 0,
         keys_ms: 0,
         reopen_at_ms: 0,
+        without_lanes: String::new(),
         upload_mb: 0.0,
         stop_after_ms: 0,
         limit_s: 120,
@@ -338,6 +342,7 @@ fn args() -> Args {
             "--outage-ms" => parsed.outage_ms = number(),
             "--keys" => parsed.keys_ms = number(),
             "--reopen-at-ms" => parsed.reopen_at_ms = number(),
+            "--without-lanes" => parsed.without_lanes = value.clone(),
             "--upload-mb" => parsed.upload_mb = real(),
             "--stop-after-ms" => parsed.stop_after_ms = number(),
             "--limit" => parsed.limit_s = number(),
@@ -677,9 +682,9 @@ async fn main() {
         timeout: Duration::from_secs(20),
         turn_tls_roots: Some(turn.roots.clone()),
         impair_inbound: Some(impair),
-        chat_lane: lanes,
-        body_lane: lanes,
-        list_lane: lanes,
+        chat_lane: lanes && !args.without_lanes.contains("chat"),
+        body_lane: lanes && !args.without_lanes.contains("body"),
+        list_lane: lanes && !args.without_lanes.contains("list"),
         ..DialOptions::default()
     };
     let mut phone_options = base.clone();

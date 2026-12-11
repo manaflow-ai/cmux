@@ -173,6 +173,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
     private struct State {
         var channels: [(link: ObjectIdentifier, channel: MacClosableChannel)] = []
         var opens: [ObjectIdentifier: Int] = [:]
+        var connecting: [ObjectIdentifier: Int] = [:]
         var updates: [ObjectIdentifier: Int] = [:]
         var refusesDaemon = false
         var refusalCode = "refused"
@@ -272,6 +273,10 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         return locked { $0.opens[ObjectIdentifier(link), default: 0] }
     }
     var heldOpens: Int { locked { $0.heldOpens.count } }
+    /// Opens the link is still answering: counted in `daemonOpens`, their channel not in `channels(on:)` yet.
+    func connectingOpens(on link: any MacLink) -> Int {
+        locked { $0.connecting[ObjectIdentifier(link), default: 0] }
+    }
     func channels(on link: any MacLink) -> [MacClosableChannel] {
         locked { state in state.channels.filter { $0.link == ObjectIdentifier(link) }.map(\.channel) }
     }
@@ -336,15 +341,25 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         let key = ObjectIdentifier(link)
         let (refuses, holds, drops, code) = locked { state -> (Bool, Bool, Bool, String) in
             state.opens[key, default: 0] += 1
+            // Counted with the open itself, so no reader sees the open without it.
+            if !state.holdsDaemon, !state.dropsDaemonOpens, !state.refusesDaemon { state.connecting[key, default: 0] += 1 }
             return (state.refusesDaemon, state.holdsDaemon, state.dropsDaemonOpens, state.refusalCode)
         }
         if holds { await withCheckedContinuation { continuation in locked { $0.heldOpens.append(continuation) } } }
         if drops { throw LinkError(code: "timeout", message: "the daemon channel's open timed out") }
         if refuses { throw LinkError(code: code, message: "the Mac refused the daemon channel") }
-        let channel = try await link.inner.openChannel(service: "daemon", args: [:])
+        if holds { locked { $0.connecting[key, default: 0] += 1 } }
+        let channel: any LinkChannel
+        do {
+            channel = try await link.inner.openChannel(service: "daemon", args: [:])
+        } catch {
+            locked { $0.connecting[key, default: 0] -= 1 }
+            throw error
+        }
         let closable = MacClosableChannel(channel, starting: startsDaemon, dripping: dripsDaemon) { [weak self] data in self?.saw(data, on: key) }
         let closes = locked { state -> Bool in
             state.channels.append((key, closable))
+            state.connecting[key, default: 0] -= 1
             return state.closesNewDaemonChannels
         }
         if closes { closable.closeFromMac() }
@@ -523,6 +538,17 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         var watchdog = AwakeDeadline(within)
         while !done(), watchdog.hasTimeLeft() { try await Task.sleep(for: .milliseconds(1)) } // test: polls the condition
         try #require(done(), "timed out waiting for \(what)")
+    }
+
+    /// The channel of `link`'s newest open. The dialer counts an open when it is asked and lists
+    /// its channel once the open returned, so right after the count `channels(on:).last` could still
+    /// be the channel before it, already closed, and a test then waited for bytes on a channel that
+    /// gets none ("timed out waiting for answer 0 on the slow path", 2 of 24 runs on a loaded host).
+    func newestChannel(_ rig: Rig, on link: any MacLink) async throws -> MacClosableChannel {
+        try await eventually("the newest open's channel", within: .seconds(30)) {
+            rig.dialer.connectingOpens(on: link) == 0
+        }
+        return try #require(rig.dialer.channels(on: link).last)
     }
 
     /// Waits until the rebind sleeps until its next try, `delay` from now, then moves the clock there.
@@ -960,7 +986,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         for (index, delay) in Self.tries.enumerated() {
             try await nextTry(rig, in: delay, "try \(index + 1)")
             try await eventually("try \(index + 1)'s open") { rig.dialer.daemonOpens == opened + index + 1 }
-            let channel = try #require(rig.dialer.channels(on: link).last)
+            let channel = try await newestChannel(rig, on: link)
             try await eventually("try \(index + 1)'s setup to go out") { channel.bytesSent > 0 }
             // The list is not bound while its setup is unanswered: a folder tap is not sent into it.
             try #require(!rig.session.creation.canManage(on: "m1"), "edits went to try \(index + 1)'s unanswered setup")
@@ -1050,7 +1076,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         rig.dialer.mutesDaemon = true
         try await nextTry(rig, in: Self.tries[5], "the last try")
         try await eventually("the last try's open") { rig.dialer.daemonOpens == opened + 6 }
-        let channel = try #require(rig.dialer.channels(on: link).last)
+        let channel = try await newestChannel(rig, on: link)
         try await eventually("the last try's setup to go out") { channel.bytesSent > 0 }
         rig.dialer.silent = true
         rig.dialer.holdsDials = true
@@ -1244,7 +1270,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         rig.dialer.closeDaemonChannels()
         try await nextTry(rig, in: Self.tries[0], "the first try")
         try await eventually("the try's open") { rig.dialer.daemonOpens == opened + 1 }
-        let channel = try #require(rig.dialer.channels(on: link).last)
+        let channel = try await newestChannel(rig, on: link)
         try await eventually("the try's channel to be the list's") { rig.session.workspaces.daemon != nil }
         try await eventually("the Mac's answers to wait on the slow path") { channel.heldBytes > 0 }
         for window in 1...4 {
@@ -1272,7 +1298,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         rig.dialer.closeDaemonChannels()
         try await nextTry(rig, in: Self.tries[0], "the first try")
         try await eventually("the try's open") { rig.dialer.daemonOpens == opened + 1 }
-        let channel = try #require(rig.dialer.channels(on: link).last)
+        let channel = try await newestChannel(rig, on: link)
         try await eventually("the try's channel to be the list's") { rig.session.workspaces.daemon != nil }
         try await eventually("the Mac's answers to wait on the slow path") { channel.heldBytes > 0 }
         try await deliver(16, on: channel, rig)
@@ -1297,7 +1323,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         rig.dialer.closeDaemonChannels()
         try await nextTry(rig, in: Self.tries[0], "the first try")
         try await eventually("the try's open") { rig.dialer.daemonOpens == opened + 1 }
-        let channel = try #require(rig.dialer.channels(on: link).last)
+        let channel = try await newestChannel(rig, on: link)
         try await eventually("the try's setup to go out") { channel.bytesSent > 0 }
         let deadline = rig.clock.now.advanced(by: Self.deadline)
         try await eventually("the try's bound to wait") { rig.clock.isSleeping(until: deadline) }
@@ -1367,7 +1393,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         rig.dialer.closeDaemonChannels()
         try await nextTry(rig, in: Self.tries[0], "the first try")
         try await eventually("the try's open") { rig.dialer.daemonOpens == opened + 1 }
-        let channel = try #require(rig.dialer.channels(on: link).last)
+        let channel = try await newestChannel(rig, on: link)
         var steps = 0
         while !(rig.phase == .live && rig.store.workspaces.filter({ $0.macID == "m1" }).count == pages) {
             try await eventually("the Mac's next answer on the slow path (step \(steps))") {
@@ -1427,7 +1453,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         rig.dialer.closeDaemonChannels()
         try await nextTry(rig, in: Self.tries[0], "the first try")
         try await eventually("the try's open") { rig.dialer.daemonOpens == opened + 1 }
-        let first = try #require(rig.dialer.channels(on: link).last)
+        let first = try await newestChannel(rig, on: link)
         // The setup's answers (its first page among them), then more pages, one line at a time, until
         // ten pages are read.
         var lines = 0
@@ -1477,7 +1503,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         }
         defer { rig.stop() }
         let link = try #require(rig.session.currentLink)
-        let first = try #require(rig.dialer.channels(on: link).last)
+        let first = try await newestChannel(rig, on: link)
         #expect(rig.session.workspaces.tree == nil, "the Mac's list was read before the test")
         var lines = 0
         while (rig.session.workspaces.listResume?.count ?? 0) < 20 {
@@ -1529,7 +1555,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         }
         defer { rig.stop() }
         let link = try #require(rig.session.currentLink)
-        let first = try #require(rig.dialer.channels(on: link).last)
+        let first = try await newestChannel(rig, on: link)
         func rows() -> Int { rig.store.workspaces.filter { $0.macID == "m1" }.count }
         /// Never a part shown as the list: live with fewer rows than the Mac has, and nothing saying
         /// it is still coming.
@@ -1609,7 +1635,7 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         }
         defer { rig.stop() }
         let link = try #require(rig.session.currentLink)
-        let first = try #require(rig.dialer.channels(on: link).last)
+        let first = try await newestChannel(rig, on: link)
         var lines = 0
         while !(rig.phase == .live && rig.session.showsFirstRows) {
             try await eventually("answer \(lines) on the slow path", within: .seconds(30)) { first.heldBytes > 0 }
