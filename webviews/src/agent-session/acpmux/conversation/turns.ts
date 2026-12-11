@@ -4257,6 +4257,7 @@ function steeredLiveTurn(
   // send, then continue with the later rows below the steer in their existing order.
   const before = rows.slice(0, at).filter((row) => row.at <= sentAt);
   const afterSend = rows.slice(0, at).filter((row) => row.at > sentAt);
+  console.log("DEBUG steered", user.id, at, sentAt, rows.map((row) => [row.id, row.kind, row.at]), before.map((row) => row.id), afterSend.map((row) => row.id));
   // The ended turn's answer (`foldSegments`): its card goes under it, keyed by its stretch.
   const takeaway = foldSegments(user, rows, true).find((segment) => segment.takeaway);
   let ended: AcpmuxRow[] = [];
