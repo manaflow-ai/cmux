@@ -1411,7 +1411,7 @@ jobs:
     if: ${{ !cancelled() && needs.runner-preflight.result == 'success' && needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' && (github.event_name != 'schedule' || github.event.schedule == '47 8 * * *') && (needs.decide.outputs.one_job != 'true' || vars.NIGHTLY_NEXT_PREBUILD == 'on') }}
     continue-on-error: ${{ !inputs.verify_xcode_27_2 }}
     runs-on: *nightly-control-runner
-    environment:
+    environment: &dup-22
       name: ci-routing-agent
       deployment: false
     # Why: docs/ci/nightly-workflow-notes/timeout-minutes-14.md
@@ -2866,7 +2866,8 @@ jobs:
           bun-version: "1.4.4"
       - *restore-pinned-node
 
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+      - &dup-25
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with: *decide-node-version
       - name: Webview checks on the build commit
         id: checks
@@ -3017,8 +3018,7 @@ jobs:
       - *setup-pinned-bun
       - *restore-pinned-node
 
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with: *decide-node-version
+      - *dup-25
       - name: Webview checks on the tip commit
         id: checks
         continue-on-error: ${{ vars.NIGHTLY_COMPONENT_GATES != 'block' }}
@@ -3849,7 +3849,7 @@ jobs:
         if: always() && steps.prepare-notarization-recovery.outcome == 'success'
         uses: *a-upload
         with:
-          name: cmux-${{ needs.decide.outputs.channel }}-notarization-recovery-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
+          name: &dup-21 cmux-${{ needs.decide.outputs.channel }}-notarization-recovery-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
           overwrite: true
           path: &notary-recovery-files |
             ${{ env.NIGHTLY_DMG_RELEASE }}
@@ -3867,7 +3867,7 @@ jobs:
         if: "!cancelled() && steps.upload-pending-notarization-recovery-artifact.outcome == 'failure' && (always() && steps.prepare-notarization-recovery.outcome == 'success')"
         uses: *a-upload
         with:
-          name: cmux-${{ needs.decide.outputs.channel }}-notarization-recovery-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
+          name: *dup-21
           path: *notary-recovery-files
           if-no-files-found: error
           retention-days: 7  # retention-class: publish
@@ -3919,7 +3919,7 @@ jobs:
         continue-on-error: true
         if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && steps.notarize-nightly.outputs.submission_pending != 'true' && needs.decide.outputs.notary_test != 'true'
         uses: *a-upload
-        with:
+        with: &dup-18
           name: &variant-artifact cmux-nightly-variant-${{ matrix.variant }}
           path: &variant-dmg-files |
             ${{ needs.decide.outputs.dmg_prefix }}-*.dmg
@@ -3932,12 +3932,7 @@ jobs:
       - name: Upload nightly variant artifacts (retry)
         if: "!cancelled() && steps.upload-nightly-variant-artifacts.outcome == 'failure' && (needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && steps.notarize-nightly.outputs.submission_pending != 'true' && needs.decide.outputs.notary_test != 'true')"
         uses: *a-upload
-        with:
-          name: *variant-artifact
-          path: *variant-dmg-files
-          if-no-files-found: error
-          retention-days: 3  # retention-class: report
-          overwrite: true
+        with: *dup-18
 
 
       - name: Upload fast arm64 dogfood artifact
@@ -5849,7 +5844,8 @@ jobs:
 
       - *gh-app-install-tooling
 
-      - name: Wait through GitHub API rate limits in this job's gh calls
+      - &dup-15
+        name: Wait through GitHub API rate limits in this job's gh calls
         run: bash .publish-tooling/scripts/ci/gh_budget_wait.sh --install
 
       - name: Download nightly variant artifacts
@@ -6104,7 +6100,8 @@ jobs:
       - *github-token-for-git
       - *bring-mirror-checkout-action
       - *pub-tooling-from-mirror
-      - name: Checkout publication tooling at the workflow commit
+      - &dup-17
+        name: Checkout publication tooling at the workflow commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
         with: *publish-tooling-scripts
@@ -6434,9 +6431,7 @@ jobs:
 
       - *gh-app-install-tooling
 
-      - name: Wait through GitHub API rate limits in this job's gh calls
-        # Why: docs/ci/nightly-workflow-notes/2026-11-26-republish-nightly-deltas-2.md
-        run: bash .publish-tooling/scripts/ci/gh_budget_wait.sh --install
+      - *dup-15
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-republish-nightly-deltas-mint-the-release-app-token-that-rea.md
       - name: Mint the release App token that reads the Dev ring switch
@@ -6843,10 +6838,7 @@ jobs:
       - *bring-mirror-checkout-action
       # Why: docs/ci/nightly-workflow-notes/pub-tooling-from-mirror.md
       - *pub-tooling-from-mirror
-      - name: Checkout publication tooling at the workflow commit
-        if: steps.mirror-1.outputs.served != 'true'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with: *publish-tooling-scripts
+      - *dup-17
       - name: Wait through GitHub API rate limits in this job's gh calls
         if: inputs.nightly_next_unsigned_run == ''
         run: bash .publish-tooling/scripts/ci/gh_budget_wait.sh --install
@@ -6944,7 +6936,8 @@ jobs:
         env: {KEY: *zig-key}
         run: bash scripts/ci/nightly-steps/zig-cache-kept.sh check
       # Restore only, no save: docs/ci/nightly-workflow-notes.md#note-15
-      - name: Cache Zig packages
+      - &dup-20
+        name: Cache Zig packages
         if: &same-if-23 inputs.nightly_next_unsigned_run == '' && steps.zig-kept.outputs.kept != 'true' && !env.LEFT_SLOT
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with: *zig-cache
@@ -7442,7 +7435,7 @@ jobs:
         id: one-up-tested
         continue-on-error: true
         uses: *a-upload
-        with:
+        with: &dup-24
           name: cmux-nightly-tested-arm64
           path: tested/tested-arm64.sha256
           if-no-files-found: error
@@ -7451,7 +7444,7 @@ jobs:
       - name: Upload tested DMG digests (retry)
         if: "!cancelled() && steps.one-up-tested.outcome == 'failure' && (!env.LEFT_SLOT)"
         uses: *a-upload
-        with: {name: cmux-nightly-tested-arm64, path: "tested/tested-arm64.sha256", if-no-files-found: error, retention-days: 3, overwrite: true}  # retention-class: report
+        with: *dup-24  # retention-class: report
       - *x53
       - *x54
       - *x6
@@ -7603,10 +7596,7 @@ jobs:
       - *x2
       - *one-zig-kept
       # Why: docs/ci/nightly-workflow-notes/2026-12-03-prebuild-zig-packages.md
-      - name: Cache Zig packages
-        if: *same-if-23
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with: *zig-cache
+      - *dup-20
       - *one-helper-key
       - name: Cache the Ghostty CLI helper
         id: helper-cache
@@ -7769,11 +7759,11 @@ jobs:
         id: up-variant-from-r2
         continue-on-error: true
         uses: *a-upload
-        with: {name: cmux-nightly-variant-arm64, path: variant/, if-no-files-found: error, retention-days: 3, compression-level: 0, overwrite: true}  # retention-class: report
+        with: &dup-23 {name: cmux-nightly-variant-arm64, path: variant/, if-no-files-found: error, retention-days: 3, compression-level: 0, overwrite: true}  # retention-class: report
       - name: Upload the variant artifact (retry)
         if: "!cancelled() && steps.up-variant-from-r2.outcome == 'failure'"
         uses: *a-upload
-        with: {name: cmux-nightly-variant-arm64, path: variant/, if-no-files-found: error, retention-days: 3, compression-level: 0, overwrite: true}  # retention-class: report
+        with: *dup-23  # retention-class: report
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-03-nightly-next-hedge.md
   # Why: docs/ci/nightly-workflow-notes/place-nightly-next-hedge.md
@@ -8321,7 +8311,8 @@ jobs:
     steps:
       - *github-token-for-git
       - *nightly-scripts-download
-      - name: Unpack this run's scripts/ci
+      - &dup-16
+        name: Unpack this run's scripts/ci
         id: run-scripts
         if: *same-if-39
         continue-on-error: true
@@ -8374,9 +8365,7 @@ jobs:
   # Why: docs/ci/nightly-workflow-notes.md#note-49
   dispatch-published-in:
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-dispatch-published-in-comments.md
-    environment:
-      name: ci-routing-agent
-      deployment: false
+    environment: *dup-22
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-dispatch-published-in-comments.md
     needs: [decide, build-nightly-ghostty-cli-helper, build-nightly-app, build-sign-notarize-nightly, resolve-nightly-cmux-tui-client, publish-nightly, published-build, publish-nightly-next-github, nightly-next-one, nightly-next-variant-from-r2]
     if: "!cancelled() && (needs.publish-nightly.result == 'success' || needs.nightly-next-one.result == 'success') && needs.published-build.result == 'success' && needs.published-build.outputs.run_tail != 'true'"
@@ -8619,7 +8608,8 @@ jobs:
       - *github-token-for-git
       - *checkout-publication-tooling-a
       - *ci-infra-scripts
-      - name: Take the nightly-next publish lease
+      - &dup-19
+        name: Take the nightly-next publish lease
         id: lease
         env: *next-publish-lease
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-lease.sh lock
@@ -8718,10 +8708,7 @@ jobs:
         with:
           name: release-notes
           path: notes
-      - name: Take the nightly-next publish lease
-        id: lease
-        env: *next-publish-lease
-        run: bash .publish-tooling/scripts/ci/nightly-steps/publish-lease.sh lock
+      - *dup-19
       - name: Recheck the NEXT publication head
         id: current
         env:
@@ -8843,11 +8830,7 @@ jobs:
     steps:
       - *github-token-for-git
       - *nightly-scripts-download
-      - name: Unpack this run's scripts/ci
-        id: run-scripts
-        if: *same-if-39
-        continue-on-error: true
-        run: *nightly-scripts-unpack
+      - *dup-16
       # Why: docs/ci/nightly-workflow-notes/2026-11-27-retry-nightly-next-1.md
       - name: Read scripts/ci from the host's git mirror
         id: mirror-scripts
