@@ -149,7 +149,7 @@ pub(crate) async fn host_health_with(
     // The public node identity is safe to show in status and is what the
     // platform join/registry APIs use to address this machine. The private
     // key stays in the transport-owned helper and is never serialized.
-    if let Ok(key) = crate::cli::mesh_node_key::load_or_create() {
+    if let Ok(key) = crate::mesh_node_key::load_or_create() {
         let mut node = json!({"wgPublicKey": key.public_key_b64()});
         // While the WireGuard transport runs: its UDP port and service address, which a peer
         // daemon that runs it too learns a route from (`peer_wg_learn.rs`).

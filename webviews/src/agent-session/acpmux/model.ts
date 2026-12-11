@@ -924,6 +924,12 @@ export type AcpmuxRow = {
   /// A stopped turn's summary that acpmux ended itself since the agent never answered Stop
   /// (`cancelForced`, hub/cancel.rs). Draws as any stop; only the footer's tooltip says so.
   stopForced?: true;
+  /// What stopped the turn, as acpmux's `turn_result` names it (`stopCause`, hub/stop_cause.rs):
+  /// `person` (the person's Stop or Esc), `requested` (another agent or client), `message` (its agent
+  /// was interrupted to read a message and went on in the next turn), `moved`, `quit`, `restart`,
+  /// `agent` (its harness ended it). The fold says "You stopped after" only for `person`
+  /// (conversation/turns.ts `turnTimeKey`).
+  stopCause?: string;
   /// A steer logged after its turn's Stop and never read: drawn as a plain message below the stop
   /// (direct.ts `deferLateSteers`) until acpmux runs it as the next prompt.
   afterStop?: true;
@@ -1180,9 +1186,6 @@ export type ExternalAccess = {
 
 export type AcpmuxPermission = {
   externalAccess?: ExternalAccess;
-  /// A risky step on a Cloud machine (acpmux fork_risky.rs, `cloud.autoCloud`): "Fork first" forks the
-  /// machine under `clientKey` before the step; the copy stays as the checkpoint.
-  forkOffer?: { machine: string; reason: string; clientKey: string };
   permissionId: string;
   groupId?: string;
   turnId?: string;

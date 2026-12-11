@@ -46,7 +46,7 @@ quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/DesignSettings.swift	
 quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextDevices/DeviceHub.swift	391	tickets[id] = nil
 quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextDevices/DeviceHub.swift	603	tickets[id] = nil
 quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextDevices/DeviceHub.swift	655	openedSecrets[id] = nil
-quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextFloating/ChiefPet/ChiefAvatarUploads.swift	266	guard let self, let upload = uploads.removeValue(forKey: key) else { return }
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextFloating/Avatars/AvatarUploads.swift	220	guard let self, let upload = uploads.removeValue(forKey: key) else { return }
 quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeChiefArchive.swift	126	if on { hidden.insert(id) } else { hidden.remove(id) }
 quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeConversationSession.swift	120	if on { typing.insert(participant) } else { typing.remove(participant) }
 quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeSidebarSource.swift	298	guard hidden.removeValue(forKey: id) != nil else { return }

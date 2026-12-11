@@ -274,7 +274,6 @@ import { PresenceClient } from "./multiplayer/presenceClient";
 import { recordedConversationEvents } from "./conversation/exportEvents";
 import { parseSessionIcon } from "../shared/harnessIcons";
 import { liveModes, permissionModes } from "./permissionModes";
-import { handoffPromptId, namesHandoffTurn, TURN_WAIT_MS } from "./cloudHandoffTurn";
 import { sendDrawsBeforeAsks } from "./sendDrawsFirst.experiment";
 import { STALL_CHECK_MS, type StallCause, quietDelay, stallLine, stallTiming } from "./stallLog";
 import { hostTurn, hostTurnState } from "./hostTurnState";
@@ -395,6 +394,7 @@ import {
   queuedInbox,
   recordImages,
   attachedImages,
+  queuedInlineParts,
   deliveryTiming,
   DELIVERY_RANK,
   deliveryHop,
@@ -469,11 +469,13 @@ export {
   appendThought,
 } from "./direct/toolItems";
 import { unknownParamRefused, withoutParam } from "./relaySkew";
+import { askNextPick, type RouteOffer, type RuleChange, type RuleOutcome, type RulePick } from "./pickRule";
 export { permissionFromMessage, permissionDiffs, permissionPlan } from "./direct/permissions";
 export {
   queuedMessage,
   queuedInbox,
   attachedImages,
+  queuedInlineParts,
   deliveryTiming,
   deliveryHop,
   mergeQueue,
@@ -664,8 +666,6 @@ type PromptIndexRead = {
   olderCursor?: number;
 };
 /// Prompt index read deadline; a peer's is 30 s (`peer_forward.rs`).
-/// `handoffAhead` ask expiry: its send follows at once, so older ones never came.
-const HANDOFF_AHEAD_KEEP_MS = 10_000;
 /// How long a chat waits to run its conversation again after it asked the app to take it back from a terminal
 /// (`takeOver`): acpmux gives the terminal's agent 8 s to save and exit (`hub/terminal_owner.rs`), then the
 /// chat's own agent starts and loads the conversation.
@@ -7692,9 +7692,12 @@ export class AcpmuxDirectClient {
     if (session.sessionId === this.selectedSessionId) {
       this.retryOwedLagRead();
       // Changes are complete summaries; an older daemon omitting composerStatus means no status items.
+      // acpmux leaves `capacityWait` out of a row without a wait: its absence ends the wait (the
+      // continuation's model answered), never the old wait kept until the turn ends.
       this.summary = {
         ...this.summary,
         ...session,
+        capacityWait: session.capacityWait,
         composerStatus: readComposerStatus(session.composerStatus),
         loopEpisode: session.loopEpisode ?? null,
       };
@@ -11304,6 +11307,12 @@ export class AcpmuxDirectClient {
             // acpmux ended a turn whose agent ignored Stop (`hub/cancel.rs`). It reads as any stop; only the
             // footer tooltip says cmux ended it (Leo, 2026-11-03: "idk if it should be showing things like that").
             ...(msg.cancelForced === true || stalledEnd ? { stopForced: true as const } : {}),
+            // Who or what stopped it (hub/stop_cause.rs); a stall is acpmux's own stop.
+            ...(typeof msg.stopCause === "string" && msg.stopCause
+              ? { stopCause: msg.stopCause }
+              : stalledEnd
+                ? { stopCause: "stalled" }
+                : {}),
           });
         if (event.kind === "turn_result") this.deferLateSteers(turnId, status);
         this.streamingAssistant = undefined;
@@ -12759,26 +12768,10 @@ export class AcpmuxDirectClient {
   /** A pending `create`: Sends wait and go to the new chat, not the one shown. */
   private creating?: Promise<string | undefined>;
 
-  /// Opens a Cloud hand-off turn before a prompt (cloudHandoffTurn.ts); Cloud only.
-  handoffTurn?: (sessionId: string) => Promise<number | undefined>;
   /// Uploads big attachments (sendUploads.ts).
   uploadForSend?: (chips: ComposerAttachment[], prompt: SendPrompt) => Promise<SendUploadResult>;
   /// Bound tickets by prompt; only these upload.
   private boundSendTickets = new Map<string, { sessionId: string; ticket: Promise<string | undefined> }>();
-  /// Each chat's pending hand-off ask (sendNow).
-  private handoffAsks = new Map<string, { generation: number; ask: Promise<number | undefined> }>();
-  /// A just-started Cloud chat's hand-off ask, made at create (ensureSession) beside the attach so
-  /// the starting send reuses it (ask 1.5 to 1.9 s, attach 0.7 to 1.6 s ran serially, 2026-11-21).
-  /// Valid only while that chat is shown and within `HANDOFF_AHEAD_KEEP_MS`. One naming no turn is
-  /// re-asked unless it timed out (`took`, ms).
-  private handoffAhead?: {
-    sessionId: string;
-    generation: number;
-    asked: number;
-    ask: Promise<{ turn: number | undefined; took: number }>;
-  };
-  /// Newest hand-off turn sent per chat; the store may still say `starting`.
-  private handoffTurnsSent = new Map<string, number>();
   /// Settles a Trust-held start on leave.
   private cancelTrustStart?: () => void;
 
@@ -13061,7 +13054,7 @@ export class AcpmuxDirectClient {
         attachedImages(attachments),
         undefined,
         undefined,
-        inline?.parts,
+        queuedInlineParts(shown, inline?.parts),
       );
       this.queue = [...this.queue.filter((each) => each.id !== promptId), entry];
       this.aheadDrawn.set(promptId, entry);
@@ -13126,11 +13119,10 @@ export class AcpmuxDirectClient {
     if (emit) this.emit();
   }
 
-  /// Draw the bubble first? Shown idle chat, new prompt (not Retry), and a Cloud hand-off ask or
-  /// unread handoff pending.
+  /// Draw the bubble first? Shown idle chat, new prompt (not Retry), and an unread handoff pending.
   private asksBeforeSend(
     promptId: string,
-    steer: boolean,
+    _steer: boolean,
     emptyContinuation?: () => boolean,
     startingSession?: string,
   ): boolean {
@@ -13139,13 +13131,7 @@ export class AcpmuxDirectClient {
     if (!sessionId || (!startingSession && this.shownSessionId !== sessionId) || this.rows.has(`local-${promptId}`))
       return false;
     if (this.workingNow() || this.queue.length > 0) return false;
-    const readsHandoff = this.handoffSupported && !this.handoff.state.ready;
-    const asksTurn =
-      Boolean(this.handoffTurn) &&
-      !(steer && this.turnOpen) &&
-      !namesHandoffTurn(promptId) &&
-      !this.retriedPrompts.has(promptId);
-    return readsHandoff || asksTurn;
+    return this.handoffSupported && !this.handoff.state.ready;
   }
 
   /// Draw the bubble before the Send's uploads? The shown idle chat, a prompt not drawn yet.
@@ -13243,65 +13229,11 @@ export class AcpmuxDirectClient {
     const sessionId = shown ?? (await this.ensureSession(sendHold));
     // No chat: sender gets the prompt back.
     if (!sessionId) throw new Error(translate("error.notOpen"));
-    // A newly created chat may still await a Cloud hand-off turn ask or unread handoff: place its
+    // A newly created chat may still await an unread handoff: place its
     // optimistic bubble and release the hold before awaiting so the first frame draws it whole.
     if (!shown && this.asksBeforeSend(promptId, steer, emptyContinuation, sessionId)) {
       this.drawSentAhead(sessionId, promptId, input, attachments, steer);
       releaseSendHold?.();
-    }
-    // A chat on a Cloud machine: a prompt that starts a turn names the hand-off turn the app opened
-    // for it (cloudHandoffTurn.ts), so the machine reports that turn. Not a steer into the turn the
-    // chat shows running or a prompt behind it or the queue (it starts no turn of its own), and never
-    // a prompt that already names one: a Retry keeps its id, so a copy acpmux took runs once. A steer
-    // sent while the chat shows no turn starts one when none runs (Composer.tsx `steersUnseen`).
-    // One ask per chat at a time: a send while an ask is out goes behind that prompt (it starts no
-    // turn of its own) and under its own id, once the ask ends. Either await lets the selection move:
-    // a prompt whose chat is no longer the one shown goes back to its sender, never drawn in the
-    // other chat. An ask from before the chat was shown again belongs to such a prompt: a send now
-    // asks again, and the app names the turn that ask opened (a turn not run yet is named again).
-    // A Retry keeps the id its prompt first went with, named or not: acpmux may hold that copy.
-    /// The turn this prompt claimed (`handoffTurnsSent`) and the claim before it.
-    let claim: { turn: number; before: number | undefined } | undefined;
-    const steersIn = steer && shown === sessionId && this.turnOpen;
-    // Start-time ask (`handoffAhead`): next send's, once; a send that asks nothing leaves it.
-    const ahead = this.handoffAhead;
-    this.handoffAhead = undefined;
-    if (this.handoffTurn && !steersIn && !namesHandoffTurn(promptId) && !this.retriedPrompts.has(promptId)) {
-      const generation = this.selectionGeneration;
-      let named: number | undefined;
-      const asking = this.handoffAsks.get(sessionId);
-      if (asking?.generation === generation) await asking.ask;
-      else if (!(shown === sessionId && (this.turnOpen || this.queue.length > 0))) {
-        const early =
-          ahead?.sessionId === sessionId &&
-          ahead.generation === generation &&
-          Date.now() - ahead.asked <= HANDOFF_AHEAD_KEEP_MS
-            ? ahead.ask
-            : undefined;
-        const ask = () => this.handoffTurn?.(sessionId) ?? Promise.resolve(undefined);
-        const again = (took: number) => took < TURN_WAIT_MS && generation === this.selectionGeneration;
-        const entry = {
-          generation,
-          ask: early ? early.then(({ turn, took }) => turn ?? (again(took) ? ask() : undefined)) : ask(),
-        };
-        this.handoffAsks.set(sessionId, entry);
-        let turn: number | undefined;
-        try {
-          turn = await entry.ask;
-        } finally {
-          if (this.handoffAsks.get(sessionId) === entry) this.handoffAsks.delete(sessionId);
-        }
-        // A turn this page already sent under stays that prompt's; only a later app-opened turn is named.
-        if (turn !== undefined && turn > (this.handoffTurnsSent.get(sessionId) ?? 0)) named = turn;
-      }
-      if (generation !== this.selectionGeneration || this.selectedSessionId !== sessionId)
-        throw new Error(translate("error.notOpen"));
-      if (emptyContinuation && !emptyContinuation()) throw staleContinuation();
-      if (named !== undefined) {
-        claim = { turn: named, before: this.handoffTurnsSent.get(sessionId) };
-        this.handoffTurnsSent.set(sessionId, named);
-        promptId = handoffPromptId(named, promptId);
-      }
     }
     // Pastes drawn as echoed (pastedText.ts).
     const supportsAudio = takesAudio(this.summary?.agentCapabilities?.promptCapabilities, this.summary?.configOptions);
@@ -13326,12 +13258,6 @@ export class AcpmuxDirectClient {
         ? uploadsToFit(input, sendAttachments, options, promptBudgetFor(this.socket))
         : [];
     const ticketGeneration = this.selectionGeneration;
-    const unclaim = () => {
-      if (claim && this.handoffTurnsSent.get(sessionId) === claim.turn) {
-        if (claim.before === undefined) this.handoffTurnsSent.delete(sessionId);
-        else this.handoffTurnsSent.set(sessionId, claim.before);
-      }
-    };
     // A send that uploads its files first (a remote chat's big image or recording): its bubble draws
     // now, not after the upload (Leo, 2026-11-18: drag-and-drop attachments never block). The send
     // draws over it under the same row id; a failed upload takes it back (`dropAheadDrawing`).
@@ -13342,18 +13268,15 @@ export class AcpmuxDirectClient {
     const boundTicket = uploads.length ? await ticket : undefined;
     // Selection moved: prompt goes back to its sender.
     if (boundTicket && (ticketGeneration !== this.selectionGeneration || this.selectedSessionId !== sessionId)) {
-      unclaim();
       throw new Error(translate("error.notOpen"));
     }
     if (uploads.length && boundTicket) {
       const sent = await this.uploadForSend!(uploads, { sessionId, promptId, ticket: boundTicket });
       if ("error" in sent) {
-        unclaim();
         throw new Error(sent.error);
       }
       // Moved during upload: prompt goes back to its sender.
       if (ticketGeneration !== this.selectionGeneration || this.selectedSessionId !== sessionId) {
-        unclaim();
         throw new Error(translate("error.notOpen"));
       }
       ticket = sent.ticket;
@@ -13420,7 +13343,16 @@ export class AcpmuxDirectClient {
     if (waits) {
       this.queue = [
         ...this.queue.filter((entry) => entry.id !== promptId),
-        queuedEntry(promptId, text, false, true, attachedImages(attachments), undefined, undefined, inline?.parts),
+        queuedEntry(
+          promptId,
+          text,
+          false,
+          true,
+          attachedImages(attachments),
+          undefined,
+          undefined,
+          queuedInlineParts(attachments, inline?.parts),
+        ),
       ];
       // Queued Retry drops its bubble.
       this.rows.delete(rowId);
@@ -13464,9 +13396,7 @@ export class AcpmuxDirectClient {
       released = true;
       accepted?.();
     };
-    const accept = (accepted?: { steer?: unknown; state?: unknown }) => {
-      // Steered unseen (`steersUnseen`): claim goes to the next prompt.
-      if (accepted?.steer === true || accepted?.state === "steered") unclaim();
+    const accept = (_accepted?: { steer?: unknown; state?: unknown }) => {
       this.promptAccepts.delete(promptId);
       this.promptHolds.delete(promptId);
       if (taken) return;
@@ -13680,11 +13610,6 @@ export class AcpmuxDirectClient {
         // Timeout may land; record drops the copy.
         if (!taken && code === "native.timed_out" && !lostPrompt(error))
           noteHandedBack(promptId, { text: input, attachments });
-        // Refused untaken: turn freed for next Send (ambiguous failures keep the claim).
-        if (claim && refused && !taken && this.handoffTurnsSent.get(sessionId) === claim.turn) {
-          if (claim.before === undefined) this.handoffTurnsSent.delete(sessionId);
-          else this.handoffTurnsSent.set(sessionId, claim.before);
-        }
         this.rows.delete(rowId);
         this.optimisticPromptRows.delete(promptId);
         this.optimisticPromptTexts.delete(promptId);
@@ -14982,9 +14907,9 @@ export class AcpmuxDirectClient {
     }
   }
   /// Routes (`_acpmux/route/list`) with `sessionId`'s active one, for the composer's Account menu.
-  /// Each says whether it `serves` the session's harness family.
-  async routes(sessionId: string): Promise<unknown> {
-    return this.request("_acpmux/route/list", { sessionId });
+  /// Each says whether it `serves` the session's harness family; omitting `sessionId` reads global/family bindings.
+  async routes(sessionId?: string): Promise<unknown> {
+    return this.request("_acpmux/route/list", sessionId ? { sessionId } : {});
   }
   /// Chats' dot signatures (`session/signature`, cmux-wallpaper signature.rs): `{signatures: {<id>: Glyph}}`.
   /// Asked only while appearance.agentSignature is on (conversation/agentSignatureModel.ts), max 512 ids.
@@ -14997,8 +14922,9 @@ export class AcpmuxDirectClient {
     return this.request("_acpmux/chat/route.set", { sessionId, routeId, when: "after-turn" });
   }
   /// Makes `routeId` the route every new chat of `family` starts on (`_acpmux/route/default.set`
-  /// `family:<family>`, the binding Settings > Accounts shows as the family's default).
-  async setFamilyRoute(family: string, routeId: string): Promise<unknown> {
+  /// `family:<family>`, the binding Settings > Accounts shows as the family's default), or clears
+  /// the family binding when `routeId` is null.
+  async setFamilyRoute(family: string, routeId: string | null): Promise<unknown> {
     return this.request("_acpmux/route/default.set", { scope: `family:${family}`, routeId });
   }
   /// Edits a waiting prompt (`_acpmux/queue_edit`): `update` text, `move` to `index` (0 runs
@@ -15023,14 +14949,11 @@ export class AcpmuxDirectClient {
     session?: string,
     /// Claude Code's AskUserQuestion annotations (question/model.ts `reply`).
     annotations?: Record<string, unknown>,
-    /// "Fork first" on a risky step (acpmux fork_risky.rs): the app forks its machine before the allow.
-    forkFirst?: { machine: string; clientKey: string },
   ): Promise<void> {
     const sessionId = session ?? this.actingSessionId;
     // Nothing was sent: refuse, so a waiting card lets the person answer again.
     // l10n-allow: never shown.
     if (!sessionId) throw new Error("no chat to answer in");
-    if (forkFirst && optionId !== undefined) return this.forkFirst(sessionId, permissionId, optionId, forkFirst);
     const ticket =
       optionId === undefined
         ? undefined
@@ -15057,33 +14980,6 @@ export class AcpmuxDirectClient {
       ...(annotations === undefined ? {} : { annotations }),
       ...gestureMeta(ticket),
     });
-  }
-  /// "Fork first" (acpmux fork_risky.rs): forks this chat's Cloud machine with the person's own
-  /// token (`cloud.forkFirst`, holding the allow's ticket), then the allow names the copy as the
-  /// checkpoint. A failed fork rejects and sends no answer; the step still waits.
-  private async forkFirst(
-    sessionId: string,
-    permissionId: string,
-    optionId: string,
-    offer: { machine: string; clientKey: string },
-  ): Promise<void> {
-    const fork = await postNative<{ ticket?: string; fork?: string; forkMs?: number }>("cloud.forkFirst", {
-      sessionId,
-      permissionId,
-      optionId,
-      machine: offer.machine,
-      clientKey: offer.clientKey,
-    });
-    // l10n-allow: never shown.
-    if (!fork?.ticket || !fork.fork || typeof fork.forkMs !== "number") throw new Error("the fork named no copy");
-    const response = {
-      sessionId,
-      permissionId,
-      optionId,
-      forkCheckpoint: { machine: offer.machine, fork: fork.fork, forkMs: fork.forkMs },
-      ...gestureMeta(fork.ticket),
-    };
-    await this.typed("_acpmux/permission_respond", response);
   }
   /// Builds a plan (`_acpmux/plan/build`): `here` approves it in this chat; `worktree` and
   /// `compare` start new-worktree sub-sessions (one, or one per harness) and answer the ask. Takes a
@@ -15692,21 +15588,7 @@ export class AcpmuxDirectClient {
       }
       if (sessionId) this.startedChat = { sessionId, visit: generation };
       if (!sessionId) return undefined;
-      // A send started this chat on a Cloud machine (`forSend`, `startsOnSend`), so a turn follows:
-      // its hand-off turn is asked now, beside the attach (`handoffAhead`). Other starts ask nothing.
-      this.handoffAhead = undefined;
-      const asked = Date.now();
-      const ahead =
-        forSend && this.handoffTurn && this.startsOnSend
-          ? this.handoffTurn(sessionId).then(
-              (turn) => ({ turn, took: Date.now() - asked }),
-              () => ({ turn: undefined, took: 0 }),
-            )
-          : undefined;
-      const selected = await this.select(sessionId, false, keepHold);
-      if (ahead && selected === sessionId && this.selectedSessionId === sessionId && !this.closed)
-        this.handoffAhead = { sessionId, generation: this.selectionGeneration, asked, ask: ahead };
-      return selected;
+      return await this.select(sessionId, false, keepHold);
     })();
     const tracked = started.finally(() => {
       if (this.creating === tracked) this.creating = undefined;
@@ -16259,6 +16141,16 @@ export class AcpmuxDirectClient {
       release: true,
     }).catch(() => undefined);
   }
+  /// acpmux's picker rule (`_acpmux/pick/next`, pick_rule.rs): the next pick for one change over
+  /// `offers`. Undefined when acpmux predates it or could not be asked.
+  nextPick(current: RulePick, change: RuleChange, offers: readonly RouteOffer[]): Promise<RuleOutcome | undefined> {
+    return askNextPick(
+      (method, params) => this.request(method, params as Record<string, unknown>),
+      current,
+      change,
+      offers,
+    );
+  }
   /// The permission mode acpmux would start a new chat on `harness` in `cwd` with (cx-wx93i);
   /// undefined when it sets none, does not know, or predates the method.
   /// Rejects when it could not be asked: that is no answer.
@@ -16691,7 +16583,9 @@ export class AcpmuxDirectClient {
   /// While the other app still runs it, acpmux refuses (`adopt.live`) and the pane offers Open Anyway
   /// and, for Claude Code, Fork It, which call this with `ifLive`.
   /// Resolves true once the chat runs it, false if it still only views.
-  async takeOver(ifLive?: "fork" | "open"): Promise<boolean> {
+  /// `waitWhileLive`: a reply's take over, which acpmux holds while another app runs the conversation
+  /// (`hub/take_over_wait.rs`) instead of refusing it as live, so the person is never asked to choose.
+  async takeOver(ifLive?: "fork" | "open", opts?: { waitWhileLive?: boolean }): Promise<boolean> {
     const sessionId = this.selectedSessionId;
     if (!sessionId) return false;
     // A terminal holds this chat's own conversation (`heldByTerminal`): one process at a time runs it, and only
@@ -16732,7 +16626,11 @@ export class AcpmuxDirectClient {
       return true;
     }
     try {
-      await this.request("_acpmux/watch_take_over", { sessionId, ...(ifLive ? { ifLive } : {}) });
+      await this.request("_acpmux/watch_take_over", {
+        sessionId,
+        ...(ifLive ? { ifLive } : {}),
+        ...(!ifLive && opts?.waitWhileLive ? { waitWhileLive: true } : {}),
+      });
       return true;
     } catch (error) {
       if (error instanceof AcpmuxRpcError && error.reason === "adopt.live" && !ifLive) {

@@ -1,0 +1,30 @@
+{
+  "id": "chief-teams-swipe",
+  "title": "The team drawer opens by a swipe on the Chief tab's root (Aziz, 2026-12-07: \"swiping teams sidebar doesnt work when chief tab is focused\"): a swipe from the left edge (over a message too) and one from empty space (beside a message, an empty conversation) open Teams; a rightward drag on a message still replies to it and never opens Teams; a leftward drag still shows the send times; a drag on the message box stays the text's; with the keyboard up, the swipe and the Teams button open Teams and lower the keyboard; a Chief pushed over the root still goes back on the edge swipe; the Workspaces root still opens Teams by a swipe; light and dark",
+  "source": [
+    "regression:chief-teams-swipe"
+  ],
+  "kit": [
+    "CmuxMobileShellTests/TeamDrawerSwipeTests",
+    "CmuxMobileShellTests/ChiefTabShellTests",
+    "CmuxMobileShellTests/RowSwipeActionsDrawerTests",
+    "CmuxMobileChiefTests/ChiefTeamsSwipeTests"
+  ],
+  "ui": [
+    "ChiefTeamsSwipeUITests",
+    "ChiefMessageShapesUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/SidebarContainer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/TeamDrawerSwipe.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/EdgeBackSwipe.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ChiefConversationScreen.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+Gestures.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+ReplySwipe.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController+TimestampDrawer.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileShellTests/TeamDrawerSwipeTests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ChiefTeamsSwipeTests.swift",
+    "cmux-next-ios/UITests/ChiefTeamsSwipeUITests.swift"
+  ]
+}
