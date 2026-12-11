@@ -213,6 +213,9 @@ final class ChatScrollBench: NSObject {
         /// layout (a row that left the screen has no cell), and what the list said when it first
         /// was more than 20 pt away.
         var trace: [[Double]] = []
+        /// The reader is inside the row (it fills the screen, no row starts under the header): how
+        /// far into its height the header's bottom was as the step began. Its place is that part of it.
+        var depth0: CGFloat?
         var traceWhy: [String] = []
         var lostAtMs = -1.0
         var whyLost = ""
@@ -1777,6 +1780,11 @@ final class ChatScrollBench: NSObject {
                 // The reader's row: the first that starts under the header.
                 if let reader = rows.filter({ $0.frame.minY - offset >= bandTop - 0.5 }).min(by: { $0.frame.minY < $1.frame.minY }) {
                     beginWatch(reader, among: rows, offset: offset, base: bandTop, kind: "reader", following: surface.following)
+                } else if let fill = rows.filter({ $0.frame.minY - offset < bandTop - 0.5 }).max(by: { $0.frame.minY < $1.frame.minY }),
+                          fill.frame.height > 1 {
+                    // No row starts under the header: the reader is inside the one that fills the screen.
+                    beginWatch(fill, among: rows, offset: offset, base: bandTop, kind: "fill", following: surface.following)
+                    watch?.depth0 = (bandTop - (fill.frame.minY - offset)) / fill.frame.height
                 }
                 if case .zoom(let to) = step.drive { port.setZoomStep(to) }
                 if case .rotate(let landscape) = step.drive {
@@ -1863,9 +1871,13 @@ final class ChatScrollBench: NSObject {
         defer { watch = watched }
         watched.frames += 1
         // The reader's own row is watched from the header's bottom (the band moves when the window turns).
-        let base = watched.kind == "reader" ? port.headerBottom() - scrollView.frame.minY : 0
-        if let top = list.benchTop(of: watched.id) {
-            let pt = Double(top - offset - base - watched.y0), ms = (CACurrentMediaTime() - stepStart) * 1000
+        let base = watched.kind == "reader" || watched.kind == "fill" ? port.headerBottom() - scrollView.frame.minY : 0
+        var place = list.benchTop(of: watched.id).map { $0 - offset - base - watched.y0 }
+        if let depth0 = watched.depth0 {
+            place = list.benchTop(of: watched.id).flatMap { top in list.benchHeight(of: watched.id).map { top - offset - base + depth0 * $0 } }
+        }
+        if let place {
+            let pt = Double(place), ms = (CACurrentMediaTime() - stepStart) * 1000
             if abs(pt - (watched.trace.last?[1] ?? .infinity)) > 0.5, watched.trace.count < 60 {
                 if !watched.trace.isEmpty, watched.traceWhy.count < 12 {
                     watched.traceWhy.append("\(Int(ms)): " + String(ChatShiftRecorder.recentCauses().prefix(220)))
@@ -1877,12 +1889,22 @@ final class ChatScrollBench: NSObject {
                 watched.whyLost = ChatShiftRecorder.recentCauses()
             }
         }
+        if watched.depth0 != nil {
+            // Inside a row that fills the screen: by the list's layout alone.
+            if let place {
+                watched.end = place
+                watched.worst = max(watched.worst, abs(place))
+            } else {
+                watched.lostFrames += 1
+            }
+            return
+        }
         guard let cell = list.cell(for: watched.id) else {
             watched.lostFrames += 1
             // Off screen it is where the list's layout has it.
-            if let top = list.benchTop(of: watched.id) {
-                watched.end = top - offset - base - watched.y0
-                watched.worst = max(watched.worst, abs(watched.end))
+            if let place {
+                watched.end = place
+                watched.worst = max(watched.worst, abs(place))
             }
             return
         }
@@ -2369,6 +2391,7 @@ final class ChatScrollBench: NSObject {
                 seen["cellStepPt"] = num(Double(watched.cellStep), 1)
                 seen["cellStepAtMs"] = num(watched.cellStepAtMs, 0)
                 seen["trace"] = watched.trace
+                if let depth0 = watched.depth0 { seen["depth0"] = num(Double(depth0), 3) }
                 if watched.lostAtMs >= 0 {
                     seen["lostAtMs"] = num(watched.lostAtMs, 0)
                     seen["whyLost"] = String(watched.whyLost.prefix(400))
