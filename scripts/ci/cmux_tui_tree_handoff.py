@@ -385,6 +385,15 @@ def _list(path: str, key: str, *, run_id: int | None = None) -> list[dict]:
         raise RuntimeError(str(error)) from None
 
 
+def _job_log(repo: str, job_id: Any) -> subprocess.CompletedProcess[str]:
+    """A job's log. gh 2.82+ refuses a log's color escapes without --allow-escape-sequences; an older gh (a pool VM's
+    apt gh) refuses that flag ("unknown flag", run 48736278181), so the read is repeated without it."""
+    result = _gh("api", "--allow-escape-sequences", f"repos/{repo}/actions/jobs/{job_id}/logs")
+    if result.returncode != 0 and "unknown flag" in (result.stderr or ""):
+        result = _gh("api", f"repos/{repo}/actions/jobs/{job_id}/logs")
+    return result
+
+
 def _job_reader(repo: str) -> tuple[Callable[[int], list[Mapping[str, Any]]], Callable[[Mapping[str, Any]], str | None]]:
     """(jobs of a run, a job's log or None): the reads same_failure makes, one each, only for a failed run."""
     def jobs_of(run_id: int) -> list[Mapping[str, Any]]:
@@ -394,7 +403,7 @@ def _job_reader(repo: str) -> tuple[Callable[[int], list[Mapping[str, Any]]], Ca
             return []
 
     def log_of(job: Mapping[str, Any]) -> str | None:
-        result = _gh("api", "--allow-escape-sequences", f"repos/{repo}/actions/jobs/{job['id']}/logs")
+        result = _job_log(repo, job["id"])
         return result.stdout if result.returncode == 0 else None
     return jobs_of, log_of
 
@@ -497,7 +506,7 @@ def handoff(repo: str, run_id: int, key: str) -> None:
         if job["id"] in logs:
             return logs[job["id"]]
         # gh refuses a log's color escapes without --allow-escape-sequences (as nightly_next_retry_exhausted.py).
-        result = _gh("api", "--allow-escape-sequences", f"repos/{repo}/actions/jobs/{job['id']}/logs")
+        result = _job_log(repo, job["id"])
         if result.returncode != 0:
             print(f"::warning::could not read the log of job {job['id']} ({job.get('name')}): {result.stderr.strip()}")
         logs[job["id"]] = result.stdout if result.returncode == 0 else None
