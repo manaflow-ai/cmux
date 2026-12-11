@@ -49,6 +49,17 @@ def manifest() -> dict[str, str]:
 
 
 def digest(p: Path) -> str:
+    # Hash the committed blob, not the disk: CI jobs lay the ci-infra-overlay
+    # artifact (ci-stable) over scripts/ci, which is not this PR's edit.
+    rel = p.relative_to(ROOT).as_posix()
+    tree = subprocess.run(["git", "-C", str(ROOT), "ls-tree", "HEAD", "--", rel],
+                          capture_output=True, text=True).stdout.split()
+    if tree:
+        blob = subprocess.run(["git", "-C", str(ROOT), "cat-file", "blob", tree[2]],
+                              capture_output=True, check=True).stdout
+        if tree[0] == "120000":
+            return "link:" + os.fsdecode(blob)
+        return hashlib.sha256(blob).hexdigest()
     if p.is_symlink():
         return "link:" + os.readlink(p)
     return hashlib.sha256(p.read_bytes()).hexdigest()
@@ -66,7 +77,12 @@ def changed_since(base: str) -> set[str] | None:
     shallow fetch of BASE first; a tree that still lacks it falls back to the whole-list check, never an error."""
     have = subprocess.run(["git", "-C", str(ROOT), "cat-file", "-e", f"{base}^{{commit}}"], capture_output=True)
     if have.returncode != 0:
-        subprocess.run(["git", "-C", str(ROOT), "fetch", "--quiet", "--depth=1", "origin", base],
+        # Depth only where the tree is already shallow: a full job checkout stays full for the tests beside this one
+        # (tests/test_ci_no_shallow_dev_fetch.py, cmux#40871).
+        shallow = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--is-shallow-repository"],
+                                 capture_output=True, text=True).stdout.strip() == "true"
+        depth = ["--depth=1"] if shallow else ["--filter=blob:none"]
+        subprocess.run(["git", "-C", str(ROOT), "fetch", "--quiet", *depth, "origin", base],
                        capture_output=True, timeout=120)
     out = subprocess.run(["git", "-C", str(ROOT), "diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"],
                          capture_output=True)

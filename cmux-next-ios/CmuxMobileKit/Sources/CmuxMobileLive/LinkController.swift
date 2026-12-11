@@ -1,5 +1,6 @@
 import CmuxConnectivityTelemetry
 import class CmuxMobileModel.ConnectTimeline
+import class CmuxMobileModel.WorkspaceListLoadRecorder
 import enum CmuxMobileModel.DeveloperOptions
 import enum CmuxMobileModel.UserFacingError
 import CmuxMobileTransport
@@ -190,6 +191,9 @@ public final class LinkController {
             let steps = timed.timings.map { "\($0.0)=\(Int($0.1.rounded()))" }.joined(separator: " ")
             ConnectTimeline.shared.mark("link_connected", detail: steps)
             events.connected(timed.timings, transport: transport)
+            WorkspaceListLoadRecorder.shared.noteLink(macID: endpoint.macDeviceID, path: nil,
+                                                      transport: LatencyRecorder.Transport(transport).rawValue,
+                                                      dialSteps: timed.timings)
         } else {
             ConnectTimeline.shared.mark("link_connected")
             events.connected([], transport: transport)
@@ -302,6 +306,10 @@ public final class LinkController {
             ConnectTimeline.shared.updateLaunchFacts {
                 $0.transport = .init(transport)
                 $0.path = .init(path)
+            }
+            if let macID = machine.target?.macID {
+                WorkspaceListLoadRecorder.shared.noteLink(macID: macID, path: LatencyRecorder.Path(path).rawValue,
+                                                          transport: LatencyRecorder.Transport(transport).rawValue)
             }
             guard !old.isConnected else { return }
             events.linkUp(transport: transport, path: path, rtt: rtt)

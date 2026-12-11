@@ -479,7 +479,10 @@ fn build_harness_command(
             .env("ACPMUX_HOME", crate::config::home())
             // Its caller token and the socket it is for (hub/person.rs (a)); the cmux CLI's caller.
             .envs(crate::person_tokens::caller_env(id))
-            .env(crate::agent_tools::AGENT_SESSION_ENV, id);
+            .env(crate::agent_tools::AGENT_SESSION_ENV, id)
+            // Stable identity aliases used by repo tooling. Keep the routing marker above too.
+            .env(crate::agent_tools::AGENT_SESSION_ID_ENV, id)
+            .env(crate::agent_tools::AGENT_HARNESS_ENV, family_name.as_str());
         // RFD 0060 Weft move 3 (`laneGhCarrier`, off by default): lane-gh over the carrier forward
         // this daemon holds, while one of its owners is healthy; a profile's own value wins.
         #[cfg(unix)]
@@ -808,6 +811,8 @@ fn build_harness_command(
     }
     if let Some(mut names) = thread_env {
         names.push(crate::agent_tools::AGENT_SESSION_ENV.to_owned());
+        names.push(crate::agent_tools::AGENT_SESSION_ID_ENV.to_owned());
+        names.push(crate::agent_tools::AGENT_HARNESS_ENV.to_owned());
         names.sort();
         names.dedup();
         cmd.env(crate::codex_pool::THREAD_ENV, names.join(","));

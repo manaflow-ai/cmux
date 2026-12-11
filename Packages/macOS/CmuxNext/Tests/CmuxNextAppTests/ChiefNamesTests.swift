@@ -23,6 +23,12 @@ import Testing
         let view = HomeChiefSettingsView(muxHome: home, source: HomeChiefLocalEngine(files: HomeChiefFiles(muxHome: home), connection: { nil }))
         let button = NSPopUpButton(frame: .zero, pullsDown: false)
         let name = "claude-cr".chiefHarnessName
+        // With no standing value the picker heads with Default, then both ids read as one name.
+        view.fill(button, [(value: "claude-cr", title: name)], current: "claude-cr-", standing: nil, head: "Default", title: { _ in name })
+        #expect(button.numberOfItems == 3)
+        #expect(button.selectedItem?.representedObject as? String == "claude-cr-")
+        #expect(button.selectedItem?.toolTip == "claude-cr-")
+        // With a standing value there is no head item.
         view.fill(
             button, [(value: "claude-cr", title: name)], current: "claude-cr-", standing: "claude-cr",
             head: "Default", title: { _ in name }
