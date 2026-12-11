@@ -154,16 +154,14 @@ jobs:
         timeout-minutes: 3
         run: python3 tests/test_verify_final_dmg_staple_modes.py
 
-      # Detector: NIGHTLY's checked-in scripts and pin exist, so a missing sync fails this pull request,
+      # Detector: NIGHTLY's checked-in scripts exist, so a missing sync fails this pull request,
       # not the next NIGHTLY. This check is local and deliberately makes no network request.
-      - name: The checked-in CI-scripts pin NIGHTLY reads exists
+      - name: The checked-in CI-scripts NIGHTLY reads exist
         timeout-minutes: 3
         run: |
           set -euo pipefail
           src=scripts/ci
-          pin=.github/ci-infra.pin
           [ -d "$src" ] || { echo "::error::$src is missing from the checked-in tree"; exit 1; }
-          [ -s "$pin" ] || { echo "::error::$pin is missing or empty"; exit 1; }
-          sha=$(tr -d '[:space:]' < "$pin")
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::$pin is not a full commit sha"; exit 1; }
-          echo "checked-in scripts/ci at cmux-infra $sha"
+          files=$(git ls-files -- "$src/")
+          [ -n "$files" ] || { echo "::error::$src has no checked-in files"; exit 1; }
+          echo "checked-in scripts/ci tree exists"
