@@ -350,12 +350,14 @@ class WorkflowTests(unittest.TestCase):
     def test_publish_takes_every_build_detail_from_the_selected_source(self):
         job = workflow()["jobs"]["publish-nightly"]
         self.assertIn("recover-nightly-next-notarization", job["needs"])
-        # The publisher is a dedicated one-job secret Linux VM, not a signer Mac.
+        # cmux#80769 (RFD 0217, the signer only signs): publish signs nothing, so it runs on the one-job secret Linux
+        # VM, never a signer or an owned Mac, and takes no whole-Mac claim. The VM holds one job, so no claim gate
+        # comes before its credentials; a claim step here would mean the job went back to a signer Mac.
         self.assertEqual(job["runs-on"],
                          "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}")
         for claim in ("Hold the whole Mac before any credential", "Hold the signing slot before any credential",
                       "claim-gate", "signing-runner-claim.sh"):
-            self.assertNotIn(claim, yaml.safe_dump(job))
+            self.assertNotIn(claim, yaml.safe_dump(job), f"publish-nightly runs on the one-job secret VM, not a signer: {claim}")
         credential_indices = [index for index, item in enumerate(job["steps"])
                               if workflow_jobs.secret_names(item) and not is_overlay(item)]
         self.assertTrue(credential_indices, "publication must have a credentialed step")
@@ -389,6 +391,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_publish_runs_for_an_accepted_own_or_recovered_build(self):
         condition = workflow()["jobs"]["publish-nightly"]["if"]
+        # An RC dry run (#80049) builds without releasing, so publish skips it before anything else.
         self.assertTrue(condition.startswith("always() && !cancelled() && needs.decide.outputs.rc_dry_run != 'true' && "
                                              "needs.decide.result == 'success' && "), condition)
         self.assertIn(
