@@ -1027,6 +1027,11 @@ fn streams_are_typed_and_cancel_uses_the_same_scoped_connection() {
                         "resource": "future_resource",
                         "id": "future_resource_1",
                         "value": {"id": "future_resource_1", "future": true}
+                    }, {
+                        "kind": "delete",
+                        "sequence": 9,
+                        "resource": "future_resource",
+                        "id": "future_resource_2"
                     }]
                 }
             })
@@ -1105,6 +1110,16 @@ fn streams_are_typed_and_cancel_uses_the_same_scoped_connection() {
                 Some(ResourceChange::Unknown { kind, raw })
                     if kind == "upsert:future_resource"
                         && raw.deserialize::<Value>().unwrap()["resource"] == "future_resource"
+            )
+    ));
+    assert!(matches!(
+        &delta.value,
+        SessionEvent::Delta(event)
+            if matches!(
+                event.changes.get(2),
+                Some(ResourceChange::Unknown { kind, raw })
+                    if kind == "delete:future_resource"
+                        && raw.deserialize::<Value>().unwrap()["id"] == "future_resource_2"
             )
     ));
 
