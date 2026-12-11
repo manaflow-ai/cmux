@@ -3,7 +3,7 @@ public import AppKit
 /// A text field for short-lived editors (inline renames, dialog fields) that keeps its colors in
 /// its theme scope while it is open: a theme change repaints the scope and calls
 /// `viewDidChangeEffectiveAppearance`, which re-applies the field's colors and those of its
-/// active field editor (text, caret, selection). Its placeholder is the scope's hint ink, never
+/// active field editor (text, caret, selection). Its placeholder is the scope's secondary ink, never
 /// macOS's gray. It draws no focus ring: it sits inside a styled container whose own state shows
 /// focus, and AppKit's ring is a system-blue square around the field (cx-ncc.57).
 public final class ThemedTextField: NSTextField, ThemedTextInput {
@@ -24,6 +24,14 @@ public final class ThemedTextField: NSTextField, ThemedTextInput {
         didSet { applyThemeColors() }
     }
 
+    /// Every themed field uses ``MenuEditingTextFieldCell``: in a menu item (an app scene's `TextField`
+    /// in the menu bar menu) it edits with a ``MenuFieldEditor``, so ⌘A, ⌘C, ⌘V, ⌘X and ⌘Z work there;
+    /// anywhere else it edits with the window's stock field editor, as before.
+    public override class var cellClass: AnyClass? {
+        get { MenuEditingTextFieldCell.self }
+        set {}
+    }
+
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         focusRingType = .none
@@ -34,7 +42,8 @@ public final class ThemedTextField: NSTextField, ThemedTextInput {
         focusRingType = .none
     }
 
-    /// Drawn in the scope's hint ink (`Palette.textTertiary`).
+    /// Drawn in the scope's secondary ink (`Palette.textSecondary`): a placeholder names what the
+    /// field takes, so it reads at 4.5:1 (the tertiary ink held 3.61:1 in the browser's Find bar).
     public override var placeholderString: String? {
         get { placeholderText }
         set {
@@ -103,7 +112,8 @@ public final class ThemedSecureTextField: NSSecureTextField, ThemedTextInput {
         focusRingType = .none
     }
 
-    /// Drawn in the scope's hint ink (`Palette.textTertiary`).
+    /// Drawn in the scope's secondary ink (`Palette.textSecondary`): a placeholder names what the
+    /// field takes, so it reads at 4.5:1 (the tertiary ink held 3.61:1 in the browser's Find bar).
     public override var placeholderString: String? {
         get { placeholderText }
         set {
@@ -153,7 +163,7 @@ public protocol ThemedTextInput: NSTextField {
 
 extension NSTextField {
     /// Sets `placeholder` as the field's placeholder in the active scope's hint ink
-    /// (`Palette.textTertiary`) and the field's font, for a stock field whose host re-applies its
+    /// (`Palette.textSecondary`) and the field's font, for a stock field whose host re-applies its
     /// colors on a theme change; nil removes it. theme-scoped
     public func applyThemedPlaceholder(_ placeholder: String?) {
         guard let placeholder, !placeholder.isEmpty else {
@@ -161,7 +171,7 @@ extension NSTextField {
             return
         }
         setPlaceholderKeepingEdit(NSAttributedString(string: placeholder, attributes: [
-            .foregroundColor: Palette.textTertiary,
+            .foregroundColor: Palette.textSecondary,
             .font: font ?? Typography.body,
         ]))
     }

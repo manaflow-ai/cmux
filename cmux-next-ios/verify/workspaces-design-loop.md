@@ -179,7 +179,7 @@ weight and jumping rows), chips and recency buckets (design 2).
 
 Replaces SPEC 11.1's list portion. File: `CmuxMobileWorkspaces/WorkspacesList.swift`.
 Remove `MacChipRow`, `MacChip`, `RecencyHeader`, `RecencyBucket` usage and the
-recency layout. Keep `NewWorkspaceButton`, `ConnectMacEmptyState`, the
+recency layout. Keep the New Workspace control (now `WorkspaceComposeButton`), `ConnectMacEmptyState`, the
 rename/close flows and `PullDownSearch`.
 
 ### Layout
@@ -283,8 +283,10 @@ sets the navigation subtitle. Remember per team with the existing
 
 ### New Workspace
 
-Unchanged `NewWorkspaceButton`: a tap creates at once on the filtered Mac,
-else the preferred Mac, and pushes; a hold opens the options. The new row
+`WorkspaceComposeButton` (the + at the bottom right; it replaced the toolbar's
+`NewWorkspaceButton` 2026-12-07): a tap opens its panel, whose New Workspace pill
+creates at once on the filtered Mac, else the preferred Mac, and pushes; its rows
+are the other ways to start. The new row
 appears at the top of Recent with the pending spinner.
 
 ### Long-press menu
@@ -314,7 +316,7 @@ swipe.
   Workspace.
 - **Filtered to an offline Mac with none**: "<Mac> is offline", last seen.
 - **Every Mac offline**: no Needs You or Recent; the folded offline lines
-  appear expanded under an `EmptyState`-style header "Your Macs are asleep"
+  appear expanded under an `EmptyState`-style header "Your Macs are offline"
   (`moon.zzz`), so the user still sees what exists.
 - **No search results**: `ContentUnavailableView.search`.
 
@@ -396,7 +398,7 @@ prototypes and the `-cmux-mobile-wsproto` hook are kept for comparison.
   two-line `WorkspaceRow` with the 32 pt gutter and `StatusLine` (working is one
   shimmering `WorkingLabel` text), scrolling section titles, offline folds, row menu with
   the workspace's tabs, trailing swipe Close (`.tint(nil)`) and Rename (gray), custom
-  accessibility actions, AX layout (name wraps, time under it). `NewWorkspaceButton`,
+  accessibility actions, AX layout (name wraps, time under it). the New Workspace control,
   `ConnectMacEmptyState`, `PullDownSearch`, rename and close flows are unchanged.
 - Opening: needs-you rows note the waiting tab (`store.noteOpened`) before the push, so
   `WorkspaceScreen` lands on it; every open calls `store.markSeen` (clears Done).

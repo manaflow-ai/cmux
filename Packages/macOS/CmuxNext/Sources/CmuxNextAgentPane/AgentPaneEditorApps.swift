@@ -1,5 +1,8 @@
 public import AppKit
+import CmuxNextCompat
 public import Foundation
+import CmuxNextPages
+import CmuxNextWindowRules
 
 /// The app `file.open {where: editor}` opens a file with (#16723): this Mac's text editor, and the
 /// open itself. The App holds one; tests pass a fake that records the open.
@@ -8,6 +11,14 @@ public import Foundation
     func application() -> URL?
     /// Opens `url` with `app`.
     func open(_ url: URL, withApplicationAt app: URL)
+}
+
+extension AgentPaneEditorApps {
+    public func open(_ opening: AgentPaneFileOpening, line: Int?) {
+        guard let editor = opening.editor else { return }
+        let location = WindowRules.editorLocation(for: opening.url, line: line, bundleID: Bundle(url: editor)?.bundleIdentifier)
+        open(location, withApplicationAt: editor)
+    }
 }
 
 /// This Mac's editors, through `NSWorkspace`.
@@ -20,10 +31,10 @@ public import Foundation
     }
 
     public func application() -> URL? {
-        AgentPaneFileOpen.editorApplication(workspace: workspace)
+        LinkMenu().editor(workspace: workspace)
     }
 
     public func open(_ url: URL, withApplicationAt app: URL) {
-        workspace.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+        workspace.openInBackground([url], withApplicationAt: app)
     }
 }

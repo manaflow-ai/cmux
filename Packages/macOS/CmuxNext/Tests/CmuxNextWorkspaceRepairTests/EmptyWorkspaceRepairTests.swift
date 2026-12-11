@@ -52,6 +52,51 @@ import Testing
         #expect(repair.states[key] == .awaitingPane)
     }
 
+    /// `opensFirstTab` gives only a new empty workspace its first tab (the composer, `createFirst`): never one whose
+    /// last tab closed (it closes), one whose first tab failed (also after a reconnect), or any before the live tree.
+    @Test func opensFirstTabFillsOnlyANewEmptyWorkspace() async throws {
+        typealias Fixture = EmptyWorkspaceRepairCostTests
+        let store = DaemonStore()
+        store.apply(snapshot: DaemonTree(workspaceRevision: 10, workspaces: [Fixture.workspace(1), Fixture.workspace(2, panes: false),
+                                                                              Fixture.workspace(3, panes: false)]))
+        let live = Count(), epoch = Count(), pages = Count(), terminals = Count(), closes = Count()
+        (live.value, epoch.value) = (1, 1)
+        let repair = EmptyWorkspaceRepair(store: store, create: { _ in terminals.value += 1; return nil }, close: { _ in closes.value += 1 },
+                                          cause: { _ in .tabClosed }, canCreate: { true }, epoch: { epoch.value }, isLive: { live.value == 1 })
+        repair.createFirst = { key in
+            pages.value += 1
+            if key.rawValue == "ws-3" { throw Refused() }
+            return nil
+        }
+        await Fixture.settle { repair.visited >= 3 }
+        let workspace = { (n: Int) in store.workspaces.first { $0.key?.rawValue == "ws-\(n)" } }
+        let used = try #require(workspace(1)), new = try #require(workspace(2)), failing = try #require(workspace(3))
+
+        repair.check(new) { _ in }
+        live.value = 0
+        repair.check(new, opensFirstTab: true) { _ in }
+        #expect(pages.value == 0, "no first tab without opensFirstTab, or before the live tree")
+        live.value = 1
+        repair.check(new, opensFirstTab: true) { _ in }
+        repair.check(new, opensFirstTab: true) { _ in }
+        await Fixture.settle { pages.value >= 1 }
+        #expect(pages.value == 1, "one composer for a new empty workspace")
+
+        repair.check(failing, opensFirstTab: true) { _ in }
+        await Fixture.settle { repair.failure(WorkspaceKey(rawValue: "ws-3")) != nil }
+        epoch.value = 2
+        repair.check(failing, opensFirstTab: true) { _ in }
+        #expect(pages.value == 2, "a failed first tab waits for Return, also after a reconnect")
+        #expect(repair.failure(WorkspaceKey(rawValue: "ws-3")) != nil)
+        epoch.value = 1
+
+        store.apply(try Fixture.paneClosed(workspace: 1))
+        await Fixture.settle { closes.value == 1 }
+        repair.check(used, opensFirstTab: true) { _ in }
+        await Fixture.settle()
+        #expect(closes.value == 1 && pages.value == 2 && terminals.value == 0, "its last tab closed: it closes, no composer")
+    }
+
     /// #17632: a workspace whose last tab closed stays in the sidebar when the
     /// daemon refuses the close once; the next change this repair sees closes
     /// it again instead of leaving it (or refilling it with a terminal).

@@ -1,0 +1,279 @@
+#if os(iOS)
+import CmuxMobileModel
+import QuartzCore
+import SwiftUI
+import UIKit
+
+/// Which list core the agent chat's transcript runs on (`devswitch.chat.list`).
+///
+/// `steady` is the list built on three rules a chat list needs to stand still (the way Telegram's
+/// does): a row goes into the list only once its exact height is known, a page of older rows goes
+/// in as one step with the reader's row held where it is, and the main thread's share of that work
+/// is bounded per frame. `classic` puts rows in at estimated heights and resizes them once their
+/// cells measure themselves.
+enum ChatListEngine {
+    static let switchName = "chat.list"
+
+    /// Every build runs `steady` (with the first-show check) unless the switch says `classic`; only
+    /// developer builds (Debug, Demo) have the switch. Unit tests construct the transcript directly
+    /// and keep `classic`.
+    static var isSteady: Bool {
+        if NSClassFromString("XCTestCase") != nil { return false }
+        return UserDefaults.standard.string(forKey: DevSwitches.key(switchName)) != "classic"
+    }
+
+    /// `steady-trust`: a SwiftUI row's cell takes the height measured off screen and never measures
+    /// itself on its first show (less work while scrolling). Otherwise the first show checks it.
+    static var trustsMeasures: Bool {
+        UserDefaults.standard.string(forKey: DevSwitches.key(switchName)) == "steady-trust"
+    }
+}
+
+/// Numbers the transcript reports for whoever listens (the developer performance dashboard reads
+/// these three notification names; nothing in the chat depends on a listener).
+enum ChatPerfSignal {
+    static let gaugeName = Notification.Name("cmux.perf.gauge")
+    static let countName = Notification.Name("cmux.perf.count")
+    static let eventName = Notification.Name("cmux.perf.event")
+
+    /// The last value of `name` (rows in the list, rows waiting).
+    static func gauge(_ name: String, _ value: Double) {
+        #if DEBUG
+        NotificationCenter.default.post(name: gaugeName, object: nil, userInfo: ["name": name, "value": value])
+        #endif
+    }
+
+    /// Adds `by` to `name` (points of content moved, rows measured).
+    static func count(_ name: String, _ by: Double = 1) {
+        #if DEBUG
+        NotificationCenter.default.post(name: countName, object: nil, userInfo: ["name": name, "by": by])
+        #endif
+    }
+
+    /// A marker on the timeline.
+    static func event(_ name: String, _ detail: String) {
+        #if DEBUG
+        NotificationCenter.default.post(name: eventName, object: nil, userInfo: ["name": name, "detail": detail])
+        #endif
+    }
+}
+
+/// The `steady` list's row heights: every row's exact height for the state it is in, known before
+/// the row is put into the list.
+///
+/// - A native row's height comes from its layout, made off the main thread (`ChatNativeLayouts`);
+///   the height is kept here after the layout itself is dropped (rows far from the reader keep
+///   8 bytes, not their attributed text).
+/// - A SwiftUI row has no height until a view draws it. It is measured here in a cell that is
+///   never on screen (one per row kind, so a measure updates a view tree instead of building one),
+///   on the main thread, a few milliseconds per frame.
+@MainActor
+final class ChatSteadyHeights {
+    /// What a height was measured for: the row's content revision and its disclosures.
+    struct State: Equatable {
+        var revision: Int
+        var fold: Int
+        /// Measured as a SwiftUI row (a native row's layout gives its own height, which can differ
+        /// by a fraction of a point for the same content).
+        var hosted: Bool
+    }
+
+    private struct Known {
+        var state: State
+        var height: CGFloat
+    }
+
+    private var known: [String: Known] = [:]
+    #if DEBUG
+    /// The last heights noted per row (the scroll bench's seed-miss report).
+    private(set) var trace: [String: [String]] = [:]
+    #endif
+
+    /// The row's exact height in `state`, if known.
+    func height(_ id: String, _ state: State) -> CGFloat? {
+        guard let entry = known[id], entry.state == state else { return nil }
+        return entry.height
+    }
+
+    func note(_ id: String, _ state: State, height: CGFloat) {
+        known[id] = Known(state: state, height: height)
+        #if DEBUG
+        if Self.probes {
+            trace[id, default: []].append("r\(state.revision) f\(state.fold % 1000) \(state.hosted ? "hosted" : "native") \(height)")
+            if let count = trace[id]?.count, count > 5 { trace[id]?.removeFirst(count - 5) }
+        }
+        #endif
+    }
+
+    /// The width or text size changed: no height holds.
+    func reset() {
+        known = [:]
+        queue = []
+        landedIDs = []
+        stopLink()
+    }
+
+    func retain(_ ids: Set<String>) {
+        known = known.filter { ids.contains($0.key) }
+    }
+
+    // MARK: Measuring SwiftUI rows off screen
+
+    /// Hidden, inside the transcript: its cells take the transcript's traits (its text size
+    /// override, its light or dark style), so a row measures as it will draw.
+    private let host = UIView()
+    private var sizers: [String: ChatRowCell] = [:]
+    private var sizerUse = 0
+    /// Rows measured on the main thread, and the time it took (the dashboard's counters).
+    private(set) var measures = 0
+    #if DEBUG
+    /// The scroll bench keeps each row's last noted heights.
+    static let probes = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH"] == "1"
+    #endif
+
+    func attach(to view: UIView) {
+        host.isHidden = true
+        host.isUserInteractionEnabled = false
+        host.isAccessibilityElement = false
+        host.accessibilityElementsHidden = true
+        host.frame = CGRect(x: 0, y: -4000, width: 10, height: 10)
+        view.addSubview(host)
+    }
+
+    /// The height `row` draws at in a cell `width` wide: the same content, margins and fitting
+    /// call as the cell on screen (`ChatRowLookup.configure`, `ChatRowCell`).
+    func measure(_ row: ChatRow, context: ChatRowContext, width: CGFloat) -> CGFloat {
+        let start = CACurrentMediaTime()
+        let key = row.hostedReuseKey
+        let cell: ChatRowCell
+        if let made = sizers[key] {
+            cell = made
+        } else {
+            cell = ChatRowCell(frame: CGRect(x: 0, y: 0, width: width, height: 44))
+            host.addSubview(cell)
+            sizers[key] = cell
+        }
+        if abs(cell.bounds.width - width) > 0.5 { cell.frame = CGRect(x: 0, y: 0, width: width, height: cell.bounds.height) }
+        let keepsState = row.keepsViewState
+        cell.contentConfiguration = UIHostingConfiguration {
+            ChatRowTop {
+                ChatRowView(row: row, context: context)
+                    .id(keepsState ? row.id : "reused")
+            }
+            // Measured as it rests: nothing here animates in.
+            .transaction { $0.disablesAnimations = true }
+        }
+        .margins(.horizontal, 20)
+        .margins(.vertical, 0)
+        func fit() -> CGSize {
+            cell.layoutIfNeeded()
+            cell.contentView.setNeedsLayout()
+            cell.contentView.layoutIfNeeded()
+            return cell.contentView.systemLayoutSizeFitting(
+                CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+                withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+        }
+        let size = fit()
+        measures += 1
+        ChatPerfSignal.count("chat.measureMs", (CACurrentMediaTime() - start) * 1000)
+        releaseSizersWhenIdle()
+        return max(1, ceil(size.height))
+    }
+
+    /// A sizer keeps the last row it measured, and that row's views watch the store: let go of
+    /// them a second after the last measure, so a streaming answer redraws nothing off screen.
+    private func releaseSizersWhenIdle() {
+        sizerUse &+= 1
+        let use = sizerUse
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard let self, self.sizerUse == use, self.queue.isEmpty else { return }
+            for cell in self.sizers.values { cell.contentConfiguration = nil }
+        }
+    }
+
+    // MARK: Rows waiting for a height
+
+    /// The row `id` as it is now and whether it still needs a measure here (nil: it is gone, has a
+    /// height, or became a native row).
+    var pending: (String) -> (row: ChatRow, state: State)? = { _ in nil }
+    var context: () -> ChatRowContext? = { nil }
+    var width: () -> CGFloat = { 0 }
+    /// The reader's finger or a fling moves the list: a smaller share of each frame goes to measuring.
+    var isScrolling: () -> Bool = { false }
+    /// Rows measured since the last call: the list puts them in.
+    var landed: ([String]) -> Void = { _ in }
+
+    private var queue: [String] = []
+    private var landedIDs: [String] = []
+    private var lastFlush: CFTimeInterval = 0
+    private var link: CADisplayLink?
+
+    /// Milliseconds of each frame spent measuring: while the list rests, and while it scrolls.
+    static let restBudget: Double = 0.006
+    static let scrollBudget: Double = 0.0025
+
+    /// The SwiftUI rows to measure, nearest the reader first. Replaces what was waiting.
+    func setQueue(_ ids: [String]) {
+        queue = ids
+        if queue.isEmpty {
+            if landedIDs.isEmpty { stopLink() }
+            return
+        }
+        guard link == nil else { return }
+        let link = CADisplayLink(target: SteadyLinkTarget(self), selector: #selector(SteadyLinkTarget.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    var waiting: Int { queue.count }
+
+    private func stopLink() {
+        link?.invalidate()
+        link = nil
+    }
+
+    fileprivate func frame() {
+        let start = CACurrentMediaTime()
+        let budget = isScrolling() ? Self.scrollBudget : Self.restBudget
+        let width = width()
+        if width > 0, let context = context() {
+            var index = 0
+            while index < queue.count {
+                let id = queue[index]
+                index += 1
+                guard let job = pending(id) else { continue }
+                note(id, job.state, height: measure(job.row, context: context, width: width))
+                landedIDs.append(id)
+                if CACurrentMediaTime() - start >= budget { break }
+            }
+            queue.removeFirst(index)
+        }
+        // The list takes rows in a few at a time: one change to it per batch, not per row.
+        let now = CACurrentMediaTime()
+        guard !landedIDs.isEmpty, queue.isEmpty || landedIDs.count >= 12 || now - lastFlush > 0.1 else {
+            if queue.isEmpty, landedIDs.isEmpty { stopLink() }
+            return
+        }
+        lastFlush = now
+        let ids = landedIDs
+        landedIDs = []
+        if queue.isEmpty { stopLink() }
+        landed(ids)
+    }
+}
+
+/// Breaks the display link's retain of the heights.
+@MainActor
+private final class SteadyLinkTarget: NSObject {
+    private weak var owner: ChatSteadyHeights?
+    init(_ owner: ChatSteadyHeights) { self.owner = owner }
+    @objc func tick(_ link: CADisplayLink) {
+        guard let owner else {
+            link.invalidate()
+            return
+        }
+        owner.frame()
+    }
+}
+#endif

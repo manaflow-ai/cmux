@@ -1,0 +1,191 @@
+name: Check out from the host's git mirror
+description: >-
+  Leo's checkout-429 order: a nightly makes 0 github.com git fetches. On a host with a ready cmux mirror
+  (/var/lib/cmux-git on the owned Linux runners, $GLAEDA_GIT_MIRROR_DIR on the owned Macs) this serves the
+  checkout from the mirror with no git fetch, and sets `served` to true. With `sparse`, the listed paths are
+  extracted with no .git, like a sparse actions/checkout (with `keep-git`, a sparse tree over the borrowing .git
+  below). Without it, the path gets a .git that borrows the
+  mirror's objects (full history) with an `origin` remote, checked out detached. No ready mirror, a repair
+  pending, a commit the mirror lacks or any failure: `served` stays unset and nothing is left behind, so the
+  caller's own actions/checkout, gated on `served != 'true'`, runs as before.
+  A step that runs this needs the action's files first: see "Bring the mirror-checkout action" in the
+  workflows, which extracts this directory from the same mirror.
+  The caller drops the borrowed .git at the end of the job with an always() step that removes any .git whose
+  alternates point into a mirror, served or not: a step timeout kills this mid-serve with no trap, and the next
+  job on this runner must not find a store that points into the mirror.
+inputs:
+  ref:
+    description: A commit sha, a branch or a tag. Empty is github.sha. A name is resolved with one refs-only git ls-remote (no fetch).
+    required: false
+    default: ""
+  path:
+    description: Where to check out, relative to the workspace (like actions/checkout's path).
+    required: false
+    default: "."
+  token:
+    description: Sent as an extraheader on the one refs-only ls-remote a branch or tag name needs (anonymous ls-remote runs 50-107 s).
+    required: false
+    default: ${{ github.token }}
+  sparse:
+    description: Newline-separated paths (actions/checkout sparse-checkout, non-cone). Set means extract only these, with no .git.
+    required: false
+    default: ""
+  persist-credentials:
+    description: >-
+      Like actions/checkout's persist-credentials: with a .git, store `token` as this checkout's local
+      http.https://github.com/.extraheader, so a later step's git push or fetch to origin authenticates. Without it the
+      borrowed .git has no credential: 2026-11-30 app FFI re-pin runs from 04:52Z failed "fatal: could not read
+      Username for 'https://github.com'" at the re-pin script's first push once the mirror served their checkout (#68568).
+      The caller's always() drop step removes the .git, and the credential with it.
+    required: false
+    default: "false"
+  keep-git:
+    description: >-
+      With sparse, keep a .git (borrowing the mirror's objects, like the no-sparse mode) and check out only the
+      listed paths, like actions/checkout's cone-mode sparse-checkout: for a job whose later steps run git (a
+      fetch, a diff) on a sparse tree. The caller's always() drop step removes that .git.
+    required: false
+    default: "false"
+outputs:
+  served:
+    description: true when the mirror served the checkout.
+    value: ${{ steps.serve.outputs.served }}
+  sha:
+    description: The commit that was checked out.
+    value: ${{ steps.serve.outputs.sha }}
+runs:
+  using: composite
+  steps:
+    - id: serve
+      shell: bash
+      env:
+        MC_REF: ${{ inputs.ref }}
+        MC_PATH: ${{ inputs.path }}
+        MC_SPARSE: ${{ inputs.sparse }}
+        MC_KEEP_GIT: ${{ inputs.keep-git }}
+        MC_SELF_SHA: ${{ github.sha }}
+        MC_TOKEN: ${{ inputs.token }}
+        MC_PERSIST: ${{ inputs.persist-credentials }}
+      run: |
+        set -uo pipefail
+        m=""
+        for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+          if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+        done
+        if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+        g() { git -c safe.directory="$m" --git-dir="$m" "$@"; }
+        ref="${MC_REF:-$MC_SELF_SHA}"
+        if [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then
+          sha="$ref"
+        else
+          name="${ref#refs/heads/}"; name="${name#refs/tags/}"
+          auth=""
+          if [ -n "${MC_TOKEN:-}" ]; then
+            auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$MC_TOKEN" | base64 | tr -d '\n')"
+            echo "::add-mask::$auth"
+          fi
+          refs="$(GIT_TERMINAL_PROMPT=0 timeout 60 git -c "http.https://github.com/.extraheader=$auth" ls-remote "https://github.com/$GITHUB_REPOSITORY" "refs/heads/$name" "refs/tags/$name" "refs/tags/$name^{}")" || refs=""
+          sha=""
+          for want in "refs/heads/$name" "refs/tags/$name^{}" "refs/tags/$name"; do
+            sha="$(awk -v w="$want" '$2 == w { print $1; exit }' <<<"$refs")"
+            [ -n "$sha" ] && break
+          done
+          if [ -z "$sha" ]; then echo "could not resolve $ref"; exit 0; fi
+        fi
+        if ! g cat-file -e "$sha^{commit}"; then echo "the host mirror lacks $sha"; exit 0; fi
+        dest="$GITHUB_WORKSPACE/${MC_PATH#./}"; [ "$MC_PATH" = "." ] && dest="$GITHUB_WORKSPACE"
+        selfdir="$GITHUB_WORKSPACE/.github/actions/mirror-checkout"
+        stage=""
+        cleanup_stage() { if [ -n "${stage:-}" ] && [ -d "$stage" ]; then rm -rf -- "$stage" || true; fi; }
+        trap cleanup_stage EXIT
+        clear() { if [ "$dest" = "$GITHUB_WORKSPACE" ]; then find "$dest" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; else rm -rf -- "$dest"; fi; }
+        # After a failure the job's later calls of this action must still find it: put its file back from the mirror.
+        fail() { echo "mirror checkout failed: $1; falling back"; cleanup_stage; stage=""; clear; mkdir -p "$selfdir" && g archive "$MC_SELF_SHA" -- .github/actions/mirror-checkout/action.yml | tar -x -O > "$selfdir/action.yml" || true; exit 0; }
+        if [ -n "$MC_SPARSE" ] && [ "$MC_KEEP_GIT" != "true" ]; then
+          clear || fail "clear"
+          mkdir -p "$dest" || fail "mkdir"
+          paths=()
+          while IFS= read -r p; do
+            p="${p#"${p%%[![:space:]]*}"}"; p="${p%"${p##*[![:space:]]}"}"; p="${p#/}"; p="${p%/}"
+            # A listed path this commit lacks matches nothing, as in a sparse actions/checkout.
+            [ -n "$p" ] || continue
+            if [[ "$p" == *[*?[]* ]]; then
+              # A glob (non-cone sparse pattern): every file of this commit it matches.
+              while IFS= read -r f; do [[ "$f" == $p ]] && paths+=("$f"); done < <(g ls-tree -r --name-only "$sha")
+            else
+              g cat-file -e "$sha:$p" 2>/dev/null && paths+=("$p")
+            fi
+          done <<<"$MC_SPARSE"
+          [ "${#paths[@]}" -gt 0 ] || fail "none of the sparse paths are in $sha"
+          g archive "$sha" -- "${paths[@]}" | tar -x -C "$dest" || fail "archive"
+        else
+          # Atomic clone/borrow: build and verify .git (objects/alternates, HEAD^{tree}, .git/index) in a sibling
+          # staging dir before swapping into $dest, so a timeout or SIGKILL mid-serve never leaves a partial .git.
+          stage="${dest}.mirror-tmp.$$"
+          rm -rf -- "$stage"
+          mkdir -p "$stage" || fail "mkdir-stage"
+          git init -q "$stage" || fail "init"
+          echo "$m/objects" > "$stage/.git/objects/info/alternates" || fail "alternates"
+          git -C "$stage" remote add origin "https://github.com/$GITHUB_REPOSITORY" || fail "remote"
+          # Branch and tag names, for later rev-parse and merge-base calls, read from the mirror (no fetch).
+          g for-each-ref --format='%(objectname) %(refname)' refs/heads refs/tags \
+            | sed -e 's# refs/heads/# refs/remotes/origin/#' > "$stage/.git/packed-refs" || fail "refs"
+          if [ -n "$MC_SPARSE" ]; then
+            if grep -qE '^[[:space:]]*[!/]?[*]|^[[:space:]]*!' <<<"$MC_SPARSE"; then
+              # Patterns (a `/*` or a `!/dir/` line), as actions/checkout with sparse-checkout-cone-mode: false
+              # (.github/checkout-lean.json). Cone mode reads `/*` as a directory named `*` and the tree comes
+              # out with no scripts/ (nightly-next train, run 48034302120: nightly_next_train_drive.py missing).
+              sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' <<<"$MC_SPARSE" \
+                | git -C "$stage" sparse-checkout set --no-cone --stdin || fail "sparse-checkout"
+            else
+              # Cone mode, as actions/checkout's sparse-checkout: the listed directories plus the top-level files.
+              sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's#^/##' -e 's#/$##' -e '/^$/d' <<<"$MC_SPARSE" \
+                | git -C "$stage" sparse-checkout set --cone --stdin || fail "sparse-checkout"
+            fi
+          fi
+          # An owned host may fill the checkout faster than git can (a content store of recent commits): its hook
+          # leaves the work tree, index and detached HEAD at $sha in this .git, or exits nonzero and changes nothing.
+          hook=/opt/cmux/fast-checkout t0=$(date +%s.%N)
+          if [ -z "$MC_SPARSE" ] && [ -x "$hook" ] && "$hook" "$sha" "$stage" "$m"; then :; else
+            git -C "$stage" -c advice.detachedHead=false checkout -q --detach "$sha" || fail "checkout"
+            # The hook's log keeps both arms, so the host's p50 checkout time compares like for like.
+            [ -z "$MC_SPARSE" ] && [ -x "$hook" ] && "$hook" note "$sha" "$(awk -v a="$t0" -v b="$(date +%s.%N)" 'BEGIN { printf "%.3f", b - a }')" || true
+          fi
+          # Verify commit, tree, and .git/index before moving into place.
+          git -C "$stage" rev-parse -q --verify 'HEAD^{commit}' >/dev/null 2>&1 || fail "verify-head"
+          git -C "$stage" cat-file -e 'HEAD^{tree}' 2>/dev/null || fail "verify-tree"
+          [ -f "$stage/.git/index" ] || fail "verify-index"
+          if [ "$dest" = "$GITHUB_WORKSPACE" ]; then
+            clear || fail "clear"
+            mkdir -p "$dest" || fail "mkdir"
+            # Move working tree entries first and .git last so a partial move never exposes .git without its tree.
+            while IFS= read -r entry; do
+              [ "$entry" = ".git" ] && continue
+              mv "$stage/$entry" "$dest/$entry" || fail "promote-entry"
+            done < <(ls -A "$stage")
+            mv "$stage/.git" "$dest/.git" || fail "promote-git"
+            rmdir "$stage" 2>/dev/null || rm -rf -- "$stage"
+            stage=""
+          else
+            rm -rf -- "$dest" || fail "clear"
+            mkdir -p "$(dirname "$dest")" || fail "mkdir-parent"
+            mv "$stage" "$dest" || fail "promote-dir"
+            stage=""
+          fi
+        fi
+        if [ "$MC_PERSIST" = "true" ]; then
+          # A later git push or fetch to origin needs the credential actions/checkout would have stored.
+          [ -d "$dest/.git" ] || fail "persist-credentials needs a .git (no sparse, or sparse with keep-git)"
+          [ -n "${MC_TOKEN:-}" ] || fail "persist-credentials with no token"
+          cred="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$MC_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$cred"
+          git -C "$dest" config --local http.https://github.com/.extraheader "$cred" || fail "persist-credentials"
+        fi
+        # A later call of this action must still find it, even when this checkout's tree predates it.
+        if [ ! -f "$selfdir/action.yml" ]; then
+          mkdir -p "$selfdir" && g archive "$MC_SELF_SHA" -- .github/actions/mirror-checkout/action.yml | tar -x -O > "$selfdir/action.yml" || true
+          [ -d "$GITHUB_WORKSPACE/.git" ] && echo "/.github/actions/mirror-checkout/" >> "$GITHUB_WORKSPACE/.git/info/exclude"
+        fi
+        echo "served=true" >> "$GITHUB_OUTPUT"
+        echo "sha=$sha" >> "$GITHUB_OUTPUT"
+        echo "served ${MC_PATH} at $sha from the host mirror (github.com git fetches: 0)"

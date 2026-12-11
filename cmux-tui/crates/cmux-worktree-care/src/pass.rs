@@ -10,13 +10,19 @@ use serde::Serialize;
 
 use crate::archive;
 use crate::disk::{self, Usage};
-use crate::inventory::{self, now_ms};
+use crate::inventory::{self, Guarded, now_ms};
 use crate::policy::{self, Action, Pressure, Session, Settings, Verdict};
 use crate::procs::{Open, Uses};
 use crate::store::Store;
 
 /// How long measuring one worktree may take.
 const MEASURE: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long one pass may act. Past it the pass acts on nothing more (the
+/// action under way finishes) and reads no further repository; the next
+/// pass picks up where it stopped. A pass over hundreds of worktrees with
+/// an archive each kept git busy beside the person at the machine for as
+/// long as it took.
+pub const BUDGET: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// What a pass looks at and may do.
 #[derive(Clone)]
@@ -39,6 +45,9 @@ pub struct Options {
     pub only: Vec<PathBuf>,
     /// Measure the bytes each worktree a pass would act on takes.
     pub measure: bool,
+    /// Folders a pass never reads or acts on (`inventory::Guarded`): the
+    /// privacy-protected ones, where a git run raises a prompt nobody asked for.
+    pub guarded: Arc<Guarded>,
 }
 
 /// One worktree's line in a report.
@@ -95,15 +104,65 @@ impl Report {
     }
 }
 
+/// A pass's scan: its report with every verdict (nothing acted on yet, but
+/// a prunable worktree's record pruned with `apply`) and what acting on an
+/// item needs.
+pub struct Scan {
+    pub report: Report,
+    repos: Vec<inventory::Repo>,
+    /// Per report item: the repository it belongs to.
+    slots: Vec<usize>,
+    pressure: Pressure,
+    finished: Arc<inventory::FinishedMemo>,
+    now: u64,
+    /// When the scan began: the pass's [`BUDGET`] counts from here.
+    started: std::time::Instant,
+}
+
 /// Runs one pass.
 pub fn run(options: &Options, store: &Store) -> Result<Report, String> {
     // Housekeeping: every git the pass starts yields to the person at the
     // machine (background CPU and disk priority), on this thread only.
     let _background = cmux_git::run::background();
+    let mut scan = scan(options, store)?;
+    for index in 0..scan.report.items.len() {
+        if options.apply
+            && scan.report.items.get(index).is_some_and(|i| i.verdict.action != Action::Keep)
+        {
+            act_on(&mut scan, index, options, store);
+        }
+    }
+    finish(scan, options, store)
+}
+
+/// Reads every worktree and decides; acts on nothing.
+pub fn scan(options: &Options, store: &Store) -> Result<Scan, String> {
+    let _background = cmux_git::run::background();
     // No process list, no action: a worktree some program uses could go.
     let processes = (options.uses)()?;
     let session_dirs: Vec<PathBuf> = options.sessions.iter().map(|s| s.cwd.clone()).collect();
-    let repositories = inventory::repositories(&options.roots, &session_dirs);
+    // Only some folders: their own repositories, each with the folders in
+    // it, and no other repository or worktree read. A folder with no
+    // repository (gone, or never one) reads them all, as a whole pass does,
+    // so its leftover registration is still pruned.
+    let grouped = (!options.only.is_empty()).then(|| {
+        let mut grouped: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
+        for path in &options.only {
+            let common = inventory::common_dir(path)?;
+            match grouped.iter_mut().find(|(c, _)| *c == common) {
+                Some((_, paths)) => paths.push(path.clone()),
+                None => grouped.push((common, vec![path.clone()])),
+            }
+        }
+        Some(grouped)
+    });
+    let repositories: Vec<(PathBuf, Vec<PathBuf>)> = match grouped.flatten() {
+        Some(grouped) => grouped,
+        None => inventory::repositories(&options.roots, &session_dirs, &*options.guarded)
+            .into_iter()
+            .map(|common| (common, Vec::new()))
+            .collect(),
+    };
     let disk = options.roots.first().and_then(|root| disk::usage(root));
     let pressure = options
         .pressure
@@ -118,10 +177,27 @@ pub fn run(options: &Options, store: &Store) -> Result<Report, String> {
         errors: Vec::new(),
         expired: Vec::new(),
     };
+    let mut repos = Vec::new();
+    let mut slots = Vec::new();
     let now = now_ms();
     let finished = Arc::new(inventory::FinishedMemo::load(store.finished_path()));
-    for common in repositories {
-        let repo = match inventory::scan_with_memo(&common, &[], Arc::clone(&finished)) {
+    let started = std::time::Instant::now();
+    let spent = || started.elapsed() >= BUDGET;
+    for (common, paths) in repositories {
+        if spent() {
+            report.errors.push(format!(
+                "{}: not read, the pass spent its {} s",
+                common.display(),
+                BUDGET.as_secs()
+            ));
+            continue;
+        }
+        let scanned = if paths.is_empty() {
+            inventory::scan_guarded(&common, &[], Arc::clone(&finished), &*options.guarded)
+        } else {
+            inventory::scan_paths(&common, &[], Arc::clone(&finished), &*options.guarded, &paths)
+        };
+        let repo = match scanned {
             Ok(repo) => repo,
             Err(error) => {
                 report.errors.push(format!("{}: {error}", common.display()));
@@ -130,7 +206,13 @@ pub fn run(options: &Options, store: &Store) -> Result<Report, String> {
         };
         let mut pruned = false;
         for worktree in &repo.worktrees {
-            if !options.only.is_empty() && !options.only.iter().any(|p| p == &worktree.path) {
+            if !options.only.is_empty()
+                && !options.only.iter().any(|p| inventory::same_path(p, &worktree.path))
+            {
+                continue;
+            }
+            // A parked checkout can contain writes made during or after its move.
+            if worktree.path.starts_with(store.dir.join("parked")) {
                 continue;
             }
             if worktree.prunable {
@@ -160,11 +242,7 @@ pub fn run(options: &Options, store: &Store) -> Result<Report, String> {
             let bytes = (options.measure && verdict.action != Action::Keep)
                 .then(|| measure(worktree, verdict.action, facts));
             report.reclaimable += bytes.unwrap_or(0);
-            let outcome = (options.apply && verdict.action != Action::Keep)
-                .then(|| outcome(act(&repo, &worktree.path, &verdict, options, pressure, store)));
-            if let Some(outcome) = &outcome {
-                report.freed += outcome.freed;
-            }
+            slots.push(repos.len());
             report.items.push(Item {
                 path: worktree.path.clone(),
                 repository: repo.main_root.clone().unwrap_or_else(|| repo.common_dir.clone()),
@@ -172,10 +250,45 @@ pub fn run(options: &Options, store: &Store) -> Result<Report, String> {
                 verdict,
                 facts: facts.cloned(),
                 bytes,
-                outcome,
+                outcome: None,
             });
         }
+        repos.push(repo);
     }
+    Ok(Scan { report, repos, slots, pressure, finished, now, started })
+}
+
+/// Acts on item `index` of a scan (see [`act`]), recording its outcome.
+pub fn act_on(scan: &mut Scan, index: usize, options: &Options, store: &Store) {
+    act_on_guarded(scan, index, options, store, &|_| Ok(()));
+}
+
+/// Acts on a scanned item, checking preservation immediately before each deletion.
+pub fn act_on_guarded(
+    scan: &mut Scan,
+    index: usize,
+    options: &Options,
+    store: &Store,
+    preserve: &archive::Preservation<'_>,
+) {
+    let Some(item) = scan.report.items.get(index) else { return };
+    let Some(repo) = scan.slots.get(index).and_then(|slot| scan.repos.get(*slot)) else { return };
+    let result = if scan.started.elapsed() >= BUDGET {
+        Err(format!("the pass spent its {} s; the next pass acts on it", BUDGET.as_secs()))
+    } else {
+        act(repo, &item.path, &item.verdict, options, scan.pressure, store, preserve)
+    };
+    let done = outcome(result);
+    scan.report.freed += done.freed;
+    if let Some(item) = scan.report.items.get_mut(index) {
+        item.outcome = Some(done);
+    }
+}
+
+/// Ends a scan: remembers what it learned and, for a pass over every
+/// worktree that acted, drops the archives past their age.
+pub fn finish(scan: Scan, options: &Options, store: &Store) -> Result<Report, String> {
+    let Scan { mut report, finished, now, .. } = scan;
     finished.flush();
     if options.apply && options.only.is_empty() {
         let keep = options.settings.keep_archive_days * 24 * 60 * 60 * 1000;
@@ -197,6 +310,7 @@ fn act(
     options: &Options,
     pressure: Pressure,
     store: &Store,
+    preserve: &archive::Preservation<'_>,
 ) -> Result<(u64, Option<String>), String> {
     let processes = (options.uses)()?;
     let fresh = inventory::rescan(repo, path)?;
@@ -215,8 +329,9 @@ fn act(
     let facts = fresh.facts.as_ref().map_err(Clone::clone)?;
     match verdict.action {
         Action::Keep => Ok((0, None)),
-        Action::Trim => archive::trim(&fresh, facts, &*options.uses).map(|freed| (freed, None)),
-        Action::Reclaim | Action::Archive => archive::reclaim(
+        Action::Trim => archive::trim_guarded(&fresh, facts, &*options.uses, preserve)
+            .map(|freed| (freed, None)),
+        Action::Reclaim | Action::Archive | Action::Park => archive::reclaim_guarded(
             repo,
             &fresh,
             facts,
@@ -225,6 +340,7 @@ fn act(
             store,
             &*options.uses,
             &*options.open,
+            preserve,
         )
         .map(|manifest| (manifest.freed, Some(manifest.id))),
     }
@@ -237,11 +353,14 @@ fn measure(
     action: Action,
     facts: Option<&inventory::Facts>,
 ) -> u64 {
+    if action == Action::Park {
+        return 0;
+    }
     let deadline = std::time::Instant::now() + MEASURE;
     let parts: Vec<PathBuf> = facts
         .map(|f| f.build_output.iter().map(|p| PathBuf::from(p.trim_end_matches('/'))).collect())
         .unwrap_or_default();
-    let sizes = disk::sizes(&worktree.path, &parts, deadline);
+    let sizes = disk::sizes_memo(&worktree.path, &parts, deadline);
     match action {
         Action::Trim => sizes.parts.values().sum(),
         _ => sizes.total,

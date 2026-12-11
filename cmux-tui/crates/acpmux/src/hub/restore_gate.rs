@@ -505,7 +505,7 @@ impl Hub {
             self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
         let live: std::collections::HashSet<&str> = sessions
             .iter()
-            .filter(|s| admission::is_live(s.status(), hosted.contains(&s.id)))
+            .filter(|s| super::residency::costs_for_cap(s, s.status(), hosted.contains(&s.id)))
             .map(|s| s.id.as_str())
             .collect();
         let counted = {
