@@ -100,8 +100,9 @@ function thoughtShaper(hide: boolean): (rows: AcpmuxRow[], live?: boolean) => Ac
   /// with reasoning in its text as its thoughts and its words (``inlineThoughtRows``).
   function quietRow(row: AcpmuxRow): readonly AcpmuxRow[] {
     const pieces = inlineThoughtRows(row);
-    if (!pieces) return quietPiece(row, row.live === true);
-    if (row.live === true) return pieces.flatMap((piece, index) => quietPiece(piece, index === pieces.length - 1));
+    if (!pieces) return quietPiece(row, row.live === true || row.turnEndKept === true);
+    if (row.live === true || row.turnEndKept === true)
+      return pieces.flatMap((piece, index) => quietPiece(piece, index === pieces.length - 1));
     return pieces.flatMap((piece) => quietPiece(piece, false));
   }
 
@@ -162,6 +163,31 @@ export const withoutQuietThoughts = thoughtShaper(false);
 /// reasoning stufff still shows up which is annoying"). Only a thought that may still stream stays,
 /// for the live line's "Thinking" and its heard clock; it goes once the turn moves past it.
 export const withoutThoughts = thoughtShaper(true);
+
+/// One copy per row object, so a kept row keeps its identity from pass to pass.
+const turnEndKeptCopies = new WeakMap<AcpmuxRow, AcpmuxRow>();
+
+/// `rows` with the rows in `keep` marked `turnEndKept`: an ended turn's rows draw as its live turn
+/// drew them (its thought, its footer's slot) until they are off screen (turnEndKeep.ts), so the end
+/// takes nothing out from under the reader. The kept rows are the last turns', near the end: the
+/// walk goes back from it.
+export function withTurnEndKept(rows: AcpmuxRow[], keep: ReadonlySet<string> | undefined): AcpmuxRow[] {
+  if (!keep || keep.size === 0) return rows;
+  let out: AcpmuxRow[] | undefined;
+  let left = keep.size;
+  for (let index = rows.length - 1; index >= 0 && left > 0; index -= 1) {
+    const row = rows[index]!;
+    if (!keep.has(row.id)) continue;
+    left -= 1;
+    let copy = turnEndKeptCopies.get(row);
+    if (!copy) {
+      copy = { ...row, turnEndKept: true };
+      turnEndKeptCopies.set(row, copy);
+    }
+    (out ??= rows.slice())[index] = copy;
+  }
+  return out ?? rows;
+}
 
 /// The rows a chat draws by whether its level shows thoughts (chatDetail.ts `detailParts`).
 export const shapeThoughts = (rows: AcpmuxRow[], live: boolean, thoughts: boolean): AcpmuxRow[] =>
