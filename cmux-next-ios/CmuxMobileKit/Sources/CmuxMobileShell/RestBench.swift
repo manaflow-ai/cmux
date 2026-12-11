@@ -152,6 +152,11 @@ enum RestBench {
             await rest(2)
             // The launch is over: its holds are in the stall log, and the log's pings stay out of the windows.
             PerfStallSampler.shared.stop()
+            // Lane N (never-worse table): which arm this launch ran in (the samples' `zero.fixes` gauge) and every
+            // stored switch the app sees.
+            var storedSwitches: [String: String] = [:]
+            for key in DevSwitches.storedKeys(in: .standard) { storedSwitches[key] = UserDefaults.standard.string(forKey: key) ?? "?" }
+            line(["phase": "arm", "zeroFixes": ZeroTrial.fixesOn(), "stored": storedSwitches])
             line(["phase": "start", "asked": asked, "ready": chat != nil, "fix": environment["CMUX_MOBILE_REST_FIX"] ?? "",
                   "workspaces": store.workspaces.count, "sinceLaunchMainMs": round2(cpuMs()), "counts": counts()])
             if let only {

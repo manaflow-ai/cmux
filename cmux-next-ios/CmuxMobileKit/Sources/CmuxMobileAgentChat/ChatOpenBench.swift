@@ -1,6 +1,7 @@
 // DEBUG and Demo builds only (compiled out of Release): what the main thread does while a chat opens.
 #if DEBUG && os(iOS)
 import CmuxMobileDesign
+import CmuxMobileModel
 import Darwin
 import Foundation
 import QuartzCore
@@ -100,6 +101,13 @@ public final class ChatOpenBench: NSObject {
         warm["done"] = ChatOpenWarmUp.isDone
         warm["waitedMs"] = Self.round((CACurrentMediaTime() - waitStart) * 1000)
         warm["composerOnce"] = ComposerSuggestionsLayout.measuresOnce
+        // Lane N (never-worse table): which arm this launch ran in, as the samples' `zero.fixes` gauge says it, and
+        // every stored switch the app sees.
+        warm["zeroFixes"] = ZeroTrial.fixesOn()
+        var stored: [String: String] = [:]
+        for key in DevSwitches.storedKeys(in: .standard) { stored[key] = UserDefaults.standard.string(forKey: key) ?? "?" }
+        warm["stored"] = stored
+        warm["systemReduceMotion"] = UIAccessibility.isReduceMotionEnabled
         // The launch, for a warm-up that must not slow it: each mark's wall ms since the process
         // started and the main thread's CPU ms by then.
         warm["launch"] = Dictionary(LaunchMarks.shared.marks.map { ($0.name, Self.round($0.ms)) }, uniquingKeysWith: { first, _ in first })
@@ -194,6 +202,7 @@ public final class ChatOpenBench: NSObject {
         var load = [Double](repeating: 0, count: 3)
         getloadavg(&load, 3)
         out["load"] = Self.round(load[0])
+        out["memMB"] = Self.round(Self.footprintMB())
         out["sampled"] = ChatFrameSampler.isEnabled
         out["frames"] = frames.count
         out["cpuMs"] = Self.round(frames.reduce(0) { $0 + $1.cpu })
@@ -256,6 +265,16 @@ public final class ChatOpenBench: NSObject {
     @objc private func keyboard(_ note: Notification) {
         guard measuring else { return }
         events.append("\(Int((CACurrentMediaTime() - windowStart) * 1000)) \(note.name == UIResponder.keyboardWillShowNotification ? "keyboardWillShow" : "keyboardWillHide")")
+    }
+
+    /// `phys_footprint`, in MB (what Xcode's memory gauge shows), at the end of a window.
+    private static func footprintMB() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        return result == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
     }
 
     // MARK: Output
