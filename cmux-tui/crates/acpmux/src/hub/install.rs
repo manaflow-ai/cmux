@@ -450,16 +450,25 @@ impl Hub {
     /// Keep the hot-path index in step with a session's status. The complete session map is
     /// intentionally retained so an explicit history/restore lookup can still load a closed chat.
     pub(crate) fn update_live_session_index(&self, session: &Session) {
+        let status = session.status();
         let mut live = self.live_session_ids.lock().unwrap_or_else(|e| e.into_inner());
-        if session.status() == SessionStatus::Closed {
+        let mut agents = self.agent_session_ids.lock().unwrap_or_else(|e| e.into_inner());
+        if status == SessionStatus::Closed {
             live.remove(&session.id);
         } else {
             live.insert(session.id.clone());
+        }
+        if matches!(status, SessionStatus::Ready | SessionStatus::Running | SessionStatus::Waiting)
+        {
+            agents.insert(session.id.clone());
+        } else {
+            agents.remove(&session.id);
         }
     }
 
     pub(crate) fn remove_live_session_index(&self, id: &str) {
         self.live_session_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+        self.agent_session_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
         // A purged session leaves the map; a replacement may take its id.
         self.chat_activity_cache.invalidate();
     }
