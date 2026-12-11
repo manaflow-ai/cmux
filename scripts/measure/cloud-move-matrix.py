@@ -34,6 +34,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 # Variables that make the CLI act as an agent session (or another app's copy); the person's shell has none of them.
@@ -153,6 +155,7 @@ class Cli:
         deadline = time.monotonic() + IDLE_PAUSE_S
         observed: dict = {}
         read_error = ""
+        touches: list = []  # each new last_active_at the list showed: what kept the machine awake, and when
         while deadline - time.monotonic() > 0:
             code, listed, text = self.bridge(["cloud", "machines", "list", "--json"], 60)
             rows = listed.get("machines") if isinstance(listed, dict) else None
@@ -165,6 +168,10 @@ class Cli:
                 observed = {"id": machine, "status": row.get("state"), "pause_reason": None,
                             "pause_policy": {"keep": row.get("keep"), "idle_pause_ms": row.get("idle_pause_ms")}}
                 read_error = ""
+                active = row.get("last_active_at")
+                if active and (not touches or touches[-1] != active):
+                    touches.append(active)
+                observed["last_active_at"] = touches[-12:]
                 if row.get("keep") is True:
                     return observed, "the moved chat's machine is kept: Cloud never pauses it for inactivity"
                 if row.get("pooled") is True:
@@ -175,7 +182,29 @@ class Cli:
                 if observed["status"] in ("failed", "deleted", "error"):
                     return observed, f"machine reached {observed['status']} before it paused for inactivity"
             time.sleep(max(0, min(IDLE_READ_S, deadline - time.monotonic())))
+        # Why it stayed up, from Cloud v2's own idle sweep (cmux-platform workers/cmux-cloud-v2/src/idlePause.ts
+        # `GET /v1/edge/idle`: idle time, the window in force, busy, and the platform's last hold reason). Run
+        # 48716557019 failed here with the machine "ready" and nothing else to go on.
+        observed["idle_sweep"] = self.idle_sweep_row(machine)
         return observed, f"no inactivity pause within {IDLE_PAUSE_S}s" + (f" ({read_error})" if read_error else "")
+
+    def idle_sweep_row(self, machine: str) -> dict:
+        if not self.cloud_url:
+            return {"read": "no Cloud v2 url"}
+        code, ans, text = self(["--json", "auth", "token"], 35)
+        token = ans.get("access_token") if isinstance(ans, dict) else None
+        if not token:
+            return {"read": f"no token (exit {code})"}
+        req = urllib.request.Request(self.cloud_url + "/v1/edge/idle", headers={"Authorization": f"Bearer {token}"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                body = json.loads(r.read().decode() or "{}")
+        except urllib.error.HTTPError as e:
+            return {"read": f"HTTP {e.code}"}
+        except (OSError, ValueError) as e:
+            return {"read": f"failed: {str(e)[:120]}"}
+        row = next((m for m in body.get("machines") or [] if isinstance(m, dict) and m.get("id") == machine), None)
+        return {"read": "ok", "default_idle_ms": body.get("defaultIdleMs"), "machine": row}
 
     def place(self, session: str) -> dict | None:
         got = socket_call(self.socket, "cloud.place.get", {"session": session}) if self.socket else None
@@ -442,7 +471,10 @@ class Scenario:
         observed, failure = self.cli.wait_for_idle_pause(machine)
         self.step("observe the machine pause for inactivity", not failure, round((time.monotonic() - t0) * 1000),
                   machine=machine, state=observed.get("status"), pause_reason=observed.get("pause_reason"),
-                  pause_policy=observed.get("pause_policy"), why=failure)
+                  pause_policy=observed.get("pause_policy"), last_active_at=observed.get("last_active_at"),
+                  # Why it stayed up (GET /v1/edge/idle: idle ms, window, busy, retry_at, the platform's last hold):
+                  # run 48778368226 read it and then dropped it here, so its row said only "ready".
+                  idle_sweep=observed.get("idle_sweep"), why=failure)
         return machine if not failure else None
 
     def send_on_cloud_thread(self, thread: str | None, prompt: str = PROMPT, *,
@@ -488,6 +520,11 @@ class Scenario:
         turn_ms = ans.get("turn_ms") if isinstance(ans.get("turn_ms"), dict) else {}
         first = turn_ms.get("first_output")
         reply = ans.get("reply") if isinstance(ans.get("reply"), str) else ""
+        if on == "here" and not isinstance(first, int) and code == 0 and reply:
+            # A chat here answers `--wait` at its turn's end with no turn_ms (agents/turn.rs; only Cloud's start-chat
+            # has one), so its first reply is the send's own time (run 48730878700: reply "ok" in 2.1 s, failed as
+            # "no turn_ms.first_output").
+            first = ms
         ok = code == 0 and isinstance(first, int) and (expect_reply is None or reply.strip() == expect_reply)
         problem = "no turn_ms.first_output" if not isinstance(first, int) else "unexpected reply"
         self.step(label or f"first reply {'on cloud' if on != 'here' else 'here'}", ok, ms, first_output_ms=first,

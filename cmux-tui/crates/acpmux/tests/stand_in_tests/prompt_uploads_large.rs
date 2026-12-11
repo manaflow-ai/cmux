@@ -6,7 +6,6 @@
 //! and checks the process's peak memory. Its own test binary, so the peak is this test's.
 #![cfg(target_os = "linux")]
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 #[path = "../support/app_ws.rs"]
