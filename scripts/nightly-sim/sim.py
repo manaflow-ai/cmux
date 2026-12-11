@@ -6,10 +6,11 @@ iterate without needing a true nightly run to deal with things?"
 
 A scenario (scenarios/*.json) names the runs (event, ref, head SHA, arrival minute, inputs), the published state (the
 nightly-next tag and release marker), how nightly-next moves over time, repository variables, the runner labels with
-a live runner, and which steps fail. For each run the simulator:
+a live runner or the controller's host capabilities, and which steps fail. For each run the simulator:
 - evaluates the workflow's concurrency group and each job's (cancel-in-progress, the one-pending rule, queue: max);
 - evaluates every job's `needs` and `if:` with GitHub's rules (success() over the whole needs chain, `.*` filters,
-  loose `==`), its runs-on labels against the live ones, and every step's `if:`, continue-on-error and outputs;
+  loose `==`), its workflow/job runs-on expressions against live labels or controller host capabilities, and every
+  step's `if:`, continue-on-error and outputs;
 - runs the real decide step (scripts/ci/nightly-steps/decide.cjs) through decide_harness.cjs, and the real
   "Leave the build slot" script, with gh, curl and the signer and notary tools stubbed (stubs/);
 - fails a step whose script is not in the tree with the shell's exit 127, as the runner would;
@@ -78,6 +79,16 @@ def load_scenario(path: Path) -> dict:
 
 
 # ---------------------------------------------------------------- world ----
+# No network: anything not stubbed fails fast, as an unreachable service does, and with no retry sleeps.
+# nightly_version.py retries a transit failure after 2, 5 and 10 s; decide reads the feed through it (cmux#79982),
+# so every simulated decide slept 17 s and nightly-sim ran 5 min instead of 10 s (runs 48722265488, 48722650397).
+NO_NETWORK = {"HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9",
+              "https_proxy": "http://127.0.0.1:9", "http_proxy": "http://127.0.0.1:9",
+              "NO_PROXY": "", "no_proxy": "",
+              "ALL_PROXY": "http://127.0.0.1:9", "all_proxy": "http://127.0.0.1:9",
+              "CMUX_NIGHTLY_FEED_RETRY_DELAYS": ""}
+
+
 class World:
     """What GitHub, the feed and the branches hold, over simulated minutes."""
 
@@ -155,7 +166,15 @@ class Sim:
                                  int(spec.get("run_id", base_id + i)), jobs={k: JobState(k) for k in self.jobs}))
         self.groups: dict[str, dict] = {}  # group -> {"holder": (run, job|None), "pending": [...]}
         self.missing = set(scenario.get("missing_files", []))
-        self.live_labels = scenario.get("runners", {}).get("labels")
+        runners = scenario.get("runners") or {}
+        self.live_labels = runners.get("labels") if isinstance(runners, dict) else None
+        # `runners.labels` is the original simulator schema.  Newer controller
+        # snapshots describe the hosts that can serve a label and the capacity
+        # each host can fit.  Keep the distinction between an omitted host list
+        # (all labels are live, as before) and an explicitly empty one (nothing
+        # can start).
+        self.runner_hosts = self._runner_hosts(scenario)
+        self.controller_labels = self._controller_key_labels(scenario)
 
     # --- graph
     @staticmethod
@@ -364,12 +383,12 @@ class Sim:
                 return True
             # runs-on
             labels = self._labels(run, name, job, ev)
-            if self.live_labels is not None and labels and not all(
-                    any(fnmatch.fnmatch(l, pat) for pat in self.live_labels) for l in labels):
+            route_reason = self._route_failure(run, name, job, ev, labels)
+            if route_reason:
                 js.state = "waiting"
-                js.why = f"queued: no live runner has label {labels} (scenario runners)"
+                js.why = route_reason
                 return True
-        if js.state == "waiting" and js.why.startswith("queued: no live runner"):
+        if js.state == "waiting" and js.why.startswith("queued:"):
             return False
         # job concurrency: one holder; one pending job per group (an older pending one is cancelled) unless queue: max
         conc = job.get("concurrency")
@@ -420,16 +439,160 @@ class Sim:
                 js.outputs.update(self._fill(run, over["outputs"]))
         return True
 
-    def _labels(self, run: Run, name: str, job: dict, ev) -> list[str]:
-        try:
-            value = expr.render(job.get("runs-on"), ev)
-        except expr.ExprError:
+    @staticmethod
+    def _label_list(value: Any) -> list[str]:
+        if value is None or isinstance(value, bool):
             return []
-        if isinstance(value, dict):
-            value = value.get("labels", [])
         if isinstance(value, str):
             return [value]
-        return [expr.to_string(v) for v in (value or [])]
+        if isinstance(value, dict):
+            value = value.get("labels", value.get("key_labels", []))
+        if isinstance(value, (list, tuple, set)):
+            return [expr.to_string(v) for v in value if expr.to_string(v)]
+        return [expr.to_string(value)] if expr.to_string(value) else []
+
+    @classmethod
+    def _controller_key_labels(cls, scenario: dict) -> list[str]:
+        runners = scenario.get("runners") if isinstance(scenario.get("runners"), dict) else {}
+        controller = scenario.get("controller") if isinstance(scenario.get("controller"), dict) else {}
+        candidates = (
+            scenario.get("controller_key_labels"),
+            scenario.get("key_labels"),
+            controller.get("key_labels"),
+            controller.get("keys"),
+            controller.get("labels"),
+            controller.get("key"),
+            runners.get("controller_key_labels"),
+            runners.get("key_labels"),
+            runners.get("controller"),
+        )
+        for candidate in candidates:
+            labels = cls._label_list(candidate)
+            if labels:
+                return labels
+            if isinstance(candidate, dict):
+                for value in candidate.values():
+                    labels = cls._label_list(value)
+                    if labels:
+                        return labels
+        return []
+
+    @classmethod
+    def _runner_hosts(cls, scenario: dict) -> list[dict] | None:
+        runners = scenario.get("runners")
+        source = None
+        if isinstance(runners, dict) and "hosts" in runners:
+            source = runners["hosts"]
+        elif "hosts" in scenario:
+            source = scenario["hosts"]
+        if source is None:
+            return None
+        if isinstance(source, dict):
+            items = []
+            for name, spec in source.items():
+                if isinstance(spec, dict):
+                    item = dict(spec)
+                else:
+                    item = {"served_labels": spec}
+                item.setdefault("name", name)
+                items.append(item)
+            source = items
+        if not isinstance(source, list):
+            return []
+        return [dict(host) for host in source if isinstance(host, dict)]
+
+    def _runs_on_value(self, run: Run, job: dict, ev) -> Any:
+        # A job-level value wins over the workflow default.  Both are rendered
+        # here so a top-level expression gets the same GitHub context as a job
+        # expression, including inputs and needs.
+        value = job["runs-on"] if "runs-on" in job else self.wf.get("runs-on")
+        try:
+            return expr.render(value, ev)
+        except expr.ExprError:
+            return None
+
+    def _labels(self, run: Run, name: str, job: dict, ev) -> list[str]:
+        value = self._runs_on_value(run, job, ev)
+        if isinstance(value, dict):
+            value = value.get("labels", value.get("key_labels", []))
+        labels = self._label_list(value)
+        return labels or list(self.controller_labels)
+
+    @staticmethod
+    def _vcpu_number(value: Any) -> float | None:
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, (int, float)):
+            return float(value)
+        if isinstance(value, str):
+            try:
+                return float(value.strip())
+            except ValueError:
+                return None
+        return None
+
+    def _required_vcpu(self, job: dict, rendered_runs_on: Any, labels: list[str]) -> float | None:
+        candidates = []
+        if isinstance(rendered_runs_on, dict):
+            candidates.extend(rendered_runs_on.get(k) for k in ("vcpu", "vcpus", "vcpu_required", "required_vcpu"))
+        candidates.extend(job.get(k) for k in ("vcpu", "vcpus", "vcpu_required", "required_vcpu"))
+        runners = self.sc.get("runners") if isinstance(self.sc.get("runners"), dict) else {}
+        candidates.extend(runners.get(k) for k in ("vcpu", "vcpus", "vcpu_required", "required_vcpu"))
+        for candidate in candidates:
+            number = self._vcpu_number(candidate)
+            if number is not None:
+                return number
+        found = []
+        for label in labels:
+            found.extend(float(m.group(1)) for m in re.finditer(r"(?:^|[-_])(\d+)vcpu(?:s)?(?:[-_]|$)", label,
+                                                                flags=re.IGNORECASE))
+        return max(found) if found else None
+
+    def _host_vcpu_fits(self, host: dict, required: float | None) -> bool:
+        fit = host.get("vcpu_fits")
+        if fit is None:
+            fit = host.get("vcpu", host.get("vcpus"))
+        if isinstance(fit, dict):
+            for key in ("fits", "fit", "ok", "available"):
+                if key in fit and isinstance(fit[key], bool):
+                    return fit[key]
+            for key in ("vcpu", "vcpus", "capacity", "max"):
+                if key in fit:
+                    fit = fit[key]
+                    break
+        if isinstance(fit, bool):
+            return fit
+        capacity = self._vcpu_number(fit)
+        if capacity is None:
+            return True
+        return required is None or capacity >= required
+
+    def _route_failure(self, run: Run, name: str, job: dict, ev, labels: list[str]) -> str | None:
+        if self.runner_hosts is not None:
+            rendered = self._runs_on_value(run, job, ev)
+            required = self._required_vcpu(job, rendered, labels)
+            label_missing = []
+            any_vcpu_fit = False
+            for host in self.runner_hosts:
+                served = self._label_list(host.get("served_labels", host.get("labels", [])))
+                missing = [label for label in labels if not any(
+                    label == value or fnmatch.fnmatch(label, value) for value in served)]
+                if missing:
+                    label_missing.extend(missing)
+                    continue
+                if self._host_vcpu_fits(host, required):
+                    return None
+                any_vcpu_fit = True
+            if labels and label_missing and not any_vcpu_fit:
+                missing = sorted(set(label_missing))
+                return f"queued: no live runner serves label(s) {missing} (scenario hosts served_labels)"
+            if required is not None:
+                return f"queued: no live runner fits requested vCPU {required:g} (scenario hosts vcpu_fits)"
+            return f"queued: no live runner serves labels {labels} (scenario hosts served_labels)"
+        if self.live_labels is not None and labels and not all(
+                any(fnmatch.fnmatch(l, pat) for pat in self.live_labels) for l in labels):
+            return f"queued: no live runner has label {labels} (scenario runners)"
+        return None
 
     def _after_job(self, run: Run, js: JobState, t: float) -> None:
         if js.name in PUBLISHERS and published(js):
@@ -609,6 +772,7 @@ class Sim:
                 env[k] = ""
         env["JOB_END_EPOCH"] = str(int(__import__("time").time()) + 3000)
         env.setdefault("NIGHTLY_NEXT_FEED_BASE", "https://example.invalid/nightly-next")
+        env.update(NO_NETWORK)
         return env
 
     def drive_decide(self, run: Run, step: dict, ev):
@@ -663,9 +827,7 @@ class Sim:
                    # The world is one snapshot per step: no minute passes inside it, so a step's own wait for another
                    # run (resolve-leave-build-slot.sh's same-commit owner) reads it once and ends at its bound.
                    "SAME_SHA_WAIT_MINUTES": "0", "SAME_SHA_POLL_SECONDS": "0",
-                   # No network: anything not stubbed fails fast, as an unreachable service does.
-                   "HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9",
-                   "https_proxy": "http://127.0.0.1:9", "http_proxy": "http://127.0.0.1:9"}
+                   **NO_NETWORK}
             if name == "nightly-next-one":
                 env["IN_SLOT"] = "1"
                 env.setdefault("BUILD_SHA", run.jobs["resolve-nightly-cmux-tui-client"].outputs.get("build_sha", ""))
@@ -957,9 +1119,51 @@ _INVOKE = re.compile(
 )
 
 
+def _in_comment_or_quotes(line: str, pos: int) -> bool:
+    """Whether index pos on a shell line is inside a # comment or quoted text (outside $(...) substitutions)."""
+    in_single = False
+    in_double = False
+    # Each entry tracks (saved_in_double, nested_paren_depth) for an active $(...) substitution.
+    subst_stack: list[list[int]] = []
+    i = 0
+    while i < pos:
+        ch = line[i]
+        if ch == "\\" and not in_single:
+            i += 2
+            continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == "$" and not in_single and line[i : i + 2] == "$(":
+            subst_stack.append([1 if in_double else 0, 0])
+            in_double = False
+            i += 2
+            continue
+        elif ch == "(" and not in_single and not in_double and subst_stack:
+            subst_stack[-1][1] += 1
+        elif ch == ")" and not in_single and not in_double and subst_stack:
+            if subst_stack[-1][1] > 0:
+                subst_stack[-1][1] -= 1
+            else:
+                in_double = bool(subst_stack.pop()[0])
+        elif ch == "#" and not in_single and not in_double:
+            if i == 0 or line[i - 1] in " \t;&|(":
+                return True
+        i += 1
+    return in_single or in_double
+
+
 def scripts_invoked(text: str):
-    """(path, exit code when missing, guarded) for each script a run: block starts."""
+    """(path, exit code when missing, guarded) for each script a run: block starts. A shell comment line
+    starts nothing (a `# ... scripts/x.sh makes one` note is prose)."""
+    text = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
     for m in _INVOKE.finditer(text):
+        line_start = text.rfind("\n", 0, m.start(2)) + 1
+        line_end = text.find("\n", m.start(2))
+        line = text[line_start:] if line_end == -1 else text[line_start:line_end]
+        if _in_comment_or_quotes(line, m.start(2) - line_start):
+            continue
         interp, path = m.group(1), m.group(2).strip('"')
         if not interp and not path.startswith("./") and not path.startswith("$"):
             # `scripts/x.sh` at command position runs it; anything else (an argument) is not a start.
@@ -1050,7 +1254,8 @@ def render_text(result: dict, verbose: bool = False) -> str:
         lines.append(f"run {r['id']} {r['event']} {r['sha']} -> {r['conclusion']}, "
                      f"{'PUBLISHED' if r['published'] else 'no publish'}  [group {r['group']}]")
         ran = [n for n, j in r["jobs"].items() if j["state"] not in ("skipped",)]
-        lines.append(f"  ran/other: {', '.join(f'{n}={r['jobs'][n]['state']}' for n in ran)}")
+        ran_text = ", ".join(f"{n}={r['jobs'][n]['state']}" for n in ran)
+        lines.append(f"  ran/other: {ran_text}")
         if verbose:
             for n, j in r["jobs"].items():
                 if j["state"] == "skipped":
@@ -1073,7 +1278,6 @@ def main(argv=None) -> int:
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("--no-expect", action="store_true", help="report only; do not check the scenario's expect")
     args = ap.parse_args(argv)
-    wf = load_yaml(args.workflow)
     paths = [Path(p) for p in args.scenarios] or sorted(p for p in SCENARIOS.glob("*.json")
                                                          if not p.name.startswith("_"))
     failures = 0
@@ -1081,6 +1285,10 @@ def main(argv=None) -> int:
 
     def run_one(path):
         sc = load_scenario(path)
+        workflow = Path(sc["workflow"]) if sc.get("workflow") else args.workflow
+        if sc.get("workflow") and not workflow.is_absolute():
+            workflow = path.parent / workflow
+        wf = load_yaml(workflow)
         sim = Sim(wf, sc, args.root.resolve())
         sim.simulate()
         result = sim.report()
