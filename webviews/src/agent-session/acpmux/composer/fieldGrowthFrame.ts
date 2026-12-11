@@ -13,6 +13,11 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
   let dirty = false;
   let stopped = false;
   let generation = 0;
+  // ResizeObserver callbacks run before paint. Cross the next frame first, then run the
+  // post-frame task so WebKit's MessageChannel fallback cannot execute in the growth frame.
+  const afterPaint = (done: () => void) => {
+    requestAnimationFrame(() => afterFrame(done));
+  };
   const flush = () => {
     scheduled = false;
     const growth = pending;
@@ -26,7 +31,7 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
       if (!stopped) {
         releaseScheduled = true;
         const releaseGeneration = ++generation;
-        afterFrame(() => {
+        afterPaint(() => {
           if (stopped || !releaseScheduled || releaseGeneration !== generation) return;
           releaseScheduled = false;
           if (!dirty) return;
@@ -45,7 +50,7 @@ export function deferFieldGrowth(run: (growth: Growth) => void, resized: () => v
       const scheduleGeneration = ++generation;
       // ResizeObserver runs before paint. The transcript's room/render work belongs after that
       // paint, so a key's growth frame can show the composer's own motion without waiting on it.
-      afterFrame(() => {
+      afterPaint(() => {
         if (stopped || !scheduled || scheduleGeneration !== generation) return;
         flush();
       });
