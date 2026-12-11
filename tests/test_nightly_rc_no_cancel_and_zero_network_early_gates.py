@@ -165,6 +165,14 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertEqual((ws / "scripts/ci/tool.py").read_text(), "from-host\n")
 
+            # A malformed explicit pin must behave like the later network-capable
+            # overlay: use the in-tree scripts, never the unpinned host install.
+            proc, ws = run_local({"CMUX_INFRA_LOCAL_DIR": str(host), "CI_INFRA_PIN": "bad-pin"}, "invalid-pin")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual((ws / "scripts/ci/tool.py").read_text(), "in-tree\n")
+            self.assertIn("CI_INFRA_PIN is not a full commit sha", proc.stdout)
+            self.assertFalse((tmp / "env-invalid-pin").exists())
+
             # 3. Local tool-cache -> overlays locally with zero network.
             tc = tmp / "tc-warm"
             entry = tc / "cmux-ci-infra" / SHA_A
@@ -175,6 +183,18 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
             proc, ws = run_local({"RUNNER_TOOL_CACHE": str(tc)}, "cache")
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertEqual((ws / "scripts/ci/tool.py").read_text(), "from-cache\n")
+
+            # A valid pin takes its exact cache key even with a host install present.
+            proc, ws = run_local({"RUNNER_TOOL_CACHE": str(tc), "CMUX_INFRA_LOCAL_DIR": str(host),
+                                  "CI_INFRA_PIN": SHA_A}, "pinned-cache")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual((ws / "scripts/ci/tool.py").read_text(), "from-cache\n")
+
+            # An unavailable valid pin must not silently select the unpinned host/cache.
+            proc, ws = run_local({"RUNNER_TOOL_CACHE": str(tc), "CMUX_INFRA_LOCAL_DIR": str(host),
+                                  "CI_INFRA_PIN": "e" * 40}, "missing-pin")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertEqual((ws / "scripts/ci/tool.py").read_text(), "in-tree\n")
 
             # 4. Local git mirror -> archives locally with zero network.
             mirror_root = tmp / "mirror-dir"
@@ -207,6 +227,7 @@ class RcNoCancelAndRedundantOnlyGuard(unittest.TestCase):
         self.assertIn("steps.rc-redundant.outputs.redundant != 'true'", decide["outputs"]["should_build"])
         step = next(s for s in decide["steps"] if s.get("id") == "rc-redundant")
         self.assertTrue(step.get("continue-on-error"))
+        self.assertEqual(step["run"], "bash -e scripts/nightly/rc-redundant-run.sh")
         self.assertIn("startsWith(github.ref, 'refs/heads/rc/')", step["if"])
         self.assertIn("!startsWith(github.ref, 'refs/heads/rc/dry/')", step["if"])
 
@@ -234,7 +255,7 @@ class RcNoCancelAndRedundantOnlyGuard(unittest.TestCase):
                     "HEAD_SHA": SHA_A,
                     "GITHUB_OUTPUT": str(out_file),
                 }
-                proc = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
+                proc = subprocess.run(["bash", "-ec", step["run"]], cwd=ROOT, env=env, capture_output=True, text=True)
                 out_text = out_file.read_text() if out_file.exists() else ""
                 return proc.returncode, proc.stdout + proc.stderr, out_text
 
