@@ -2618,6 +2618,13 @@
         }
       },
       "release-manual-nightly-next-source": {
+        "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {
+          "nightly_only": "authenticates the Nightly job's trusted checkout"
+        },
+        "Read the admission scripts from the host's git mirror": {
+          "plumbing": true,
+          "note": "reads the admission scripts from the host's git mirror (continue-on-error; the sparse actions/checkout step after it is the fallback); no check of its own"
+        },
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {
           "plumbing": true,
           "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"
