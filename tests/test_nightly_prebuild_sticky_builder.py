@@ -24,7 +24,9 @@ class PrebuildTakesThePick(unittest.TestCase):
     def test_prebuild_runs_on_reads_the_pick_then_the_pool(self) -> None:
         job = jobs()["nightly-next-prebuild"]
         self.assertIn("pick-nightly-build-runner", job["needs"])
-        self.assertEqual(job["runs-on"], "${{ needs.pick-nightly-build-runner.outputs.prebuild || " + POOL_TAIL)
+        # an rc-dry branch on manaflow-ai keeps mac-std (feat-cmux-next's rc-dry route); every other run takes the pick
+        rc_dry = "startsWith(github.ref, 'refs/heads/rc-dry/') && github.repository_owner == 'manaflow-ai' && 'mac-std' || "
+        self.assertEqual(job["runs-on"], "${{ " + rc_dry + "needs.pick-nightly-build-runner.outputs.prebuild || " + POOL_TAIL)
 
     def test_the_pick_runs_on_a_one_job_nightly_while_the_prebuild_is_on(self) -> None:
         pick = jobs()["pick-nightly-build-runner"]
