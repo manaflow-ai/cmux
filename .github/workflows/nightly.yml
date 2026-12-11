@@ -6855,7 +6855,19 @@ jobs:
           VARIANTS: ${{ needs.decide.outputs.variants }}
           APP_NAME: ${{ needs.decide.outputs.app_name }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" paths
-      - *x55
+      # The parse reads no build output: it runs beside the compile and is joined before the first signing secret.
+      - name: Start the bash 3.2 parse of the signing and notarize scripts
+        if: ${{ !env.LEFT_SLOT }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          checker=scripts/ci/check-bash32-parse.sh
+          workflow="$PWD/.github/workflows/nightly.yml"
+          if [ -d .nightly-signing-control ]; then
+            checker=.nightly-signing-control/$checker
+            workflow="$PWD/.nightly-signing-control/.github/workflows/nightly.yml"
+          fi
+          CMUX_PARSE_ROOT="$PWD" python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" bash32-parse -- "$checker" "$workflow"
       - *x10
       - *select-xcode-sdk-unless-resumed
       - *x11
@@ -7069,6 +7081,9 @@ jobs:
         id: webview-checks
         continue-on-error: ${{ vars.NIGHTLY_COMPONENT_GATES != 'block' }}
         run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" webview-checks
+      - name: Parse signing and notarize scripts with /bin/bash 3.2
+        if: ${{ !env.LEFT_SLOT }}
+        run: python3 scripts/ci/background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" bash32-parse
       - name: Hand a type error with no machine fix to fixit-handoff
         id: fixit-nofix
         if: ${{ !cancelled() && steps.webview-checks.outcome == 'failure' }}
