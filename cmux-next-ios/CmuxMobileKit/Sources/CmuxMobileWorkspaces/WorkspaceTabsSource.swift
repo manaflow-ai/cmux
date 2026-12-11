@@ -296,6 +296,14 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// branch, and its screens for the cards' screen chips): observed, and written only when it changes, so a card re-runs
     /// when its workspace is replaced, not on every Mac publish.
     private var workspaceIdentity: WorkspaceIdentity?
+    /// The workspace's panes as of the last `refreshTabs()`: observed, and written only when they
+    /// change (and only with `devswitch.workspaces.pageReads` at `listed`, which reads them here).
+    private var listedLayout: WorkspaceLayout?
+    /// The listed panes, for the tabs screen's strip (`layout`).
+    var listedLayoutNow: WorkspaceLayout? {
+        flushStale()
+        return listedLayout
+    }
     /// The listed workspace, for page, card and accessory bodies.
     var listedWorkspace: Workspace? {
         flushStale()
@@ -393,6 +401,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         }
         let workspace = holdSelectedTab(in: withNewTabsNow(published), linked: linked)
         workspaceSnapshot = workspace
+        if Self.readsListed, listedLayout != workspace?.layout { listedLayout = workspace?.layout }
         let identity = workspace.map { WorkspaceIdentity(macID: $0.macID, title: $0.title, directory: $0.directory, branch: $0.branch,
                                                          screens: $0.screens) }
         if workspaceIdentity != identity { workspaceIdentity = identity }
