@@ -124,7 +124,9 @@ bound=()
 if [[ -n "${CI_STEP_DEADLINE:-}" ]]; then
   left=$(( CI_STEP_DEADLINE - $(date +%s) - ${NEW_RED_ONLY_MARGIN_S:-30} ))
   (( left >= 10 )) || base_unknown "had no time left in the step (${left} s)"
-  command -v timeout >/dev/null 2>&1 && bound=(timeout -k 5 "$left")
+  # scripts/ci/timeout.sh, not a bare `timeout` (none on a Mac; cmux's CiScriptsCallPortableTimeout guard).
+  here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+  [[ -f "$here/timeout.sh" ]] && bound=(bash "$here/timeout.sh" --kill-after=5 "$left")
 fi
 ( cd "$tree" && CMUX_GUARDS_HEAD_SHA="$head" CMUX_NEW_RED_ONLY_HEAD_OUT="$out" ${bound[@]+"${bound[@]}"} "$@" ) 2>&1 | tee "$base_out"
 base_rc=${PIPESTATUS[0]}
