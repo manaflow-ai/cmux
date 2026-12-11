@@ -8,6 +8,18 @@ public enum PhoneDriverWire {
     public static let port: UInt16 = 47_391
     /// Replies larger than this are refused (a screenshot of the biggest display is about 6 MB).
     static let maxFrame = 64 << 20
+    /// How long the Mac waits for the runner's reply to one request before it gives up on the runner. Every
+    /// request the runner serves answers in well under a second; typing and gestures add their own length.
+    public static let replyTimeout: TimeInterval = 15
+
+    /// The reply timeout for `request`: `base`, plus a gesture's duration, plus a tenth of a second for each
+    /// character typed or key repeated (the runner types about 60 a second).
+    public static func timeout(for request: [String: Any], base: TimeInterval = replyTimeout) -> TimeInterval {
+        var seconds = base + (request["seconds"] as? Double ?? 0) + (request["hold"] as? Double ?? 0)
+        if let text = request["text"] as? String { seconds += Double(text.count) / 10 }
+        if let count = request["repeat"] as? Int { seconds += Double(count) / 10 }
+        return seconds
+    }
 
     public static func frame(_ request: [String: Any]) throws -> Data {
         let json = try JSONSerialization.data(withJSONObject: request, options: [.sortedKeys])

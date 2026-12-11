@@ -76,10 +76,11 @@ public final class PhoneSocket: Sendable {
         return PhoneSocket(fd: fd)
     }
 
-    /// Reads fail with ETIMEDOUT when nothing arrives for `seconds`.
+    /// Reads and writes fail with ETIMEDOUT when nothing moves for `seconds`.
     public func setReceiveTimeout(_ seconds: TimeInterval) {
         var value = timeval(tv_sec: Int(seconds), tv_usec: Int32((seconds - Double(Int(seconds))) * 1_000_000))
         setsockopt(currentFD(), SOL_SOCKET, SO_RCVTIMEO, &value, socklen_t(MemoryLayout<timeval>.size))
+        setsockopt(currentFD(), SOL_SOCKET, SO_SNDTIMEO, &value, socklen_t(MemoryLayout<timeval>.size))
     }
 
     public func write(_ data: Data) throws {
@@ -90,6 +91,7 @@ public final class PhoneSocket: Sendable {
             while sent < buffer.count {
                 let n = blockingWrite(fd, base + sent, buffer.count - sent)
                 if n < 0, errno == EINTR { continue }
+                if n < 0, errno == EAGAIN { throw POSIXError(.ETIMEDOUT) }
                 guard n > 0 else { throw POSIXError(.init(rawValue: errno) ?? .EPIPE) }
                 sent += n
             }

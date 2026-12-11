@@ -61,6 +61,8 @@ public enum PhoneError: Error, Sendable, Hashable, CustomStringConvertible {
     case unreadable(what: String)
     /// A real iPhone's driver was asked for by name and is not set up for that phone.
     case driverNotReady(kind: IPhoneDriverKind, why: IPhoneDriverReadiness)
+    /// The phone took a request and did not answer it in time.
+    case timedOut(what: String)
 
     public var description: String {
         switch self {
@@ -79,6 +81,7 @@ public enum PhoneError: Error, Sendable, Hashable, CustomStringConvertible {
         case .driverNotReady(let kind, .needsSetup(let step)): "the \(kind.rawValue) driver needs setup: \(step)"
         case .driverNotReady(let kind, .unavailable(let why)): "the \(kind.rawValue) driver is unavailable: \(why)"
         case .driverNotReady(let kind, .ready): "the \(kind.rawValue) driver is not ready"
+        case .timedOut(let what): "the iPhone stopped answering (\(what))"
         }
     }
 }

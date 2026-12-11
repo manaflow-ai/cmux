@@ -197,6 +197,45 @@ import Testing
         #expect(taps.count == 1 && taps.first?["x"] as? Double == 10)
     }
 
+    /// A runner that takes a request and never answers (XCTest stuck on an event) fails the call in time with a
+    /// short error, is ended, and the next call starts a fresh runner instead of waiting on the stuck one.
+    @Test(.timeLimit(.minutes(1))) func aRunnerThatNeverAnswersTimesOutAndIsReplaced() async throws {
+        let runner = try FakeRunner(token: nil)
+        defer { runner.stop() }
+        let devicectl = FakePhoneRunner()
+        devicectl.answer(["devicectl", "device", "info", "details"], PhoneCommandResult(status: 0, stdout: Data("""
+        {"result": {"connectionProperties": {"pairingState": "paired", "tunnelState": "connected", "tunnelIPAddress": "127.0.0.1",
+          "transportType": "wired"}, "deviceProperties": {"developerModeStatus": "enabled"}}}
+        """.utf8)))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("drv-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let xctestrun = folder.appendingPathComponent("R.xctestrun")
+        try PropertyListSerialization.data(fromPropertyList: ["TestConfigurations": [["TestTargets": [[String: Any]()]]]], format: .xml, options: 0)
+            .write(to: xctestrun)
+        let driver = XCTestIPhoneDriver(runner: devicectl, usbmux: UsbmuxClient(socketPath: "/nonexistent/usbmuxd"),
+                                        build: { XCTestRunnerBuild(xctestrun: xctestrun) }, port: runner.port, replyTimeout: 0.5)
+        _ = try await driver.screenPoints("PHONE")
+        let clock = ContinuousClock()
+        let began = clock.now
+        await #expect(throws: PhoneError.timedOut(what: "button")) {
+            try await driver.send(.button(.home), to: "PHONE")
+        }
+        #expect(clock.now - began < .seconds(5))
+        #expect(devicectl.started.count == 1)
+        // The stuck runner was ended; the next call starts another and is answered.
+        #expect(try await driver.screenPoints("PHONE") == PhonePoint(x: 402, y: 874))
+        #expect(devicectl.started.count == 2)
+    }
+
+    @Test func replyTimeoutsGrowWithTypingAndGestures() {
+        #expect(PhoneDriverWire.timeout(for: ["cmd": "tap"]) == PhoneDriverWire.replyTimeout)
+        #expect(PhoneDriverWire.timeout(for: ["cmd": "type", "text": String(repeating: "a", count: 300)], base: 15) == 45)
+        #expect(PhoneDriverWire.timeout(for: PhoneDriverWire.drag(from: PhonePoint(x: 0, y: 0), to: PhonePoint(x: 1, y: 1),
+                                                                  seconds: 2, hold: 1), base: 15) == 18)
+        #expect(PhoneDriverWire.timeout(for: PhoneDriverWire.key("delete", repeat: 20), base: 15) == 17)
+    }
+
     @Test func readinessNamesTheSetupStepBeforeAnythingStarts() async throws {
         let devicectl = FakePhoneRunner()
         devicectl.answer(["devicectl"], PhoneCommandResult(status: 0, stdout: Data("""
@@ -324,6 +363,11 @@ final class FakeRunner: @unchecked Sendable {
             guard let body = FakeUnixServer.readExactly(client, length),
                   let request = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return }
             lock.lock(); seen.append(request); lock.unlock()
+            // A stuck runner: holds the request and answers nothing until the Mac hangs up.
+            if request["cmd"] as? String == "button", request["button"] as? String == "home" {
+                _ = FakeUnixServer.readExactly(client, 1)
+                return
+            }
             let reply: [String: Any] = switch request["cmd"] as? String {
             case "hello": ["ok": request["token"] is String]
             case "size": ["ok": true, "width": 402, "height": 874]

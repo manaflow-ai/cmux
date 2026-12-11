@@ -24,6 +24,7 @@ public final class XCTestIPhoneDriver: IPhoneDeviceDriver {
     private let usbmux: UsbmuxClient
     private let build: @Sendable () -> XCTestRunnerBuild
     private let port: UInt16
+    private let replyTimeout: TimeInterval
     private let sessions = XCTestSessions()
     private let work = BackgroundWork(label: "com.cmuxterm.next.phone.xctest")
 
@@ -31,12 +32,16 @@ public final class XCTestIPhoneDriver: IPhoneDeviceDriver {
     ///   - runner: runs `xcrun devicectl` and `xcrun xcodebuild` (with the app's Xcode as `DEVELOPER_DIR`).
     ///   - build: where the signed runner build is (``XCTestRunnerBuild/installed(environment:home:)``).
     ///   - port: the runner's port on the phone.
+    ///   - replyTimeout: how long one request waits for its reply (``PhoneDriverWire/timeout(for:base:)`` adds
+    ///     typing and gesture time). Starting the runner has its own, longer limit.
     public init(runner: any PhoneCommandRunning, usbmux: UsbmuxClient = UsbmuxClient(),
-                build: @escaping @Sendable () -> XCTestRunnerBuild = { .installed() }, port: UInt16 = PhoneDriverWire.port) {
+                build: @escaping @Sendable () -> XCTestRunnerBuild = { .installed() }, port: UInt16 = PhoneDriverWire.port,
+                replyTimeout: TimeInterval = PhoneDriverWire.replyTimeout) {
         self.runner = runner
         self.usbmux = usbmux
         self.build = build
         self.port = port
+        self.replyTimeout = replyTimeout
     }
 
     // MARK: IPhoneDeviceDriver
@@ -52,7 +57,7 @@ public final class XCTestIPhoneDriver: IPhoneDeviceDriver {
     }
 
     public func screenshot(_ udid: String, to file: URL) async throws {
-        let reply = try await call(udid, ["cmd": "screenshot", "format": "png"], timeout: 20)
+        let reply = try await call(udid, ["cmd": "screenshot", "format": "png"])
         let points = try await screenPoints(udid)
         let png = reply.payload
         try await work.run(.userVisible, mayBlock: .files) {
@@ -61,7 +66,7 @@ public final class XCTestIPhoneDriver: IPhoneDeviceDriver {
     }
 
     public func screenPoints(_ udid: String) async throws -> PhonePoint {
-        let fields = try await call(udid, ["cmd": "size"], timeout: 10).fields
+        let fields = try await call(udid, ["cmd": "size"]).fields
         guard let width = (fields["width"] as? NSNumber)?.doubleValue, let height = (fields["height"] as? NSNumber)?.doubleValue else {
             throw PhoneError.unreadable(what: "the iPhone's screen size")
         }
@@ -76,7 +81,7 @@ public final class XCTestIPhoneDriver: IPhoneDeviceDriver {
     }
 
     public func accessibilityTree(_ udid: String) async throws -> PhoneElement {
-        let fields = try await call(udid, ["cmd": "tree"], timeout: 30).fields
+        let fields = try await call(udid, ["cmd": "tree"]).fields
         guard let root = fields["root"] as? [String: Any] else { throw PhoneError.unreadable(what: "the iPhone's screen elements") }
         return PhoneDriverWire.element(root)
     }
@@ -85,8 +90,7 @@ public final class XCTestIPhoneDriver: IPhoneDeviceDriver {
 
     /// Sends one runner request built by ``PhoneDriverWire`` (double tap, long press, drag, key).
     public func perform(_ request: [String: Any], on udid: String) async throws {
-        let seconds = (request["seconds"] as? Double ?? 0) + (request["hold"] as? Double ?? 0)
-        _ = try await call(udid, request, timeout: 30 + seconds)
+        _ = try await call(udid, request)
     }
 
     /// Starts the runner on `udid` now (it otherwise starts on first use). Returns how long it took.
@@ -110,20 +114,33 @@ public final class XCTestIPhoneDriver: IPhoneDeviceDriver {
 
     // MARK: sessions
 
-    private func call(_ udid: String, _ request: [String: Any], timeout: TimeInterval) async throws -> PhoneDriverReply {
+    /// One request and its reply. Waiting for the reply is bounded (``PhoneDriverWire/timeout(for:base:)``); a runner
+    /// that took the request and never answered (XCTest stuck synthesizing an event) is ended, so the call fails
+    /// with ``PhoneError/timedOut(what:)`` and the next one starts a fresh runner.
+    private func call(_ udid: String, _ request: [String: Any]) async throws -> PhoneDriverReply {
         let frame = try PhoneDriverWire.frame(request)
+        let timeout = PhoneDriverWire.timeout(for: request, base: replyTimeout)
         let session = try await session(udid)
         do {
             return try await exchange(session, frame, timeout: timeout)
         } catch let error as PhoneDriverError {
             throw error
+        } catch PhoneError.timedOut {
+            await end(udid, session)
+            throw PhoneError.timedOut(what: request["cmd"] as? String ?? "request")
         } catch {
             // Not even a fresh connection reached the runner (cable out, XCTest ended the test): start it again.
-            await sessions.drop(udid, session)
-            await session.closeAll()
+            await end(udid, session)
             let fresh = try await self.session(udid)
             return try await exchange(fresh, frame, timeout: timeout)
         }
+    }
+
+    /// Forgets `session` and ends its runner, so a new one does not start beside it.
+    private func end(_ udid: String, _ session: XCTestSession) async {
+        await sessions.drop(udid, session)
+        await session.closeAll()
+        await session.process?.interrupt()
     }
 
     /// One request and its reply on one of `session`'s connections: an idle one when there is one, else a new one.
@@ -132,7 +149,7 @@ public final class XCTestIPhoneDriver: IPhoneDeviceDriver {
         let reused = await session.take()
         do {
             return try await exchange(session, frame, timeout: timeout, on: reused)
-        } catch where reused != nil && !(error is PhoneDriverError) {
+        } catch where reused != nil && !(error is PhoneDriverError) && !(error is PhoneError) {
             return try await exchange(session, frame, timeout: timeout, on: nil)
         }
     }
@@ -155,8 +172,12 @@ public final class XCTestIPhoneDriver: IPhoneDeviceDriver {
 
     private static func roundTrip(_ socket: PhoneSocket, _ frame: Data, timeout: TimeInterval) throws -> PhoneDriverReply {
         socket.setReceiveTimeout(timeout)
-        try socket.write(frame)
-        return try PhoneDriverWire.readReply(socket)
+        do {
+            try socket.write(frame)
+            return try PhoneDriverWire.readReply(socket)
+        } catch let error as POSIXError where error.code == .ETIMEDOUT {
+            throw PhoneError.timedOut(what: "request")
+        }
     }
 
     private func session(_ udid: String) async throws -> XCTestSession {
