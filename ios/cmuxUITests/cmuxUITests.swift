@@ -12844,8 +12844,18 @@ extension cmuxUITests {
 
         // The detail bar's destination chevron exists only while the sidebar is hidden.
         let destinations = app.descendants(matching: .any)["MobileDetailSidebarDestinations"].firstMatch
+        var hidSidebar = false
         if !destinations.exists {
             app.buttons["MobileSplitSidebarToggle"].firstMatch.tap()
+            hidSidebar = true
+        }
+        // Hiding the sidebar is remembered across launches; show it again so
+        // later tests start from the default layout.
+        defer {
+            if hidSidebar {
+                app.buttons["MobileSplitSidebarToggle"].firstMatch.tap()
+                _ = destinations.waitForNonExistence(timeout: 4)
+            }
         }
         XCTAssertTrue(destinations.waitForExistence(timeout: 8))
         let toggle = app.buttons["MobileSplitSidebarToggle"].firstMatch
