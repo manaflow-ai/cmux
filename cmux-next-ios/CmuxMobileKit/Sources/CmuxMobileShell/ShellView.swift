@@ -246,7 +246,19 @@ struct ShellView: View {
             MockStripMac.start(shell.store, creation: shell.mockCreation)
             #endif
             // `devswitch.chat.openWarm` (off by default): what the first chat open would pay for, made ready now.
-            ChatOpenWarmUp.start(more: { WorkspaceOpenWarm.types() }, screen: { WorkspaceOpenWarm.screen() })
+            ChatOpenWarmUp.start(more: { WorkspaceOpenWarm.types() }, screen: { WorkspaceOpenWarm.screen() }, place: { [weak shell = shell] in
+                guard let shell, shell.tab == .workspaces else { return .other }
+                return shell.workspacesPath.isEmpty ? .list : .workspace
+            })
+            // `devswitch.shell.backRoute` `direct`: the tab bar shows with the pop (`ShellModel.workspacesLeaving`).
+            WorkspaceLeave.willPop = { [weak shell = shell] in
+                guard let shell else { return }
+                shell.workspacesLeaving = true
+                // The stack writes its path when the pop lands; a pop that never did must not leave the bar up.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak shell] in
+                    MainActor.assumeIsolated { if shell?.workspacesLeaving == true { shell?.workspacesLeaving = false } }
+                }
+            }
             if options.sidebarOpen { shell.sidebar.open() }
             #if DEBUG
             if let demo = options.demo { await DemoDriver(shell: shell).run(demo) }

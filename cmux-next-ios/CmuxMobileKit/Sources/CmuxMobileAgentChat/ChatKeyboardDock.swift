@@ -2565,6 +2565,37 @@ private final class DockPanDelegate: NSObject, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
 
+// MARK: Kept after Back (`devswitch.chat.reopenKeep`, `ChatReopenKeep`)
+
+extension ChatTranscriptController {
+    var keptSurface: AgentChatSurface { surface }
+
+    func keptShows(_ store: AgentChatStore) -> Bool { shownIdentity == ObjectIdentifier(store) }
+
+    /// The page that was on screen in a workspace tab, landed, with nothing open on it and no
+    /// finger on its list.
+    var keptCanRest: Bool {
+        placement == .external && isViewLoaded && positionedInitially && surface.keepKey != nil && !surface.pageOffScreen
+            && surface.isPlainForKeep && !list.collectionView.isTracking && !list.collectionView.isDecelerating
+    }
+
+    /// Ends what was moving and cuts what pointed at the popped screen; the list then does
+    /// nothing until the page is shown again (`AgentChatSurface.pageOffScreen`).
+    func restForKeep() {
+        endFoldHold(force: true)
+        stopChase()
+        heldRoomRelease?.cancel()
+        heldRoomRelease = nil
+        onUserScroll = nil
+        surface.composerFocused = false
+        surface.onHeldChange = nil
+        surface.zoomCardScale = nil
+        surface.onTextChange = nil
+        surface.tabActions = nil
+        surface.pageOffScreen = true
+    }
+}
+
 /// SwiftUI wrapper for `ChatTranscriptController`.
 struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
     let placement: ChatDockPlacement
@@ -2587,7 +2618,10 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> ChatTranscriptController {
         let openMark = ChatOpenTrace.mark()
         defer { ChatOpenTrace.end("rep.make", openMark) }
-        let controller = ChatTranscriptController(placement: placement, surface: surface, store: store, empty: empty, dock: dock, jump: jump)
+        // `devswitch.chat.reopenKeep` `one`: the page this chat had before Back, as it was.
+        let kept = ChatReopenKeep.shared.take(surface: surface, store: store, placement: placement)
+        if kept != nil { ChatOpenTrace.count("rep.kept") }
+        let controller = kept ?? ChatTranscriptController(placement: placement, surface: surface, store: store, empty: empty, dock: dock, jump: jump)
         controller.topInset = topInset
         controller.sideInsets = sideInsets(context)
         controller.chromeBottom = chromeBottom
@@ -2596,6 +2630,10 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
         controller.update(store: store, empty: empty, dock: dock, jump: jump)
         configureRows(controller.rowContext)
         return controller
+    }
+
+    static func dismantleUIViewController(_ controller: ChatTranscriptController, coordinator: ()) {
+        ChatReopenKeep.shared.offer(controller)
     }
 
     func updateUIViewController(_ controller: ChatTranscriptController, context: Context) {

@@ -93,5 +93,8 @@ extension DevSwitches {
         .chatRelayoutHold,
         .chatReaderClamp,
         .tabsPageBuild,
+        .chatReopenKeep,
+        .shellBackRoute,
+        .chatOpenWarmTypes,
     ]
 }

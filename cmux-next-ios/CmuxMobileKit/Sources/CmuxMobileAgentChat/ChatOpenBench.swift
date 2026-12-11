@@ -51,6 +51,14 @@ public final class ChatOpenBench: NSObject {
     private let composer: Bool
     /// `CMUX_MOBILE_CHAT_OPEN_BENCH_UNDER=NAME;NAME`: with the sampler on, what ran inside each function named.
     private let under: [String]
+    /// `CMUX_MOBILE_CHAT_OPEN_BENCH_PUSH=1`: where the pushed screen is drawn in each of a window's first frames.
+    private let probesPush: Bool
+    /// `CMUX_MOBILE_CHAT_OPEN_BENCH_STRAIGHT=1`: the first open starts at once, as a launch that
+    /// restores into a chat does: no wait for the launch or the warm-up, whose line comes last.
+    private let straight: Bool
+    private weak var navigation: UINavigationController?
+    private weak var pushed: UIView?
+    private var push: [[Double]] = []
     private var link: CADisplayLink?
     private var frames: [Frame] = []
     private var measuring = false
@@ -72,6 +80,8 @@ public final class ChatOpenBench: NSObject {
         openSeconds = Double(environment["CMUX_MOBILE_CHAT_OPEN_BENCH_WINDOW"] ?? "") ?? 2.5
         composer = environment["CMUX_MOBILE_CHAT_OPEN_BENCH_COMPOSER"] != "0"
         under = (environment["CMUX_MOBILE_CHAT_OPEN_BENCH_UNDER"] ?? "").split(separator: ";").map(String.init)
+        probesPush = environment["CMUX_MOBILE_CHAT_OPEN_BENCH_PUSH"] == "1"
+        straight = environment["CMUX_MOBILE_CHAT_OPEN_BENCH_STRAIGHT"] == "1"
         super.init()
         if let first = logPaths.first { FileManager.default.createFile(atPath: first, contents: Data()) }
     }
@@ -88,23 +98,13 @@ public final class ChatOpenBench: NSObject {
         self.link = link
         emit("waiting")
         // The launch's own work is not an open's.
-        try? await Task.sleep(for: .seconds(3))
+        if !straight { try? await Task.sleep(for: .seconds(3)) }
         // The warm-up first (`ChatOpenWarmUp`): a first open is measured after it, never during it.
         let waitStart = CACurrentMediaTime()
-        while !ChatOpenWarmUp.isDone, CACurrentMediaTime() - waitStart < 60 {
+        while !straight, !ChatOpenWarmUp.isDone, CACurrentMediaTime() - waitStart < 60 {
             try? await Task.sleep(for: .milliseconds(50))
         }
-        // What the launch made ready for the first open, and what that cost.
-        var warm: [String: Any] = ChatOpenWarmUp.report.mapValues(Self.round)
-        warm["mode"] = ChatOpenWarmUp.mode.rawValue
-        warm["done"] = ChatOpenWarmUp.isDone
-        warm["waitedMs"] = Self.round((CACurrentMediaTime() - waitStart) * 1000)
-        warm["composerOnce"] = ComposerSuggestionsLayout.measuresOnce
-        // The launch, for a warm-up that must not slow it: each mark's wall ms since the process
-        // started and the main thread's CPU ms by then.
-        warm["launch"] = Dictionary(LaunchMarks.shared.marks.map { ($0.name, Self.round($0.ms)) }, uniquingKeysWith: { first, _ in first })
-        warm["launchCpu"] = LaunchMarks.shared.mainCPU.mapValues(Self.round)
-        emit("warm " + Self.line(warm))
+        if !straight { emitWarm(waitStart) }
         for cycle in 0..<Self.cycles {
             var before = await quiet()
             var name: String?
@@ -135,8 +135,79 @@ public final class ChatOpenBench: NSObject {
             await measure(seconds: 1.2) { self.close() }
             report("close", base, before)
         }
+        if straight {
+            // What the warm-up did after a launch that went straight into a chat.
+            let waitStart = CACurrentMediaTime()
+            while !ChatOpenWarmUp.isDone, CACurrentMediaTime() - waitStart < 30 {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            emitWarm(waitStart)
+        }
         link.invalidate()
         emit("done")
+    }
+
+    /// What the launch made ready for the first open, and what that cost.
+    private func emitWarm(_ waitStart: CFTimeInterval) {
+        var warm: [String: Any] = ChatOpenWarmUp.report.mapValues(Self.round)
+        warm["mode"] = ChatOpenWarmUp.mode.rawValue
+        warm["done"] = ChatOpenWarmUp.isDone
+        warm["waitedMs"] = Self.round((CACurrentMediaTime() - waitStart) * 1000)
+        warm["composerOnce"] = ComposerSuggestionsLayout.measuresOnce
+        warm["reduceMotion"] = UIAccessibility.isReduceMotionEnabled
+        warm["footMB"] = Self.round(ChatOpenWarmUp.footprintMB)
+        warm["straight"] = straight
+        // The launch, for a warm-up that must not slow it: each mark's wall ms since the process
+        // started and the main thread's CPU ms by then.
+        warm["launch"] = Dictionary(LaunchMarks.shared.marks.map { ($0.name, Self.round($0.ms)) }, uniquingKeysWith: { first, _ in first })
+        warm["launchCpu"] = LaunchMarks.shared.mainCPU.mapValues(Self.round)
+        emit("warm " + Self.line(warm))
+    }
+
+    // MARK: The pushed screen's place
+
+    /// The navigation controller with a screen pushed on it, under the window's root (a tab bar
+    /// controller's selected tab only).
+    private func findNavigation() -> UINavigationController? {
+        if let navigation, navigation.view.window != nil, navigation.viewControllers.count > 1 { return navigation }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let root = scenes.flatMap(\.windows).first(where: \.isKeyWindow)?.rootViewController else { return nil }
+        var queue = [root]
+        var visited = 0
+        while !queue.isEmpty, visited < 400 {
+            let next = queue.removeFirst()
+            visited += 1
+            if let found = next as? UINavigationController, found.isViewLoaded, found.view.window != nil, found.viewControllers.count > 1 {
+                navigation = found
+                return found
+            }
+            if let tabs = next as? UITabBarController, let selected = tabs.selectedViewController {
+                queue.append(selected)
+            } else {
+                queue.append(contentsOf: next.children)
+            }
+        }
+        return nil
+    }
+
+    /// Where the render server draws the pushed screen now: when the frame began, the screen's
+    /// left edge in the window and its opacity, from the presentation layers up to the window.
+    private func samplePush(at: Double) {
+        if pushed == nil, let navigation = findNavigation() { pushed = navigation.topViewController?.viewIfLoaded }
+        guard let view = pushed, view.window != nil else {
+            push.append([Self.round(at), -1, -1])
+            return
+        }
+        var x = 0.0, alpha = 1.0
+        var layer: CALayer? = view.layer
+        while let current = layer, !(current.delegate is UIWindow) {
+            let shown = current.presentation() ?? current
+            x += Double(shown.frame.minX)
+            alpha *= Double(shown.opacity)
+            if let parent = current.superlayer { x -= Double((parent.presentation() ?? parent).bounds.minX) }
+            layer = current.superlayer
+        }
+        push.append([Self.round(at), Self.round(x), (alpha * 100).rounded() / 100])
     }
 
     // MARK: Measuring
@@ -149,6 +220,7 @@ public final class ChatOpenBench: NSObject {
         }
         quietRun = cpu - lastCPU < 2 ? quietRun + 1 : 0
         guard measuring else { return }
+        if probesPush, frames.count < 48 { samplePush(at: (lastTick - windowStart) * 1000) }
         let taken = ChatOpenTrace.takeFrame()
         frames.append(Frame(at: (lastTick - windowStart) * 1000, wall: (now - lastTick) * 1000, cpu: cpu - lastCPU, named: taken.named, spans: taken.spans, counts: taken.counts))
     }
@@ -172,6 +244,10 @@ public final class ChatOpenBench: NSObject {
         perf = [:]
         events = []
         frames = []
+        push = []
+        // A window that leaves follows the screen that is on top now; one that opens, the one pushed.
+        pushed = nil
+        if probesPush, let navigation = findNavigation() { pushed = navigation.topViewController?.viewIfLoaded }
         ChatOpenTrace.begin()
         windowStart = CACurrentMediaTime()
         lastTick = windowStart
@@ -195,6 +271,10 @@ public final class ChatOpenBench: NSObject {
         getloadavg(&load, 3)
         out["load"] = Self.round(load[0])
         out["sampled"] = ChatFrameSampler.isEnabled
+        out["reduceMotion"] = UIAccessibility.isReduceMotionEnabled
+        out["footMB"] = Self.round(ChatOpenWarmUp.footprintMB)
+        if ChatReopenKeep.isOn { out["keep"] = ChatReopenKeep.shared.counts }
+        if probesPush { out["push"] = push }
         out["frames"] = frames.count
         out["cpuMs"] = Self.round(frames.reduce(0) { $0 + $1.cpu })
         out["namedMs"] = Self.round(frames.reduce(0) { $0 + $1.named })

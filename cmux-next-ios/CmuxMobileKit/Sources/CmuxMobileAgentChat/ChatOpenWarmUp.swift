@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileModel
+import Darwin
 import QuartzCore
 import SwiftUI
 import UIKit
@@ -48,10 +49,12 @@ public enum ChatOpenWarmUp {
     /// of the modules over this one (the workspace page around the chat), off the main thread.
     /// `screen` makes the workspace screen to build off screen (`screen` mode), from the module that has it.
     @MainActor
-    public static func start(more: @escaping @Sendable () -> Int = { 0 }, screen: (@MainActor () -> UIViewController)? = nil) {
+    public static func start(more: @escaping @Sendable () -> Int = { 0 }, screen: (@MainActor () -> UIViewController)? = nil,
+                             place: (@MainActor () -> Place)? = nil) {
         guard mode != .off, !started else { return }
         started = true
         makeScreen = screen
+        currentPlace = place
         let mode = mode
         Task.detached(priority: .utility) {
             let began = CACurrentMediaTime()
@@ -64,9 +67,12 @@ public enum ChatOpenWarmUp {
                 report["symbolsMs"] = (afterSymbols - began) * 1000
                 report["types"] = Double(types)
                 report["typesMs"] = (ended - afterSymbols) * 1000
+                if ChatWarmTypes.isDeep { report["deepTypes"] = Double(ChatWarmTypes.count) }
                 switch mode {
                 case .page: pageWhenIdle(turns: false)
-                case .screen: atRest([.page(turns: false), .page(turns: true), .screen])
+                case .screen:
+                    let steps: [Step] = [.page(turns: false), .page(turns: true), .screen]
+                    atRest(screenTwice ? steps + [Step.screen] : steps)
                 default: isDone = true
                 }
             }
@@ -77,8 +83,34 @@ public enum ChatOpenWarmUp {
     /// conformances those ask for. The runtime keeps each for the life of the process, so the
     /// main thread's first use finds them. Safe on any thread; nothing of the view runs.
     public static func touch<V: View>(_ type: V.Type) -> Int {
+        // `devswitch.chat.openWarmTypes` `deep`: every type inside it too, and what SwiftUI asks of each.
+        if ChatWarmTypes.isDeep, ChatWarmTypes.walk(V.self) < 0 { return 0 }
         // The value is used, so the lookup is not dropped as dead code.
-        ObjectIdentifier(V.Body.self).hashValue == 0 ? 0 : 1
+        return ObjectIdentifier(V.Body.self).hashValue == 0 ? 0 : 1
+    }
+
+    /// What is on screen when a main-thread step could run (`start(place:)`, from the shell).
+    public enum Place: Sendable {
+        /// The Workspaces list: the launch is over when its rows have shown.
+        case list
+        /// Another root screen (Chief, Settings): the launch is over when the shell has shown.
+        case other
+        /// A workspace's screen is open: nothing runs under it.
+        case workspace
+    }
+    @MainActor private static var currentPlace: (@MainActor () -> Place)?
+    /// `CMUX_MOBILE_OPEN_WARM_TWICE=1` (the open bench): the screen step runs twice, so the second
+    /// says what building the screen costs once nothing is used for the first time.
+    private static let screenTwice = ProcessInfo.processInfo.environment["CMUX_MOBILE_OPEN_WARM_TWICE"] == "1"
+
+    /// The app's memory footprint (`phys_footprint`, what jetsam counts), in MB.
+    public static var footprintMB: Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        return result == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
     }
 
     /// The chat page's views and the rows a chat most often shows.
@@ -129,6 +161,7 @@ public enum ChatOpenWarmUp {
     @MainActor
     private static func atRest(_ steps: [Step], quiet: Int = 0, tries: Int = 0) {
         guard let step = steps.first, tries < 480 else {
+            if report["footStartMB"] != nil { report["footEndMB"] = footprintMB }
             isDone = true
             return
         }
@@ -137,11 +170,32 @@ public enum ChatOpenWarmUp {
             RunLoop.main.perform(inModes: [.default]) {
                 MainActor.assumeIsolated {
                     let used = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpu) / 1e9
-                    let listed = LaunchMarks.shared.has("workspaces_list_frame") || tries >= 40
+                    let marks = LaunchMarks.shared
+                    // A chat was opened before the steps were done (a launch that restores into a
+                    // chat, a fast tap): its own open made everything the steps would have, and a
+                    // step now would be a stall in the chat in use.
+                    if marks.has("chat_composer_ready") {
+                        report["skippedSteps"] = Double(steps.count)
+                        isDone = true
+                        return
+                    }
+                    let place = currentPlace?() ?? .list
+                    // Under an open workspace nothing runs; the steps wait for the list to be back.
+                    if place == .workspace { return atRest(steps, quiet: 0, tries: tries + 1) }
+                    // The launch is over: the list has shown its rows, or, on a root screen that is
+                    // not the list (the app opens on Chief), the shell has shown. 10 s without either: whatever is up.
+                    let listed = marks.has("workspaces_list_frame") || (place == .other && marks.has("shell_frame")) || tries >= 40
+                    if report["gate"] == nil, listed {
+                        // 1: the list's rows; 2: the shell, on another root screen; 3: the 10 s fallback.
+                        var gate = 3.0
+                        if marks.has("workspaces_list_frame") { gate = 1 } else if place == .other, marks.has("shell_frame") { gate = 2 }
+                        report["gate"] = gate
+                    }
                     let resting = listed && used < restBusy * (CACurrentMediaTime() - at)
                         && UIApplication.shared.applicationState == .active
                     let rested = resting ? quiet + 1 : 0
                     guard rested >= restChecks else { return atRest(steps, quiet: rested, tries: tries + 1) }
+                    if report["footStartMB"] == nil { report["footStartMB"] = footprintMB }
                     let ran: Bool
                     switch step {
                     case .page(let turns): ran = page(turns: turns)
@@ -186,8 +240,9 @@ public enum ChatOpenWarmUp {
         host.view.layoutIfNeeded()
         window.isHidden = true
         window.rootViewController = nil
-        report["screenCpuMs"] = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpu) / 1e6
-        report["screenWallMs"] = (CACurrentMediaTime() - began) * 1000
+        let again = report["screenCpuMs"] == nil ? "" : "2"
+        report["screen\(again)CpuMs"] = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpu) / 1e6
+        report["screen\(again)WallMs"] = (CACurrentMediaTime() - began) * 1000
         return true
     }
 

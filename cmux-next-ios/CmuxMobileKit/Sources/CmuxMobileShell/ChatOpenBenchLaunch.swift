@@ -3,6 +3,7 @@
 import CmuxMobileAgentChat
 import CmuxMobileLive
 import CmuxMobileModel
+import CmuxMobileWorkspaces
 import Foundation
 
 /// `CMUX_MOBILE_CHAT_OPEN_BENCH=N` (with `CMUX_MOBILE_STRESS_MOCK=M`): the open bench
@@ -12,6 +13,8 @@ import Foundation
 enum ChatOpenBenchLaunch {
     static func runIfRequested(_ shell: ShellModel) {
         guard ChatOpenBench.isRequested else { return }
+        // `CMUX_MOBILE_CHAT_OPEN_BENCH_TAB=workspaces`: the launch rests on the Workspaces list, as a person's does before a row's tap.
+        if ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_OPEN_BENCH_TAB"] == "workspaces" { shell.tab = .workspaces }
         func chats() -> [(workspace: Workspace, tabID: String)] {
             shell.store.workspaces.filter { StressMockPlan.isSeeded($0.id) }.compactMap { workspace in
                 workspace.tabs.first(where: \.isAgent).map { (workspace, $0.id) }
@@ -29,7 +32,10 @@ enum ChatOpenBenchLaunch {
                         shell.tab = .workspaces
                         shell.workspacesPath = [chat.workspace]
                         return "\(cycle % all.count)/\(all.count)"
-                    }, close: { shell.workspacesPath = [] })
+                    }, close: {
+                        // As the Back button leaves (`WorkspaceScreen`'s `source.exit`).
+                        if !WorkspaceLeave.popNow() { shell.workspacesPath = [] }
+                    })
                     return
                 }
                 try? await Task.sleep(for: .milliseconds(50))

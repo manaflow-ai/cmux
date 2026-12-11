@@ -210,7 +210,8 @@ public struct WorkspaceScreen: View {
                     // screen holds its `holder`, which holds the source: the closed page's
                     // source, its tabs and their views were never freed.
                     let dismiss = dismiss
-                    source.exit = { dismiss() }
+                    // `devswitch.shell.backRoute` `direct`: the pop itself, at once (`WorkspaceLeave`).
+                    source.exit = { if !WorkspaceLeave.popNow() { dismiss() } }
                     source.listBeside = nil
                 }
                 source.openWorkspace = openWorkspace

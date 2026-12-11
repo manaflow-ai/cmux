@@ -27,7 +27,8 @@ struct TabBarVisibility: ViewModifier {
         let shows = shell.showsTabBar(on: tab, layout: layoutClass)
         content
             // `devswitch.tabs.pageInsets` `placed` only (false, and so no change, otherwise).
-            .environment(\.cmuxRootTabBarHidden, DevSwitch.tabsPagePlaced && !shows)
+            // A workspace screen leaving by a direct pop (`shell.backRoute`) keeps its place: the bar shows over the list, not under the leaving page.
+            .environment(\.cmuxRootTabBarHidden, DevSwitch.tabsPagePlaced && (!shows || (tab == .workspaces && shell.workspacesLeaving)))
             .toolbar(shows ? .visible : .hidden, for: .tabBar)
             .background(TabBarVisibilityEnforcer(hidden: !shows, pressed: { [shell] in
                 if shell.tabBarPressed != $0 { shell.tabBarPressed = $0 }

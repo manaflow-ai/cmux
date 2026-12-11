@@ -58,8 +58,22 @@ struct WorkspaceBackSwipe: UIViewControllerRepresentable {
 
         private var rightToLeft: Bool { view.effectiveUserInterfaceLayoutDirection == .rightToLeft }
 
+        /// The workspace screen on top of its stack (`WorkspaceLeave`).
+        fileprivate(set) static weak var top: Controller?
+
+        /// `devswitch.shell.backRoute` `direct`: pops this workspace's screen now, as the back
+        /// swipe does. False when it is not the top screen right over the list, or a push or pop
+        /// is running.
+        func popDirect() -> Bool {
+            guard page != nil, canPop, let navigation = navigationController, navigation.viewControllers.count == 2 else { return false }
+            WorkspaceLeave.willPop?()
+            navigation.popViewController(animated: true)
+            return true
+        }
+
         func take() {
             guard let navigation = navigationController, page != nil else { return }
+            Self.top = self
             var recognizers: [UIGestureRecognizer] = []
             if let pop = navigation.interactivePopGestureRecognizer { recognizers.append(pop) }
             if #available(iOS 26.0, *), let content = navigation.interactiveContentPopGestureRecognizer { recognizers.append(content) }
@@ -93,6 +107,7 @@ struct WorkspaceBackSwipe: UIViewControllerRepresentable {
             pops = []
             stripTouch = nil
             touchDown = nil
+            if Self.top === self { Self.top = nil }
         }
 
         private func isPop(_ recognizer: UIGestureRecognizer) -> Bool { pops.contains { $0 === recognizer } }

@@ -98,6 +98,7 @@ final class ShellModel {
     /// `comparisonTypeMismatch` when the nested stack joins this path.
     var workspacesPath: [Workspace] = [] {
         didSet {
+            if workspacesLeaving { workspacesLeaving = false }
             updateInteractiveOpen()
             updateShownMacs()
         }
@@ -944,8 +945,13 @@ final class ShellModel {
     ///
     /// A finger on the bar keeps it (``tabBarPressed``) until it lifts and the bar settles.
     func showsTabBar(on tab: RootTab, layout: CmuxMobileLayoutClass) -> Bool {
-        tabBarPressed || tab == .settings || depth(of: tab, split: layout == .wide) == 0
+        tabBarPressed || tab == .settings || depth(of: tab, split: layout == .wide) == 0 || (tab == .workspaces && workspacesLeaving)
     }
+
+    /// `devswitch.shell.backRoute` `direct`: a workspace screen's pop to the list has started and
+    /// the stack has not written its new path yet (it does when the pop lands). The tab bar shows
+    /// with the pop, as it does when the path is emptied first.
+    var workspacesLeaving = false
 
     /// A finger is down on the root tab bar, or lifted under ``TabBarHold/settleTime`` ago
     /// (``TabBarHold/holds``), so the bar stays. iOS 26 draws a pressed tab item larger,

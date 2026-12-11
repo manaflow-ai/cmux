@@ -1274,10 +1274,15 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     func surface(_ id: String) -> AgentChatSurface {
         if let surface = surfaces[id] { return surface }
-        let surface = AgentChatSurface()
+        // `devswitch.chat.reopenKeep` `one`: the surface this chat's kept page was made with
+        // (nil otherwise); what pointed at the popped screen is set again below.
+        let kept = isWarmUp ? nil : ChatReopenKeep.shared.surface(workspaceID: workspaceID, tabID: id)
+        let surface = kept ?? AgentChatSurface()
+        if !isWarmUp { surface.keepKey = AgentChatSurface.KeepKey(workspaceID: workspaceID, tabID: id) }
         // The draft outlives the page: a rebuild, a reconnect, the app killed in the background.
         if let drafts, let macID = store.workspace(id: workspaceID)?.macID {
             let key = ComposerDraftStore.key(macID: macID, tabID: id)
+            // A kept surface too: the draft on disk is the one to show (nothing saves while it is kept).
             surface.text = drafts.text(for: key) ?? ""
             surface.onTextChange = { [weak drafts] text in drafts?.save(text, for: key) }
         }
