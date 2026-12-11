@@ -38,6 +38,16 @@ class PrebuildPublishesR2(unittest.TestCase):
         for name in ("CI_CACHE_R2_ENDPOINT", "CI_CACHE_R2_BUCKET", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"):
             self.assertRegex(step, name + r": \$\{\{")
 
+    def test_publish_step_uses_nightly_next_r2_credentials(self) -> None:
+        step = self.step()
+        self.assertIn("AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}", step)
+        self.assertIn("AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}", step)
+        self.assertIn(
+            "CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID) }}",
+            step,
+        )
+        self.assertNotIn("secrets.CI_CACHE_R2_", step)
+
 
 if __name__ == "__main__":
     unittest.main()
