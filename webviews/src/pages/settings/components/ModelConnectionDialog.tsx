@@ -126,7 +126,10 @@ export function ModelConnectionDialog({
   // ChatGPT's device code, the fallback the person asked for (a browser that cannot reach localhost).
   const [useCode, setUseCode] = useState(false);
   // A device attempt already on screen (its code, its failure) stays the device form.
-  const chatgptDeviceShown = (models?.deviceProvider ?? "chatgpt") === "chatgpt" && !!models?.chatgptDevice;
+  const chatgptDeviceShown =
+    (models?.deviceProvider ?? "chatgpt") === "chatgpt" &&
+    !!models?.chatgptDevice &&
+    (models?.deviceTarget ?? undefined) === target;
   // A Claude Code below the minimum (acpmux `CLAUDE_AUTH_MIN_VERSION`): the dialog's one action
   // updates it in place, no red text (Leo 2026-12-08: "it's telling me to update for some reason").
   const updateClaude = !cloud && directClaude && claudeUpdateNeeded;

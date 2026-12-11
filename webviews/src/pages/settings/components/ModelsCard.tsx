@@ -77,6 +77,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const [setupVisit, setSetupVisit] = useState<SetupVisit | null>(null);
   const [checkedNamedVisit, setCheckedNamedVisit] = useState<string | null>(null);
   const [formError, setFormError] = useState(false);
+  const [hiddenChatGPTError, setHiddenChatGPTError] = useState<{ code: string; target?: string } | null>(null);
   const spreadId = useId();
   const section = useRef<HTMLElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
@@ -256,6 +257,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     setHandled(request);
     setCheckedNamedVisit(null);
     setFormError(false);
+    setHiddenChatGPTError(null);
     setOpenMenuKey(cloudOff ? menuKey(cloudOff) : null);
     setPickerOpen((focus === add && !family) || !!requestedDisabled);
     const resume = !family && (!focus || (cloud && focus === CLOUD_MODELS_FOCUS));
@@ -345,6 +347,9 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     }
     if (formError) clearError();
     setFormError(false);
+    if ("id" in next && next.id === "chatgpt" && models?.chatgpt.error) {
+      setHiddenChatGPTError({ code: models.chatgpt.error, target: next.target });
+    }
     setPickerOpen(false);
     const rowMachine = "id" in next && next.target === "claude-cloud-login" ? claudeLogin?.machine : undefined;
     setSelection({
@@ -480,6 +485,14 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       ? (family ?? requested?.id)
       : undefined;
   const unsupportedBrand = unsupported && !requested ? agentBrandSpec(unsupported) : undefined;
+  const dialogModels = models && cloud ? { ...models, cloudClaudeLogin: visitLogin } : (models ?? undefined);
+  const hideChatGPTError =
+    !!dialogModels?.chatgpt.error &&
+    hiddenChatGPTError?.code === dialogModels.chatgpt.error &&
+    hiddenChatGPTError.target === setup?.target;
+  const visibleDialogModels = hideChatGPTError
+    ? { ...dialogModels, chatgpt: { ...dialogModels.chatgpt, error: null } }
+    : dialogModels;
   return (
     <div className="models" data-card={cloud ? "cloudModels" : "models"} aria-busy={locked || loading}>
       <section className="group" data-models-section="personal" tabIndex={reveal ? -1 : undefined} ref={section}>
@@ -640,7 +653,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
         claudeAttemptBlocked={(cloud && models?.cloudClaudeApprovalBusy === true) || (claudePending && !visitLogin)}
         useSettingsClaudeLogin={setup?.useSettingsClaudeLogin}
         provider={available ? active : undefined}
-        models={models && cloud ? { ...models, cloudClaudeLogin: visitLogin } : (models ?? undefined)}
+        models={visibleDialogModels}
         busy={locked}
         setSaving={setSaving}
         error={formError ? error : null}
