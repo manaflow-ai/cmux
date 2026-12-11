@@ -3428,8 +3428,11 @@ class GithubRefsSeedTest(unittest.TestCase):
             self.assertFalse((tree / "webviews/src/githubRefs.wasm.ts").exists())
 
     def test_the_look_tree_carries_the_crate(self):
-        self.assertIn("/cmux-tui/crates/cmux-github-refs/", hv.WEB_SPARSE)
-        self.assertLess(hv.WEB_SPARSE.index("!/cmux-tui/crates/"), hv.WEB_SPARSE.index("/cmux-tui/crates/cmux-github-refs/"))
+        # Every path under /* is kept unless a later pattern drops it: nothing may drop the crate (cmux#79868 keeps
+        # all of cmux-tui/crates/; test_web_sparse_cargo_paths.py checks every cargo path).
+        self.assertIn("/*", hv.WEB_SPARSE)
+        dropping = [p for p in hv.WEB_SPARSE if p.startswith("!") and "/cmux-tui/crates/cmux-github-refs/".startswith(p[1:])]
+        self.assertEqual(dropping, [])
 
 
 if __name__ == "__main__":
