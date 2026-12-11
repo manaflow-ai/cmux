@@ -125,7 +125,18 @@ class RcDarwinRetryTests(unittest.TestCase):
             self.assertIn(clause, publish)
         self.assertIn("cmux-tui-x86_64-apple-darwin", WORKFLOW.read_text(encoding="utf-8"))
 
-    def plan(self, target, published):
+    def test_rc_reuse_modes_keep_the_existing_single_caller(self):
+        full = "needs.tree-preflight.outputs.rc_build_mode == 'full'"
+        self.assertIn(full, self.doc["build-intel"]["if"])
+        self.assertTrue(self.doc["build"]["with"]["target_set"].startswith("${{ needs.tree-preflight.outputs.rc_target_set || "))
+        self.assertIn(full, self.doc["build"]["with"]["target_set"])
+        self.assertIn(full, self.doc["darwin-fallback-plan"]["env"]["DARWIN_ONLY_TARGET"])
+        for name in ("publish", "sentry-dsyms", "record-input-pass", "clear-linux-cross"):
+            self.assertIn(full, self.doc[name]["if"])
+        self.assertIn("rc_build_mode == 'reuse-universal' ||", self.doc["publish"]["if"])
+        self.assertIn("rc_build_mode == 'x86_64-only'", self.doc["publish"]["if"])
+
+    def plan(self, target, published, rc_mode="full"):
         step = next(s for s in self.doc["darwin-fallback-plan"]["steps"] if s.get("id") == "plan")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -136,7 +147,7 @@ class RcDarwinRetryTests(unittest.TestCase):
             names = "\n".join(f"{kind}-{arch}" for arch in (*published, "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl")
                               for kind in ("cmux-tui", "cmux-relay", "chatmux-relay"))
             env = dict(os.environ, BUILD_RESULT="failure", BRANCH_PUSH="", RUN_ATTEMPT="2", RUN_ID="7",
-                       REPOSITORY="example/test", GITHUB_OUTPUT=str(output), DARWIN_ONLY_TARGET=target,
+                       REPOSITORY="example/test", GITHUB_OUTPUT=str(output), DARWIN_ONLY_TARGET=target, RC_BUILD_MODE=rc_mode,
                        CMUX_TUI_DARWIN_X86_64="1", ARTIFACT_NAMES=names)
             env["PATH"] = f"{tmp}:{env['PATH']}"
             subprocess.run(["bash", "-c", step["run"]], check=True, env=env, timeout=5, capture_output=True, text=True)
@@ -151,6 +162,9 @@ class RcDarwinRetryTests(unittest.TestCase):
         plan = self.plan("x86_64-apple-darwin", ("x86_64-apple-darwin",))
         self.assertEqual(plan["target_set"], "")
         self.assertEqual(plan["recovered"], "true")
+
+    def test_x86_only_reuse_does_not_rebuild_arm(self):
+        self.assertEqual(self.plan("x86_64-apple-darwin", (), "x86_64-only")["target_set"], "macos-x86_64")
 
     def test_arm_failure_does_not_rebuild_intel_and_legacy_still_recovers_both(self):
         self.assertEqual(self.plan("aarch64-apple-darwin", ())["target_set"], "macos-arm64")
