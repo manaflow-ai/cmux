@@ -79,6 +79,16 @@ def load_scenario(path: Path) -> dict:
 
 
 # ---------------------------------------------------------------- world ----
+# No network: anything not stubbed fails fast, as an unreachable service does, and with no retry sleeps.
+# nightly_version.py retries a transit failure after 2, 5 and 10 s; decide reads the feed through it (cmux#79982),
+# so every simulated decide slept 17 s and nightly-sim ran 5 min instead of 10 s (runs 48722265488, 48722650397).
+NO_NETWORK = {"HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9",
+              "https_proxy": "http://127.0.0.1:9", "http_proxy": "http://127.0.0.1:9",
+              "NO_PROXY": "", "no_proxy": "",
+              "ALL_PROXY": "http://127.0.0.1:9", "all_proxy": "http://127.0.0.1:9",
+              "CMUX_NIGHTLY_FEED_RETRY_DELAYS": ""}
+
+
 class World:
     """What GitHub, the feed and the branches hold, over simulated minutes."""
 
@@ -762,6 +772,7 @@ class Sim:
                 env[k] = ""
         env["JOB_END_EPOCH"] = str(int(__import__("time").time()) + 3000)
         env.setdefault("NIGHTLY_NEXT_FEED_BASE", "https://example.invalid/nightly-next")
+        env.update(NO_NETWORK)
         return env
 
     def drive_decide(self, run: Run, step: dict, ev):
@@ -816,9 +827,7 @@ class Sim:
                    # The world is one snapshot per step: no minute passes inside it, so a step's own wait for another
                    # run (resolve-leave-build-slot.sh's same-commit owner) reads it once and ends at its bound.
                    "SAME_SHA_WAIT_MINUTES": "0", "SAME_SHA_POLL_SECONDS": "0",
-                   # No network: anything not stubbed fails fast, as an unreachable service does.
-                   "HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9",
-                   "https_proxy": "http://127.0.0.1:9", "http_proxy": "http://127.0.0.1:9"}
+                   **NO_NETWORK}
             if name == "nightly-next-one":
                 env["IN_SLOT"] = "1"
                 env.setdefault("BUILD_SHA", run.jobs["resolve-nightly-cmux-tui-client"].outputs.get("build_sha", ""))
@@ -1110,9 +1119,49 @@ _INVOKE = re.compile(
 )
 
 
+def _in_comment_or_quotes(line: str, pos: int) -> bool:
+    """Whether index pos on a shell line is inside a # comment or quoted text (outside $(...) substitutions)."""
+    in_single = False
+    in_double = False
+    # Each entry tracks (saved_in_double, nested_paren_depth) for an active $(...) substitution.
+    subst_stack: list[list[int]] = []
+    i = 0
+    while i < pos:
+        ch = line[i]
+        if ch == "\\" and not in_single:
+            i += 2
+            continue
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == "$" and not in_single and line[i : i + 2] == "$(":
+            subst_stack.append([1 if in_double else 0, 0])
+            in_double = False
+            i += 2
+            continue
+        elif ch == "(" and not in_single and not in_double and subst_stack:
+            subst_stack[-1][1] += 1
+        elif ch == ")" and not in_single and not in_double and subst_stack:
+            if subst_stack[-1][1] > 0:
+                subst_stack[-1][1] -= 1
+            else:
+                in_double = bool(subst_stack.pop()[0])
+        elif ch == "#" and not in_single and not in_double:
+            if i == 0 or line[i - 1] in " \t;&|(":
+                return True
+        i += 1
+    return in_single or in_double
+
+
 def scripts_invoked(text: str):
     """(path, exit code when missing, guarded) for each script a run: block starts."""
     for m in _INVOKE.finditer(text):
+        line_start = text.rfind("\n", 0, m.start(2)) + 1
+        line_end = text.find("\n", m.start(2))
+        line = text[line_start:] if line_end == -1 else text[line_start:line_end]
+        if _in_comment_or_quotes(line, m.start(2) - line_start):
+            continue
         interp, path = m.group(1), m.group(2).strip('"')
         if not interp and not path.startswith("./") and not path.startswith("$"):
             # `scripts/x.sh` at command position runs it; anything else (an argument) is not a start.
