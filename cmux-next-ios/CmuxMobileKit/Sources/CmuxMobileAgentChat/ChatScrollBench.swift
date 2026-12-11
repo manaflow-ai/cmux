@@ -2571,7 +2571,7 @@ final class ChatScrollBench: NSObject {
             "seenRows": ChatTranscriptList.measuresSeen ? "measured" : "late",
             "foldLand": ChatEventSwitches.foldRises ? "rise" : "once", "findClose": ChatEventSwitches.findResignsFirst ? "resign" : "remove",
             "editedCard": ChatTranscriptBuilder.reservesEditedCard ? "reserved" : "late",
-            "zeroFixes": UserDefaults.standard.string(forKey: "devswitch.zero.fixes") ?? "unset",
+            "zeroPick": UserDefaults.standard.string(forKey: "devswitch.zero.fixes") ?? "unset",
             "zeroApplied": UserDefaults.standard.stringArray(forKey: "cmuxMobile.zeroTrial.applied") ?? [],
             "streamTail": ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_STREAM_TAIL"] ?? "unset",
             "streamEnd": ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_STREAM_END"] ?? "unset",
