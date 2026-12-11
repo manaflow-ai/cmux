@@ -137,5 +137,87 @@ class ClippyPoolR2SaveTest(unittest.TestCase):
             self.assertTrue((profile / "deps/libdependency-123.rlib").is_file())
 
 
+class BaseRunOnAWarmPoolSlotTest(unittest.TestCase):
+    """A base run whose pool warm target is recorded (pool-warm hit) still keys the build and saves it.
+
+    Base runs on cmux-runner-pool-* usually find the slot's tree, and the CARGO_HOME and key steps skipped a hit, so
+    the save (gated on the key) never ran there and R2 still never got the key pull requests read.
+    """
+
+    def setUp(self) -> None:
+        self.steps = clippy_steps()
+
+    def test_hit_run_moves_to_the_seed_home_and_keys_the_build(self) -> None:
+        _, home = named(self.steps, "Build under the clippy seed's CARGO_HOME")
+        _, key = step_id(self.steps, "r2-cargo-key")
+        for item in (home, key):
+            self.assertNotIn("pool-warm.outputs.hit", item["if"], item.get("name"))
+        _, strip = step_id(self.steps, "r2-cargo-strip")
+        self.assertNotIn("pool-warm.outputs.hit", strip["if"])
+
+    def test_hit_run_never_downloads_the_build(self) -> None:
+        _, target = step_id(self.steps, "r2-cargo-target")
+        self.assertIn("steps.pool-warm.outputs.hit != 'true'", target["if"])
+
+    def test_a_key_r2_holds_is_not_saved_again(self) -> None:
+        held_index, held = step_id(self.steps, "r2-cargo-held")
+        strip_index, strip = step_id(self.steps, "r2-cargo-strip")
+        self.assertLess(held_index, strip_index)
+        self.assertIn("steps.r2-cargo-held.outputs.held != 'true'", strip["if"])
+        self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", held["if"])
+        self.assertNotIn("pull_request", held["if"])
+        self.assertTrue(held.get("continue-on-error"))
+
+    def probe(self, stored: set[str]) -> tuple[dict[str, str], list[str]]:
+        import http.server
+        import threading
+
+        methods: list[str] = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def answer(self) -> None:
+                methods.append(self.command)
+                found = self.path in stored
+                self.send_response(200 if found else 404)
+                self.send_header("Content-Length", "3" if found else "0")
+                self.end_headers()
+                if found and self.command == "GET":
+                    self.wfile.write(b"zst")
+
+            do_HEAD = answer
+            do_GET = answer
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        _, held = step_id(self.steps, "r2-cargo-held")
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                output = pathlib.Path(folder) / "output"
+                output.write_text("")
+                env = {k: v for k, v in os.environ.items() if k != "CI_CACHE_R2_NAMESPACE"}
+                env.update({**held.get("env", {}), "CI_CACHE_R2_PUBLIC_URL": f"http://127.0.0.1:{server.server_port}",
+                            "KEY": "cmux-tui-spec-clippy-cargo-v2-641812fe-0123456789abcdef", "RUNNER_OS": "Linux",
+                            "RUNNER_ARCH": "X64", "GITHUB_OUTPUT": str(output)})
+                subprocess.run(["bash", "-c", held["run"]], check=True, capture_output=True, text=True, env=env)
+                outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        finally:
+            server.shutdown()
+        return outputs, methods
+
+    def test_probe_finds_a_held_key_without_downloading_it(self) -> None:
+        stored = {"/v1/Linux-X64/objects/cmux-tui-spec-clippy-cargo-v2-641812fe-0123456789abcdef.tar.zst"}
+        outputs, methods = self.probe(stored)
+        self.assertEqual(outputs.get("held"), "true")
+        self.assertEqual(set(methods), {"HEAD"})
+
+    def test_probe_misses_a_key_r2_lacks(self) -> None:
+        outputs, methods = self.probe(set())
+        self.assertNotIn("held", outputs)
+        self.assertEqual(set(methods), {"HEAD"})
+
+
 if __name__ == "__main__":
     unittest.main()
