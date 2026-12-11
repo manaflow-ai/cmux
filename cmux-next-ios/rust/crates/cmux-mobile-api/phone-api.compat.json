@@ -2,5 +2,73 @@
   "protocol": "cmux-mobile-api",
   "base": 1,
   "base_date": "2026-11-27",
-  "revisions": []
+  "revisions": [
+    {
+      "rev": 2,
+      "date": "2026-12-11",
+      "note": "The phone contract retires host-only notification replies and the unfinished link services bundle, catch-up, LAN, live-code, pairing requests, phone frames, phone page and tabs. Older phones that send one receive unknown_service or an unsupported command and keep their existing fallback path.",
+      "changes": [
+        {
+          "message": "request:daemon/notification-reply",
+          "op": "remove",
+          "path": "/*untyped*",
+          "default": null
+        },
+        {
+          "message": "response:daemon/notification-reply",
+          "op": "remove",
+          "path": "/*untyped*",
+          "default": null
+        },
+        {
+          "message": "request:link/bundle",
+          "op": "remove",
+          "path": "/*untyped*",
+          "default": null
+        },
+        {
+          "message": "request:link/catch-up",
+          "op": "remove",
+          "path": "/*untyped*",
+          "default": null
+        },
+        {
+          "message": "request:link/lan",
+          "op": "remove",
+          "path": "/*untyped*",
+          "default": null
+        },
+        {
+          "message": "request:link/live-code",
+          "op": "remove",
+          "path": "/*untyped*",
+          "default": null
+        },
+        {
+          "message": "request:link/pair-requests",
+          "op": "remove",
+          "path": "/*untyped*",
+          "default": null
+        },
+        {
+          "message": "request:link/phone-frames",
+          "op": "remove",
+          "path": "/*untyped*",
+          "default": null
+        },
+        {
+          "message": "request:link/phone-page",
+          "op": "remove",
+          "path": "/*untyped*",
+          "default": null
+        },
+        {
+          "message": "request:link/tabs",
+          "op": "remove",
+          "path": "/*untyped*",
+          "default": null
+        }
+      ]
+    }
+  ]
 }

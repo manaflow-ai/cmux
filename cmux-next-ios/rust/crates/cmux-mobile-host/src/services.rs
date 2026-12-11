@@ -122,6 +122,7 @@ pub async fn serve(
             Err(Refusal::new("unpaired", "pair this iPhone with the Mac first (auth)"))
         }
         "echo" => echo(&sender, receiver).await,
+        "api" => api(&sender, &args, &capabilities(&config)).await,
         "daemon" => daemon(&config, &peer, machine, &args, &sender, receiver).await,
         "chief" => chief(&config, &peer, machine, &sender, receiver).await,
         "acpmux" => acpmux(&config, &peer, machine, &args, &sender, receiver).await,
@@ -235,7 +236,7 @@ const ACPMUX_MAX_MESSAGE_BYTES: usize = 64 << 20;
 /// `needs-you-v1`: the `needs-you` service (the Mac app's own open Feed requests, `needs_you.rs`).
 /// `appearance-v1`: the `appearance` and `appearance-wallpaper` services (the Mac's theme and
 /// wallpaper, `appearance.rs`).
-pub const CAPABILITIES: [&str; 7] = [
+pub const CAPABILITIES: [&str; 8] = [
     "removal-v1",
     "file-preview-v1",
     "localhost-forward-v1",
@@ -243,6 +244,7 @@ pub const CAPABILITIES: [&str; 7] = [
     "cloud-acpmux-v1",
     "needs-you-v1",
     "appearance-v1",
+    crate::api::CAPABILITY,
 ];
 /// Added to [`CAPABILITIES`] when this Mac can stream browser tabs (`browser`).
 pub const BROWSER_STREAM: &str = "browser-stream-v1";
@@ -291,6 +293,16 @@ async fn version(config: &ServiceConfig, sender: &ChannelSender) -> Result<(), R
     });
     let _ = sender.send(Bytes::from(reply.to_string())).await;
     Ok(())
+}
+
+/// `api`: one self-describing list of every method this host answers. The phone uses this
+/// instead of guessing from the `link` or `hostd` version, so a TestFlight phone can connect to
+/// a newer NIGHTLY Mac and only call methods the Mac advertises.
+async fn api(sender: &ChannelSender, args: &Value, capabilities: &[&str]) -> Result<(), Refusal> {
+    let reply =
+        crate::api::answer(args, capabilities).map_err(|(code, reason)| Refusal::new(code, reason))?;
+    let bytes = serde_json::to_vec(&reply).map_err(|error| Refusal::new("internal", error.to_string()))?;
+    sender.send(Bytes::from(bytes)).await.map_err(|error| Refusal::new("io", error.to_string()))
 }
 
 /// Whether `value` is a Cloud machine or team id as the phone may name one
@@ -604,12 +616,14 @@ impl LinePolicy {
 }
 
 /// The `daemon` filter of a link: a `machine` peer's keeps the rules a phone had before T45.
-fn daemon_line_policy(machine: bool, device_id: &str, host: Option<String>) -> LinePolicy {
+fn daemon_line_policy(machine: bool, device_id: &str, host: Option<String>, strict: bool) -> LinePolicy {
     match machine {
         true => LinePolicy::Machine(
             crate::machine_policy::MachinePolicy::new(device_id).with_agent_tab_host(host),
         ),
-        false => LinePolicy::Daemon(DaemonPolicy::new(device_id).with_agent_tab_host(host)),
+        false => {
+            LinePolicy::Daemon(DaemonPolicy::new(device_id).with_agent_tab_host(host).with_strict(strict))
+        }
     }
 }
 
@@ -655,7 +669,8 @@ async fn daemon(
         })
         .await?;
     }
-    let policy = daemon_line_policy(machine, &peer.device_id, config.agent_tab_host.clone());
+    let strict = !machine && args.get("strict").and_then(Value::as_bool).unwrap_or(false);
+    let policy = daemon_line_policy(machine, &peer.device_id, config.agent_tab_host.clone(), strict);
     // The workspace list's channel reads large lines (a page of rows, a whole tree) as compressed
     // envelopes when the phone asks (`link_deflate.rs`): the bytes that cost a slow link time.
     let deflate = crate::link_deflate::asked(args);
@@ -2430,8 +2445,8 @@ mod tests {
             br#"{"id":1,"cmd":"notification-reply","notification":1,"text":"y","surface":3}"#,
             br#"{"protocol":"cmux.protocol/2","type":"request","id":"r","operation":"pane.run","params":{},"idempotency_key":"k"}"#,
         ];
-        let machine = daemon_line_policy(true, "peer-1", Some("install:mac".into()));
-        let phone = daemon_line_policy(false, "peer-1", Some("install:mac".into()));
+        let machine = daemon_line_policy(true, "peer-1", Some("install:mac".into()), false);
+        let phone = daemon_line_policy(false, "peer-1", Some("install:mac".into()), false);
         assert!(matches!(machine, LinePolicy::Machine(_)) && matches!(phone, LinePolicy::Daemon(_)));
         for line in lines {
             let text = String::from_utf8_lossy(line);
