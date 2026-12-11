@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48855317622",
+  "recorded_at": "2026-12-11T19:24:37Z",
+  "reason": "cmux-tui cca120a4a108 changes the image's cmux-tui (pinned f57da9b379ce)",
+  "dry_run": false,
+  "cmux_tui": "cca120a4a1087549efe44bcfcc844e5c05761d0a",
+  "fixes": [
+    {
+      "sha": "cca120a4a1087549efe44bcfcc844e5c05761d0a",
+      "mergedAt": "2026-12-11T18:07:08Z",
+      "subject": "Light tint over a picture: each light theme's cards lift to its own WCAG floor (#80176)"
+    },
+    {
+      "sha": "055933fecffe6a94abebb572d3de45efbda66b7a",
+      "mergedAt": "2026-12-11T18:06:51Z",
+      "subject": "cmux-session-pack: keep the blob index of every chat a daemon packs, not 8 (#79451)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-11T19:24:37Z",
+    "snapshot_id": "sh-1aaad06e97c64602956d6c8b9993c7aa",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48855317622): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c6805adc20f6828ac9c67079073eaa0df0ec87fa",
+    "image": "cloud-native-auto-cca120a4-48855317622-1",
+    "revision": "ci-48855317622-1",
+    "at": "2026-12-11T19:24:37Z"
+  },
+  "rolled_back": false
+}
