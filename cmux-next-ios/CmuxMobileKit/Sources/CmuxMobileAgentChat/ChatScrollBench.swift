@@ -23,6 +23,8 @@ import UIKit
 /// last line is `CHATBENCH done`.
 ///
 /// What it sets (all optional): `CMUX_MOBILE_CHAT_BENCH_SPEED` (a fling's points a second, 8000),
+/// `CMUX_MOBILE_CHAT_BENCH_MAIN_BUSY_MS` (`0,8,16,33,66`: the main thread kept busy that long a frame, a value a pass in turn),
+/// `CMUX_MOBILE_CHAT_BENCH_TEXTSIZE_FAR` (more far places for `textsize`),
 /// `CMUX_MOBILE_CHAT_BENCH_EDGE_S` (the most seconds a fling to the chat's top or bottom takes, 45),
 /// `CMUX_MOBILE_CHAT_BENCH_PASSES` (`topwait,idle,stream`; `longstream` is a reader beside one long fast answer;
 /// `stream4k`, `stream4kabove` and `stream4kburst` are one 4,000-word answer followed, read two screens above, and
@@ -204,6 +206,13 @@ final class ChatScrollBench: NSObject {
         var cells: [(cell: UICollectionViewCell, last: CGFloat)] = []
         var cellStep: CGFloat = 0
         var cellStepAtMs = -1.0
+        /// Where the row was each time it moved, `[ms, pt from where it began]`, by the list's own
+        /// layout (a row that left the screen has no cell), and what the list said when it first
+        /// was more than 20 pt away.
+        var trace: [[Double]] = []
+        var traceWhy: [String] = []
+        var lostAtMs = -1.0
+        var whyLost = ""
     }
 
     private struct Step {
@@ -216,6 +225,8 @@ final class ChatScrollBench: NSObject {
         var keepsMomentum = false
         /// Its line is not printed (moving between phases).
         var quiet = false
+        /// `CMUX_MOBILE_CHAT_BENCH_MAIN_BUSY_MS`: the main thread is kept busy this long each frame of it.
+        var busyMs = 0.0
     }
 
     private struct ShiftRecord {
@@ -452,6 +463,12 @@ final class ChatScrollBench: NSObject {
     private var runMissKinds: [String: Int] = [:]
     private let speed: CGFloat
     private let edgeSeconds: Double
+    /// `CMUX_MOBILE_CHAT_BENCH_MAIN_BUSY_MS` (`0,8,16,33,66`): milliseconds the main thread is kept
+    /// busy each frame, one value a pass in turn (a loaded phone or host, as a knob).
+    private let busyMs: [Double]
+    /// `CMUX_MOBILE_CHAT_BENCH_TEXTSIZE_FAR`: more places far above for the `textsize` pass, each a
+    /// third of a screen above the last (the reader's first row starts at another height each time).
+    private let farPlaces: Int
     private let logURL: URL?
     private let jsonURL: URL?
     private let liveLog: String?
@@ -483,6 +500,8 @@ final class ChatScrollBench: NSObject {
         let environment = ProcessInfo.processInfo.environment
         speed = CGFloat(environment["CMUX_MOBILE_CHAT_BENCH_SPEED"].flatMap(Double.init) ?? 8000)
         edgeSeconds = environment["CMUX_MOBILE_CHAT_BENCH_EDGE_S"].flatMap(Double.init) ?? 45
+        busyMs = (environment["CMUX_MOBILE_CHAT_BENCH_MAIN_BUSY_MS"] ?? "").split(separator: ",").compactMap { Double($0) }
+        farPlaces = environment["CMUX_MOBILE_CHAT_BENCH_TEXTSIZE_FAR"].flatMap(Int.init) ?? 0
         passes = (environment["CMUX_MOBILE_CHAT_BENCH_PASSES"] ?? "topwait,idle,stream").split(separator: ",").map(String.init)
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
         logURL = documents?.appending(path: "chat-bench.log")
@@ -690,6 +709,10 @@ final class ChatScrollBench: NSObject {
 
     private func plan(screen: CGFloat) {
         for (index, name) in passes.enumerated() {
+            let first = steps.count
+            defer {
+                if !busyMs.isEmpty { for at in first..<steps.count { steps[at].busyMs = busyMs[index % busyMs.count] } }
+            }
             func quiet(_ label: String, _ drive: Drive, _ seconds: Double) -> Step { Step(pass: name, name: label, drive: drive, seconds: seconds, quiet: true) }
             let toNewest = [quiet("toBottom", .jump(toTop: false), 8), quiet("settle", .rest, 1)]
             if name == "laterows" {
@@ -731,6 +754,12 @@ final class ChatScrollBench: NSObject {
                     quiet("flingUpFar", .fling(velocity: -speed), 1.2), quiet("rest", .rest, 1.5),
                     change("changeFar", true), change("backFar", false),
                 ]
+                for place in 0..<farPlaces {
+                    steps += [
+                        quiet("nudgeUp", .drag(velocity: -0.37 * screen / 0.4), 0.4), quiet("rest", .rest, 1.5),
+                        change("changeFar\(place + 2)", true), change("backFar\(place + 2)", false),
+                    ]
+                }
                 continue
             }
             if name == "disclose" {
@@ -1098,6 +1127,10 @@ final class ChatScrollBench: NSObject {
         let interval = lastTimestamp > 0 ? now - lastTimestamp : 0
         lastTimestamp = now
         guard stepIndex >= 0 else { return waitUntilLoaded(scrollView, list, now) }
+        if steps[stepIndex].busyMs > 0 {
+            let until = CACurrentMediaTime() + steps[stepIndex].busyMs / 1000
+            while CACurrentMediaTime() < until {}
+        }
         noteAfterTick()
         let tickBegan = CACurrentMediaTime(), tickBeganCpu = Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID)
         defer {
@@ -1795,12 +1828,30 @@ final class ChatScrollBench: NSObject {
         guard var watched = watch else { return }
         defer { watch = watched }
         watched.frames += 1
-        guard let cell = list.cell(for: watched.id) else {
-            watched.lostFrames += 1
-            return
-        }
         // The reader's own row is watched from the header's bottom (the band moves when the window turns).
         let base = watched.kind == "reader" ? port.headerBottom() - scrollView.frame.minY : 0
+        if let top = list.benchTop(of: watched.id) {
+            let pt = Double(top - offset - base - watched.y0), ms = (CACurrentMediaTime() - stepStart) * 1000
+            if abs(pt - (watched.trace.last?[1] ?? .infinity)) > 0.5, watched.trace.count < 60 {
+                if !watched.trace.isEmpty, watched.traceWhy.count < 12 {
+                    watched.traceWhy.append("\(Int(ms)): " + String(ChatShiftRecorder.recentCauses().prefix(220)))
+                }
+                watched.trace.append([ms.rounded(), (pt * 10).rounded() / 10, Double(offset).rounded(), Double(scrollView.contentSize.height).rounded()])
+            }
+            if abs(pt) > 20, watched.lostAtMs < 0 {
+                watched.lostAtMs = ms
+                watched.whyLost = ChatShiftRecorder.recentCauses()
+            }
+        }
+        guard let cell = list.cell(for: watched.id) else {
+            watched.lostFrames += 1
+            // Off screen it is where the list's layout has it.
+            if let top = list.benchTop(of: watched.id) {
+                watched.end = top - offset - base - watched.y0
+                watched.worst = max(watched.worst, abs(watched.end))
+            }
+            return
+        }
         let y = cell.frame.minY - offset - base
         watched.end = y - watched.y0
         watched.worst = max(watched.worst, abs(y - watched.y0))
@@ -2182,7 +2233,7 @@ final class ChatScrollBench: NSObject {
         let store = list.store
         let wall = max(stats.seconds, 0.001)
         var line: [String: Any] = [
-            "phase": step.name, "pass": pass, "frames": stats.frames, "s": num(stats.seconds),
+            "phase": step.name, "pass": pass, "busyMs": num(step.busyMs, 0), "frames": stats.frames, "s": num(stats.seconds),
             "hitch": ["over20": stats.over20, "over33": stats.over33, "over100": stats.over100,
                       "worstMs": num(stats.worstFrameMs, 1)] as [String: Any],
             "shift": ["frames": stats.shifts, "totalPt": num(stats.shiftTotal, 1), "worstPt": num(stats.shiftWorst, 1),
@@ -2283,6 +2334,12 @@ final class ChatScrollBench: NSObject {
                 if !watched.find.isEmpty { seen["find"] = watched.find }
                 seen["cellStepPt"] = num(Double(watched.cellStep), 1)
                 seen["cellStepAtMs"] = num(watched.cellStepAtMs, 0)
+                seen["trace"] = watched.trace
+                if watched.lostAtMs >= 0 {
+                    seen["lostAtMs"] = num(watched.lostAtMs, 0)
+                    seen["whyLost"] = String(watched.whyLost.prefix(400))
+                }
+                seen["traceWhy"] = watched.traceWhy
             }
             if watch == nil, !lastFind.isEmpty { seen["find"] = lastFind }
             if case .rotate = step.drive, let refused = Self.rotateRefused { seen["refused"] = String(refused.prefix(160)) }

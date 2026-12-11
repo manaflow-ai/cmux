@@ -110,6 +110,10 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
     /// A row's cell, drawing the row as it is now, took another height than the row had (a seed that
     /// was off, an image that loaded): whoever keeps the row's height for later takes the cell's.
     var cellResized: ((String, CGFloat) -> Void)?
+    /// A relayout holds the reader inside this row (it spans the top edge and no row starts under it
+    /// on screen), `depth` of its height above the edge: resized by its own cell, it keeps that part
+    /// of itself at the edge (`ChatTranscriptList.keepingReader`).
+    var heldDepth: () -> (id: String, depth: CGFloat)? = { nil }
     /// The reader follows the newest row: a row above that changes height does not move
     /// what they see (the controller keeps the bottom in place instead).
     var followsBottom: () -> Bool = { true }
@@ -530,7 +534,13 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         // reader scrolls up): it grows or shrinks upward, out of sight, and every row below it on
         // screen stays where it is. Sized downward, it pushed the whole screen by its error.
         if !followsBottom(), row < tops.count, tops[row] < visibleTop - 0.5 {
-            context.contentOffsetAdjustment = CGPoint(x: 0, y: delta)
+            var adjust = delta
+            // A relayout holds the reader inside this row: it keeps that part of itself at the top edge.
+            if let held = heldDepth(), held.id == items[row].id,
+               abs(visibleTop - tops[row] - held.depth * (preferred.size.height - delta)) <= 1 {
+                adjust = delta * held.depth
+            }
+            context.contentOffsetAdjustment = CGPoint(x: 0, y: adjust)
         }
         // A row resized after it was put in: what the steady list is built to keep at zero.
         ChatPerfSignal.count("chat.resizedRows")
@@ -1245,6 +1255,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // keeps it on its own once the list goes (`AgentChatStore.boundsMemoryOffScreen`).
         if source.pagesHistory { store.shown(by: self) }
         layout.givesShiftOnce = keepsReaderThroughPage
+        layout.heldDepth = { [weak self] in
+            guard let place = self?.relayoutReader, let depth = place.depth else { return nil }
+            return (place.id, depth)
+        }
         if landsWhole {
             store.stager = self
             warmHostedSizing()
@@ -2138,9 +2152,138 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// The reader's first row and where it is on screen, while `keepingReader` lays the rows out again.
     private var heldReader: (id: String, y: CGFloat)?
 
+    /// Where a relayout found the reader: the first row that starts on screen under the header and
+    /// its place there, or, when one row fills the screen, that row and how far into it (`depth` of
+    /// its height) the top edge is.
+    private struct ReaderPlace {
+        var id: String
+        var y: CGFloat
+        var depth: CGFloat?
+    }
+
+    /// The reader's place of the last relayout, kept until every row that relayout left in the list
+    /// at an estimate has its height (`lateOut` is 0 after a reload): each reload until then holds
+    /// this row, not whichever row the estimates put at the reader's offset.
+    private var relayoutReader: ReaderPlace?
+    /// Rows the last reload left in the list at estimates (`steadyCommit`); unknown (`.max`) while
+    /// a relayout's reload is owed.
+    private var lateOut = 0
+
+    /// `chat.relayoutHold` at `reader` as corrected on 2026-12-11 (a reader far above the newest
+    /// rows): the rows around the reader get their heights in the relayout's own reload, and the
+    /// reader's row is held until the list has every height for the new size. The bench turns the
+    /// correction off for a control run (`CMUX_MOBILE_CHAT_BENCH_RELAYOUT_PLAIN=1`).
+    static let holdsReaderThroughRelayout: Bool = {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_RELAYOUT_PLAIN"] == "1" { return false }
+        #endif
+        return true
+    }()
+
+    /// Where the reader is now (`ReaderPlace`).
+    private func readerPlace() -> ReaderPlace? {
+        let rows = steadyAnchorRows()
+        guard let first = rows.first else { return nil }
+        let offset = collectionView.contentOffset.y
+        let visibleTop = offset + collectionView.adjustedContentInset.top
+        let visibleBottom = offset + collectionView.bounds.height - collectionView.adjustedContentInset.bottom
+        if first.top >= visibleTop - 0.5 { return ReaderPlace(id: first.id, y: first.top - offset) }
+        // The first row spans the top edge: the row that starts under it, while one does on screen.
+        if let next = rows.dropFirst().first, next.top < visibleBottom - 24 { return ReaderPlace(id: next.id, y: next.top - offset) }
+        guard let height = layout.height(of: first.id), height > 1 else { return ReaderPlace(id: first.id, y: first.top - offset) }
+        return ReaderPlace(id: first.id, y: first.top - offset, depth: min(max((visibleTop - first.top) / height, 0), 1))
+    }
+
+    /// Where the held row's top belongs on screen now.
+    private func readerY(_ place: ReaderPlace) -> CGFloat? {
+        guard let depth = place.depth else { return place.y }
+        return layout.height(of: place.id).map { collectionView.adjustedContentInset.top - depth * $0 }
+    }
+
+    /// Puts the reader's row back where the relayout found it.
+    private func holdReaderPlace() {
+        guard let place = relayoutReader, let top = layout.top(of: place.id), let y = readerY(place) else { return }
+        let off = top - y - collectionView.contentOffset.y
+        guard abs(off) > 0.5 else { return }
+        collectionView.contentOffset.y += off
+        ChatPerfSignal.count("chat.relayoutHeldPt", Double(abs(off)))
+    }
+
+    /// The row a relayout holds for the reader, first among the rows a reload keeps in place and at
+    /// the top it belongs at. A reader who moved since (a scroll, a jump) is held where they are now.
+    private func relayoutAnchor() -> [(id: String, top: CGFloat)] {
+        guard var place = relayoutReader else { return [] }
+        if surface.following {
+            relayoutReader = nil
+            return []
+        }
+        // In the relayout's own reload the rows are at forgotten heights: the reader did not move.
+        if heldReader == nil {
+            guard let top = layout.top(of: place.id), let y = readerY(place) else {
+                relayoutReader = nil
+                return []
+            }
+            if abs(top - collectionView.contentOffset.y - y) > 0.5 {
+                guard let now = readerPlace() else {
+                    relayoutReader = nil
+                    return []
+                }
+                place = now
+                relayoutReader = now
+                #if DEBUG
+                ChatShiftRecorder.cause("relayout reader moved \(now.id.suffix(6)) y\(Int(now.y))")
+                #endif
+            }
+        }
+        return [(place.id, collectionView.contentOffset.y + (readerY(place) ?? place.y))]
+    }
+
     /// Runs `relayout` (every row laid out again) and puts the reader's first row back where it was.
     private func keepingReader(_ relayout: () -> Void) {
-        guard heldReader == nil, Self.holdsReaderOnRelayout, steady != nil, loaded, !surface.following else { return relayout() }
+        guard heldReader == nil, Self.holdsReaderOnRelayout, steady != nil, loaded, !surface.following else {
+            #if DEBUG
+            ChatShiftRecorder.cause("relayout unheld n\(heldReader == nil ? 0 : 1) s\(steady == nil ? 0 : 1) l\(loaded ? 1 : 0) f\(surface.following ? 1 : 0)")
+            #endif
+            return relayout()
+        }
+        guard Self.holdsReaderThroughRelayout else { return keepingReaderOnce(relayout) }
+        // A relayout inside another's hold (the size changed again before the late rows landed)
+        // keeps the first one's place, unless the reader moved since.
+        let place: ReaderPlace
+        if let kept = relayoutReader, let top = layout.top(of: kept.id), let y = readerY(kept),
+           abs(top - collectionView.contentOffset.y - y) <= 0.5 {
+            place = kept
+        } else if let now = readerPlace() {
+            place = now
+        } else {
+            return relayout()
+        }
+        relayoutReader = place
+        heldReader = (place.id, place.y)
+        lateOut = .max
+        #if DEBUG
+        ChatShiftRecorder.cause("relayout hold \(place.id.suffix(6)) y\(Int(place.y)) d\(place.depth.map { String(format: "%.2f", Double($0)) } ?? "-")")
+        #endif
+        relayout()
+        heldReader = nil
+        holdReaderPlace()
+        // The controller keeps a reader's offset inside the content height it last heard of, and at a
+        // larger text size the reader's place can be past it: it hears the new height now.
+        collectionView.layoutIfNeeded()
+        holdReaderPlace()
+        #if DEBUG
+        ChatShiftRecorder.cause("relayout held late\(lateOut == .max ? -1 : lateOut)")
+        #endif
+        if lateOut == 0 { relayoutReader = nil }
+        #if DEBUG
+        // The bench's plant: the reader's row left 37 pt from its place, for the watch to report.
+        if ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_RELAYOUT_PLANT"] == "1" { collectionView.contentOffset.y += 37 }
+        #endif
+    }
+
+    /// `keepingReader` as it first shipped (the bench's control): the reader's row is put back once,
+    /// after the relayout's reload, and every later reload holds the row it finds at the reader's offset.
+    private func keepingReaderOnce(_ relayout: () -> Void) {
         // The first row that starts under the header (the line the reader is on); a row that fills
         // the screen from above it otherwise.
         let rows = steadyAnchorRows()
@@ -2148,6 +2291,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let starts = rows.first { $0.top >= visibleTop - 0.5 && $0.top < visibleTop + collectionView.bounds.height * 0.6 }
         guard let first = starts ?? rows.first else { return relayout() }
         heldReader = (first.id, first.top - collectionView.contentOffset.y)
+        #if DEBUG
+        ChatShiftRecorder.cause("relayout once \(first.id.suffix(6)) y\(Int(first.top - collectionView.contentOffset.y)) \(starts == nil ? "fills" : "starts")")
+        #endif
         relayout()
         if let held = heldReader, let top = layout.top(of: held.id) {
             let off = top - held.y - collectionView.contentOffset.y
@@ -2155,6 +2301,13 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 collectionView.contentOffset.y += off
                 ChatPerfSignal.count("chat.relayoutHeldPt", Double(abs(off)))
             }
+            #if DEBUG
+            ChatShiftRecorder.cause("relayout once off\(Int(off)) top\(Int(top)) at\(Int(collectionView.contentOffset.y))")
+            #endif
+        } else {
+            #if DEBUG
+            ChatShiftRecorder.cause("relayout once row gone")
+            #endif
         }
         heldReader = nil
         // The controller keeps a reader's offset inside the content height it last heard of, and at a
@@ -2799,7 +2952,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let anchor = steady != nil || surface.following || !loaded ? nil : layout.firstRow(below: collectionView.contentOffset.y + collectionView.adjustedContentInset.top)
         // Steady: the rows at the top of what the reader sees, held where they are whatever goes in or
         // changes above them, following or not (a following chat's newest row is the controller's).
-        let steadyAnchors = steady != nil && loaded ? steadyAnchorRows() : []
+        let steadyAnchors = steady != nil && loaded ? relayoutAnchor() + steadyAnchorRows() : []
         let offsetBefore = collectionView.contentOffset.y
         let applyStart = CACurrentMediaTime()
         defer { ChatPerfSignal.count("chat.applyMs", (CACurrentMediaTime() - applyStart) * 1000) }
@@ -2983,6 +3136,12 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                 ChatPerfSignal.count("chat.heldPt", Double(abs(top - held.top)))
             }
             break
+        }
+        // A relayout's reader: what the update could not give (a row that fills the screen is held by
+        // its depth), and the hold's end, once no row in the list is at an estimate.
+        if relayoutReader != nil, heldReader == nil {
+            holdReaderPlace()
+            if lateOut == 0 { relayoutReader = nil }
         }
         holdsReaderInUpdate = false
         #if DEBUG
@@ -3285,7 +3444,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // changed height on screen when its own landed (the phones: rows of the chat's first turns
         // after a jump to the top, and every row on screen after a change of text size far from
         // the newest rows).
-        let near = cellWidth > 0 && Self.measuresNear
+        let near = cellWidth > 0 && (Self.measuresNear || (heldReader != nil && Self.holdsReaderThroughRelayout))
             && (boundary..<end).contains { shownTurns[staged[$0]].map { !$0.unready.isEmpty } ?? false }
         var flat: [(turn: Int, position: Int, id: String)] = []
         // Where the reader will be: on the newest rows (a chat that opens or follows), on the
@@ -3397,6 +3556,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             }
             shownTurns[turnID] = turn
         }
+        lateOut = late.count
         #if DEBUG
         benchLate = Set(late)
         #endif
@@ -4033,6 +4193,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     /// Row `id` measured off screen now (the scroll bench: which of a seed and a cell that disagree is right).
     func benchTrace(_ id: String) -> String { steady?.trace[id]?.joined(separator: "; ") ?? "" }
+
+    /// Where the list's layout has row `id` (a row off screen has no cell).
+    func benchTop(of id: String) -> CGFloat? { layout.top(of: id) }
 
     func benchMeasure(_ id: String) -> CGFloat? {
         guard let steady, let row = rows[id] else { return nil }
