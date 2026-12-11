@@ -906,6 +906,10 @@
         "Confirm the manual source reservation before signing": {
           "pr": "ci-guards.yml:workflow-guard-tests:Validate universal nightly workflow"
         },
+        "Seed RC final DMG for LAN verification": {
+          "plumbing": true,
+          "note": "optional raw image seed after notarization; variant artifact upload remains unchanged"
+        },
         "Check RC DMG aliases before deduplicating upload": {
           "plumbing": true
         },
@@ -1070,6 +1074,10 @@
         }
       },
       "verify-final-dmg-nightly": {
+        "Restore RC final DMG from LAN": {
+          "plumbing": true,
+          "note": "optional exact image restore; canonical DMG and tested digest checks run afterward"
+        },
         "Restore RC DMG alias for verification": {
           "plumbing": true
         },
