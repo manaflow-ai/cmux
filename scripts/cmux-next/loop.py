@@ -1876,7 +1876,7 @@ def web_reload(p, state, files: list[str]) -> dict:
         end = time.monotonic() + 30
         while time.monotonic() < end:
             try:
-                with urllib.request.urlopen(url, timeout=10) as r:
+                with urllib.request.urlopen(url, timeout=10) as r:  # user-agent: loopback Vite dev server
                     r.read()
                 break
             except OSError:
