@@ -27,7 +27,6 @@ public protocol DaemonRequest: Encodable, Sendable {
 
 extension DaemonRequest {
     public static var requiredCapability: String? { nil }
-
 }
 
 /// A command whose reply waits for cmux-tui to launch a terminal host.
