@@ -503,11 +503,10 @@ struct AgentChatsScreen: View {
     private var content: some View {
         switch model.phase {
         case .loading:
-            // placeholder-ok: no cached chat page exists for this Mac yet.
+            // No cached chat page exists for this Mac yet.
             CmuxSpinner(label: Text(model.reconnecting ? "Connecting to your Mac…" : "Loading chats…"))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("agentChats.loading")
-                .placeholderBound("agentChats.loading", .milliseconds(2000))
         case .failed(let message):
             ContentUnavailableView {
                 Label("Couldn't load chats", systemImage: "exclamationmark.triangle")
@@ -582,8 +581,6 @@ struct AgentChatsList: View {
         .pagedRefresh { await model.load(pulled: true) }
         .pagedIdentifier("agentChats.list")
         .newChatsPill(!rows.isEmpty)
-        // R1/R2: rows kept on this phone, until the Mac's first page lists them.
-        .firstContentMark("chats_list", hasContent: !rows.isEmpty, cached: !model.listedByMac)
         // CHATS-LIVE: the rows take what the Mac tells this phone while the list is open.
         .background { AgentChatsLiveFollower(model: model) }
     }
