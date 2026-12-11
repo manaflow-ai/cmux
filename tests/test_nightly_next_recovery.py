@@ -350,18 +350,18 @@ class WorkflowTests(unittest.TestCase):
     def test_publish_takes_every_build_detail_from_the_selected_source(self):
         job = workflow()["jobs"]["publish-nightly"]
         self.assertIn("recover-nightly-next-notarization", job["needs"])
-        # The exact claim gate comes first, before any checkout; no release token is minted until the gate and
-        # the helper (after the publication tooling checkout) both pass.
-        gate = step(job, "Hold the signing slot before any credential")
-        gate_index = job["steps"].index(gate)
-        self.assertEqual(gate_index, 0)
-        helper_index = job["steps"].index(step(job, "Claim the signing slot"))
-        self.assertGreater(helper_index, job["steps"].index(step(job, "Checkout publication tooling at the workflow commit")))
+        # The publisher is a dedicated one-job secret Linux VM, not a signer Mac.
+        self.assertEqual(job["runs-on"],
+                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}")
+        for claim in ("Hold the whole Mac before any credential", "Hold the signing slot before any credential",
+                      "claim-gate", "signing-runner-claim.sh"):
+            self.assertNotIn(claim, yaml.safe_dump(job))
         credential_indices = [index for index, item in enumerate(job["steps"])
                               if workflow_jobs.secret_names(item) and not is_overlay(item)]
-        self.assertTrue(credential_indices, "publication must have a credentialed step to guard")
-        self.assertLess(gate_index, min(credential_indices))
-        self.assertLess(helper_index, min(credential_indices))
+        self.assertTrue(credential_indices, "publication must have a credentialed step")
+        self.assertLess(job["steps"].index(step(job, "Checkout publication tooling at the workflow commit")),
+                        min(credential_indices))
+        self.assertLess(job["steps"].index(step(job, "Select the build to publish")), min(credential_indices))
         self.assertEqual(step(job, "Select the build to publish")["id"], "source")
         text = yaml.safe_dump(job)
         for stale in (
@@ -389,7 +389,8 @@ class WorkflowTests(unittest.TestCase):
 
     def test_publish_runs_for_an_accepted_own_or_recovered_build(self):
         condition = workflow()["jobs"]["publish-nightly"]["if"]
-        self.assertTrue(condition.startswith("always() && !cancelled() && needs.decide.result == 'success' && "), condition)
+        self.assertTrue(condition.startswith("always() && !cancelled() && needs.decide.outputs.rc_dry_run != 'true' && "
+                                             "needs.decide.result == 'success' && "), condition)
         self.assertIn(
             "((needs.build-sign-notarize-nightly.result == 'success' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && needs.verify-signed-nightly.result == 'success' && needs.verify-final-dmg-nightly.result == 'success') || (needs.recover-nightly-next-notarization.outputs.accepted == 'true' && needs.verify-recovered-nightly-next.result == 'success') || needs.republish-nightly-next.result == 'success')",
             condition,
