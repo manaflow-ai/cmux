@@ -45,4 +45,12 @@ extension SSHConnectionMachine.Status {
         default: false
         }
     }
+
+    /// ``wakesDaemon(after:)`` for a report that may carry a session renewal (`renewed`: the machine's
+    /// ``SSHConnectionMachine/renewals`` changed since the last report). The same status wakes only for a renewal
+    /// that leaves the link connected: the daemon lost the last session and the link opened a new one on the same
+    /// socket, so the daemon connection attaches the same terminals again at once (the status did not change).
+    public func wakesDaemon(after previous: SSHConnectionMachine.Status, renewed: Bool) -> Bool {
+        self == previous ? renewed && self == .connected : wakesDaemon(after: previous)
+    }
 }

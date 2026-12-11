@@ -87,6 +87,9 @@ public struct SSHConnectionMachine: Hashable, Sendable {
         case linkUp
         /// The running link client reports it is redialing.
         case linkInterrupted
+        /// The running link client opened a new session on the same local socket (`session-renewed`): the
+        /// daemon lost the last one. Connected again, with the same terminals to attach (``renewals``).
+        case sessionRenewed
         case linkLost
         case wake(Wake)
         case installStarted
@@ -94,6 +97,9 @@ public struct SSHConnectionMachine: Hashable, Sendable {
     }
 
     public private(set) var status: Status = .offline
+    /// Sessions the running link renewed (``Event/sessionRenewed``): a renewal changes it even when the status
+    /// already reads connected, so the daemon connection attaches again at once.
+    public private(set) var renewals: UInt64 = 0
     private var blocked = true
     /// Only Reconnect (a `.user` wake) may unblock: the session is in use, which
     /// no network change, wake from sleep or activation changes.
@@ -162,6 +168,11 @@ public struct SSHConnectionMachine: Hashable, Sendable {
             blocked = false
         case .linkInterrupted:
             if status == .connected { status = .reconnecting }
+        case .sessionRenewed:
+            guard status == .connected || status == .reconnecting else { return }
+            status = .connected
+            blocked = false
+            renewals &+= 1
         case .linkLost:
             if status == .connected || status == .reconnecting { status = .connecting }
         case .wake(let wake):

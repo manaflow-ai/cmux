@@ -51,6 +51,7 @@ final class SSHMachineSession {
     var daemonFailure: DaemonFailure?
     /// The SSH link came up since the last connect (ssh reached the machine).
     @ObservationIgnored private var linkReached = false
+    @ObservationIgnored private var renewalsSeen: UInt64 = 0
     @ObservationIgnored private var startupError: DaemonError?
     /// Connect at launch (the user did not disconnect it). Saved in the session registry's transport.
     var autoConnect = true
@@ -86,7 +87,7 @@ final class SSHMachineSession {
         link = SSHMachineLink(host: host, binary: binary, paths: paths, environment: environment) { continuation.yield($0) }
         emptyWorkspaces = EmptyWorkspaceRepair(daemon: daemon)
         statusTask = Task { [weak self] in
-            for await status in statuses { self?.linkStatusChanged(status) }
+            for await status in statuses { self?.linkStatusChanged(status, renewals: self?.link.renewals) }
         }
         let daemon = daemon, link = link
         // task-owner: follows the daemon's first-connect state for the session's life; cancelled in close()
@@ -131,12 +132,15 @@ final class SSHMachineSession {
         startupTask?.cancel()
     }
 
-    private func linkStatusChanged(_ status: SSHConnectionMachine.Status) {
+    /// - Parameter renewals: the link's session renewals at this report (``SSHMachineLink/renewals``); nil off the link.
+    private func linkStatusChanged(_ status: SSHConnectionMachine.Status, renewals: UInt64? = nil) {
+        let renewed = renewals.map { $0 != renewalsSeen } ?? false
+        if let renewals { renewalsSeen = renewals }
+        // The link is the only redialer (cmuxterm-hq#7766): the daemon connection waits for its state, and a
+        // renewed session wakes it even when the status stays connected.
+        if status.wakesDaemon(after: linkStatus, renewed: renewed) { daemon.linkWake() }
         guard linkStatus != status else { return }
-        let previous = linkStatus
         linkStatus = status
-        // The link is the only redialer (cmuxterm-hq#7766): the daemon connection waits for its state.
-        if status.wakesDaemon(after: previous) { daemon.linkWake() }
         switch status {
         case .connected:
             if !linkReached {

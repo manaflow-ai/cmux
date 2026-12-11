@@ -126,6 +126,8 @@ public actor SSHMachineLink {
     private var machine = SSHConnectionMachine()
     /// ``SSHConnectionMachine/waitsForUser``, mirrored at each event for readers off the actor.
     private nonisolated let waitsForUserMirror = Mutex(false)
+    /// ``SSHConnectionMachine/renewals``, mirrored like ``waitsForUser``.
+    private nonisolated let renewalsMirror = Mutex<UInt64>(0)
     private var child: ChildProcess?
     /// The stderr tail of the last link that exited.
     private var exitedOutput: String?
@@ -173,6 +175,9 @@ public actor SSHMachineLink {
     /// Only Reconnect may open the gate (``SSHConnectionMachine/waitsForUser``): read without a hop,
     /// set before the status that follows it is reported.
     public nonisolated var waitsForUser: Bool { waitsForUserMirror.withLock { $0 } }
+    /// Sessions the running link renewed (``SSHConnectionMachine/renewals``): read without a hop, set before the
+    /// status report that carries the renewal (``handle(_:)`` reports a renewal even when the status stays).
+    public nonisolated var renewals: UInt64 { renewalsMirror.withLock { $0 } }
 
     /// The link's stderr tail (ssh and the machine's cmux-tui write their
     /// errors there, the daemon's start failure included): the running
@@ -185,10 +190,11 @@ public actor SSHMachineLink {
 
     /// Feeds an event to the gate and reports the status.
     public func handle(_ event: SSHConnectionMachine.Event) {
-        let before = machine.status
+        let before = machine.status, renewalsBefore = machine.renewals
         machine.handle(event)
-        let waits = machine.waitsForUser
+        let waits = machine.waitsForUser, renewals = machine.renewals
         waitsForUserMirror.withLock { $0 = waits }
+        renewalsMirror.withLock { $0 = renewals }
         if event == .disconnect {
             startGeneration += 1
             starting?.cancel()
@@ -196,7 +202,7 @@ public actor SSHMachineLink {
             personWait = nil
             tearDown()
         }
-        if machine.status != before { onStatus(machine.status) }
+        if machine.status != before || renewals != renewalsBefore { onStatus(machine.status) }
     }
 
     public func socketPath() async throws -> String {
@@ -544,15 +550,25 @@ public actor SSHMachineLink {
     /// The running link client redials on its own after sleep, a network
     /// drop or change, and its local socket stays up meanwhile; only its
     /// snapshots say so. The machine reads as reconnecting until it is back.
+    /// A `session-renewed` line (the daemon lost the last session, the link opened a new one on the same socket)
+    /// reports the renewal (``SSHConnectionMachine/Event/sessionRenewed``); a link without it reports as before.
     private func watchSnapshots(_ child: ChildProcess) {
         let lines = child.lines
         // task-owner: ends with the child's stdout
         Task { [weak self] in
             for await line in lines {
-                guard let connected = CloudLinkEvent.linkConnected(line) else { continue }
-                await self?.linkReported(child, connected: connected)
+                if case .sessionRenewed = CloudLinkEvent.parse(line) {
+                    await self?.linkRenewed(child)
+                } else if let connected = CloudLinkEvent.linkConnected(line) {
+                    await self?.linkReported(child, connected: connected)
+                }
             }
         }
+    }
+
+    private func linkRenewed(_ reporting: ChildProcess) {
+        guard child === reporting else { return }
+        handle(.sessionRenewed)
     }
 
     private func linkReported(_ reporting: ChildProcess, connected: Bool) {
