@@ -72,7 +72,7 @@ jobs:
     with:
       name: session-move-tests
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   transfer-cli:
     name: session move tests (transfer_cli)
