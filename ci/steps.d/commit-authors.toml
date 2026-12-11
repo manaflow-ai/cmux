@@ -2,7 +2,8 @@
 # App bot but the generated-change ones, no <noreply@anthropic.com>, no fixture address. The local commit-msg hook
 # refuses the same authors, but `git commit-tree`, the Git Data API and CLA_AUTHOR_CHECK=0 skip it (cmux#79612 and
 # cmux#79713, 2026-12-10, both authored as a bot). The commits come from the API, so every commit counts; with no token
-# or no answer, the head commit the depth-2 checkout holds (HEAD^1..HEAD^2). Merge commits pass (the lander's
+# or no answer from GH_TOKEN or GH_TOKEN_FALLBACK, the head commit the depth-2 checkout holds (HEAD^1..HEAD^2),
+# whose parents come from the commit object, not the shallow graft. Merge commits pass (the lander's
 # update-branch). Every path is an input: any change may carry such a commit. Not on the push tier: a landed commit's
 # author is the squash's.
 [step.commit-authors]
@@ -19,8 +20,15 @@ status=0
 if [ "${GITHUB_EVENT_NAME:-}" = pull_request ] && [ -f "${GITHUB_EVENT_PATH:-}" ]; then
   number="$(python3 -I -c 'import json, os; print(json.load(open(os.environ["GITHUB_EVENT_PATH"]))["pull_request"]["number"])')"
   commits="$(mktemp)"
-  if [ -n "${GH_TOKEN:-}" ] && command -v gh >/dev/null \
-    && gh api "repos/$GITHUB_REPOSITORY/pulls/$number/commits?per_page=100" --paginate > "$commits"; then
+  listed=0
+  # The job's installation token runs out under load (cmux#79369, 2026-12-10): the fallback token lists them then.
+  for token in "${GH_TOKEN:-}" "${GH_TOKEN_FALLBACK:-}"; do
+    if [ "$listed" = 0 ] && [ -n "$token" ] && command -v gh >/dev/null \
+      && GH_TOKEN="$token" gh api "repos/$GITHUB_REPOSITORY/pulls/$number/commits?per_page=100" --paginate > "$commits"; then
+      listed=1
+    fi
+  done
+  if [ "$listed" = 1 ]; then
     python3 -I scripts/check-commit-authors.py --api "$commits" || status=1
   else
     echo "::notice title=commit authors::the pull request's commits could not be listed; checking the head commit only"
