@@ -2775,16 +2775,25 @@ def reusable_perms_drift(repo: Path, base: str, head: str) -> list[str]:
                                      capture_output=True)
             if archive.returncode != 0:
                 return None
-            with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
-                # filter= is Python 3.12 (3.11.4 backport); the hook can run on macOS's /usr/bin/python3 3.9, where it
-                # raised TypeError and refused every push that touches a workflow (2026-12-11). This archive is the
-                # repo's own tree, so the plain extract is safe there.
-                tar.extractall(tmp, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
             workflows = Path(tmp) / MAIN_TWIN_DIR
+            workflows.mkdir(parents=True)
+            archive_failures = []
+            # The checker reads only top-level YAML files. Materialize their regular
+            # blobs, never archive links or metadata. This also works on Python 3.9.
+            with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+                for member in tar:
+                    name = Path(member.name)
+                    if name.parent != Path(MAIN_TWIN_DIR) or name.suffix not in (".yml", ".yaml"):
+                        continue
+                    if not member.isfile():
+                        archive_failures.append(f"{name.name}: workflow archive member is not a regular file")
+                        continue
+                    with tar.extractfile(member) as source:
+                        (workflows / name.name).write_bytes(source.read())
             try:
-                return perms.check_workflows_dir(workflows, "write")[1]
+                return archive_failures + perms.check_workflows_dir(workflows, "write")[1]
             except Exception:  # a workflow its YAML-subset reader cannot parse: the workflow parse check names it
-                return None
+                return archive_failures or None
 
     ours = failures(head)
     if not ours:
