@@ -445,5 +445,42 @@ class ChangeMatrixCase(unittest.TestCase):
 
 
 
+
+class ImpactConsistencyCase(unittest.TestCase):
+    def test_tool_reaches_consumer_through_plugin(self):
+        graph = {"targets": {
+            "Tool": {"kind": "executable", "path": "Sources/Tool", "targets": []},
+            "Gen": {"kind": "plugin", "path": "Plugins/Gen", "targets": ["Tool"]},
+            "Core": {"kind": "regular", "path": "Sources/Core", "targets": ["Gen"]},
+            "App": {"kind": "regular", "path": "Sources/App", "targets": ["Core"]},
+            "Tests": {"kind": "test", "path": "Tests/Tests", "targets": ["App", "Core"]},
+            "Alone": {"kind": "regular", "path": "Sources/Alone", "targets": []},
+        }}
+        files = ["Sources/Tool/tool.swift", "Plugins/Gen/plugin.swift", "Sources/Core/core.swift",
+                 "Sources/App/app.swift", "Tests/Tests/test.swift", "Sources/Alone/alone.swift"]
+        module = load_graph_module()
+        reach = {row["target"]: row for row in module.source_reach(graph, files)["targets"]}
+        matrix = {row["changed_target"]: row for row in module.change_matrix(graph, files)["cases"]}
+        self.assertEqual(reach["Tool"]["reachable_targets"], ["App", "Core", "Tool"])
+        self.assertEqual(reach["Tool"]["reachable_swift_files"], 3)
+        self.assertEqual(reach["Tool"]["direct_dependents"], [])
+        self.assertEqual(matrix["Tool"]["affected_test_targets"], ["Tests"])
+        for name, row in reach.items():
+            self.assertEqual(row["reachable_targets"], matrix[name]["affected_buildable_targets"])
+            self.assertEqual(row["reachable_swift_files"], matrix[name]["affected_swift_files"])
+
+    def test_both_reports_reject_malformed_graphs(self):
+        module = load_graph_module()
+        for report in (module.source_reach, module.change_matrix):
+            for edges, message in [({"A": ["B"], "B": ["A"]}, "cycle"),
+                                   ({"A": ["B"]}, "missing dependency B")]:
+                with self.subTest(report=report, edges=edges):
+                    graph = {"targets": {name: {"kind": "regular", "path": "Sources/" + name, "targets": deps}
+                                         for name, deps in edges.items()}}
+                    with self.assertRaisesRegex(ValueError, message):
+                        report(graph, [])
+
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())
