@@ -122,11 +122,36 @@ jobs:
           permission-administration: read
           permission-actions: read
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: &ci-infra-lay |
+          # No artifact (the org's Actions storage quota hit, 2026-12-11): cmux's public ci-infra/stable as a tarball, read
+          # anonymously, at the run's one overlay commit (ci-infra-overlay's ref output) when this job needs that job. A miss
+          # runs this tree's own copy. Guard: tests/test_ci_infra_overlay_no_artifacts.py.
+          r=${CI_INFRA_LAID_REF:-$CI_INFRA_REF}; s=$CI_INFRA_LAY_FROM; p=$CI_INFRA_LAY
+          [[ "$r" =~ ^[0-9a-f]{40}$ ]] || r=refs/heads/ci-infra/stable
+          case $p in /*) ;; *) p=$GITHUB_WORKSPACE/$p ;; esac
+          w=$(mktemp -d "${RUNNER_TEMP:-/tmp}/ci-infra-lay.XXXXXX") || exit 0
+          trap 'rm -rf "$w"' EXIT
+          for i in 1 2 3; do
+            rm -rf "$w/t" && mkdir "$w/t" && curl -fsSL --connect-timeout 15 --max-time 90 -o "$w/a.tgz" \
+              "https://codeload.github.com/manaflow-ai/cmux/tar.gz/$r" && tar -xzf "$w/a.tgz" -C "$w/t" --strip-components=1 \
+              && [ -d "$w/t/$s" ] && break
+            if [ "$i" = 3 ]; then echo "::warning::ci-infra/stable $r: fetch failed 3 times, this tree's own $s runs (RFD 0284)"; exit 0; fi
+            sleep $((i * 3))
+          done
+          sha=$(gzip -dc "$w/a.tgz" | git get-tar-commit-id 2>/dev/null) || sha=
+          if [ -d "$w/t/staged/$s" ]; then
+            (cd "$w/t/staged/$s" && find . -type f) | while IFS= read -r f; do
+              if cmp -s "$w/t/staged/$s/$f" "$p/$f"; then rm -f "$w/t/$s/$f"; echo "::notice::$s/${f#./}: this tree's copy runs (cmux-infra staged these bytes)"; fi
+            done
+          fi
+          mkdir -p "$p" && cp -R "$w/t/$s/." "$p/" || { echo "::warning::could not lay ci-infra/stable $s at $p"; exit 0; }
+          if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo "CI_INFRA_LAID_REF=$sha" >> "$GITHUB_ENV"; fi
+          echo "ci-infra/stable ${sha:0:12} $s laid at $p"
       - name: Pick the macOS pool
         id: pool
         env:
@@ -248,7 +273,7 @@ jobs:
   # turns it off.
   link-ffi-fleet:
     name: CmuxMobileLinkFFI.xcframework (build fleet)
-    needs: runner
+    needs: [ci-infra-overlay, runner]
     if: ${{ !cancelled() && needs.runner.result == 'success' && github.repository_owner == 'manaflow-ai' && (vars.CI_IOS_FFI_FLEET || '1') != '0' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && !fromJSON(needs.runner.outputs.same_tree || '{}')['kit-tests'].reuse }}
     # A Linux runner: the controller's public route builds on the fleet and this job only waits for the answer, so no
     # Mac sits idle for the build (scripts/ci/fleet_ios_build.py). The hosted fallback never schedules: the job's if:
@@ -267,11 +292,12 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: CmuxMobileLinkFFI.xcframework key
         id: key
         continue-on-error: true
@@ -337,7 +363,7 @@ jobs:
   # these products and builds on its Mac only when this job handed none (logged "Mac fallback"). "off": skipped.
   kit-sim-fleet:
     name: CmuxMobileKit iOS simulator test build (build fleet)
-    needs: runner
+    needs: [ci-infra-overlay, runner]
     if: ${{ !cancelled() && needs.runner.result == 'success' && github.repository == 'manaflow-ai/cmux' && contains(fromJSON('["shadow","on"]'), vars.CMUX_IOS_KIT_SIM_FLEET || 'shadow') && contains(fromJSON('["shadow","on"]'), vars.CMUX_IOS_SIM_LINUX || 'shadow') && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0'))) && !fromJSON(needs.runner.outputs.same_tree || '{}')['kit-tests'].reuse }}
     runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 90  # the build waits up to 600 s queued plus 1500 s running; the shadow pool run up to 2400 s
@@ -354,11 +380,12 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       # Exit 0 is both tarballs: one <Target>.xctest per kit test target with the .xctestrun naming each, as the Mac's
       # build-for-testing of CmuxMobileKit-Package writes them, and the platform's XCTest frameworks. The fleet fails
       # the build when any target does not compile or link or a bundle holds no tests. Anything else hands nothing on.
@@ -422,7 +449,7 @@ jobs:
         run: bash scripts/ci/kit_sim_fleet.sh pool
 
   kit-tests:
-    needs: [runner, connection-notices]
+    needs: [ci-infra-overlay, runner, connection-notices]
     name: CmuxMobileKit tests (macOS swift test, iOS simulator)
     # Runs on every pull request this workflow's paths match (cmux-next-ios/**, the packages CmuxMobileKit links), with
     # no full-ci label: as a Tier B skip, iOS PRs merged untested and were fixed forward over days (Leo, 2026-11-22:
@@ -478,11 +505,12 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "!cancelled()"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       # The xcframework is reused when nothing it is built from changed: the key is the git tree ids of every package
       # the FFI library compiles (its path dependencies into cmux-tui included), the lock, the toolchain, the build
       # script and the checked-in bindings (scripts/ci/ios_link_ffi_key.py), plus the selected Xcode. Only a build
@@ -1023,7 +1051,7 @@ jobs:
   # submit to kit-sim-pool-mac, the fallback (cmuxterm-hq docs/handbook/unreachable-from-here-read-as-down.md).
   # Leo, 2026-11-28: "aren't they on yet? They need to be on, and they need to be serving all of these things."
   kit-sim-pool:
-    needs: [runner, kit-tests]
+    needs: [ci-infra-overlay, runner, kit-tests]
     name: CmuxMobileKit iOS simulator tests (fleet pool)
     if: ${{ !cancelled() && needs.runner.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name != 'pull_request' && contains(fromJSON('["shadow","on"]'), vars.CMUX_IOS_SIM_LINUX || 'shadow') && contains(github.run_attempt > 1 && contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor) && needs.runner.outputs.retry_runs_on || needs.runner.outputs.runs_on, 'blacksmith') }}
     runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -1055,11 +1083,12 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.wait.outputs.uploaded == 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Does this runner reach the controller
         id: reach
         if: ${{ steps.wait.outputs.uploaded == 'true' }}
@@ -1102,7 +1131,7 @@ jobs:
   # (cmux-mac, not vars.CI_OVERFLOW_MAC: its overflow is a Blacksmith Mac, also off the tailnet) are tailnet peers, as
   # kit-tests' in-job submit already relies on. The job only submits and waits on the pool; it builds nothing.
   kit-sim-pool-mac:
-    needs: kit-sim-pool
+    needs: [ci-infra-overlay, kit-sim-pool]
     name: CmuxMobileKit iOS simulator tests (fleet pool, owned Mac submit)
     if: ${{ !cancelled() && needs.kit-sim-pool.outputs.reach == 'no' }}
     runs-on: cmux-mac
@@ -1117,11 +1146,12 @@ jobs:
           persist-credentials: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Fleet pool run
         id: pool
         timeout-minutes: 50
@@ -1154,7 +1184,7 @@ jobs:
   # this, feat-cmux-next's kit went 0 green in 60 push runs (2026-11-25) and nobody heard: later kit PRs
   # went red on tests they never touched and merged past them as the base's.
   base-red-notice:
-    needs: kit-tests
+    needs: [ci-infra-overlay, kit-tests]
     if: ${{ !cancelled() && github.event_name == 'push' && github.repository == 'manaflow-ai/cmux' && needs.kit-tests.result == 'failure' }}
     runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
@@ -1168,11 +1198,12 @@ jobs:
           fetch-depth: 400
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Tell the landings behind a new kit red
         continue-on-error: true
         env:

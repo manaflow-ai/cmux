@@ -219,11 +219,36 @@ jobs:
           done
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: &ci-infra-lay |
+          # No artifact (the org's Actions storage quota hit, 2026-12-11): cmux's public ci-infra/stable as a tarball, read
+          # anonymously, at the run's one overlay commit (ci-infra-overlay's ref output) when this job needs that job. A miss
+          # runs this tree's own copy. Guard: tests/test_ci_infra_overlay_no_artifacts.py.
+          r=${CI_INFRA_LAID_REF:-$CI_INFRA_REF}; s=$CI_INFRA_LAY_FROM; p=$CI_INFRA_LAY
+          [[ "$r" =~ ^[0-9a-f]{40}$ ]] || r=refs/heads/ci-infra/stable
+          case $p in /*) ;; *) p=$GITHUB_WORKSPACE/$p ;; esac
+          w=$(mktemp -d "${RUNNER_TEMP:-/tmp}/ci-infra-lay.XXXXXX") || exit 0
+          trap 'rm -rf "$w"' EXIT
+          for i in 1 2 3; do
+            rm -rf "$w/t" && mkdir "$w/t" && curl -fsSL --connect-timeout 15 --max-time 90 -o "$w/a.tgz" \
+              "https://codeload.github.com/manaflow-ai/cmux/tar.gz/$r" && tar -xzf "$w/a.tgz" -C "$w/t" --strip-components=1 \
+              && [ -d "$w/t/$s" ] && break
+            if [ "$i" = 3 ]; then echo "::warning::ci-infra/stable $r: fetch failed 3 times, this tree's own $s runs (RFD 0284)"; exit 0; fi
+            sleep $((i * 3))
+          done
+          sha=$(gzip -dc "$w/a.tgz" | git get-tar-commit-id 2>/dev/null) || sha=
+          if [ -d "$w/t/staged/$s" ]; then
+            (cd "$w/t/staged/$s" && find . -type f) | while IFS= read -r f; do
+              if cmp -s "$w/t/staged/$s/$f" "$p/$f"; then rm -f "$w/t/$s/$f"; echo "::notice::$s/${f#./}: this tree's copy runs (cmux-infra staged these bytes)"; fi
+            done
+          fi
+          mkdir -p "$p" && cp -R "$w/t/$s/." "$p/" || { echo "::warning::could not lay ci-infra/stable $s at $p"; exit 0; }
+          if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo "CI_INFRA_LAID_REF=$sha" >> "$GITHUB_ENV"; fi
+          echo "ci-infra/stable ${sha:0:12} $s laid at $p"
       - name: Poll saved Apple submissions without reserving a Mac
         id: poll
         run: |
@@ -303,7 +328,7 @@ jobs:
           retention-days: 7  # retention-class: publish
 
   wait-and-staple:
-    needs: [preflight, poll]
+    needs: [ci-infra-overlay, preflight, poll]
     if: needs.preflight.outputs.ready == 'true' && needs.poll.outputs.all_accepted == 'true'
     strategy:
       fail-fast: false
@@ -353,11 +378,12 @@ jobs:
             /.gitmodules
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .build/node-pin/scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: .build/node-pin/scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -537,7 +563,7 @@ jobs:
             || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
 
   poll-outer:
-    needs: [preflight, wait-and-staple]
+    needs: [ci-infra-overlay, preflight, wait-and-staple]
     if: >-
       always() && needs.preflight.outputs.ready == 'true' &&
       needs.wait-and-staple.result == 'failure'
@@ -590,17 +616,18 @@ jobs:
           fi
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Poll outer DMG submissions without reserving a Mac
         id: poll
         run: ./scripts/ci/poll-outer-notarizations.sh outer "$RUNNER_TEMP/outer-variants" poll-reports
 
   staple-outer:
-    needs: [preflight, poll-outer]
+    needs: [ci-infra-overlay, preflight, poll-outer]
     # always(): a failed variant makes the poll exit 1, but the variants it
     # decided still continue.
     if: always() && needs.poll-outer.result != 'cancelled' && needs.poll-outer.outputs.decided == 'true'
@@ -644,11 +671,12 @@ jobs:
           test -f recovery/cmux-nightly-notarization-recovery-app.tar.gz
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Resolve exact outer DMG
         run: |
           set -euo pipefail
@@ -684,11 +712,12 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "env.OUTER_STAPLED_APP != 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: .build/node-pin/scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: .build/node-pin/scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Restore pinned Node from the CI cache bucket
         if: env.OUTER_STAPLED_APP != 'true'
         shell: bash
@@ -852,7 +881,7 @@ jobs:
   # An outer DMG without stapled_app=true gets the DMG around its stapled
   # app in staple-outer; one still at Apple is polled here like poll-outer does.
   poll-stapled:
-    needs: [preflight, staple-outer]
+    needs: [ci-infra-overlay, preflight, staple-outer]
     if: >-
       always() && needs.preflight.outputs.ready == 'true' &&
       needs.staple-outer.result == 'failure'
@@ -905,17 +934,18 @@ jobs:
           fi
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Poll stapled-app DMG submissions without reserving a Mac
         id: poll
         run: ./scripts/ci/poll-outer-notarizations.sh outer "$RUNNER_TEMP/outer-variants" poll-reports
 
   staple-stapled:
-    needs: [preflight, poll-stapled]
+    needs: [ci-infra-overlay, preflight, poll-stapled]
     # always(): a failed variant makes the poll exit 1, but the variants it
     # decided still continue.
     if: always() && needs.poll-stapled.result != 'cancelled' && needs.poll-stapled.outputs.decided == 'true'
@@ -959,11 +989,12 @@ jobs:
           test -f recovery/cmux-nightly-notarization-recovery-app.tar.gz
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Resolve exact stapled-app DMG
         run: |
           set -euo pipefail
@@ -1037,7 +1068,7 @@ jobs:
     # No environment and no secrets: this job statically verifies each exact
     # stapled DMG and records the digest it verified. publish accepts only
     # those bytes.
-    needs: [preflight, wait-and-staple, staple-outer, staple-stapled]
+    needs: [ci-infra-overlay, preflight, wait-and-staple, staple-outer, staple-stapled]
     if: >-
       always() && needs.preflight.outputs.ready == 'true' &&
       (needs.wait-and-staple.result == 'success' || needs.staple-outer.result == 'success' ||
@@ -1071,11 +1102,12 @@ jobs:
           path: verified
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Verify the exact stapled DMG artifact
         run: |
           set -euo pipefail
@@ -1103,7 +1135,7 @@ jobs:
           retention-days: 7  # retention-class: publish
 
   publish:
-    needs: [preflight, wait-and-staple, staple-outer, staple-stapled, verify-stapled]
+    needs: [ci-infra-overlay, preflight, wait-and-staple, staple-outer, staple-stapled, verify-stapled]
     if: >-
       always() && needs.preflight.outputs.ready == 'true' &&
       (needs.wait-and-staple.result == 'success' || needs.staple-outer.result == 'success' ||
@@ -1307,11 +1339,12 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "env.ALREADY_PUBLISHED != 'true'"
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Publish accepted assets and feeds
         if: env.ALREADY_PUBLISHED != 'true'
         run: |
@@ -1462,7 +1495,7 @@ jobs:
   generate-deltas:
     # Delta generation remains downstream of the first accepted publication.
     # It can be slow without holding the signed build or the first full feed.
-    needs: [preflight, wait-and-staple, staple-outer, staple-stapled, publish]
+    needs: [ci-infra-overlay, preflight, wait-and-staple, staple-outer, staple-stapled, publish]
     if: >-
       always() && needs.preflight.outputs.ready == 'true' &&
       (needs.wait-and-staple.result == 'success' || needs.staple-outer.result == 'success' ||
@@ -1506,11 +1539,12 @@ jobs:
           merge-multiple: true
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Generate one from-version delta and revised appcast
         run: |
           set -euo pipefail
@@ -1564,7 +1598,7 @@ jobs:
           retention-days: 3  # retention-class: report
 
   republish-deltas:
-    needs: [preflight, publish, generate-deltas]
+    needs: [ci-infra-overlay, preflight, publish, generate-deltas]
     if: >-
       always() && needs.preflight.outputs.ready == 'true' &&
       needs.publish.outputs.published == 'true' && needs.generate-deltas.result == 'success'
@@ -1599,11 +1633,12 @@ jobs:
           merge-multiple: true
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
+        shell: bash
+        env:
+          CI_INFRA_REF: ${{ needs.ci-infra-overlay.outputs.ref || vars.CI_INFRA_PIN || 'refs/heads/ci-infra/stable' }}
+          CI_INFRA_LAY: scripts/ci
+          CI_INFRA_LAY_FROM: scripts/ci
+        run: *ci-infra-lay
       - name: Republish deltas only for the current channel head
         id: republish
         run: |

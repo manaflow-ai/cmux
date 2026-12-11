@@ -106,7 +106,9 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                 continue
             if step.get("name") == LAY:
                 laid = True
-                destinations.add(str((step.get("with") or {}).get("path", "")).rstrip("/"))
+                # The lay step fetches ci-infra/stable into env CI_INFRA_LAY (no artifact: the org's storage quota).
+                destinations.add(str((step.get("env") or {}).get("CI_INFRA_LAY") or
+                                     (step.get("with") or {}).get("path", "")).rstrip("/"))
                 if not called and JOB not in upstream(job_name):
                     out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
                 continue
