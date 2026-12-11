@@ -38,7 +38,6 @@ export function VoiceButton({ state, command = send }: { state: VoiceState; comm
       data-state={state.state}
       aria-label={label}
       aria-pressed={active}
-      aria-busy={state.state === "connecting" || undefined}
       {...tooltipProps(label, undefined)}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => command(active ? "voice.cancel" : "voice.toggle")}

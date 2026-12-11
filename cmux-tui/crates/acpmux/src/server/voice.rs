@@ -27,8 +27,10 @@ pub(super) const METHODS: &[&str] = &[
 ];
 
 /// The longest `state` waits on the Keychain, so a Settings page never hangs on it.
+// timeout: a read of the key state for Settings; past it the page shows the key as unknown and nothing is lost
 const STATE_KEY_WAIT: Duration = Duration::from_secs(3);
 /// The longest `transcribe` and `check` wait on the Keychain.
+// timeout: a Keychain read before a transcription; past it the call fails with an error the user can retry
 const USE_KEY_WAIT: Duration = Duration::from_secs(10);
 
 pub(super) const ENGINE_KEY: &str = "agentPane.dictationEngine";
