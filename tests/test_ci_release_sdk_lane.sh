@@ -88,6 +88,15 @@ for needle in \
   fi
 done
 
+if [[ "$release_section" != *'[[ "$SDK_VERSION" == "${CMUX_CI_REQUIRED_MACOS_SDK_MAJOR:?}".* ]]'* ]]; then
+  echo "FAIL: CI release-build must verify the SDK major selected by the job" >&2
+  exit 1
+fi
+if [[ "$release_section" != *"'Xcode_27') && '27' || '26' }}"* ]]; then
+  echo "FAIL: CI release-build must require SDK 26 unless it selected Xcode 27" >&2
+  exit 1
+fi
+
 # CI's release-build keeps its own SDK check (#79583 moves it to the selected major).
 if ! grep -Fq '[[ "$SDK_VERSION" == ' "$CI_FILE"; then
   echo "FAIL: ci-macos.yml must verify the app binary's macOS SDK" >&2
