@@ -139,8 +139,9 @@ class RunnerSetTests(unittest.TestCase):
                     elif (workflow, name) in EPHEMERAL_POOL_JOBS:
                         # one_linux_label.py keeps a credentialed job on the ephemeral vendor pool.
                         # Frozen to its ephemeral literal (cmux#54437): no variable moves it.
-                        # #68244 retired the Blacksmith re-run fallback for the fleet pool.
-                        self.assertTrue(runs_on.endswith("github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-fleet-linux-x64' }}"), runs_on)
+                        # #68244 retired the Blacksmith re-run fallback for the fleet pool; #79679 (Leo: "get rid of the old
+                        # bad labels") moved the retired cmux-fleet-linux-x64 fallback to the owned cmux-linux label.
+                        self.assertTrue(runs_on.endswith("github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-linux' }}"), runs_on)
                         self.assertNotIn("vars.", runs_on)
                     else:
                         self.assertTrue(POOL in runs_on or runs_on.endswith((f"|| {POOL_NETEM} }}}}", f"|| {POOL_DOCKER} }}}}")), runs_on)
@@ -175,7 +176,10 @@ class RunnerSetTests(unittest.TestCase):
         # cmux-linux held it 326 s and 421 s on 2026-11-25/26 for 25 s of work (pr-red-checks-comment.yml).
         job = yaml.safe_load((WORKFLOWS / "pr-red-checks-comment.yml").read_text(encoding="utf-8"))["jobs"]["comment"]
         runs_on = runs_on_text(job, "pr-red-checks-comment.yml#comment")
-        # CI_TRUSTED_RUNNER's picker is frozen to the label it resolved to.
+        # CI_TRUSTED_RUNNER's picker is frozen to the label it resolved to. A re-run spills off the one-job owned label
+        # to Namespace (#80167, tests/test_ci_owned_linux_spill.py), as the advisory job above does.
+        self.assertTrue(spills_on_rerun(runs_on, "cmux-need-secret"), runs_on)
+        runs_on = unrung(runs_on)
         self.assertTrue(runs_on.endswith("'cmux-need-secret' }}"), runs_on)
         self.assertNotIn("vars.", runs_on)
         for persistent in ("RUNNER_POOLS", "cmux-linux", "cmux-fleet-linux-x64"):
