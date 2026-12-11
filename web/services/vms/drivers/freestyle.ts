@@ -19,6 +19,7 @@ import { freestyleCustomer } from "./freestyleCustomer";
 import { freestyleHealthInventory } from "./freestyleHealthInventory";
 import { announceFreestyleNetwork } from "./freestyleNetworkAnnouncement";
 import { freestyleRequestFetch } from "./freestyleRequestTiming";
+import { freestyleBackgroundFallbackFetch } from "./freestyleBackgroundFallback";
 import { currentVmRequestContext } from "../requestContext";
 import {
   ProviderError,
@@ -101,7 +102,8 @@ function freestyleRemoteAuthPlan(
   metadata: Record<string, unknown> | undefined,
   deviceFingerprint: string | undefined,
 ): { readonly fingerprint?: string; readonly mintInvitation: boolean; readonly trustedCarrier: boolean } {
-  const authMode = cloudRemoteAuthMode(metadata);
+  // Rows created before the marker shipped are trusted-carrier compatibility machines.
+  const authMode = cloudRemoteAuthMode(metadata, "trusted-carrier");
   const fingerprint = deviceFingerprint?.trim() || undefined;
   return {
     ...(fingerprint ? { fingerprint } : {}),
@@ -330,7 +332,8 @@ function buildFreestyleClient(timeoutMs: number, signal?: AbortSignal): Freestyl
   const apiKey = process.env.FREESTYLE_API_KEY?.trim();
   const stackAccessToken = process.env.FREESTYLE_STACK_ACCESS_TOKEN?.trim();
   const teamId = process.env.FREESTYLE_TEAM_ID?.trim();
-  const longFetch = freestyleRequestFetch({
+  // The fallback wraps the timeout so a plain replay gets its own full budget.
+  const longFetch = freestyleBackgroundFallbackFetch(freestyleRequestFetch({
     timeoutMs,
     ...(signal ? { signal } : {}),
     record: process.env.NODE_ENV === "development" ? (event) => {
@@ -339,7 +342,7 @@ function buildFreestyleClient(timeoutMs: number, signal?: AbortSignal): Freestyl
         ...event, traceId: traceId && /^[0-9a-f]{32}$/.test(traceId) ? traceId : undefined,
       }));
     } : undefined,
-  });
+  }));
   if (apiKey) return new Freestyle({ apiKey, baseUrl, fetch: longFetch });
   if (stackAccessToken && teamId) return new Freestyle({ stackAccessToken, teamId, baseUrl, fetch: longFetch });
   throw new ProviderError(
@@ -1835,7 +1838,8 @@ export class FreestyleProvider implements VMProvider {
             providerMetadata: {
               ...(options?.providerMetadata ?? {}),
               cmuxTuiContract: "snapshot-v2",
-              cmuxRemoteAuth: cloudRemoteAuthMode(options?.providerMetadata),
+              // A snapshot from a pre-marker row restores that row's compatibility listener.
+              cmuxRemoteAuth: cloudRemoteAuthMode(options?.providerMetadata, "trusted-carrier"),
               ...(networkId ? { networkId, ...freestyleNetworkAddressMetadata(data) } : {}),
             },
           };

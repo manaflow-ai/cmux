@@ -1,0 +1,55 @@
+# Swift compile breaks a source read catches, with no toolchain (scripts/ci/swift_build_break_lint.py), on a pull
+# request. Each rule is a class of break that turned the NEXT nightly's Release compile red after its pull request
+# merged, replayed on the culprit and its fix in tests/test_swift_build_break_lint.py (#74425, #74112, #72807,
+# #74123). Leo, 2026-12-05: "we should be able to, based off our stuff, make/get a linter of sorts that can catch-all
+# on these without even needing to compile", and "i just dont necessarily want to gate, you should still be able to
+# merge if you really want, but certain ones can be marked".
+#
+# Advisory: pr-checks.yml picks it on every push. The merge commit's Swift sources are read in a scratch clone (Swift
+# files only), the changed ones are linted against an index of every package, and a finding is a warning annotation
+# on `PR checks (advisory)`, never a red check. After the merge, swift-build-break-lint (its own file) lints the
+# whole tree in the linux batch, which bisects a new red to its pull request.
+[step.swift-build-break-lint-pr]
+job = "advisory"
+blocks = false
+class = "idle"
+timeout = 300
+title = "Swift compile breaks a source read catches"
+about = "swift_build_break_lint.py on the merge commit's changed Swift files against an index of every package: a public declaration using an internally imported module's type, a nonisolated deinit under a main-actor base without one, a completion-less SDK call with an async overload in async code; warns, never blocks"
+run = '''
+if [ ! -f scripts/ci/swift_build_break_lint.py ]; then
+  echo "::notice::The base branch has no swift_build_break_lint.py yet; nothing to check."
+  exit 0
+fi
+if [ -z "${MERGE_SHA:-}" ] || [ -z "${URL:-}" ]; then
+  echo "::notice::No merge commit of this head (a conflict?); nothing to lint."
+  exit 0
+fi
+repo="$RUNNER_TEMP/swift-build-break-lint"
+list="$RUNNER_TEMP/swift-build-break-lint.changed"
+out="$RUNNER_TEMP/swift-build-break-lint.out"
+rm -rf "$repo"
+git init -q "$repo"
+git -C "$repo" remote add origin "$URL"
+timeout 120 git -C "$repo" fetch --no-tags --no-recurse-submodules -q --depth=2 --filter=blob:none origin "$MERGE_SHA"
+git -C "$repo" diff --name-only --no-renames --diff-filter=d "$MERGE_SHA^1" "$MERGE_SHA" -- 'Packages/*.swift' > "$list"
+if [ ! -s "$list" ]; then
+  echo "No Swift file under Packages/ changed; nothing to lint."
+  exit 0
+fi
+# Only the Swift sources, every Package.swift included (it says whether imports are internal by default).
+git -C "$repo" sparse-checkout set --no-cone '/Packages/**/*.swift'
+timeout 180 git -C "$repo" -c advice.detachedHead=false checkout -q "$MERGE_SHA"
+changed=()
+while IFS= read -r p; do changed+=("$repo/$p"); done < "$list"
+echo "Linting ${#changed[@]} changed Swift file(s) at $MERGE_SHA"
+if ! python3 -I scripts/ci/swift_build_break_lint.py --root "$repo/Packages" --index-root "$repo/Packages" \
+    --changed "${changed[@]}" > "$out"; then
+  sed "s|^$repo/||" "$out" | while IFS= read -r line; do
+    file="${line%%:*}"; rest="${line#*:}"; ln="${rest%%:*}"; msg="${rest#*: }"
+    echo "::warning file=$file,line=$ln,title=Swift compile break (no compile)::$msg"
+  done
+  exit 1
+fi
+echo "No finding."
+'''

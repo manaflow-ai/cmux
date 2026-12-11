@@ -4,6 +4,7 @@ import CoreGraphics
 import Foundation
 import Testing
 #if os(iOS)
+import SwiftUI
 import UIKit
 #endif
 
@@ -128,4 +129,95 @@ import UIKit
         #expect(view.contentOffset.y == -view.adjustedContentInset.top)
     }
 }
+
+/// SwiftUI asks a composer field its size two or three times per layout pass, and every terminal tab beside an
+/// open tab has one. Each `sizeThatFits` laid the text out again: 20 to 50 ms of the main thread per agent tab open
+/// (2026-12-04 hang tour). The same question now gets the last answer back; any change to what the height depends
+/// on measures again.
+@MainActor
+@Suite struct ComposerMeasureReuseTests {
+    static func field() -> ChatComposerTextView {
+        let view = ChatComposerTextView()
+        view.font = .preferredFont(forTextStyle: .body)
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        return view
+    }
+
+    @Test func theSameQuestionLaysTheTextOutOnce() {
+        let view = Self.field()
+        let first = view.fittingSize(proposedWidth: 300)
+        for _ in 0..<20 { #expect(view.fittingSize(proposedWidth: 300) == first) }
+        #expect(view.measuredLayouts == 1)
+    }
+
+    @Test func everyInputOfTheHeightMeasuresAgain() {
+        let view = Self.field()
+        let empty = view.fittingSize(proposedWidth: 300).height
+        view.text = (1...3).map { "line \($0)" }.joined(separator: "\n")
+        let three = view.fittingSize(proposedWidth: 300).height
+        #expect(three > empty)
+        #expect(view.measuredLayouts == 2)
+        // A narrower field wraps a long line onto more lines.
+        view.text = String(repeating: "wrap me ", count: 12)
+        let wide = view.fittingSize(proposedWidth: 300).height
+        let narrow = view.fittingSize(proposedWidth: 120).height
+        #expect(narrow > wide)
+        view.font = .systemFont(ofSize: 34)
+        #expect(view.fittingSize(proposedWidth: 120).height > narrow)
+        view.textContainerInset = UIEdgeInsets(top: 20, left: 0, bottom: 20, right: 0)
+        let inset = view.fittingSize(proposedWidth: 120).height
+        view.textContainerInset = .zero
+        #expect(inset > view.fittingSize(proposedWidth: 120).height)
+        #expect(view.measuredLayouts == 7)
+    }
+
+    @Test func aRememberedAnswerMatchesAFreshMeasure() {
+        let view = Self.field()
+        for text in ["", "one", "two\nlines", String(repeating: "long words ", count: 30)] {
+            view.text = text
+            for width in [120.0, 300.0] {
+                _ = view.fittingSize(proposedWidth: width)
+                let remembered = view.fittingSize(proposedWidth: width)
+                let fresh = Self.field()
+                fresh.text = text
+                #expect(remembered == fresh.fittingSize(proposedWidth: width), "\(text.prefix(12)) at \(width)")
+            }
+        }
+    }
+}
+/// A composer field SwiftUI dismantles while focused clears the focus after the teardown, never
+/// during it: the focus state belongs to the view being torn down (New Task closing on Don't
+/// Start), and writing it then aborts the app on iOS 26.
+@MainActor
+@Suite struct ChatComposerFieldTeardownTests {
+    final class FocusState {
+        var value = true
+        var writes: [Bool] = []
+    }
+
+    static func coordinator(_ state: FocusState) -> ChatComposerField.Coordinator {
+        let focus = Binding(get: { state.value }, set: { state.value = $0; state.writes.append($0) })
+        let field = ChatComposerField(text: .constant(""), placeholder: "", isFocused: focus, onSend: {})
+        return ChatComposerField.Coordinator(parent: field)
+    }
+
+    @Test func aFocusedFieldTornDownLeavesNoFocusAfterTheTeardown() async {
+        let state = FocusState()
+        ChatComposerField.dismantleUIView(ChatComposerTextView(), coordinator: Self.coordinator(state))
+        #expect(state.writes.isEmpty, "nothing is written while SwiftUI tears the view down")
+        for _ in 0..<100 where state.writes.isEmpty { await Task.yield() }
+        #expect(state.writes == [false], "the focus is cleared once the teardown is over")
+        #expect(state.value == false)
+    }
+
+    @Test func aFieldTornDownWithoutFocusWritesNothing() async {
+        let state = FocusState()
+        state.value = false
+        ChatComposerField.dismantleUIView(ChatComposerTextView(), coordinator: Self.coordinator(state))
+        for _ in 0..<20 { await Task.yield() }
+        #expect(state.writes.isEmpty)
+    }
+}
+
 #endif

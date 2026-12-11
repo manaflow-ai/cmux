@@ -32,19 +32,19 @@
   flex-direction: column;
   gap: 2px;
   overflow-y: auto;
-  padding: 12px 8px;
+  padding: var(--ds-space-fixed-3) var(--ds-space-fixed-2);
   border-inline-end: 1px solid var(--page-separator);
 }
 
 .ds-search-box {
-  padding-bottom: 8px;
+  padding-bottom: var(--ds-space-fixed-2);
 }
 
 .ds-search {
   width: 100%;
   box-sizing: border-box;
   padding: 5px 8px;
-  border-radius: 6px;
+  border-radius: var(--ds-radius-md);
   border: 1px solid var(--page-separator);
   background: var(--page-hover);
   color: inherit;
@@ -62,9 +62,9 @@
   align-items: center;
   gap: 6px;
   min-height: 26px;
-  padding: 0 8px;
+  padding: 0 var(--ds-space-fixed-2);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--ds-radius-md);
   background: transparent;
   color: var(--page-text-2);
   font: inherit;
@@ -115,7 +115,7 @@
 
 .ds-sidebar-separator {
   height: 1px;
-  margin: 4px 0;
+  margin: var(--ds-space-fixed-1) 0;
   border: 0;
   background: var(--page-separator);
 }
@@ -131,13 +131,13 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 16px 24px 12px;
+  padding: var(--ds-space-fixed-4) var(--ds-space-fixed-5) var(--ds-space-fixed-3);
 }
 
 .ds-title-row {
   display: flex;
   align-items: baseline;
-  gap: 12px;
+  gap: var(--ds-space-fixed-3);
   min-width: 0;
 }
 
@@ -158,6 +158,13 @@
 .ds-row-default {
   font-size: var(--text-caption);
   color: var(--page-text-2);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+
+/* A key the app reads only at launch: the Swift row's "Needs a relaunch" note. */
+.ds-row-relaunch {
+  font-size: var(--text-caption);
+  color: var(--page-text);
   letter-spacing: var(--text-caption--letter-spacing);
 }
 
@@ -190,7 +197,7 @@
 .ds-scroll {
   flex: 1 1 auto;
   overflow-y: auto;
-  padding: 0 24px 24px;
+  padding: 0 var(--ds-space-fixed-5) var(--ds-space-fixed-5);
 }
 
 .ds-none {
@@ -198,7 +205,7 @@
 }
 
 .ds-card {
-  margin-bottom: 16px;
+  margin-bottom: var(--ds-space-fixed-4);
 }
 
 .ds-card-title {
@@ -211,7 +218,7 @@
 
 .ds-card-body {
   border: 1px solid var(--page-separator);
-  border-radius: 8px;
+  border-radius: var(--ds-radius-lg);
   background: var(--page-elevated);
 }
 
@@ -243,7 +250,7 @@
 
 .ds-row-key,
 .ds-row-help {
-  padding-inline-start: 12px;
+  padding-inline-start: var(--ds-space-fixed-3);
 }
 
 .ds-row-key {
@@ -283,7 +290,7 @@
 .ds-number {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
 }
 
 .ds-slider {
@@ -322,8 +329,20 @@
   cursor: default;
 }
 
-.ds-switch[aria-checked="true"] {
+/* The on track fades in as the knob slides, one duration and easing, both on the compositor
+   (ui/controls.css, the shared switch). */
+.ds-switch::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
   background: var(--page-text-2);
+  opacity: 0;
+  transition: opacity var(--cmux-motion-micro, 120ms) ease;
+}
+
+.ds-switch[aria-checked="true"]::before {
+  opacity: 1;
 }
 
 .ds-switch-knob {
@@ -334,7 +353,7 @@
   height: 14px;
   border-radius: 50%;
   background: var(--page-elevated);
-  transition: transform 120ms ease;
+  transition: transform var(--cmux-motion-micro, 120ms) ease;
 }
 
 /* A transform, not an offset: the knob's move is no layout shift. */
@@ -347,6 +366,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .ds-switch::before,
   .ds-switch-knob {
     transition: none;
   }
@@ -375,7 +395,7 @@
 .ds-spring-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
 }
 
 .ds-spring-label {
@@ -425,7 +445,7 @@
 }
 
 .ds-hang-frame {
-  padding-inline-start: 12px;
+  padding-inline-start: var(--ds-space-fixed-3);
   font-family: ui-monospace, monospace;
   font-size: var(--text-caption);
   color: var(--page-text-3);
@@ -455,7 +475,7 @@
     order: 3;
     flex: 1 1 100%;
     align-items: flex-start;
-    padding-inline-start: 12px;
+    padding-inline-start: var(--ds-space-fixed-3);
   }
 
   .ds-slider {
@@ -501,7 +521,7 @@
 
   .ds-toolbar,
   .ds-scroll {
-    padding-inline: 12px;
+    padding-inline: var(--ds-space-fixed-3);
   }
 
   .ds-main {

@@ -1,0 +1,11 @@
+{
+  "date": "2026-12-06",
+  "row": "app_lines",
+  "allow": 141,
+  "why": "New Window opens a separate window instance. The instance model is in CmuxNextBridge (SpaceInstances); the App lines are the glue that needs WindowManager, WindowState, AppActionContext and the palette sources: the instance of a window, the per-instance space lists and sharing, the move boundary, orphan cleanup, and New Window's create path. They move with the Windows row of the destination map when it leaves CmuxNextApp.",
+  "author": "claude session for lucasr1b (new window separate instance)",
+  "owner": "lucasr1b (moves these lines when the Windows row of the destination map leaves CmuxNextApp)",
+  "receipt": "Review (independent read-only Claude subagent reviewer, not the author): SHIP at 24efc3d253c3d3b5d77e7edeb271d39e26d577f5",
+  "expiry": "2027-03-06",
+  "applied_sha": "cb3ab87aa9033ad6c0096c857a4365f1a4b91052"
+}

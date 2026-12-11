@@ -4,7 +4,7 @@
 //! input bumping the marker counter instead of posting CGEvents. No Screen Recording or
 //! Accessibility grant is needed, so a run is two Macs over ssh.
 
-use super::sys::{cf, cv, CFDictionaryRef, CFStringRef, CFTypeRef, CVPixelBufferRef};
+use super::sys::{cf, cv, CFDictionaryRef, CFStringRef, CFTypeRef, CVPixelBufferRef, IOSurfaceRef};
 use crate::desktop::{Desktop, FrameSource, Halves};
 use crate::stream::SessionCfg;
 use crate::synthetic::{self, Motion, Nv12, Painter, Synthetic};
@@ -14,6 +14,7 @@ use cmux_encode::videotoolbox::{
     ColorTag, SurfaceEncoder, SurfaceFormat, SurfaceFrame, SurfaceRect, VideoToolbox,
 };
 use cmux_rd_core::flow::Rect;
+use cmux_rd_core::profile::EncodeProfile;
 use cmux_rd_proto::InputEvent;
 use std::ffi::{c_long, c_void};
 use std::io::{Read, Write};
@@ -88,14 +89,15 @@ pub struct SyntheticFrames {
     name: String,
 }
 
-/// An IOSurface-backed NV12 pixel buffer this source owns.
-struct PixelBuffer(CVPixelBufferRef);
+/// An IOSurface-backed NV12 pixel buffer this source owns (`Surface` keeps only its surface).
+pub(crate) struct PixelBuffer(CVPixelBufferRef);
 
-// SAFETY: the buffer is used by one thread at a time (the session's encode thread).
+// SAFETY: the buffer is used by one thread at a time (the session's encode thread, or one
+// browser capture's thread).
 unsafe impl Send for PixelBuffer {}
 
 impl PixelBuffer {
-    fn new(width: u32, height: u32) -> Res<Self> {
+    pub(crate) fn new(width: u32, height: u32) -> Res<Self> {
         cf_new::available()?;
         cv_new::available()?;
         let mut buffer: CVPixelBufferRef = null_mut();
@@ -147,7 +149,13 @@ impl PixelBuffer {
     }
 
     /// Paints one picture (`Painter::paint`) with the buffer locked for writing.
-    fn paint(&mut self, painter: &Painter, size: (u32, u32), counter: u32, phase: u32) -> Res<()> {
+    pub(crate) fn paint(
+        &mut self,
+        painter: &Painter,
+        size: (u32, u32),
+        counter: u32,
+        phase: u32,
+    ) -> Res<()> {
         let buffer = self.0;
         // SAFETY: our own pixel buffer, locked for the writes and unlocked before return;
         // the plane slices cover rows x bytes-per-row of each plane and end with the lock.
@@ -178,7 +186,7 @@ impl PixelBuffer {
         }
     }
 
-    fn io_surface(&self) -> Option<*mut c_void> {
+    pub(crate) fn io_surface(&self) -> Option<*mut c_void> {
         // SAFETY: a live pixel buffer.
         let surface = unsafe { cv::CVPixelBufferGetIOSurface(self.0) };
         (!surface.is_null()).then_some(surface)
@@ -232,8 +240,106 @@ impl Drop for PixelBuffer {
     }
 }
 
+framework! {
+    mod surface_api = "/System/Library/Frameworks/IOSurface.framework/IOSurface" {
+        fn IOSurfaceLock(surface: IOSurfaceRef, options: u32, seed: *mut u32) -> i32;
+        fn IOSurfaceUnlock(surface: IOSurfaceRef, options: u32, seed: *mut u32) -> i32;
+        fn IOSurfaceGetBaseAddressOfPlane(surface: IOSurfaceRef, plane: usize) -> *mut c_void;
+        fn IOSurfaceGetBytesPerRowOfPlane(surface: IOSurfaceRef, plane: usize) -> usize;
+        fn IOSurfaceGetHeightOfPlane(surface: IOSurfaceRef, plane: usize) -> usize;
+    }
+}
+
+/// An NV12 IOSurface held with no use count of this process (`__browser-capture`'s synthetic
+/// source, src/browser_capture.rs), so `IOSurfaceIsInUse` reads only others' use: a frame on its
+/// way to the frame port's receiver, or one it holds, as for ScreenCaptureKit's pool. A
+/// [`PixelBuffer`]'s surface reads as in use for the buffer's whole life: CoreVideo holds a use
+/// count on it.
+#[cfg(feature = "browser-capture")]
+pub(crate) struct Surface(IOSurfaceRef);
+
+// SAFETY: as `PixelBuffer`: one capture's thread uses it.
+#[cfg(feature = "browser-capture")]
+unsafe impl Send for Surface {}
+
+#[cfg(feature = "browser-capture")]
+impl Surface {
+    /// A `width` x `height` 420v surface: CoreVideo lays out its planes, then its buffer goes.
+    pub(crate) fn new(width: u32, height: u32) -> Res<Self> {
+        cf::available()?;
+        surface_api::available()?;
+        let buffer = PixelBuffer::new(width, height)?;
+        let surface = buffer.io_surface().ok_or("the synthetic pixel buffer has no IOSurface")?;
+        // SAFETY: a live surface; this reference outlives the buffer, dropped (with CoreVideo's
+        // use count) as this returns.
+        if unsafe { cf::CFRetain(surface.cast_const()) }.is_null() {
+            return Err("CFRetain of the synthetic surface failed".into());
+        }
+        Ok(Self(surface))
+    }
+
+    pub(crate) fn as_ptr(&self) -> IOSurfaceRef {
+        self.0
+    }
+
+    /// Paints one picture (`Painter::paint`) with the surface locked for writing.
+    pub(crate) fn paint(
+        &mut self,
+        painter: &Painter,
+        size: (u32, u32),
+        counter: u32,
+        phase: u32,
+    ) -> Res<()> {
+        let surface = self.0;
+        let plane = |index: usize| {
+            // SAFETY: getters on our own surface, locked for writing while the slice is used
+            // (below); the two planes never overlap.
+            unsafe {
+                let base = surface_api::IOSurfaceGetBaseAddressOfPlane(surface, index).cast::<u8>();
+                let stride = surface_api::IOSurfaceGetBytesPerRowOfPlane(surface, index);
+                let rows = surface_api::IOSurfaceGetHeightOfPlane(surface, index);
+                let len = stride.checked_mul(rows)?;
+                (!base.is_null()).then(|| (std::slice::from_raw_parts_mut(base, len), stride))
+            }
+        };
+        // SAFETY: our own surface, locked for the writes and unlocked before return.
+        if unsafe { surface_api::IOSurfaceLock(surface, 0, null_mut()) } != 0 {
+            return Err("IOSurfaceLock failed".into());
+        }
+        let result = match (plane(0), plane(1)) {
+            (Some((y, y_stride)), Some((uv, uv_stride))) => {
+                painter.paint(
+                    &mut Nv12 {
+                        y,
+                        y_stride,
+                        uv,
+                        uv_stride,
+                        width: size.0 as usize,
+                        height: size.1 as usize,
+                    },
+                    counter,
+                    phase,
+                );
+                Ok(())
+            }
+            _ => Err("the synthetic surface has no planes".into()),
+        };
+        // SAFETY: the lock taken above.
+        unsafe { surface_api::IOSurfaceUnlock(surface, 0, null_mut()) };
+        result
+    }
+}
+
+#[cfg(feature = "browser-capture")]
+impl Drop for Surface {
+    fn drop(&mut self) {
+        // SAFETY: the reference `new` took.
+        unsafe { cf::CFRelease(self.0.cast_const()) }
+    }
+}
+
 /// Opens both halves of a synthetic desktop for one session.
-pub fn open(cfg: &SessionCfg, source: Synthetic) -> Res<Halves> {
+pub fn open(cfg: &SessionCfg, source: Synthetic, ltr: bool) -> Res<Halves> {
     if cfg.codec != "videotoolbox" {
         return Err(format!(
             "codec {} is not available on a macOS host (it encodes surfaces with videotoolbox)",
@@ -245,7 +351,8 @@ pub fn open(cfg: &SessionCfg, source: Synthetic) -> Res<Halves> {
     let (width, height) = synthetic::fit(source.size, cfg.max_width);
     let surface = PixelBuffer::new(width, height)?;
     let fps = super::encoder_fps(width, height, cfg.max_fps.max(1));
-    let encoder = VideoToolbox::new(width, height, fps, cfg.start_kbps, cfg.profile == "baseline")?;
+    let encoder =
+        VideoToolbox::with_ltr(width, height, fps, cfg.start_kbps, cfg.profile == "baseline", ltr)?;
     let name = format!("{} from synthetic iosurface", cmux_encode::H264Encoder::name(&encoder));
     let (wake_read, wake) = UnixStream::pair()?;
     wake_read.set_nonblocking(true)?;
@@ -399,6 +506,19 @@ impl FrameSource for SyntheticFrames {
         SurfaceEncoder::set_bitrate(&mut self.encoder, kbps);
     }
 
+    fn set_profile(&mut self, profile: EncodeProfile, refine: bool) {
+        self.encoder.set_ultra(profile.is_ultra());
+        self.encoder.set_refine(refine);
+    }
+
+    fn applies_profile(&self) -> bool {
+        true
+    }
+
+    fn set_changed_pixels(&mut self, pixels: u64) {
+        self.encoder.set_changed_pixels(pixels);
+    }
+
     fn kbps(&self) -> u32 {
         SurfaceEncoder::kbps(&self.encoder)
     }
@@ -406,48 +526,19 @@ impl FrameSource for SyntheticFrames {
     fn encoder_name(&self) -> String {
         self.name.clone()
     }
+
+    /// The resolution ladder's picture, scaled on the GPU and capped by its QP ceiling the way
+    /// the captured display's is (`MacFrames::set_picture`), so a synthetic run measures it.
+    fn set_picture(&mut self, picture: Option<cmux_rd_core::resolution::Picture>) {
+        self.encoder.set_picture_size(picture.map(|p| (p.width, p.height)));
+        self.encoder.set_max_qp(picture.and_then(|p| p.max_qp));
+    }
+
+    fn idr_cause(&self) -> Option<&'static str> {
+        cmux_encode::H264Encoder::idr_cause(&self.encoder)
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn synthetic_surface_carries_the_marker_and_input_bumps_it() {
-        super::super::sys::load().expect("frameworks");
-        let mut surface = PixelBuffer::new(1280, 720).expect("IOSurface-backed 420v buffer");
-        assert!(surface.io_surface().is_some());
-        let painter = Painter::new(crate::synthetic::Scene::Bars, 1280, 720);
-        surface.paint(&painter, (1280, 720), 41, 0).expect("paint");
-        assert_eq!(surface.marker(), Some(41));
-
-        // The desktop half: a key press bumps the counter and makes a frame due; a release,
-        // a move and text do not bump.
-        let (wake_read, wake) = UnixStream::pair().expect("pair");
-        wake_read.set_nonblocking(true).expect("nonblocking");
-        wake.set_nonblocking(true).expect("nonblocking");
-        let shared =
-            Arc::new(Shared { counter: AtomicU32::new(0), wake, stop: AtomicBool::new(false) });
-        let mut desktop = SyntheticDesktop {
-            shared: shared.clone(),
-            wake_read,
-            size: (1280, 720),
-            motion: Motion::Still,
-            ticker: None,
-            reported_whole: true,
-        };
-        let mut damage = Vec::new();
-        desktop.drain(&mut damage).expect("drain");
-        assert!(damage.is_empty(), "nothing due before input");
-        desktop.inject(&InputEvent::Key { usage: 4, down: true }).expect("inject");
-        desktop.inject(&InputEvent::Key { usage: 4, down: false }).expect("inject");
-        desktop.inject(&InputEvent::Pointer { x: 1, y: 1 }).expect("inject");
-        assert_eq!(shared.counter.load(Ordering::Relaxed), 1);
-        desktop.drain(&mut damage).expect("drain");
-        assert_eq!(damage.len(), 1, "the press made one frame due");
-        assert_eq!(damage[0].height, crate::marker::CELL);
-        let counter = shared.counter.load(Ordering::Relaxed);
-        surface.paint(&painter, (1280, 720), counter, 0).expect("paint");
-        assert_eq!(surface.marker(), Some(1));
-    }
-}
+#[path = "synthetic_tests.rs"]
+mod tests;

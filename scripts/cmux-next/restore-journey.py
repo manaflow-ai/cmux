@@ -77,11 +77,12 @@ The seeded state, all named `rj-*` (earlier rj-* workspaces are closed first):
             renamed, a terminal with a marker line), at a third frame;
   agents:   rj-chats (agent chats with the test agent as a Claude Code harness, a non-default
             model picked, and as a Codex harness: two turns and an unsent draft each) and
-            rj-tagents (terminal tabs running `claude` and `codex` stand-ins,
-            rj_fake_cli_agent.py, with launch flags and their account folder in
-            CLAUDE_CONFIG_DIR / CODEX_HOME, one turn each), --agents-per-kind of each; every
+            rj-tagents (terminal tabs running `claude`, `codex` and `agy` stand-ins,
+            rj_fake_cli_agent.py, with launch flags (model and effort) and their account folder in
+            CLAUDE_CONFIG_DIR / CODEX_HOME; agy on its global default model, which another
+            session's pick then changes, one turn each), --agents-per-kind of each; every
             one must be back in its tab, with its transcript, model, draft and flags, signed in,
-            and answer a new turn;
+            and answer a new turn (agy on the model its conversation ran, not the new default);
   cloud:    a Move to Cloud state of made-up machines `rj-<run>-*` (`debug.cloud.move_seed`,
             debug builds only; no Cloud account, machine or network): two moved chats, three move
             Retries, a Bring Back Local Retry, an "Always" folder grant and a dismissed launch offer.
@@ -108,11 +109,13 @@ relaunch (the caller quits it and releases the slot).
 """
 import argparse, atexit, glob, hashlib, http.server, json, os, plistlib, pwd, re, shlex, shutil, signal, socket, subprocess, sys, threading, time
 from urllib.parse import parse_qs, urlparse
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_names  # noqa: E402  (next to this script; restore-journey-slot.sh copies both)
 import rj_rows  # noqa: E402  (next to this script, copied the same way)
 import rj_update  # noqa: E402  (next to this script, copied the same way)
+import rj_seed  # noqa: E402  (next to this script, copied the same way)
 import launch_shift  # noqa: E402  (next to this script, copied the same way)
 try:
     from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
@@ -156,6 +159,12 @@ parser.add_argument("--record-launch", type=float, default=0, metavar="SECONDS",
                     help="each relaunch records every window from its first frame for SECONDS (the app's --record-launch, "
                          "Debug or bench builds) into OUT/launch-frames/VARIANT, and adds the rows of launch_shift.py: what "
                          "moved, flashed or filled in after the first frame, and the first shown chat's layout_watch")
+parser.add_argument("--own-home", action="store_true",
+                    help="the app runs with a HOME of this run's own (not the account's): the terminal agents' "
+                         "CLIs go on PATH in its .zshrc, as in a capture slot's HOME")
+parser.add_argument("--agy-no-hooks", action="store_true",
+                    help="the agy stand-in reports to no hook, as an agy whose hooks were never installed: its "
+                         "session reaches the relaunch record only from the presence lock its process holds open")
 parser.add_argument("--allow-non-slot", action="store_true",
                     help="drive a tagged DEV build that is not in a capture slot (it closes rj-* workspaces, quits and relaunches it)")
 opts = parser.parse_args()
@@ -278,6 +287,17 @@ class App:
             problems.append("not a capture slot's app (pass --allow-non-slot for another tagged DEV build)")
         if problems:
             sys.exit("restore-journey refuses this app: " + "; ".join(problems))
+
+    def reaps_helpers(self):
+        """Whether this app ends its terminals when it exits: a tagged DEV build (`com.cmuxterm.app.debug.<tag>`, not
+        the `next` daily) starts `cmux-tui __dev-reaper` at launch unless CMUX_DEV_KEEP_HELPERS=1
+        (DevBuildReaper.swift). The reaper ends the terminal owner, its holders and every shell once the app's process
+        is gone, and the journey's relaunch comes after that: every terminal row then measures the reaper, not the
+        restore (ask-f9684bc5a1, relaunch-shift d9bc572f: counter.alive true -> false, every terminal tab missing)."""
+        prefix = "com.cmuxterm.app.debug."
+        bundle_id = self.bundle_id or ""
+        return (bundle_id.startswith(prefix) and bundle_id[len(prefix):] not in ("", "next")
+                and self.env.get("CMUX_DEV_KEEP_HELPERS") != "1")
 
     def refresh(self):
         info = rpc("system.identify")
@@ -470,6 +490,8 @@ class App:
             subprocess.run(["cp", "-R", opts.src, self.bundle], check=True)
         plist = os.path.join(self.bundle, "Contents/Info.plist")
         subprocess.run(["/usr/libexec/PlistBuddy", "-c", f"Set :CFBundleIdentifier {self.bundle_id}", plist], check=True)
+        if subprocess.run(["/usr/libexec/PlistBuddy", "-c", f"Set :CrProductDirName {self.bundle_id}/Chromium", plist], capture_output=True).returncode != 0:
+            subprocess.run(["/usr/libexec/PlistBuddy", "-c", f"Add :CrProductDirName string {self.bundle_id}/Chromium", plist], check=True)
         subprocess.run(["/usr/bin/codesign", "--force", "--deep", "--sign", "-", self.bundle], capture_output=True)
         return True
 
@@ -944,7 +966,7 @@ def seed_term():
     write(ws["terminal_id"], f"cd {shlex.quote(opts.out)}; for i in $(seq 1 {SCROLLBACK_LINES}); do echo rj-line-$i-{RUN}; done; echo rj-scrollback-done\n")
     right = split(ws["pane_id"], "right")
     if right.get("terminal_id"):
-        write(right["terminal_id"], f"sh -c 'echo $$ > {shlex.quote(PIDFILE)}; i=0; while :; do i=$((i+1)); echo rj-tick-$i; sleep 1; done'\n")
+        write(right["terminal_id"], rj_seed.counter_command(PIDFILE))
         down = split(right["pane_id"], "down")
         if down.get("terminal_id"):
             write(down["terminal_id"], "top -s 1\n")
@@ -958,6 +980,13 @@ def seed_term():
         for _ in range(FONT_STEPS * bool(right.get("tab_id"))):
             # The font size actions take the terminal's tab, not its pane.
             action("terminal.increaseFontSize", target=f"tab:{right['tab_id']}")
+        if right.get("tab_id"):
+            # The zoom is read later from the drawn view (`debug.surfaces` font_scale): confirm it took here, so a
+            # zoom that did not take names itself in the seed log instead of only failing the check.
+            scale = wait(lambda: (lambda v: v if (v or 0) > 1.05 else None)(
+                ((view_panes()[1].get(right["pane_id"]) or {}).get("font_scale"))), 10, 0.5)
+            say(f"  term: counter pane font_scale after {FONT_STEPS} steps: "
+                f"{scale if scale else (view_panes()[1].get(right['pane_id']) or {}).get('font_scale')}")
 
 
 def seed_split():
@@ -1060,7 +1089,6 @@ def seed_agent():
     if not ws.get("workspace_id"):
         return
     cli("workspace", ws["workspace_id"], "focus")
-    action("palette.newAgentChat", focus=True)
     client = acpmux_client()
     if not client:
         say("  no acpmux home for this tag; the agent chat is not seeded")
@@ -1075,9 +1103,12 @@ def seed_agent():
         client.request("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": f"{text} {RUN}"}],
                                           "_meta": {"acpmux": {"promptId": f"rj-{RUN}-{i}"}}}, timeout=60)
     client.request("_acpmux/draft_set", {"sessionId": sid, "text": f"rj unsent draft {RUN}"})
+    bound = open_session_tab("rj-agent", sid, "rj-agent") is not None
     pane = next((p.get("id") for s_ in (workspace_named("rj-agent") or {}).get("screens", []) for p in s_.get("panes", [])
                  if any(t.get("kind") == "conversation" for t in p.get("tabs", []))), None)
     for attempt in range(4):
+        if bound:
+            break
         # The pane, then the focused agent pane (the new chat tab may not be the shown one yet).
         target = pane if attempt % 2 == 0 else None
         params = {"action": "select_session", "session": sid, **({"pane": target} if target else {})}
@@ -1120,15 +1151,20 @@ CHAT_PROFILES = {
 CHAT_PICKS = {"rj-claude": {"model": "claude-sonnet-5-5"}, "rj-codex": {}}  # the test agent keeps picks only as Claude
 CLI_AGENTS = {
     # After a reboot a respawned terminal resumes its agent with its flags and account ("Resume
-    # Agents After Restart" is on by default). Claude's runs with its approvals off, so its resume
-    # is typed on the new prompt without Return (#22292: a respawn never starts an agent with its
-    # approvals off by itself); the journey checks it waits there, then presses Return as a
-    # person does. Codex's resume runs by itself.
-    "claude": {"account": "CLAUDE_CONFIG_DIR", "flags": "--dangerously-skip-permissions --model claude-sonnet-5-5",
-               "resume_waits": True},
-    "codex": {"account": "CODEX_HOME", "flags": "-m gpt-5.5 --search"},
+    # Agents After Restart" is on by default), and runs it, approvals flags included (#55601).
+    # A CLI with `resume_waits` would have its resume typed without Return; none has it now.
+    "claude": {"account": "CLAUDE_CONFIG_DIR",
+               "flags": "--dangerously-skip-permissions --model claude-sonnet-5-5 --effort high"},
+    "codex": {"account": "CODEX_HOME", "flags": "-m gpt-5.5 --search -c model_reasoning_effort=xhigh"},
+    # agy keeps its sign-in in ~/.gemini/antigravity-cli and starts on the global default model in
+    # its settings.json; after the seed another session's pick changes that default
+    # (`later_default`), so only the model the conversation ran (its conversation file) brings it
+    # back on its own model.
+    "agy": {"account": None, "flags": "--dangerously-skip-permissions",
+            "default_model": "Gemini 4 Neon (High)", "later_default": "Claude Opus 5.5 (Medium)"},
 }
 CHATS = []  # {"label", "harness", "session", "tab"}
+CHAT_AT_QUIT = {}  # --record-launch: the shown chat page's size and copy writes just before each quit, by variant
 LONG_CHAT = {}  # --record-launch: the chat shown at each quit, with a long transcript (show_long_chat)
 TAGENTS = []  # {"label", "provider", "terminal", "tab", "session", "flags", "account"}
 ACPMUX = {}  # {"home", "client"}: the tag's acpmux, configured once for the run
@@ -1211,32 +1247,34 @@ def seed_long_chat():
                                                   else "make_chat failed (see the seed log)"), "seed"))
 
 
+def open_session_tab(ws_name, sid, label):
+    """Opens acpmux session `sid`'s chat as a tab of workspace `ws_name`'s first pane
+    (`agent.openSessionTab`, `cmux agent open-tab`) and shows it: the tab is bound to the session
+    from the start. The palette's New Agent Chat opens no conversation tab in a scripted run any
+    more (2026-11-14: every seeded chat said "no new chat tab", so the relaunch measured no chat).
+    Returns the tab, or None."""
+    ws = workspace_named(ws_name) or {}
+    pane = next((p.get("id") for s_ in ws.get("screens", []) for p in s_.get("panes", [])), None)
+    answer = action("agent.openSessionTab", args={"session": sid}, **({"target": f"pane:{pane}"} if pane else {}),
+                    focus=True)
+    tab = wait(lambda: next((t for t in tabs_of(workspace_named(ws_name)) if t.get("agent_session") == sid), None), 30, 0.5)
+    if not tab:
+        say(f"  {label}: agent.openSessionTab made no tab bound to {sid}: {json.dumps(answer)[:200]}")
+    return tab
+
+
 def make_chat(client, label, harness):
     """A new agent chat tab in rj-chats bound to a new acpmux session, with the harness's picks:
     {"label", "harness", "session", "tab"}, or None when a step failed."""
-    known = {t.get("id") for t in tabs_of(workspace_named("rj-chats"))}
-    action("palette.newAgentChat", focus=True)
-    fresh = wait(lambda: next((t for t in tabs_of(workspace_named("rj-chats"))
-                               if t.get("kind") == "conversation" and t.get("id") not in known), None), 30, 0.5)
-    if not fresh:
-        say(f"  {label}: no new chat tab")
-        return None
     created = client.request("session/new", {"cwd": opts.out, "mcpServers": [], "_meta": {"acpmux": {"harness": harness}}})
     sid = (created.get("result") or {}).get("sessionId")
     if not sid:
         say(f"  {label}: session/new -> {json.dumps(created)[:200]}")
         return None
+    fresh = open_session_tab("rj-chats", sid, label)
+    if not fresh:
+        return None
     _, pane = place_of(fresh["id"])
-    # The page learns of a new acpmux session a moment after it is made: select it until the
-    # tab's record names it.
-    for attempt in range(4):
-        # The new tab may not be the pane's shown tab yet; then the focused agent pane.
-        target = pane if attempt % 2 == 0 else None
-        say(f"  {label}: select_session -> {json.dumps(page(target, 'select_session', session=sid))[:160]}")
-        if wait(lambda: any(t.get("agent_session") == sid for t in tabs_of(workspace_named("rj-chats"))), 15, 1):
-            break
-    else:
-        say(f"  {label}: the tab never recorded session {sid}")
     pick = CHAT_PICKS[harness]
     if pick:
         # The pick a person makes in the composer's menus; through acpmux when the page refuses.
@@ -1296,23 +1334,47 @@ def seed_tagents():
         # On PATH as `claude` / `codex`. The wrapper names the log and the app's cmux-tui itself, so
         # a resume run by the app after a reboot (with no variables of ours) still reports.
         exe = os.path.join(bindir, provider)
+        script = shlex.quote(os.path.join(here, 'rj_fake_cli_agent.py'))
         with open(exe, "w") as f:
             f.write("#!/bin/sh\n"
-                    f"export RJ_AGENT_LOG={shlex.quote(os.path.join(opts.out, 'rj-agents.jsonl'))} RJ_CMUX_TUI={shlex.quote(tui)}\n"
-                    f"exec python3 {shlex.quote(os.path.join(here, 'rj_fake_cli_agent.py'))} {provider} \"$@\"\n")
+                    f"export RJ_AGENT_LOG={shlex.quote(os.path.join(opts.out, 'rj-agents.jsonl'))} RJ_CMUX_TUI={shlex.quote(tui)}\n")
+            if provider == "agy" and opts.agy_no_hooks:
+                # agy with no hooks: this process is the agy the daemon looks at (the terminal's
+                # foreground job, `sh .../agy`), and it holds its conversation's presence lock open
+                # as agy 1.5 does; the stand-in runs as its child.
+                f.write("export RJ_NO_HOOKS=1\n"
+                        "session=; prev=\n"
+                        "for a in \"$@\"; do [ \"$prev\" = --conversation ] && session=$a; prev=$a; done\n"
+                        "[ -n \"$session\" ] || session=$(python3 -c 'import uuid; print(uuid.uuid4())')\n"
+                        "presence=\"$HOME/.gemini/antigravity-cli/presence\"\n"
+                        "mkdir -p \"$presence\"\n"
+                        "exec 9>\"$presence/$session.lock\"\n"
+                        f"RJ_SESSION=$session python3 {script} {provider} \"$@\"\n")
+            else:
+                f.write(f"exec python3 {script} {provider} \"$@\"\n")
         os.chmod(exe, 0o755)
     # The CLIs on PATH as a person's shell profile puts them, so a new shell (after a reboot) finds
     # them too. Only a capture slot's own HOME (its lease folder, removed at release).
     home = APP.env.get("HOME", "")
-    if "/cmux-capture/slots/" in home:
+    if "/cmux-capture/slots/" in home or (opts.own_home and home and os.path.realpath(home) != os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)):
         # .zshrc: interactive shells only (a terminal's), not the app's own login-shell probes.
         with open(os.path.join(home, ".zshrc"), "a") as f:
-            f.write(f"\nexport PATH={shlex.quote(bindir)}:$PATH  # restore-journey\n")
+            # The log and helper too: a resume may start the stand-in by its interpreter and script
+            # rather than through the wrapper on PATH, and must still report.
+            f.write(f"\nexport PATH={shlex.quote(bindir)}:$PATH  # restore-journey\n"
+                    f"export RJ_AGENT_LOG={shlex.quote(os.path.join(opts.out, 'rj-agents.jsonl'))} RJ_CMUX_TUI={shlex.quote(tui)}  # restore-journey\n")
     else:
         say("  not a capture slot HOME: a new shell will not find the test CLIs (reboot rows will fail)")
     first = True
     for provider, spec in CLI_AGENTS.items():
-        account = os.path.join(opts.out, f"rj-account-{provider}")
+        if spec["account"]:
+            account = os.path.join(opts.out, f"rj-account-{provider}")
+        else:
+            # agy: its own folder in the app's HOME (a slot's or the run's own), never a person's.
+            account = os.path.join(home, ".gemini", "antigravity-cli")
+            os.makedirs(account, exist_ok=True)
+            with open(os.path.join(account, "settings.json"), "w") as f:
+                json.dump({"model": spec["default_model"]}, f)
         os.makedirs(account, exist_ok=True)
         open(os.path.join(account, "rj-login"), "w").close()
         for i in range(AGENTS_N):
@@ -1326,8 +1388,9 @@ def seed_tagents():
                 say(f"  {label}: no terminal")
                 continue
             known = {e.get("pid") for e in agent_events()}
+            account_word = f"{spec['account']}={shlex.quote(account)} " if spec["account"] else ""
             write(term, f"export PATH={shlex.quote(bindir)}:$PATH; cd {shlex.quote(opts.out)}; "
-                        f"{spec['account']}={shlex.quote(account)} {provider} {spec['flags']}\n")
+                        f"{account_word}{provider} {spec['flags']}\n")
             start = wait(lambda: next((e for e in agent_events() if e.get("event") == "start" and e.get("pid") not in known
                                        and e.get("provider") == provider), None), 20, 0.5)
             if not start:
@@ -1337,9 +1400,32 @@ def seed_tagents():
             write(term, f"rj tturn {label} {RUN}\n")
             wait(lambda: any(e.get("event") == "answer" and e.get("text") == f"rj tturn {label} {RUN}" for e in agent_events(start["session"])), 15, 0.5)
             TAGENTS.append({"label": label, "provider": provider, "terminal": term, "tab": made.get("tab_id"),
-                            "session": start["session"], "flags": start.get("flags"), "hook": start.get("hook"), "pid": start.get("pid")})
+                            "session": start["session"], "flags": start.get("flags"), "hook": start.get("hook"), "pid": start.get("pid"),
+                            "model": start.get("model")})
+        if spec.get("later_default"):
+            # Another session's model pick rewrites agy's global default.
+            with open(os.path.join(account, "settings.json"), "w") as f:
+                json.dump({"model": spec["later_default"]}, f)
     if ws.get("tab_id"):
         cli("tab", ws["tab_id"], "focus")
+
+
+def tagents_still():
+    """After every row: the terminal agents' workspace shown, each tab in turn, and a still of
+    the window (`final-tagents-<label>.png`), the picture of each agent back in its tab."""
+    if not TAGENTS:
+        return
+    for agent in TAGENTS:
+        if agent.get("tab"):
+            cli("tab", agent["tab"], "focus", quiet=True)
+        time.sleep(1)  # one frame of the shown tab; the still is evidence only, no row reads it
+        topo = topology()
+        tagents = {ws.get("id") for ws in rj_workspaces(topo) if ws.get("name") == "rj-tagents"}
+        for window in topo.get("windows", []):
+            if tagents & set(window.get("workspaces", [])):
+                rpc("debug.window_snapshot", {"window": window.get("key"),
+                                              "path": os.path.join(opts.out, f"final-tagents-{agent['label']}.png")}, timeout=60)
+                break
 
 
 def chat_items(label, items, raw):
@@ -1366,8 +1452,13 @@ def chat_items(label, items, raw):
                 if pane and pane not in shown_tabs:
                     shown_tabs[pane] = pane_active_tab(pane)
                 cli("tab", tab["id"], "focus", quiet=True)
+                prompts = items.get(f"{c}.prompts") or []
                 state = wait(lambda: (lambda r: r if isinstance(r, dict) and "error" not in r and r.get("connection") != "connecting"
                                       and r.get("sessionId") == chat["session"] else None)(page(pane, "chat_state")), 45, 1) or page(pane, "chat_state")
+                # The page reports its session when it attaches, before its rows load: wait for the seeded turns too.
+                if isinstance(state, dict) and "error" not in state and not rj_seed.transcript_loaded(state, prompts):
+                    state = wait(lambda: (lambda r: r if isinstance(r, dict) and rj_seed.transcript_loaded(r, prompts) else None)(
+                        page(pane, "chat_state")), 20, 0.5) or page(pane, "chat_state")
                 raw[f"{c}.chat_state"] = state
                 if not isinstance(state, dict) or "error" in state:
                     items[f"{c}.page"] = f"chat_state: {json.dumps(state)[:120]}"
@@ -1384,8 +1475,7 @@ def chat_items(label, items, raw):
                 ok = not pick.get("model") or current == pick["model"]
                 items[f"{c}.page.picked"] = True if ok else f"chips {json.dumps(chips)[:100]}, model {current!r}; picked {json.dumps(pick)}"
                 # The seeded turns, by first line (the long chat of --record-launch is its own chat, so these stay in the page's rows).
-                lines = [str(r.get("text")).split("\n")[0] for r in state.get("transcript") or []]
-                items[f"{c}.page.transcript"] = [t for t in lines if "rj chat turn" in t or t.startswith("echo: rj chat turn")]
+                items[f"{c}.page.transcript"] = rj_seed.seeded_transcript(state)
                 # Live: a new turn is answered by the agent and shows on the page. Sent through acpmux, so
                 # the composer's draft stays as seeded.
                 text = f"rj live {chat['label']} {label} {RUN}"
@@ -1433,6 +1523,12 @@ def tagent_items(label, items, raw):
             items[f"{a}.running"] = (start.get("resumed") is True and start.get("pid") != agent.get("pid")) \
                 or f"the running agent was not resumed after the reboot: {start}"
         items[f"{a}.flags"] = start.get("flags") if start else None
+        if agent["provider"] == "agy":
+            # The model it runs on is its own row: after a reboot its flags also name the
+            # conversation's model (`--model <label>`), which the seeded start took from the default.
+            items[f"{a}.model"] = start.get("model") if start else None
+            if start and start.get("model"):
+                items[f"{a}.flags"] = " ".join(start.get("flags", "").replace(f"--model {start['model']}", "").split())
         items[f"{a}.signed_in"] = bool(start) and start.get("signed_in") is True and not start.get("missing")
         # The seeded turn on screen (spaces out: a wrapped line loses the one at its break).
         items[f"{a}.transcript"] = f"echo: rj tturn {agent['label']} {RUN}".replace(" ", "") in raw[f"{a}.text"].replace(" ", "")
@@ -1488,6 +1584,11 @@ def seed_w3():
     Window, which opens a window on the space with a new workspace there (rj-w3). (Its sidebar stays:
     `toggleSidebar` acts on the key window, and a no-activate slot has none; MultiWindowRestoreTests
     covers a hidden sidebar.)"""
+    # Spaces are off by default (cmux#48355), and Open Space in New Window is refused while they are: turn them on
+    # first, as a person who uses spaces has them (2026-11-28 relaunch-shift runs: "Spaces is off", no third window).
+    spaces = rpc("settings.set", {"path": "sidebar.showSpaces", "value": True})
+    if not rj_seed.spaces_on_reply_ok(spaces):
+        say(f"  w3: Show Spaces not set: {json.dumps(spaces)[:160]}")
     answer = cli("room", "create", "--name", f"rj-room-{RUN}")
     room = answer.get("value", answer) if isinstance(answer, dict) else {}
     room_id = room.get("id") or room.get("room_id") or (room.get("room") or {}).get("id")
@@ -1723,6 +1824,30 @@ class visiting:
 grid_fits_view = rj_rows.grid_fits_view
 
 
+def start_on_show(tp, tab_id, seconds=20):
+    """Show the workspace of row prefix `tp` (`ws[<name>]...`) and wait until its tab `tab_id`
+    has a live terminal: what a tab lazy start parked does on its first show. The tab's terminal,
+    cwd and dead flag then, the seconds it took, and whether it was dead with no terminal before."""
+    name = (re.match(r"ws\[(.*?)\]", tp) or [None, None])[1]
+    if not name or not tab_id:
+        return {"error": "no workspace or tab"}
+    started = time.time()
+    found = {}
+    with visiting(name):
+        while time.time() - started < seconds:
+            tab = next((t for ws in rj_workspaces(topology()) if ws.get("name") == name
+                        for screen in ws.get("screens", []) for pane in screen.get("panes", [])
+                        for t in pane.get("tabs", []) if t.get("id") == tab_id), None) or {}
+            if tab.get("terminal") and tab.get("dead") is False:
+                found = {"terminal": tab.get("terminal"), "cwd": tab.get("cwd"), "dead": False}
+                break
+            time.sleep(0.5)
+    found["seconds"] = round(time.time() - started, 2)
+    say(f"  {tp}: no terminal at the snapshot; on its workspace's show: "
+        + (f"started in {found['seconds']} s" if found.get("terminal") else f"still none after {seconds} s"))
+    return found
+
+
 def snapshot(label):
     """Raw dumps plus the canonical items: {item: value}."""
     say(f"snapshot {label}")
@@ -1828,7 +1953,24 @@ def snapshot(label):
     pid = None
     if os.path.exists(PIDFILE):
         pid = int(open(PIDFILE).read().strip() or 0)
-    for tp, term in terms.items():
+    for tp, term in list(terms.items()):
+        if not term:
+            # Lazy start parks a plain shell of a workspace not shown at the restore
+            # (`relaunch.on_show`, cmux-tui `terminal_respawn/lazy.rs`): no terminal and dead until
+            # its workspace is first shown, then it starts with its directory and screen. Show it
+            # as a person would and grade the tab as it comes back; the wait is logged.
+            shown = start_on_show(tp, items.get(f"{tp}.id"))
+            raw[f"lazy start {tp}"] = shown
+            if shown.get("terminal"):
+                term = terms[tp] = shown["terminal"]
+                items[f"{tp}.terminal"] = term
+                items[f"{tp}.cwd"] = shown.get("cwd")
+                items[f"{tp}.dead"] = shown.get("dead")
+        if not term:
+            # A tab with no terminal id at the snapshot (one still respawning): a failing row,
+            # not a crash of the run.
+            items[f"{tp}.terminal"] = "no terminal id at the snapshot"
+            continue
         info = terminal_items(term)
         raw[f"terminal {tp}"] = info
         raw[f"terminal {tp} rows"] = HISTORY_BY_SHA.get(info["history_sha"])
@@ -1931,10 +2073,14 @@ def snapshot(label):
     # `top` (a full-screen program) keeps running and drawing: its screen changes in the daemon
     # and the view shows it.
     if TOP.get("terminal"):
+        def screen_text(read):
+            return read.get("text", "") if isinstance(read, dict) else ""
         first = cli("terminal", TOP["terminal"], "screen", "read", quiet=True)
-        time.sleep(2.5)
-        second = cli("terminal", TOP["terminal"], "screen", "read", quiet=True)
-        texts = [x.get("text", "") if isinstance(x, dict) else "" for x in (first, second)]
+        # Wait for top's next redraw: a later read whose text differs (the check below fails if none came).
+        second = wait(lambda: (lambda r: r if screen_text(r) != screen_text(first) else None)(
+            cli("terminal", TOP["terminal"], "screen", "read", quiet=True)), 10, 0.25) \
+            or cli("terminal", TOP["terminal"], "screen", "read", quiet=True)
+        texts = [screen_text(x) for x in (first, second)]
         items["top.running"] = all("Load Avg" in t for t in texts) and texts[0] != texts[1]
         top_pane = next((pid_ for ws in rj_workspaces(topo) for s_ in ws.get("screens", []) for pid_ in
                          [p_.get("id") for p_ in s_.get("panes", []) if any(t.get("terminal") == TOP["terminal"] for t in p_.get("tabs", []))]), None)
@@ -2110,7 +2256,8 @@ def seeded(before):
                        and before.get(f"chat[{c['label']}].live") is True and len(before.get(f"chat[{c['label']}].prompts") or []) == 2
                        and len(before.get(f"chat[{c['label']}].page.transcript") or []) >= 4)
                       for c in CHATS],
-                   *[(f"terminal agent {t['label']} reports to its hook and answers", t["hook"] == "yes"
+                   *[(f"terminal agent {t['label']} reports to its hook (none for agy with --agy-no-hooks) and answers",
+                      (t["hook"] == "yes") != (opts.agy_no_hooks and t["provider"] == "agy")
                       and before.get(f"tagent[{t['label']}].live") is True and before.get(f"tagent[{t['label']}].signed_in") is True)
                      for t in TAGENTS],
                    (f"{AGENTS_N} chats per harness", len(CHATS) == AGENTS_N * len(CHAT_PROFILES)),
@@ -2585,6 +2732,117 @@ def finish_turn_in_flight(variant, turn):
         pass
 
 
+def owner_spellings(bundle_id, bundle):
+    """The `--owner <part>:` prefixes a terminal host of this build may carry (host_session.rs `host_owner_args`): the
+    daemon's CMUX_BUNDLE_ID, else the name of the `.app` its executable runs from, each sanitized as `owner_part`
+    does (only ASCII letters, digits, `.`, `_`, `-`; the rest `_`; 96 characters)."""
+    def part(value):
+        return "".join(c if (c.isascii() and c.isalnum()) or c in "._-" else "_" for c in value[:96])
+    names = [bundle_id] if bundle_id else []
+    if bundle:
+        names.append(os.path.basename(bundle.rstrip("/"))[:-len(".app")] if bundle.rstrip("/").endswith(".app") else "")
+    return [f"--owner {part(name)}:" for name in names if name]
+
+
+def hosts_by_owner(listing, owners):
+    """{owner: [pid, ...]}: every process in a `ps axo pid=,ppid=,args=` listing that carries one of `owners` — a
+    terminal host (`__terminal-host --bootstrap-stdio --owner ...`) or the holder that keeps its PTY
+    (`cmux-holder --socket ... --owner ...`, no `--bootstrap-stdio`). Counting only `--bootstrap-stdio` read 0 under
+    both spellings while holder 44050 lived (step 421741d6, ask-f9684bc5a1)."""
+    by_owner = {owner: [] for owner in owners}
+    for line in listing.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit():
+            for owner in owners:
+                if owner in parts[2]:
+                    by_owner[owner].append(int(parts[0]))
+    return by_owner
+
+
+def helper_pids():
+    """{"daemon": [...], "hosts": [...], "hosts_by_owner": {...}, "tree": {...}}: this app's daemon and its terminal
+    hosts and holders (`hosts_by_owner`, owned by its bundle id or, when the daemon had no CMUX_BUNDLE_ID, by its
+    bundle name), as `ps` lists them now, and the exit tree (`exit_tree`)."""
+    out = subprocess.run(["ps", "axo", "pid=,ppid=,args="], capture_output=True, text=True).stdout
+    owners = owner_spellings(getattr(APP, "bundle_id", None), getattr(APP, "bundle", None))
+    by_owner = hosts_by_owner(out, owners)
+    hosts = sorted({pid for pids in by_owner.values() for pid in pids})
+    return {"daemon": APP.daemon_pids(), "hosts": hosts, "hosts_by_owner": by_owner, "tree": exit_tree(out)}
+
+
+def exit_tree(listing=None):
+    """{pid: "ppid args"} of every process that may end with the app: the bundle's own, any `__dev-reaper`, every
+    terminal host or holder (`--owner`, `--bootstrap-stdio`), and the counter with its ancestors. `survived_exit`
+    prints it before and after the exit, so a quit that loses the terminals names what ended and what started
+    (ask-f9684bc5a1: the daemon and the counter ended within 3 s of a plain quit with no DEV reaper armed)."""
+    if listing is None:
+        listing = subprocess.run(["ps", "axo", "pid=,ppid=,args="], capture_output=True, text=True).stdout
+    rows = {}
+    for line in listing.splitlines():
+        parts = line.split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            rows[int(parts[0])] = (int(parts[1]), parts[2])
+    bundle = (getattr(APP, "bundle", None) or "").rstrip("/")
+    keep = {pid for pid, (_, args) in rows.items()
+            if (bundle and bundle in args) or "__dev-reaper" in args or "--owner " in args or "--bootstrap-stdio" in args}
+    try:
+        counter = int(open(PIDFILE).read().strip() or 0)
+    except (OSError, ValueError):
+        counter = 0
+    while counter > 1 and counter in rows and counter not in keep:
+        keep.add(counter)
+        counter = rows[counter][0]
+    return {pid: f"ppid {rows[pid][0]} {rows[pid][1][:240]}" for pid in sorted(keep)}
+
+
+def say_exit_tree(before):
+    """Prints which of `before`'s exit tree ended, what is new, and the tail of every DEV reaper log."""
+    tree = before.get("tree") or {}
+    for pid, row in tree.items():
+        say(f"  exit tree: {'alive' if pid_alive(pid) else 'ENDED'} {pid} {row}")
+    for pid, row in exit_tree().items():
+        if pid not in tree:
+            say(f"  exit tree: new {pid} {row}")
+    say(f"  exit tree: hosts by owner {json.dumps({k: len(v) for k, v in (before.get('hosts_by_owner') or {}).items()})}")
+    folders = {APP.env.get("TMPDIR") or "", os.environ.get("TMPDIR") or "", "/tmp/"}
+    for path in sorted({p for folder in folders if folder for p in glob.glob(os.path.join(folder, "cmux-dev-reaper-*.log"))}):
+        try:
+            with open(path, errors="replace") as f:
+                say(f"  exit tree: {path}: {f.read()[-800:]!r}")
+        except OSError:
+            pass
+
+
+def pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def survived_exit(variant, before):
+    """Rows: the counter, the daemon and the terminal hosts outlive the app's exit, measured after the app ended and
+    before the relaunch (a DEV reaper acts then; ask-f9684bc5a1). Tells a quit that ends them apart from a relaunch
+    that loses them, which the snapshot after the relaunch cannot. The caller leaves its wait out of the timings."""
+    time.sleep(3)  # a reaper starts once the app's process ends
+    counter = int(open(PIDFILE).read().strip() or 0) if os.path.exists(PIDFILE) else 0
+    alive = {"daemon": [p for p in before["daemon"] if pid_alive(p)], "hosts": [p for p in before["hosts"] if pid_alive(p)]}
+    say(f"  after the exit: counter {counter} alive {pid_alive(counter) if counter else None}; daemon {before['daemon']} -> "
+        f"{alive['daemon']}; hosts {len(before['hosts'])} -> {len(alive['hosts'])}")
+    say_exit_tree(before)
+    if counter:
+        RESULTS.append((f"{variant}: the counter outlives the app's exit", pid_alive(counter),
+                        f"pid {counter} {'alive' if pid_alive(counter) else 'ended'} before the relaunch", "terminal"))
+    RESULTS.append((f"{variant}: the daemon outlives the app's exit", bool(before["daemon"]) and alive["daemon"] == before["daemon"],
+                    f"{before['daemon']} -> {alive['daemon']} before the relaunch", "terminal"))
+    RESULTS.append((f"{variant}: the terminal hosts outlive the app's exit", len(alive["hosts"]) == len(before["hosts"]),
+                    f"{len(before['hosts'])} -> {len(alive['hosts'])} before the relaunch", "terminal"))
+    return alive
+
+
 def journey(base):
     global SINCE
     seed(base)
@@ -2621,6 +2879,14 @@ def journey(base):
         if opts.record_launch:
             at_quit = long_chat_shown()
             RESULTS.append((f"{variant}: the long chat is the tab shown at the quit", at_quit is True, str(at_quit), "launch frames"))
+            # The shown chat page's size and its copy writes so far, just before the quit: a copy refused on size at
+            # the relaunch ("size A, drawn at B") is told apart as written by the quit itself (its write on hide, at a
+            # size the page had only then) or left by an earlier write (`snapshot.served_cause` names that one).
+            watched = page(None, "layout_watch", ms=100) or {}
+            CHAT_AT_QUIT[variant] = {"view": (watched.get("snapshot") or {}).get("view"),
+                                     "writes": (watched.get("snapshot") or {}).get("writes")}
+            say(f"  {variant}: chat at the quit {json.dumps(CHAT_AT_QUIT[variant])}")
+        helpers = helper_pids() if variant not in DAEMON_VARIANTS else None
         started = SINCE = time.time()
         if sampler:
             sampler.start(started)
@@ -2636,6 +2902,10 @@ def journey(base):
             return
         if sampler:
             sampler.killed = time.time() - started
+        if helpers is not None and variant != "reboot":
+            paused = time.time()
+            survived_exit(variant, helpers)
+            started += time.time() - paused  # "N s after the quit" leaves out this check's wait
         # Reports count from here: the old app's pages keep reporting until its process ends, and
         # one of those would pass for a reopened page that has not reported yet (cx-p1xs5).
         if variant == "update" and opts.update_to and not UPDATED and not update_build():
@@ -2717,6 +2987,18 @@ def show_long_chat(turns=24):
     return shown
 
 
+def long_chat_tab(topo=None):
+    """The long chat's tab id now, found by its session: a chat tab opened by session starts as a provisional tab that
+    the daemon's own tab replaces (TabContent `confirm`), so the id make_chat saw may be gone by the quit."""
+    if not LONG_CHAT:
+        return None
+    for ws in (topo or topology() or {}).get("workspaces", []):
+        for tab in tabs_of(ws):
+            if tab.get("agent_session") == LONG_CHAT.get("session"):
+                return tab.get("id")
+    return LONG_CHAT.get("tab")
+
+
 def focus_long_chat():
     """The long chat's tab selected in the front window, its page drawn (chat_items puts back each pane's shown tab, so
     it stays selected through every round's snapshots)."""
@@ -2726,7 +3008,7 @@ def focus_long_chat():
     ws = workspace_named("rj-chats")
     if ws:
         cli("workspace", ws["id"], "focus")
-    cli("tab", chat["tab"], "focus")
+    cli("tab", long_chat_tab(), "focus")
     return bool(wait(lambda: "first_content_ms" in (page(None, "layout_watch", ms=300) or {}), 20, 0.5))
 
 
@@ -2735,14 +3017,15 @@ def long_chat_shown():
     if not LONG_CHAT:
         return "no long chat"
     topo = topology() or {}
+    tab_id = long_chat_tab(topo)
     for window in topo.get("windows", []):
         for ws in topo.get("workspaces", []):
             if ws.get("id") not in window.get("workspaces", []):
                 continue
             for screen in ws.get("screens", []):
                 for pane in screen.get("panes", []):
-                    if any(t.get("id") == LONG_CHAT["tab"] for t in pane.get("tabs", [])):
-                        if pane.get("selected_tab") != LONG_CHAT["tab"]:
+                    if any(t.get("id") == tab_id for t in pane.get("tabs", [])):
+                        if pane.get("selected_tab") != tab_id:
                             return f"its pane shows tab {pane.get('selected_tab')}"
                         if window.get("workspace") != ws.get("id"):
                             return f"its window shows workspace {ws_name(topo, window.get('workspace'))}"
@@ -2784,7 +3067,9 @@ def launch_shift_rows(variant, record, launched, chat_watch):
     if chat_watch:
         chat_watch.pop("thread").join(20)
         summary["chat"] = {k: chat_watch.get(k) for k in ("first_content_ms", "first_rows", "elements", "shifts", "appeared",
-                                                          "scroll_jumps", "asked_s", "error") if k in chat_watch}
+                                                          "scroll_jumps", "asked_s", "error", "snapshot", "first_from_copy", "swap_ms", "first_parts", "swap_parts",
+                                                          "grew") if k in chat_watch}
+        summary["chat"]["at_quit"] = CHAT_AT_QUIT.get(variant.split("-", 1)[-1])
     dump(f"launch-shift-{variant}.json", summary)
     say(f"  LAUNCH-SHIFT {variant} {json.dumps(total)}")
     say(launch_shift.table(summary))
@@ -2857,12 +3142,19 @@ atexit.register(restore_engine_config)
 def main():
     global APP
     APP = App()
+    # A run whose app reaps its helpers at the quit loses every terminal at each relaunch: say so as a harness row.
+    reaps = APP.reaps_helpers()
+    if reaps:
+        say("  this tagged DEV build ends its terminals when it exits (DEV reaper); launch it with CMUX_DEV_KEEP_HELPERS=1")
+    RESULTS.append(("the app keeps its terminals across its own exit (no DEV reaper)", not reaps,
+                    "the DEV reaper ends them: launch with CMUX_DEV_KEEP_HELPERS=1" if reaps else "kept", "harness"))
     if opts.engine:
         use_engine(opts.engine)
     server, base = start_server()
     say(f"local pages at {base}; daemon {daemon_socket()}")
     try:
         journey(base)
+        tagents_still()
     except SystemExit as stop:  # --max-seconds, a signal, or the parent gone: keep the rows so far
         RESULTS.append(("journey finished", False, f"stopped early: {stop.code}", "harness"))
     finally:
