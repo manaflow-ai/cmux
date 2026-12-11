@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "picker.accountSecret" : {
-      "comment" : "Local account route form in the model picker. Reference syntax remains literal.",
+    "settingsWindow.models.usage.exhaustedNoTime" : {
+      "comment" : "An account used all of its plan usage, with no reset time known.",
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Secret reference"
+            "value" : "Out of usage"
           }
         },
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "مرجع السر"
+            "value" : "نفد الاستخدام"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Referenca tajne"
+            "value" : "Potrošeno"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reference til hemmelighed"
+            "value" : "Opbrugt"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Geheimnisreferenz"
+            "value" : "Aufgebraucht"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Referencia al secreto"
+            "value" : "Sin uso disponible"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Référence du secret"
+            "value" : "Épuisé"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Riferimento al segreto"
+            "value" : "Esaurito"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "シークレットの参照"
+            "value" : "上限に到達"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ឯកសារយោងសម្ងាត់"
+            "value" : "អស់ហើយ"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "보안 정보 참조"
+            "value" : "사용량 소진"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Referanse til hemmelighet"
+            "value" : "Brukt opp"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Odwołanie do sekretu"
+            "value" : "Wyczerpano"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Referência ao segredo"
+            "value" : "Sem uso"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ссылка на секрет"
+            "value" : "Исчерпано"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "การอ้างอิงข้อมูลลับ"
+            "value" : "ใช้หมดแล้ว"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gizli bilgi başvurusu"
+            "value" : "Tükendi"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Посилання на секрет"
+            "value" : "Вичерпано"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tham chiếu bí mật"
+            "value" : "Đã hết"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "密钥引用"
+            "value" : "已用完"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "密鑰參照"
+            "value" : "已用完"
           }
         }
       }
