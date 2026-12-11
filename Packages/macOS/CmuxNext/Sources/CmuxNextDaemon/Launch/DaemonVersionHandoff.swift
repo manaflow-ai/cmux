@@ -120,6 +120,32 @@ extension DaemonLauncher {
         return .keep(decision?["keep"] as? String ?? "no decision")
     }
 
+    /// The launch decision for the local owner `identity`: ``versionDecision(running:bundled:)``,
+    /// and a restart too when the owner is the bundled build but runs from an executable whose file
+    /// is gone (`executableGone`: its `cli_path` has no file). Such an owner outlived the bundle it started from (a deleted or
+    /// replaced copy of the app, such as a probe's per-run install): its build matches, so the
+    /// version rule kept it, but every sibling it resolves at run time is gone with the bundle. Its
+    /// app host is one (`cmux-app-host` beside its executable, cmux-tui-core `apps/host.rs`), so
+    /// every apps request, the Cloud machine list among them, failed with "this daemon has no app
+    /// host" until the person restarted the daemon by hand.
+    public static func launchDecision(running identity: DaemonIdentity, bundled: DaemonBuildStamp?,
+                                      executableGone: (DaemonIdentity) -> Bool = DaemonLauncher.runsGoneExecutable)
+        -> DaemonVersionDecision {
+        let decision = versionDecision(running: DaemonBuildStamp(identity: identity), bundled: bundled)
+        guard case .keep = decision, let bundled, executableGone(identity) else { return decision }
+        let running = DaemonBuildStamp(identity: identity)
+        let from = running.id ?? running.commit ?? "unknown"
+        let to = bundled.id ?? bundled.commit ?? "unknown"
+        return .restart(running: "\(from) (executable gone)", bundled: to)
+    }
+
+    /// Whether the owner's own binary (`cli_path` in `identify`, the path it started from) has no
+    /// file any more. False when the owner does not report one (older than `daemon-build-v1`).
+    public static func runsGoneExecutable(_ identity: DaemonIdentity) -> Bool {
+        guard let path = identity.cliPath else { return false }
+        return !FileManager.checked.fileExists(atPath: path)
+    }
+
     /// After an update the app finds the daemon an older app started: hand
     /// it off to the bundled build so the update reaches it. A bundled binary first premigrates the
     /// registry beside the running daemon, in the background: the call returns
@@ -141,7 +167,7 @@ extension DaemonLauncher {
         } else {
             bundled = try? await bundledBuild()
         }
-        let decision = Self.versionDecision(running: DaemonBuildStamp(identity: identity), bundled: bundled)
+        let decision = Self.launchDecision(running: identity, bundled: bundled)
         guard case .restart(let running, let target) = decision else { return decision }
         let logger = Logger(subsystem: "com.cmuxterm.next", category: "daemon")
         if configuration.binaryIsBundled {
@@ -225,6 +251,15 @@ extension DaemonLauncher {
         return await requestHandoff(identity: identity, using: connection)
     }
 
+    /// The running owner works in another cloud build space than this app's (an older build of
+    /// this tag started it without `CMUX_BUILD_SPACE`, so its cloud calls reach nightly's data): hand
+    /// it off once per launcher, the same way, so the next `ensure` starts it with this app's space.
+    /// False when the daemon refused.
+    public func handOffForBuildSpace(identity: DaemonIdentity, using connection: DaemonConnection) async -> Bool {
+        guard handoff.begin(bundled: "build-space", pid: identity.pid) else { return false }
+        return await requestHandoff(identity: identity, using: connection)
+    }
+
     /// The person confirmed "Restart cmux-tui" (a server update, plans/cmux-next/server-updates-DESIGN.md):
     /// hand the running daemon off so the next `ensure` starts the bundled build. Terminals keep
     /// running, as in every handoff. Once per daemon process; false for an external binary (it
@@ -267,8 +302,29 @@ extension DaemonLauncher {
     /// Sent with no request of `connection` in flight; requests made meanwhile go to the next
     /// daemon (`DaemonConnection.quietHandoff`), so a handoff never cuts a Home send.
     private func requestHandoff(identity: DaemonIdentity, using connection: DaemonConnection) async -> Bool {
-        await connection.quietHandoff { [self] in
+        if configuration.binaryIsBundled, identity.supports(Self.takeOverCapability) {
+            return await connection.quietHandoff { [self] in await takeOver(identity) }
+        }
+        return await connection.quietHandoff { [self] in
             await shutDown(identity) { try await connection.request($0) }
+        }
+    }
+
+    /// The owner capability for a warm takeover (RFD 0082 path 4, `cmux-tui-core` `server/takeover.rs`).
+    static let takeOverCapability = "daemon-takeover-v1"
+
+    /// Warm takeover (RFD 0082 path 4): `server ensure --take-over-from PID:GENERATION` starts the
+    /// bundled owner beside the running one, which hands it the listening socket and the session, so
+    /// the socket never goes away and views resume from their offsets instead of a replay from row 0.
+    /// No stop is sent. The old owner exits once it handed over; nothing waits that out, since the
+    /// socket already reaches the new owner. False when the takeover failed; the old owner then runs on.
+    private func takeOver(_ identity: DaemonIdentity) async -> Bool {
+        defer { handoff.cancel(pid: identity.pid) }
+        do {
+            _ = try await ensure(takingOverFrom: identity)
+            return true
+        } catch {
+            return false
         }
     }
 

@@ -6,12 +6,16 @@ import OSLog
 /// Pin, color, order, read marks and Clear All Notifications on the linked
 /// Mac, with the commands the Mac's own sidebar sends (cmux-next-ios/SECURITY.md
 /// "Workspace pins, order and Clear All Notifications"):
-/// - Pin: `set-workspace-metadata {pinned: true}`. A Mac whose sidebar has
+/// - Pin / Unpin on a Mac with the sidebar document: `sidebar.pin` / `sidebar.unpin` of
+///   the workspace's document item, as the Mac's own sidebar does.
+/// - Pin otherwise: `set-workspace-metadata {pinned: true}`. A Mac whose sidebar has
 ///   pinned tiles turns the flag into its tile (its legacy-pin migration).
-/// - Unpin: `sidebar_layout.update {item.remove}` of the tile (else the flag off).
+/// - Unpin otherwise: `sidebar_layout.update {item.remove}` of the tile (else the flag off).
 /// - Color: `set-workspace-metadata {color}` (a palette name, or null to reset).
 /// - Move Up / Down: `set-personal-workspace {index}` in the person's order, or
 ///   `move-workspace {index}` on a Mac without personal order.
+/// - A pinned tile's moves: `sidebar.move {items, to: {section, before | after}}` in the Pinned
+///   section, or `sidebar_layout.update {item.move}` on a Mac without the sidebar document.
 /// - Mark as Unread / Read: `set-workspace-metadata {marked_unread}`, and for
 ///   Read `ack-tab-notifications` on the workspace's unread tabs.
 /// - Clear All Notifications: `notification.clear` (resource API).
@@ -20,7 +24,12 @@ extension LiveWorkspaceCreationBackend: WorkspaceArrangementBackend, Notificatio
 
     public func setPinned(_ workspace: Workspace, _ pinned: Bool) async throws {
         let client = try daemonClient(workspace.macID)
-        if !pinned, let item = workspace.pinItemID {
+        if let items = sync.arrangement?.documentItems, let registry = sync.tree?.registryID,
+           let resourceID = workspace.resourceID,
+           let item = items[SidebarArrangement.refValue(registryID: registry, resourceID: resourceID)] {
+            try await resource(client, pinned ? "sidebar.pin" : "sidebar.unpin", ["items": [item]],
+                               key: pinned ? "cmux-next-ios-pin" : "cmux-next-ios-unpin")
+        } else if !pinned, let item = workspace.pinItemID {
             try await resource(client, "sidebar_layout.update", ["op": ["kind": "item.remove", "id": item]], key: "cmux-next-ios-unpin")
             // A flag the Mac has not turned into a tile yet goes too.
             if sync.tree?.legacyPinned.contains(workspace.id) == true {
@@ -178,7 +187,15 @@ extension LiveWorkspaceCreationBackend: WorkspaceArrangementBackend, Notificatio
     /// or `move-workspace {index}` to the anchor's place on a Mac without personal order.
     public func place(_ workspace: Workspace, next anchor: Workspace, after: Bool) async throws {
         let client = try daemonClient(workspace.macID)
-        if let arrangement = sync.arrangement, arrangement.rows != nil, let registry = sync.tree?.registryID {
+        if anchor.isPinned {
+            // T45 (Aziz: "Everything should be allowed by default."): a phone orders the Pinned
+            // section as the Mac's sidebar does.
+            guard let arrangement = sync.arrangement, let registry = sync.tree?.registryID,
+                  let move = Self.pinMove(workspace, next: anchor, after: after, in: arrangement, registryID: registry) else {
+                throw WorkspaceCreationError("The Mac doesn't list this workspace's place. Try again in a moment.", isForPerson: true)
+            }
+            try await resource(client, move.operation, move.params, key: "cmux-next-ios-pin-move")
+        } else if let arrangement = sync.arrangement, arrangement.rows != nil, let registry = sync.tree?.registryID {
             guard let index = arrangement.personalIndex(placing: workspace, next: anchor, after: after, registryID: registry) else {
                 throw WorkspaceCreationError("The Mac doesn't list this workspace's place. Try again in a moment.", isForPerson: true)
             }
@@ -199,6 +216,31 @@ extension LiveWorkspaceCreationBackend: WorkspaceArrangementBackend, Notificatio
         }
         sync.invalidateArrangement()
         _ = try? await sync.listNow()
+    }
+
+    /// The Mac's request that puts pinned tile `workspace` right before or after tile `anchor`:
+    /// `sidebar.move {items, to: {section, before | after}}` with the sidebar document, else
+    /// `sidebar_layout.update {item.move}` at the anchor's index (counted without the moved
+    /// tile). Nil when either is not a pinned tile of `arrangement`.
+    nonisolated static func pinMove(_ workspace: Workspace, next anchor: Workspace, after: Bool, in arrangement: SidebarArrangement,
+                                    registryID: String) -> (operation: String, params: [String: Any])? {
+        guard let pins = arrangement.pins, let item = pinItem(of: workspace, in: pins, registryID: registryID),
+              let target = pinItem(of: anchor, in: pins, registryID: registryID), item != target else { return nil }
+        let section = SidebarArrangement.pinnedSectionID
+        if arrangement.documentItems != nil {
+            return ("sidebar.move", ["items": [item], "to": ["section": section, (after ? "after" : "before"): target]])
+        }
+        guard let at = pins.map(\.itemID).filter({ $0 != item }).firstIndex(of: target) else { return nil }
+        return ("sidebar_layout.update", ["op": ["kind": "item.move", "id": item, "section": section, "index": after ? at + 1 : at]])
+    }
+
+    /// `workspace`'s pinned tile in `pins`: its own tile, else the tile of its ref (a workspace
+    /// pinned a moment ago, before the list caught up).
+    nonisolated static func pinItem(of workspace: Workspace, in pins: [SidebarArrangement.Pin], registryID: String) -> String? {
+        if let id = workspace.pinItemID, pins.contains(where: { $0.itemID == id }) { return id }
+        guard let resourceID = workspace.resourceID else { return nil }
+        let ref = SidebarArrangement.refValue(registryID: registryID, resourceID: resourceID)
+        return pins.first { $0.value == ref }?.itemID
     }
 
     /// `move-workspace`'s index for a workspace at `from` going right before or after the row at
