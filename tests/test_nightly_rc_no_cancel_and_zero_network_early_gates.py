@@ -41,6 +41,24 @@ def load_nightly() -> dict:
     return yaml.safe_load(NIGHTLY.read_text(encoding="utf-8"))
 
 
+def handoff_job(doc: dict) -> dict:
+    caller = doc["jobs"]["nightly-handoff-gate"]
+    assert caller["uses"] == "./.github/workflows/nightly-classic-handoff.yml", caller
+    assert caller["permissions"] == {} and "secrets" not in caller, caller
+    callee = yaml.safe_load((ROOT / caller["uses"][2:]).read_text(encoding="utf-8"))
+    trigger = callee.get("on", callee.get(True))
+    assert set(trigger) == {"workflow_call"}, trigger
+    inputs = trigger["workflow_call"]["inputs"]
+    assert set(inputs) == set(caller["with"]), (inputs, caller)
+    assert all(spec == {"type": "string", "required": True} for spec in inputs.values()), inputs
+    for key, flag in (("nightly_build_only", "build_only"), ("nightly_seed_only", "seed_only"), ("nightly_fast", "fast")):
+        assert caller["with"][key] == "${{ inputs." + flag + " && 'true' || 'false' }}", caller
+    assert caller["with"]["runner_label"] == doc["jobs"]["pick-nightly-build-runner"]["runs-on"], caller
+    job = callee["jobs"]["nightly-handoff-gate"]
+    assert job["runs-on"] == "${{ inputs.runner_label }}" and job["permissions"] == {}, job
+    return job
+
+
 def git(cwd: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
 
@@ -51,7 +69,7 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
     def test_early_gates_have_no_network_overlay_and_adequate_timeouts(self) -> None:
         doc = load_nightly()
         for name in self.EARLY_GATES:
-            job = doc["jobs"][name]
+            job = handoff_job(doc) if name == "nightly-handoff-gate" else doc["jobs"][name]
             timeout = int(re.search(r"\d+", str(job["timeout-minutes"])).group(0))
             self.assertGreaterEqual(timeout, 10, f"{name} timeout {timeout} < 10")
             for step in job.get("steps") or []:
@@ -60,7 +78,7 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
                     step_name.startswith("Run cmux-infra's CI scripts"),
                     f"{name} must not run the network-fetching *ci-infra-scripts step",
                 )
-        handoff = doc["jobs"]["nightly-handoff-gate"]
+        handoff = handoff_job(doc)
         self.assertEqual(
             [s.get("uses", "") for s in handoff["steps"] if "actions/checkout" in str(s.get("uses", ""))],
             [],
@@ -69,7 +87,7 @@ class EarlyGatesZeroNetwork(unittest.TestCase):
 
     def test_handoff_gate_passes_rc_and_fails_loudly_on_main_without_network(self) -> None:
         doc = load_nightly()
-        script = doc["jobs"]["nightly-handoff-gate"]["steps"][0]["run"]
+        script = handoff_job(doc)["steps"][0]["run"]
         with tempfile.TemporaryDirectory() as tmp:
             # Point mirror at a nonexistent path so the inline zero-network fallback runs.
             base_env = {
@@ -227,6 +245,7 @@ class RcNoCancelAndRedundantOnlyGuard(unittest.TestCase):
         self.assertIn("steps.rc-redundant.outputs.redundant != 'true'", decide["outputs"]["should_build"])
         step = next(s for s in decide["steps"] if s.get("id") == "rc-redundant")
         self.assertTrue(step.get("continue-on-error"))
+        self.assertEqual(step["run"], "bash -e scripts/nightly/rc-redundant-run.sh")
         self.assertIn("startsWith(github.ref, 'refs/heads/rc/')", step["if"])
         self.assertIn("!startsWith(github.ref, 'refs/heads/rc/dry/')", step["if"])
 
@@ -254,7 +273,7 @@ class RcNoCancelAndRedundantOnlyGuard(unittest.TestCase):
                     "HEAD_SHA": SHA_A,
                     "GITHUB_OUTPUT": str(out_file),
                 }
-                proc = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
+                proc = subprocess.run(["bash", "-ec", step["run"]], cwd=ROOT, env=env, capture_output=True, text=True)
                 out_text = out_file.read_text() if out_file.exists() else ""
                 return proc.returncode, proc.stdout + proc.stderr, out_text
 
