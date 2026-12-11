@@ -7,7 +7,7 @@ on it. Their work dir is a per-slot volume sized for the small secret jobs. mach
 (about 60 sudo calls: useradd, systemctl, loginctl, nsenter) named cmux-need-secret and went red three ways on
 feat-cmux-next: run 47957250763 at "sudo: a password is required", 47894668022 at
 "nsenter: cannot open /proc/1/ns/mnt", 48006446762 at "No space left on device" in its acpmux build. A job that
-needs root takes a one-job VM thrown away after it (a literal Blacksmith or GitHub-hosted label, its runs-on marked
+needs root takes a one-job VM thrown away after it (a literal Namespace or GitHub-hosted label, its runs-on marked
 `# ephemeral-required: why`), never sudo widened on an owned host.
 
 Same two ratchets as tests/test_ci_owned_mac_jobs_no_sudo.py (its counting is reused): ALLOWED for `sudo` in such a
