@@ -699,7 +699,6 @@ benches = ["cloud-journey-first-text-production", "cloud-start-matrix-production
 tests = [
   "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-cloud-start-core",
   "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-cloud-environment",
-  "swift test --package-path Packages/macOS/CmuxNext --filter 'AgentPaneCloudStartTests|CloudPlaceFlowsTests'",
 ]
 budget = "start to first text p50 at most 3,000 ms and p95 at most 8,823 ms over the newest 20 real-model journey runs, 20 of 20 with a real reply; every start combination passes its matrix row"
 
@@ -1073,10 +1072,6 @@ paths = [".github/review-bot-rules/**"]
 [[unit]]
 name = "github:scripts"
 paths = [".github/scripts/**"]
-
-[[unit]]
-name = "github:signer-handoff"
-paths = [".github/signer-handoff/**"]
 
 [[unit]]
 name = "github:workflows"
@@ -3955,8 +3950,8 @@ dependents = ["cmux-app-ffi", "cmux-tui", "cmux-tui-lib"]
 [[unit]]
 name = "rust:cmux-deadline"
 paths = ["cmux-tui/crates/cmux-deadline/**"]
-tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-deadline", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-bounded -p cmux-remote"]
-dependents = ["acpmux", "cmux-bounded", "cmux-remote"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-deadline", "cargo test --manifest-path cmux-tui/Cargo.toml -p acpmux -p cmux-bounded -p cmux-cloud-config -p cmux-remote -p cmux-tui-lib"]
+dependents = ["acpmux", "cmux-bounded", "cmux-cloud-config", "cmux-remote", "cmux-tui-lib"]
 
 [[unit]]
 name = "rust:cmux-design-core"
@@ -4083,6 +4078,11 @@ name = "rust:cmux-git-cache"
 paths = ["cmux-tui/crates/cmux-git-cache/**"]
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-git-cache", "cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-host"]
 dependents = ["cmux-host"]
+
+[[unit]]
+name = "rust:cmux-github-refs"
+paths = ["cmux-tui/crates/cmux-github-refs/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-github-refs"]
 
 [[unit]]
 name = "rust:cmux-health-core"
@@ -5088,6 +5088,10 @@ name = "design:cmux.icon"
 paths = ["design/cmux.icon/**"]
 
 [[unit]]
+name = "design:dmg"
+paths = ["design/dmg/**"]
+
+[[unit]]
 name = "design:icons"
 paths = ["design/icons/**"]
 
@@ -6067,6 +6071,10 @@ paths = ["scripts/mobile-bench/**"]
 [[unit]]
 name = "scripts:models"
 paths = ["scripts/models/**"]
+
+[[unit]]
+name = "scripts:nightly-sim"
+paths = ["scripts/nightly-sim/**"]
 
 [[unit]]
 name = "scripts:perf"

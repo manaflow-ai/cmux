@@ -27,6 +27,41 @@ fn over_and_relieved_follow_the_cap_and_the_floor() {
 }
 
 #[test]
+fn cold_archive_runs_on_a_new_or_worsening_breach() {
+    let at = |free, bytes| pressure(free, Some(bytes), Some(1_000), Some(15));
+    let mut archive = ArchivePressure::default();
+    assert!(!archive.rose(at(200, 1_000)));
+    assert!(archive.rose(at(200, 1_001)));
+    archive.observe(at(140, 1_030), true);
+    assert!(!archive.rose(at(140, 1_030)), "steady pressure");
+    assert!(!archive.rose(at(141, 1_029)), "both limits improved");
+    assert!(!archive.rose(at(141, 1_039)), "store size rose by less than one percent of the cap");
+    assert!(archive.rose(at(141, 1_040)), "store pressure rose despite more disk space");
+    assert!(archive.rose(at(139, 1_029)), "disk pressure rose despite a smaller store");
+    archive.observe(at(200, 1_030), false);
+    assert!(archive.rose(at(149, 1_029)), "the free floor was breached again");
+    assert!(!archive.rose(at(200, 1_031)), "the store is still over its cap");
+    archive.observe(at(140, 1_030), true);
+    archive.observe(at(140, 1_000), false);
+    assert!(archive.rose(at(140, 1_001)), "the store cap was breached again");
+    assert!(!archive.rose(at(140, 1_000)), "the disk is still under its floor");
+}
+
+#[test]
+fn cold_archive_attempts_have_a_per_chat_cooldown() {
+    let mut archive = ArchivePressure::default();
+    let start = Instant::now();
+    let later = start + ARCHIVE_RETRY_GAP;
+    assert!(archive.start_attempt("chat-a", start));
+    assert!(archive.start_attempt("chat-b", start + Duration::from_secs(1)));
+    assert!(!archive.start_attempt("chat-a", later - Duration::from_secs(1)));
+    archive.expire_attempts(later);
+    assert_eq!(archive.attempts.len(), 1);
+    assert!(!archive.start_attempt("chat-b", later));
+    assert!(archive.start_attempt("chat-a", later));
+}
+
+#[test]
 fn wakes_measure_at_most_once_a_wake_gap_while_the_store_is_not_stuck() {
     use super::store_pressure::{CHECK_EVERY, PressureClock, WAKE_GAP};
     let at = std::time::Instant::now();
@@ -160,10 +195,17 @@ async fn a_store_over_its_cap_compacts_and_archives_closed_chats_and_leaves_open
 
     let relieve = hub.clone();
     let cfg2 = store_cfg.clone();
-    let report = tokio::task::spawn_blocking(move || relieve.relieve_store_pressure(&cfg2))
-        .await
-        .unwrap()
-        .expect("a pass ran");
+    let (report, next_report) = tokio::task::spawn_blocking(move || {
+        let mut archive = ArchivePressure::default();
+        let report = relieve.relieve_store_pressure(&cfg2, &mut archive);
+        let next_report = relieve.relieve_store_pressure(&cfg2, &mut archive);
+        (report, next_report)
+    })
+    .await
+    .unwrap();
+    let report = report.expect("a pass ran");
+    assert_eq!(report["coldArchiveRan"], json!(true));
+    assert_eq!(next_report.expect("still over the cap")["coldArchiveRan"], json!(false));
     let after = report["after"]["storeBytes"].as_u64().unwrap();
     assert!(after < before.store_bytes.unwrap(), "{report}");
     assert_eq!(report["stillOver"], json!(true), "a one-byte cap stays over: {report}");
@@ -197,10 +239,12 @@ async fn a_store_over_its_cap_compacts_and_archives_closed_chats_and_leaves_open
     off.min_free_percent = Some(0);
     let relieve = hub.clone();
     assert!(
-        tokio::task::spawn_blocking(move || relieve.relieve_store_pressure(&off))
-            .await
-            .unwrap()
-            .is_none()
+        tokio::task::spawn_blocking(move || {
+            relieve.relieve_store_pressure(&off, &mut ArchivePressure::default())
+        })
+        .await
+        .unwrap()
+        .is_none()
     );
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&root);
