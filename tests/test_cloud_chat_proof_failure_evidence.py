@@ -423,11 +423,11 @@ class CloudChatProofHungAppTests(unittest.TestCase):
         self.assertNotIn("relaunch after launch stall", steps)
         state = steps["launched app ready"]
         self.assertTrue(state["app_pids"], state)
-            self.assertRegex(state["stderr"], r"^no answer in 3s: \d+ of \d+ probes timed out \(the last: timed out after \d+s\)$")
-            self.assertIn("waiting on the daemon", state["app_log"]["lines"][0])
-            graph = state["main_thread_sample"]["lines"]
-            self.assertIn("waitForDaemonHandshake", graph[-1])
-            self.assertFalse(any("Thread_2" in line or "thread_start" in line for line in graph), graph)
+        self.assertRegex(state["stderr"], r"^no answer in 3s: \d+ of \d+ probes timed out \(the last: timed out after \d+s\)$")
+        self.assertIn("waiting on the daemon", state["app_log"]["lines"][0])
+        graph = state["main_thread_sample"]["lines"]
+        self.assertIn("waitForDaemonHandshake", graph[-1])
+        self.assertFalse(any("Thread_2" in line or "thread_start" in line for line in graph), graph)
 
 
 STALLED_SAMPLE = FAKE_SAMPLE.replace("waitForDaemonHandshake", "-[NSApplication init]")
