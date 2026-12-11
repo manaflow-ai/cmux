@@ -190,8 +190,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// Holds the opening rows undrawn (`holdOpeningRows`); nil when none are held.
     private var openHold: FrameClock.Token?
     private var openHoldTicks = 0
-    /// The frames the opening rows wait for the composer at most.
-    private static let openHoldFrames = 6
+    private var openHoldEnds: CFTimeInterval = 0
+    /// How long the opening rows wait for the composer at most (6 frames at 60 Hz).
+    private static let openHoldSeconds: CFTimeInterval = 0.1
     #endif
     private var chaseLink: CADisplayLink?
     private var chaseTime: CFTimeInterval?
@@ -970,23 +971,27 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     /// `chat.openLand` at `together`: the rows a chat opens on wait, undrawn, for the composer.
     ///
-    /// A chat opens on its empty state with the empty chat's composer (96 pt). Its history comes
-    /// as a replayed batch: the rows are placed on that composer, and the composer takes its
-    /// collapsed place (49 pt) without motion (`ChatComposer`, `placeBottomStackInstantly`), which
-    /// reaches the transcript a frame or more after the rows were drawn. A following chat rides
-    /// the stack, so every row then moves down by the difference in one frame (46 to 47 pt in
-    /// every bench run). Held, the rows are first drawn in the frame the stack's height lands, or
-    /// after ``openHoldFrames`` frames when no height comes (a draft kept the composer open).
+    /// The transcript places its first rows on the stack's height as it knows it: 96 pt until the
+    /// stack says its own (`stackHeightFrame`), or the empty chat's composer when the history
+    /// comes as a replayed batch and the composer then takes its collapsed place without motion
+    /// (`ChatComposer`, `placeBottomStackInstantly`). Either height reaches the transcript a frame
+    /// or more after the rows were drawn, and a following chat rides the stack: every row moves by
+    /// the difference in one frame (46 to 47 pt down in every bench run). Held, the rows are first
+    /// drawn in the frame the stack's height lands, or after ``openHoldSeconds`` when none comes.
+    /// Not held when nothing says a height is on its way.
     private func holdOpeningRows() {
-        guard ChatListEngine.landsOpenTogether, openHold == nil, list.store.lastChangeWasReplay,
-              !surface.composerFocused, view.window != nil else { return }
+        guard ChatListEngine.landsOpenTogether, openHold == nil, view.window != nil, !surface.composerFocused else { return }
+        let unsaid = surface.drawnStackHeight == nil
+        let behind = surface.stackHeight.map { abs($0 - stackHeight) > 0.5 } ?? false
+        guard unsaid || behind || list.store.lastChangeWasReplay else { return }
         scrollView.alpha = 0
         openHoldTicks = 0
-        ChatShiftRecorder.cause("openhold")
+        openHoldEnds = CACurrentMediaTime() + Self.openHoldSeconds
+        ChatShiftRecorder.cause("openhold" + (unsaid ? " unsaid" : behind ? " behind" : " replay"))
         openHold = FrameClock.shared.subscribe { [weak self] _ in
             guard let self else { return }
             self.openHoldTicks += 1
-            if self.openHoldTicks >= Self.openHoldFrames { self.showOpeningRows("frames") }
+            if CACurrentMediaTime() >= self.openHoldEnds { self.showOpeningRows("time") }
         }
     }
 
