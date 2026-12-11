@@ -2,7 +2,6 @@
 //! --json` prints, with each session's status from its own hub, and advertises it as
 //! `process-census-v1`. Only this machine's clients get it.
 
-use crate::daemon_env;
 // This process runs a stand-in agent (tests/fake_agent.py) for one real session.
 
 use acpmux::config::{Config, StoreMode};
