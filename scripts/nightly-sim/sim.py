@@ -78,6 +78,14 @@ def load_scenario(path: Path) -> dict:
 
 
 # ---------------------------------------------------------------- world ----
+# No network: anything not stubbed fails fast, as an unreachable service does, and with no retry sleeps.
+# nightly_version.py retries a transit failure after 2, 5 and 10 s; decide reads the feed through it (cmux#79982),
+# so every simulated decide slept 17 s and nightly-sim ran 5 min instead of 10 s (runs 48722265488, 48722650397).
+NO_NETWORK = {"HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9",
+              "https_proxy": "http://127.0.0.1:9", "http_proxy": "http://127.0.0.1:9",
+              "CMUX_NIGHTLY_FEED_RETRY_DELAYS": ""}
+
+
 class World:
     """What GitHub, the feed and the branches hold, over simulated minutes."""
 
@@ -607,6 +615,7 @@ class Sim:
                 env[k] = ""
         env["JOB_END_EPOCH"] = str(int(__import__("time").time()) + 3000)
         env.setdefault("NIGHTLY_NEXT_FEED_BASE", "https://example.invalid/nightly-next")
+        env.update(NO_NETWORK)
         return env
 
     def drive_decide(self, run: Run, step: dict, ev):
@@ -657,9 +666,7 @@ class Sim:
                    "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_WORKSPACE": str(self.root),
                    "GITHUB_SHA": run.spec["sha"], "RUNNER_OS": runner.get("os", "Linux"),
                    "PUBLISH_TOOLING": str(self.root / "scripts"), "NIGHTLY_NEXT_REMOTE": str(work / "no-remote"),
-                   # No network: anything not stubbed fails fast, as an unreachable service does.
-                   "HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9",
-                   "https_proxy": "http://127.0.0.1:9", "http_proxy": "http://127.0.0.1:9"}
+                   **NO_NETWORK}
             if name == "nightly-next-one":
                 env["IN_SLOT"] = "1"
                 env.setdefault("BUILD_SHA", run.jobs["resolve-nightly-cmux-tui-client"].outputs.get("build_sha", ""))

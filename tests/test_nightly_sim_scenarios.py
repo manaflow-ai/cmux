@@ -34,9 +34,15 @@ SIM = ROOT / "scripts" / "nightly-sim" / "sim.py"
 
 class NightlySimScenarios(unittest.TestCase):
     def test_every_scenario_keeps_its_expectation(self):
+        began = time.monotonic()
         done = subprocess.run([sys.executable, str(SIM)], cwd=ROOT, capture_output=True, text=True, timeout=600,
                               stdin=subprocess.DEVNULL)
+        took = time.monotonic() - began
         self.assertEqual(done.returncode, 0, done.stdout[-6000:] + done.stderr[-3000:])
+        # Every scenario together runs in about 10 s on a 4-core Linux runner. A step script or decide read that
+        # sleeps or waits on the network (the 17 s feed retries above made it 5 min) shows here, not as a
+        # cancelled job at nightly-sim's 10-minute bound.
+        self.assertLess(took, 120, f"every scenario took {took:.0f}s; a driven script sleeps or reads the network")
 
     def test_the_workflow_lint_passes(self):
         # Every script a step starts exists in the tree (with a cmux-infra candidate laid over it, the candidate's
