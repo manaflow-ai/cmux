@@ -315,6 +315,17 @@ class Scope(unittest.TestCase):
         named = {flag: {suites[n + 1] for n, word in enumerate(suites[:-1]) if word == flag}
                  for flag in ("-p", "--test")}
         self.assertIn("--lib", suites)
+        # Every named target must exist: cargo refuses the whole run on one absent `--test NAME`, so the job ran no
+        # test at all. cmux#77270 folded permission_matrix, daemon_list_order_start and durable_watch_lifecycle into
+        # tests/deny_tests and tests/stand_in_tests (ffi and v2_client were gone), and every base run ended in
+        # `error: no test target named permission_matrix` within 4 minutes (runs 48734125619, 48698872819).
+        # The RFD 0280 crate cuts move more targets, so this holds the job to the tree it runs in.
+        acpmux_tests = ROOT / self.CRATE / "tests"
+        for target in sorted(named["--test"]):
+            with self.subTest(named_target=target):
+                self.assertTrue((acpmux_tests / f"{target}.rs").is_file() or (acpmux_tests / target / "main.rs").is_file(),
+                                f"cmux-tui-spec.yml's acpmux tests job names `--test {target}`, which acpmux has not "
+                                "(cargo then runs no test): drop it or name the binary that holds it now")
         with verdict.git_tree.GitTree(ROOT) as tree:
             for crate in crates:
                 name = posixpath.basename(crate)
