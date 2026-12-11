@@ -1132,7 +1132,7 @@ jobs:
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
-      # The download, unpack and DMG happen in a new directory, removed in
+      # The feed check, download, unpack and DMG happen in a new directory, removed in
       # the always() step below, never in the reused workspace.
       - name: Make a fresh work directory
         run: |
@@ -1142,12 +1142,6 @@ jobs:
           mkdir -p "$dir"
           echo "TIP_WORK_DIR=$dir" >> "$GITHUB_ENV"
 
-      - name: Download the signed app
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: cmux-next-dev-daily-signed
-          path: ${{ env.TIP_WORK_DIR }}/signed-handoff
-
       # Never roll the feed back (tip-deltas fetches the delta bases later).
       - name: Read the live tip feed
         id: feed
@@ -1155,7 +1149,6 @@ jobs:
           set -euo pipefail
           scripts="$PWD/scripts"
           cd "$TIP_WORK_DIR"
-          (cd signed-handoff && shasum -a 256 -c "$APP_ARCHIVE_NAME.sha256")
           [[ "$TIP_BUILD" =~ ^[0-9]+$ ]] || { echo "tip build '$TIP_BUILD' is not a number" >&2; exit 1; }
           if [[ -n "${PR_HEAD_SHA:-}" ]]; then
             echo "Candidate $PR_HEAD_SHA: a DMG for this run's artifact only; the feed is not read"
@@ -1178,7 +1171,14 @@ jobs:
           fi
           echo "fresh=true" >> "$GITHUB_OUTPUT"
 
-      # The signed archive the sign job made (its sha256 was checked above).
+      - name: Download the signed app
+        if: steps.feed.outputs.fresh == 'true'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-next-dev-daily-signed
+          path: ${{ env.TIP_WORK_DIR }}/signed-handoff
+
+      # Verify the signed archive before any unpack or DMG work.
       # Apple's codesign check of it is verify's: tip publishes this DMG only
       # after verify passed, for the digest verify tested.
       - name: Build the tip DMG
@@ -1187,6 +1187,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$TIP_WORK_DIR"
+          (cd signed-handoff && shasum -a 256 -c "$APP_ARCHIVE_NAME.sha256")
           mkdir -p signed tip-unsigned
           /usr/bin/ditto -x -k "signed-handoff/$APP_ARCHIVE_NAME" signed
           dmg_root="$TIP_WORK_DIR/dmg-root"
