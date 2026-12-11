@@ -159,6 +159,10 @@ final class ChatScrollBench: NSObject {
 
     /// The `kinds` pass taps each kind of disclosure this many times (open and shut each count).
     static let kindTaps = max(2, Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_KIND_TAPS"] ?? "") ?? 12)
+
+    /// `CMUX_MOBILE_CHAT_BENCH_IDLE_TAIL`: a step that waits for the turn's end runs at least this long
+    /// after it (seconds; 0: the step's own time).
+    static let idleTail = Double(ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_IDLE_TAIL"] ?? "") ?? 0
     private static var current: ChatScrollBench?
 
     /// Once per launch: the first transcript shown.
@@ -462,6 +466,13 @@ final class ChatScrollBench: NSObject {
         /// An `until` step: when what it waited for came (ms into the step; nil: it never did). An `act`: what it did.
         var eventAtMs: Double?
         var eventDid = ""
+        /// A step that waits for the turn's end, under a reader who follows: when the end was first seen,
+        /// the frames from then on, those in which the rows moved (nothing arrives and no finger is down:
+        /// each is a move the reader did not ask for), the largest, their sum, and the first of them
+        /// (ms after the end, points).
+        var endAt: CFTimeInterval?
+        var endFrames = 0, endMoves = 0, endMoveWorst = 0.0, endMoveSum = 0.0, endSeen = 0
+        var endMoveList: [[NSNumber]] = []
         /// The pictures of text kept (`chat.textPictureMB`) at their most in the step.
         var pictureMaxMB = 0.0
         /// The streaming answer's size in the store (UTF-8 bytes) when the step began, and the
@@ -1894,7 +1905,13 @@ final class ChatScrollBench: NSObject {
                 }
                 if met { stats.eventAtMs = elapsed * 1000 }
             }
-            if let at = stats.eventAtMs, elapsed * 1000 >= at + tail * 1000 { done = true }
+            var endTail = tail
+            if case .idle = what {
+                endTail = max(tail, Self.idleTail)
+                // Every frame from the end on, following or not (`endFrames` counts those that follow).
+                if stats.eventAtMs != nil { stats.endSeen += 1 }
+            }
+            if let at = stats.eventAtMs, elapsed * 1000 >= at + endTail * 1000 { done = true }
         case .act(let act):
             if stepFrames == 0 {
                 watchReader(rows, offset: offset, bandTop: bandTop, following: surface.following)
@@ -2550,6 +2567,10 @@ final class ChatScrollBench: NSObject {
             "readerClamp": ChatTranscriptController.clampsToLiveHeight ? "live" : "heard",
             "followSteps": ChatTranscriptList.followSteps, "relayoutLand": ChatTranscriptList.landsRelayout ? "atOnce" : "rise",
             "seenRows": ChatTranscriptList.measuresSeen ? "measured" : "late",
+            "foldLand": ChatEventSwitches.foldRises ? "rise" : "once", "findClose": ChatEventSwitches.findResignsFirst ? "resign" : "remove",
+            "editedCard": ChatTranscriptBuilder.reservesEditedCard ? "reserved" : "late",
+            "zeroFixes": UserDefaults.standard.string(forKey: "devswitch.zero.fixes") ?? "unset",
+            "zeroApplied": UserDefaults.standard.stringArray(forKey: "cmuxMobile.zeroTrial.applied") ?? [],
             "streamTail": ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_STREAM_TAIL"] ?? "unset",
             "streamEnd": ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_STREAM_END"] ?? "unset",
             "pace": ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_PACE"] ?? "unset",
@@ -2700,6 +2721,18 @@ final class ChatScrollBench: NSObject {
                     }
                 }
                 stats.followWorst = max(stats.followWorst, abs(moved))
+                // The turn has ended (a step that waits for it): the rows' moves from here on.
+                if case .until(.idle, _) = step.drive, !running {
+                    let end = stats.endAt ?? now
+                    stats.endAt = end
+                    stats.endFrames += 1
+                    if abs(moved) >= 0.5 {
+                        stats.endMoves += 1
+                        stats.endMoveWorst = max(stats.endMoveWorst, abs(moved))
+                        stats.endMoveSum += abs(moved)
+                        if stats.endMoveList.count < 80 { stats.endMoveList.append([num((now - end) * 1000, 0), num(moved, 1)]) }
+                    }
+                }
                 if abs(moved) > 40 { stats.followSnaps += 1 }
                 if moved > 1, lastFollowMove < -1 { stats.followJitters += 1 }
                 if abs(moved) > 1 { lastFollowMove = moved }
@@ -2949,6 +2982,11 @@ final class ChatScrollBench: NSObject {
                                         "lastStatus": store.turns.last.map { String(describing: $0.status) } ?? ""]
             if let at = stats.eventAtMs { event["atMs"] = num(at, 0) }
             if !stats.eventDid.isEmpty { event["did"] = stats.eventDid }
+            if stats.endAt != nil {
+                event["afterEnd"] = ["frames": stats.endFrames, "seen": stats.endSeen, "moves": stats.endMoves, "worstPt": num(stats.endMoveWorst, 1),
+                                     "sumPt": num(stats.endMoveSum, 1), "idleTail": num(Self.idleTail, 1),
+                                     "list": stats.endMoveList] as [String: Any]
+            }
             line["event"] = event
             if ChatShiftRecorder.keepsNotes {
                 line["notes"] = ChatShiftRecorder.noteLog
