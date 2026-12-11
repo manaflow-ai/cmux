@@ -449,6 +449,16 @@ final class HostCore: @unchecked Sendable { // crash-allow: mutable fields are r
             var reply = await host.computerUse.request(line)
             reply["id"] = id ?? NSNull()
             return RemoteWire.line(reply)
+        case "computer_use.iphone_mirroring":
+            // iPhone Use's mirroring driver (the verified app only, through the daemon): the worker captures
+            // and drives the iPhone Mirroring window under the grants it already holds (IPhoneMirroring.swift).
+            guard let op = params["op"] as? String, ["window", "screenshot", "perform", "launch"].contains(op) else {
+                return RemoteWire.failure(id: id, code: "bad_request",
+                                          message: "computer_use.iphone_mirroring needs op window, screenshot, perform or launch")
+            }
+            var reply = await host.computerUse.request(["type": "iphone-mirroring", "request": params])
+            reply["id"] = id ?? NSNull()
+            return RemoteWire.line(reply)
         case "drain":
             lock.withLock { draining = true }
             statusChanged()
