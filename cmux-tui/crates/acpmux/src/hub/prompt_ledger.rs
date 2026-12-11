@@ -671,7 +671,7 @@ impl Hub {
             }
             true
         };
-        if let Some(records) = self.prompt_dedupe_records(session, prompt_id, kinds) {
+        if let Some(records) = self.prompt_dedupe_records(session, prompt_id, kinds, false) {
             for record in records {
                 if !visit(record) {
                     break;

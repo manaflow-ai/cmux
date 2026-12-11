@@ -99,11 +99,6 @@ impl PromptDedupeIndex {
         {
             self.by_turn.entry(id.to_owned()).or_default().push(seq);
         }
-        if record.kind == "dequeued"
-            && let Some(id) = record.msg.get("joinedTurnId").and_then(Value::as_str)
-        {
-            self.by_turn.entry(id.to_owned()).or_default().push(seq);
-        }
     }
 
     fn remove_keys(&mut self, record: &IndexedRecord) {
@@ -125,11 +120,6 @@ impl PromptDedupeIndex {
         }
         if TURN_JOIN_KINDS.contains(&record.kind.as_str())
             && let Some(id) = record.msg.get("turnId").and_then(Value::as_str)
-        {
-            remove_seq(&mut self.by_turn, id, record.seq);
-        }
-        if record.kind == "dequeued"
-            && let Some(id) = record.msg.get("joinedTurnId").and_then(Value::as_str)
         {
             remove_seq(&mut self.by_turn, id, record.seq);
         }
@@ -375,12 +365,15 @@ impl Hub {
         session: &Session,
         prompt_id: &str,
         kinds: &[&str],
+        include_unstored: bool,
     ) -> Option<Vec<EventRecord>> {
         self.load_prompt_dedupe_index(session);
         let mut guard = session.prompt_index.lock().unwrap_or_else(|e| e.into_inner());
         let index = guard.as_mut()?;
         let mut records = index.records_for(prompt_id, kinds);
-        records.extend(self.kept_unstored(session, kinds));
+        if include_unstored {
+            records.extend(self.kept_unstored(session, kinds));
+        }
         records.sort_unstable_by_key(|record| record.seq);
         records.dedup_by_key(|record| record.seq);
         Some(records)
