@@ -69,8 +69,8 @@ public final class ChiefDaemonBackend: ConversationFileBackend, ConversationVide
     public static let channelArgs = ["compression": "deflate"]
 
     /// Opens a second `chief` channel for attachment bytes (photo reads and uploads), on the
-    /// link's bulk stream. With one, `client`'s channel can ride the input lane: a send, a reply
-    /// and typing then never wait behind a photo's pieces or another chat's stream. The owner
+    /// link's bulk stream. With one, a send, a reply and typing never wait behind a photo's
+    /// pieces on `client`'s channel (verified against a Mac, 2026-12-11). The owner
     /// keeps attachments by hash per conversation, so an upload on one connection is named by a
     /// message sent on another.
     public typealias BytesChannel = @Sendable () async throws -> DaemonClient

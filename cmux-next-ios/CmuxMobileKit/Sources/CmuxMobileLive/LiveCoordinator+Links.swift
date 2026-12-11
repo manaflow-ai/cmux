@@ -1472,16 +1472,18 @@ extension LiveCoordinator {
             useChiefCloudCopy(macName: owner.name)
         }
         do {
-            // Chief's conversation rides the link's input lane (its own stream, as the Workspaces
-            // list's pages do): a send and a reply never wait behind another chat's stream or a file.
-            // Photo bytes go over a second channel on the bulk stream, opened when first needed.
-            // `devswitch.chief.lane` = "off": one channel on the bulk stream, as before.
-            let ownLane = link.hasInputLane && UserDefaults.standard.string(forKey: "devswitch.chief.lane") != "off"
-            let channel = ownLane
-                ? try await link.openInputChannel(service: ChiefDaemonBackend.service, args: ChiefDaemonBackend.channelArgs)
-                : try await link.openChannel(service: ChiefDaemonBackend.service, args: ChiefDaemonBackend.channelArgs)
+            // Chief's conversation and its photo bytes never share a channel (Aziz, 2026-12-11: "the
+            // actual heavy media payloads should never be in the same channel as the main input"):
+            // the conversation's lines (pages, events, sends) go over this one, and photo, video and
+            // file bytes over a second, opened when first needed. Neither is on the link's input
+            // lane, which is the keys': a 56 KB page there held a key typed during it (worst echo
+            // on a relay 362 ms, 966 ms with the page on the lane). When the link has ranked
+            // streams (cmux#80088) the first is the open chat's and the second the media's.
+            // `devswitch.chief.media` = "off": one channel, as before.
+            let channel = try await link.openChannel(service: ChiefDaemonBackend.service, args: ChiefDaemonBackend.channelArgs)
             let client = ChiefDaemonBackend.client(on: channel)
-            let bytesChannel = ownLane ? ChiefDaemonBackend.bytesChannel(on: link) : nil
+            let bytesChannel = UserDefaults.standard.string(forKey: "devswitch.chief.media") == "off"
+                ? nil : ChiefDaemonBackend.bytesChannel(on: link)
             let probe = try await client.request("conversation-list", params: [:])
             let object = try? JSONSerialization.jsonObject(with: probe) as? [String: Any]
             if object?["ok"] as? Bool == false {
