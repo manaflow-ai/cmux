@@ -10,7 +10,6 @@
 //! such a chat as the Mac does, until the phone is removed (Leo, 2026-11-14:
 //! "chat writable in both directions / this is obviously what we need").
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, StoreMode};
@@ -516,10 +515,13 @@ async fn the_owner_phone_claim_from_a_non_local_connection_is_refused() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// The local socket's claim never carries Full access, whatever it says: a chat out of the Web's
-/// policy (the stand-in Claude runs `bypassPermissions`) is held at the asking rule, not run;
-/// the peer-only Full-access notice is not this connection's to send. Its copy is allowed, as a
-/// paired phone's is (`the_owners_phone_forks_a_chat_the_mac_started`, cmux#43251 F4).
+/// The local socket's claim never carries Full access, whatever it says, and needs none: the unix
+/// socket controls every chat here as the Mac app does (`control_of`, cmux#75573), marker or not,
+/// so a chat out of the Web's policy (the stand-in Claude runs `bypassPermissions`) runs, as the
+/// same prompt without the claim does. A paired phone that reaches this socket through cmux-tui
+/// is served by its own Full access instead (`tests/phone_lane.rs`). The peer-only Full-access
+/// notice is not this connection's to send. Its copy is allowed, as a paired phone's is
+/// (`the_owners_phone_forks_a_chat_the_mac_started`, cmux#43251 F4).
 #[tokio::test]
 async fn the_cloud_phone_claim_grants_no_full_access() {
     let d = dir("cloud-phone-full");
@@ -530,8 +532,9 @@ async fn the_cloud_phone_claim_grants_no_full_access() {
     let mut phone = cloud_phone(&hub, Origin::Local);
     let claim = owner_claim("phone-1", true);
     let r = claimed_prompt(&mut phone, &s, "bypass", &claim).await;
-    assert!(r.get("error").is_some(), "{r}");
-    assert_ne!(reason(&r), "remote.local_claude_session", "D13 passed, Full access did not: {r}");
+    assert_eq!(r["result"]["stopReason"], "end_turn", "the socket's own control: {r}");
+    let r = claimed_prompt(&mut phone, &s, "no access", &owner_claim("phone-1", false)).await;
+    assert_eq!(r["result"]["stopReason"], "end_turn", "the claim takes nothing either: {r}");
     let p = json!({"sessionId": s, "cwd": d.join("work"), "mcpServers": []});
     let r = claimed(&mut phone, "session/fork", p, &claim).await;
     assert!(r["result"]["sessionId"].is_string(), "{r}");
@@ -551,11 +554,13 @@ fn cloud_mobile_prompt(s: &str, id: &str) -> Value {
     })
 }
 
-/// The phone starts a Claude chat on its Cloud VM and prompts it (HQ cloud-start-matrix row
-/// "Phone start", run 46073596651, refused `remote.local_claude_session`): the chat is this
-/// machine's own (cmux-tui's `session/new`), and the phone's prompt comes over the unix socket,
-/// so it runs, in a mode that asks. In a mode that does not ask it is still refused, by the
-/// Cloud mobile floor, not D13; a Web client that claims the marker is still refused by D13.
+/// The phone starts a Claude chat on its Cloud VM and prompts it (refused
+/// `remote.local_claude_session` before): the chat is this machine's own (cmux-tui's
+/// `session/new`), and the phone's prompt comes over the unix socket, so it runs, in a mode that
+/// asks and in one that does not: the unix socket is the Mac app's own control (`control_of`,
+/// cmux#75573), marker or not. A paired phone's lane through cmux-tui is held by its own Full
+/// access instead (`tests/phone_lane.rs`); a Web client that claims the marker is still refused
+/// by D13.
 #[tokio::test]
 async fn the_owners_phone_prompts_the_claude_chat_it_started_through_cmux_tui() {
     let d = dir("cloud-mobile-own");
@@ -571,8 +576,7 @@ async fn the_owners_phone_prompts_the_claude_chat_it_started_through_cmux_tui() 
         .await;
     assert!(r.get("error").is_none(), "{r}");
     let r = local.call("session/prompt", cloud_mobile_prompt(&s, "phone-2")).await;
-    assert!(r.get("error").is_some(), "a phone prompt ran in bypassPermissions: {r}");
-    assert_ne!(reason(&r), "remote.local_claude_session", "{r}");
+    assert_eq!(r["result"]["stopReason"], "end_turn", "the socket's own control: {r}");
     assert!(local.prompt(&s, "mine").await.get("error").is_none());
     let r = local.call("session/set_mode", json!({"sessionId": s, "modeId": "default"})).await;
     assert!(r.get("error").is_none(), "{r}");

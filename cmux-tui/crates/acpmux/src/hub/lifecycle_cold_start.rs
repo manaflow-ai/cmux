@@ -144,6 +144,16 @@ impl Hub {
         let mut existing_sid = session.read_meta(|m| m.agent_session_id.clone());
         // Cleared only once the fork has started; a failed start retries it.
         let fork_from = session.fork_from.lock().unwrap().clone();
+        // A transcript past its bound continues on a fresh one before anything resumes it
+        // (`transcript_rollover.rs`); a turn cut by a move goes on from its own file.
+        if is_claude
+            && fork_from.is_none()
+            && !session.resume_cut_ask.load(Ordering::SeqCst)
+            && let Some(sid) = existing_sid.clone()
+            && let Some(to) = self.rollover_at_start(session, &sid).await
+        {
+            existing_sid = Some(to);
+        }
         // Resume a Claude conversation only from a store that has it: one
         // that never finished a turn may not be stored at all, one that
         // another profile ran lives in that profile's store (a failover onto
@@ -918,6 +928,20 @@ impl Hub {
                 }
                 Err(e) => tracing::warn!(session = %session.id, "replay {id}: {}", e.message),
             }
+        }
+        // The harness may announce its defaults on a model set, then only acknowledge
+        // the restored options in RPC replies. Send the final options to attached clients.
+        if let Some(options) = session.read_meta(|m| m.config_options.clone()) {
+            let update = json!({
+                "sessionUpdate": "config_option_update",
+                "configOptions": options,
+            });
+            let msg = json!({
+                "jsonrpc": "2.0",
+                "method": method::SESSION_UPDATE,
+                "params": {"sessionId": sid, "update": update},
+            });
+            self.append(session, "in", "config_option_update", msg);
         }
         self.append(session, "mux", "config", json!({"replayed": true}));
         super::held_mode::started_without_models(saved, &session.meta(), model_refused)

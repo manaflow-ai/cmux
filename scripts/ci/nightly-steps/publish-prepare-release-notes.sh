@@ -53,8 +53,22 @@ if [ -z "$span_since" ] && [ "$NIGHTLY_TRACK" = nightly-next ] && [ -n "${NIGHTL
 fi
 download="https://github.com/${GITHUB_REPOSITORY}/releases/download/${CHANNEL_RELEASE_TAG}"
 arm64_line="- [Apple silicon: ${CHANNEL_DMG_PREFIX}-arm64.dmg](${download}/${CHANNEL_DMG_PREFIX}-arm64.dmg), feed \`appcast-arm64.xml\`"
-downloads="**${NOTES_APP_NAME}** ships for Apple silicon only (bundle ID \`${NOTES_BUNDLE_ID}\`):
+if [ "$NIGHTLY_TRACK" = nightly-next ] && [[ " ${NIGHTLY_PUBLISH_VARIANTS:-arm64} " == *" x86_64 "* ]]; then
+  intel_line="- [Intel: ${CHANNEL_DMG_PREFIX}-x86_64.dmg](${download}/${CHANNEL_DMG_PREFIX}-x86_64.dmg), feed \`appcast-x86_64.xml\`"
+  downloads="**${NOTES_APP_NAME}** ships for Apple silicon and Intel Macs (bundle ID \`${NOTES_BUNDLE_ID}\`):
+${arm64_line}
+${intel_line}"
+elif [ "$NIGHTLY_TRACK" = rc ]; then
+  universal_line="- [Universal (Apple silicon & Intel): ${CHANNEL_DMG_PREFIX}.dmg](${download}/${CHANNEL_DMG_PREFIX}.dmg), feed \`appcast.xml\`"
+  x86_64_line="- [Intel: ${CHANNEL_DMG_PREFIX}-x86_64.dmg](${download}/${CHANNEL_DMG_PREFIX}-x86_64.dmg), feed \`appcast-x86_64.xml\`"
+  downloads="**${NOTES_APP_NAME}** ships for Apple silicon and Intel Macs (bundle ID \`${NOTES_BUNDLE_ID}\`):
+${universal_line}
+${arm64_line}
+${x86_64_line}"
+else
+  downloads="**${NOTES_APP_NAME}** ships for Apple silicon only (bundle ID \`${NOTES_BUNDLE_ID}\`):
 ${arm64_line}"
+fi
 # The release metadata steps below list the same downloads.
 {
   echo "downloads<<CMUX_DOWNLOADS_EOF"
@@ -97,7 +111,7 @@ if [ "$NIGHTLY_TRACK" = nightly-next ] && [ -n "$span_since" ] && [ "$span_since
   # The changelog gate (2026-10-20, Lawrence: "the change log needs to be better at all
   # times"): before any asset uploads, the span's What's New digest must validate, so a
   # malformed entry fails here. A span with nothing user-facing publishes the generic
-  # "Fixes and improvements" entry with a warning (claude-sr2, 2026-10-27: that failure
+  # "Fixes and improvements" entry with a warning (a coordinator, 2026-10-27: that failure
   # threw away 9 of 79 notarized builds); sign-release-notes builds the same notes later.
   gate_dir="$(mktemp -d)"
   next_base="$(python3 "$PUBLISH_TOOLING/ci/nightly_version.py" next-base --root .)"

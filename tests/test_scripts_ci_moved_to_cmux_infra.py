@@ -2,9 +2,9 @@
 """scripts/ci/** is a copy of manaflow-ai/cmux-infra's cmux/scripts/ci: edit it there.
 
 Leo, 2026-12-07: "i merged all those things. those 99% feel like infra/ci. so idk why it's still going in the
-monorepo." CI code is edited and landed in manaflow-ai/cmux-infra (cmux/scripts/ci); its cmux/sync_to_cmux.py (the
-pin bump) writes this repository's copy with .github/ci-infra.manifest (sha256 and path per file) and
-.github/ci-infra.pin (the cmux-infra sha). This test refuses any other change to that copy: a new file under
+monorepo." CI code is edited and landed in manaflow-ai/cmux-infra (cmux/scripts/ci); its cmux/sync_to_cmux.py
+writes this repository's copy with .github/ci-infra.manifest (sha256 and path per file). There is no pin file: CI
+reads cmux-infra at the moving ci-stable ref (RFD 0284; Leo: "stop relying on pins"). This test refuses any other change to that copy: a new file under
 scripts/ci/, an edited or deleted file the manifest lists. GitHub reads workflows only from this repository, so
 .github/workflows/ stays here and is edited here.
 
@@ -25,13 +25,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / ".github" / "ci-infra.manifest"
-PIN = ROOT / ".github" / "ci-infra.pin"
 # This guard judges only the change it is given (a pinned file edited against its digest, a new file under
 # scripts/ci/), so its red is the change's own whatever the base shows. Every failure message carries GUARD: the merge
 # judge reads it as a deterministic guard's red and never excuses it as a base red (cmux-infra's
 # tools/land_judge/rules/base_red.py DETERMINISTIC_GUARD_MARK). Printed only on a failure.
 GUARD = "[deterministic guard]"
-WHERE = ("edit it in manaflow-ai/cmux-infra (cmux/{path}) and land it there; its pin bump "
+WHERE = ("edit it in manaflow-ai/cmux-infra (cmux/{path}) and land it there; its sync "
          "(cmux/sync_to_cmux.py) brings it here")
 
 
@@ -49,6 +48,17 @@ def manifest() -> dict[str, str]:
 
 
 def digest(p: Path) -> str:
+    # Hash the committed blob, not the disk: CI jobs lay the ci-infra-overlay
+    # artifact (ci-stable) over scripts/ci, which is not this PR's edit.
+    rel = p.relative_to(ROOT).as_posix()
+    tree = subprocess.run(["git", "-C", str(ROOT), "ls-tree", "HEAD", "--", rel],
+                          capture_output=True, text=True).stdout.split()
+    if tree:
+        blob = subprocess.run(["git", "-C", str(ROOT), "cat-file", "blob", tree[2]],
+                              capture_output=True, check=True).stdout
+        if tree[0] == "120000":
+            return "link:" + os.fsdecode(blob)
+        return hashlib.sha256(blob).hexdigest()
     if p.is_symlink():
         return "link:" + os.readlink(p)
     return hashlib.sha256(p.read_bytes()).hexdigest()
@@ -94,20 +104,13 @@ class CopyOfCmuxInfra(unittest.TestCase):
                 raise RuntimeError("CI copy check needs the pull request merge commit and both parents")
             base = merge[1]
         cls.changed = changed_since(base) if base else None
-        # A pin bump rewrites the whole copy: check its entire copy and pin together.
-        if cls.changed and ".github/ci-infra.pin" in cls.changed:
-            cls.changed = None
-        # A manifest change without a pin move (one that only drops paths, as when the tests left it) is checked
-        # for what it changes: each path it adds or gives a new digest, beside the files the change touches.
-        elif cls.changed and ".github/ci-infra.manifest" in cls.changed:
+        # A manifest change (cmux-infra's sync, or one that only drops paths) is checked for what it changes: each
+        # path it adds or gives a new digest, beside the files the change touches.
+        if cls.changed and ".github/ci-infra.manifest" in cls.changed:
             old = subprocess.run(["git", "-C", str(ROOT), "show", f"{base}:.github/ci-infra.manifest"],
                                  capture_output=True, text=True)
             before = parse(old.stdout) if old.returncode == 0 else {}
             cls.changed |= {p for p, d in cls.listed.items() if before.get(p) != d}
-
-    def test_pin_is_a_sha(self) -> None:
-        self.assertRegex(PIN.read_text().strip(), r"^[0-9a-f]{40}$",
-                         f"{GUARD} {PIN.relative_to(ROOT)}: one cmux-infra sha")
 
     def test_no_new_file_under_scripts_ci(self) -> None:
         if self.changed is None:

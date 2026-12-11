@@ -10,4 +10,15 @@
 set -euo pipefail
 resolved="$CMUX_CI_CANONICAL_ROOT/src/.ci-source-packages"
 test -d "$resolved/.package-cache"
-rsync -a --delete "$resolved/" .ci-source-packages/
+# A clone, not a copy, when both trees sit on one APFS volume (Leo, 2026-12-09: "an APFS clone / we should do this a
+# lot more than we have"): one clonefile(2) of the tree, then cp -c per file, then the rsync it always was.
+rm -rf .ci-source-packages
+if python3 "$(dirname "${BASH_SOURCE[0]}")/../apfs_clone.py" "$resolved" .ci-source-packages; then
+  echo "refresh-test-collect-swift-packages: cloned $resolved"
+elif cp -cpR "$resolved" .ci-source-packages 2>/dev/null; then
+  echo "refresh-test-collect-swift-packages: cloned file by file"
+else
+  rm -rf .ci-source-packages
+  mkdir -p .ci-source-packages
+  rsync -a --delete "$resolved/" .ci-source-packages/
+fi

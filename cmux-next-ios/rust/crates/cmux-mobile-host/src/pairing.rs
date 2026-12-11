@@ -12,6 +12,11 @@
 //!   Otherwise hostd asks the app (`pair_request`), which asks the user ("Allow
 //!   <phone> to connect?"), and waits up to [`APPROVAL_WAIT`] for the app's
 //!   next `devices` list to approve or deny it.
+//! - While it waits, the phone hears `{"pending":true,"asked":false}` at once (hold on, the app
+//!   decides), then `{"pending":true,"asked":true}` only once the app's `pair_asking` line names
+//!   this request: the person is asked. A request the app decides by itself (a phone already in a
+//!   list that was still loading, a tagged dev build's own phone, the auto-approve setting) is never
+//!   "asked", so a paired phone that reconnects never says "Approve this iPhone".
 //! - `{action: "unpair"}` with a valid signature by an approved key tells the
 //!   app to forget that device (the phone's sign-out).
 //!
@@ -155,6 +160,29 @@ pub struct DeniedDevice {
     pub identity_key: String,
 }
 
+/// A request the app puts before its person (a prompt, or a row in Settings > Mobile), from its
+/// `pair_asking` line: hostd tells that phone it is asked (`{"pending":true,"asked":true}`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct AskingRequest {
+    pub id: String,
+    pub identity_key: String,
+    /// Empty for a machine, which has none.
+    #[serde(default)]
+    pub approval_key: String,
+    /// What asks (absent: a phone), so a machine's request never marks a phone with its id as asked.
+    #[serde(default)]
+    pub kind: crate::peer::PeerKind,
+}
+
+impl AskingRequest {
+    fn names(&self, id: &str, identity_key: &str, approval_key: &str, kind: crate::peer::PeerKind) -> bool {
+        self.id == id
+            && self.identity_key == identity_key
+            && self.approval_key == approval_key
+            && self.kind == kind
+    }
+}
+
 /// Where a decision about this request stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Standing {
@@ -222,6 +250,9 @@ pub struct Pairing {
     pub spent_replies: Arc<crate::mailbox::SpentReplies>,
     /// What other machines did here (`activity.rs`).
     pub activity: Arc<crate::activity::Activity>,
+    /// The requests the app is asking its person about (`pair_asking`), the whole set each time.
+    /// Without the app's line nobody is ever "asked": a phone hears only that it is held.
+    pub asking: watch::Receiver<Vec<AskingRequest>>,
 }
 
 impl Pairing {
@@ -241,7 +272,14 @@ impl Pairing {
             push_keys: Arc::new(crate::push_keys::PushKeys::memory()),
             spent_replies: Arc::new(crate::mailbox::SpentReplies::memory()),
             activity: Arc::new(crate::activity::Activity::memory()),
+            asking: watch::channel(Vec::new()).1,
         }
+    }
+
+    /// With the app's `pair_asking` line.
+    pub fn with_asking(mut self, asking: watch::Receiver<Vec<AskingRequest>>) -> Self {
+        self.asking = asking;
+        self
     }
 
     /// With the machine Activity log.
@@ -364,8 +402,8 @@ enum AuthState {
 pub struct LinkAuth {
     state: watch::Sender<AuthState>,
     waiters: std::sync::atomic::AtomicUsize,
-    /// Who passed `auth` on this link: its kind and identity key.
-    peer: Mutex<Option<(crate::peer::PeerKind, String)>>,
+    /// Who passed `auth` on this link: the exact approved kind and keys.
+    peer: Mutex<Option<(crate::peer::PeerKind, String, String)>>,
     /// The WireGuard keys this link's tunnel handshook with (`None` on
     /// WebRTC): a v2 `auth`'s proofs cover them.
     tunnel_keys: Option<TunnelKeys>,
@@ -401,11 +439,12 @@ impl LinkAuth {
     /// The kind and identity key that passed `auth` on this link (`None`
     /// before, or for an unsupervised hostd, which pairs nobody).
     pub fn peer(&self) -> Option<(crate::peer::PeerKind, String)> {
-        self.peer.lock().expect("link peer").clone()
+        self.peer.lock().expect("link peer").as_ref().map(|(kind, identity, _)| (*kind, identity.clone()))
     }
 
-    fn set_peer(&self, kind: crate::peer::PeerKind, identity_key: &str) {
-        *self.peer.lock().expect("link peer") = Some((kind, identity_key.to_owned()));
+    fn set_peer(&self, kind: crate::peer::PeerKind, identity_key: &str, approval_key: &str) {
+        *self.peer.lock().expect("link peer") =
+            Some((kind, identity_key.to_owned(), approval_key.to_owned()));
     }
 
     pub fn is_authenticated(&self) -> bool {
@@ -494,6 +533,34 @@ impl LinkAuth {
             },
         );
         wait.await.unwrap_or(false)
+    }
+}
+
+/// Whether a live link must reauthenticate after the app updates its approved devices.
+pub async fn trust_watch_requires_reauthentication(
+    auth: &LinkAuth,
+    phone: &str,
+    mut trust: watch::Receiver<Option<DeviceTrust>>,
+) -> bool {
+    let mut state = auth.state.subscribe();
+    loop {
+        let paired = *state.borrow_and_update() == AuthState::Paired;
+        let revoked = {
+            let current = trust.borrow_and_update();
+            paired
+                && !current.as_ref().is_some_and(|devices| {
+                    auth.peer.lock().expect("link peer").as_ref().is_some_and(|(kind, identity, approval)| {
+                        devices.standing_as(phone, identity, approval, *kind) == Standing::Trusted
+                    })
+                })
+        };
+        if revoked {
+            return true;
+        }
+        tokio::select! {
+            changed = state.changed() => if changed.is_err() { return true; },
+            changed = trust.changed() => if changed.is_err() { return true; },
+        }
     }
 }
 
@@ -703,7 +770,8 @@ pub async fn serve(
     let paired = result.is_ok() && action_is_pair(args);
     if paired && let Ok(Some(kind)) = &result {
         let identity_key = args.get("identityKey").and_then(Value::as_str).unwrap_or_default();
-        link.set_peer(*kind, identity_key);
+        let approval_key = args.get("approvalKey").and_then(Value::as_str).unwrap_or_default();
+        link.set_peer(*kind, identity_key, approval_key);
     }
     link.end(paired);
     result.map(|_| ())
@@ -847,21 +915,24 @@ async fn authenticate(
         Ok(Err(_)) => return Err(("unavailable", "the app is gone".into())),
         Err(_) => return Err(("unavailable", "the Mac app has not loaded its paired iPhones yet".into())),
     }
-    let mut asked = false;
+    // `requested`: the app heard this request (`pair_request`). `told`: what the phone heard.
+    let mut requested = false;
+    let mut told = Told::Nothing;
+    let mut asking = pairing.asking.clone();
     let result = tokio::time::timeout(APPROVAL_WAIT, async {
         loop {
             let current = trust.borrow_and_update().clone().unwrap_or_default();
             match current.standing_as(phone, identity_key, approval_key, kind) {
                 Standing::Trusted => return Ok(()),
                 Standing::Denied => {
-                    if asked {
+                    if requested {
                         pairing.limiter.lock().expect("limiter").denied(phone, identity_key, Instant::now());
                     }
                     return Err(("denied", format!("the Mac did not allow this {noun}")));
                 }
                 Standing::Unknown => {}
             }
-            if !asked {
+            if !requested {
                 let admitted = pairing.limiter.lock().expect("limiter").admit(
                     phone,
                     identity_key,
@@ -874,7 +945,7 @@ async fn authenticate(
                         format!("the Mac asked about this {noun} recently; try again in {}", wait_text(wait)),
                     ));
                 }
-                asked = true;
+                requested = true;
                 let registered_at_ms = match &pairing.registration {
                     Some(lookup) => {
                         tokio::time::timeout(REGISTRATION_WAIT, lookup(phone.to_owned())).await.ok().flatten()
@@ -890,10 +961,19 @@ async fn authenticate(
                     bundle_id: bundle_id.clone(),
                     kind,
                 });
-                send(sender, json!({"pending": true})).await;
             }
-            if trust.changed().await.is_err() {
-                return Err(("unavailable", "the app is gone".into()));
+            let asked =
+                asking.borrow_and_update().iter().any(|a| a.names(phone, identity_key, approval_key, kind));
+            if let Some(frame) = told.next(asked) {
+                send(sender, frame).await;
+            }
+            tokio::select! {
+                changed = trust.changed() => {
+                    if changed.is_err() {
+                        return Err(("unavailable", "the app is gone".into()));
+                    }
+                }
+                () = changed_or_never(&mut asking) => {}
             }
         }
     })
@@ -908,6 +988,41 @@ async fn authenticate(
         }
         Ok(Err(refused)) => Err(refused),
         Err(_) => Err(("timeout", "nobody answered the Mac's prompt".into())),
+    }
+}
+
+/// What a waiting phone heard on `auth`: nothing yet, that it is held while the app decides, or
+/// that the person is asked. Each is said once, in that order (a held phone may go straight to
+/// asked; an asked one never hears held again).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Told {
+    Nothing,
+    Held,
+    Asked,
+}
+
+impl Told {
+    /// The frame to send now that the app is (`asked`) or is not asking about this request, if any.
+    /// An older phone reads any `pending` as asked, as before; `asked` tells a newer one apart.
+    fn next(&mut self, asked: bool) -> Option<Value> {
+        match (*self, asked) {
+            (Told::Asked, _) | (Told::Held, false) => None,
+            (_, true) => {
+                *self = Told::Asked;
+                Some(json!({"pending": true, "asked": true}))
+            }
+            (Told::Nothing, false) => {
+                *self = Told::Held;
+                Some(json!({"pending": true, "asked": false}))
+            }
+        }
+    }
+}
+
+/// The next change of `rx`; never, once its sender is gone (a hostd whose app sends no such line).
+async fn changed_or_never<T>(rx: &mut watch::Receiver<T>) {
+    if rx.changed().await.is_err() {
+        std::future::pending::<()>().await;
     }
 }
 
@@ -942,12 +1057,103 @@ async fn send(sender: &ChannelSender, value: Value) {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn changed_device_keys_revoke_an_existing_link() {
+        let original = DeviceTrust {
+            devices: vec![TrustedDevice {
+                id: "phone".into(),
+                identity_key: "identity".into(),
+                approval_key: "approval".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        for replacement in [
+            TrustedDevice {
+                id: "phone".into(),
+                identity_key: "new-identity".into(),
+                approval_key: "approval".into(),
+                ..Default::default()
+            },
+            TrustedDevice {
+                id: "phone".into(),
+                identity_key: "identity".into(),
+                approval_key: "new-approval".into(),
+                ..Default::default()
+            },
+        ] {
+            let (tx, rx) = watch::channel(Some(original.clone()));
+            let auth = Arc::new(LinkAuth::default());
+            auth.set_peer(crate::peer::PeerKind::Phone, "identity", "approval");
+            auth.end(true);
+            let watcher = tokio::spawn({
+                let auth = Arc::clone(&auth);
+                async move { trust_watch_requires_reauthentication(&auth, "phone", rx).await }
+            });
+            tx.send_replace(Some(DeviceTrust { devices: vec![replacement], ..Default::default() }));
+            assert!(tokio::time::timeout(Duration::from_secs(1), watcher).await.unwrap().unwrap());
+        }
+    }
+
+    #[tokio::test]
+    async fn snapshot_changed_during_auth_is_checked_after_pairing() {
+        let (tx, rx) = watch::channel(Some(DeviceTrust {
+            devices: vec![TrustedDevice {
+                id: "phone".into(),
+                identity_key: "identity".into(),
+                approval_key: "approval".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }));
+        let auth = Arc::new(LinkAuth::default());
+        let watcher = tokio::spawn({
+            let auth = Arc::clone(&auth);
+            async move { trust_watch_requires_reauthentication(&auth, "phone", rx).await }
+        });
+        tx.send_replace(Some(DeviceTrust::default()));
+        auth.set_peer(crate::peer::PeerKind::Phone, "identity", "approval");
+        auth.end(true);
+        assert!(tokio::time::timeout(Duration::from_secs(1), watcher).await.unwrap().unwrap());
+    }
+
     /// The Mac holds an unanswered ask long enough that the person reaches the Mac whenever they
     /// like (its prompt never expires), so the phone is not asked again every couple of minutes
     /// (2026-12-03), and a channel behind `auth` waits that long too.
     #[test]
     fn an_unanswered_ask_is_held_half_an_hour() {
         assert!(APPROVAL_WAIT >= Duration::from_secs(30 * 60));
+    }
+
+    /// A waiting phone hears "held" at once and "asked" only when the app asks its person: a
+    /// request the app decides by itself (a reconnecting paired phone) never says "asked".
+    #[test]
+    fn a_waiting_phone_hears_held_then_asked_each_once() {
+        let mut told = Told::Nothing;
+        assert_eq!(told.next(false), Some(json!({"pending": true, "asked": false})));
+        assert_eq!(told.next(false), None);
+        assert_eq!(told.next(true), Some(json!({"pending": true, "asked": true})));
+        assert_eq!(told.next(true), None);
+        assert_eq!(told.next(false), None);
+        // Already asked when the request arrives (the phone asked again while the prompt is up).
+        let mut told = Told::Nothing;
+        assert_eq!(told.next(true), Some(json!({"pending": true, "asked": true})));
+        assert_eq!(told.next(false), None);
+    }
+
+    #[test]
+    fn an_asking_request_names_one_key_pair() {
+        use crate::peer::PeerKind;
+        let asking = AskingRequest {
+            id: "p".into(),
+            identity_key: "04a".into(),
+            approval_key: "04b".into(),
+            kind: PeerKind::Phone,
+        };
+        assert!(asking.names("p", "04a", "04b", PeerKind::Phone));
+        assert!(!asking.names("p", "04a", "04c", PeerKind::Phone));
+        assert!(!asking.names("q", "04a", "04b", PeerKind::Phone));
+        assert!(!asking.names("p", "04a", "04b", PeerKind::Mac), "a machine's ask is not a phone's");
     }
 
     #[test]
