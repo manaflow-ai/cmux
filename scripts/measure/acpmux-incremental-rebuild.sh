@@ -7,10 +7,12 @@
 # be skipped by cargo's fingerprints), times the bin rebuild and the area crate's lib-test rebuild, records the
 # crates cargo compiled, takes the edit back and settles both builds (untimed) before the next area.
 #
-#   scripts/measure/acpmux-incremental-rebuild.sh [rounds=2] [bin_pkg=acpmux] [bin=acpmux] [area=PATH[:TEST_PKG] ...]
+#   scripts/measure/acpmux-incremental-rebuild.sh [rounds=2] [bin_pkg=acpmux] [bin=acpmux] [only=1] [area=PATH[:TEST_PKG] ...]
 #
 # Areas default to the module roots below. PATH is repo-relative; TEST_PKG defaults to the package that owns PATH
 # (the nearest Cargo.toml), so after a module moves to its own crate, pass its new path and the row names the crate.
+# only=1 times the named areas alone, not the acpmux defaults: the same harness for another crate's cut
+# (cmux-tui-core's, with bin_pkg=cmux-tui bin=cmux-tui).
 # On the fleet, one pinned host for before and after:
 #   cmux-ci run --class light --measurement --os linux --target-worker HOST --pin-strict --timeout 5400 \
 #     --script scripts/measure/acpmux-incremental-rebuild.sh --ref SHA [--arg rounds=3] [--arg hub=PATH ...]
@@ -33,6 +35,7 @@ for arg in "$@"; do
   key="${arg%%=*}"; val="${arg#*=}"
   case "$key" in
     rounds) rounds="$val" ;; bin_pkg) bin_pkg="$val" ;; bin) bin="$val" ;;
+    only) [ "$val" = 1 ] && areas=() ;;
     *)
       [[ "$arg" == *=* ]] || { echo "acpmux-incremental-rebuild: bad argument $arg" >&2; exit 2; }
       [[ " ${areas[*]} " == *" $key "* ]] || areas+=("$key")

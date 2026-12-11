@@ -80,10 +80,10 @@ pub mod diagnostics;
 mod event_bus;
 pub mod feed_client;
 #[cfg(unix)]
-pub mod fs_ops;
+pub use cmux_tui_fs_ops::fs_ops;
 mod git_ops;
 #[cfg(unix)]
-pub mod git_seed;
+pub use cmux_tui_git_seed::git_seed;
 mod history_ops;
 pub mod history_search;
 /// `language_packs.ensure`: the app's languages, downloaded on first use.

@@ -80,6 +80,9 @@ cmux-tasks-core.workspace = true
 cmux-tui-cloud-conversations.workspace = true
 cmux-tui-platform.workspace = true
 cmux-tui-image-paste.workspace = true
+# The file service and the git seed service (fs_ops, git_seed), their own crates (re-exported at the old paths).
+cmux-tui-fs-ops.workspace = true
+cmux-tui-git-seed.workspace = true
 cmux-tui-remote-access.workspace = true
 cmux-tui-util.workspace = true
 cmux-kitty-media.workspace = true

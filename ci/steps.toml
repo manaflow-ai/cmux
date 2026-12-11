@@ -3861,7 +3861,6 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/diagnostics/*",
   "cmux-tui/crates/cmux-tui-core/src/diagnostics/request_log/*",
   "cmux-tui/crates/cmux-tui-core/src/feed_client/*",
-  "cmux-tui/crates/cmux-tui-core/src/fs_ops/*",
   "cmux-tui/crates/cmux-tui-core/src/fs_ops/fixtures/*",
   "cmux-tui/crates/cmux-tui-core/src/git_ops/*",
   "cmux-tui/crates/cmux-tui-core/src/git_ops/checkpoint/*",
@@ -3870,8 +3869,6 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/git_ops/pr_review/*",
   "cmux-tui/crates/cmux-tui-core/src/git_ops/worktree/*",
   "cmux-tui/crates/cmux-tui-core/src/git_ops/worktree_setup/*",
-  "cmux-tui/crates/cmux-tui-core/src/git_seed/*",
-  "cmux-tui/crates/cmux-tui-core/src/git_seed/tests/*",
   "cmux-tui/crates/cmux-tui-core/src/history_ops/*",
   "cmux-tui/crates/cmux-tui-core/src/holder_runtime/*",
   "cmux-tui/crates/cmux-tui-core/src/holder_runtime/service/*",
@@ -3989,6 +3986,13 @@ inputs = [
   "cmux-tui/persisted-formats/journal-checkpoint-boundary-row/*",
   "cmux-tui/persisted-formats/terminal-host-record/*",
   "cmux-tui/spec/sdk-schema.json",
+  "cmux-tui/crates/cmux-tui-fs-ops/*",
+  "cmux-tui/crates/cmux-tui-fs-ops/src/*",
+  "cmux-tui/crates/cmux-tui-fs-ops/src/fs_ops/*",
+  "cmux-tui/crates/cmux-tui-git-seed/*",
+  "cmux-tui/crates/cmux-tui-git-seed/src/*",
+  "cmux-tui/crates/cmux-tui-git-seed/src/git_seed/*",
+  "cmux-tui/crates/cmux-tui-git-seed/src/git_seed/tests/*",
 ]
 run = '''
 python3 -I tests/test_ci_daemon_pr_member_steps.py
