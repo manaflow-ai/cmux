@@ -154,7 +154,9 @@ def own_copy(app, work):
     plist = os.path.join(copy, "Contents/Info.plist")
     with open(plist, "rb") as handle:
         info = plistlib.load(handle)
-    info["CFBundleIdentifier"] = f"{info.get('CFBundleIdentifier', '')}.soak{os.getpid()}"
+    soak_bundle_id = f"{info.get('CFBundleIdentifier', '')}.soak{os.getpid()}"
+    info["CFBundleIdentifier"] = soak_bundle_id
+    info["CrProductDirName"] = f"{soak_bundle_id}/Chromium"
     with open(plist, "wb") as handle:
         plistlib.dump(info, handle)
     signed = run("codesign", "--force", "--deep", "--sign", "-", copy, timeout=900)
@@ -716,7 +718,8 @@ class Soak:
     def quit(self):
         try:
             pids = [pid for pid, kind in self.kinds().items() if kind == "app"]
-            # Only the End Everything flag ends the sessions and deletes the workspaces (one Quit, CMUX-630).
+            # A remembered End Everything no longer deletes workspaces on a
+            # scripted quit (it keeps them); the flag asks for it outright.
             Client(self.socket, timeout=10).call("action.run", {"action": "quit", "args": {"endEverything": True}, "wait": False})
             wait(lambda: not any(run("kill", "-0", str(pid)).returncode == 0 for pid in pids), 90)
         except (OSError, ValueError, KeyError) as error:
