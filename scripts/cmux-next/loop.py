@@ -181,7 +181,15 @@ START_BELOW_RATIO = 0.5
 # 2026-12-10: "have the ordering a bit better so the numbers aren't as arbitarry": keep-warm is the lowest class, after
 # NIGHTLY, a person's DEV build, GUI looks and prebuilds, so it takes only what nobody else is using, and a tip that
 # moves every few minutes no longer keeps a slot rebuilding all day (a lease builds only its own diff either way).
-KEEP_WARM_GAP_S = int(os.environ.get("LOOP_KEEP_WARM_GAP_S", "3600"))
+# 600 s, not 3600 (2026-12-11): an hour's gap left an idle slot about 20 feat-cmux-next commits behind, and a lane
+# branched from the tip then rebuilt all of them on its first push (aws-m4pro-8:b: 304 files, cargo 1161 s, 1306 s
+# in all, for a one-line Swift edit). keep-warm's tick is 600 s, so an idle slot now follows the tip every tick.
+KEEP_WARM_GAP_S = int(os.environ.get("LOOP_KEEP_WARM_GAP_S", "600"))
+# What keep-warm moves an idle slot to: the exact tip (default), or latest-ish (the newest commit with published
+# daemons, which lags the tip by 20 or more commits). Daemons are reused by cmux-tui tree hash, so following the tip
+# runs cargo only when the tip's Rust moved. A slot set up with --track latest-ish keeps it only with
+# LOOP_KEEP_WARM_TRACK=latest-ish: setup wrote latest-ish as the default, not as a choice.
+KEEP_WARM_TRACK = os.environ.get("LOOP_KEEP_WARM_TRACK", "tip")
 
 
 def log(msg: str) -> None:
@@ -927,6 +935,10 @@ def build_env(p, state) -> dict:
     env["CARGO_TARGET_DIR"] = str(p["cargo"])
     env.update(TRY_PROFILE_ENV)
     env["CMUX_LIVE_CODE_DERIVED_DATA"] = str(p["dd"])
+    # Same-tree daemons (pin-cmux-tui.sh) kept once per Mac by tree key, outside any checkout: each slot fetched its
+    # own ~420 MB copy into its checkout's cmux-tui/target, which disk hygiene removes, at 7 MB/s from files.cmux.com
+    # on the office Macs (cmuxs-mac-mini-6:b 2026-12-11: 530 s of a 734 s one-line Swift push).
+    env.setdefault("CMUX_TUI_TREE_STORE", str(TREE_STORE))
     env["CMUX_TUI_TREE_WAIT_SECONDS"] = "0"
     # The ghostty CLI helper's own zig build is not part of what a try needs, and fails with a zig older than the pin.
     env.setdefault("CMUX_SKIP_ZIG_BUILD", "1")
@@ -970,6 +982,19 @@ def low_priority(argv: list[str], state: dict | None = None) -> list[str]:
 
 
 CAS_ROOT = Path(os.environ.get("LOOP_CAS_ROOT", "/Users/Shared/cmux-warm/cas"))
+TREE_STORE = Path(os.environ.get("LOOP_TREE_STORE") or Path.home() / "Library/Caches/cmux-warm/tui-tree")
+TREE_KEEP = max(1, int(os.environ.get("LOOP_TREE_KEEP", "6")))
+
+
+def trim_tree_store(report: list) -> None:
+    """Keep the TREE_KEEP most recently used same-tree daemon sets in TREE_STORE (about 420 MB each)."""
+    if not TREE_STORE.is_dir():
+        return
+    trees = sorted((d for d in TREE_STORE.iterdir() if d.is_dir() and not d.name.startswith(".")),
+                   key=lambda d: d.stat().st_mtime, reverse=True)
+    for d in trees[TREE_KEEP:]:
+        if not held(d):
+            drop(d, f"same-tree daemons past the newest {TREE_KEEP}", report)
 
 
 def slot_cas(p) -> Path:
@@ -1345,6 +1370,27 @@ def resolve_daemons(p, state, overlap: bool = False) -> str:
     built cmux-tui and acpmux from source at background priority, and on a loaded slot Mac that cargo build ran out
     its 3600 s bound (2026-12-08, state daemons=local, last error `cargo build ... timed out after 3600 seconds`)."""
     sha = git(p, "rev-parse", "HEAD")
+    # Keyed by content: the cmux-tui source tree the slot's daemons were made from. A push whose cmux-tui tree is the
+    # same (any lane that touches no Rust, merged onto the slot's base) keeps them as they are, with no artifact
+    # lookup and no cargo run. Keyed by commit before, a lane's first push on cmux9s-mac-mini:a (2026-12-11, one
+    # Swift file over the slot's base) still ran cargo for 232 s of its 414 s.
+    tree = tui_tree(p, sha)
+    if tree and state.get("daemons_tree") == tree and state.get("daemons") in ("local", "artifact") and (
+            state["daemons"] == "artifact" or ((cargo_out(p) / "cmux-tui").is_file()
+                                              and (cargo_out(p) / "acpmux").is_file())):
+        return state["daemons"]
+    resolved = _resolve_daemons(p, state, sha, overlap)
+    if tree:
+        state["daemons_tree"] = tree
+    return resolved
+
+
+def tui_tree(p, sha: str) -> str:
+    """The git tree hash of cmux-tui/ at SHA: the daemons' whole source, so equal hashes mean equal daemons."""
+    return git(p, "rev-parse", f"{sha}:cmux-tui", check=False).strip()
+
+
+def _resolve_daemons(p, state, sha: str, overlap: bool) -> str:
     if state.get("daemons") == "local" and not rust_changed(p, state, sha):
         return "local"
     # Any tree input, not only Rust: a Settings string edit moves the tree key too, and an artifact slot that kept the
@@ -1444,6 +1490,8 @@ def rust_changed(p, state, sha: str) -> bool:
     built = (state.get("cargo") or {}).get(cargo_profile())
     if not built:
         return True
+    if tui_tree(p, built) and tui_tree(p, built) == tui_tree(p, sha):
+        return False
     files = git(p, "diff", "--name-only", built, sha, "--", "cmux-tui", check=False).splitlines()
     return any(f.endswith((".rs", "Cargo.toml", "Cargo.lock", "build.rs")) for f in files)
 
@@ -1718,6 +1766,18 @@ def wait_healthy(p, slot: str, deadline_s: float = 120) -> dict:
     return h
 
 
+PATCH_LINE = re.compile(r"^patch\.py: (.+?\.dylib) lookup_s=")
+
+
+def patch_name(line: str) -> str:
+    """The patch's file stem from patch.py's summary line. Its path holds a space on every slot Mac (the side
+    instance lives under ~/Library/Application Support/cmux-side), so a whitespace split named every patch
+    "Application", the app's `applied patch-....dylib` line never matched, and every Swift push fell back to the
+    full rebuild after 30 s (cmuxs-mac-mini-6:b 2026-12-11: the patch applied in 236 ms, the push took 734 s)."""
+    m = PATCH_LINE.match(line)
+    return Path(m.group(1)).stem if m else Path(line.split()[1]).stem
+
+
 def swift_patch(p, state, files: list[str]) -> dict:
     live = side_live_dir(p, state)
     log_path = live / "live-code.log"
@@ -1728,7 +1788,7 @@ def swift_patch(p, state, files: list[str]) -> dict:
     line = next((l for l in (res.stdout + res.stderr).splitlines() if l.startswith("patch.py: ") and "total_s=" in l), "")
     if res.returncode != 0 or not line:
         return {"ok": False, "why": "compile: " + "\n".join((res.stderr or res.stdout).splitlines()[-15:])}
-    name = Path(line.split()[1]).stem
+    name = patch_name(line)
     end = time.monotonic() + 30
     while time.monotonic() < end:
         text = log_path.read_text(errors="replace")[before:] if log_path.is_file() else ""
@@ -2403,6 +2463,10 @@ def remote_apply(args) -> int:
             # Rust edits since the build ride with Swift ones only by a rebuild.
             out["rung"] = rung
             out["files"] = len(rows)
+            if rung == "none":
+                # Only files no build reads changed: the running app is this commit's. Keeping the old built_sha made
+                # every later push diff from it, so the next push's rung and onto_base base read a stale commit.
+                state["built_sha"] = sha
             # keep-warm's own move to the tip leaves an app that quit while unleased stopped; anyone else's push
             # starts it.
             quiet = rung == "rebuild" and owner in NOT_USE_OWNERS and bool(state.get("stopped")) and not lease
@@ -2851,6 +2915,7 @@ def trim_disk(slots: list) -> dict:
                 budget_profile(p, report)
                 trim_cargo(p, report)
     trim_cas(report)
+    trim_tree_store(report)
     trim_tries(slots, report)
     free = free_gb()
     if free < DISK_FLOOR_GB:
@@ -3015,7 +3080,8 @@ def remote_keep_warm(args) -> int:
         # A slot set up with --track tip follows the feat-cmux-next tip itself (its daemons built here,
         # incrementally on its own cargo target), so a PR branched from the tip leases with only its own diff to
         # build; latest-ish (the default) stays on the newest commit with published daemons and never runs cargo.
-        report.append(refresh_slot(p, state, exact_tip=state.get("track") == "tip", owner=KEEP_WARM_OWNER))
+        report.append(refresh_slot(p, state, exact_tip=KEEP_WARM_TRACK == "tip" or state.get("track") == "tip",
+                                   owner=KEEP_WARM_OWNER))
     print(json.dumps({"ts": time.time(), "disk": disk, "windowserver": ws, "slots": report}))
     return 0
 
