@@ -278,7 +278,12 @@ jobs:
         env:
           CMUX_UPDATE_AUTH_COORDINATOR_TABLE: "1"
           CARGO_BUILD_JOBS: "4"
-        run: cargo test --locked -p cmux-auth-coordinator --lib committed_auth_table_is_current
+        run: |
+          set -euo pipefail
+          # A zero-match test filter must never upload the old committed table.
+          rm ../schemas/auth-coordinator/table.json
+          cargo test --locked -p cmux-auth-coordinator --lib committed_auth_table_is_current
+          test -s ../schemas/auth-coordinator/table.json
 
       - name: Retain generated auth table
         if: ${{ !cancelled() && steps.auth-export.outcome == 'success' }}
