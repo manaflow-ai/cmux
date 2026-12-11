@@ -42,7 +42,7 @@ class ShimRefreshedOnPush(unittest.TestCase):
         self.shim.write_text(f"#!/bin/bash\nreal=/usr/bin/xcodebuild\ncas={OLD_SHARED}\nexec \"$real\" \"$@\"\n")
         self.shim.chmod(0o755)
         names = ("CAS_ROOT", "run", "git", "changed_files", "sync_submodules", "resolve_daemons", "remake_side",
-                 "wait_healthy", "host_idle")
+                 "wait_healthy", "host_idle", "run_marked")
         self.saved = {k: getattr(loop, k) for k in names}
         loop.CAS_ROOT = self.home / "cas"
         self.seen_at_build: list[str] = []
@@ -59,10 +59,13 @@ class ShimRefreshedOnPush(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 0, "", "")
 
         loop.run = fake_run
+        # The build runs through run_marked (Popen, build.out timeline), not run(): record it the same way.
+        loop.run_marked = lambda argv, out_path, cwd=None, env=None, timeout=None: (
+            fake_run(argv, env=env, cwd=cwd, timeout=timeout), [])
         loop.git = lambda p, *a, check=True: ""
         loop.changed_files = lambda p, old, new: [("M", "Sources/App.swift")]
         loop.sync_submodules = lambda p: None
-        loop.resolve_daemons = lambda p, state: "release"
+        loop.resolve_daemons = lambda p, state, **k: "release"  # #79933: overlap=CARGO_OVERLAP
         loop.remake_side = lambda *a, **k: None
         loop.wait_healthy = lambda *a, **k: {"ok": True}
         loop.host_idle = lambda state: False
@@ -131,6 +134,53 @@ class ShimRefreshedOnPush(unittest.TestCase):
         os.utime(self.shim, ns=(mtime - 10**9, mtime - 10**9))
         self.push()
         self.assertEqual(self.shim.stat().st_mtime_ns, mtime - 10**9, "an identical shim is not rewritten")
+
+
+class TheBuildsDerivedDataIsTheOneMapped(unittest.TestCase):
+    """The shim maps the DerivedData a build passes (-derivedDataPath) to /^dd, not always the live seat: the debug
+    seat's paths stayed absolute in its cache keys, so a seat at another path recompiled what the CAS held."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name)
+        self.old_home = os.environ.get("HOME")
+        self.old_cas_env = os.environ.pop("LOOP_CAS", None)
+        os.environ["HOME"] = str(self.home)
+        self.p = loop.slot_paths("a")
+        self.real = self.home / "real-xcodebuild"
+        self.real.write_text('#!/bin/bash\nprintf "%s\\n" "$@"\n')
+        self.real.chmod(0o755)
+        script = self.p["checkout"] / "scripts/ci/fleet-compilation-cache.sh"
+        script.parent.mkdir(parents=True)
+        script.write_text('#!/bin/bash\necho "MAPPED_DD=$CMUX_FLEET_CAS_DERIVED_DATA"\n')
+        script.chmod(0o755)
+        self.saved = {k: getattr(loop, k) for k in ("CAS_ROOT", "run")}
+        loop.CAS_ROOT = self.home / "cas"
+        real = str(self.real)
+        loop.run = lambda argv, **k: subprocess.CompletedProcess(argv, 0, real + "\n", "")
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            setattr(loop, k, v)
+        if self.old_home is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = self.old_home
+        if self.old_cas_env is not None:
+            os.environ["LOOP_CAS"] = self.old_cas_env
+        self.tmp.cleanup()
+
+    def mapped(self, *argv):
+        loop.write_shim(self.p, 4)
+        out = subprocess.run([str(self.p["bin"] / "xcodebuild"), *argv], capture_output=True, text=True, check=True)
+        return [a for a in out.stdout.splitlines() if a.startswith("MAPPED_DD=")]
+
+    def test_the_debug_seat_is_mapped_when_the_build_names_it(self):
+        dd = str(self.p["dd_debug"])
+        self.assertEqual(self.mapped("-scheme", "cmux", "-derivedDataPath", dd, "build"), [f"MAPPED_DD={dd}"])
+
+    def test_a_build_naming_no_derived_data_maps_the_live_seat(self):
+        self.assertEqual(self.mapped("-scheme", "cmux", "build"), [f"MAPPED_DD={self.p['dd']}"])
 
 
 if __name__ == "__main__":

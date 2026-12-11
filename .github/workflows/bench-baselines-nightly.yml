@@ -178,6 +178,7 @@ jobs:
             scripts/bench
             docs/benches
             .gitmodules
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client

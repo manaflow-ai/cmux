@@ -173,9 +173,7 @@ impl Hub {
                 }
             }
             method::SESSION_SET_MODEL => {
-                if let Some(models) = res.get("models") {
-                    session.meta.lock().unwrap().models = Some(models.clone());
-                }
+                self.absorb_session_response(session, &res);
             }
             _ => {}
         }

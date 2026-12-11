@@ -20,6 +20,7 @@
 pub mod abi_compat;
 pub mod abi_hello;
 pub use acpmux_sandbox::accept_errors;
+pub mod account_lifecycle;
 pub(crate) mod acp_key_auth;
 pub mod acpmux_mcp;
 pub mod acpmux_mcp_names;
@@ -84,6 +85,7 @@ pub mod consent_grant;
 pub mod daemon_service;
 #[path = "cli/errors.rs"]
 pub mod errors;
+pub mod gh_shim_path;
 #[path = "cli/harness_login.rs"]
 pub mod harness_login;
 #[path = "cli/harness_registry.rs"]
