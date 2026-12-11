@@ -2195,7 +2195,7 @@ def remote_apply(args) -> int:
                                            f"longer serves")
             else:
                 sha = args.sha
-            if PULL_REF.match(str(args.branch or "")):
+            if onto_base_ref(args.branch):
                 sha = onto_base(p, state, sha, out)
             out["sha"] = sha
             # A change to build config (Package.swift, the project, ...) takes the slot's rebuild rung, never a
@@ -2299,6 +2299,9 @@ def remote_apply(args) -> int:
         out["total_s"] = out["seconds"] = round(time.monotonic() - T, 2)
         out["mode"] = out.get("mode") or MODES.get(out.get("rung") or "", "incremental")
         state["last"] = {k: out.get(k) for k in ("sha", "rung", "mode", "ok", "phases", "total_s", "error")}
+        # Why the push took its rung (history had only the rung, so a day of rebuilds could not say why).
+        state["last"].update({k: out[k] for k in ("files", "project_files", "fallback", "switched", "onto_base",
+                                                  "pr_head") if out.get(k)})
         state["last"]["ts"] = time.time()
         state["last"]["owner"] = getattr(args, "owner", None) or args.branch
         if marks := state.pop("_marks", None):
@@ -3015,6 +3018,16 @@ def onto_base(p, state, sha: str, out: dict) -> str:
     def ok(*argv: str) -> bool:
         return run(["git", "-C", co, *argv], check=False, timeout=120).returncode == 0
 
+    # The slot's last build was itself a merge this function made (a lane's earlier push): its first parent is the
+    # feat-cmux-next commit it was built on, so the next push of that lane merges onto the same commit and compiles
+    # only what the lane changed since.
+    if not ok("merge-base", "--is-ancestor", base, f"refs/remotes/origin/{BASE_BRANCH}"):
+        msg = run(["git", "-C", co, "log", "-1", "--format=%s", base], check=False, timeout=60).stdout
+        if "(loop onto_base)" in msg:
+            parent = run(["git", "-C", co, "rev-parse", f"{base}^1"], check=False, timeout=60).stdout.strip()
+            if parent:
+                base = parent
+
     if ok("merge-base", "--is-ancestor", base, sha):
         return sha
     if not ok("merge-base", "--is-ancestor", base, f"refs/remotes/origin/{BASE_BRANCH}"):
@@ -3031,6 +3044,20 @@ def onto_base(p, state, sha: str, out: dict) -> str:
     return merged
 
 
+def onto_base_ref(ref) -> bool:
+    """Whether a push or lease of REF builds it merged onto the slot's feat-cmux-next commit (onto_base): a PR head,
+    and any lane branch but feat-cmux-next itself. Lane branches built at their bare head: of a day's 44 agent
+    rebuilds on the warm slots (2026-12-11), most were lane pushes whose base sat hours from the slot's tip, and each
+    recompiled the Swift modules and Rust crates those hours touched (daemons 400-1170 s, build 600-1500 s) for a
+    one- or two-file edit. LOOP_BRANCH_ONTO_BASE=0 builds a branch at its head."""
+    ref = str(ref or "")
+    if PULL_REF.match(ref):
+        return True
+    if not ref or ref in (BASE_BRANCH, f"origin/{BASE_BRANCH}", f"refs/heads/{BASE_BRANCH}") or ref.startswith("refs/"):
+        return False
+    return os.environ.get("LOOP_BRANCH_ONTO_BASE", "1") != "0"
+
+
 def fetch_target(p, args) -> tuple[str, str]:
     """The lease's commit and its label: a PR's head (pull/N/head) merged onto the slot's base (onto_base), a
     branch's tip, or a sha (fetched if absent)."""
@@ -3043,7 +3070,8 @@ def fetch_target(p, args) -> tuple[str, str]:
     if args.branch:
         run(["git", "-C", co, "fetch", "--quiet", "--no-recurse-submodules", "origin",
              f"+{args.branch}:refs/remotes/origin/{args.branch}"], timeout=600)
-        return git(p, "rev-parse", f"refs/remotes/origin/{args.branch}"), args.branch
+        sha = git(p, "rev-parse", f"refs/remotes/origin/{args.branch}")
+        return (onto_base(p, load_state(p), sha, {}) if onto_base_ref(args.branch) else sha), args.branch
     if run(["git", "-C", co, "cat-file", "-e", f"{args.sha}^{{commit}}"], check=False).returncode != 0:
         run(["git", "-C", co, "fetch", "--quiet", "--no-recurse-submodules", "origin", args.sha], timeout=600)
     return git(p, "rev-parse", f"{args.sha}^{{commit}}"), args.sha[:12]
