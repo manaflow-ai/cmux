@@ -49,7 +49,7 @@
   // Layout: the work sits in one rounded panel with a hairline outline, inset 8 px from the window,
   // beside a sidebar on the window's own near-black. The title area is the window's tone, the
   // panel a step up.
-  "appearance.chromeStyle": "card-outlined",
+  "appearance.chromeStyle": "shell",
   "appearance.borders": "default",
   "appearance.titleAreaTone": "subtleTone",
   "appearance.focusIndicator": "border",

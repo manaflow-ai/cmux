@@ -74,6 +74,8 @@ pb() { /usr/libexec/PlistBuddy -c "$1" "$info"; }
 pb "Set :CFBundleName $LEGACY_NAME"
 pb "Set :CFBundleDisplayName $LEGACY_NAME"
 pb "Set :CFBundleIdentifier $LEGACY_ID"
+pb "Set :CrProductDirName $LEGACY_ID/Chromium" >/dev/null 2>&1 \
+  || pb "Add :CrProductDirName string $LEGACY_ID/Chromium"
 url_type_name="$(pb "Print :CFBundleURLTypes:1:CFBundleURLName")"
 [[ "$url_type_name" == *.auth ]] || { echo "CFBundleURLTypes[1] is not the auth URL type: $url_type_name" >&2; exit 1; }
 pb "Set :CFBundleURLTypes:1:CFBundleURLSchemes:0 $LEGACY_SCHEME"

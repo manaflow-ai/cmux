@@ -81,7 +81,7 @@ def _registry(read) -> dict[str, dict]:
 
 
 def _route(path: str, kind: str, read):
-    """cmux's own routes: the Python registry's lanes, and webviews tests (ci-web.yml runs a changed one itself)."""
+    """Route tests owned by the Python registry, webview CI, and the PR pipeline."""
     if kind == "py" and path.startswith("tests/"):
         entry = _registry(read).get(path)
         lane = (entry or {}).get("lane", "")
@@ -92,6 +92,8 @@ def _route(path: str, kind: str, read):
         return ("run", "")
     if kind == "js" and path.startswith("webviews/"):
         return ("routed", "ci-web.yml react-apps-check: webviews_affected.py runs a changed test file itself")
+    if kind == "go" and path.startswith("daemon/remote/"):
+        return ("routed", "ci/steps.toml: remote-daemon-behavior runs Go daemon tests")
     return None
 
 
@@ -114,7 +116,10 @@ def _ran_before(path: str, read):
 ROOT = Path(__file__).resolve().parents[CONFIG["depth"]]
 
 KINDS = {
-    "py": re.compile(r"(^|/)(test[-_][^/]*|[^/]*[-_]test)\.py$"),
+    # Match every conventional Python test basename.  Keep the prefix form broad enough for CI helpers such as
+    # ``scripts/ci/test_compile_carry.py``; the previous alternation could silently miss that path in a merged
+    # checkout even though the basename is an ordinary ``test_*.py`` test.
+    "py": re.compile(r"(^|/)(test[^/]*|[^/]+[-_]test)\.py$"),
     "sh": re.compile(r"(^|/)(test[-_][^/]*|[^/]*[-_]test)\.(sh|bash|zsh)$"),
     "go": re.compile(r"_test\.go$"),
     "rust": re.compile(r"(^|/)tests/[^/]+\.rs$"),
@@ -242,6 +247,16 @@ def tracked(root: Path) -> list[str]:
         return [str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() and ".git" not in p.parts]
 
 
+PY_TEST_MARK = re.compile(r"^\s*(?:(?:async\s+)?def test\w*\s*\(|class Test\w*|class \w+\([^)]*TestCase[^)]*\)\s*:|"
+                          r"import (?:unittest|pytest)\b|from (?:unittest|pytest)\b)", re.M)
+
+
+def defines_tests(text: str) -> bool:
+    """A Python file named like a test is one only if it defines or imports tests (unittest, pytest, a test_ function
+    or Test class)."""
+    return bool(PY_TEST_MARK.search(text))
+
+
 def route(changed: list[str], root: Path = ROOT, exists=None, read=None, files=None, config=None) -> dict:
     """{"run", "suites", "routed", "allowed", "unmapped"} for the changed paths.
 
@@ -259,6 +274,10 @@ def route(changed: list[str], root: Path = ROOT, exists=None, read=None, files=N
             continue
         if re.search(r"\s", path):
             r["unmapped"].append(path)
+            continue
+        if kind == "py" and not defines_tests(read(path) or ""):
+            # Named like a test, defines none: a script (scripts/ci/test_reds.py, the base-red classifier, failed
+            # cmux#76625 with "the following arguments are required: command"). Its own tests sit in a test file.
             continue
         why = allow_reason(allow, path)
         if why is not None:
@@ -347,12 +366,34 @@ def run_one(path: str, root: Path, timeout: int) -> tuple[str, bool, str]:
     return path, ok, f"$ (cd {os.path.relpath(cwd, root)} && {' '.join(cmd)})  exit {p.returncode}\n{out}"
 
 
+# The lines that name a failing test, as the base-red classifier reads them (scripts/ci/test_reds.py TEST_FAILED):
+# unittest's FAIL/ERROR headers, pytest's FAILED summary, Go's --- FAIL and cargo's "test X ... FAILED".
+FAILING_TEST_LINE = re.compile(r"^(?:(?:FAIL|ERROR|UNEXPECTED SUCCESS): \S+ \(.*|FAILED \S+::\S+.*|\s*--- FAIL: \S+ \(.*"
+                               r"|test \S+ \.\.\. FAILED)$", re.M)
+SHOWN_CHARS = 20000
+
+
+def shown(out: str, limit: int = SHOWN_CHARS) -> str:
+    """OUT as its log group prints it: its last LIMIT characters, after the failing-test lines the cut dropped. Before
+    2026-12-06 only the tail printed, so a long assertion diff pushed every FAIL: header out of the log: cmux#75241's
+    tests/test_cmux_next_route.py printed "FAILED (failures=4)" naming none, and base_red_excuse could not tell its
+    reds from the base's ("its log reports more failing tests than it names")."""
+    if len(out) <= limit:
+        return out
+    cut_at = len(out) - limit
+    dropped = [m.group(0).strip() for m in FAILING_TEST_LINE.finditer(out) if m.start() < cut_at]
+    head = "".join(f"{line}\n" for line in dropped)
+    note = (f"[failing tests named above the cut; the output's last {limit} characters follow]\n" if dropped
+            else f"[the output's last {limit} characters]\n")
+    return head + note + out[cut_at:]
+
+
 def run(paths: list[str], root: Path = ROOT, jobs: int = 4, timeout: int = 600) -> int:
     failed = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
         for path, ok, out in pool.map(lambda p: run_one(p, root, timeout), paths):
             print(f"::group::{'ok' if ok else 'FAILED'} {path}")
-            print(out[-20000:])
+            print(shown(out))
             print("::endgroup::")
             if not ok:
                 print(f"::error file={path}::changed test file failed")

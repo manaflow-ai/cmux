@@ -108,10 +108,10 @@ pub(super) fn run(
     let label = format!("cmux {target}");
     let started = Instant::now();
     let Some(repo) = super::copy::pull_checkout() else {
-        let text = format!(
+        let text = super::copy::no_checkout_text(format!(
             "cmux app try {target} runs beside your cmux through a cmux checkout's {SIDE_INSTANCE}: run it in one, or set {}",
             super::copy::REPO_ENV
-        );
+        ));
         return super::failure("try.no_checkout", &text, global.output);
     };
     let plan = format!(

@@ -726,7 +726,8 @@ class WorkflowTest(unittest.TestCase):
                          "!inputs.ios_fast_skip && format('{0}', vars.CI_IOS_FAST_VERDICT) != '0' }}")
 
     def test_the_picker_plans_then_picks_only_when_a_target_changed(self) -> None:
-        runner = self.jobs["ios-fast-runner"]
+        runner = dict(self.jobs["ios-fast-runner"])
+        runner["steps"] = [s for s in runner["steps"] if s.get("name") != "Lay ci-stable scripts/ci (RFD 0284)"]  # RFD 0284's lay step is not one of this job's own
         self.assertEqual(runner["steps"][0]["with"]["fetch-depth"], 2)
         self.assertIs(runner["steps"][0]["with"]["persist-credentials"], False)
         self.assertEqual(runner["steps"][1]["id"], "plan")
@@ -741,7 +742,12 @@ class WorkflowTest(unittest.TestCase):
                 self.assertRegex(step["if"], r"steps\.(pool\.outputs\.persistent|marker\.outputs\.path)")
         self.assertIn("--lane pipeline", pick["run"])
         self.assertIn("--device-family iphone", pick["run"])
-        self.assertEqual(runner["runs-on"], self.jobs["ios-runner"]["runs-on"])
+        self.assertEqual(
+            runner["runs-on"],
+            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == "
+            "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
+            "'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}",
+        )
 
     def test_the_fast_verdict_alone_can_name_its_hosted_mac(self) -> None:
         # vars.CI_IOS_FAST_RUNNER (unset: off) sends only the fast verdict to a larger hosted Mac; the fork and
@@ -794,7 +800,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_it_is_additive(self) -> None:
         # The full matrix's ios job is unchanged and never waits on the fast check.
-        self.assertEqual(self.jobs["ios"]["needs"], ["ios-runner"])
+        self.assertNotIn("needs", self.jobs["ios"])
         self.assertNotIn("ios-fast", json.dumps({k: v for k, v in self.jobs.items() if not k.startswith("ios-fast")}))
         # No branch rule or merge gate names it.
         for path in (ROOT / ".github").rglob("*.json"):

@@ -72,6 +72,7 @@ jobs:
           N: ${{ inputs.n || '12' }}
           HARNESS: ${{ inputs.harness || 'claude,codex,opencode,gemini,pi,antigravity' }}
           REF_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
           if ! printf '%s' "$N" | grep -Eqx '[1-9][0-9]{0,2}'; then
@@ -93,13 +94,37 @@ jobs:
           # step never started (exit 75): push run 46211290839, whose red then stood on base. A deadline gets its own
           # drain at half of it, outside the caps bulk measurements fill (hq docs/handbook/
           # urgent-measurement-waits-behind-kept-drains.md); same fix as chat-move-nightly-readback.yml.
-          "$client" run --class exclusive --measurement \
-            --urgent --reason "acpmux harness parity: the daily base gate (${GITHUB_EVENT_NAME:-?} by $GITHUB_ACTOR)" \
-            --deadline 150m \
-            --script scripts/measure/acpmux-overhead.sh --ref "$REF_SHA" --repo manaflow-ai/cmux \
-            --key "acpmux-harness-parity-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-            --arg="n=$N" --arg="harness=$HARNESS" \
-            --timeout 5400 --queue-timeout 10800 2>&1 | tee "$out/step.log" || status=${PIPESTATUS[0]}
+          # Ordinary queued steps can be swept when their commit is no branch tip ("cancelled on no worker: sweep:
+          # head is no branch tip or pull request head"). Passing --no-supersede keeps this measurement pinned to its
+          # exact ref. The retry loop remains defensive for another controller sweep path, and never calls a cancellation
+          # a budget failure (runs 47607217990 and 47705879364 had nothing measured).
+          for attempt in 1 2 3; do
+            status=0
+            # n=12 builds acpmux and keeps a raw/acpmux pair for every harness. The red runs peaked near 28 GB
+            # while the default exclusive worker booking was 8 GB, so memory pressure distorted the latency table
+            # and killed the step. Keep this measurement on the fleet's 48 GB workers instead of treating an OOM as
+            # a parity regression.
+            "$client" run --class exclusive --measurement \
+              --label ram48 \
+              --no-supersede \
+              --urgent --reason "acpmux harness parity: the daily base gate (${GITHUB_EVENT_NAME:-?} by $GITHUB_ACTOR)" \
+              --deadline 150m \
+              --script scripts/measure/acpmux-overhead.sh --ref "$REF_SHA" --repo manaflow-ai/cmux \
+              --key "acpmux-harness-parity-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$attempt" \
+              --arg="n=$N" --arg="harness=$HARNESS" \
+              --timeout 5400 --queue-timeout 10800 2>&1 | tee "$out/step.log" || status=${PIPESTATUS[0]}
+            if [[ "$status" != 0 ]] && grep -q 'cancelled on no worker: sweep' "$out/step.log"; then
+              tip="$(gh api repos/manaflow-ai/cmux/commits/feat-cmux-next --jq .sha 2>/dev/null || true)"
+              if [[ "$tip" =~ ^[0-9a-f]{40}$ ]]; then REF_SHA="$tip"; fi
+              echo "::warning::the fleet's sweep cancelled the queued step (attempt $attempt); submitting again at $REF_SHA"
+              continue
+            fi
+            break
+          done
+          if [[ "$status" != 0 ]] && grep -q 'cancelled on no worker: sweep' "$out/step.log"; then
+            echo "::error::the fleet's sweep cancelled the step 3 times; nothing was measured (no budget failure)"
+            exit 75
+          fi
           step="$(grep -o -E 'step [0-9a-f]{24}' "$out/step.log" | head -1 | cut -d' ' -f2 || true)"
           if [[ "$status" == 75 && -n "$step" ]]; then
             "$client" cancel "$step" --reason "acpmux harness parity: no quiet Mac within 3 h" || true
@@ -115,7 +140,14 @@ jobs:
           fi
           case "$status" in
             0) ;;
-            1) echo "::error::acpmux is slower than a harness run directly beyond its budget (ACPMUX-OVERHEAD-FAIL lines)" ;;
+            # Exit 1 is also the client's code for a step the controller cancelled (47705879364: "head is no
+            # branch tip"): that measured nothing, so it is no overhead fail. Only a step that printed a budget
+            # miss (ACPMUX-OVERHEAD-FAIL) or a table (ACPMUX-OVERHEAD |) is one.
+            1) if grep -qE '^ACPMUX-OVERHEAD-FAIL|^ACPMUX-OVERHEAD \|' "$out/step.log"; then
+                 echo "::error::acpmux is slower than a harness run directly beyond its budget (ACPMUX-OVERHEAD-FAIL lines)"
+               else
+                 echo "::error::the step ended with no measurement (cancelled or never ran, exit 1; see the step log); this is no overhead result"
+               fi ;;
             75) echo "::error::still queued for a quiet Mac after 3 h (exit 75); nothing ran, so this is no result" ;;
             *) echo "::error::the rig could not run it (exit $status)" ;;
           esac

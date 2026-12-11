@@ -3954,7 +3954,13 @@ fn close_workspace_with_end_terminals_ends_only_its_unkept_terminals() {
     let pane = doomed_workspace["screens"][0]["panes"][0]["id"].as_u64().unwrap();
     let kept = request(
         &harness.socket,
-        serde_json::json!({"id": 4, "cmd": "new-tab", "pane": pane, "keep": true}),
+        // An environment makes it start now: a plain shell this client
+        // does not show starts lazily, with no host to keep yet
+        // (mux/terminal_respawn/lazy.rs).
+        serde_json::json!({
+            "id": 4, "cmd": "new-tab", "pane": pane, "keep": true,
+            "env": {"CMUX_TEST_KEPT": "1"},
+        }),
     );
     let kept = kept["terminal_id"].as_str().unwrap().to_string();
     wait_for_host_records(&harness.host_root(), 3);

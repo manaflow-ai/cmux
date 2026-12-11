@@ -46,6 +46,7 @@ on:
       - "scripts/ci/cargo_test_verdict.py"
       - "scripts/ci/git_tree.py"
       - "scripts/ci/affected_jobs_replay.py"
+      - "scripts/ci/apt-retry.sh"
       - "scripts/ci/tree_result.py"
       - ".github/actions/tree-result/**"
       - "tests/test_ci_tree_result.py"
@@ -172,8 +173,10 @@ on:
       - "samples/apps/hello-python/**"
       - "samples/apps/standup/**"
       - "scripts/ci/cargo-test-selected.sh"
+      - "scripts/ci/apt-retry.sh"
       - "scripts/ci/cargo-test-wine.sh"
       - "scripts/ci/cloud_capture_provision.py"
+      - "scripts/ci/apt-retry.sh"
       - "scripts/ci/pinned-shell.sh"
       - "scripts/cmux-next/**"
       - "scripts/cmux-next/cmux-tui.pin"
@@ -194,6 +197,9 @@ on:
       - "schemas/settings/source/samples.json"
       - "schemas/window-registry/vectors.json"
       - "schemas/window-registry-store/vectors.json"
+      - "schemas/settings/source/agent-pane-display.json"
+      - "scripts/ci/**"
+      - "scripts/ci/apt-retry.sh"
   workflow_dispatch:
 
 concurrency:
@@ -217,6 +223,13 @@ env:
   GHOSTTY_ZIG_SOURCE: ghostty-next
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-tui-windows-check
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   route:
     name: route (crate graph)
     # Off pull requests (CI 10x, 2026-11-21: 1.33% of PR runner-minutes, 1.36% of heads it alone caught): it runs
@@ -227,6 +240,7 @@ jobs:
     outputs:
       windows_gnu_check: ${{ steps.graph.outputs.windows_gnu_check }}
       windows_gnu_check_tree: ${{ steps.graph.outputs.windows_gnu_check_tree }}
+    needs: ci-infra-overlay
     steps:
       # The merge commit and its parents: HEAD^1 is the base the pull request merges into.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -235,6 +249,13 @@ jobs:
           ref: ${{ inputs.sha || '' }}
           fetch-depth: 2
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Jobs routed by the crate graph (scripts/ci/affected_jobs.py, scripts/ci/affected-jobs.json): each runs
       # when the change touches an input of a crate it builds (the crate, its path dependencies with their
       # features, the files their sources name) or of its own steps. A push, a dispatch, the full-ci label, a
@@ -285,6 +306,14 @@ jobs:
         if: ${{ steps.tree.outputs.hit != 'true' }}
         run: git submodule update --init --depth 1 ghostty-next
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.tree.outputs.hit != 'true'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Install Linux and MinGW build dependencies
         if: ${{ steps.tree.outputs.hit != 'true' }}
         run: |
@@ -292,8 +321,7 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config gcc-mingw-w64-x86-64 >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config gcc-mingw-w64-x86-64: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config gcc-mingw-w64-x86-64
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config gcc-mingw-w64-x86-64
           fi
 
       - name: Cache Zig package downloads
@@ -343,6 +371,14 @@ jobs:
           workspaces: cmux-tui -> target
           shared-key: cmux-tui-windows-gnu-check-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.tree.outputs.hit != 'true'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: cargo check cmux-tui-core, cmux-tui and acpmux for Windows
         if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: cmux-tui
@@ -380,6 +416,14 @@ jobs:
             fi
           done
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled() && steps.tree.outputs.hit != 'true'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # The Windows tests Wine can run, on this Linux runner (scripts/ci/cargo-test-wine.sh): a unix-only
       # change to them shows red here after merge instead of only on a dispatched Windows runner. What
       # Wine cannot run (owner-only DACLs, job-object process reads, integrity levels) stays on cmux-tui.yml's
@@ -388,8 +432,24 @@ jobs:
         if: ${{ !cancelled() && steps.tree.outputs.hit != 'true' }}
         run: |
           # wine64 alone: the tests are 64-bit console programs. lld links them (MinGW's ld is minutes slower).
-          sudo apt-get install -y --no-install-recommends wine wine64 lld
+          need=(wine wine64 lld)
+          if dpkg -s "${need[@]}" >/dev/null 2>&1; then
+            echo "${need[*]}: already installed"
+          elif sudo -n true 2>/dev/null; then
+            bash scripts/ci/apt-retry.sh -y -qq --no-install-recommends "${need[@]}"
+          else
+            echo "::error::runner ${RUNNER_NAME:-?} lacks ${need[*]} and has no passwordless sudo to install them: route this job to an image that bakes them"
+            exit 1
+          fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled() && steps.tree.outputs.hit != 'true'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Windows tests under Wine (platform, SDK, daemon client)
         if: ${{ !cancelled() && steps.tree.outputs.hit != 'true' }}
         working-directory: cmux-tui
