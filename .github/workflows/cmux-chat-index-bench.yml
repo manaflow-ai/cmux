@@ -41,7 +41,7 @@ jobs:
     with:
       name: cmux-chat-index-bench
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   bench:
     name: chat index at 10,789 chats and a 1 GB transcript
