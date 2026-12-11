@@ -372,6 +372,8 @@ clone_state() {
 # APP KEY...: the first of KEYs APP's Info.plist holds, or nothing.
 build_fact() {
   local app="$1" k v; shift
+  # A missing plist makes Print answer "File Doesn't Exist, Will Create" on stdout (guardrails plist-missing-file).
+  [[ -f "$app/Contents/Info.plist" ]] || return 0
   for k in "$@"; do
     v="$("$buddy" -c "Print :$k" "$app/Contents/Info.plist" 2>/dev/null || true)"
     if [[ -n "$v" ]]; then printf '%s\n' "$v"; return 0; fi

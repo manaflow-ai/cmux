@@ -35,7 +35,11 @@ done
 now() { perl -MTime::HiRes=time -e 'printf "%.3f", time'; }
 since() { python3 -c 'import sys; print(round(float(sys.argv[2]) - float(sys.argv[1]), 2))' "$1" "$(now)"; }
 quiet() { "$@" >/dev/null 2>"${TMPDIR:-/tmp}/dbr-step.err" || { cat "${TMPDIR:-/tmp}/dbr-step.err" >&2; return 1; }; }
-commit_of() { /usr/libexec/PlistBuddy -c "Print :CMUXCommit" "$("$side" path "$1")/Contents/Info.plist" 2>/dev/null || echo unknown; }
+commit_of() {
+  local plist; plist="$("$side" path "$1")/Contents/Info.plist"
+  [[ -f "$plist" ]] || { echo unknown; return 0; }
+  /usr/libexec/PlistBuddy -c "Print :CMUXCommit" "$plist" 2>/dev/null || echo unknown
+}
 
 if [[ -n "$from" ]]; then
   quiet "$side" stop "$name" || true
