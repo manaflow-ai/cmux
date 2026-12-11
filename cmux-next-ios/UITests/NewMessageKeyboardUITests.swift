@@ -94,7 +94,9 @@ final class NewMessageKeyboardUITests: XCTestCase {
                     app.coordinate(withNormalizedOffset: CGVector(dx: 0.094, dy: 0.165)).tap()
                     let bar = composerBar(app)
                     let back = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: bar)
-                    if XCTWaiter.wait(for: [back], timeout: 3) != .completed {
+                    // The picker's dismissal runs longer on iOS 26.5: a swipe while it still runs pulls
+                    // New Message itself down.
+                    if XCTWaiter.wait(for: [back], timeout: 10) != .completed {
                         // Still up: pull the picker's sheet down by its top edge, as a person closes it.
                         let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
                         top.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)),
