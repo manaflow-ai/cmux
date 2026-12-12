@@ -2197,7 +2197,7 @@ jobs:
       - &x37
         name: Mark the kept Release DerivedData built (dedicated nightly-next builder)
         if: success() && steps.release-derived-data.outputs.mode != '' && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
-        run: python3 scripts/ci/nightly_build_state.py mark-built
+        run: s="$PUBLISH_TOOLING/ci/nightly_build_state.py"; [[ -f "$s" ]] || s=scripts/ci/nightly_build_state.py; python3 "$s" mark-built
 
       - name: Download the third-party notices generated beside the app (cmux-next)
         if: *same-if-27
