@@ -1,0 +1,17 @@
+# tests/test_no_pin_file_under_github.py reads every tracked file (git grep --cached over the tree), so a change
+# anywhere can red it, but it ran on a pull request only when that pull request edited the test ('Changed test files
+# run'), and no land gate routed it. cmux#81537 added a mention of the deleted ci-infra pin file at tests/test_ci_change_areas.py:2912,
+# merged green, and redded the base for every lane until cmux#81570. It now routes on any change to the files that
+# hold CI wiring or name its paths (.github, ci, scripts/ci, tests; pr_scope = false, #57511) and, as a land gate, on
+# the landing head too, so a base that moved under the pull request is judged before the merge. Not "**": a docs-only
+# or app-source head routes no land gate (tests/test_ci_step_table.py). One git ls-files and one git grep: a second.
+# Detector: this step (a red in it names the file and line); the test itself is the class's guard (RFD 0284 step 3).
+[step.no-pin-file-under-github]
+job = "linux"
+land_gate = true
+pr_scope = false
+timeout = 120
+title = "No .github pin file, and nothing names one"
+about = "tests/test_no_pin_file_under_github.py on every CI-wiring or test change: no *.pin under .github, and no tracked file outside cmux-infra's copy names one (RFD 0284)"
+inputs = [".github/**", "ci/**", "scripts/ci/**", "tests/**"]
+run = "python3 tests/test_no_pin_file_under_github.py"
