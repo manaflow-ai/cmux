@@ -1168,6 +1168,9 @@ function ComposerFrame({
   /// Newest `onOpenInWindow`, for a ⌘Return held until a screenshot chip is ready.
   const openInWindow = useRef(onOpenInWindow);
   const allowImages = snapshot.summary?.promptCapabilities?.image !== false;
+  // Read by the annotation editor as it takes files (annotationModel.ts `takesImages`).
+  const allowImagesRef = useRef(allowImages);
+  allowImagesRef.current = allowImages;
   // Paste on prompt or shell field, and file drop anywhere (composer/attachmentIntake.tsx).
   // The composer card and the chat column a drag covers (composer/DropOverlay.tsx).
   const composerBox = useRef<HTMLDivElement | null>(null);
@@ -2647,6 +2650,7 @@ function ComposerFrame({
       setAnnotationComposer(sessionId, {
         send: (annotations, taken) => annotationSend.current(annotations, taken),
         focusPrompt: () => focusRoute(field.current, "person", "annotation editor closed: back to the prompt"),
+        takesImages: () => allowImagesRef.current,
       }),
     [sessionId],
   );

@@ -10,6 +10,7 @@
 // l10n-allow-file: the prompt block is text for the agent, not the person, so it is not localized.
 import { useSyncExternalStore } from "react";
 import type { PasteRange } from "../conversation/promptCollapse";
+import type { ComposerAttachment } from "../attachments";
 
 /** Where an annotation's text is: a reply row (`data-row-id`) and character offsets in its text. */
 export type AnnotationSource = { messageId: string; startOffset: number; endOffset: number };
@@ -41,7 +42,67 @@ export type ResponseAnnotation = {
   /** A browser pick's crop of its element (base64, no data: prefix): drawn in the chip's list and
    *  sent after the prompt's text as an image. Never in the block the agent reads. */
   image?: AnnotationImage;
+  /** Files the person attached to the comment (Leo, 2026-12-12: "attachment support for the
+   *  annotations should be doable"), read by the composer's reader (attachments.ts readAttachments):
+   *  an image's metadata-free preview, a PDF, or a text file. Sent after the prompt's text as the
+   *  composer's own attachments are (designSelection.ts annotationShots); the block the agent reads
+   *  names them. */
+  attachments?: readonly AnnotationAttachment[];
 };
+
+/** A file on an annotation's comment: the composer attachment's own fields for an image, PDF or text. */
+export type AnnotationAttachment = Pick<ComposerAttachment, "id" | "name" | "mimeType" | "size" | "data" | "text"> & {
+  kind: "image" | "document" | "text";
+};
+
+/** The most files one annotation carries. */
+export const MAX_ANNOTATION_ATTACHMENTS = 10;
+/** The most characters (base64 bytes and text) a chat's annotations' files carry together: 20 MiB, so
+ *  a message with all of them stays under acpmux's 31 MiB bound (attachments.ts MAX_DOCUMENT_BYTES)
+ *  with room for the composer's own files. A 10 MB PDF (13.4 MiB of base64) fits. */
+export const MAX_ANNOTATION_ATTACHMENT_CHARS = 20 * 1024 * 1024;
+
+/** The characters one file carries (its base64 bytes, or its text). */
+export function attachmentChars(attachment: Pick<AnnotationAttachment, "data" | "text">): number {
+  return (attachment.data?.length ?? 0) + (attachment.text?.length ?? 0);
+}
+
+/** `attachments` as an annotation keeps them: image, PDF and text files with their content, at most
+ *  MAX_ANNOTATION_ATTACHMENTS after the ones it `has`, and MAX_ANNOTATION_ATTACHMENT_CHARS with those
+ *  and the chat's `others` (characters its other annotations' files carry); `refused` counts what did
+ *  not fit. Any other attachment (a link, a recording) is not an annotation's. */
+export function fittingAttachments(
+  has: readonly AnnotationAttachment[],
+  attachments: readonly ComposerAttachment[],
+  others = 0,
+): { kept: AnnotationAttachment[]; refused: string[] } {
+  let count = has.length;
+  let chars = others + has.reduce((sum, item) => sum + attachmentChars(item), 0);
+  const ids = new Set(has.map((item) => item.id));
+  const kept: AnnotationAttachment[] = [];
+  const refused: string[] = [];
+  const nameOf = (value: unknown) => {
+    const name = value && typeof value === "object" ? (value as { name?: unknown }).name : undefined;
+    return typeof name === "string" && name ? name : "file";
+  };
+  for (const attachment of attachments) {
+    const item = attachmentOf(attachment);
+    if (!item || ids.has(item.id)) {
+      refused.push(nameOf(attachment));
+      continue;
+    }
+    const size = attachmentChars(item);
+    if (count >= MAX_ANNOTATION_ATTACHMENTS || chars + size > MAX_ANNOTATION_ATTACHMENT_CHARS) {
+      refused.push(item.name);
+      continue;
+    }
+    count++;
+    chars += size;
+    ids.add(item.id);
+    kept.push(item);
+  }
+  return { kept, refused };
+}
 
 /** The short mono tag a list row shows for where an annotation is: a browser pick's selector, a file's
  *  or a diff's name and lines (`notes.md:4-6`). Null for a reply's annotation: its quote says it all. */
@@ -108,7 +169,7 @@ function load() {
   if (loaded) return;
   loaded = true;
   for (const [session, annotations] of parseRecord(storage()?.getItem(STORAGE_KEY)))
-    drafts.set(session, { annotations });
+    drafts.set(session, { annotations: withinDraftCap(annotations) });
   // Every pane of the app shares the record: another pane's save of a chat this pane did not change
   // shows here too.
   globalThis.addEventListener?.("storage", heardStorage);
@@ -121,7 +182,7 @@ function heardStorage(event: StorageEvent) {
   const stored = parseRecord(event.newValue);
   for (const session of new Set([...drafts.keys(), ...stored.keys()])) {
     if (dirty.has(session)) continue;
-    const annotations = stored.get(session) ?? [];
+    const annotations = withinDraftCap(stored.get(session) ?? []);
     const draft = drafts.get(session);
     if (JSON.stringify(draft?.annotations ?? []) === JSON.stringify(annotations)) continue;
     drafts.set(session, { ...draft, annotations, editing: annotations.length ? draft?.editing : undefined });
@@ -160,8 +221,11 @@ export function flushAnnotationDrafts() {
       try {
         store?.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(record)));
       } catch {
-        // Full with crops: the words survive a reload, the crops only live for this page.
-        const words = [...record].map(([session, list]) => [session, list.map(({ image: _, ...item }) => item)]);
+        // Full with crops or files: the words survive a reload, the crops and files only live for this page.
+        const words = [...record].map(([session, list]) => [
+          session,
+          list.map(({ image: _, attachments: __, ...item }) => item),
+        ]);
         store?.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(words)));
       }
   } catch {
@@ -245,6 +309,62 @@ export function removeAnnotation(session: string, id: string) {
   write(session, { annotations, ...(editing ? { editing } : {}) }, true);
 }
 
+/** A loaded draft's files within the draft-wide cap (each annotation's were checked alone as parsed):
+ *  files past it are left out, first come first kept. */
+export function withinDraftCap(annotations: ResponseAnnotation[]): ResponseAnnotation[] {
+  let others = 0;
+  let changed = false;
+  const out = annotations.map((item) => {
+    if (!item.attachments?.length) return item;
+    const { kept } = fittingAttachments([], item.attachments, others);
+    others += kept.reduce((sum, file) => sum + attachmentChars(file), 0);
+    if (kept.length === item.attachments.length) return item;
+    changed = true;
+    const { attachments: _, ...rest } = item;
+    return kept.length ? { ...rest, attachments: kept } : rest;
+  });
+  return changed ? out : annotations;
+}
+
+/** Adds files to annotation `id`'s comment, as many as fit (`fittingAttachments`); the names of those
+ *  that did not.
+ *  An annotation gone while its files were read takes none. */
+export function addAnnotationAttachments(
+  session: string,
+  id: string,
+  attachments: readonly ComposerAttachment[],
+): { added: number; refused: string[] } {
+  const draft = annotationDraft(session);
+  const target = draft.annotations.find((item) => item.id === id);
+  if (!target) return { added: 0, refused: attachments.map((file) => file.name) };
+  const others = draft.annotations.reduce(
+    (sum, item) =>
+      item.id === id ? sum : sum + (item.attachments ?? []).reduce((total, file) => total + attachmentChars(file), 0),
+    0,
+  );
+  const { kept, refused } = fittingAttachments(target.attachments ?? [], attachments, others);
+  if (!kept.length) return { added: 0, refused };
+  const annotations = draft.annotations.map((item) =>
+    item.id === id ? { ...item, attachments: [...(item.attachments ?? []), ...kept] } : item,
+  );
+  write(session, { ...draft, annotations }, true);
+  return { added: kept.length, refused };
+}
+
+/** Takes file `attachmentId` off annotation `id`'s comment. */
+export function removeAnnotationAttachment(session: string, id: string, attachmentId: string) {
+  const draft = annotationDraft(session);
+  let changed = false;
+  const annotations = draft.annotations.map((item) => {
+    if (item.id !== id || !item.attachments?.some((file) => file.id === attachmentId)) return item;
+    changed = true;
+    const { attachments: _, ...rest } = item;
+    const left = item.attachments.filter((file) => file.id !== attachmentId);
+    return left.length ? { ...rest, attachments: left } : rest;
+  });
+  if (changed) write(session, { ...draft, annotations }, true);
+}
+
 /** Drops the annotations `ids` names (the ones a send took), or all of them; closes the editor. */
 export function clearAnnotations(session: string, ids?: ReadonlySet<string>) {
   const draft = annotationDraft(session);
@@ -303,28 +423,33 @@ export function applyViewerAnnotation(session: string, change: ViewerAnnotationC
     const composer = composers.get(session);
     if (!composer) return;
     const named = new Set(change.with ?? []);
-    const others = annotationDraft(session).annotations.filter(
-      (item) => named.has(item.id) && item.id !== change.annotation.id,
-    );
-    const sent = [...others, change.annotation];
+    const after = annotationDraft(session).annotations;
+    const others = after.filter((item) => named.has(item.id) && item.id !== change.annotation.id);
+    // The draft's copy: the put kept the files the chat holds for it.
+    const sent = [...others, after.find((item) => item.id === change.annotation.id) ?? change.annotation];
     composer.send(sent, () => {
       for (const item of sent) removeAnnotation(session, item.id);
     });
     return;
   }
   const at = draft.annotations.findIndex((item) => item.id === change.annotation.id);
+  // A viewer never holds a comment's files (viewerAnnotations): its put keeps the ones the chat has.
+  const kept = (item: ResponseAnnotation): ResponseAnnotation =>
+    item.attachments && !change.annotation.attachments
+      ? { ...change.annotation, attachments: item.attachments }
+      : change.annotation;
   const annotations =
     at === -1
       ? [...draft.annotations, change.annotation]
-      : draft.annotations.map((item, index) => (index === at ? change.annotation : item));
+      : draft.annotations.map((item, index) => (index === at ? kept(item) : item));
   write(session, { ...draft, annotations }, true);
 }
 
 /** The draft's annotations made in viewers, for the host to show in them. */
 export function viewerAnnotations(draft: AnnotationDraft): (ResponseAnnotation & { number: number })[] {
   // Each keeps its number in the whole draft, the one the agent reads, so a viewer's marker shows it.
-  // A crop stays in the chat: the viewers need the place and the number, not the image.
-  return draft.annotations.flatMap(({ image: _, ...item }, index) =>
+  // A crop and files stay in the chat: the viewers need the place and the number, not the bytes.
+  return draft.annotations.flatMap(({ image: _, attachments: __, ...item }, index) =>
     item.where ? [{ ...item, number: index + 1 }] : [],
   );
 }
@@ -350,6 +475,8 @@ export type AnnotationComposer = {
   send(annotations: readonly ResponseAnnotation[], taken: () => void): boolean;
   /** Puts focus back in the prompt. */
   focusPrompt(): void;
+  /** Whether the chat's agent takes images (`promptCapabilities.image`); a comment's picture is refused otherwise. */
+  takesImages?(): boolean;
 };
 const composers = new Map<string, AnnotationComposer>();
 export function setAnnotationComposer(session: string | undefined, composer: AnnotationComposer): () => void {
@@ -379,24 +506,34 @@ const INSTRUCTION =
 /** The block the agent reads before the person's words; empty for no annotations. */
 export function annotationsBlock(annotations: readonly ResponseAnnotation[]): string {
   if (!annotations.length) return "";
-  // A crop goes as an image after the text (designSelection.ts annotationShots), not in the block.
-  const items = annotations.map(({ id, text, annotation, source, where }) =>
-    where?.kind === "browser"
-      ? { id, text, annotation, page: where.url, source, where }
+  // A crop and the comment's files go after the text (designSelection.ts annotationShots), not in the
+  // block: the block names the files, each as it goes ("Annotation 2 - plan.png").
+  const items = annotations.map(({ id, text, annotation, source, where, attachments }, index) => {
+    const files = attachments?.length
+      ? { attachments: attachments.map((file) => annotationAttachmentName(index + 1, file.name)) }
+      : {};
+    return where?.kind === "browser"
+      ? { id, text, annotation, ...files, page: where.url, source, where }
       : where
         ? {
             id,
             text,
             annotation,
+            ...files,
             file: where.path,
             lines: linesOf(where),
             ...(where.kind === "diff" ? { side: where.side === "deletions" ? "old" : "new" } : {}),
             source,
             where,
           }
-        : { id, text, annotation, source },
-  );
+        : { id, text, annotation, ...files, source };
+  });
   return `\n${ANNOTATIONS_HEADING}\n${INSTRUCTION}\n${ANNOTATIONS_OPEN}\n${JSON.stringify(items)}\n${ANNOTATIONS_CLOSE}\n`;
+}
+
+/** The name a comment's file goes by, after the prompt and in the block: "Annotation 2 - plan.png". */
+export function annotationAttachmentName(number: number, name: string): string {
+  return `Annotation ${number} - ${name}`;
 }
 
 /** A file annotation's lines as the agent reads them: "12" or "12-18"; absent with no lines. */
@@ -414,7 +551,7 @@ export function withAnnotations(prompt: string, annotations: readonly ResponseAn
 
 function annotationOf(value: unknown): ResponseAnnotation | undefined {
   if (!value || typeof value !== "object") return undefined;
-  const { id, text, annotation, source, where, image } = value as Record<string, unknown>;
+  const { id, text, annotation, source, where, image, attachments } = value as Record<string, unknown>;
   if (typeof id !== "string" || typeof text !== "string") return undefined;
   const from = (source ?? {}) as Record<string, unknown>;
   const messageId = typeof from.messageId === "string" ? from.messageId : "";
@@ -427,7 +564,34 @@ function annotationOf(value: unknown): ResponseAnnotation | undefined {
     source: { messageId, startOffset, endOffset },
     ...whereOf(where),
     ...imageOf(image),
+    ...attachmentsOf(attachments),
   };
+}
+
+/** A stored or sent annotation's files: each one checked, within the caps (`fittingAttachments`). */
+function attachmentsOf(value: unknown): { attachments?: AnnotationAttachment[] } {
+  if (!Array.isArray(value)) return {};
+  const { kept } = fittingAttachments([], value as ComposerAttachment[]);
+  return kept.length ? { attachments: kept } : {};
+}
+
+/** One file as an annotation keeps it, or undefined: an image or PDF with its base64 bytes, or a
+ *  text file with its text; a name, a type and a size. */
+function attachmentOf(value: unknown): AnnotationAttachment | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { id, kind, name, mimeType, size, data, text } = value as Record<string, unknown>;
+  if (typeof id !== "string" || !id || typeof name !== "string" || !name || typeof mimeType !== "string")
+    return undefined;
+  const bytes = typeof size === "number" && Number.isFinite(size) && size >= 0 ? size : 0;
+  if (kind === "image" || kind === "document") {
+    if (typeof data !== "string" || !data) return undefined;
+    return { id, kind, name, mimeType, size: bytes, data };
+  }
+  if (kind === "text") {
+    if (typeof text !== "string") return undefined;
+    return { id, kind, name, mimeType, size: bytes, text };
+  }
+  return undefined;
 }
 
 function imageOf(value: unknown): { image?: AnnotationImage } {
