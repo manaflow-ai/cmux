@@ -774,6 +774,7 @@ async fn output_until(
 struct GroupKill(Option<i32>);
 
 impl GroupKill {
+    #[cfg(unix)]
     fn kill(&mut self) {
         let group = self.0.take();
         #[cfg(unix)]
@@ -784,6 +785,27 @@ impl GroupKill {
         // Windows has no process groups to signal (agent_login.rs's kill_group does the same).
         #[cfg(not(unix))]
         let _ = group;
+    }
+
+    /// Windows has no process groups to signal: `taskkill /T /F` ends the child and every
+    /// process it started, as SIGKILL to the group does on Unix. Not waited for (this runs on the
+    /// runtime and in a drop): the child's own wait ends once the tree is gone.
+    #[cfg(not(unix))]
+    fn kill(&mut self) {
+        if let Some(pid) = self.0.take() {
+            let taskkill = cmux_process::Command::new("taskkill")
+                .args(["/T", "/F", "/PID", &pid.to_string()])
+                .stdin(cmux_process::Stdio::null())
+                .stdout(cmux_process::Stdio::null())
+                .stderr(cmux_process::Stdio::null())
+                .spawn();
+            match taskkill {
+                Ok(mut taskkill) => {
+                    taskkill.detach("taskkill ends by itself once it has ended the move's tree");
+                }
+                Err(e) => tracing::warn!("could not end the move's process tree (pid {pid}): {e}"),
+            }
+        }
     }
 }
 
