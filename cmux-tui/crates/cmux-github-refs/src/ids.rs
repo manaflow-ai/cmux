@@ -87,7 +87,7 @@ const AGENT_KEYS: &[&str] = &[
     "session",
 ];
 
-/// Words before a `HOST/NAME` or a UUID that name a session (`started cmux34/opus-lane`).
+/// Words before a `HOST/NAME` or a UUID that name a session (`started demo/opus-lane`).
 const LOOSE_KEYS: &[&str] =
     &["started", "spawned", "created", "name", "id", "resumed", "opened", "to"];
 /// The most agent ids the store keeps.
@@ -116,7 +116,7 @@ fn commit_key(sha: &str) -> Option<u32> {
 }
 
 /// An id an agent's tool result may name: a letter or digit first, a digit in it, 6 to 200
-/// characters (`e1719a86-…`, `cmux34/opus-lane`).
+/// characters (`e1719a86-…`, `demo/opus-lane`).
 fn id_shaped(token: &str) -> bool {
     (6..=200).contains(&token.len())
         && token.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())

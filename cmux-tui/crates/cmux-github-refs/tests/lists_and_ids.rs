@@ -178,7 +178,7 @@ fn sessions_a_tool_result_named_are_agents() {
     store.observe(
         Some("c"),
         &utf16(
-            r#"{"session_id": "01a1fb14-b643-72a5-b9e4-2458ebd0c54b", "name": "cmux34/opus-lane"}"#,
+            r#"{"session_id": "01a1fb14-b643-72a5-b9e4-2458ebd0c54b", "name": "demo/opus-lane"}"#,
         ),
     );
     store.observe(
@@ -186,9 +186,9 @@ fn sessions_a_tool_result_named_are_agents() {
         &utf16("open cmux://agent/claude/7d0c33ee-1111-2222-3333-444455556666"),
     );
     assert_eq!(
-        ids(&mut store, "c", "cmux34/opus-lane and 01a1fb14 are done; 7d0c33ee is waiting."),
+        ids(&mut store, "c", "demo/opus-lane and 01a1fb14 are done; 7d0c33ee is waiting."),
         pairs(&[
-            ("cmux34/opus-lane", "agent cmux34/opus-lane"),
+            ("demo/opus-lane", "agent demo/opus-lane"),
             ("01a1fb14", "agent 01a1fb14-b643-72a5-b9e4-2458ebd0c54b"),
             ("7d0c33ee", "agent 7d0c33ee-1111-2222-3333-444455556666"),
         ])
