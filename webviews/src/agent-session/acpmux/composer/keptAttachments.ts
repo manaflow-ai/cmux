@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ComposerAttachment } from "../attachments";
 import { appendAttachments } from "./attachmentIntakeModel";
 import { holdWebSwap } from "../../../pages/shared/webSwap";
@@ -12,6 +12,10 @@ import { holdSwapReveal } from "../../../pages/shared/swapHandoff";
 export type KeptAttachments = {
   read(sessionId: string): Promise<ComposerAttachment[]>;
   write(sessionId: string, attachments: ComposerAttachment[]): Promise<{ held?: unknown } | null | undefined>;
+  /// The chat's chips as this page last read or wrote them, at once; undefined for a chat it has not.
+  /// A switch draws them in its first frame, so the composer never takes them a round trip after the
+  /// chat drew (Leo, 2026-12-08: "sometimes the composer jumps at the bottom when loading between sessions").
+  peek?(sessionId: string): ComposerAttachment[] | undefined;
 };
 
 /// How long the chips rest before they go to the host, so several picks or a paste of four
@@ -64,6 +68,7 @@ export function useKeptAttachments(
   setAttachments: (update: (current: ComposerAttachment[]) => ComposerAttachment[]) => void,
   store: KeptAttachments | undefined,
   carrying: () => boolean,
+  restoring: () => void = () => {},
 ): boolean {
   const [readFor, setReadFor] = useState<string>();
   /// The chips' ids the host holds for the chat as last written, and which of them it has contents for.
@@ -130,7 +135,11 @@ export function useKeptAttachments(
   const sendNow = useRef(send);
   sendNow.current = send;
 
-  useEffect(() => {
+  // Before the switch's first frame paints (a layout effect): the chips this page knows for the chat
+  // show with it, and another chat's never stay under it while the read is out. Before, the old
+  // chat's chips stayed until the read answered, a round trip after the new chat drew, and the
+  // composer then grew or shrank by a tile's height under the person's eyes.
+  useLayoutEffect(() => {
     if (!sessionId || !store) return;
     // The last chat's chips reach the host before this chat's are read.
     flush();
@@ -138,6 +147,17 @@ export function useKeptAttachments(
     // Not read until this read answers: a chat shown again reads its chips again.
     setReadFor(undefined);
     let current = true;
+    restoring();
+    if (!keepHeld && readOne.current) {
+      const known = store.peek?.(sessionId);
+      if (known) written.current = { sessionId, ids: signature(known), stored: new Set(known.map((chip) => chip.id)) };
+      const shownNow = known ?? [];
+      setAttachments((held) =>
+        held.length === shownNow.length && held.every((chip, index) => chip.id === shownNow[index]?.id)
+          ? held
+          : [...shownNow],
+      );
+    }
     void store
       .read(sessionId)
       .catch(() => [])
@@ -152,6 +172,8 @@ export function useKeptAttachments(
         if (unkept) written.current.ids = "\u0000refused";
         const keep = keepHeld || !readOne.current;
         readOne.current = true;
+        // Chips put back from the store are the chat's, not an edit: the field takes their height at once.
+        restoring();
         setAttachments((held) => {
           const others = keep ? held.filter((chip) => !back.some((k) => k.id === chip.id)) : [];
           return back.length || others.length !== held.length ? [...back, ...others] : held;

@@ -183,6 +183,31 @@ function growthFrames(arm: FieldGrowthArm, from: number, to: number, remaining?:
 }
 
 /** The plugin. `external` is true while the field applies a value set from outside it. */
+/// How long a field stays still after its chat's draft is put back (`holdGrowthStill`): the chips' read
+/// and each tile's shape (a picture's header) land within it.
+export const RESTORE_STILL_MS = 600;
+const STILL_ATTRIBUTE = "data-growth-still";
+const stillTimers = new WeakMap<Element, ReturnType<typeof setTimeout>>();
+
+/// The prompt field around `element` changes height at once, as for a value set from outside, for
+/// `ms`: a chat switch puts back that chat's draft and chips, which is not the person's edit. Played
+/// on the tile spring, the chips put back grew the composer over 180 ms after the chat drew, its
+/// top edge sliding up a tile's height (agent-pane-switch-composer-still.test.ts).
+export function holdGrowthStill(element: Element | null | undefined, ms: number = RESTORE_STILL_MS): void {
+  const field = element?.closest(".acpmux-md-field") ?? element?.querySelector(".acpmux-md-field");
+  if (!field) return;
+  field.setAttribute(STILL_ATTRIBUTE, "");
+  const last = stillTimers.get(field);
+  if (last) clearTimeout(last);
+  stillTimers.set(
+    field,
+    setTimeout(() => {
+      stillTimers.delete(field);
+      field.removeAttribute(STILL_ATTRIBUTE);
+    }, ms),
+  );
+}
+
 export function fieldGrowth(external: () => boolean): Plugin {
   return new Plugin({
     view(view: EditorView) {
@@ -390,7 +415,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
         const scale = cssHeight > 0 && to > 0 ? to / cssHeight : 1;
         // Read before the same-end path: an edit after motion went off (or a value set from outside)
         // lands a running growth instead of playing it on.
-        const outside = external();
+        const outside = external() || field.hasAttribute(STILL_ATTRIBUTE);
         const full = arm !== "instant" && motionMode(field.ownerDocument) === "full";
         const moves = full && !outside;
         if (running && moves && Math.abs(to - running.to) < 0.5) {

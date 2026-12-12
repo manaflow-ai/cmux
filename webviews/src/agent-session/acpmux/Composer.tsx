@@ -139,10 +139,12 @@ import {
   onDraftActionsChanged,
 } from "./composerDraft";
 import {
-  RESTORED_CHAT_EVENT,
+  noteStoodInDrawn,
   replacedRestoredDraft,
+  RESTORED_CHAT_EVENT,
   restoredDraft,
   restoredStripSlot,
+  stoodInDrawn,
 } from "./chatSnapshot/restoredDraft";
 import type { MarkdownFieldHandle, MarkdownFieldProps } from "./MarkdownField";
 import { useT } from "./i18n";
@@ -167,6 +169,7 @@ import {
   useSendWhenOriginals,
 } from "./composer/attachmentIntakeModel";
 import { keepElsewhere, type KeptAttachments, useKeptAttachments } from "./composer/keptAttachments";
+import { holdGrowthStill } from "./composer/fieldGrowth";
 import { holdWebSwap, takeWebSwapFocus, WEB_SWAP_FOCUS, WEB_SWAP_KEPT_TEXT } from "../../pages/shared/webSwap";
 import { usePasteAnywhere } from "./composer/pasteAnywhere";
 import { markPastes, unmarkPastes } from "./composer/pasteMarks";
@@ -941,11 +944,21 @@ function ComposerFrame({
   // (chatSnapshot/restoredDraft.ts) stands in until acpmux answers, so the composer is full size from
   // the first frame. Text and caret live outside React state (composer/promptRef.current.ts): a key
   // renders only when what is drawn from the text changes (`facts`, below).
-  const [promptText] = useState(
-    () => new PromptText(draft ?? readPersistedDraft(sessionId) ?? restoredDraft(sessionId) ?? ""),
-  );
+  const [seed] = useState(() => {
+    const own = draft ?? readPersistedDraft(sessionId);
+    const stoodIn = own === undefined ? restoredDraft(sessionId) : undefined;
+    return {
+      text: own ?? stoodIn ?? "",
+      stoodIn: stoodIn === undefined ? undefined : { session: sessionId, text: stoodIn },
+    };
+  });
+  const [promptText] = useState(() => new PromptText(seed.text));
   /// The same store for handlers and effects, as a ref so hooks reading the text needn't list it.
   const promptRef = useRef(promptText);
+  // The stood-in prompt it drew counts as acpmux's draft last seen (restoredDraft.ts `noteStoodInDrawn`).
+  useEffect(() => {
+    if (seed.stoodIn) noteStoodInDrawn(seed.stoodIn.session, seed.stoodIn.text);
+  }, [seed]);
   /// Each write from here (not the field's typing) renders once, so the requested caret
   /// (`pendingCaret`) applies after the field takes the text.
   const writeText = (value: string, at: number) => {
@@ -1314,16 +1327,24 @@ function ComposerFrame({
     const edited = editedBeforeHydration.current || history.edited;
     editedBeforeHydration.current = false;
     // The held prompt is the relaunch copy's (chatSnapshot/restoredDraft.ts), acpmux's draft as last seen, not text to merge: untouched, acpmux's draft replaces it; typed on while acpmux still holds that draft, typed text stays. Merging would double an untouched copy.
-    const stoodIn = restoredDraft(session);
+    const stoodIn = stoodInDrawn(session);
     replacedRestoredDraft(session);
-    const onCopy = stoodIn !== undefined && (edited ? (saved ?? "") === stoodIn : currentText === stoodIn);
-    const next = hydratedDraft({
-      current: currentText,
-      restored: saved,
-      ...history,
-      read: history.read || onCopy,
-      edited,
-    });
+    // Compared as words: the chat's kept chips, placed in the text as it showed (keptAttachments.ts), are
+    // not typing. Compared with them, the stood-in prompt counted as typed on and the read merged it
+    // with itself, the draft twice (agent-pane-switch-composer-still.test.ts).
+    const words = (text: string) => withoutInlineTokens(text).trim();
+    const onCopy =
+      stoodIn !== undefined && (edited ? (saved ?? "") === stoodIn : words(currentText) === words(stoodIn));
+    const asShown = onCopy && !edited && words(currentText) === words(saved ?? "");
+    const next = asShown
+      ? { text: currentText, shown: false, write: false }
+      : hydratedDraft({
+          current: currentText,
+          restored: saved,
+          ...history,
+          read: history.read || onCopy,
+          edited,
+        });
     if (next.shown) {
       // Its own write (below) or none: the text effect doesn't rewrite it.
       restoringSession.current = next.text !== promptRef.current.text;
@@ -1682,11 +1703,13 @@ function ComposerFrame({
     // remount cache is empty, else this effect could clear it before the editor initializes.
     // A chat's own saved draft wins: carried text only fills a session with none (a switch's new
     // session). Merge only before the page read this chat's draft; after, typed text wins.
+    const stoodIn = typedBefore.trim() || restored || carried || draft ? undefined : restoredDraft(sessionId);
+    noteStoodInDrawn(sessionId, stoodIn);
     const initial = typedBefore.trim()
       ? draftWasRead(sessionId)
         ? typedBefore
         : mergedDraft(typedBefore, restored || draft)
-      : restored || carried || draft || restoredDraft(sessionId) || "";
+      : restored || carried || draft || stoodIn || "";
     // Not yet acpmux's: the durable read merges it with acpmux's draft and writes the result.
     if (typedBefore.trim()) {
       editedBeforeHydration.current = true;
@@ -1705,7 +1728,32 @@ function ComposerFrame({
     setAttachments,
     keptAttachments,
     () => !suppressedAttachmentCarry.current && carryPrompt.current,
+    // Another chat's draft and chips coming in are not an edit: the field takes their height at once.
+    () => holdGrowthStill(field.current?.element()),
   );
+  // The chat's draft counts as settled (`onDraftSettled`, which the pane waits on before it draws the
+  // chat) once its text and its kept chips are both in: the chips' read answered after the text's,
+  // and the composer grew by a tile's height after the chat drew (Leo, 2026-12-08: "sometimes the
+  // composer jumps at the bottom when loading between sessions"; agent-pane-switch-composer-still.test.ts).
+  const textSettledFor = useRef<string | undefined>(undefined);
+  const settledFor = useRef<string | undefined>(undefined);
+  const keptReadFor = keptRead ? sessionId : undefined;
+  const tellSettled = useRef<() => void>(() => {});
+  useInsertionEffect(() => {
+    tellSettled.current = () => {
+      const chat = textSettledFor.current;
+      if (!chat || chat !== sessionId || keptReadFor !== chat || settledFor.current === chat) return;
+      settledFor.current = chat;
+      onDraftSettled?.(chat);
+    };
+  });
+  const draftTextSettled = (chat: string) => {
+    textSettledFor.current = chat;
+    // Told again for a later read of the same chat (a reconnect), as before.
+    if (settledFor.current === chat) settledFor.current = undefined;
+    tellSettled.current();
+  };
+  useEffect(() => tellSettled.current(), [keptReadFor, sessionId]);
   // Read later by the stash and the handle, from the committed render (a write during render
   // keeps the composer out of the React Compiler).
   useInsertionEffect(() => {
@@ -1766,7 +1814,7 @@ function ComposerFrame({
         if (request !== generation.n) return;
         // Settled once acpmux answered, or the page asked and it could not say (no drafts support, a
         // dropped read); not while no client can ask yet.
-        if (sessionId && (state || readsDurableDrafts())) onDraftSettled?.(sessionId);
+        if (sessionId && (state || readsDurableDrafts())) draftTextSettled(sessionId);
         // No answer from acpmux (action map missing, connection failed or dropped): its draft is
         // unknown, so the chat is not hydrated. Typed text stays in the remount cache and goes only
         // after a read answered and merged (the next action map version reruns this).
@@ -1797,6 +1845,7 @@ function ComposerFrame({
       const shown = restoredDraft(sessionId);
       if (!shown || (field.current?.value() ?? promptRef.current.text).trim()) return;
       notTyped();
+      noteStoodInDrawn(sessionId, shown);
       if (field.current && field.current.value() !== shown) field.current.reset(shown);
       writeText(shown, shown.length);
       pendingCaret.current = shown.length;

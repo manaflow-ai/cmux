@@ -25,20 +25,69 @@ export const SNAPSHOT_DRAFT_MAX_CHARS = 64 * 1024;
 /// Chats whose stood-in prompt an acpmux read replaced: never drawn again on this page.
 const replaced = new Set<string>();
 
-/// The prompt the host served for chat `sessionId`, or undefined: none served, another chat's, an
-/// empty prompt, or one an acpmux read of this page already answered for.
+/// Drafts of chats this page never read, read while a switch to them loads (pane/paneSnapshot.ts
+/// `chat.select`), as acpmux's draft last seen. A switch draws the chat once its rows are in, and the
+/// composer's own read goes only then: the composer drew the chat with an empty prompt and grew to its
+/// draft a round trip later (Leo, 2026-12-08: "sometimes the composer jumps at the bottom when loading
+/// between sessions"; agent-pane-switch-composer-still.test.ts). Held as the copy's prompt is: the
+/// composer's read replaces it untouched, and typing on it is never merged twice.
+const ahead = new Map<string, string>();
+/// Chats whose draft read ahead is kept at once; a switch takes one.
+const AHEAD_KEPT = 16;
+
+/// Stood-in prompts a composer of this page drew, by chat, until an acpmux read of that chat answers:
+/// only these count as acpmux's draft last seen. A draft read ahead that lands after the composer drew
+/// the chat empty stood in nothing, so text typed then is merged, never written over acpmux's draft;
+/// kept here, not in the composer, so a remount while the chat loads still knows what it drew
+/// (cmux#77990 reviews at 4ab70776 and baefcce4).
+const drawn = new Map<string, string>();
+
+/// A composer drew `text`, chat `sessionId`'s stood-in prompt (`restoredDraft`).
+export function noteStoodInDrawn(sessionId: string | undefined, text: string | undefined): void {
+  if (sessionId && text && !replaced.has(sessionId)) drawn.set(sessionId, text);
+}
+
+/// The stood-in prompt a composer of this page drew for chat `sessionId`, if no read answered since.
+export function stoodInDrawn(sessionId: string | undefined): string | undefined {
+  return sessionId ? drawn.get(sessionId) : undefined;
+}
+
+/// Notes chat `sessionId`'s draft read ahead of a switch to it.
+export function noteDraftAhead(sessionId: string, draft: string | undefined): void {
+  ahead.delete(sessionId);
+  if (replaced.has(sessionId) || !draft?.trim()) return;
+  ahead.set(sessionId, draft);
+  for (const oldest of ahead.keys()) {
+    if (ahead.size <= AHEAD_KEPT) break;
+    ahead.delete(oldest);
+  }
+}
+
+/// The prompt the host served for chat `sessionId`, or its draft read ahead of a switch
+/// (`noteDraftAhead`), or undefined: none served or read, another chat's, an empty prompt, or one an
+/// acpmux read of this page already answered for.
 export function restoredDraft(sessionId: string | undefined): string | undefined {
   if (!sessionId || replaced.has(sessionId) || typeof window === "undefined") return undefined;
   const globals = window as unknown as Record<string, unknown>;
-  if (globals[RESTORED_CHAT] !== sessionId) return undefined;
-  const draft = globals[RESTORED_DRAFT];
-  return typeof draft === "string" && draft.trim() ? draft : undefined;
+  if (globals[RESTORED_CHAT] === sessionId) {
+    const draft = globals[RESTORED_DRAFT];
+    if (typeof draft === "string" && draft.trim()) return draft;
+  }
+  return ahead.get(sessionId);
 }
 
 /// An acpmux read of `sessionId`'s draft answered: from here the prompt is acpmux's, and a composer
 /// that mounts again on this page never draws the copy's.
 export function replacedRestoredDraft(sessionId: string | undefined): void {
-  if (sessionId) replaced.add(sessionId);
+  if (!sessionId) return;
+  replaced.add(sessionId);
+  ahead.delete(sessionId);
+  drawn.delete(sessionId);
+}
+
+/// Whether this page's composer read chat `sessionId`'s draft from acpmux (a draft read ahead is moot).
+export function draftReadHere(sessionId: string): boolean {
+  return replaced.has(sessionId);
 }
 
 /// The draft the copy (or miss) being written carries: the composer's text, or none when it is
@@ -73,4 +122,6 @@ export function restoredStripSlot(sessionId: string | undefined, doc?: Document)
 export function resetRestoredDraftsForTests(): void {
   replaced.clear();
   copySlots.clear();
+  ahead.clear();
+  drawn.clear();
 }

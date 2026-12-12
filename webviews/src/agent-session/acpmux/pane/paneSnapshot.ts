@@ -45,10 +45,13 @@ import {
 import { setBookmarkTransport } from "../threadMinimap/bookmarks";
 import { setSavedPromptsTransport } from "../savedPrompts";
 import { setStashTab, setStashTransport } from "../composer/draftStash";
+import { draftReadHere, noteDraftAhead } from "../chatSnapshot/restoredDraft";
+import { keptAttachments } from "./draftHost";
 import {
   composerDraft,
   DRAFT_SETTLE_MS,
   notifyDraftActionsChanged,
+  readDurableDraftState,
   settleDraftWithin,
   writePersistedDraft,
 } from "../composerDraft";
@@ -2364,6 +2367,18 @@ export function paneSnapshotEffect({
           return selected;
         },
         "chat.select": async ({ sessionId }) => {
+          // The chat's draft and kept chips are read while its rows load, so the composer draws them
+          // in the switch's first frame (restoredDraft.ts `noteDraftAhead`, keptAttachments.ts `peek`),
+          // not a round trip after the chat drew. Only for a chat this page has not read yet.
+          const chat = String(sessionId);
+          if (chat && !draftReadHere(chat)) {
+            void readDurableDraftState(chat)
+              .then((state) => {
+                if (state) noteDraftAhead(chat, state.draft);
+              })
+              .catch(() => undefined);
+            void keptAttachments.read(chat).catch(() => undefined);
+          }
           newTabStartGeneration.current += 1;
           harnessSwitch.cancel();
           const leaving = newChatLeftover.current();
