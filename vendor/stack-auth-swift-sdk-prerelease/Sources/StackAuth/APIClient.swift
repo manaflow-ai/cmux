@@ -2,6 +2,9 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+#if canImport(os)
+import os
+#endif
 
 /// Character set for form-urlencoded values.
 /// Only unreserved characters (RFC 3986) are allowed; everything else must be percent-encoded.
@@ -439,6 +442,31 @@ actor APIClient {
         return true
     }
 
+    /// What a refresh rejection says, for the log: the status and the server's machine-readable reason
+    /// (Stack's `code`, else an OAuth `error` identifier such as `invalid_grant`). Never the body's free
+    /// text and never a token: only an identifier of up to 64 characters is kept.
+    static func refreshRejectionSummary(statusCode: Int, body: Data) -> String {
+        let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+        let identifier = { (value: Any?) -> String? in
+            guard let text = value as? String, !text.isEmpty, text.count <= 64,
+                  text.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || $0 == "_" })
+            else { return nil }
+            return text
+        }
+        let reason = identifier(json?["code"]) ?? identifier(json?["error"]) ?? "no reason given"
+        return "HTTP \(statusCode), \(reason)"
+    }
+
+    private static func logRefreshRejection(_ summary: String) {
+        #if canImport(os)
+        refreshLog.error("the server refused the stored refresh token (\(summary, privacy: .public)); the stored session is cleared")
+        #endif
+    }
+
+    #if canImport(os)
+    private static let refreshLog = Logger(subsystem: "ai.manaflow.cmux", category: "auth")
+    #endif
+
     /// Performs the actual token refresh request, classifying the result so the
     /// caller can preserve tokens on transient failures and clear them only on a
     /// genuine server rejection.
@@ -487,6 +515,11 @@ actor APIClient {
             // user out for good. Everything else (5xx, 429, redirects,
             // unexpected) is treated as transient.
             if Self.refreshRejectionRevokesSession(statusCode: httpResponse.statusCode, body: data) {
+                // The one place a stored session is deleted for the server's sake: say so, with the
+                // server's reason, so a launch that then finds no tokens is told apart from a store
+                // that read empty (Leo's NIGHTLY came back from an update signed out, 2026-11-30,
+                // and the log could not say which).
+                Self.logRefreshRejection(Self.refreshRejectionSummary(statusCode: httpResponse.statusCode, body: data))
                 return .definitivelyRejected
             }
             if httpResponse.statusCode == 400 || httpResponse.statusCode == 401 {

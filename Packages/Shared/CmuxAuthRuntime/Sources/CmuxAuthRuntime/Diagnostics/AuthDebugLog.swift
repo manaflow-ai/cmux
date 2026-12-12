@@ -28,6 +28,13 @@ public struct AuthDebugLog: Sendable {
         #endif
     }
 
+    /// Log one redacted line at the default level, which the unified log keeps on disk (``log(_:)``
+    /// keeps only errors there): for the few events that explain a sign-out after the fact, such as a
+    /// store that read empty or was cleared.
+    public func notice(_ message: String) {
+        Self.logger.notice("\(Self.redacted(message), privacy: .public)")
+    }
+
     private static let logger = Logger(subsystem: "com.cmuxterm.app", category: "auth")
 
     #if DEBUG && os(macOS)

@@ -173,6 +173,16 @@ actor FailingReadsTokenStoreAuthClient: AuthClient {
         #expect(coordinator.lastSignOutReason == "launch restore found no stored tokens in readable storage")
     }
 
+    /// 2026-11-30: an update's launch found no stored tokens and the log could not say which store read
+    /// empty. Each account's "not found" is logged once per store, not on every signed-out read.
+    @Test func aStoreLogsEachAccountsNotFoundOnce() {
+        var logged: Set<String> = []
+        #expect(KeychainStackTokenStore.firstNotFound(of: "cmux-auth-access-token", logged: &logged))
+        #expect(KeychainStackTokenStore.firstNotFound(of: "cmux-auth-refresh-token", logged: &logged))
+        #expect(!KeychainStackTokenStore.firstNotFound(of: "cmux-auth-access-token", logged: &logged))
+        #expect(!KeychainStackTokenStore.firstNotFound(of: "cmux-auth-refresh-token", logged: &logged))
+    }
+
     /// Only "not readable right now" counts as a failed read. A refusal that
     /// repeats on every read (`errSecMissingEntitlement` -34018 on an ad-hoc
     /// build) or "not found" (-25300) must not, or a dead session would stay
