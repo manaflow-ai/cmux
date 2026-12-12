@@ -69,7 +69,8 @@ final class BillingHiddenUITests: XCTestCase {
             let deadline = Date().addingTimeInterval(60)
             while !tabBar.exists, Date() < deadline {
                 if let surface = anyPlanSurface(app) { met.append(surface); shot("onboarding-met-plans", look); break }
-                if !app.buttons["setup.intro.continue"].exists && !app.scrollViews["setup.teams.choose"].exists
+                if !app.buttons["setup.hello.continue"].exists && !app.buttons["setup.intro.continue"].exists
+                    && !app.scrollViews["setup.teams.choose"].exists
                     && !app.buttons["setup.pair-mac.cta"].exists && !app.buttons["Not now"].exists {
                     _ = tabBar.waitForExistence(timeout: 1)
                     continue

@@ -78,7 +78,7 @@ final class SignInHandoffUITests: XCTestCase {
         pause(0.8)
         mark("\(name): the code's last character")
         field.typeText("2")
-        let arrived = setupDone ? app.tabBars.firstMatch : app.buttons["setup.intro.continue"]
+        let arrived = setupDone ? app.tabBars.firstMatch : app.buttons["setup.hello.continue"]
         let meter = meterRun(app, name)
         XCTAssertTrue(arrived.waitForExistence(timeout: 10), "\(name): signed in, \(setupDone ? "Home" : "setup")\n\(app.debugDescription)")
         XCTAssertFalse(checkEmail.exists, "\(name): the code step is gone once \(setupDone ? "Home" : "setup") is there")
@@ -98,7 +98,7 @@ final class SignInHandoffUITests: XCTestCase {
         pause(3.5)  // the welcome's intro settles
         mark("\(name): Continue with Google")
         google.tap()
-        let arrived = setupDone ? app.tabBars.firstMatch : app.buttons["setup.intro.continue"]
+        let arrived = setupDone ? app.tabBars.firstMatch : app.buttons["setup.hello.continue"]
         let meter = meterRun(app, name)
         XCTAssertTrue(arrived.waitForExistence(timeout: 10), "\(name): signed in\n\(app.debugDescription)")
         XCTAssertFalse(google.exists, "\(name): Welcome is gone once the next screen is there")

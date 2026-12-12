@@ -204,7 +204,7 @@ private struct CursorRhythm: Sendable {
 /// ramp that runs strictly left to right. The launch screen's `LaunchMark` is
 /// that layer's pixels (`scripts/generate-launch-mark.swift`); the welcome
 /// lands on the same image, so the two never differ.
-private enum Chevron {
+enum Chevron {
     /// Width over height.
     static let aspect: CGFloat = 0.7186
     /// The tip's height (the middle, to a pixel).

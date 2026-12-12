@@ -99,7 +99,11 @@ final class FirstUserJourneyUITests: XCTestCase {
         var seen: [String] = []
         for _ in 0..<10 {
             if app.tabBars.firstMatch.exists { break }
-            if app.buttons["setup.intro.continue"].exists {
+            if app.buttons["setup.hello.continue"].exists, app.buttons["setup.hello.continue"].isHittable {
+                seen.append("hello")
+                app.leaveHello()
+                _ = app.buttons["setup.hello.continue"].waitForNonExistence(timeout: 5)
+            } else if app.buttons["setup.intro.continue"].exists {
                 seen.append("intro")
                 judge(cell, where: "onboarding/intro", step: "how cmux works page", app: app)
                 app.leaveIntro()
@@ -133,7 +137,7 @@ final class FirstUserJourneyUITests: XCTestCase {
                 // teams load, and waiting on the page alone would spend a pass.
                 _ = waitForAny([app.tabBars.firstMatch, app.buttons["Manaflow"],
                                 app.buttons["setup.pair-mac.cta"], app.buttons["Not now"],
-                                app.buttons["setup.intro.continue"]], timeout: 10)
+                                app.buttons["setup.intro.continue"], app.buttons["setup.hello.continue"]], timeout: 10)
             }
             stepCount += 1
         }
@@ -145,7 +149,7 @@ final class FirstUserJourneyUITests: XCTestCase {
         app.terminate()
         walk(cell, where: "onboarding", reach: {
             let app = self.launch(setupComplete: false)
-            _ = self.waitForAny([app.buttons["setup.intro.continue"], app.scrollViews["setup.teams.choose"],
+            _ = self.waitForAny([app.buttons["setup.hello.continue"], app.buttons["setup.intro.continue"], app.scrollViews["setup.teams.choose"],
                                  app.buttons["setup.pair-mac.cta"]], timeout: 20)
             return app
         }, skip: ["setup.sign-out", "Sign out", "Sign Out"])

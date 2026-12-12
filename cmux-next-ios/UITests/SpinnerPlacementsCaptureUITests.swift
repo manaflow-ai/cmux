@@ -238,7 +238,8 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
         // Setup.swift:385, setup's team step (skeleton rows) while the teams load.
         Place(id: "setup-teams-loading", args: ["-cmux-mobile-no-restore", "-cmuxMobile.setupComplete", "NO"],
               env: ["CMUX_MOBILE_MOCK_AUTH": "1", "CMUX_MOBILE_MOCK_TEAMS_DELAY": "120"], signedIn: false, settle: 3, hold: 3) { app in
-            steps([{ tap(app.buttons["setup.intro.skip"], "intro Skip") }, { wait(any(app, "setup.teams.loading"), "teams loading") }])
+            steps([{ tap(app.buttons["setup.hello.continue"], "greeting Get started") },
+                   { tap(app.buttons["setup.intro.skip"], "intro Skip") }, { wait(any(app, "setup.teams.loading"), "teams loading") }])
         },
         // PairCodeScanner.swift:58, the pairing scanner asking for the camera.
         Place(id: "pair-scanner", args: ["-cmux-mobile-settings-page", "devices"], settle: 2, hold: 3) { app in
