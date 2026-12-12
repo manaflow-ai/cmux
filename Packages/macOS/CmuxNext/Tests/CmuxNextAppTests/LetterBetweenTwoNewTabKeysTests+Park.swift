@@ -42,7 +42,7 @@ extension LetterBetweenTwoNewTabKeysTests {
             _ = try scene.newTab()
             let atTheKey = Self.parkedTyping(scene.services)
 
-            clock.now += .seconds(2)
+            clock.now += scene.router.parkedTyping.park.limit
             page1.receive(true)
             await LargeSessionWindowFixture.drainMain()
 
@@ -185,7 +185,7 @@ extension LetterBetweenTwoNewTabKeysTests {
 
             // The page of the first new tab does not report. The limit passes on the park's clock. The row does not
             // read `debug.focus` from here to the key: that read drops a text that is too old.
-            clock.now += .seconds(2)
+            clock.now += scene.router.parkedTyping.park.limit
             // The person goes back to the first new tab: the pane shows its page again.
             let tab = try #require(scene.pane.orderedIDs.first { $0.rawValue == tab1 }, "setup: the first new tab is not in the strip")
             scene.pane.select(tab)
