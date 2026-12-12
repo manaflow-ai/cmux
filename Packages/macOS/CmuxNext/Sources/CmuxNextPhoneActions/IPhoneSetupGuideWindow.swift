@@ -2,6 +2,7 @@ public import AppKit
 public import CmuxNextActions
 import CmuxNextCompat
 public import CmuxNextPhone
+public import CmuxNextSettings
 
 /// Set Up iPhone Use (`phone.setupGuide`, plans/cmux-next/iphone-use.md): one small window with the guide
 /// (``IPhoneSetupGuideView``) for one real iPhone, opened from the phone tab's link, Settings > Computer Use >
@@ -149,15 +150,30 @@ public final class IPhoneSetupGuideWindow: NSObject, NSWindowDelegate {
     static let mirroringApp = URL(fileURLWithPath: "/System/Applications/iPhone Mirroring.app")
 }
 
-/// Binds `phone.setupGuide`: shows the guide for `device` (or the first real iPhone).
+/// Binds `phone.setupGuide` (shows the guide for `device`, or the first real iPhone) and keeps the real-phone drivers
+/// on the person's `iphoneUse.driver`. The guide window lives as long as the registry's handler.
 @MainActor
 public struct IPhoneSetupGuideActions {
     public init() {}
-    public static func bind(into registry: ActionRegistry, window: @escaping @MainActor () -> IPhoneSetupGuideWindow?) {
+    public static func wire(into registry: ActionRegistry, phones: PhoneService, settings: @escaping @MainActor () -> SettingsController?) {
+        let guide = IPhoneSetupGuideWindow(phones: phones, host: .init(
+            setDriver: { setting in
+                try await settings()?.setSetting(at: IPhoneUseSettings.driverPath, to: CmuxNextSettings.JSONValue.string(setting.rawValue), by: .user)
+            },
+            setUpComputerUse: { [weak registry] in
+                _ = registry?.perform("palette.computerUse.setup", invocation: ActionInvocation(origin: .user))
+            }))
         registry.bindEffect("phone.setupGuide", effect: { invocation in
             let device = invocation["device"]?.stringValue.flatMap(PhoneDeviceID.init)
-            window()?.show(device, key: invocation.origin == .user)
+            guide.show(device, key: invocation.origin == .user)
             return .done
         })
+        phones.openSetupGuide = { id in guide.show(id, key: true) }
+        // task-owner: the app's life; the drivers read the person's choice on every call.
+        Task {
+            for await raw in ObservationStream({ settings()?.snapshot.iphoneUse.driver.rawValue ?? "auto" }) {
+                phones.drivers.setting = IPhoneDriverSetting(rawValue: raw) ?? .auto
+            }
+        }
     }
 }

@@ -1,9 +1,7 @@
 import AppKit
 import CmuxNextActions
-import CmuxNextCompat
 import CmuxNextPhone
 import CmuxNextPhoneActions
-import CmuxNextSettings
 
 /// The phone actions (PhoneActionCatalog): palette, `cmux phone ...` and the
 /// `app_phone_*` MCP tools all run these, over the one ``PhoneService``.
@@ -15,9 +13,8 @@ enum PhoneHandlers {
         let page = PhonePageTab(phones: services.phones)
         services.pages.register(page) // at launch, so a restored tab finds it
         services.phones.feedbackSink = services.phoneFeedback
-        IPhoneUseActions.wire(services.phones, mode: { [weak services] in
-            CmuxNextPhone.IPhoneUseMode(rawValue: services?.settings?.snapshot.iphoneUse.mode.rawValue ?? "") ?? .approvedPhones
-        }, activityChanged: { [weak services] in services?.menuBarExtra.iPhoneUseChanged() })
+        IPhoneUseActions.wire(services.phones, mode: { [weak services] in CmuxNextPhone.IPhoneUseMode(rawValue: services?.settings?.snapshot.iphoneUse.mode.rawValue ?? "") ?? .approvedPhones },
+                              activityChanged: { [weak services] in services?.menuBarExtra.iPhoneUseChanged() })
         IPhoneDriverWiring.register(services.phones, bluetooth: { [remote = services.cmuxRemote] in try await remote.iphoneBluetooth($0) },
                                     mirroring: { [remote = services.cmuxRemote] in try await remote.iphoneMirroring($0) })
 
@@ -130,28 +127,7 @@ enum PhoneHandlers {
             try await phones.send(.pasteboard(invocation["text"]?.stringValue ?? ""), to: try await device(invocation, phones).id)
         }
         IPhoneUseActions.bind(into: registry, phones: { services.phones }, personBacksPage: { [weak services] in services?.personInput.backsNow ?? false })
-        bindSetupGuide(into: registry, services: services)
-    }
-
-    /// Set Up iPhone Use (`phone.setupGuide`) and the driver setting (`iphoneUse.driver`) the real-phone drivers
-    /// follow. The guide window lives as long as the registry's handler.
-    private static func bindSetupGuide(into registry: ActionRegistry, services: AppServices) {
-        let phones = services.phones
-        let guide = IPhoneSetupGuideWindow(phones: phones, host: .init(
-            setDriver: { [weak services] setting in
-                try await services?.settings?.setSetting(at: IPhoneUseSettings.driverPath, to: CmuxNextSettings.JSONValue.string(setting.rawValue), by: .user)
-            },
-            setUpComputerUse: { [weak registry] in
-                _ = registry?.perform("palette.computerUse.setup", invocation: ActionInvocation(origin: .user))
-            }))
-        IPhoneSetupGuideActions.bind(into: registry, window: { guide })
-        phones.openSetupGuide = { id in guide.show(id, key: true) }
-        // task-owner: the app's life; the drivers read the person's choice on every call.
-        Task { [weak services] in
-            for await raw in ObservationStream({ services?.settings?.snapshot.iphoneUse.driver.rawValue ?? "auto" }) {
-                phones.drivers.setting = IPhoneDriverSetting(rawValue: raw) ?? .auto
-            }
-        }
+        IPhoneSetupGuideActions.wire(into: registry, phones: services.phones, settings: { [weak services] in services?.settings })
     }
 
     /// The phone tab's keyboard shortcuts (`simulatorFocused`, published while a phone tab has the

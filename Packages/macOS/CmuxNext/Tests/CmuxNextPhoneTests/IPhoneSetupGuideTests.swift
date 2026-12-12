@@ -86,7 +86,7 @@ import Testing
         #expect(try section(guide, .xctest).state == .active)
         #expect(try section(guide, .bluetooth).state == .ready)
         #expect(try section(guide, .mirroring).state == .ready)
-        #expect(guide.sections.allSatisfy(\.isReady))
+        #expect(guide.sections.allSatisfy { $0.isReady })
     }
 
     @Test func aChosenDriverIsInUseOnlyWhenItIsReady() throws {
