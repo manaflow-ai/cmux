@@ -912,7 +912,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `experiments.threadMinimapRestReveal` | boolean | `false` |  | Prompt Rail Waits for a Resting Pointer. In narrow chats the prompt rail opens only when the pointer rests on the edge, never while you select text. |
 | `experiments.terminalHistory` | boolean | `false` |  | Terminal Agent History. Claude Code and Codex terminals get a button that opens their earlier history as a read-only chat. |
 | `experiments.attachmentTypeIcons` | boolean | `false` |  | Attachment Type Icons. While an attachment loads, its chip shows a file or image icon instead of the loading mark. |
-| `experiments.quietConnect` | boolean | `false` |  | Quiet Connections. Hide Resuming… and connection waits that end within 10 seconds. |
+| `experiments.quietConnect` | boolean | `true` |  | Quiet Connections. Hide Resuming… and connection waits that end within 10 seconds. |
 | `experiments.forum` | boolean | `false` |  | Forum. Read and answer your team's forum in the app: threads from people and their agents, with search and a reply box. |
 | `experiments.feed` | boolean | `false` |  | Feed. Read every update in one feed: agents that finished or wait on you, approvals, pull requests, CI and notifications, newest first. |
 | `experiments.foldSummaryCounts` | boolean | `false` |  | Fold Summary Counts. A finished turn's Worked for line also says what it hides, such as ran 4 commands, edited 2 files. |
