@@ -59,13 +59,31 @@ class HelpersMatchBuildScripts(unittest.TestCase):
 
 class HelperExecution(unittest.TestCase):
     def test_runs_each_helper_and_returns_success(self) -> None:
-        with mock.patch.object(npb.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
+        calls = []
+
+        def run(helper, root):
+            calls.append((helper["name"], root))
+            return helper["name"], 0, 0.0
+
+        with mock.patch.object(npb, "_run_helper", side_effect=run):
             self.assertEqual(npb.run_helpers(Path("/tmp/nightly-pr-build-test")), 0)
-        self.assertEqual(run.call_count, len(npb.HELPERS))
         self.assertEqual(
-            {call.kwargs["cwd"] for call in run.call_args_list},
-            {Path("/tmp/nightly-pr-build-test") / helper["dir"] for helper in npb.HELPERS},
+            calls,
+            [(helper["name"], Path("/tmp/nightly-pr-build-test")) for helper in npb.HELPER_RECIPES],
         )
+
+    def test_runs_remaining_helpers_after_a_failure(self) -> None:
+        statuses = {helper["name"]: 0 for helper in npb.HELPER_RECIPES}
+        statuses[npb.HELPER_RECIPES[0]["name"]] = 1
+        calls = []
+
+        def run(helper, root):
+            calls.append(helper["name"])
+            return helper["name"], statuses[helper["name"]], 0.0
+
+        with mock.patch.object(npb, "_run_helper", side_effect=run):
+            self.assertEqual(npb.run_helpers(Path("/tmp/nightly-pr-build-test")), 1)
+        self.assertEqual(calls, [helper["name"] for helper in npb.HELPER_RECIPES])
 
 
 class Route(unittest.TestCase):
