@@ -872,10 +872,17 @@ if ! awk '
   job == "report" && /report-nightly-failure\.cjs/ { saw_report_label=1 }
   # The result of publish-nightly, carried by published-build (another run on nightly-next).
   job == "close" && /needs\.published-build\.outputs\.publish_result == .success./ { saw_close_gate=1 }
+  # #80787 moved the close into the reusable nightly-close-failure-issue.yml, checked below.
   job == "close" && /state: .closed./ { saw_close=1 }
+  job == "close" && /uses: \.\/\.github\/workflows\/nightly-close-failure-issue\.yml/ { saw_close=1 }
   END { exit !(saw_report_gate && saw_report_perm && saw_report_label && saw_close_gate && saw_close) }
 ' "$WORKFLOW_FILE"; then
   echo "FAIL: a failing main nightly must open a nightly-failure issue and a successful publish must close it"
+  exit 1
+fi
+
+if ! grep -Fq "state: 'closed'" "$ROOT_DIR/.github/workflows/nightly-close-failure-issue.yml"; then
+  echo "FAIL: the reusable nightly-failure close workflow must close the issue"
   exit 1
 fi
 
