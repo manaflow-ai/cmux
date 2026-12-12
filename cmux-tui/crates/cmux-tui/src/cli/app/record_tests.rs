@@ -119,3 +119,13 @@ fn the_summary_names_masks_and_skips() {
     );
     assert!(text.contains('2'), "{text}");
 }
+
+#[test]
+fn a_side_copy_recording_says_nothing_was_masked() {
+    let messages = &crate::localization::catalog().app_control.record;
+    let report = json!({"frames": 3, "seconds": 1, "fps": 3, "asked_fps": 3, "path": "/x",
+                        "masked_areas": [], "unmasked": "side-copy", "dropped": 0, "failed": 0});
+    let text = human(&report, messages);
+    assert!(text.contains(messages.unmasked), "{text}");
+    assert!(!text.contains("Masked in grey"), "{text}");
+}
