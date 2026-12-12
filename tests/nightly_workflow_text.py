@@ -15,7 +15,7 @@ A github-script step can move the same way: its `script:` becomes
 holds the inline script verbatim inside `module.exports = async ({...}) => {` ... `};`.
 """
 from __future__ import annotations
-# guard-inputs: scripts/ci/nightly-steps/ .github/scripts/nightly/ .github/workflows/nightly.yml
+# guard-inputs: scripts/ci/nightly-steps/ scripts/nightly/ .github/scripts/nightly/ .github/workflows/nightly.yml
 
 from pathlib import Path
 import re

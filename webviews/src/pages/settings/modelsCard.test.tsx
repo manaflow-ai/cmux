@@ -348,11 +348,12 @@ test("the picker groups subscriptions and all key providers, and filters by name
   expect(choice("openrouter").closest("[data-models-group]")?.getAttribute("aria-label")).toBe("API keys");
   expect(choice("opencode-go").closest("[data-models-group]")?.getAttribute("aria-label")).toBe("Plans");
   expect(choice("chatgpt").closest("[data-models-group]")?.getAttribute("aria-label")).toBe("Plans");
-  // API keys and gateways are one grid, every key shown, the common ones first.
+  // Related plans and keys occupy the same rows of one scroller.
   const keys = [...catalog().querySelectorAll('[data-models-group="keys"] [data-models-choice]')].map((row) =>
     row.getAttribute("data-models-choice"),
   );
-  expect(keys.slice(0, 6)).toEqual(["anthropic", "openai", "google", "xai", "openrouter", "deepseek"]);
+  expect(keys.filter((_, index) => index % 2 === 0).slice(0, 4)).toEqual(["openai", "anthropic", "google", "xai"]);
+  expect(new Set(keys).size).toBe(keys.length);
   expect(keys).toContain("bedrock");
   expect(choice("bedrock").closest("[data-models-group]")?.getAttribute("aria-label")).toBe("API keys");
   const search = document.activeElement as HTMLInputElement;
@@ -699,11 +700,12 @@ test("an owner sees no team connections section", async () => {
   expect(card(rendered).textContent).not.toContain("No organization connections yet.");
 });
 
-test("an owner's members switch sends the policy change", async () => {
+test("an owner sees no connection policy or member rules on Models", async () => {
   const rendered = await render(mockModels.macLogins);
-  const row = card(rendered).querySelector<HTMLElement>('[data-models-row="chooseRunout"]')!;
-  await click(row.querySelector('[role="switch"]')!);
-  expect(rendered.provider.modelRuns).toEqual([{ action: "members", chooseRunout: true }]);
+  expect(card(rendered).querySelector('[data-models-section="policy"]')).toBeNull();
+  expect(card(rendered).querySelector('[data-models-section="members"]')).toBeNull();
+  expect(card(rendered).querySelector('[data-models-row="spread"]')).toBeNull();
+  expect(card(rendered).textContent).not.toContain("Spread usage across my subscriptions");
 });
 
 test("Escape closes an in-flight device dialog and cancels the attempt", async () => {
@@ -1265,16 +1267,15 @@ test("in the column view the arrows move across Plans and the keys grid and down
   await press(search, "ArrowDown");
   expect(active()).toBe(plans[0]);
   await press(search, "ArrowRight");
-  expect(active()).toBe("anthropic");
-  await press(search, "ArrowRight");
   expect(active()).toBe("openai");
   await press(search, "ArrowRight");
-  expect(active()).toBe("openai");
-  // Down a grid row: OpenAI's column, one row on (the grid is two wide).
+  expect(active()).toBe("openrouter");
+  await press(search, "ArrowRight");
+  expect(active()).toBe("openrouter");
   await press(search, "ArrowDown");
-  expect(active()).toBe("xai");
+  expect(active()).toBe("deepseek");
   await press(search, "ArrowLeft");
-  expect(active()).toBe("google");
+  expect(active()).toBe("anthropic");
   await press(search, "ArrowLeft");
   expect(active()).toBe(plans[1]);
   await press(search, "ArrowUp");

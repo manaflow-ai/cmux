@@ -355,6 +355,90 @@
       }
     },
     {
+      "id": "antigravity",
+      "name": "Antigravity",
+      "owner": "Google",
+      "kind": "mark",
+      "color": {
+        "tone": "#3186FF",
+        "overlays": [
+          {
+            "x1": 24,
+            "y1": 42,
+            "x2": 52,
+            "y2": 66,
+            "stops": [
+              [
+                0,
+                "#08B962",
+                1
+              ],
+              [
+                0.72,
+                "#08B962",
+                0
+              ]
+            ]
+          },
+          {
+            "x1": 82,
+            "y1": 32,
+            "x2": 56,
+            "y2": 64,
+            "stops": [
+              [
+                0,
+                "#F94543",
+                1
+              ],
+              [
+                0.85,
+                "#F94543",
+                0
+              ]
+            ]
+          },
+          {
+            "x1": 50,
+            "y1": 16,
+            "x2": 56,
+            "y2": 48,
+            "stops": [
+              [
+                0,
+                "#FABC12",
+                1
+              ],
+              [
+                0.75,
+                "#FABC12",
+                0
+              ]
+            ]
+          }
+        ]
+      },
+      "source": {
+        "url": "https://antigravity.google/favicon.svg",
+        "file": "antigravity.google favicon.svg, the mark's outline path with Google brand gradient overlays following the official Antigravity mark.",
+        "license": "Trademark of Google; site artwork."
+      },
+      "import": {
+        "fetch": {
+          "url": "https://antigravity.google/favicon.svg"
+        },
+        "paths": [
+          {
+            "from": [
+              0
+            ]
+          }
+        ],
+        "viewBox": "13.9 15.1 83.6 83.6",
+        "precision": 2
+      }
+    },
+    {
       "id": "cursor",
       "name": "Cursor",
       "owner": "Anysphere",
@@ -1561,7 +1645,7 @@
     {
       "id": "antigravity",
       "name": "Antigravity",
-      "brand": "gemini",
+      "brand": "antigravity",
       "aliases": [
         "agy"
       ]
@@ -1786,7 +1870,7 @@
       "xai",
       "grok"
     ],
-    ["github-copilot-cli", "copilot"], ["Muse Code", "meta"], ["acp:muse", "meta"], ["grok-build", "grok"], ["factory-droid", "factory"], ["qwen-code", "qwen"], ["antigravity-acp", "gemini"], ["agy", "gemini"], ["amp-acp", "amp"], ["codebuddy-code", "codebuddy"], [
+    ["github-copilot-cli", "copilot"], ["Muse Code", "meta"], ["acp:muse", "meta"], ["grok-build", "grok"], ["factory-droid", "factory"], ["qwen-code", "qwen"], ["antigravity-acp", "antigravity"], ["agy", "antigravity"], ["amp-acp", "amp"], ["codebuddy-code", "codebuddy"], [
       "prime-agent",
       "prime"
     ], ["vercel-ai-gateway", "vercel"],

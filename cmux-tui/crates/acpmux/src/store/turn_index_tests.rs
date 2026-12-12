@@ -139,6 +139,92 @@ fn turn_offsets_match_exact_byte_positions_and_skip_steers() {
     assert_eq!(exact, mid);
 }
 
+/// A segment that fills while a chat streams takes its turn index from its own appends, not from
+/// a second read of the segment just written: that read cost each live delta of the 256 MB god
+/// chat (`stress/god_chat.rs`) 617 bytes read where the small chat read 0.
+#[test]
+fn a_filled_segment_is_indexed_without_reading_it_again() {
+    let home = Home::new();
+    let store = LocalStore::new(home.sessions(), 64 << 10).unwrap();
+    fill_chat(&store, "c", 30, 10, 3, 600);
+    assert!(store.dir("c").join("events").join("000002.ndjson").exists(), "no segment filled");
+    assert_eq!(
+        store.turn_index.segment_scans.load(Ordering::Relaxed),
+        0,
+        "a rotation read back the segment it had just written"
+    );
+    drop(store);
+
+    // The filled segments' indexes were written: a fresh store finds every turn, scanning at
+    // most the open segment.
+    let store = LocalStore::new(home.sessions(), 64 << 10).unwrap();
+    let all = store.turn_offsets_before("c", u64::MAX, 100).unwrap();
+    let seqs: Vec<u64> = all.iter().map(|t| t.seq).collect();
+    assert_eq!(seqs, (0..30).map(|t| t * 10 + 1).collect::<Vec<_>>());
+    assert!(store.turn_index.segment_scans.load(Ordering::Relaxed) <= 1);
+    for entry in &all {
+        let mut first = None;
+        store
+            .scan_from_offset(
+                "c",
+                entry.segment,
+                entry.offset,
+                entry.seq - 1,
+                entry.seq + 1,
+                None,
+                &mut |r| {
+                    first.get_or_insert(r.seq);
+                    false
+                },
+            )
+            .unwrap();
+        assert_eq!(first, Some(entry.seq), "turn {} points at the wrong line", entry.seq);
+    }
+}
+
+/// A daemon restarted mid-segment opens that segment part-written and goes on appending: when it
+/// fills, its index is not built by reading it whole. That read was the 8 MiB inside the 256 MB
+/// god chat's stream (`stress/god_chat.rs`: 617 bytes read per delta, 151 before indexes).
+#[test]
+fn a_segment_filled_after_a_restart_is_not_read_again() {
+    let home = Home::new();
+    let store = LocalStore::new(home.sessions(), 64 << 10).unwrap();
+    fill_chat(&store, "c", 3, 10, 0, 600);
+    drop(store);
+
+    let store = LocalStore::new(home.sessions(), 64 << 10).unwrap();
+    let events = store.dir("c").join("events");
+    store.append("c", &rec(31, "mux", "user_message", json!({"text": "prompt 3"}))).unwrap();
+    let filler = "x".repeat(600);
+    let mut seq = 32;
+    while !events.join("000003.ndjson").exists() {
+        let chunk = json!({"text": format!("chunk {seq} {filler}")});
+        store.append("c", &rec(seq, "in", "agent_message_chunk", chunk)).unwrap();
+        seq += 1;
+    }
+    assert_eq!(
+        store.turn_index.segment_scans.load(Ordering::Relaxed),
+        0,
+        "a segment opened part-written was read back when it filled"
+    );
+    drop(store);
+
+    // Every turn is still found, from its own line.
+    let store = LocalStore::new(home.sessions(), 64 << 10).unwrap();
+    let all = store.turn_offsets_before("c", u64::MAX, 100).unwrap();
+    assert_eq!(all.iter().map(|t| t.seq).collect::<Vec<_>>(), vec![1, 11, 21, 31]);
+    for entry in &all {
+        let mut first = None;
+        let visit = &mut |r: EventRecord| {
+            first.get_or_insert(r.seq);
+            false
+        };
+        let (segment, offset, seq) = (entry.segment, entry.offset, entry.seq);
+        store.scan_from_offset("c", segment, offset, seq - 1, seq + 1, None, visit).unwrap();
+        assert_eq!(first, Some(entry.seq), "turn {} points at the wrong line", entry.seq);
+    }
+}
+
 #[test]
 fn persisted_tidx_avoids_rescanning_segments_across_restarts() {
     let home = Home::new();
