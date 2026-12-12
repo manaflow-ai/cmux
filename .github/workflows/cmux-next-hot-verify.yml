@@ -525,6 +525,7 @@ jobs:
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
             /.gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       # A stalled git transport clones once more (see the plan job).
       - name: Drop the stalled clone
@@ -544,6 +545,7 @@ jobs:
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
             /.gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -668,6 +670,7 @@ jobs:
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
             /.gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -761,6 +764,7 @@ jobs:
             /scripts/ci/cmux_tui_tree_key.py
             /scripts/cmux-next/cmux-tui-tree-inputs.txt
             /.gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       # A stalled git transport clones once more (see the plan job).
       - name: Drop the stalled clone
@@ -778,6 +782,7 @@ jobs:
             /scripts/ci/cmux_tui_tree_key.py
             /scripts/cmux-next/cmux-tui-tree-inputs.txt
             /.gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -953,6 +958,7 @@ jobs:
             scripts/ci/gh_http.py
             scripts/ci/deadline_http.py
             .gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       # A stalled git transport clones once more (see the plan job).
       - name: Drop the stalled clone
@@ -984,6 +990,7 @@ jobs:
             scripts/ci/gh_http.py
             scripts/ci/deadline_http.py
             .gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: "Pool mirror: checkout the publisher"
         if: ${{ startsWith(runner.name, 'cmux-runner-pool-') }}
