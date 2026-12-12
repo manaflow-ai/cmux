@@ -59,7 +59,7 @@ The published path spends one artifact-list call, one page of this workflow's ru
 (its job list, rerun, marker deletion): 2+3N when candidates are on that page. A candidate missing from the page gets one
 bounded run-by-id read, so the fallback is still fixed per candidate and never walks the repository's run history.
 
-usage: cmux_tui_tree_handoff.py --repo OWNER/NAME --run-id ID --key KEY --fault-result RESULT [--published]
+usage: cmux_tui_tree_handoff.py --repo OWNER/NAME --run-id ID --key KEY [--published]
 Needs GH_TOKEN with actions: write (job logs are read with actions access).
 GH_TOKEN_SPARE, optional: a second token with actions: write and its own rate limit.
 A call refused by the API limit that resets within HANDOFF_WAIT_MAX_S is waited out once (QUOTA_WAIT_RETRY).
@@ -98,7 +98,6 @@ ADOPT_JOB_NAME = "write the commit manifest from the published tree"
 ADOPT_JOB_RAN = frozenset({"success", "failure"})
 # Jobs that only follow a failure: they never make an owner's failure their own.
 REPORTING_JOBS = frozenset({"report an unpublished cmux-tui tree to cmux-next"})
-FAULT_RESULTS = frozenset({"success", "failure", "cancelled", "skipped"})
 # QUOTA_WAIT_RETRY (cmux#51086): a hand-off refused by the installation's API limit waits in its job for the reset,
 # when the reset is this close, and tries once more. On 2026-11-22 run 45060021944's hand-off was refused with
 # "no attempt before 21:27Z", printed an error, and nothing ever retried it. A reset further away keeps today's
@@ -455,13 +454,6 @@ def handoff(repo: str, run_id: int, key: str) -> None:
     print(f"::warning::no run that deferred tree {key} to this one could be re-run")
 
 
-def validate_fault_result(value: str | None) -> str:
-    """Accept only GitHub's known upstream job results before making API calls."""
-    if value not in FAULT_RESULTS:
-        raise ValueError("invalid publish-tree result")
-    return value
-
-
 def quota_wait_seconds(retry_before: str, now: datetime) -> float | None:
     """Seconds from NOW until RETRY_BEFORE (an HH:MMZ boundary, the next such minute) plus the slack, or None when
     that is unreadable or past HANDOFF_WAIT_MAX_S."""
@@ -502,21 +494,9 @@ def main(argv: list[str], sleep: Callable[[float], None] | None = None,
     parser.add_argument("--repo", required=True)
     parser.add_argument("--run-id", required=True, type=int)
     parser.add_argument("--key", required=True)
-    parser.add_argument("--fault-result", required=False,
-                        help="the exact needs.publish-tree.result value")
     parser.add_argument("--published", action="store_true",
                         help="the key is published: re-run every run that deferred to it, for its commit manifest")
     args = parser.parse_args(argv)
-    try:
-        fault_result = validate_fault_result(args.fault_result) if args.fault_result is not None else None
-        if not args.published:
-            fault_result = validate_fault_result(fault_result)
-    except ValueError as error:
-        print(f"::error title=tree hand-off refused::{error}; no API calls made", file=sys.stderr)
-        return 2
-    if not args.published and fault_result == "success":
-        print("publish-tree succeeded; no tree hand-off is needed")
-        return 0
     if not os.environ.get("GH_TOKEN"):
         print("::warning::tree hand-off needs GH_TOKEN; nothing was handed off", file=sys.stderr)
         return 2

@@ -243,7 +243,7 @@ class CandidateTests(unittest.TestCase):
 class CommandTests(unittest.TestCase):
     """Runs the script with a fake gh on PATH."""
 
-    def run_handoff(self, state, token="t", spare="", extra=(), fault_result="failure"):
+    def run_handoff(self, state, token="t", spare="", extra=()):
         with tempfile.TemporaryDirectory() as tmp:
             gh = Path(tmp, "gh")
             gh.write_text(FAKE_GH)
@@ -256,8 +256,7 @@ class CommandTests(unittest.TestCase):
                    "GITHUB_OUTPUT": str(Path(tmp, "output"))}
             if not token:
                 env.pop("GH_TOKEN")
-            result = subprocess.run([sys.executable, str(SCRIPT), "--repo", "o/r", "--run-id", "99", "--key", KEY,
-                                     "--fault-result", fault_result, *extra],
+            result = subprocess.run([sys.executable, str(SCRIPT), "--repo", "o/r", "--run-id", "99", "--key", KEY, *extra],
                                     capture_output=True, text=True, env=env)
             log_path, tokens_path = Path(tmp, "log"), Path(tmp, "log.tokens")
             calls = [json.loads(line) for line in log_path.read_text().splitlines()] if log_path.exists() else []
@@ -317,22 +316,6 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertIn("tree hand-off skipped", result.stdout)
         self.assertFalse(any(c[:2] == ["run", "rerun"] for c in calls))
-
-    def test_success_result_skips_without_api_calls(self):
-        result, calls = self.run_handoff({}, fault_result="success")
-        self.assertEqual(result.returncode, 0)
-        self.assertIn("no tree hand-off", result.stdout)
-        self.assertEqual(calls, [])
-
-    def test_unknown_fault_result_fails_closed_without_api_calls(self):
-        for fault_result in ("", "secret-shaped-${{ github.token }}", "bogus"):
-            with self.subTest(fault_result=fault_result):
-                result, calls = self.run_handoff({}, fault_result=fault_result)
-                self.assertEqual(result.returncode, 2)
-                self.assertIn("invalid publish-tree result", result.stderr)
-                if fault_result:
-                    self.assertNotIn(fault_result, result.stderr)
-                self.assertEqual(calls, [])
 
     def test_an_owner_that_did_not_compile_hands_nothing_off(self):
         state = {"jobs_pages": [[job(1, "build-linux / build x86_64-unknown-linux-musl", "failure", "Build"),
@@ -557,8 +540,6 @@ class WorkflowTests(unittest.TestCase):
         notify = workflow["jobs"]["notify-unpublished-tree"]
         step = next(s for s in notify["steps"] if s.get("name") == "Hand the key to a run that deferred to this one")
         self.assertIn("scripts/ci/cmux_tui_tree_handoff.py", step["run"])
-        self.assertIn('--fault-result "$FAULT_RESULT"', step["run"])
-        self.assertEqual(step["env"]["FAULT_RESULT"], "${{ needs.publish-tree.result }}")
         self.assertEqual(notify["permissions"].get("actions"), "write")
         checkout = next(s for s in notify["steps"] if "actions/checkout" in str(s.get("uses", "")))
         self.assertIn("scripts/ci", checkout["with"]["sparse-checkout"])
@@ -649,9 +630,7 @@ class QuotaWaitTests(unittest.TestCase):
                 unittest.mock.patch.object(handoff, "HANDOFF_WAIT_MAX_S", 20 * 60), \
                 unittest.mock.patch.dict(os.environ, {"GH_TOKEN": "t"}), \
                 unittest.mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-            # Base requires --fault-result for a hand-off (validate_fault_result); a failed publish-tree hands off.
-            fault = () if "--published" in extra else ("--fault-result", "failure")
-            code = handoff.main(["--repo", "o/r", "--run-id", "99", "--key", KEY, *fault, *extra],
+            code = handoff.main(["--repo", "o/r", "--run-id", "99", "--key", KEY, *extra],
                                 sleep=slept.append, now=lambda: self.NOW)
         return code, len(calls), slept, out.getvalue()
 

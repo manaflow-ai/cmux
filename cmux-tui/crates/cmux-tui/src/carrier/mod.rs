@@ -165,7 +165,6 @@ mod first_byte;
 mod github_login_carry;
 mod github_login_sync;
 mod held;
-pub(crate) mod link_split;
 mod net_kind;
 mod noise_key;
 mod progress;

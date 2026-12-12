@@ -12,12 +12,7 @@ fn usage_answer() -> Value {
         "gaps": [],
         "payment_method": {"attached": false},
         "stripe_mode": "test",
-        "plan": {
-            "plan_id": "next_pro", "kind": "monthly", "included_minutes": 90000,
-            "released_minutes": 90000, "next_release_at": null, "used_minutes": 1200,
-            "remaining_minutes": 88800, "percent": 1.33, "overage_minutes": 0, "overage_usd": 0,
-            "overage_vcpu_hour_usd": 0.05, "ends_at": null
-        }
+        "plan": {"included_minutes": 90000, "used_minutes": 1200, "left_minutes": 88800}
     })
 }
 
@@ -48,7 +43,7 @@ fn summary_keeps_the_meter_numbers_and_converts_units() {
     assert!((view.stored_gib_months - 10.0).abs() < 1e-9);
     // The server's dollars, untouched: no second price.
     assert_eq!(view.usd["total"], json!(3.06));
-    assert_eq!(view.plan.as_ref().unwrap()["remaining_minutes"], json!(88800));
+    assert_eq!(view.plan.as_ref().unwrap()["left_minutes"], json!(88800));
 }
 
 #[test]
@@ -138,19 +133,4 @@ fn the_raw_op_keeps_the_real_ops_catalog_row() {
     assert_eq!(<Raw<CloudUsageCurrentOp> as Op>::NAME, "cloud.usage.current");
     assert_eq!(<Raw<CloudMachineListOp> as Op>::NAME, "cloud.machine.list");
     assert_eq!(<Raw<CloudUsageCurrentOp> as Op>::CLASS, cmux_cloud_wire::WireClass::Read);
-}
-
-#[test]
-fn the_apps_read_reply_is_unwrapped_to_its_value() {
-    // What the production NIGHTLY's app hands back for cloud.usage.current (2026-12-01).
-    let view =
-        summarize(&unwrap_read(json!({"value": usage_answer()})), None).expect("wrapped reads");
-    assert_eq!(view.period, "2026-11");
-    // With the platform's envelope keys beside it too.
-    let reply = json!({"op": "cloud.usage.current", "value": usage_answer(), "revision": "7"});
-    assert_eq!(unwrap_read(reply), usage_answer());
-    // A bare answer passes unchanged, and a machine page whose own field is `value` is not unwrapped.
-    assert_eq!(unwrap_read(usage_answer()), usage_answer());
-    let page = json!({"machines": [], "value": {"x": 1}});
-    assert_eq!(unwrap_read(page.clone()), page);
 }

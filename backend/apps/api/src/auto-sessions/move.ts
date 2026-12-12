@@ -1,4 +1,4 @@
-import { assign, fence, hasCopy, laptopFor, refuse, takenBy, unheard, type Step } from "./lease.ts"
+import { assign, fence, hasCopy, laptopFor, refuse, takenBy, type Step } from "./lease.ts"
 import { isDevice, isVm, PARKED, type AutoCaller, type AutoMachine, type AutoRecord, type MoveTo } from "./model.ts"
 
 /**
@@ -26,7 +26,7 @@ const toCloud = (r: AutoRecord, machine: AutoMachine | null, now: number): Step<
   if (r.holder === PARKED) {
     // A machine imports a snapshot: without one the laptop has the only chat there is.
     if (!hasCopy(r)) return refuse("auto.not_copied", "the Cloud has no copy of this chat to start from; open it on its laptop first")
-    return { out: null, loud: true, rec: { ...assign(r, machine, "takeover", now), keepInCloud: true } }
+    return { out: null, loud: true, rec: { ...assign(r, machine, "takeover"), keepInCloud: true } }
   }
   // The machine is started now, so it is up when the laptop gives the chat.
   return { out: null, loud: true, rec: { ...r, keepInCloud: true, move: { to: "cloud", device: null, at: now, machine } } }
@@ -39,9 +39,6 @@ const toLaptop = (r: AutoRecord, device: string | null, now: number): Step<null>
   // As a standby's renewal takes a parked chat (lease.ts `renew`): the laptop imports the Cloud copy first, unless
   // it is the one the chat was parked from, since nobody ran it after that.
   if (r.holder === PARKED) return { out: null, loud: true, rec: { ...takenBy(r, target.holder, false, now, r.parkedFrom !== target.holder), keepInCloud: false } }
-  // A machine given the chat and never heard from since ran none of it: the laptop takes it now, instead of a wish
-  // that a machine which never came up would never read.
-  if (unheard(r)) return { out: null, loud: true, rec: { ...takenBy(r, target.holder, r.needsRun, now, true), keepInCloud: false } }
   // A machine that holds the chat may be paused: it is started, so it reads the wish at its next renewal.
   const wake = isVm(r.holder) && r.machine !== null && r.team !== null ? { team: r.team, machine: r.machine } : null
   return { out: null, loud: true, rec: { ...r, keepInCloud: false, move: { to: "local", device, at: now, machine: wake } } }
@@ -67,7 +64,7 @@ export const give = (r: AutoRecord, by: AutoCaller, holder: string, epoch: numbe
   if (refused) return refused
   if (!r.move) return refuse("auto.no_move", "nobody asked to move this chat")
   if (!hasCopy(r) || r.snapshotSeq < r.lastSeq) return refuse("auto.not_copied", "the Cloud copy is behind the chat; store its events and a snapshot, then give it again")
-  if (r.move.to === "cloud") return machine ? { out: null, loud: true, rec: assign(r, machine, "takeover", now) } : refuse("auto.no_machine", "the owner has no Cloud machine to move this chat to")
+  if (r.move.to === "cloud") return machine ? { out: null, loud: true, rec: assign(r, machine, "takeover") } : refuse("auto.no_machine", "the owner has no Cloud machine to move this chat to")
   const target = laptopFor(r, r.move.device, now)
   if (!target) return refuse("auto.no_laptop", r.move.device === null ? "no laptop is standing by for this chat" : `${r.move.device} is not standing by for this chat`)
   // What the holder stopped for the move is still to run (`needsRun` as it last said): a laptop that never renews

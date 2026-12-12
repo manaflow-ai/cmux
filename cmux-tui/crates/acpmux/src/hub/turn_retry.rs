@@ -426,9 +426,7 @@ impl Hub {
         *silent = Some(turn.turn_id);
         drop(silent);
         if answered {
-            // Alive and on its model request (`stalled_turn.rs` `harness_beat`): the count starts
-            // again, and the turn waits on an open request, not a harness that never began.
-            self.harness_beat(session);
+            self.heard_now(session);
             let next_try = self.clock_now().saturating_add(delay_ms.saturating_mul(1_000_000));
             session.stalled_recheck.fetch_max(next_try, Ordering::Relaxed);
             self.idle_wake.notify_one();

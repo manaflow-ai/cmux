@@ -110,9 +110,7 @@ final class CloudService {
     var appOps: CloudAppOp { CloudAppLinks.ops(local: machines.local) }
     /// The person's confirmation of a create (set by AppServices: a sheet in the active window, or the
     /// sidebar card for an agent's or a script's request while that sidebar shows); none answers false.
-    @ObservationIgnored var confirmCreate: (@MainActor (CloudMachineCreateFlow.Prompt) async -> Bool)?
-    /// The Default Machine Size a create uses (one property per `@ObservationIgnored`: the Release build's macro needs it).
-    @ObservationIgnored var defaultMachineShape: (@MainActor () -> (cpu: Int, memoryMb: Int, diskMb: Int)?)?
+    @ObservationIgnored var confirmCreate: (@MainActor (CloudMachineCreateFlow.Prompt) async -> Bool)?, defaultMachineShape: (@MainActor () -> (cpu: Int, memoryMb: Int, diskMb: Int)?)?
     /// How a create no person started goes: asks first (`cloud.agentsStartWithoutAsking` off), idle-pauses (`labs.pauseAgentMachines`); unset, neither.
     @ObservationIgnored var agentCreatePolicy: @MainActor () -> CloudMachineCreatePolicy = { CloudMachineCreatePolicy() }
     /// At the plan's cap: the card's pick for a person's create (nil: Not now), and the notice naming the machine paused to make room.

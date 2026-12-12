@@ -101,11 +101,9 @@ test("shows folder names and dependency environments, and picks without values",
   expect([...container.querySelectorAll("code")].map((node) => node.textContent)).toEqual(["STRIPE_KEY", "PORT"]);
   expect(container.textContent).toContain("api");
   expect(container.textContent).toContain("API_URL");
-  // The environment selector offers Auto and the account's environments, and Edit environment stays enabled on Auto.
+  // The environment selector offers Auto and the account's environments.
   const select = container.querySelector("select")!;
   expect([...select.options].map((o) => o.value)).toEqual(["auto", "env_api"]);
-  const editButton = container.querySelector<HTMLButtonElement>("button")!;
-  expect(editButton.disabled).toBe(false);
 
   const switches = [...container.querySelectorAll<HTMLElement>('[role="switch"]')];
   // Include all, the two folder names, then the dependency.

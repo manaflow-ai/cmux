@@ -29,27 +29,6 @@ impl Engine {
         }
     }
 
-    /// Pins the agent cursor to the resolved numeric window id and refreshes the
-    /// session's preview window frame before pointer events emit, after policy
-    /// authorization has succeeded.
-    pub(super) fn sync_preview_window(
-        &self,
-        ctx: &CallContext,
-        window: &Window,
-        app: &TargetApp,
-    ) {
-        self.cursor.set_target_window(&ctx.session, Some(&window.id));
-        if self.preview.enabled() {
-            self.preview.sync_window(
-                &ctx.session,
-                &ctx.label,
-                &window.id,
-                window.frame,
-                &app.name,
-            );
-        }
-    }
-
     /// One live preview frame of `window_id` ([`crate::preview_poll`]):
     /// its own pixels only, and only while its app is still allowed now
     /// (the deny list, protected apps, Never, mode off) and the screen is

@@ -7,7 +7,7 @@ import { Notice } from "../../ui/Notice";
 import type { Strings } from "../shared/i18n";
 import { migrationBanner } from "./account";
 import { PLANS_URL, type PlanRefusal } from "./ops";
-import { askLine, capBanner, capBannerText, day, spentLine, usd } from "./spendCap";
+import { askLine, capBanner, capBannerText, spentLine, usd } from "./spendCap";
 import type { CloudState, CloudStore } from "./store";
 import { format, L } from "./strings";
 
@@ -92,12 +92,6 @@ export function refusalText(refusal: PlanRefusal, t: (key: string) => string, la
       return refusal.spentUsd !== undefined && refusal.capUsd !== undefined
         ? format(t(L.budgetSpent), { spent: usd(refusal.spentUsd, language), limit: usd(refusal.capUsd, language) })
         : t(L.capAskAdmin);
-    case "pool_used":
-      return t(refusal.plan ? L.poolPausedUpgradeBody : L.poolPausedBody);
-    case "pool_week_used":
-      return refusal.nextReleaseAt !== undefined
-        ? format(t(L.poolWeekUsed), { date: day(refusal.nextReleaseAt, language) })
-        : t(L.poolWeekUsedNoDate);
   }
 }
 
@@ -105,8 +99,6 @@ export function refusalText(refusal: PlanRefusal, t: (key: string) => string, la
 export function refusalTitle(refusal: PlanRefusal, t: (key: string) => string): string | undefined {
   if (refusal.kind === "spend_cap") return t(L.capReached);
   if (refusal.kind === "member_budget") return t(L.budgetReached);
-  if (refusal.kind === "pool_used") return t(L.poolPaused);
-  if (refusal.kind === "pool_week_used") return t(L.poolWeekUsedTitle);
   return undefined;
 }
 

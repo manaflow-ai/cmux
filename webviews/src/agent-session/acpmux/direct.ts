@@ -1704,10 +1704,6 @@ export class AcpmuxDirectClient {
   /// Seq whole through at the host's hide marker (AcpmuxPaneSocket+Hidden.swift); turn boundaries
   /// skip `lastSeq` past the hole; `host_hidden` resync starts here.
   private hiddenHole?: { sessionId: string; generation: number; afterSeq: number };
-  /// Seq whole through when acpmux was told this page is hidden (`_acpmux/view {visible: false}`,
-  /// `quietHidden`): acpmux omits `session/update` while turn boundaries still advance `lastSeq`,
-  /// so `this.events` may hold a hole after `afterSeq` until `_acpmux/view {visible: true}` answers.
-  private quietHiddenHole?: { sessionId: string; generation: number; afterSeq: number };
   private hostHidden = false;
   /// Failed `readMissedAfterLag`, socket open.
   private lagReadOwed?: { sessionId: string; generation: number; afterSeq: number };
@@ -1897,11 +1893,6 @@ export class AcpmuxDirectClient {
   private pausedReply?: { row: string; messageId: string };
   /// Newest chunk seq per reply row; chunks at or below it are refolds and add nothing.
   private replyChunkSeq = new Map<string, number>();
-  /// Chunks appended to each reply row (seq + text), so `turn_result.errorChunkSeqs` can hide
-  /// echoed harness error chunks without dropping earlier legitimate reply text.
-  private replyChunks = new Map<string, Array<{ seq: number; text: string }>>();
-  private chunkSeqRow = new Map<number, string>();
-  private suppressedErrorChunkSeqs = new Set<number>();
   private streamingActivity?: string;
   /// Last "still compacting" per row; one within COMPACTION_REPEAT_WINDOW is the same, even past
   /// a turn start or forced Stop.
@@ -2552,12 +2543,7 @@ export class AcpmuxDirectClient {
       queueAuthors: new Map(this.queueAuthors),
       lastSeq: this.lastSeq,
       firstSeq: this.firstSeq,
-      gapSeqs: (() => {
-        const gaps = [...this.gapReads.values()].filter((gap) => gap.sessionId === sessionId).map((gap) => gap.seq);
-        const whole = this.wholeSeq(sessionId);
-        if (whole < this.lastSeq && !gaps.includes(whole)) gaps.push(whole);
-        return gaps;
-      })(),
+      gapSeqs: [...this.gapReads.values()].filter((gap) => gap.sessionId === sessionId).map((gap) => gap.seq),
       nativeNext:
         this.nativeNext?.epoch === this.historyEpoch
           ? { before: this.nativeNext.before, mark: this.nativeNext.mark }
@@ -2597,7 +2583,7 @@ export class AcpmuxDirectClient {
     if (carried.nativeNext) this.nativeNext = { epoch: this.historyEpoch, ...carried.nativeNext };
     // Attach checks the session: a recreated same-id session drops these rows.
     this.drawnGeneration = carried.generation;
-    this.carriedThrough = this.wholeSeq(carried.sessionId);
+    this.carriedThrough = this.lastSeq;
     // Rows are read: no load state/fade.
     this.attachedGeneration = this.selectionGeneration;
     this.drewKeptTail = true;
@@ -2648,7 +2634,6 @@ export class AcpmuxDirectClient {
       // New socket: new hidden episode (`hiddenHole`).
       this.hostHidden = false;
       this.hiddenHole = undefined;
-      this.quietHiddenHole = undefined;
       let opened = false;
       // Binary frames inflating, ordered.
       let inflating: Promise<void> | undefined;
@@ -3207,7 +3192,6 @@ export class AcpmuxDirectClient {
     // A `lagOwed` marker for an out attach stays.
     this.lagReadOwed = undefined;
     this.lagRead = undefined;
-    this.quietHiddenHole = undefined;
     this.clockOffset = undefined;
     this.summary = undefined;
     this.autoResumedAttempt = undefined;
@@ -3235,9 +3219,6 @@ export class AcpmuxDirectClient {
     this.personCut = false;
     this.pausedReply = undefined;
     this.replyChunkSeq.clear();
-    this.replyChunks.clear();
-    this.chunkSeqRow.clear();
-    this.suppressedErrorChunkSeqs.clear();
     this.streamingActivity = undefined;
     this.optimisticPromptRows.clear();
     this.promptRowKeys.clear();
@@ -3329,23 +3310,17 @@ export class AcpmuxDirectClient {
     if (!sessionId || this.events.length === 0 || this.replayThrough !== undefined || this.newerLeft) return undefined;
     const copy = whole && this.peerCopy?.sessionId === sessionId ? this.peerCopy : undefined;
     if (this.attachedGeneration !== this.selectionGeneration && !copy) return undefined;
-    // Never cache records past an unfilled hole (`wholeSeq`): while a pane is hidden, turn ends
-    // still advance `lastSeq` past omitted stream updates; caching them lets a reopened pane's
-    // `settledAppend` assume the tail is whole through `lastSeq` and discard the missed reply.
-    const wholeThrough = this.wholeSeq(sessionId);
-    const held = wholeThrough < this.lastSeq ? this.events.filter((event) => event.seq <= wholeThrough) : this.events;
-    if (held.length === 0) return undefined;
     // `KEPT_EVENTS` messages, chunks counted as one (`keptEvents`): raw, 400 records were
     // mere thinking fragments (Leo, 2026-11-08).
-    const events = whole ? held : keptEvents(held);
+    const events = whole ? this.events : keptEvents(this.events);
     // A page starting mid-turn keeps its prompt, as attach does; else the cached frame
     // draws the turn unfolded, then folds it.
     const first = events[0];
     let turnOpener: EventRecord | undefined;
     if (first && !startsTurn(first)) {
       turnOpener = this.turnOpener;
-      for (let index = held.length - events.length - 1; index >= 0; index -= 1) {
-        const event = held[index]!;
+      for (let index = this.events.length - events.length - 1; index >= 0; index -= 1) {
+        const event = this.events[index]!;
         if (event.seq < first.seq && startsTurn(event)) {
           turnOpener = event;
           break;
@@ -3359,7 +3334,7 @@ export class AcpmuxDirectClient {
       summary: this.provenSummary(),
       turnOpener,
       // Exhausted only if whole, not cut.
-      historyExhausted: this.historyExhausted && events.length === this.events.length && wholeThrough >= this.lastSeq,
+      historyExhausted: this.historyExhausted && events.length === this.events.length,
       queue: this.queue,
       configSeq: this.configSeq,
       usageFromSeq: this.usageFromSeq,
@@ -3372,12 +3347,10 @@ export class AcpmuxDirectClient {
   private handOverForkTail(from: string, reply: Record<string, any>, forThisPage = false): void {
     if (from !== this.selectedSessionId || this.replayThrough !== undefined || this.rowsPeer !== undefined) return;
     if (this.attachedGeneration !== this.selectionGeneration) return;
-    const wholeThrough = this.wholeSeq(from);
-    const held = wholeThrough < this.lastSeq ? this.events.filter((event) => event.seq <= wholeThrough) : this.events;
     const tail = forkHistoryTail(
       {
-        events: held,
-        historyExhausted: this.historyExhausted && wholeThrough >= this.lastSeq,
+        events: this.events,
+        historyExhausted: this.historyExhausted,
         turnOpener: this.turnOpener,
       },
       // `session/fork`: `{sessionId, modes, configOptions}`, summary in `_meta.acpmux`.
@@ -3457,24 +3430,10 @@ export class AcpmuxDirectClient {
   /// Mac's copy, `offline`, and tells the pane (drawn copy, else read now over a cached tail).
   /// Live records go; next attach resumes from its newest seq, never past a hole. Answers if
   /// shown (copy or `attachIfBack` reread).
-  /// Seq `sessionId` is whole through: `lastSeq`, clamped to any open hole (`gapReads`,
-  /// `hiddenHole`, `quietHiddenHole`, queued `lagRead.again`, or failed `lagReadOwed`).
+  /// Seq `sessionId` is whole through: `lastSeq`, less with an open `gapReads` read.
   private wholeSeq(sessionId: string): number {
     let seq = this.lastSeq;
     for (const gap of this.gapReads.values()) if (gap.sessionId === sessionId) seq = Math.min(seq, gap.seq);
-    const generation = this.selectionGeneration;
-    if (this.hiddenHole?.sessionId === sessionId && this.hiddenHole.generation === generation)
-      seq = Math.min(seq, this.hiddenHole.afterSeq);
-    if (this.quietHiddenHole?.sessionId === sessionId && this.quietHiddenHole.generation === generation)
-      seq = Math.min(seq, this.quietHiddenHole.afterSeq);
-    if (
-      this.lagRead?.sessionId === sessionId &&
-      this.lagRead.generation === generation &&
-      this.lagRead.again !== undefined
-    )
-      seq = Math.min(seq, this.lagRead.again);
-    if (this.lagReadOwed?.sessionId === sessionId && this.lagReadOwed.generation === generation)
-      seq = Math.min(seq, this.lagReadOwed.afterSeq);
     return seq;
   }
 
@@ -5214,11 +5173,6 @@ export class AcpmuxDirectClient {
     const generation = this.selectionGeneration;
     const visible = pageShown();
     const attending = readerHere();
-    const selected = this.selectedSessionId;
-    // Mark a daemon `quietHidden` hole synchronously when going hidden, so a turn boundary arriving
-    // before `_acpmux/view` settles never looks contiguous in `wholeSeq` / `currentTail`.
-    if (!visible && selected && this.attachedGeneration === generation)
-      this.quietHiddenHole ??= { sessionId: selected, generation, afterSeq: this.lastSeq };
     const onScreen = this.onScreen;
     const seenSeq = onScreen && onScreen.sessionId === this.selectedSessionId ? onScreen.seq : undefined;
     const line = this.since;
@@ -5237,11 +5191,8 @@ export class AcpmuxDirectClient {
         this.shownToAcpmux.visible === visible &&
         this.shownToAcpmux.attending === attending &&
         this.shownToAcpmux.cutoverSeq === cutoverSeq
-      ) {
-        if (visible && this.quietHiddenHole?.sessionId === sessionId && this.quietHiddenHole.generation === generation)
-          this.quietHiddenHole = undefined;
+      )
         return;
-      }
       await this.typed("_acpmux/view", {
         sessionId,
         visible,
@@ -5250,17 +5201,8 @@ export class AcpmuxDirectClient {
         ...(attending ? {} : seenSeq === undefined ? {} : { seenSeq }),
       }).then(
         () => {
-          if (generation === this.selectionGeneration && this.selectedSessionId === sessionId) {
+          if (generation === this.selectionGeneration && this.selectedSessionId === sessionId)
             this.shownToAcpmux = { sessionId, visible, attending, cutoverSeq };
-            // `_acpmux/lagged {reason: "hidden"}` is queued before this reply (server/view.rs), so
-            // any missed events are already tracked by `gapReads` / `lagRead`.
-            if (visible) {
-              if (this.quietHiddenHole?.sessionId === sessionId && this.quietHiddenHole.generation === generation)
-                this.quietHiddenHole = undefined;
-            } else {
-              this.quietHiddenHole ??= { sessionId, generation, afterSeq: this.lastSeq };
-            }
-          }
         },
         () => undefined,
       );
@@ -7104,10 +7046,9 @@ export class AcpmuxDirectClient {
     // A settled view continuing the drawn rows (kept tail, reconnect records) is laid on them like live
     // records: no replay, nothing swapped (cmuxterm-hq#9655 stage 1). Its older records go to older pages.
     // Measured against rows drawn before the attach: a live record landed meanwhile is past them, so the page merges under it and all folds again.
-    // Never over a rewound journal or a chat with an unfilled hole: the drawn rows are not contiguous through `lastSeq`.
-    const hasHole = this.wholeSeq(sessionId) < this.lastSeq;
+    // Never over a rewound journal: the drawn rows are no longer the machine's.
     const append =
-      replaced || repairTo !== undefined || hasHole
+      replaced || repairTo !== undefined
         ? undefined
         : settledAppend(page, drawnThrough, this.events.length > 0 ? this.lastSeq : 0, view);
     if (append) {
@@ -7128,7 +7069,6 @@ export class AcpmuxDirectClient {
       // refold cost every switch to a working chat (settled-page bench, chat_switch stream).
       const meets =
         !replaced &&
-        !hasHole &&
         view !== undefined &&
         drawnThrough > 0 &&
         this.lastSeq > drawnThrough &&
@@ -7166,18 +7106,6 @@ export class AcpmuxDirectClient {
     // Attached while the host hides the stream (`hiddenHole`): the chat is whole through this page.
     if (this.hostHidden && this.hiddenHole?.generation !== generation)
       this.hiddenHole = { sessionId, generation, afterSeq: hostLast ?? pageEnd ?? this.lastSeq };
-    // Attached while hidden (`quietHidden`): acpmux omits `session/update` past this page until shown.
-    // Prefer `pageThrough` or `pageEnd` over `result.lastSeq` (which may already be past omitted records).
-    if (
-      this.shownToAcpmux?.sessionId === sessionId &&
-      !this.shownToAcpmux.visible &&
-      this.quietHiddenHole?.generation !== generation
-    )
-      this.quietHiddenHole = {
-        sessionId,
-        generation,
-        afterSeq: typeof result?.pageThrough === "number" ? result.pageThrough : (pageEnd ?? this.lastSeq),
-      };
     // A lag marker before this reply (`resyncAfterLag`): read from where the page was read, so
     // events dropped after it come back.
     const lagOwed = this.lagOwed;
@@ -8131,8 +8059,6 @@ export class AcpmuxDirectClient {
       for (const rowId of gone) {
         this.toolRowScopes.delete(rowId);
         this.replyChunkSeq.delete(rowId);
-        for (const chunk of this.replyChunks.get(rowId) ?? []) this.chunkSeqRow.delete(chunk.seq);
-        this.replyChunks.delete(rowId);
         this.supersededRowIds.delete(rowId);
         this.runChangeRows.delete(rowId);
         this.compactionHeardAt.delete(rowId);
@@ -9081,22 +9007,8 @@ export class AcpmuxDirectClient {
     this.personCut = false;
     this.pausedReply = undefined;
     // Only refolded rows retake chunks.
-    if (frozenBefore === undefined) {
-      this.replyChunkSeq.clear();
-      this.replyChunks.clear();
-      this.chunkSeqRow.clear();
-      this.suppressedErrorChunkSeqs.clear();
-    } else {
-      for (const [row, seq] of this.replyChunkSeq) if (seq >= frozenBefore) this.replyChunkSeq.delete(row);
-      for (const [row, chunks] of this.replyChunks) {
-        const kept = chunks.filter((chunk) => chunk.seq < frozenBefore);
-        for (const chunk of chunks) if (chunk.seq >= frozenBefore) this.chunkSeqRow.delete(chunk.seq);
-        if (kept.length === 0) this.replyChunks.delete(row);
-        else if (kept.length !== chunks.length) this.replyChunks.set(row, kept);
-      }
-      for (const seq of this.suppressedErrorChunkSeqs)
-        if (seq >= frozenBefore) this.suppressedErrorChunkSeqs.delete(seq);
-    }
+    if (frozenBefore === undefined) this.replyChunkSeq.clear();
+    else for (const [row, seq] of this.replyChunkSeq) if (seq >= frozenBefore) this.replyChunkSeq.delete(row);
     this.streamingActivity = undefined;
     if (frozenBefore === undefined) {
       this.supersededMessageIds.clear();
@@ -10814,12 +10726,7 @@ export class AcpmuxDirectClient {
         this.rows.delete("typing");
         this.rows.delete(TURN_RETRY);
         const checkpoint = event.kind === "turn_result" ? readSummaryCheckpoint(msg) : undefined;
-        // A turn acpmux ended because its agent stopped answering (`detail` `stalled`, hub/stalled_turn.rs)
-        // reads as a stop acpmux had to force: acpmux restarts the agent and goes on by itself, so no error
-        // card and no paused queue (Leo, 2026-11-30, on "Paused after an error: the agent showed no sign of
-        // work for 10m": "we don't need to show this message").
-        const stalledEnd = event.kind === "turn_result" && msg.status === "failed" && msg.detail === "stalled";
-        const status = stalledEnd ? "cancelled" : String(msg.status ?? "completed");
+        const status = String(msg.status ?? "completed");
         const summaryId = `summary-${resultTurnId ?? event.seq}`;
         // A turn cancelled by a prompt sent now continues under that prompt; one that ended first does not.
         // Whatever ended it (acpmux cancel, agent end_turn), but not a failure, which shows.
@@ -10866,12 +10773,6 @@ export class AcpmuxDirectClient {
         // The summary the turn's end drew, if any: the result takes its place and start.
         const endDrawn = event.kind === "turn_result" ? this.rows.get(summaryId) : undefined;
         const resultStartedAtMs = turnStartedAtMs ?? endDrawn?.turnStartedAtMs;
-        if (event.kind === "turn_result" && Array.isArray(msg.errorChunkSeqs)) {
-          const seqs = msg.errorChunkSeqs.filter(
-            (seq): seq is number => typeof seq === "number" && Number.isFinite(seq),
-          );
-          if (seqs.length > 0) this.hideErrorChunks(seqs);
-        }
         if (event.kind === "turn_result")
           this.rows.set(summaryId, {
             id: summaryId,
@@ -10889,15 +10790,13 @@ export class AcpmuxDirectClient {
             ...(continued ? { continued } : {}),
             // An agent that could not start ends its turn with `error` and no `errorText` (acpmux
             // fail_unstarted_turn): the row still names it, as the paused queue's note does.
-            error: stalledEnd
-              ? undefined
-              : (msg.errorText ?? (status === "failed" && typeof msg.error === "string" ? msg.error : undefined)),
+            error: msg.errorText ?? (status === "failed" && typeof msg.error === "string" ? msg.error : undefined),
             ...(typeof msg.errorCode === "string" && msg.errorCode ? { errorCode: msg.errorCode } : {}),
             ...(typeof msg.harness === "string" && msg.harness.trim() ? { harness: msg.harness.trim() } : {}),
             ...(checkpoint ? { checkpoint } : {}),
             // acpmux ended a turn whose agent ignored Stop (`hub/cancel.rs`). It reads as any stop; only the
             // footer tooltip says cmux ended it (Leo, 2026-11-03: "idk if it should be showing things like that").
-            ...(msg.cancelForced === true || stalledEnd ? { stopForced: true as const } : {}),
+            ...(msg.cancelForced === true ? { stopForced: true as const } : {}),
           });
         if (event.kind === "turn_result") this.deferLateSteers(turnId, status);
         this.streamingAssistant = undefined;
@@ -10934,7 +10833,6 @@ export class AcpmuxDirectClient {
     const phase = update._meta?.codex?.phase;
     const assistantPhase = phase === "commentary" || phase === "final_answer" ? phase : undefined;
     if (event.kind === "agent_message_chunk" && (text || assistantPhase)) {
-      if (event.seq >= 1 && this.suppressedErrorChunkSeqs.has(event.seq)) return;
       const messageId = typeof update.messageId === "string" ? update.messageId : undefined;
       if (messageId && this.supersededMessageIds.has(messageId)) return;
       const priorRows = messageId ? this.messageRows.get(messageId) : undefined;
@@ -11025,12 +10923,6 @@ export class AcpmuxDirectClient {
       const taken = this.replyChunkSeq.get(id);
       if (taken !== undefined && event.seq <= taken) return;
       this.replyChunkSeq.set(id, event.seq);
-      if (text) {
-        const chunks = this.replyChunks.get(id) ?? [];
-        chunks.push({ seq: event.seq, text });
-        this.replyChunks.set(id, chunks);
-        if (event.seq >= 1) this.chunkSeqRow.set(event.seq, id);
-      }
       this.streamGrew = sameMessage;
       // A message after the reply streaming when the steer went: the agent read it.
       if (!sameMessage) this.landSteer();
@@ -17894,13 +17786,6 @@ export class AcpmuxDirectClient {
       this.rows.mergeChanges(from, into, this.rows.orderOf(from));
       this.rows.delete(from);
       this.replyChunkSeq.delete(from);
-      const fromChunks = this.replyChunks.get(from);
-      if (fromChunks) {
-        const intoChunks = this.replyChunks.get(into) ?? [];
-        this.replyChunks.set(into, [...fromChunks, ...intoChunks]);
-        for (const chunk of fromChunks) this.chunkSeqRow.set(chunk.seq, into);
-        this.replyChunks.delete(from);
-      }
       if (this.lastReplyRow === from) this.lastReplyRow = into;
       for (const [messageId, rowIds] of this.messageRows)
         if (rowIds.includes(from)) {
@@ -17908,54 +17793,6 @@ export class AcpmuxDirectClient {
           if (rest.length > 0) this.messageRows.set(messageId, rest);
           else this.messageRows.delete(messageId);
         }
-    }
-  }
-
-  /// Hides trailing `agent_message_chunk` records named by `turn_result.errorChunkSeqs`: drops
-  /// an assistant row when every chunk belonged to the error, or trims only those trailing chunks
-  /// when earlier legitimate text preceded them in the same segment.
-  private hideErrorChunks(seqs: number[]): void {
-    const hide = new Set<number>(seqs);
-    const affected = new Set<string>();
-    for (const seq of hide) {
-      this.suppressedErrorChunkSeqs.add(seq);
-      const rowId = this.chunkSeqRow.get(seq);
-      if (rowId !== undefined) affected.add(rowId);
-      this.chunkSeqRow.delete(seq);
-    }
-    for (const rowId of affected) {
-      const chunks = this.replyChunks.get(rowId);
-      if (!chunks) continue;
-      const remaining = chunks.filter((chunk) => !hide.has(chunk.seq));
-      if (remaining.length === 0) {
-        this.rows.delete(rowId);
-        this.replyChunkSeq.delete(rowId);
-        this.replyChunks.delete(rowId);
-        if (this.lastReplyRow === rowId) this.lastReplyRow = undefined;
-        if (this.streamingAssistant === rowId) {
-          this.streamingAssistant = undefined;
-          this.streamingAssistantMessageId = undefined;
-        }
-        if (this.streamingSegment?.row === rowId) this.streamingSegment = undefined;
-        if (this.pausedReply?.row === rowId) this.pausedReply = undefined;
-        for (const [messageId, rowIds] of this.messageRows) {
-          if (!rowIds.includes(rowId)) continue;
-          const rest = rowIds.filter((id) => id !== rowId);
-          if (rest.length > 0) this.messageRows.set(messageId, rest);
-          else this.messageRows.delete(messageId);
-        }
-      } else {
-        this.replyChunks.set(rowId, remaining);
-        const existing = this.rows.get(rowId);
-        if (existing?.kind === "assistant") {
-          this.rows.set(rowId, {
-            ...existing,
-            version: existing.version + 1,
-            text: remaining.map((chunk) => chunk.text).join(""),
-            streaming: false,
-          });
-        }
-      }
     }
   }
 

@@ -1,71 +1,20 @@
 /* The composer's machine chip (MachineChip.tsx): the place chip's look (place/place.css) with the
    machine's state dot on its icon, and the menu's head row and its last-failed line. */
-/* In the middle of the composer's bottom row (ComposerBox `footCenter`): a control of the row like the
-   others, after the mode chip, with the row's free space split either side of it (the mode's auto
-   margin before it, its own after it). It was centered out of the row's flow, which drew it on the
-   mode, the context ring and the model picker in any pane under about 560 px, and on the ring from a
-   long name in a wider one. In the flow nothing can draw on anything, and the row's fit
-   (composerRowFit.ts) counts it: a label steps down before the row runs out of room. At most a third
-   of the row; the name gives way first, cut with an ellipsis, down to a floor that keeps the icon, a
-   few letters and the chevron whole (the row's labels step down past that). */
+/* Centered in the composer's bottom row, out of its flow (ComposerBox `footCenter`), as the Customize
+   button is; at most a third of the row, the name ellipsized. */
 .acpmux-machine-chip-slot[data-place="center"] {
-  --acpmux-machine-chip-floor: 72px;
-  position: relative;
-  order: -2;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
   display: inline-flex;
-  flex: 0 1 auto;
-  min-width: var(--acpmux-machine-chip-floor);
   max-width: 33%;
-  margin-inline: var(--ds-space-1) auto;
-}
-/* The composer refresh's row (composerV2.css) starts at the left and ends on the context ring, whose
-   own auto margin takes the free space: the chip sits between the chips and the ring, the space
-   split by its auto margin and the ring's. */
-.acpmux-composer[data-composer-look="codex"]
-  > .acpmux-composer-box[data-composer-v2]
-  > .acpmux-chrome-area
-  > .acpmux-composer-foot
-  > .acpmux-machine-chip-slot[data-place="center"] {
-  order: 0;
-  margin-inline: auto 0;
-}
-/* The Customize button (ComposerCustomizer.tsx, an experiment) was centered on the same spot: beside
-   the chip it hangs off the chip's inline end, out of the flow, so neither draws on the other. */
-.acpmux-machine-chip-slot[data-place="center"] > .acpmux-composer-customize {
-  inset-inline-start: 100%;
-  left: auto;
-  right: auto;
-  transform: translateY(-50%);
-  margin-inline-start: var(--ds-space-1);
-}
-/* A narrow composer (a split pane, a phone-width window) keeps its labels: first the chip's state
-   word goes (the dot's colour and the chip's label still say it), then its name (the icon and its
-   dot stay, and the label names the machine for the tooltip and VoiceOver). */
-@container composer (max-width: 620px) {
-  .acpmux-machine-chip-slot[data-place="center"] .acpmux-machine-chip-state {
-    display: none;
-  }
-}
-@container composer (max-width: 520px) {
-  .acpmux-machine-chip-slot[data-place="center"] {
-    /* The icon, its dot and the chevron: the chip never shrinks into them. */
-    --acpmux-machine-chip-floor: 48px;
-  }
-  .acpmux-machine-chip-slot[data-place="center"] .acpmux-machine-chip-name {
-    display: none;
-  }
-}
-.acpmux-machine-chip,
-.acpmux-machine-menu-head {
-  /* The state dot's size, as the machine card's (machineCard.css), and how far it hangs off the icon. */
-  --acpmux-machine-chip-dot: 6px;
 }
 .acpmux-machine-chip {
   display: inline-flex;
   align-items: center;
   gap: var(--ds-space-1);
   min-height: 24px;
-  min-width: 0;
   max-width: 100%;
   padding: 0 var(--ds-space-2, 8px);
   border: 0;
@@ -87,17 +36,11 @@
 .acpmux-machine-chip-icon {
   position: relative;
   display: inline-flex;
-  flex: none;
-}
-/* Only the name gives way when the chip is short of room: the icon, the state word and the chevron
-   keep their size, so a long name never squeezes them. */
-.acpmux-machine-chip > :is(.acpmux-machine-chip-state, svg) {
-  flex: none;
 }
 .acpmux-machine-chip-icon > .acpmux-machine-chip-dot {
   position: absolute;
-  inset-inline-end: calc(-1 * var(--grid-half-step));
-  bottom: calc(var(--grid-half-step) / -2);
+  right: -2px;
+  bottom: -1px;
   box-shadow: 0 0 0 1.5px var(--agent-bg, transparent);
 }
 .acpmux-machine-chip-name {
@@ -106,14 +49,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* A name or a reason reads in its own direction, so its ellipsis cuts its end, never its start: an
-   English machine name or reason in a right-to-left interface, and the reverse. */
-.acpmux-machine-chip-name,
-.acpmux-machine-menu-name,
-.acpmux-machine-menu-row-name,
-.acpmux-machine-menu-failed {
-  unicode-bidi: plaintext;
-}
 .acpmux-machine-chip-state,
 .acpmux-machine-menu-state {
   color: var(--agent-muted);
@@ -121,14 +56,13 @@
 }
 .acpmux-machine-chip-state::before {
   content: "·";
-  margin-inline-end: var(--ds-space-1);
+  margin-right: var(--ds-space-1);
 }
 .acpmux-machine-chip-dot {
-  --acpmux-machine-chip-dot: 6px;
   display: inline-block;
   flex: none;
-  width: var(--acpmux-machine-chip-dot);
-  height: var(--acpmux-machine-chip-dot);
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--agent-muted);
 }
@@ -137,7 +71,7 @@
 }
 .acpmux-machine-chip-dot[data-dot="busy"] {
   background: var(--agent-warning, currentColor);
-  animation: acpmux-machine-chip-pulse var(--cmux-spinner-period) var(--cmux-ease-out) infinite;
+  animation: acpmux-machine-chip-pulse 1.4s ease-in-out infinite;
 }
 .acpmux-machine-chip-dot[data-dot="error"] {
   background: var(--agent-danger, currentColor);
@@ -159,50 +93,8 @@
   padding: var(--ds-space-1) var(--ds-space-2, 8px);
 }
 .acpmux-machine-menu-name {
-  min-width: 0;
-  overflow: hidden;
   font-weight: 600;
   color: var(--agent-text);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.acpmux-machine-menu-head > :not(.acpmux-machine-menu-name) {
-  flex: none;
-}
-/* The device list is as wide as its names (the quick menu's 280 px floor is the model list's): beside
-   a 280 px card it then fits in a narrow pane instead of opening over the card. */
-.acpmux-machine-menu.acpmux-machine-menu:is([data-side="inline-end"], [data-side="inline-start"]) {
-  min-width: min(160px, var(--available-width, calc(100vw - 24px)));
-}
-/* A device's name in the submenu: one line, cut at the menu's width (its tooltip has the rest). */
-.acpmux-machine-menu-row-name {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* A row with why it is refused (or a device's state) under its name: two lines tall, and the reason
-   stays readable on the greyed row. */
-.acpmux-machine-menu .ui-menu-item:has(.ui-menu-subtitle) {
-  height: auto;
-  min-height: var(--ui-row-height);
-  padding-block: var(--grid-half-step);
-}
-.acpmux-machine-menu .ui-menu-item .ui-menu-text {
-  display: grid;
-  min-width: 0;
-}
-.acpmux-machine-menu .ui-menu-item .ui-menu-subtitle {
-  overflow-wrap: anywhere;
-  white-space: normal;
-}
-/* On Cloud with no device to move to: one muted line instead of an empty menu. */
-.acpmux-machine-menu-note {
-  margin: 0;
-  padding: var(--ds-space-1) var(--ds-space-2, 8px);
-  color: var(--agent-muted);
-  font-size: 0.92em;
 }
 .acpmux-machine-menu-failed {
   margin: 0;
@@ -210,37 +102,4 @@
   max-width: 280px;
   color: var(--agent-muted);
   font-size: 0.92em;
-  /* One line like the move row above it; the full reason is the hover title. */
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* Session Info's machine row as the menu's trigger (MachineRowMenu.tsx): the row's own layout, the whole row the button. */
-.acpmux-machine-row {
-  display: flex;
-  flex: 1 1 auto;
-  align-items: center;
-  gap: var(--grid-gap);
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: start;
-  cursor: default;
-}
-.acpmux-machine-row .acpmux-session-info-row__name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.acpmux-machine-row .acpmux-session-info-row__end {
-  margin-inline-start: auto;
-}
-.acpmux-machine-row:focus-visible {
-  outline: var(--cmux-focus-ring-width) solid var(--agent-text);
-  outline-offset: var(--grid-half-step);
 }

@@ -97,8 +97,6 @@ const LOADERS: Record<CategoryCard, () => Promise<CardRender>> = {
     import("./CloudEnvironmentsCard").then(({ CloudEnvironmentsCard }) => () => <CloudEnvironmentsCard />),
   cloudCompute: () =>
     import("./CloudComputeCard").then(({ CloudComputeCard }) => () => <CloudComputeCard />),
-  billing: () =>
-    import("./BillingCard").then(({ BillingCard }) => () => <BillingCard />),
   cloudModels: () =>
     import("./ModelsCard").then(({ CloudModelsCard }) => (focus, _workspace, reveal) => (
       <CloudModelsCard focus={focus} reveal={reveal} />

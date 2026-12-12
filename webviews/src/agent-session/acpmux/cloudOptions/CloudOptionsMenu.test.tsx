@@ -100,114 +100,76 @@ async function openMenu(
   await act(async () => container.querySelector<HTMLButtonElement>("button[data-menu='cloudOptions']")!.click());
   await settle();
   await settle();
-  return { container, patches, calls };
+  const rows = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+  return { container, rows, patches, calls };
 }
 
-async function ensureMenuOpen() {
-  if (document.querySelector('[role="menu"]') === null) {
-    await act(async () => document.querySelector<HTMLButtonElement>("button[data-menu='cloudOptions']")!.click());
-    await settle();
-    await settle();
-  }
-}
+const sizeRow = (rows: HTMLElement[], size: string) =>
+  rows.find((row) => row.querySelector(`[data-cloud-size='${size}']`))!;
 
-async function openSubmenu(label: string) {
-  await ensureMenuOpen();
-  const trigger = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) =>
-    el.textContent?.includes(label),
-  )!;
-  await act(async () => trigger.click());
-  await settle();
-  await settle();
-}
-
-const radioRows = () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
-const menuItems = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')];
-const sizeRow = (size: string) => menuItems().find((row) => row.querySelector(`[data-cloud-size='${size}']`))!;
-
-test("the trigger shows the picked summary when something is overridden", async () => {
+test("the chip reads Cloud options until something is picked, then names it", async () => {
   const { container } = await openMenu({ team: "acme", size: "md" });
   expect(container.querySelector("[data-menu='cloudOptions']")?.textContent).toContain("Acme · M");
 });
 
-test("sizes past the plan's largest show lock pills and open that plan's upgrade on click", async () => {
-  const { calls } = await openMenu();
-  await openSubmenu(translate("cloudOptions.size"));
-  expect(sizeRow("md").getAttribute("aria-disabled")).not.toBe("true");
-  expect(sizeRow("md").querySelector("[data-plan-lock]")).toBeNull();
-  for (const size of ["lg", "xl", "2xl"]) {
-    const row = sizeRow(size);
-    expect(row.querySelector("[data-locked]")).not.toBeNull();
-    expect(row.querySelector("[data-plan-lock] svg")).not.toBeNull();
-  }
-  expect(sizeRow("lg").textContent).toContain("Pro");
-  expect(sizeRow("xl").textContent).toContain("Max");
-  await act(async () => sizeRow("lg").click());
+test("sizes past the plan's largest are disabled, and the section offers the plan that includes them", async () => {
+  const { rows, calls } = await openMenu();
+  expect(sizeRow(rows, "md").getAttribute("aria-disabled")).not.toBe("true");
+  for (const size of ["lg", "xl", "2xl"]) expect(sizeRow(rows, size).getAttribute("aria-disabled")).toBe("true");
+  const upgrade = document.querySelector<HTMLElement>("[data-value='cloudOptions.upgrade']")!;
+  expect(upgrade.textContent).toBe(translate("cloudStart.sizeLocked.upgrade", { plan: "cmux NEXT Pro" }));
+  await act(async () => upgrade.click());
   expect(calls).toContainEqual({ method: "cloud.plan.subscribe", params: { plan: "next_pro" } });
 });
 
 test("picking a team, a size and a snapshot sends each as a patch; the active team clears the pick", async () => {
-  const { patches, calls } = await openMenu({ team: "acme" });
-  await openSubmenu(translate("cloudOptions.team"));
-  const personal = radioRows().find((row) => row.querySelector("[data-cloud-team='team_00000000000000000000']"))!;
-  await act(async () => personal.click());
-  await settle();
-
-  await openSubmenu(translate("cloudOptions.size"));
-  await act(async () => sizeRow("sm").click());
-  await settle();
-
-  await openSubmenu(translate("cloudOptions.snapshot"));
+  const { rows, patches, calls } = await openMenu({ team: "acme" });
   expect(calls.some((entry) => entry.method === "cloud.snapshot.list")).toBe(true);
-  const snapshot = radioRows().find((row) => row.querySelector("[data-cloud-snapshot='snap_1']"))!;
+  const team = (id: string) => rows.find((row) => row.querySelector(`[data-cloud-team='${id}']`))!;
+  await act(async () => team("team_00000000000000000000").click());
+  await act(async () => sizeRow(rows, "sm").click());
+  const snapshot = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((row) =>
+    row.querySelector("[data-cloud-snapshot='snap_1']"),
+  )!;
   expect(snapshot.textContent).toContain("nightly");
   await act(async () => snapshot.click());
-
   expect(patches).toEqual([{ team: undefined }, { size: "sm" }, { snapshot: "snap_1" }]);
   expect(calls).toContainEqual({ method: "cloud.spare.warm", params: { size: "sm" } });
 });
 
 test("picking Default or a locked size does not trigger cloud.spare.warm", async () => {
-  const { calls } = await openMenu({ size: "sm" });
-  await openSubmenu(translate("cloudOptions.size"));
-  const defaultRow = radioRows().find((row) => row.textContent?.includes(translate("cloudOptions.sizeDefault")))!;
+  const { rows, calls } = await openMenu({ size: "sm" });
+  const defaultRow = rows.find((row) => row.textContent?.includes(translate("cloudOptions.sizeDefault")))!;
   await act(async () => defaultRow.click());
-  await settle();
-
-  await openSubmenu(translate("cloudOptions.size"));
-  await act(async () => sizeRow("lg").click());
+  await act(async () => sizeRow(rows, "lg").click());
   expect(calls.filter((entry) => entry.method === "cloud.spare.warm")).toEqual([]);
 });
 
-test("no Cloud plan locks the trigger: a lock on it, sizes show lock pills, Team still pickable, and cmux NEXT Plus's Upgrade first", async () => {
-  const { container, patches, calls } = await openMenu({}, { state: "none", id: null, maxSize: null });
+test("no Cloud plan locks the chip: a lock on it, sizes read-only, Team still pickable, and cmux NEXT Plus's Upgrade first", async () => {
+  const { container, rows, patches, calls } = await openMenu({}, { state: "none", id: null, maxSize: null });
   expect(container.querySelector("[data-plan-locked] [data-plan-lock='next_plus'] svg")).not.toBeNull();
-  const subscribe = document.querySelector<HTMLElement>("[data-value='cloudOptions.subscribe']")!;
-  expect(subscribe.textContent).toBe(translate("cloudStart.sizeLocked.upgrade", { plan: "cmux NEXT Plus" }));
-
-  // A user on a free team who also belongs to a paid team can still switch teams directly.
-  await openSubmenu(translate("cloudOptions.team"));
-  const acme = radioRows().find((row) => row.textContent?.includes("Acme"))!;
-  expect(acme.getAttribute("aria-disabled")).not.toBe("true");
-  await act(async () => acme.click());
-  await settle();
-  expect(patches).toEqual([{ team: "acme" }]);
-
-  // Reopen and verify Machine size rows carry lock pills and trigger upgrade.
-  await openSubmenu(translate("cloudOptions.size"));
   for (const size of ["sm", "md", "lg"]) {
-    const row = sizeRow(size);
-    expect(row.querySelector("[data-locked]")).not.toBeNull();
+    const row = sizeRow(rows, size);
+    expect(row.getAttribute("aria-disabled")).toBe("true");
     expect(row.querySelector("[data-plan-lock] svg")).not.toBeNull();
   }
-  await act(async () => sizeRow("sm").click());
+  expect(sizeRow(rows, "lg").textContent).toContain(translate("cloudOptions.planNeeded", { plan: "cmux NEXT Pro" }));
+  await act(async () => sizeRow(rows, "sm").click());
+  expect(patches).toEqual([]);
+  // A user on a free team who also belongs to a paid team can still switch teams directly.
+  const acme = rows.find((row) => row.textContent?.includes("Acme"))!;
+  expect(acme.getAttribute("aria-disabled")).not.toBe("true");
+  await act(async () => acme.click());
+  expect(patches).toEqual([{ team: "acme" }]);
+  const subscribe = document.querySelector<HTMLElement>("[data-value='cloudOptions.subscribe']")!;
+  expect(subscribe.textContent).toBe(translate("cloudStart.sizeLocked.upgrade", { plan: "cmux NEXT Plus" }));
+  await act(async () => subscribe.click());
   expect(calls).toContainEqual({ method: "cloud.plan.subscribe", params: { plan: "next_plus" } });
 });
 
-test("an unread plan never locks the trigger", async () => {
-  const { container } = await openMenu({}, { state: "unknown", id: null, maxSize: null });
+test("an unread plan never locks the chip", async () => {
+  const { container, rows } = await openMenu({}, { state: "unknown", id: null, maxSize: null });
   expect(container.querySelector("[data-plan-locked]")).toBeNull();
+  expect(sizeRow(rows, "2xl").getAttribute("aria-disabled")).not.toBe("true");
   expect(document.querySelector("[data-value='cloudOptions.subscribe']")).toBeNull();
-  await openSubmenu(translate("cloudOptions.size"));
-  expect(sizeRow("2xl").querySelector("[data-locked]")).toBeNull();
 });

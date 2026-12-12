@@ -206,16 +206,6 @@ jobs:
   # vars.NEXT_TUI_ARTIFACTS_COALESCE = '0' builds every push again; vars.NEXT_TUI_ARTIFACTS_HOLD_MINUTES
   # sets the window (default 60: about 48 pushes fit the marker search's 40 commits
   # and the probe fallback's 50 only up to an hour; about 24 builds a day).
-  # BUILD_QUEUE_DEPTH_ONE (2026-12-01): the window is now a queue of depth one (base-coalesce.yml until_done). One
-  # build is in flight; every push that lands meanwhile builds nothing; the first push after it ends (coalesce-ended
-  # below, whatever the result) builds the tip. HOLD is only how long a run that died without its end marker holds the
-  # queue. With the wall-clock window the first push of each hour built and every later one waited for the next hour
-  # whether or not anything was building: a 10:09Z merge (da98c7f0663a) was in no tryable build at 10:58Z and neither
-  # were the next four, the channel was 100 commits behind, and the 08:00Z and 09:00Z builds overlapped on the same
-  # builders (123 and 91 min a run against 66-72 alone). Leo, 2026-12-01: "if the nightlies are slow or builds are
-  # slow that's a problem we should be able to incrementally keep going and have all the stuff be acached".
-  # Worst case from merge to a build that starts on it or a later tip: what is left of the build in flight (at most
-  # HOLD) plus the gap to the next push. vars.NEXT_TUI_ARTIFACTS_UNTIL_DONE = '0' restores the wall-clock window.
   coalesce:
     # actions: read: base-coalesce lists this workflow's runs to re-run a window whose run failed.
     permissions:
@@ -225,7 +215,6 @@ jobs:
       key: cmux-tui-artifacts
       hold_minutes: ${{ fromJSON(vars.NEXT_TUI_ARTIFACTS_HOLD_MINUTES || '60') }}
       no_coalesce: ${{ format('{0}', vars.NEXT_TUI_ARTIFACTS_COALESCE) == '0' }}
-      until_done: ${{ format('{0}', vars.NEXT_TUI_ARTIFACTS_UNTIL_DONE) != '0' }}
       # Failed runs a window retries (RFD 0200 tier 3; default 3, as before). 11-27 21:49Z..11-28 05:37Z the
       # feat-cmux-next pushes built 22 first-attempt trees in about 8 windows, nearly every one red on the same
       # darwin/musl link failure, each about 100 runner-min: a retry of an unchanged red is a rebuild, not a fix.
@@ -263,22 +252,6 @@ jobs:
       window: ${{ needs.coalesce.outputs.window }}
       round: ${{ needs.coalesce.outputs.round }}
       retries: ${{ fromJSON(vars.NEXT_TUI_ARTIFACTS_RETRIES || '3') }}
-
-  # BUILD_QUEUE_DEPTH_ONE: the run that claimed the build queue frees it once its builds and its tree publication are
-  # over, green, red, skipped or cancelled (always()), so the next push builds the tip. Not after the daemon tests or
-  # the channel points, which take no builder: the next build starts while they finish. A run whose tree was already
-  # published builds nothing and frees the queue within a minute of its preflight.
-  coalesce-ended:
-    needs: [coalesce, tree-preflight, build-linux, build, publish-tree]
-    if: ${{ always() && needs.coalesce.outputs.flight != '' }}
-    permissions:
-      actions: read
-    uses: ./.github/workflows/base-coalesce.yml
-    with:
-      key: cmux-tui-artifacts
-      mark_ended: true
-      flight: ${{ needs.coalesce.outputs.flight }}
-      runner: ${{ github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || '' }}
 
   # A superseded lane-branch push stops here, before it takes a preflight-sized runner.
   # On 2026-11-18 at 06:35Z 418 runs of this workflow sat queued, the oldest since
@@ -7153,8 +7126,7 @@ jobs:
           GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token || env.CI_POOL_GH_TOKEN && github.token || '' }}
           KEY: ${{ needs.tree-preflight.outputs.key }}
           RUN_ID: ${{ github.run_id }}
-          FAULT_RESULT: ${{ needs.publish-tree.result }}
-        run: python3 scripts/ci/cmux_tui_tree_handoff.py --repo "$GITHUB_REPOSITORY" --run-id "$RUN_ID" --key "$KEY" --fault-result "$FAULT_RESULT"
+        run: python3 scripts/ci/cmux_tui_tree_handoff.py --repo "$GITHUB_REPOSITORY" --run-id "$RUN_ID" --key "$KEY"
 
       # RED_TREE_MARK: the hand-off found a compile red on this key; a later push of the same key skips its builds.
       - name: Mark the tree key as a compile red

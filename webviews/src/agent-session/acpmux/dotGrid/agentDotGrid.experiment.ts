@@ -16,3 +16,5 @@ export const agentDotGrid = defineExperiment({
   },
   defaultArm: "off",
 });
+
+export type AgentDotGridArm = keyof typeof agentDotGrid.arms;

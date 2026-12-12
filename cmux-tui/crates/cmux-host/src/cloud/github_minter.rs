@@ -65,31 +65,11 @@ pub enum Ask {
     MachineRequest(Box<Result<super::machine_request::MachineAsk, String>>),
     /// `cmux machine keep-warm` as this machine (`keep_warm.rs`).
     MachineKeepWarm(Box<Result<super::keep_warm::KeepWarmAsk, String>>),
-    /// `cmux machine info`'s Cloud record of this machine (`machine_self.rs`).
-    MachineSelf(Result<(), String>),
-    /// `cmux machine preview PORT`: a share link to a port of this machine (`machine_preview.rs`).
-    MachinePreview(Result<u16, String>),
     Handoff(Result<HandoffReport, String>),
     /// A fresh chat's agent home pull before its harness spawns (`agent_home_pull.rs`): the
     /// bearer is minted here, the pull runs on its own thread, and the bind's pull (started at
     /// each [`Msg::Bound`]) answers it when it is running or fresh.
     AgentHomePull(Result<(), String>),
-}
-
-/// The ask of a socket line about this machine itself (`machine_self`, `machine_preview`,
-/// `machine_keep_warm`, `machine_request`), checked, or `None` for any other line.
-pub fn machine_ask(msg: &Value) -> Option<Ask> {
-    if let Some(ask) = msg.get(super::machine_self::REQUEST_KEY) {
-        return Some(Ask::MachineSelf(super::machine_self::check_ask(ask)));
-    }
-    if let Some(ask) = msg.get(super::machine_preview::REQUEST_KEY) {
-        return Some(Ask::MachinePreview(super::machine_preview::check_ask(ask)));
-    }
-    if let Some(ask) = msg.get(super::keep_warm::REQUEST_KEY) {
-        return Some(Ask::MachineKeepWarm(Box::new(super::keep_warm::check_ask(ask))));
-    }
-    let ask = msg.get(super::machine_request::REQUEST_KEY)?;
-    Some(Ask::MachineRequest(Box::new(super::machine_request::check_ask(ask))))
 }
 
 impl From<Result<TokenAsk, String>> for Ask {
@@ -233,12 +213,6 @@ fn run<H: Http>(rx: &Receiver<Msg<H>>, stop: &Arc<Stop>, now: fn() -> u64, log: 
                         }
                         Ask::MachineKeepWarm(ask) => {
                             answer_keep_warm(client.as_deref_mut(), *ask, now())
-                        }
-                        Ask::MachineSelf(ask) => {
-                            answer_machine_self(client.as_deref_mut(), ask, now())
-                        }
-                        Ask::MachinePreview(ask) => {
-                            answer_machine_preview(client.as_deref_mut(), ask, now())
                         }
                         Ask::AppsListener(port, proc_root) => {
                             let peer = super::apps_call::peer_uid(&stream);
@@ -423,46 +397,6 @@ pub fn answer_keep_warm<H: Http>(
         return github::refusal("vm.unbound", "this machine is not bound to cmux Cloud yet");
     };
     client.machine_keep_warm(&ask, now_wall_ms)
-}
-
-/// This machine's own Cloud record, read off the agent poll loop like the machine request.
-pub fn answer_machine_self<H: Http>(
-    client: Option<&mut CloudClient<H>>,
-    ask: Result<(), String>,
-    now_wall_ms: u64,
-) -> Value {
-    if let Err(why) = ask {
-        return github::refusal("request.invalid", &why);
-    }
-    let Some(client) = client else {
-        return github::refusal("vm.unbound", "this machine is not bound to cmux Cloud yet");
-    };
-    super::machine_self::read(client, now_wall_ms)
-}
-
-/// A share link to a port of this machine, sent off the agent poll loop like the apps routes.
-pub fn answer_machine_preview<H: Http>(
-    client: Option<&mut CloudClient<H>>,
-    ask: Result<u16, String>,
-    now_wall_ms: u64,
-) -> Value {
-    let port = match ask {
-        Ok(port) => port,
-        Err(why) => return github::refusal("request.invalid", &why),
-    };
-    let Some(client) = client else {
-        return github::refusal("vm.unbound", "this machine is not bound to cmux Cloud yet");
-    };
-    let machine = client.bound().machine.clone();
-    let [refresh, link] = super::machine_preview::calls(&machine, port);
-    let refreshed = client.apps_call(&refresh, now_wall_ms);
-    let linked = (refreshed.get("ok") == Some(&serde_json::json!(true))
-        && refreshed
-            .get("status")
-            .and_then(Value::as_u64)
-            .is_some_and(|s| (200..300).contains(&s)))
-    .then(|| client.apps_call(&link, now_wall_ms));
-    super::machine_preview::reply_for(port, &refreshed, linked.as_ref())
 }
 
 /// One hosted MCP message, sent off the agent poll loop like the apps routes.

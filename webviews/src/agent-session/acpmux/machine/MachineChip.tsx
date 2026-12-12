@@ -15,33 +15,8 @@
 // Drawing only. Every row is an app action the palette and `cmux` CLI also run: `cloudMove`,
 // `cloudBringBack`, `pane.moveToMachine`, `chatMove.cancel`, `chatMove.retry`. On for every started
 // chat (Leo, 2026-12-01: "this is not an experiment. dont do off by default").
-//
-// Session Info's machine row opens this same menu (`trigger="row"`, MachineRowMenu.tsx; Leo, 2026-12-01: "the device
-// name section can be like either context menu where it's like the bottom center composer thing"), with the chat's
-// place choices (Local, AutoCloud, Cloud) and the plan's gate at its foot.
 import { memo, useMemo } from "react";
-import {
-  Menu,
-  MenuButton,
-  MenuItem,
-  MenuPopup,
-  MenuSeparator,
-  Submenu,
-  MenuGroup,
-  MenuRadioGroup,
-  MenuRadioItem,
-} from "../../../ui/Menu";
-import { Tooltip } from "../../../ui/Tooltip";
-import { gateAction } from "../hybrid/blockedAction";
-import type { HybridBlocked, HybridPin } from "../hybrid/hybridModel";
-import {
-  MACHINE_PLACE_HINT_KEYS,
-  MACHINE_PLACE_KEYS,
-  machinePlaceGate,
-  machinePlaceModes,
-  machinePlaceOpen,
-} from "../hybrid/machinePlace";
-import { MACHINE_KIND_LABELS } from "../session-info/environmentSectionModel";
+import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../../ui/Menu";
 import { ChevronIcon } from "../ComposerPickers";
 import { EnvironmentIcon } from "../EnvironmentPicker";
 import type { OffloadKind, OffloadReasons } from "../environments";
@@ -49,23 +24,16 @@ import { useHeaderState, type HeaderMoveTarget } from "../header/headerState";
 import { useT, type Translate } from "../i18n";
 import type { MachineResources } from "../machineResources";
 import type { PlaceState } from "../place/placeModel";
-import { useCloudMachines } from "../cloudMachines";
-import { peerCloudMachine } from "../peerCloudMachine";
-import type { PlaceClaims } from "../place/usePlace";
-import { useMachineCard, useMachineName } from "../useMachineCard";
+import { placeActions, type PlaceClaims } from "../place/usePlace";
+import { useMachineCard } from "../useMachineCard";
 import {
   STATE_WORDS,
-  anyMachineMenuRow,
   machineChipDot,
   machineChipState,
-  machineChipStateWith,
-  machineMenuRows,
   machineWhere,
-  shownMachineName,
   type MachineChipState,
   type MachineChipWhere,
 } from "./machineChipModel";
-import { machineChipActions } from "./machineChipActions";
 import "./machineChip.css";
 
 export type MachineChipActions = {
@@ -89,50 +57,15 @@ export type MachineChipProps = {
   /// Other places the chat can go (Cloud machines, this Mac).
   targets?: readonly HeaderMoveTarget[] | undefined;
   actions: MachineChipActions;
-  /// `chip`: the composer's foot. `row`: Session Info's machine row, the same menu opened from the row.
-  trigger?: "chip" | "row";
-  /// Session Info: the chat's place choices at the menu's foot (`place.modes`), the pick, and the plan's gate.
-  choices?: MachineChoices | undefined;
 };
 
-/// The chat's place choices the menu offers at its foot: Local, AutoCloud, Cloud (`chatPlace.set`).
-export type MachineChoices = {
-  modes: readonly HybridPin[];
-  pin: HybridPin;
-  blocked?: HybridBlocked | undefined;
-  setPin(pin: HybridPin): void;
-  say?: ((text: string) => void) | undefined;
-};
-
-/// The machine's name as the chip shows it: its own name, else Cloud or This Mac. Never a raw id
-/// (machineChipModel.ts shownMachineName).
 function machineName(where: MachineChipWhere, t: Translate): string {
-  return shownMachineName(where.name) ?? (where.kind === "cloud" ? t("place.cloud") : t("place.thisMac"));
+  if (where.name) return where.name;
+  return where.kind === "cloud" ? t("place.cloud") : t("place.thisMac");
 }
 
 function StateDot({ state }: { state: MachineChipState }) {
   return <span className="acpmux-machine-chip-dot" data-dot={machineChipDot(state)} aria-hidden="true" />;
-}
-
-/// Past this many characters a name may be cut by the menu's width, so its row carries the whole
-/// name as a tooltip; a short name gets none (a tooltip that repeats what is fully shown is noise).
-const LONG_NAME = 28;
-
-/// A name in the menu: one line, cut with an ellipsis (machineChip.css), the whole name on hover.
-function MenuName({ className, children }: { className: string; children: string }) {
-  return (
-    <Tooltip label={children} side="top" disabled={children.length <= LONG_NAME}>
-      <span className={className}>{children}</span>
-    </Tooltip>
-  );
-}
-
-/// A row the app would refuse now: disabled, with why under its title. The reason is the row's
-/// second line on every build (the kit's own amber `reason` draws only under an experiment), so a
-/// greyed row never leaves the person guessing, and a click never fails with what the menu knew.
-function refused(reason: string | undefined): { disabled?: true; subtitle?: string } {
-  if (reason === undefined) return {};
-  return reason.trim() ? { disabled: true, subtitle: reason } : { disabled: true };
 }
 
 /// The chip and its menu, from what the page holds. No state of its own beyond the menu's open state.
@@ -145,104 +78,48 @@ export function MachineChipView({
   offloadReasons = {},
   targets = [],
   actions,
-  trigger = "chip",
-  choices,
 }: MachineChipProps) {
   const t = useT();
   const where = machineWhere(place, machine);
-  // The name on screen: never a raw id (useMachineName); the id stays for the lookup and the tooltip.
-  const shown = useMachineName(where.kind, where.name);
-  const name = machineName({ ...where, ...(shown.name ? { name: shown.name } : {}) }, t);
-  const id = shown.raw && shown.raw !== name ? shown.raw : undefined;
+  const state = machineChipState(place);
+  const name = machineName(where, t);
   const onCloud = where.kind === "cloud";
-  // The account's record of the chat's Cloud machine, found by the name the app gave (an id still
-  // finds its record; only what is shown is made friendly).
-  const record = peerCloudMachine(useCloudMachines(), onCloud ? where.name : undefined);
-  const state = machineChipStateWith(machineChipState(place), record?.stage);
-  const lookup = where.name ?? name;
   const { card } = useMachineCard(
     onCloud
-      ? {
-          id: lookup,
-          label: name,
-          kind: "cloud",
-          ...(record ? { cloudMachine: record } : {}),
-          ...(resources ? { resources, connected: true } : {}),
-        }
+      ? { id: name, label: name, kind: "cloud", ...(resources ? { resources, connected: true } : {}) }
       : undefined,
     onCloud,
   );
   const move = place?.move;
-  const wordKey = STATE_WORDS[state];
-  const word = wordKey ? t(wordKey) : undefined;
-  const thisMac = shownMachineName(localName) ?? t("place.thisMac");
+  const moving = move?.state === "moving";
+  const stopped = move?.state === "failed";
+  const word = state === "ready" ? undefined : t(STATE_WORDS[state]);
+  const thisMac = localName || t("place.thisMac");
   // The person's devices by name: this Mac (Bring Back) first, then each other Cloud machine.
   const devices = targets.filter(
     (target) => target.kind === "cloud" && target.id !== where.name && target.label !== where.name,
   );
-  const rows = machineMenuRows({
-    onCloud,
-    move,
-    canMoveToCloud: offloads.includes("move"),
-    canBringBack: offloads.includes("bringBack"),
-    devices: devices.length,
-  });
+  const bringBack = offloads.includes("bringBack");
   const label = word ? t("machineChip.labelState", { name, state: word }) : t("machineChip.label", { name });
-  const failedLine = move?.reason
-    ? t("machineChip.lastFailed", { reason: move.reason })
-    : t("machineChip.lastFailedPlain");
-  const title = id ? `${label}\n${id}` : label;
-  const modes = choices ? machinePlaceModes(choices.modes) : [];
-  const gate = choices ? machinePlaceGate(choices.blocked) : undefined;
-  const row = trigger === "row";
-  // The row's end word: a move's state, else the chat's place when it offers the choices, else the machine's kind.
-  const end =
-    word ?? (choices && modes.length > 0 ? t(MACHINE_PLACE_KEYS[choices.pin]) : t(MACHINE_KIND_LABELS[where.kind]));
   return (
     <Menu>
-      {row ? (
-        <MenuButton
-          className="acpmux-machine-row"
-          label={label}
-          title={title}
-          data-menu="Machine"
-          data-state={state}
-          aria-haspopup="menu"
-        >
-          <span className="acpmux-machine-chip-icon">
-            <EnvironmentIcon kind={where.kind} name={name} />
-            <StateDot state={state} />
-          </span>
-          <span className="acpmux-session-info-row__name">{name}</span>
-          <span className="acpmux-session-info-row__end" data-machine-kind={where.kind}>
-            {end}
-          </span>
-          <ChevronIcon />
-        </MenuButton>
-      ) : (
-        <MenuButton
-          className="acpmux-machine-chip"
-          label={label}
-          title={title}
-          data-menu="Machine"
-          data-state={state}
-          aria-haspopup="menu"
-        >
-          <span className="acpmux-machine-chip-icon">
-            <EnvironmentIcon kind={where.kind} name={name} />
-            <StateDot state={state} />
-          </span>
-          <span className="acpmux-machine-chip-name">{name}</span>
-          {word && <span className="acpmux-machine-chip-state">{word}</span>}
-          <ChevronIcon />
-        </MenuButton>
-      )}
-      <MenuPopup
+      <MenuButton
+        className="acpmux-machine-chip"
         label={label}
-        side={row ? "bottom" : "top"}
-        align={row ? "end" : "center"}
-        className="acpmux-quick-menu acpmux-machine-menu"
+        title={label}
+        data-menu="Machine"
+        data-state={state}
+        aria-haspopup="menu"
       >
+        <span className="acpmux-machine-chip-icon">
+          <EnvironmentIcon kind={where.kind} name={name} />
+          <StateDot state={state} />
+        </span>
+        <span className="acpmux-machine-chip-name">{name}</span>
+        {word && <span className="acpmux-machine-chip-state">{word}</span>}
+        <ChevronIcon />
+      </MenuButton>
+      <MenuPopup label={label} side="top" align="center" className="acpmux-quick-menu acpmux-machine-menu">
         {card ? (
           <>
             {card.header}
@@ -255,99 +132,60 @@ export function MachineChipView({
         ) : (
           <div className="acpmux-machine-menu-head">
             <EnvironmentIcon kind={where.kind} name={name} />
-            <MenuName className="acpmux-machine-menu-name">{name}</MenuName>
+            <span className="acpmux-machine-menu-name">{name}</span>
             <StateDot state={state} />
             {word && <span className="acpmux-machine-menu-state">{word}</span>}
           </div>
         )}
-        {anyMachineMenuRow(rows) && <MenuSeparator />}
-        {rows.cancel && (
+        <MenuSeparator />
+        {moving && move.canCancel && (
           <MenuItem data-value="machine-cancel-move" onSelect={actions.cancel}>
-            {t("machineChip.cancelMove", { to: shownMachineName(move?.to) ?? name })}
+            {t("machineChip.cancelMove", { to: move.to || name })}
           </MenuItem>
         )}
-        {rows.toCloud && (
+        {!moving && !(stopped && move.canRetry) && !onCloud && offloads.includes("move") && (
           <MenuItem
             data-value="machine-move-cloud"
-            {...refused(offloadReasons.move)}
+            disabled={offloadReasons.move !== undefined}
+            {...(offloadReasons.move ? { reason: offloadReasons.move } : {})}
             onSelect={() => actions.move("move")}
           >
             {t("composer.moveToCloud")}
           </MenuItem>
         )}
-        {rows.devices && (
-          <Submenu label={t("machineChip.moveToDevice")} popupClassName="acpmux-quick-menu acpmux-machine-menu">
-            {offloads.includes("bringBack") && (
+        {!moving && onCloud && (bringBack || devices.length > 0) && (
+          <Submenu label={t("machineChip.moveToDevice")} popupClassName="acpmux-quick-menu">
+            {bringBack && (
               <MenuItem
                 data-value="machine-move-local"
-                {...refused(offloadReasons.bringBack)}
+                disabled={offloadReasons.bringBack !== undefined}
+                {...(offloadReasons.bringBack ? { reason: offloadReasons.bringBack } : {})}
                 onSelect={() => actions.move("bringBack")}
               >
-                <MenuName className="acpmux-machine-menu-row-name">{thisMac}</MenuName>
+                {thisMac}
               </MenuItem>
             )}
-            {devices.map((target) => {
-              // A device the app would refuse says why; one it would take says its state, if any.
-              const note = refused(target.reason);
-              return (
-                <MenuItem
-                  key={target.id}
-                  data-value={`machine-move-${target.id}`}
-                  {...(note.disabled || !target.status ? note : { subtitle: target.status })}
-                  onSelect={() => actions.moveTo(target.id)}
-                >
-                  <MenuName className="acpmux-machine-menu-row-name">
-                    {shownMachineName(target.label) ?? t("place.cloud")}
-                  </MenuName>
-                </MenuItem>
-              );
-            })}
+            {devices.map((target) => (
+              <MenuItem
+                key={target.id}
+                data-value={`machine-move-${target.id}`}
+                disabled={target.reason !== undefined}
+                {...(target.reason ? { reason: target.reason } : {})}
+                onSelect={() => actions.moveTo(target.id)}
+              >
+                {target.label}
+              </MenuItem>
+            ))}
           </Submenu>
         )}
-        {rows.nowhere && <p className="acpmux-machine-menu-note">{t("machineChip.nowhere")}</p>}
-        {rows.failed && (
-          // One line, cut with an ellipsis (machineChip.css); the whole reason is its tooltip and, for
-          // VoiceOver, its text. Shown only while the tab's last move is the failed one, so the next
-          // move that goes through clears it.
-          <Tooltip label={failedLine} side="top">
-            <p className="acpmux-machine-menu-failed">{failedLine}</p>
-          </Tooltip>
-        )}
-        {rows.retry && (
-          <MenuItem data-value="machine-retry-move" onSelect={actions.retry}>
-            {t("place.move.retry")}
-          </MenuItem>
-        )}
-        {choices && modes.length > 0 && (
+        {stopped && (
           <>
-            <MenuSeparator />
-            <MenuGroup label={t("place.label")}>
-              <MenuRadioGroup value={choices.pin} onValueChange={(next) => choices.setPin(next as HybridPin)}>
-                {modes.map((mode) => (
-                  <MenuRadioItem
-                    key={mode}
-                    value={mode}
-                    closeOnClick
-                    disabled={!machinePlaceOpen(mode, choices.blocked)}
-                    data-value={`place-${mode}`}
-                  >
-                    <span className="ui-menu-text">
-                      <span className="ui-menu-label">{t(MACHINE_PLACE_KEYS[mode])}</span>
-                      <span className="ui-menu-subtitle" data-popup-detail="">
-                        {t(MACHINE_PLACE_HINT_KEYS[mode])}
-                      </span>
-                    </span>
-                  </MenuRadioItem>
-                ))}
-              </MenuRadioGroup>
-            </MenuGroup>
-            {gate && (
-              <MenuItem
-                data-value={`place-gate-${gate.why}`}
-                subtitle={t(gate.note)}
-                onSelect={() => gateAction(gate.why, choices.say)}
-              >
-                {t(gate.action)}
+            <p className="acpmux-machine-menu-failed">
+              {move.reason ? t("machineChip.lastFailed", { reason: move.reason }) : t("machineChip.lastFailedPlain")}
+            </p>
+            {move.canRetry && (
+              <MenuItem data-value="machine-retry-move" onSelect={actions.retry}>
+                {t("place.move.retry")}
               </MenuItem>
             )}
           </>
@@ -355,6 +193,19 @@ export function MachineChipView({
       </MenuPopup>
     </Menu>
   );
+}
+
+/// The calls the chip's rows make, bound to the chat. The moves are the composer's own (`onOffload`,
+/// `onMoveTo`); a refused Cancel or Retry says its plain error in `say`.
+export function machineChipActions(
+  session: string,
+  move: (kind: OffloadKind) => void,
+  moveTo: (id: string) => void,
+  say?: (text: string) => void,
+  claims?: () => PlaceClaims,
+): MachineChipActions {
+  const place = placeActions(session, say, claims);
+  return { move, moveTo, cancel: place.cancel, retry: place.retry };
 }
 
 /// The chip in the composer's foot: nothing until the chat has started.

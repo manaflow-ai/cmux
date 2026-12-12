@@ -1,4 +1,4 @@
-public import CmuxNextDaemon
+import CmuxNextDaemon
 import Foundation
 
 /// A composer Cloud start's copied folder, trusted on its machine by the agent's prewarm itself

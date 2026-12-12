@@ -39,6 +39,9 @@ export const ACCOUNT_ACTIONS = {
   signOut: "accountSignOut",
 } as const;
 
+/** `account.sign_in`'s params. */
+export type SignInStartParams = { account?: string; family?: AccountFamily; name?: string };
+
 /** `account.sign_in`'s answer. */
 export type SignInStartWire = {
   account: string;

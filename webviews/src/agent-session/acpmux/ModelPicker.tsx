@@ -856,9 +856,7 @@ export function ModelPicker(props: ModelPickerProps) {
             (entry) =>
               entry.ids.includes(harness ?? "") ||
               entry.ids.some((id) => forkTargets.has(id)) ||
-              forkTargets.has(entry.acpmuxHarness ?? entry.id) ||
-              entry.notInstalled === true ||
-              !!entry.unavailable,
+              forkTargets.has(entry.acpmuxHarness ?? entry.id),
           )
         : undefined,
     [allHarnesses, forkTargets, harness, props.harnessFixed],
@@ -1245,14 +1243,7 @@ export function ModelPicker(props: ModelPickerProps) {
   const carriedEffort = (model: ModelChoice) => carriedEffortForModel(props.effort, model);
   const selectModel = (model: ModelChoice) => {
     const owner = owners.get(model);
-    if (
-      model.unavailable ||
-      model.defaultChoice ||
-      !owner?.pickable ||
-      cloudDisconnected(owner) ||
-      (staleHere(owner) && !owner.ids.includes(harness ?? ""))
-    )
-      return;
+    if (model.unavailable || model.defaultChoice || !owner?.pickable || cloudDisconnected(owner)) return;
     // A typed effort/fast mode, or a model of another harness, lands as one combo. A plain pick of another
     // model keeps the chat's nearest level and its Fast where supported (#48444: model, reasoning and Fast
     // are independent; Codex resets its level on a switch).
@@ -1436,13 +1427,10 @@ export function ModelPicker(props: ModelPickerProps) {
     );
     // A started chat lists models of its own harness and each profile Continue In… can take (Leo
     // 2026-11-06: "Everybody wants to see the models"), including launch profiles expanded from a folded
-    // catalog family; a pick of another's is held for the next message, never a fork now. Uninstalled
-    // and probe-failed harnesses stay on the rail (grayed out) so the person can install or check them.
+    // catalog family; a pick of another's is held for the next message, never a fork now.
     const filterFork = !cloudServed && !!forkTargets && !!forkHarnesses;
     const takes = (id: string) => id === current?.id || !!forkTargets?.has(id);
-    const visibleRail = filterFork
-      ? rail.filter((family) => takes(family.id) || family.notInstalled === true || family.unavailable === true)
-      : rail;
+    const visibleRail = filterFork ? rail.filter((family) => takes(family.id)) : rail;
     // Deduplicate Starred across routes of the same family (and harnesses sharing a model id),
     // preferring the chat's running harness, then each family tab's lead route, while keeping rail order.
     const tabs = familyTabs(visibleRail);
@@ -1518,10 +1506,9 @@ export function ModelPicker(props: ModelPickerProps) {
   const pickQuick = (model: QuickModel): boolean => {
     const owner = harnesses.find((entry) => entry.id === model.family);
     if (!owner || model.disabled || !owner.pickable) return false;
-    const here = owner.ids.includes(harness ?? "");
-    if (staleHere(owner) && !here) return false;
     if (needsSetup(owner)) return setUpPick(owner, model.id, model.effort, model.fast);
     const harnessId = owner.acpmuxHarness ?? owner.id;
+    const here = owner.ids.includes(harness ?? "");
     if (onCombo && (model.effort || model.fast || !here)) {
       onCombo({ harness: harnessId, model: model.id, effort: model.effort, fast: model.fast });
       return false;

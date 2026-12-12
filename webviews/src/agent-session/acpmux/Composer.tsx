@@ -400,9 +400,6 @@ type Props = {
   /// that part and the card (Lucas, 2026-11-12: "its completely detached"). The part's arrival
   /// moves rows anyway, so no extra move.
   stackAbove?: boolean;
-  /// Whether this chat has subagents actively running right now; passed to the queue so a
-  /// non-steering harness's "Stop & send" tooltip warns that stopping the turn cancels them too.
-  hasRunningSubagents?: boolean;
   /// The bar's left button, e.g. attach; default + opens the agent's commands. `null` leaves it empty.
   leading?: React.ReactNode;
   /// Buttons before Send, such as the dictation mic.
@@ -785,7 +782,6 @@ function ComposerFrame({
   draft,
   chatKnown = true,
   stackAbove = false,
-  hasRunningSubagents = false,
   leading,
   accessory,
   dictating = false,
@@ -3400,9 +3396,6 @@ function ComposerFrame({
         chat={snapshot.summary?.sessionId || sessionId}
         queue={snapshot.queue}
         paused={snapshot.summary?.queuePaused === true}
-        running={running}
-        canSteer={snapshot.summary?.steering !== false}
-        hasRunningSubagents={hasRunningSubagents}
         {...(snapshot.summary?.rateLimitedUntil ? { heldUntil: snapshot.summary.rateLimitedUntil } : {})}
         {...(pauseReason ? { pauseReason } : {})}
         t={t}
@@ -3694,7 +3687,7 @@ function ComposerFrame({
         footCenter={
           <>
             {/* The machine chip, centered in the bottom row (machine/MachineChip.tsx; Leo, 2026-12-01: "maybe we can put it in the middle? of our composer area"). */}
-            {!shell && !locationVisible && snapshot.sessionId ? (
+            {!shell && !locationVisible && snapshot.sessionId && (
               <span className="acpmux-machine-chip-slot" data-place="center">
                 <MachineChip
                   session={snapshot.sessionId}
@@ -3711,13 +3704,9 @@ function ComposerFrame({
                   {...(onMachineNotice ? { say: onMachineNotice } : {})}
                   claims={machineClaims}
                 />
-                {/* The Customize button (an experiment) is centered here too: beside the chip it sits
-                    off the chip's end (machineChip.css), never on it. */}
-                <ComposerCustomizer />
               </span>
-            ) : (
-              <ComposerCustomizer />
             )}
+            <ComposerCustomizer />
           </>
         }
         // No ring in a new chat: it shows from the first send (chatHasFirstSend, locationRow.ts), when

@@ -842,7 +842,6 @@ impl Engine {
             "scroll" => {
                 let window = self.window(need(args, "window_id")?)?;
                 let app = self.act_on(&config, ctx, &window, Delivery::Background, true)?;
-                self.sync_preview_window(ctx, &window, &app);
                 let guarded = self.guard(ctx, "scroll", &window, args, None)?;
                 let target = match guarded.element {
                     Some(element_id) => PointerTarget::Element { window_id: window.id, element_id },
@@ -874,7 +873,6 @@ impl Engine {
                 let window = self.window(need(args, "window_id")?)?;
                 let delivery = parse_delivery(args)?;
                 let app = self.act_on(&config, ctx, &window, delivery, true)?;
-                self.sync_preview_window(ctx, &window, &app);
                 let g = self.pixel_geometry(ctx, &window)?;
                 let from = g.to_global(need_f64(args, "from_x")?, need_f64(args, "from_y")?);
                 let to = g.to_global(need_f64(args, "to_x")?, need_f64(args, "to_y")?);
@@ -1355,7 +1353,6 @@ impl Engine {
             ));
         }
         let app = self.act_on(config, ctx, &window, delivery, true)?;
-        self.sync_preview_window(ctx, &window, &app);
         let target = match target {
             Some(t) => t,
             None => self.pointer_target(ctx, &window, args)?,

@@ -134,7 +134,6 @@ final class WindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
                 configuration.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
                 configuration.showsCursor = false
                 configuration.capturesAudio = false
-                configuration.ignoreShadowsSingleWindow = true
                 configuration.queueDepth = 3
                 configuration.pixelFormat = kCVPixelFormatType_32BGRA
                 let stream = SCStream(filter: filter, configuration: configuration, delegate: self)

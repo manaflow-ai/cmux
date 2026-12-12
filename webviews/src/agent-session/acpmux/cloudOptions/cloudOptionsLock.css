@@ -1,74 +1,10 @@
-/* Cloud options menu: compact icon trigger, Capy-style cascading submenu rows, and plan lock pills. */
-.acpmux-cloud-options-trigger {
-  gap: 4px;
-}
-
-.acpmux-cloud-options-menu {
-  min-width: 248px;
-}
-
-.acpmux-cloud-options-submenu {
-  min-width: 232px;
-}
-
-.acpmux-cloud-options-submenu-panel {
-  min-width: 280px;
-}
-
-.acpmux-cloud-options-sub {
-  gap: 8px;
-}
-
-.acpmux-cloud-options-icon {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  color: var(--agent-muted);
-}
-
-.acpmux-cloud-options-row-label {
-  flex: none;
-}
-
-.acpmux-cloud-options-row-value {
-  margin-inline-start: auto;
-  overflow: hidden;
-  color: var(--agent-muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.acpmux-cloud-options-sub .acpmux-cloud-options-row-value + .ui-submenu-chevron {
-  margin-inline-start: 4px;
-}
-
+/* A plan lock: on the Cloud options chip without a Cloud plan, and on a size row the plan does not include. */
 .acpmux-cloud-options-lock {
   display: inline-flex;
   flex: none;
   align-items: center;
   color: var(--agent-muted);
 }
-
-.acpmux-cloud-size-row {
-  display: flex;
-  flex: 1 1 auto;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  min-width: 0;
-}
-
-.acpmux-cloud-size-badge {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  margin-inline-start: auto;
-  padding: var(--grid-half-step) 8px;
-  border-radius: 999px;
-  background: var(--ui-surface-subtle, color-mix(in srgb, currentColor 7%, transparent));
-  color: var(--agent-muted);
-  font-size: var(--text-caption);
-  line-height: 1.3;
+.acpmux-menu-text + .acpmux-cloud-options-lock {
+  margin-left: auto;
 }

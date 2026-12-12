@@ -647,7 +647,6 @@ import {
 import { NewestSteerContext, SteerChatContext } from "./conversation/pendingSteerModel";
 import { CapacityWaitContext } from "./capacityWait";
 import { chatWaitsOn, WaitingOnContext } from "./conversation/waitingOn";
-import { LiveReconnectingContext, useLiveReconnectingLabel } from "./conversation/reconnectingLine";
 import { CloudAgentStartContext } from "./conversation/CloudAgentStartLine";
 import type { TranscriptView } from "./conversation/transcriptView";
 import { isWorkedFold, NO_FOLD_TOGGLES, viewFolds, type Folds } from "./conversation/viewFolds";
@@ -10337,24 +10336,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     secret: Boolean(snapshot.secret),
     cards: toolCards,
   });
-  // When the pane is not live-attached to a chat drawing a running turn (e.g. a kept mid-turn tail
-  // awaiting attach or a dropped Cloud link), show "Reconnecting…" past LINK_DOWN_SAID_MS (10 s)
-  // instead of a stale "Waiting on the model" timer.
-  const liveReconnecting = useLiveReconnectingLabel(
-    {
-      cloudAsleep,
-      linkDown,
-      connection: clientSnapshot.connection,
-      sessionId: clientSnapshot.sessionId,
-      chatAttached: clientSnapshot.chatAttached,
-      isWorking: clientSnapshot.isWorking,
-      tailMidTurn: clientSnapshot.tailMidTurn,
-      daemonWaitingSince: clientSnapshot.daemonWaitingSince,
-      machineLink: paneMachineLink,
-      machineName,
-    },
-    t,
-  );
   // A suggested task's Options list this chat's machine and its agent's choices (offer/offerChoice.ts).
   const offerDefaultsValue = useMemo(
     () => offerDefaults(snapshot.summary, snapshot.catalog),
@@ -10673,9 +10654,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
         <SteerChatContext.Provider value={snapshot.sessionId ?? ""}>
           <CapacityWaitContext.Provider value={snapshot.capacityWait}>
             <CloudAgentStartContext.Provider value={cloudAgentStart}>
-              <LiveReconnectingContext.Provider value={liveReconnecting}>
-                {transcriptContent}
-              </LiveReconnectingContext.Provider>
+              {transcriptContent}
             </CloudAgentStartContext.Provider>
           </CapacityWaitContext.Provider>
         </SteerChatContext.Provider>

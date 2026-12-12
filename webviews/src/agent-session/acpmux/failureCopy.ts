@@ -100,7 +100,7 @@ function saysRateLimited(message: string): boolean {
 /// The sr2 gateway hit its own first-byte deadline before calling the model (subrouter `first_byte_deadline.go`: "subrouter gateway had no response within 1m0s (before the upstream call); retry"). It is a 503 `overloaded_error`, so the card wrongly said "rate limited or out of capacity" while the gateway was stuck (cmux#57823: failover moves queued behind one lock). The wait time is the capture.
 const GATEWAY_STALLED = /gateway had no response within (\d[\dhms.]*)\s*\(before the upstream call\)/i;
 const UNREACHABLE =
-  /ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|ECONNRESET|EHOSTUNREACH|fetch failed|socket hang up|connection (?:refused|reset|closed|error)|could not (?:connect|resolve)|network (?:error|issue|is unreachable)|\bunreachable\b|timed out/i;
+  /ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|ECONNRESET|EHOSTUNREACH|fetch failed|socket hang up|connection (?:refused|reset|closed|error)|could not (?:connect|resolve)|network (?:error|is unreachable)|\bunreachable\b|timed out/i;
 /// Connection-drop words acpmux retries itself (`hub/turn_errors.rs` `says_connection_dropped`) that UNREACHABLE lacks; Codex's commonest is "stream disconnected before completion: error sending request for url" (cmuxterm-hq#4879, finding 10). As in acpmux (`is_transport_error`), they count only with no sign-in or key named. Not "broken pipe": an agent that quit.
 const DROPPED =
   /stream disconnected|error sending request|connection (?:aborted|lost)|upstream connect error|premature close|other side closed|gateway timeout/i;

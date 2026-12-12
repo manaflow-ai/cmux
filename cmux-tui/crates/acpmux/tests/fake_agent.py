@@ -2151,36 +2151,6 @@ def handle_prompt(rid, params):
         update(sid, {"sessionUpdate": "session_info_update", "_meta": {"codex": {"error": {"message": "Error", "willRetry": False, "additionalDetails": "Selected model is at capacity.", "codexErrorInfo": {"serverOverloaded": {}}}}}})
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
-    # "agy-fail: X" mirrors Antigravity ACP Server (agy_acp_server), which streams fatal
-    # errors as a plain "\n⚠ X\n" agent_message_chunk and still resolves session/prompt
-    # with stopReason "end_turn".
-    if text.startswith("agy-fail-once:"):
-        msg = text[14:].strip()
-        if sid not in failed_once:
-            failed_once.add(sid)
-            update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"\n\u26a0 {msg}\n"}})
-            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
-            return
-        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "continued"}})
-        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
-        return
-    if text.startswith("agy-fail:"):
-        msg = text[9:].strip()
-        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"\n\u26a0 {msg}\n"}})
-        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
-        return
-    if text.startswith("agy-partial-fail:"):
-        prefix, _, msg = text[17:].partition("|")
-        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": prefix.strip()}})
-        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"\n\u26a0 {msg.strip()}\n"}})
-        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
-        return
-    if text.startswith("agy-warn-then-ok:"):
-        msg = text[17:].strip()
-        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"\n\u26a0 {msg}\n"}})
-        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "recovered"}})
-        send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
-        return
     # "fail-streamed: X" streams X as the answer, then fails with X.
     if text.startswith("fail-streamed:"):
         msg = text[14:].strip()

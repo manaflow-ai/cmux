@@ -384,7 +384,6 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: &verifier-sparse |
             /scripts/ci/ci_receipt.py
-            /scripts/ci/ci_scratch.py
             /scripts/ci/github_refusal.py
             /scripts/ci/deadline_http.py
             /scripts/ci/cmux_next_fast_gates.py
@@ -546,10 +545,6 @@ jobs:
           for file in ci_receipt.py deadline_http.py cmux_next_fast_gates.py; do
             git show "$BASE:scripts/ci/$file" > "$verifier/$file"
           done
-          # ci_scratch.py (#71187): ci_receipt.py and cmux_next_fast_gates.py import it; a base from before it does not.
-          if git cat-file -e "$BASE:scripts/ci/ci_scratch.py" 2>/dev/null; then
-            git show "$BASE:scripts/ci/ci_scratch.py" > "$verifier/ci_scratch.py"
-          fi
           # gh_http.py (the verifier's retried GitHub read) is copied when the base has it; a base from before it
           # has a verifier that does not import it.
           if git cat-file -e "$BASE:scripts/ci/gh_http.py" 2>/dev/null; then

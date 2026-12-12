@@ -880,31 +880,15 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                     let outcome =
                         collect_reply(client.clone(), route_id, &text, opts, &prompt).await;
                     if ephemeral {
-                        let purge = json!({"sessionId": route_id, "purge": true});
-                        let killed = before_deadline(
+                        let _ = before_deadline(
                             deadline,
                             route_id,
-                            client.request(method::MUX_KILL, purge.clone()),
+                            client.request(
+                                method::MUX_KILL,
+                                json!({"sessionId": route_id, "purge": true}),
+                            ),
                         )
                         .await;
-                        // A restart during the turn closed this connection, and the turn went on
-                        // in the next daemon: the purge goes there, or the session stays for good.
-                        if let Err(e) = &killed
-                            && crate::cli::output::daemon_closed_error(e)
-                            && let Ok(next) = before_deadline(
-                                deadline,
-                                route_id,
-                                crate::cli::output::reconnect_after_update(),
-                            )
-                            .await
-                        {
-                            let _ = before_deadline(
-                                deadline,
-                                route_id,
-                                next.request(method::MUX_KILL, purge),
-                            )
-                            .await;
-                        }
                     }
                     let r = outcome?;
                     if json_out {

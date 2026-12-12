@@ -1768,11 +1768,7 @@ function Columns({
                       data-tooltip-side="left"
                       className="acpmux-cols-tab"
                       data-hl={selected ? "" : undefined}
-                      data-off={
-                        family.setUp || family.notInstalled || family.unavailable || (family.note && family.logInLabel)
-                          ? ""
-                          : undefined
-                      }
+                      data-off={family.setUp || (family.note && family.logInLabel) ? "" : undefined}
                       // Starred stays first; other tabs move (railReorder.ts).
                       data-tab-key={entry.key}
                       data-movable={entry.starred ? undefined : ""}

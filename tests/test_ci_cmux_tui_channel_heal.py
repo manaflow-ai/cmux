@@ -86,22 +86,6 @@ class Alarm(unittest.TestCase):
         self.assertTrue(line.startswith("::error"))
         self.assertIn("run 7", line)
 
-    def test_mac_live_lag_has_its_own_alarm(self):
-        # 2026-12-01: mac-live.json named an 08:03Z commit at 10:30Z and nothing watched it.
-        line = heal.mac_live_alarm(200, [run(5, conclusion="failure")], 180)
-        self.assertIn("Mac live channel stalled", line)
-        self.assertIn("mac-live.json", line)
-        self.assertIsNone(heal.mac_live_alarm(100, [], 180))
-        self.assertIsNone(heal.mac_live_alarm(None, [], 180))
-
-    def test_the_tick_acts_on_the_channel_furthest_behind(self):
-        self.assertEqual(heal.worst_lag(10, 150), 150)
-        self.assertEqual(heal.worst_lag(None, 150), 150)
-        self.assertEqual(heal.worst_lag(30, None), 30)
-        self.assertIsNone(heal.worst_lag(None, None))
-        # a fresh acpmux channel with a stalled Mac live file still dispatches
-        self.assertEqual(heal.decide(heal.worst_lag(5, 300), [run(1)], NOW)[0], "dispatch")
-
     def test_lag_under_the_bound_is_quiet(self):
         self.assertIsNone(heal.alarm(120, [run(7, conclusion="failure")], 180))
 

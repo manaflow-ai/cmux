@@ -186,10 +186,10 @@ const drag =
     await ctx.waitFor(() => ctx.document.querySelector(".acpmux-cu-preview[data-placed]"));
   };
 
-/// Full Size (enlarged floating card), from the card's button.
+/// Full Size, from the card's button.
 const fullSize: Play = async (ctx) => {
   await ctx.click({ role: "button", name: "Full Size" });
-  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-cu-preview[data-expanded]"));
+  await ctx.waitFor(() => ctx.document.querySelector(".acpmux-cu-preview[data-full]"));
 };
 
 /// Each variant its own session: a move stays in the page's store for its session.

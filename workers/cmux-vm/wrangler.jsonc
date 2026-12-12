@@ -91,13 +91,6 @@
         // cmuxterm-hq docs/findings/2026-12-01-create-latency-our-api.md). Leo, 2026-12-01: "normal cloud working is the
         // gate to launch". Staging first; production after a read back here. Rollback: remove the line.
         "PROVIDER_CREATE_CONCURRENCY": "10",
-        // The create limit is learned, not fixed (limits/create-admission.ts AdaptiveSettings): it starts at the 10 above,
-        // grows while creates answer before their soft deadline, shrinks on 429/503 and on creates that go slow with the
-        // limit in use, between the floor (3) and the ceiling (24); a slow create moves to a bounded slow lane and stops
-        // holding everyone else's slot. Leo, 2026-12-01: "honestly if users start creating stuff and they're all hitting
-        // our api key, we can't be doing this low level of concurrency". Staging first; production by its own line after
-        // the staging bursts read back. Rollback: remove the line (the fixed cap above is back).
-        "PROVIDER_CREATE_ADMISSION": "adaptive",
         "STACK_API_URL": "https://api.stack-auth.com",
         "UPSTREAM_API_URL": "https://api.freestyle.sh",
         // Immutable development images approved for the Cloud backend services (cloud-native: the root Native receiver, bake run 41315172830;
@@ -198,13 +191,6 @@
         // startSlots, cmux#68072; staging since cmux#68225). Production 2026-11-29 07:45Z, paused-claim probe run 46239432160:
         // the resume waited 6371 ms for a slot held by creates, 7437 ms of its claim over the provider's own time.
         "PROVIDER_START_SLOTS": "2",
-        // One provider call per create and the sized image, as development and staging have run them since at least
-        // 2026-11-23 (README "One provider call per create"): a first attempt sends no exact-slug read and no boot image
-        // read before the create, and an image create that asks for exactly its `large` snapshot's size boots it with no
-        // resize (no image here carries `large` yet, so that half changes nothing until a roll publishes one). Leo,
-        // 2026-12-01: "why only in staging for stuff like this for so long". Rollback: remove these two lines.
-        "CMUX_VM_CREATE_NO_READS_SERVICE_IDS": "cloud-platform-production",
-        "CMUX_VM_SIZED_IMAGE_SERVICE_IDS": "cloud-platform-production",
         // Stack team ids treated as dev/test in production (idle timeout <= 300 s).
         // cmux-vm-smoke-service is no Stack team: only the production smoke service key
         // (teams ["cmux-vm-smoke-service"], role=chief VMs only) acts for it (smoke-production).

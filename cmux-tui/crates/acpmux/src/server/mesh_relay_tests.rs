@@ -348,24 +348,6 @@ fn the_same_persons_direct_prompt_is_a_turn_and_any_other_marked_one_is_informat
     assert!(!team_delivery(&message, None), "an unmarked direct prompt, as before");
 }
 
-/// A Cloud machine's message (hub-stamped `from.cloudMachine`) is data, never a turn, even
-/// from the same person and unmarked (Leo, 2026-12-01: "how are you going to get your agents to
-/// be able to recognize and talk to each other through the VMs").
-#[test]
-fn a_cloud_machines_message_is_always_information() {
-    let mut message = from("cloud-box", "lane");
-    message.from.user = Some("person-1".into());
-    message.from.cloud_machine = true;
-    assert!(team_delivery(&message, Some("person-1")));
-    message.start_work = None;
-    assert!(team_delivery(&message, None));
-    let wire = serde_json::to_value(&message.from).expect("sender");
-    assert_eq!(wire["cloudMachine"], true);
-    message.from.cloud_machine = false;
-    let wire = serde_json::to_value(&message.from).expect("sender");
-    assert!(wire.get("cloudMachine").is_none(), "{wire}");
-}
-
 #[test]
 fn an_acceptance_names_how_the_chat_took_it() {
     let inbox = json!({"promptId": "p", "queued": true, "inbox": true, "threadId": "t1"});

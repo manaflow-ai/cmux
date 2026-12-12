@@ -2,16 +2,7 @@
 // state and dot; nothing here decides a move.
 import { expect, test } from "bun:test";
 import { placeOf, type MoveView, type PlaceState } from "../place/placeModel";
-import {
-  anyMachineMenuRow,
-  machineChipDot,
-  machineChipState,
-  machineChipStateWith,
-  machineMenuRows,
-  machineWhere,
-  shownMachineName,
-} from "./machineChipModel";
-import { isRawMachineId } from "../machineCardText";
+import { machineChipDot, machineChipState, machineWhere } from "./machineChipModel";
 
 const MOVE: MoveView = {
   session: "s",
@@ -80,76 +71,4 @@ test("the app's place names where the chat runs over the page's guess", () => {
   });
   expect(machineWhere(local(), { kind: "cloud", name: "atlas" })).toEqual({ kind: "local" });
   expect(machineWhere(undefined, { kind: "ssh", name: "box" })).toEqual({ kind: "ssh", name: "box" });
-});
-
-test("an id is never shown as a machine's name; a name that only looks technical is", () => {
-  for (const id of [
-    "chat-9e1847ba4db343bc",
-    "9e1847ba4db343bc",
-    "vm_0f3a9c1d77e24b6a",
-    "01a18a35-b1e8-7951-ba2f-3c5d9e7f1a2b",
-  ])
-    expect(isRawMachineId(id)).toBe(true);
-  for (const name of ["atlas-box", "build-20261201", "Studio", "gpu-box-2", "cmux-dev-a1b2c3"])
-    expect(isRawMachineId(name)).toBe(false);
-  expect(shownMachineName("chat-9e1847ba4db343bc")).toBeUndefined();
-  expect(shownMachineName("  ")).toBeUndefined();
-  expect(shownMachineName(undefined)).toBeUndefined();
-  expect(shownMachineName(" atlas-box ")).toBe("atlas-box");
-});
-
-test("with no move and no app status, the account's record of the machine sets the chip's state", () => {
-  expect(machineChipStateWith("ready", "paused")).toBe("paused");
-  expect(machineChipStateWith("ready", "pausing")).toBe("paused");
-  for (const stage of ["requesting", "creating", "booting", "connecting", "resuming"])
-    expect(machineChipStateWith("ready", stage)).toBe("waking");
-  expect(machineChipStateWith("ready", "failed")).toBe("machineFailed");
-  expect(machineChipStateWith("ready", "deleting")).toBe("leaving");
-  expect(machineChipStateWith("ready", "ready")).toBe("ready");
-  expect(machineChipStateWith("ready", undefined)).toBe("ready");
-  // A move or the app's own status wins over the record.
-  expect(machineChipStateWith("capturing", "paused")).toBe("capturing");
-  expect(machineChipStateWith("failed", "ready")).toBe("failed");
-  expect(machineChipDot("waking")).toBe("busy");
-  expect(machineChipDot("machineFailed")).toBe("error");
-  // Being deleted: grey, never the green of a machine that is up.
-  expect(machineChipDot("leaving")).toBe("idle");
-});
-
-test("the menu's rows: one way to start each move, and never an empty menu", () => {
-  const on = { cancel: false, toCloud: false, devices: false, nowhere: false, failed: false, retry: false };
-  const base = { onCloud: false, move: undefined, canMoveToCloud: true, canBringBack: false, devices: 0 };
-  expect(machineMenuRows(base)).toEqual({ ...on, toCloud: true });
-  // A move in flight offers Cancel alone: no second move can start under it.
-  expect(machineMenuRows({ ...base, move: { state: "moving", canCancel: true, canRetry: false } })).toEqual({
-    ...on,
-    cancel: true,
-  });
-  // Past the point of no return there is nothing to pick, and no separator over nothing.
-  const finishing = machineMenuRows({ ...base, move: { state: "moving", canCancel: false, canRetry: false } });
-  expect(finishing).toEqual(on);
-  expect(anyMachineMenuRow(finishing)).toBe(false);
-  // A failed move: its reason and Retry, not a second Move to Cloud.
-  expect(machineMenuRows({ ...base, move: { state: "failed", canCancel: false, canRetry: true } })).toEqual({
-    ...on,
-    failed: true,
-    retry: true,
-  });
-  // One that cannot be retried: the reason, and Move to Cloud again.
-  expect(machineMenuRows({ ...base, move: { state: "failed", canCancel: false, canRetry: false } })).toEqual({
-    ...on,
-    failed: true,
-    toCloud: true,
-  });
-  // On Cloud: a device to go to, or one line saying there is none.
-  const cloud = { ...base, onCloud: true, canMoveToCloud: false };
-  expect(machineMenuRows({ ...cloud, canBringBack: true })).toEqual({ ...on, devices: true });
-  expect(machineMenuRows({ ...cloud, devices: 3 })).toEqual({ ...on, devices: true });
-  expect(machineMenuRows(cloud)).toEqual({ ...on, nowhere: true });
-  expect(anyMachineMenuRow(machineMenuRows(cloud))).toBe(true);
-  // A finished or cancelled move draws as no move.
-  expect(machineMenuRows({ ...base, move: { state: "live", canCancel: false, canRetry: false } })).toEqual({
-    ...on,
-    toCloud: true,
-  });
 });

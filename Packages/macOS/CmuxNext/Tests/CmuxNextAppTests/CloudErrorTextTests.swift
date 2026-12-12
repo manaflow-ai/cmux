@@ -48,16 +48,6 @@ struct CloudErrorTextTests {
         #expect(CloudStrings.errorText(error) == "It failed. \(CloudStrings.trace("t-1"))")
     }
 
-    /// Leo's NIGHTLY 2026-12-01: a machine stuck starting read "Couldn't reach cmux Cloud. Check your network" while the
-    /// network was fine. A machine operation with no answer names the machine; only a request that failed to connect
-    /// blames the network.
-    @Test func aMachineThatNeverAnsweredIsNotANetworkFailure() {
-        let text = CloudStrings.errorText(CloudAPIError.timedOut(CloudMachineIO.machineNotAnswering))
-        #expect(text.contains("may still be starting"))
-        #expect(!text.contains("network"))
-        #expect(CloudStrings.errorText(CloudAPIError.transport("connection refused")) == CloudStrings.apiUnreachable)
-    }
-
     /// The app server's refusal at the team's machine count limit says so, not "Something went wrong": a person
     /// who reads it can delete a machine and start the chat (cmux#40159, the dev team at 18 of 18).
     @Test func aCreateAtTheMachineLimitSaysSo() {

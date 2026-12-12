@@ -23,19 +23,13 @@ const open: Play = async (ctx) => {
   await ctx.waitFor(() => ctx.document.querySelector('[role="menu"]') !== null);
 };
 
-const openSizeSubmenu: Play = async (ctx) => {
-  await open(ctx);
-  await ctx.click({ role: "menuitem", name: /Machine size/ });
-  await ctx.waitFor(() => ctx.document.querySelector("[data-cloud-size='sm']") !== null);
-};
-
 export default componentEntry<Props>({
   id: "agent-pane.cloud-options",
   title: "Cloud options chip",
   area: "Agent pane",
   pane: true,
-  height: 440,
-  widths: { narrow: 360, normal: 560, wide: 680 },
+  height: 520,
+  widths: { narrow: 320, normal: 440, wide: 560 },
   anchors: [{ selector: ".acpmux-cloud-options" }],
   covers: [
     "agent-session/acpmux/cloudOptions/CloudOptionsMenu.tsx#CloudOptionsMenu",
@@ -66,17 +60,12 @@ export default componentEntry<Props>({
     Promise.all([import("../styles.css"), import("../composerControls.css"), import("../composerLocation.css")]),
   variants: {
     open: {
-      note: "Plus plan: compact Capy-style cascading menu with Team, Machine size, Snapshot, Env vars, MCP servers.",
+      note: "Plus plan: Small and Medium selectable, Large/XL/2XL locked with plan upgrade hints.",
       props: { plan: { state: "active", id: "next_plus", maxSize: "md" } },
       play: open,
     },
-    "size-submenu": {
-      note: "Plus plan with Machine size submenu open: Default, 2/4 CPU unlocked, 8/16/32 CPU locked with tier pills.",
-      props: { plan: { state: "active", id: "next_plus", maxSize: "md" } },
-      play: openSizeSubmenu,
-    },
     locked: {
-      note: "No Cloud plan: lock on the trigger, Upgrade to cmux NEXT Plus at top, Team still pickable.",
+      note: "No Cloud plan: lock on the chip, every size locked, and cmux NEXT Plus upgrade at top.",
       props: { plan: { state: "none", id: null, maxSize: null } },
       play: open,
     },

@@ -1159,7 +1159,40 @@ pub struct PromptOptions {
 /// The outcome of one client prompt id, shared with a resend of it.
 pub(super) type PromptOutcome = Arc<tokio::sync::watch::Sender<Option<Result<Value, RpcError>>>>;
 
-use stream::StreamState;
+/// What the agent's stream says about the current assistant message, used
+/// to record `message_superseded` and to attach streamed error text to
+/// `turn_result`.
+#[derive(Debug, Default)]
+pub(super) struct StreamState {
+    capacity_retries: capacity_retry::Retries,
+    /// `messageId` of the assistant message streaming now.
+    pub(super) open_message: Option<String>,
+    /// Set by a harness retry signal while `open_message` was streaming:
+    /// (abandoned messageId, the retry notice text).
+    pub(super) retry_from: Option<(String, String)>,
+    /// A terminal error the harness reported in-band during this turn.
+    pub(super) harness_error: Option<Value>,
+    /// Text and sequences of the trailing `agent_message_chunk` records of
+    /// the current message; compared with the error text when a turn fails.
+    pub(super) trailing_text: String,
+    pub(super) trailing_seqs: Vec<u64>,
+    pub(super) trailing_overflow: bool,
+    /// The reply segment streaming now (`stream.rs` `reply_segment`): the id stamped on each of
+    /// its `agent_message_chunk` records, until a new message or a prompt (a steer) ends it.
+    pub(super) reply_segment: Option<String>,
+    /// Reply segments started in this turn, which numbers the next one.
+    pub(super) reply_segments: u32,
+    /// Reply segments started outside any turn since the daemon started (`reply_segment_for`):
+    /// never reset, so text between turns never reuses an earlier id.
+    pub(super) loose_segments: u32,
+    /// The turn `reply_segments` counts in, and the `messageId` of the segment streaming now.
+    pub(super) segment_turn: Option<String>,
+    pub(super) segment_message: Option<String>,
+    /// This turn's agent thought or called a tool (`stream.rs`), and how much reply
+    /// text it streamed (`after_agent_update`): what `unstored_turn_worked` reads.
+    pub(super) agent_worked: bool,
+    pub(super) reply_chars: usize,
+}
 
 /// An inline `/btw` side session's transcript owner: its family and the parent chat's env.
 pub(super) type InlineBtwOwner = (String, std::collections::BTreeMap<String, String>);
@@ -2603,7 +2636,6 @@ impl Hub {
             idle_refusal_logged: AtomicU64::new(0),
             append_lock: Default::default(),
             time_breakdown: StdMutex::new(Default::default()),
-            turn_clock: StdMutex::new(Default::default()),
             meta_writer: Default::default(),
             message_ids: StdMutex::new(None),
             log_deferral: StdMutex::new(Default::default()),
@@ -3381,8 +3413,7 @@ impl Hub {
                 host_seq,
             }
         } else {
-            let record = EventRecord { seq, at, dir: dir.into(), kind: kind.into(), msg, host_seq };
-            history_timing::stamp(session, record)
+            EventRecord { seq, at, dir: dir.into(), kind: kind.into(), msg, host_seq }
         };
         // The agent message runaway guard reads progress from here, not the store.
         if agent_pairs::progress_record(&record) {
@@ -3634,6 +3665,18 @@ impl Hub {
     /// chat's last read, folded onto what that read kept.
     pub fn history(&self, session: &Session, limit: usize) -> Vec<Value> {
         self.history_folded(session, limit)
+    }
+
+    /// The seq of the log's last `turn_result`; only those records are parsed.
+    pub(super) fn latest_turn_result(&self, id: &str) -> Result<Option<u64>, RpcError> {
+        let mut latest = None;
+        self.store
+            .scan_kinds(id, &["turn_result"], &mut |e: EventRecord| {
+                latest = latest.max(Some(e.seq));
+                true
+            })
+            .map_err(|e| RpcError::internal(e.to_string()))?;
+        Ok(latest)
     }
 
     /// Lists the temporary folders of sessions this daemon no longer has

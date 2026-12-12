@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "composer.queueStopAndSendTooltip" : {
-      "comment" : "Agent pane: tooltip on the Stop & send button of a queued message for an agent that cannot steer mid-turn",
+    "cloudOptions.sizeDefaultDetail" : {
+      "comment" : "Agent pane: second line under the Default machine size row, saying it follows the Settings value",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "يوقف الدور الحالي ويرسل هذه الرسالة تاليًا"
+            "value" : "كما في الإعدادات"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Zaustavlja trenutni potez i šalje ovu poruku sljedeću"
+            "value" : "Kao u Postavkama"
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stopper den aktuelle tur og sender denne besked næst"
+            "value" : "Som i Indstillinger"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stoppt den aktuellen Durchlauf und sendet diese Nachricht als Nächstes"
+            "value" : "Wie in den Einstellungen"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Stops the current turn and sends this message next"
+            "value" : "As set in Settings"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Detiene el turno actual y envía este mensaje a continuación"
+            "value" : "Según Ajustes"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Arrête le tour en cours et envoie ce message ensuite"
+            "value" : "Selon les Réglages"
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Interrompe il turno corrente e invia subito questo messaggio"
+            "value" : "Come nelle Impostazioni"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "現在のターンを停止して、このメッセージを次に送信します"
+            "value" : "設定のとおり"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "បញ្ឈប់វេនបច្ចុប្បន្ន ហើយផ្ញើសារនេះបន្ទាប់"
+            "value" : "ដូចក្នុងការកំណត់"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "현재 턴을 중지하고 이 메시지를 바로 전송합니다"
+            "value" : "설정에 따름"
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Stopper gjeldende tur og sender denne meldingen neste"
+            "value" : "Som i Innstillinger"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Zatrzymuje bieżącą turę i wysyła tę wiadomość jako następną"
+            "value" : "Jak w Ustawieniach"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Interrompe o turno atual e envia esta mensagem em seguida"
+            "value" : "Conforme os Ajustes"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Останавливает текущий ход и сразу отправляет это сообщение"
+            "value" : "Как в настройках"
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "หยุดรอบปัจจุบันแล้วส่งข้อความนี้เป็นลำดับถัดไป"
+            "value" : "ตามการตั้งค่า"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Geçerli turu durdurur ve bu mesajı sıradaki olarak gönderir"
+            "value" : "Ayarlardaki gibi"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Зупиняє поточний хід і надсилає це повідомлення наступним"
+            "value" : "Як у налаштуваннях"
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Dừng lượt hiện tại và gửi tin nhắn này tiếp theo"
+            "value" : "Theo Cài đặt"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "停止当前轮次并立即发送此消息"
+            "value" : "按设置"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "停止目前輪次並立即傳送此訊息"
+            "value" : "依設定"
           }
         }
       }

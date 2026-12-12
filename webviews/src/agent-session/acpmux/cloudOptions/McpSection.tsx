@@ -24,12 +24,9 @@ export function McpSection({
   onChange,
   disabled,
   read = readCloudMcpServers,
-  bare = false,
 }: CloudOptionsSectionProps & {
   /** Tests and galleries: the list read. */
   read?: () => Promise<CloudMcpServers>;
-  /** Omit the redundant section heading when rendered inside the MCP servers submenu. */
-  bare?: boolean;
 }) {
   const t = useT();
   const titleId = useId();
@@ -48,17 +45,10 @@ export function McpSection({
   const set = (id: string, on: boolean) =>
     onChange({ mcpServers: toggleMcp(value.mcpServers, listed ?? { available: false, servers: [] }, id, on) });
   return (
-    <section
-      className="cloud-options-mcp"
-      aria-labelledby={bare ? undefined : titleId}
-      aria-label={bare ? t("cloudOptions.mcp.title") : undefined}
-      data-cloud-options-section="mcp"
-    >
-      {!bare && (
-        <div className="cloud-options-mcp-title" id={titleId}>
-          {t("cloudOptions.mcp.title")}
-        </div>
-      )}
+    <section className="cloud-options-mcp" aria-labelledby={titleId} data-cloud-options-section="mcp">
+      <div className="cloud-options-mcp-title" id={titleId}>
+        {t("cloudOptions.mcp.title")}
+      </div>
       <Row
         id={BUILTIN_MCP_ID}
         title={t("cloudOptions.mcp.builtin")}
