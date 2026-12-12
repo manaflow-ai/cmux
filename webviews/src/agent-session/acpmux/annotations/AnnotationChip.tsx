@@ -5,7 +5,7 @@
 // the menu"): each row's pin number, crop and tag, edit and delete, and the comment under them. A
 // pointer down in the list keeps it open, so its text can be selected; a click outside or Escape
 // closes it.
-import { useEffect, useLayoutEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
@@ -16,7 +16,13 @@ import { removeAnnotation, clearAnnotations, annotationTag, type ResponseAnnotat
 import { editAnnotation, flashAnnotation, revealAnnotation } from "./annotationActions";
 import "../../../annotations/annotations.css";
 import { useKeptHover } from "./useKeptHover";
-import { MINIMAL_SCROLLER_ATTRIBUTE, SHOWN_SCROLLER_ATTRIBUTE, followShownScrollerFade } from "../../../scrollers";
+import {
+  MINIMAL_SCROLLER_ATTRIBUTE,
+  SHOWN_SCROLLER_ATTRIBUTE,
+  followShownScrollerFade,
+  installScrollerProximity,
+  installScrollingMarks,
+} from "../../../scrollers";
 
 const POPOVER_WIDTH = 384;
 const SIDE_OFFSET = 6;
@@ -165,18 +171,27 @@ export function AnnotationList({
   };
 
   const [listNode, setListNode] = useState<HTMLElement | null>(null);
-  useEffect(() => (listNode ? followShownScrollerFade(listNode) : undefined), [listNode]);
+  const listRef = useCallback(
+    (element: HTMLElement | null) => {
+      if (cardRef) cardRef.current = element;
+      setListNode(element);
+    },
+    [cardRef],
+  );
+  useEffect(() => {
+    if (!listNode) return;
+    installScrollingMarks(listNode.ownerDocument);
+    installScrollerProximity(listNode.ownerDocument);
+    return followShownScrollerFade(listNode);
+  }, [listNode]);
 
   return createPortal(
     <Surface
-      ref={(element: HTMLElement | null) => {
-        if (cardRef) cardRef.current = element;
-        setListNode(element);
-      }}
+      ref={listRef}
       role="hoverCard"
       className="cv-annotation-list"
       {...{ [SHOWN_SCROLLER_ATTRIBUTE]: "", [MINIMAL_SCROLLER_ATTRIBUTE]: "" }}
-      style={style}
+      style={{ ...style, overflowY: "auto" }}
       onPointerEnter={onEnter}
       onPointerLeave={onLeave}
       onPointerDown={onKeep}

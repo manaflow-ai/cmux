@@ -94,6 +94,7 @@ test("AnnotationList hover card inherits minimal auto-fading scroller and stays 
   const list = doc.querySelector<HTMLElement>(".cv-annotation-list")!;
   expect(list.hasAttribute(SHOWN_SCROLLER_ATTRIBUTE)).toBe(true);
   expect(list.hasAttribute(MINIMAL_SCROLLER_ATTRIBUTE)).toBe(true);
+  expect(list.style.overflowY).toBe("auto");
   expect(thumbShown(list)).toBe(false);
 
   markScrolling(list);
