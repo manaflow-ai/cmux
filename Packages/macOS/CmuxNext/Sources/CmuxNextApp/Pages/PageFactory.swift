@@ -45,6 +45,7 @@ struct PageFactory {
         PageConnectionWatch(page: page, store: services.machines.local.store).start()
         return page
     }
+
     /// The Stashed Tabs page (``StashPageProvider``): the daemon's `stash.list` and `stash.import`
     /// through the relay, restore and delete in the app. `route` `#/import` opens its OneTab box.
     func stashWebPage(route: String?) -> PageWebView? {
@@ -84,6 +85,7 @@ struct PageFactory {
         PageConnectionWatch(page: page, store: services.machines.local.store).start()
         return page
     }
+
     /// The App Store's `cmux.apps.*` calls: the daemon relay behind the native consent card of
     /// ``AppsPageConfirmations`` (the card reads the listing first so it can name the scopes). The
     /// App Store page and the `app.install` / `app.remove` actions (CLI, palette, MCP) share it, so
@@ -118,6 +120,7 @@ struct PageFactory {
         if let page { PageConnectionWatch(page: page, store: services.machines.local.store).start() }
         return page
     }
+
     /// The Cloud page's provider for `cloud`: the Cloud app server's ops through the credential relay.
     static func cloudProvider(cloud account: CloudService) -> CloudPageProvider {
         CloudPageProvider(op: account.appOps,
@@ -128,8 +131,10 @@ struct PageFactory {
                                                              team: account?.auth.teamID, signInBackend: account?.configuration.signInBackendLine)
                           })
     }
+
     /// Settings' engine options: WebKit, so an open claims the pool's painted spare (``PageWebKitReason/pooledInstantOpen``).
     static let settingsEngineOptions = PageEngineOptions(requiresWebKit: .pooledInstantOpen)
+
     /// The React Settings page (R82) on `route` (`#/settings/<section>?focus=<key>`). Its namespace
     /// goes to `SettingsPageProvider` (interim owner; the daemon relay once the config actor
     /// serves `settings.*`), `cmux.app.` to the native ops.
@@ -158,12 +163,14 @@ struct PageFactory {
         }
         return page
     }
+
     func pageRoutes(for page: PageDescriptor) -> [PageRoute] {
         let relay = DaemonPageRelay(services: services)
         let native = AppPageNativeProvider(services: services, page: page)
         native.forward = { op, params, context in try await relay.call(op, params: params, context: context) }
         return page.namespaces.map { PageRoute(prefix: $0, provider: relay) } + [PageRoute(prefix: "cmux.app.", provider: native)]
     }
+
     /// Settings > Updates' row of other machines from the daemon update board: a machine that
     /// cannot update in place gets the Update button.
     static func otherMachines(_ board: DaemonUpdateBoard) -> ChannelsPageProvider.Machines? {
