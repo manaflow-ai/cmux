@@ -105,7 +105,7 @@ import Testing
 
     /// The field reads as a tab in both layouts (Lucas 2026-12-04: "icon alignment with the new tab icon"; "for
     /// separate ... the same height as the new tab and also the same font size"): a tab's height and title size, its
-    /// icon the tab icon's side on the tab's inset, on a pixel row, its text one tab gap after the icon.
+    /// icon the tab icon's side as far in as down, on a pixel row, its text one tab gap after the icon.
     @Test(arguments: [OmnibarPlacement.compact, .separate])
     func theFieldTakesTheTabsHeightTextAndIconColumn(layout: OmnibarPlacement) throws {
         Self.placement(layout)
@@ -114,7 +114,8 @@ import Testing
         let column = try #require(OmnibarStyle.tabColumn)
         let wantIcon = min(OmnibarMetrics.current.chipIconSize ?? Metrics.tabIconSize, OmnibarStyle.chipSize)
         #expect(column.icon == wantIcon && OmnibarStyle.iconSide == column.icon, "the chip icon's side")
-        #expect(abs(OmnibarStyle.chipLeading + column.plate - Metrics.tabContentLeadingInset) <= 0.25, "the icon starts at the tab's inset, on pixels")
+        #expect(OmnibarStyle.chipLeading + column.plate == OmnibarStyle.iconInset(icon: column.icon),
+                "the icon starts as far from the bar's side as from its top (Lawrence 2026-12-06), on pixels")
         #expect(abs(OmnibarStyle.textLeading + column.plate - PaneTabRowFieldRow.iconTitleGap) < 0.001, "the text starts one tab gap after the icon")
         let top = ((OmnibarStyle.barHeight - column.icon) / 2 + OmnibarStyle.chipCenterShift) * 2
         #expect(abs(top - top.rounded()) < 0.001, "the icon's top lies on a pixel of a 2x display, as a tab's")

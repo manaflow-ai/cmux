@@ -173,12 +173,18 @@ enum OmnibarStyle {
     /// Lawrence 2026-11-13), so the typed text and each suggestion's text start on one column (the rows take these,
     /// `OmniboxSuggestionPanel`).
     static var chipLeading: CGFloat {
-        BrowserChromeTuning.override(.chipLeading) ?? tabColumn.map { max(0, onPixels(Metrics.tabContentLeadingInset, scale: 2) - $0.plate) } ?? token("omnibarIconLeading")
+        BrowserChromeTuning.override(.chipLeading) ?? tabColumn.map { max(0, iconInset(icon: $0.icon) - $0.plate) } ?? token("omnibarIconLeading")
             ?? BrowserChromeTuning.chipLeading(bar: barHeight, chromeColumn: usesChromeColumn)
     }
-    /// The field reads as a tab, in the tab row and in its own row under the tabs: its icon takes a tab icon's box at
-    /// a tab icon's inset, and its text starts where a tab's title does, at every density (Lucas 2026-12-04: "icon
-    /// alignment with the new tab icon and the search icon"). The chip is the icon's hover plate, `plate` wider than
+    /// The one inset of the field's icon from the bar's top edge and from its leading edge (Lawrence 2026-12-06: "top and
+    /// left padding must be identical"): the icon box centered in the bar, its top on a pixel of a 2x display as a tab's
+    /// icon's is (`TabCell`). ``chipLeading`` (the x) and ``chipCenterShift`` (the y) both read it, so the two cannot drift
+    /// apart. The x took a tab's inset before (`Metrics.tabContentLeadingInset`, which adds the icon grid's optical
+    /// sixteenth for a tab's terminal glyph), and the tune icon sat a point further from the bar's side than from its top.
+    static func iconInset(icon: CGFloat) -> CGFloat { onPixels((barHeight - icon) / 2, scale: 2) }
+    /// The field reads as a tab, in the tab row and in its own row under the tabs: its icon takes a tab icon's box, as
+    /// far from the bar's side as from its top (``iconInset(icon:)``), and its text one tab gap after it, at every
+    /// density (Lucas 2026-12-04: "icon alignment with the new tab icon and the search icon"). The chip is the icon's hover plate, `plate` wider than
     /// the icon on each side. Never nil now: Helium's column (the fallbacks below) is no longer drawn, and its
     /// removal is its own change.
     static var tabColumn: (icon: CGFloat, plate: CGFloat)? {
@@ -190,8 +196,7 @@ enum OmnibarStyle {
     /// The chip follows, so both icons draw on the same rows of their row.
     static var chipCenterShift: CGFloat {
         guard let tab = tabColumn else { return 0 }
-        let top = (barHeight - tab.icon) / 2
-        return onPixels(top, scale: 2) - top
+        return iconInset(icon: tab.icon) - (barHeight - tab.icon) / 2
     }
     /// Text distance after the chip: a density's `omnibarTextGap` (`kLocationBarLeadingDecorationInnerPadding`: Helium 5,
     /// Chrome 8), else Helium's text column (``BrowserChromeTuning/textOrigin(bar:chromeColumn:)``) less the chip's end.
