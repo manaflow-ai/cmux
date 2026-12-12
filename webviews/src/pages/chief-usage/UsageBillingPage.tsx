@@ -10,6 +10,7 @@
 // (billing.ts), the agents are `optchat-chief usage` (store.ts). The page formats and draws them.
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Button } from "../../ui/Button";
+import { useReleaseFlag } from "../../experiments/releaseFlags";
 import { useLasting } from "../../ui/lasting";
 import { intl } from "../../ui/intl";
 import type { Strings } from "../shared/i18n";
@@ -31,20 +32,24 @@ export function UsageBillingPage({
   strings: Strings;
   layout?: UsageBillingLayout;
 }) {
-  const snapshot = useSyncExternalStore(billing.subscribe, billing.getSnapshot);
-  const chiefSnapshot = useSyncExternalStore(chief.subscribe, chief.getSnapshot);
+  const snapshot = useSyncExternalStore(billing.subscribe, billing.getSnapshot, billing.getSnapshot);
+  const chiefSnapshot = useSyncExternalStore(chief.subscribe, chief.getSnapshot, chief.getSnapshot);
   const [tab, setTab] = useState<"plan" | "models" | "cloud">("plan");
 
-  // Back from Stripe Checkout or the billing portal in the browser: read the plan again.
+  // Back from Stripe Checkout or the billing portal in the browser: read the plan again, once, and only after
+  // the page really was in the background or hidden (BillingStore.reloadIfAway throttles it to one in 30 s).
   useEffect(() => {
-    const shown = () => {
-      if (document.visibilityState === "visible") void billing.load();
+    const changed = () => {
+      if (document.visibilityState === "hidden" || !document.hasFocus()) billing.leave();
+      else billing.reloadIfAway();
     };
-    window.addEventListener("focus", shown);
-    document.addEventListener("visibilitychange", shown);
+    window.addEventListener("focus", changed);
+    window.addEventListener("blur", changed);
+    document.addEventListener("visibilitychange", changed);
     return () => {
-      window.removeEventListener("focus", shown);
-      document.removeEventListener("visibilitychange", shown);
+      window.removeEventListener("focus", changed);
+      window.removeEventListener("blur", changed);
+      document.removeEventListener("visibilitychange", changed);
     };
   }, [billing]);
 
@@ -52,9 +57,16 @@ export function UsageBillingPage({
     void billing.load();
     void chief.refresh();
   };
-  const plan = <PlanSection billing={billing} strings={strings} />;
+  // Parts behind a release flag that is off are left out: the plan (pricing) and Cloud's time (cmux Cloud).
+  const pricingOn = useReleaseFlag("pricingRelease");
+  const cloudOn = useReleaseFlag("cloudRelease");
+  const tabs = (["plan", "models", "cloud"] as const).filter(
+    (option) => (option !== "plan" || pricingOn) && (option !== "cloud" || cloudOn),
+  );
+  const shownTab = tabs.includes(tab) ? tab : "models";
+  const plan = pricingOn ? <PlanSection billing={billing} strings={strings} /> : null;
   const models = <ModelSection billing={billing} chief={chief} strings={strings} />;
-  const cloud = <CloudSection billing={billing} strings={strings} />;
+  const cloud = cloudOn ? <CloudSection billing={billing} strings={strings} /> : null;
 
   return (
     <div className="cu ub" data-usage-layout={layout} aria-busy={snapshot.loading || chiefSnapshot.loading}>
@@ -63,13 +75,13 @@ export function UsageBillingPage({
         <div className="cu-controls">
           {layout === "tabs" && (
             <fieldset className="cu-segmented" aria-label={strings.t("usage.page.title")}>
-              {(["plan", "models", "cloud"] as const).map((option) => (
+              {tabs.map((option) => (
                 <Button
                   bare
                   key={option}
                   type="button"
-                  aria-pressed={option === tab}
-                  className={option === tab ? "cu-segment-button is-selected" : "cu-segment-button"}
+                  aria-pressed={option === shownTab}
+                  className={option === shownTab ? "cu-segment-button is-selected" : "cu-segment-button"}
                   onClick={() => setTab(option)}
                 >
                   {strings.t(`usage.${option}.title`)}
@@ -84,9 +96,9 @@ export function UsageBillingPage({
       </header>
       {layout === "overview" && <OverviewTiles billing={billing} chief={chief} strings={strings} />}
       {layout === "tabs" ? (
-        tab === "plan" ? (
+        shownTab === "plan" ? (
           plan
-        ) : tab === "models" ? (
+        ) : shownTab === "models" ? (
           models
         ) : (
           cloud
@@ -118,7 +130,7 @@ function Part({ id, title, action, children }: { id: string; title: string; acti
 }
 
 function PlanSection({ billing, strings }: { billing: BillingStore; strings: Strings }) {
-  const snapshot = useSyncExternalStore(billing.subscribe, billing.getSnapshot);
+  const snapshot = useSyncExternalStore(billing.subscribe, billing.getSnapshot, billing.getSnapshot);
   const { summary } = snapshot;
   const title = strings.t("usage.plan.title");
   // The store reads again on its own; a failure is said only once it lasts.
@@ -161,8 +173,13 @@ function PlanSection({ billing, strings }: { billing: BillingStore; strings: Str
           <div className="ub-plan">
             <span className="ub-plan-name" data-usage-plan-name="">
               {summary.has_plan ? summary.plan_name : strings.t("usage.plan.none")}
+              {summary.test_mode && (
+                <span className="ub-help" data-usage-test-mode="">
+                  {` · ${strings.t("usage.plan.testMode")}`}
+                </span>
+              )}
             </span>
-            <span className="ub-help">{summary.has_plan ? ends : strings.t("usage.plan.noneHelp")}</span>
+            {summary.has_plan && ends && <span className="ub-help">{ends}</span>}
           </div>
           <div className="ub-actions">
             {!summary.has_plan ? (
@@ -208,8 +225,22 @@ function PlanSection({ billing, strings }: { billing: BillingStore; strings: Str
             {strings.t("usage.plan.actionFailed")}
           </p>
         )}
+        {failedLasting && <ReadFailedRow billing={billing} strings={strings} section="plan" />}
       </div>
     </Part>
+  );
+}
+
+/** A read that failed, said as failed (never as zero) with Retry: the whole read, or one part of it (`missing`). */
+function ReadFailedRow({ billing, strings, section }: { billing: BillingStore; strings: Strings; section: string }) {
+  const { loading } = useSyncExternalStore(billing.subscribe, billing.getSnapshot, billing.getSnapshot);
+  return (
+    <div className="ub-row ub-row-split" role="status" data-usage-failed={section}>
+      <p className="ub-error">{strings.t("usage.plan.failed")}</p>
+      <Button size="sm" disabled={loading} onClick={() => void billing.load()}>
+        {strings.t("chiefUsage.page.refresh")}
+      </Button>
+    </div>
   );
 }
 
@@ -222,9 +253,11 @@ function ModelSection({
   chief: ChiefUsageStore;
   strings: Strings;
 }) {
-  const { summary } = useSyncExternalStore(billing.subscribe, billing.getSnapshot);
-  const meters = summary?.meters.filter((meter) => MODEL_METERS.has(meter.id)) ?? [];
-  const credits = creditBalance(summary?.account_usage);
+  const { summary } = useSyncExternalStore(billing.subscribe, billing.getSnapshot, billing.getSnapshot);
+  // Included models (Particle) and their credits are left out while their release flag is off.
+  const particleOn = useReleaseFlag("particleInferenceRelease");
+  const meters = (particleOn && summary?.meters.filter((meter) => MODEL_METERS.has(meter.id))) || [];
+  const credits = particleOn ? creditBalance(summary?.account_usage) : null;
   return (
     <Part id="models" title={strings.t("usage.models.title")}>
       {(meters.length > 0 || credits !== null) && (
@@ -235,7 +268,7 @@ function ModelSection({
           {credits !== null && (
             <div className="ub-row ub-row-split" data-usage-credits="">
               <span>{strings.t("usage.models.credits")}</span>
-              <span className="ub-figure">{amount("usd", credits, strings)}</span>
+              <span className="ub-figure">{amount("credits", credits, strings)}</span>
             </div>
           )}
         </div>
@@ -246,7 +279,7 @@ function ModelSection({
 }
 
 function CloudSection({ billing, strings }: { billing: BillingStore; strings: Strings }) {
-  const { summary } = useSyncExternalStore(billing.subscribe, billing.getSnapshot);
+  const { summary } = useSyncExternalStore(billing.subscribe, billing.getSnapshot, billing.getSnapshot);
   if (!summary) return null;
   const meters = summary.meters.filter((meter) => !MODEL_METERS.has(meter.id));
   return (
@@ -265,7 +298,9 @@ function CloudSection({ billing, strings }: { billing: BillingStore; strings: St
       }
     >
       <div className="ub-card">
-        {meters.length === 0 ? (
+        {summary.missing.includes("machines") || summary.missing.includes("usage") ? (
+          <ReadFailedRow billing={billing} strings={strings} section="cloud" />
+        ) : meters.length === 0 ? (
           <p className="ub-help ub-row">{strings.t("usage.cloud.none")}</p>
         ) : (
           meters.map((meter) => <MeterRow key={meter.id} meter={meter} strings={strings} />)
@@ -285,26 +320,32 @@ function OverviewTiles({
   chief: ChiefUsageStore;
   strings: Strings;
 }) {
-  const { summary } = useSyncExternalStore(billing.subscribe, billing.getSnapshot);
-  const chiefSummary = useSyncExternalStore(chief.subscribe, chief.getSnapshot).summary;
+  const { summary } = useSyncExternalStore(billing.subscribe, billing.getSnapshot, billing.getSnapshot);
+  const chiefSummary = useSyncExternalStore(chief.subscribe, chief.getSnapshot, chief.getSnapshot).summary;
   const meter = (id: BillingMeter["id"]) => summary?.meters.find((m) => m.id === id);
+  // Tiles behind a release flag that is off are left out: plan (pricing), included models (Particle), Cloud time.
+  const pricingOn = useReleaseFlag("pricingRelease");
+  const particleOn = useReleaseFlag("particleInferenceRelease");
+  const cloudOn = useReleaseFlag("cloudRelease");
   const tiles = [
-    { key: "plan", label: strings.t("usage.plan.title"), value: planLabel(summary, strings) },
+    pricingOn && { key: "plan", label: strings.t("usage.plan.title"), value: planLabel(summary, strings) },
     chiefSummary && {
       key: "agents",
       label: strings.t("usage.models.local"),
       value: amount("usd", chiefSummary.totals.usd, strings),
     },
-    meter("ai_models") && {
-      key: "models",
-      label: strings.t("usage.meter.aiModels"),
-      value: figure(meter("ai_models")!, strings),
-    },
-    meter("machine_hours") && {
-      key: "cloud",
-      label: strings.t("usage.meter.machineHours"),
-      value: figure(meter("machine_hours")!, strings),
-    },
+    particleOn &&
+      meter("ai_models") && {
+        key: "models",
+        label: strings.t("usage.meter.aiModels"),
+        value: figure(meter("ai_models")!, strings),
+      },
+    cloudOn &&
+      meter("machine_hours") && {
+        key: "cloud",
+        label: strings.t("usage.meter.machineHours"),
+        value: figure(meter("machine_hours")!, strings),
+      },
   ].filter(Boolean) as { key: string; label: string; value: string }[];
   return (
     <section className="cu-tiles ub-tiles">
@@ -362,12 +403,13 @@ function figure(meter: BillingMeter, strings: Strings): string {
 function MeterRow({ meter, strings }: { meter: BillingMeter; strings: Strings }) {
   const title = strings.t(METER_TITLE[meter.id] ?? meter.id);
   const shown = figure(meter, strings);
+  // No line under a meter without a limit (Leo: no subtitles); the figure says what was used.
   const note =
     meter.state === "over"
       ? strings.t("usage.meter.limitReached")
       : meter.left !== null
         ? strings.format("usage.meter.left", amount(meter.unit, meter.left, strings))
-        : strings.t("usage.meter.noLimit");
+        : null;
   return (
     <div className="ub-row ub-meter" data-usage-meter={meter.id} data-usage-state={meter.state}>
       <div className="ub-row-split">
@@ -387,7 +429,7 @@ function MeterRow({ meter, strings }: { meter: BillingMeter; strings: Strings })
           <div className={`ub-bar-fill is-${meter.state}`} style={{ width: `${meter.fraction * 100}%` }} />
         </div>
       )}
-      <span className={meter.state === "over" ? "ub-error" : "ub-help"}>{note}</span>
+      {note && <span className={meter.state === "over" ? "ub-error" : "ub-help"}>{note}</span>}
     </div>
   );
 }

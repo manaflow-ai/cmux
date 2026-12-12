@@ -6228,6 +6228,16 @@ Result<ListWorkspacesSince> Codec<ListWorkspacesSince>::decode(const Json& value
     return result;
 }
 
+Result<Json> Codec<ListWorkspacesSnapshot>::encode(const ListWorkspacesSnapshot& value) {
+    return encode_value(value.value);
+}
+
+Result<ListWorkspacesSnapshot> Codec<ListWorkspacesSnapshot>::decode(const Json& value) {
+    auto decoded = decode_value<Json>(value);
+    if (!decoded) return std::move(decoded).error();
+    return ListWorkspacesSnapshot{std::move(decoded).value()};
+}
+
 Result<Json> Codec<LivePane>::encode(const LivePane& value) {
     (void)value;
     Json::Object object;
@@ -18376,6 +18386,11 @@ Result<Json> Codec<Tree>::encode(const Tree& value) {
         if (!encoded) return std::move(encoded).error();
         object.emplace("order", std::move(encoded).value());
     }
+    if (value.page_tree_revision) {
+        auto encoded = encode_value(*value.page_tree_revision);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("page_tree_revision", std::move(encoded).value());
+    }
     if (value.pane_revision) {
         auto encoded = encode_value(*value.pane_revision);
         if (!encoded) return std::move(encoded).error();
@@ -18396,10 +18411,30 @@ Result<Json> Codec<Tree>::encode(const Tree& value) {
         if (!encoded) return std::move(encoded).error();
         object.emplace("seq", std::move(encoded).value());
     }
+    if (value.since_stale) {
+        auto encoded = encode_value(*value.since_stale);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("since_stale", std::move(encoded).value());
+    }
+    if (value.snapshot) {
+        auto encoded = encode_value(*value.snapshot);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("snapshot", std::move(encoded).value());
+    }
+    if (value.snapshot_expired) {
+        auto encoded = encode_value(*value.snapshot_expired);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("snapshot_expired", std::move(encoded).value());
+    }
     if (value.terminal_revision) {
         auto encoded = encode_value(*value.terminal_revision);
         if (!encoded) return std::move(encoded).error();
         object.emplace("terminal_revision", std::move(encoded).value());
+    }
+    if (value.too_large) {
+        auto encoded = encode_value(*value.too_large);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("too_large", std::move(encoded).value());
     }
     if (value.total) {
         auto encoded = encode_value(*value.total);
@@ -18479,6 +18514,12 @@ Result<Tree> Codec<Tree>::decode(const Json& value) {
         if (!decoded) return std::move(decoded).error();
         result.order = std::move(decoded).value();
     }
+    const Json* field_page_tree_revision = value.find("page_tree_revision");
+    if (field_page_tree_revision) {
+        auto decoded = decode_value<std::string>(*field_page_tree_revision);
+        if (!decoded) return std::move(decoded).error();
+        result.page_tree_revision = std::move(decoded).value();
+    }
     const Json* field_pane_revision = value.find("pane_revision");
     if (field_pane_revision) {
         auto decoded = decode_value<std::uint64_t>(*field_pane_revision);
@@ -18503,11 +18544,35 @@ Result<Tree> Codec<Tree>::decode(const Json& value) {
         if (!decoded) return std::move(decoded).error();
         result.seq = std::move(decoded).value();
     }
+    const Json* field_since_stale = value.find("since_stale");
+    if (field_since_stale) {
+        auto decoded = decode_value<bool>(*field_since_stale);
+        if (!decoded) return std::move(decoded).error();
+        result.since_stale = std::move(decoded).value();
+    }
+    const Json* field_snapshot = value.find("snapshot");
+    if (field_snapshot) {
+        auto decoded = decode_value<std::string>(*field_snapshot);
+        if (!decoded) return std::move(decoded).error();
+        result.snapshot = std::move(decoded).value();
+    }
+    const Json* field_snapshot_expired = value.find("snapshot_expired");
+    if (field_snapshot_expired) {
+        auto decoded = decode_value<bool>(*field_snapshot_expired);
+        if (!decoded) return std::move(decoded).error();
+        result.snapshot_expired = std::move(decoded).value();
+    }
     const Json* field_terminal_revision = value.find("terminal_revision");
     if (field_terminal_revision) {
         auto decoded = decode_value<std::uint64_t>(*field_terminal_revision);
         if (!decoded) return std::move(decoded).error();
         result.terminal_revision = std::move(decoded).value();
+    }
+    const Json* field_too_large = value.find("too_large");
+    if (field_too_large) {
+        auto decoded = decode_value<bool>(*field_too_large);
+        if (!decoded) return std::move(decoded).error();
+        result.too_large = std::move(decoded).value();
     }
     const Json* field_total = value.find("total");
     if (field_total) {
@@ -29687,6 +29752,11 @@ Result<Json> Codec<ListWorkspacesRequest>::encode(const ListWorkspacesRequest& v
         if (!encoded) return std::move(encoded).error();
         object.emplace("since", std::move(encoded).value());
     }
+    if (!value.snapshot.is_absent()) {
+        auto encoded = encode_value(value.snapshot);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("snapshot", std::move(encoded).value());
+    }
     return Json(std::move(object));
 }
 
@@ -29732,6 +29802,16 @@ Result<ListWorkspacesRequest> Codec<ListWorkspacesRequest>::decode(const Json& v
             auto decoded = decode_value<ListWorkspacesSince>(*field_since);
             if (!decoded) return std::move(decoded).error();
             result.since = Field<ListWorkspacesSince>(std::move(decoded).value());
+        }
+    }
+    const Json* field_snapshot = value.find("snapshot");
+    if (field_snapshot) {
+        if (field_snapshot->is_null()) {
+            result.snapshot = Field<ListWorkspacesSnapshot>::null();
+        } else {
+            auto decoded = decode_value<ListWorkspacesSnapshot>(*field_snapshot);
+            if (!decoded) return std::move(decoded).error();
+            result.snapshot = Field<ListWorkspacesSnapshot>(std::move(decoded).value());
         }
     }
     return result;
@@ -50943,11 +51023,12 @@ constexpr std::array<CommandFieldRequirement, 3> kCommand135FieldRequirements{{
     {"restore_progress", 12U, ""},
     {"revisions", 12U, ""},
 }};
-constexpr std::array<CommandFieldRequirement, 4> kCommand151FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 5> kCommand151FieldRequirements{{
     {"after", 12U, "list-workspaces-page-v1"},
     {"known", 12U, "list-workspaces-known-v1"},
     {"limit", 12U, "list-workspaces-limit-v1"},
     {"since", 0U, "workspace-list-delta-v1"},
+    {"snapshot", 0U, "list-workspaces-snapshot-v1"},
 }};
 constexpr std::array<CommandFieldRequirement, 1> kCommand165FieldRequirements{{
     {"transaction", 12U, "tab-drag-v1"},

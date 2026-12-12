@@ -355,6 +355,35 @@ fn a_launch_seats_32_chats_per_server_and_a_chat_goes_back_to_its_own() {
 }
 
 #[test]
+fn a_launch_accepts_the_last_pool_seat_then_refuses_the_next_chat() {
+    let _alone = SEATS_AND_SPAWNS.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("h");
+    let first = shard_socket(&home, 501, "capacity", 0);
+    let seat_dir = first.parent().unwrap();
+    private_dir(seat_dir).unwrap();
+    let total = MAX_SHARDS * SHARD_CHATS;
+    let mut locks = Vec::with_capacity(total - 1);
+    for shard in 0..MAX_SHARDS {
+        for slot in 0..SHARD_CHATS {
+            if shard == MAX_SHARDS - 1 && slot == SHARD_CHATS - 1 {
+                continue;
+            }
+            let path = seat_dir.join(format!("capacity-{shard}.seat{slot}"));
+            locks.push(try_lock(&path).unwrap().unwrap());
+        }
+    }
+
+    let last = take_seat(&home, 501, "capacity", Some("last")).unwrap();
+    assert_eq!(last.shard, MAX_SHARDS - 1);
+    let refused = match take_seat(&home, 501, "capacity", Some("overflow")) {
+        Ok(_) => panic!("the pool admitted a chat past its capacity"),
+        Err(error) => error,
+    };
+    assert!(refused.to_string().contains("all 128 shared Codex app-servers"), "{refused}");
+}
+
+#[test]
 fn an_upgraded_codex_is_another_server() {
     let dir = tempfile::tempdir().unwrap();
     let bin = dir.path().join("codex");

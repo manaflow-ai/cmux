@@ -50,6 +50,14 @@ class ScanRule:
     private_identity_exceptions: frozenset[str] = frozenset()
 
 
+# The remote daemon's relay routing key (`--relay-slot`) belongs to its
+# separately versioned transport protocol, not to the resource-v2 selector
+# model. Every public CLI file may name the flag: `cmux ssh` forwards it from
+# cli/ssh_native.rs as well as main.rs, so exempting it in one CLI file and not
+# another turned a plain flag pass-through into a base red.
+CLI_TRANSPORT_IDENTITY_EXCEPTIONS = frozenset({"relay-slot"})
+
+
 # Every high-level package is scanned.  Tests, examples, generated manifest
 # members, and directories literally named raw/internal are outside this
 # public-boundary pass and have their own conformance coverage.
@@ -98,15 +106,14 @@ SCAN_RULES = (
         "crates/cmux-tui/src/main.rs",
         frozenset({".rs"}),
         cli_literals_only=True,
-        # The remote daemon's relay routing key belongs to its separately
-        # versioned transport protocol, not to the resource-v2 selector model.
-        private_identity_exceptions=frozenset({"relay-slot"}),
+        private_identity_exceptions=CLI_TRANSPORT_IDENTITY_EXCEPTIONS,
     ),
     ScanRule(
         "public CLI",
         "crates/cmux-tui/src/cli.rs",
         frozenset({".rs"}),
         cli_literals_only=True,
+        private_identity_exceptions=CLI_TRANSPORT_IDENTITY_EXCEPTIONS,
     ),
     ScanRule(
         "public CLI modules",
@@ -115,7 +122,7 @@ SCAN_RULES = (
         cli_literals_only=True,
         # `cmux live` reads web-overlay.sh's state folder, `~/Library/Caches/cmux-next/web-slot`:
         # a file path on this Mac, not a resource identity.
-        private_identity_exceptions=frozenset({"web-slot"}),
+        private_identity_exceptions=CLI_TRANSPORT_IDENTITY_EXCEPTIONS | frozenset({"web-slot"}),
     ),
 )
 
@@ -1254,6 +1261,11 @@ def _validate_catalog_type(
                 "types.ClassicImportPlanResult.fields.plan.value",
                 "types.ClassicImportPlanResult.fields.preview.value",
                 "operations.classic_import.record.params.fields.source",
+                # Each terminal resume names a surface and the crate's
+                # model::Agent, passed through unchanged; the router
+                # decodes the list into those types and
+                # refuses any other shape (classic_import_router.rs).
+                "operations.classic_import.record.params.fields.terminal_resumes.items",
                 # A diff review comment is the diff page's own object, kept
                 # until it is sent to the agent; the daemon stamps only id,
                 # createdAt and updatedAt (diff-comments-v1).
@@ -3534,6 +3546,14 @@ def ui_surface_offsets(relative: Path, source: str) -> set[int]:
     return {match.start(1) for match in expression.finditer(source)}
 
 
+ACTION_CATALOG_SURFACE_IDS = frozenset({"newSurface", "nextSurface", "prevSurface"})
+
+
+def _drives_action_catalog(path: Path) -> bool:
+    posix = path.as_posix()
+    return posix.endswith("crates/cmux-tui/src/cli/welcome.rs") or "crates/cmux-tui/src/cli/app/perf/" in posix
+
+
 def _identifier_parts(identifier: str) -> list[str]:
     value = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", identifier)
     return [part.lower() for part in re.split(r"[_-]+", value) if part]
@@ -3568,6 +3588,13 @@ def _scan_region(
             # machine. The public resource vocabulary is still terminal and
             # browser; only the dash-prefixed compatibility flag is exempt.
             if match.group(0) == "surface" and region[max(0, match.start() - 2):match.start()] == "--":
+                continue
+            # `cmux welcome` resolves its shortcut rows from the action
+            # catalog, and `cmux app perf` drives the app through it; the
+            # catalog's stable key-binding ids for terminal tabs are
+            # `newSurface`, `nextSurface` and `prevSurface` (persisted config
+            # keys, not public vocabulary).
+            if match.group(0) in ACTION_CATALOG_SURFACE_IDS and _drives_action_catalog(path):
                 continue
             # A terminal identity variable's name (`CMUX_SURFACE_ID`) is a
             # process-environment key the terminal carries, not vocabulary.

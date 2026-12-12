@@ -98,10 +98,10 @@ final class WorkspaceRowView: SidebarRowView {
     /// A muted workspace (`notifications.mutedWorkspaces`): a quiet bell-slash
     /// in the trailing cluster, in the tertiary text color; hidden otherwise.
     let mutedMark = DecorativeImageView()
-    /// A workspace pinned inside its group (`SidebarWorkspace.isPinnedInGroup`): a small filled pin in the trailing
-    /// cluster, in the tertiary text color, beside the row's own icon and status (#56146: a grouped pinned row drew no
-    /// pin at rest, so it read as unpinned).
+    /// A workspace pinned inside its group (`SidebarWorkspace.isPinnedInGroup`): the row leads with its pin, as a loose
+    /// pinned row does (WorkspaceRowView+LeadingPin; #56146: a grouped pinned row read as unpinned).
     let pinMark = DecorativeImageView()
+    var pinToggle: SidebarPinToggle? // its own Unpin, made when it first shows
     /// The workspace's tabs play sound (or are muted): a small speaker in the
     /// trailing cluster, always shown while they do, crossed out while they
     /// are muted. A click mutes or unmutes them (`onToggleAudio`). Made when it first shows
@@ -186,8 +186,8 @@ final class WorkspaceRowView: SidebarRowView {
     }
     /// The hover controls (more, close, the chevron) show: under the pointer, or while their menu is open.
     var revealsHoverControls: Bool { isHovered || showsMenu }
-    /// nil: the App offers no pin; the pin button does not show.
-    var onPin: (() -> Void)?, isPinned: (() -> Bool?)?
+    /// nil: the App offers no pin; the pin button does not show. `onUnpin`: the leading pin's press, an Unpin only.
+    var onPin: (() -> Void)?, isPinned: (() -> Bool?)?, onUnpin: (() -> Void)?
     /// Activates this workspace from an accessibility AXPress.
     var onSelect: (() -> Void)?
     var onToggleAudio: (() -> Void)?
@@ -223,7 +223,7 @@ final class WorkspaceRowView: SidebarRowView {
         mutedMark.imageScaling = .scaleProportionallyDown
         mutedMark.isHidden = true
         mutedMark.setAccessibilityElement(false)
-        pinMark.imageScaling = .scaleProportionallyDown
+        pinMark.imageScaling = .scaleProportionallyUpOrDown
         pinMark.isHidden = true
         pinMark.setAccessibilityElement(false) // the row's label says Pinned
         [icon, title, subtitle, timeLabel, metaLabel, activity, agentMark, pinMark, mutedMark, badge, rowBadge, presenceDots, driveIndicator, tabCount, prBadge, placeholderBar, statusBlock,
@@ -244,7 +244,7 @@ final class WorkspaceRowView: SidebarRowView {
     }
 
     override var interactiveSubviews: [NSView] {
-        ([closeSlot.made, moreSlot.made, pinSlot.made, treeFoldSlot.made, audioSlot.made, driveIndicator] as [NSView?]).compactMap(\.self)
+        ([closeSlot.made, moreSlot.made, pinSlot.made, treeFoldSlot.made, audioSlot.made, driveIndicator, pinToggle?.button] as [NSView?]).compactMap(\.self)
     }
     override var hoverPaintedControls: [NSView] {
         ([closeSlot.made, moreSlot.made, pinSlot.made, treeFoldSlot.made] as [NSView?]).compactMap(\.self)
@@ -287,7 +287,7 @@ final class WorkspaceRowView: SidebarRowView {
         onClose = nil
         onMore = nil
         showsMenu = false
-        (onPin, isPinned) = (nil, nil)
+        (onPin, isPinned, onUnpin) = (nil, nil, nil)
         onSelect = nil
         onToggleTree = nil
         onToggleAudio = nil
@@ -363,8 +363,8 @@ final class WorkspaceRowView: SidebarRowView {
         let pill = content.agentBadges.showsPills && !isPlaceholderRow && !isShowingPlaceholder ? SidebarAgentPill.of(ws) : nil
         // The leading slot is the row's own icon and its state only, never where it runs: no row draws a cloud, only a
         // Cloud chat's tab does (2026-11-25, cmux#55668).
-        icon.configure(icon: shown.icon)
-        iconKind = shown.icon
+        iconKind = leadingPinIcon(ws, shown: shown.icon)
+        icon.configure(icon: iconKind)
         configureColor(shown)
         let priorTitle = lastTitle
         if titleArrivalPending || titleArrivalScheduled || titleArrivalActive {
@@ -422,7 +422,7 @@ final class WorkspaceRowView: SidebarRowView {
             ? NSImage.icon(symbol: "bell.slash", size: .iconRowSize(forLabelPointSize: SidebarStyle.indicatorSize - Metrics.space1)) : nil
         mutedMark.isHidden = mutedMark.image == nil
         pinMark.image = ws.isPinnedInGroup && !isShowingPlaceholder
-            ? NSImage.icon(.statePinned, size: SidebarStyle.indicatorSize, style: .solid) : nil
+            ? NSImage.icon(.statePinned, size: SidebarStyle.pinGlyphSide, style: .solid) : nil
         pinMark.isHidden = pinMark.image == nil
         // The bell-slash alone does not say what is muted: notifications, not the tabs' sound. The row's hover card
         // and its accessibility label say it (a1315's cut 3: rows carry no tooltips).
@@ -464,13 +464,13 @@ final class WorkspaceRowView: SidebarRowView {
         needsDisplay = true
     }
 
-    /// Applies a title-only transition after the row's content has been set.
+    /// Applies a title-only transition after the row's content has been set; none under the rename editor (it shows at rest).
     /// CATransition snapshots the old and new glyphs in the same layer, which
     /// avoids the blank frame that a separate fade-out/fade-in would expose.
     private func animateTitleChange(from old: String?, to new: String,
                                     variant: SidebarWorkspaceTitleMotionVariant,
                                     placeholder: Bool) {
-        guard !placeholder, let old, !old.isEmpty, !new.isEmpty, old != new,
+        guard !placeholder, !renaming, let old, !old.isEmpty, !new.isEmpty, old != new,
               variant != .instant, Motion.sidebar.animatesMovement(in: window) else { return }
         let transition: CATransition
         switch variant {

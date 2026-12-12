@@ -97,7 +97,7 @@ export const msOr = (v: string | undefined, d: number): number => (v !== undefin
 export const TURN_MS = 10 * 60_000
 const DEFAULT_DAILY_TURNS = 300
 
-export const brainName = (agent: string, conversation: string) => `${agent}/${conversation}`
+export { brainName } from "./brain-name.ts"
 export type Admission = { readonly ok: true; readonly config: BrainConfig; readonly machine?: MachineRoute } | { readonly ok: false; readonly reason: string }
 
 export type ConfigPatch = Partial<Pick<BrainConfig, "enabled" | "model" | "effort" | "compactor_model" | "role" | "personality" | "instructions" | "chiefs">> & { readonly teleport?: Teleport | null }

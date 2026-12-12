@@ -234,8 +234,8 @@ async fn carry_by(
     }
     let from = sender(delivery, |id| hub.session_name(id));
     let message = message(&delivery.request, &from, &machine)?;
-    let argv = crate::cli::hosts::ssh_argv(&route.destination, &script(&route.key, &message.flags))
-        .ok()?;
+    let argv =
+        crate::hosts::ssh_argv(&route.destination, &script(&route.key, &message.flags)).ok()?;
     let started = std::time::Instant::now();
     let text = message.text.into_bytes();
     let outcome = tokio::task::spawn_blocking(move || login(argv, text))
@@ -374,7 +374,7 @@ fn run(argv: Vec<String>, text: Vec<u8>) -> Carry {
 /// What a finished ssh carry did, from its exit code and output.
 pub(super) fn outcome(code: Option<i32>, stdout: &str, stderr: &str) -> Carry {
     let last = stderr.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").trim();
-    let last = crate::cli::output::short(last, 200);
+    let last = crate::output::short(last, 200);
     match code {
         Some(0) => {
             let answer: Option<Value> = serde_json::from_str(stdout.trim()).ok();

@@ -420,6 +420,7 @@ extension WorkspaceCreator {
     /// is never lost. `reason`: the Mac's refusal, shown in New Task.
     func restoreTaskDraft(after placeholderID: String, reason: String?) {
         guard let origin = taskOrigins.removeValue(forKey: placeholderID) else { return }
+        keepGivenBack(origin.id)
         var task = origin
         task.picks = []
         let why = reason?.isEmpty == false ? reason
@@ -479,6 +480,9 @@ extension WorkspaceCreator {
             draft.directory = draft.directory ?? taskFolder(for: draft, on: mac.id)
         }
         taskDrafts.save(draft)
+        // The composer holds only the agents given back to it: one still waiting on a trust
+        // question stays on the list too.
+        keepWaitingPicks(of: draft.id)
     }
 
     /// Whether leaving the composer now would lose something: it holds a task that the drafts

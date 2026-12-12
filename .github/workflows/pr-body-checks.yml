@@ -71,11 +71,12 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && !contains(fromJSON('["media-tour","media-tour-mac","perf","performance"]'), github.event.label.name)) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: pr-body-checks
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   body:
     name: pr-capture-check, design spec, perf section, cloud backend
@@ -108,8 +109,17 @@ jobs:
             .github/cloud-backend-paths.json
             ci/steps.toml
             ci/steps.d/
-            ci/test-reads.txt
-            ci/shell-guard-reads.txt
+            scripts/ci/python_tests_reading_changes.py
+            scripts/ci/shell_guards_reading_changes.py
+            scripts/ci/focused_tests.py
+            tests/**/*.py
+            tests/**/*.sh
+            tests/**/*.bash
+            tests/test-execution.d/
+            scripts/tests/test_*.py
+            scripts/**/*.sh
+            scripts/**/*.bash
+            .github/workflows/ci-guards.yml
             scripts/ci/ci_steps.py
             scripts/ci/ci_pool_tokens.py
             scripts/ci/gh_http.py

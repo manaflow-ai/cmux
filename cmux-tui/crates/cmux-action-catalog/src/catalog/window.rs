@@ -37,8 +37,8 @@ pub static ACTIONS: &[Action] = &[
         main_menu: Some("app"),
         ..Action::DEFAULT
     },
-    // Customize…: customize cmux by asking (cmux-customize), opened from the palette and the
-    // app menu with no terminal. The CLI's own door is `cmux customize`; this one opens a panel
+    // Customize…: customize cmux by asking (cmux-customize), opened from the palette with no
+    // terminal (off the cmux menu since 2026-12-09). The CLI's own door is `cmux customize`; this one opens a panel
     // that takes the keyboard, which automation never does unasked.
     Action {
         id: "customize.open",
@@ -48,7 +48,7 @@ pub static ACTIONS: &[Action] = &[
         category: "window",
         symbol: "wand.and.rays",
         surfaces: PALETTE | KEYBOARD | MENU | CONTEXT_MENU,
-        // Removed from right-click menus in the Menu Redesign; stays in Settings, app menu & ⌘K.
+        // Removed from right-click menus in the Menu Redesign and from the cmux menu; stays in Settings & ⌘K.
         surface_plan: SurfacePlan { cli: Some(Decision::Exempt("guiOnly")), context_menu_exemption: Some("pointerMenuTrim"), ..SurfacePlan::DEFAULT },
         arguments: &[CUSTOMIZE_ELEMENT, CUSTOMIZE_DRAFT],
         cli_name: "action customize-open",
