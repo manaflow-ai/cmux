@@ -131,7 +131,7 @@ import Testing
                 return holdsSnapshot
             }
             // Long enough that the requests of one window overlap.
-            try? await Task.sleep(for: .milliseconds(20))
+            try? await Task.sleep(for: .milliseconds(20)) // test: the fake Mac's answer time, so a window's requests overlap; load only lengthens it
             lock.withLock { running -= 1 }
             var data: [String: Any] = ["registry_id": "reg", "generation": "gen", "workspace_revision": 7, "groups": [] as [Any]]
             if params["since"] != nil {

@@ -68,11 +68,13 @@ export type AnchoredCollapse = {
 };
 
 /// Asks the transcript that holds `header` to keep it where it is drawn now. True when one will.
-export function holdHeader(header: HTMLElement): boolean {
+export function holdHeader(header: HTMLElement, opening: boolean): boolean {
   if (!header.isConnected) return false;
   // The node's own window builds the event, so a header in another document (an iframe, a test's DOM) can carry it.
   const Custom = header.ownerDocument.defaultView?.CustomEvent ?? CustomEvent;
-  return !header.dispatchEvent(new Custom(ANCHORED_COLLAPSE_EVENT, { bubbles: true, cancelable: true }));
+  return !header.dispatchEvent(
+    new Custom(ANCHORED_COLLAPSE_EVENT, { bubbles: true, cancelable: true, detail: opening }),
+  );
 }
 
 /// What a block's open held (`holdBlock`) and the offset it was clicked at, so its close holds the same.
@@ -102,7 +104,7 @@ export function holdBlock(block: HTMLElement, control: HTMLElement | null, memo:
     held = block.getBoundingClientRect().top >= top - 0.5 ? "block" : "control";
   }
   if (opening) memo.current = { held, at };
-  return holdHeader(held === "block" ? block : control!);
+  return holdHeader(held === "block" ? block : control!, opening);
 }
 
 /// The nearest ancestor of `node` that scrolls.
@@ -214,7 +216,7 @@ export function useAnchoredCollapse(options: AnchoredCollapseOptions = {}): Anch
       stopKeeping();
       const line = header.current;
       // Measured after the previous correction stopped, so the new one starts from where the header is drawn.
-      if (line && !holdHeader(line)) pendingKeep.current = keepHeader(line);
+      if (line && !holdHeader(line, next)) pendingKeep.current = keepHeader(line);
       if (!held) setInner(next);
       onOpenChange?.(next);
     },

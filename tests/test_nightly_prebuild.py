@@ -83,7 +83,8 @@ class Take(unittest.TestCase):
         self.assertLessEqual(pb.RUN_WAIT_SECONDS, 30 * 60)
 
     def test_download_timeout_compiles_and_discards_partial_archive(self):
-        for waited, expected_timeout in [(0, pb.DOWNLOAD_WAIT_SECONDS), (pb.RUN_WAIT_SECONDS - 10, 10)]:
+        for waited, expected_timeout in [(0, pb.DOWNLOAD_WAIT_SECONDS),
+                                         (pb.RUN_WAIT_SECONDS - 10, pb.DOWNLOAD_WAIT_SECONDS)]:
             with self.subTest(waited=waited), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 output, github_env = root / "output", root / "env"
@@ -97,12 +98,17 @@ class Take(unittest.TestCase):
                     (Path(env["TMPDIR"]) / "partial.zip").write_bytes(b"incomplete")
                     raise subprocess.TimeoutExpired(command, timeout)
 
+                monotonic_values = [0, waited]
+
+                def monotonic():
+                    return monotonic_values.pop(0) if monotonic_values else waited
+
                 with (
                     patch.dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_ENV=str(github_env)),
                     patch.object(pb, "STAGING", stage),
                     patch.object(pb, "take_wait", return_value=("ready", "")),
                     patch.object(pb, "sign_only", return_value=False),
-                    patch.object(pb.time, "monotonic", side_effect=[0, waited]),
+                    patch.object(pb.time, "monotonic", side_effect=monotonic),
                     patch.object(pb.subprocess, "run", side_effect=stall) as run,
                     contextlib.redirect_stdout(log),
                 ):
@@ -130,9 +136,10 @@ class SignerOnly(unittest.TestCase):
         self.assertEqual(pb.decide(fetcher([guest, build]), REPO, RUN, 0, False), ("wait", True))
 
     def test_sign_only_while_the_build_job_runs(self):
-        self.assertTrue(pb.sign_only(fetcher([job(pb.BUILD_JOB, "completed", "failure")]), REPO, RUN))
-        self.assertFalse(pb.sign_only(fetcher([job(pb.BUILD_JOB, "completed", "skipped")]), REPO, RUN))
-        self.assertFalse(pb.sign_only(fetcher([job(pb.PREBUILD_JOB, "in_progress")]), REPO, RUN))
+        with patch.dict(os.environ, {"NIGHTLY_NEXT_BUILD_OFF_SIGNER": "off"}):
+            self.assertTrue(pb.sign_only(fetcher([job(pb.BUILD_JOB, "completed", "failure")]), REPO, RUN))
+            self.assertFalse(pb.sign_only(fetcher([job(pb.BUILD_JOB, "completed", "skipped")]), REPO, RUN))
+            self.assertFalse(pb.sign_only(fetcher([job(pb.PREBUILD_JOB, "in_progress")]), REPO, RUN))
 
     def test_a_miss_fails_instead_of_compiling_on_the_signer(self):
         with tempfile.TemporaryDirectory() as tmp:

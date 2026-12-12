@@ -93,6 +93,7 @@ pub mod bg_supervisor;
 pub(crate) mod bounded_child;
 pub mod build_info;
 pub mod byo_endpoint;
+pub(crate) mod cache_rebuild;
 pub mod caller_stats;
 pub mod capabilities;
 pub mod catalog;
@@ -263,6 +264,8 @@ pub mod github_rest_op;
 #[cfg(unix)]
 pub mod github_session_env;
 pub mod god_fixture;
+pub mod hook_owned_settings;
+pub mod hook_providers;
 pub mod hypervisor;
 pub mod install_share;
 /// Bounded journal reads reduced once into timestamped replay states.
@@ -315,6 +318,7 @@ pub mod harness_health;
 pub mod harness_icon_set;
 pub mod harness_install;
 pub mod harness_limits;
+pub(crate) mod harness_magic_keys;
 #[path = "cli/harness_secret.rs"]
 pub mod harness_secret;
 pub(crate) mod harness_secret_ref;
@@ -608,6 +612,7 @@ pub mod start_refusals;
 pub mod stash;
 pub mod stats;
 pub(crate) mod stderr;
+pub(crate) mod stop_continue;
 pub mod store;
 #[cfg(all(test, acpmux_tests_rest))]
 mod stress;
@@ -661,10 +666,14 @@ pub mod usage_insights;
 pub mod usage_stats;
 pub mod user_settings;
 pub mod vault;
+#[cfg(target_os = "macos")]
+mod warm_shell;
 pub mod web_modes;
 pub mod web_tailnet;
 pub mod wire_size;
 pub mod wireguard;
+pub(crate) mod wireguard_config;
+pub(crate) mod worker_term;
 pub mod workflow_journal;
 pub mod workflow_reply;
 pub mod workflow_runs;

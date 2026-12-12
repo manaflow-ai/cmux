@@ -434,18 +434,49 @@ pub(super) fn watch_app_events(
 /// A Chief's daemon link that is gone while its app runs (the app
 /// republishes it later) falls back to the host of this build's own app
 /// daemon, never to a host no app is connected to.
+///
+/// With no daemon named, an agent chat's environment carries only acpmux's
+/// per-user pin (`$TMPDIR/cmux-<uid>/browser-host.sock`), or nothing: that
+/// host is one no app dials (an old DEV build's, or none), so `tabs.list({all:
+/// true})` was empty, `tabs.use(<a tab the person linked>)` said "No open tab
+/// with id" and `engine: "cef"` said "the cmux app is not connected"
+/// (2026-12-12, the Slack app-settings session). When this `cmux` belongs to
+/// an app whose app host runs, that host wins over such a pin.
 pub(super) fn browser_host_socket() -> std::path::PathBuf {
     use cmux_tui_platform::browser_host_socket as host;
     let (socket, source) = host::resolve_current();
-    // Only a link (a Chief's): a plain daemon socket that is gone is that
-    // daemon's end, not an app to stand in for.
-    let link_gone = matches!(&source, host::Source::Daemon(daemon)
-        if std::fs::symlink_metadata(daemon).is_ok_and(|m| m.file_type().is_symlink())
-            && !host::daemon_target(daemon).exists());
-    if link_gone && let Some(own) = own_app_host().filter(|own| own.exists()) {
+    // A crashed app leaves its socket file: only a host that answers wins.
+    let listening =
+        || own_app_host().filter(|own| std::os::unix::net::UnixStream::connect(own).is_ok());
+    choose_browser_host(socket, &source, listening, |path| path.exists())
+}
+
+/// [`browser_host_socket`]'s choice: `resolved` from the platform rule, else
+/// this build's own app host (`own`, when `exists`) where `resolved` is a
+/// host no app dials: a Chief link that is gone, a per-user default pin, or
+/// the per-user default itself.
+pub(super) fn choose_browser_host(
+    resolved: std::path::PathBuf,
+    source: &cmux_tui_platform::browser_host_socket::Source,
+    own: impl FnOnce() -> Option<std::path::PathBuf>,
+    exists: impl Fn(&std::path::Path) -> bool,
+) -> std::path::PathBuf {
+    use cmux_tui_platform::browser_host_socket as host;
+    let stand_in = match source {
+        // Only a link (a Chief's): a plain daemon socket that is gone is that
+        // daemon's end, not an app to stand in for.
+        host::Source::Daemon(daemon) => {
+            std::fs::symlink_metadata(daemon).is_ok_and(|m| m.file_type().is_symlink())
+                && !exists(&host::daemon_target(daemon))
+        }
+        // A per-user default pin (acpmux's), never a harness's app host.
+        host::Source::Named => host::is_default_shaped_current(&resolved),
+        host::Source::Default => true,
+    };
+    if stand_in && let Some(own) = own().filter(|own| exists(own)) {
         return own;
     }
-    socket
+    resolved
 }
 
 /// The browser host of the app daemon of the build this `cmux` belongs to.

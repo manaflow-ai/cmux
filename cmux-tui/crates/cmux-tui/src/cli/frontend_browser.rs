@@ -219,11 +219,133 @@ pub(super) fn open(
         mutate(reader, ResourceOperation::TabRename, rename, &format!("{key}.name"))?;
     }
     let path = created_path(reader, &route, &tab)?;
+    let replayed = reply.get("replayed").and_then(Value::as_bool).unwrap_or(false);
+    // A replay groups nothing: the first run did, and the person may have ungrouped it since.
+    if !replayed && let Some(name) = super::wire::agent_name() {
+        agent_group(reader, &route, &path, &name, &agent_group_key(&key));
+    }
     if on_default_pane {
         reveal(app, &tab, &path);
     }
-    let replayed = reply.get("replayed").and_then(Value::as_bool).unwrap_or(false);
     Ok(json!({"value": path, "replayed": replayed}))
+}
+
+/// The colours an agent's tab group takes: the nine but grey, which reads as none.
+const AGENT_GROUP_COLORS: [&str; 8] =
+    ["blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"];
+/// The longest agent group name kept: a tab strip chip, not a sentence.
+const AGENT_GROUP_NAME_CHARS: usize = 48;
+
+/// What an agent's new tab does about the tab groups of its pane.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum AgentGroup {
+    /// It is in a group already (opened right after a grouped tab, it joined that group).
+    Stays,
+    /// It joins the agent's group of that pane.
+    Joins(String),
+    /// The pane has no group of that agent: the tab starts one.
+    Starts,
+}
+
+/// [`AgentGroup`] for `tab` from its pane's `tab_group.list` answer and the agent's group `name`.
+pub(super) fn agent_group_plan(groups: &Value, tab: &str, name: &str) -> AgentGroup {
+    let groups = groups.get("value").filter(|value| value.is_array()).unwrap_or(groups);
+    let groups = groups.as_array().map(Vec::as_slice).unwrap_or_default();
+    let holds = |group: &Value| {
+        group["tab_ids"].as_array().is_some_and(|tabs| tabs.iter().any(|id| id == tab))
+    };
+    if groups.iter().any(holds) {
+        return AgentGroup::Stays;
+    }
+    groups
+        .iter()
+        .find(|group| group["name"].as_str() == Some(name))
+        .and_then(|group| group["id"].as_str())
+        .map_or(AgentGroup::Starts, |id| AgentGroup::Joins(id.to_owned()))
+}
+
+/// The tab group name of an agent named `name`: its first line with text, at most
+/// [`AGENT_GROUP_NAME_CHARS`] characters; a longer name ends in a short hash of the whole, so
+/// two agents sharing a long prefix keep two groups. None when nothing is left.
+pub(super) fn agent_group_name(name: &str) -> Option<String> {
+    let line = name
+        .lines()
+        .map(|line| line.chars().filter(|c| !c.is_control()).collect::<String>())
+        .map(|line| line.trim().to_owned())
+        .find(|line| !line.is_empty())?;
+    if line.chars().count() <= AGENT_GROUP_NAME_CHARS {
+        return Some(line);
+    }
+    let head: String = line.chars().take(AGENT_GROUP_NAME_CHARS - 6).collect();
+    Some(format!("{}~{:05x}", head.trim_end(), fnv1a(&line) & 0xf_ffff))
+}
+
+/// FNV-1a: stable across builds and machines, unlike the std hasher.
+fn fnv1a(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+    })
+}
+
+/// The idempotency key of the grouping step of the open keyed `key`: deterministic, so a retry
+/// of the open retries the same step, and short whatever the length of `key` (the daemon takes
+/// keys of at most 128 bytes).
+pub(super) fn agent_group_key(key: &str) -> String {
+    format!("agent-group-{:016x}", fnv1a(key))
+}
+
+/// The colour of agent `name`'s group: the same agent gets the same colour in every pane.
+pub(super) fn agent_group_color(name: &str) -> &'static str {
+    AGENT_GROUP_COLORS[(fnv1a(name) % AGENT_GROUP_COLORS.len() as u64) as usize]
+}
+
+/// Puts the browser tab an agent opened (`path`, `tab.create_browser`'s created path) in that
+/// agent's tab group of its pane, named after the agent and coloured, so the person sees which
+/// tabs an agent drives (Leo, 2026-12-12: "idk why you, when operating it, didnt create a tab
+/// group and just have that demarcated as whatever name and a colour. cmux should be able to
+/// just do taht automatically"). The first tab starts the group; later ones join it. Best
+/// effort: the tab is open either way, so a refusal prints one line and the open succeeds. Two
+/// opens of one agent in one pane at the same instant can each start a group (the daemon names
+/// groups by id, not name); the next tab joins the first listed.
+fn agent_group(
+    reader: &mut Reader,
+    route: &Map<String, Value>,
+    path: &Value,
+    agent: &str,
+    key: &str,
+) {
+    let (Some(tab), Some(pane), Some(name)) =
+        (path["tab_id"].as_str(), path["pane_id"].as_str(), agent_group_name(agent))
+    else {
+        return;
+    };
+    let mut list = route.clone();
+    list.insert("pane_id".into(), json!(pane));
+    let grouped = read(reader, ResourceOperation::TabGroupList, list).and_then(|groups| {
+        let mut params = route.clone();
+        params.insert("tabs".into(), json!([tab]));
+        match agent_group_plan(&groups, tab, &name) {
+            AgentGroup::Stays => return Ok(()),
+            AgentGroup::Joins(group) => {
+                params.insert("tab_group".into(), json!(group));
+                mutate(reader, ResourceOperation::TabGroupAddTabs, params, key)
+            }
+            AgentGroup::Starts => {
+                params.insert("name".into(), json!(name));
+                params.insert("color".into(), json!(agent_group_color(&name)));
+                mutate(reader, ResourceOperation::TabGroupCreate, params, key)
+            }
+        }
+        .map(drop)
+    });
+    if let Err(failure) = grouped {
+        let reason = match &failure {
+            Failure::Resource(error) => error["message"].as_str().unwrap_or("refused").to_owned(),
+            Failure::Transport(message) => message.clone(),
+            _ => "refused".to_owned(),
+        };
+        eprintln!("cmux: tab {tab} opened, but not in the {name} tab group: {reason}");
+    }
 }
 
 /// Makes the app's window show `tab` (opened on the daemon's default pane,

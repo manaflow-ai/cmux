@@ -92,7 +92,8 @@ jobs:
     name: tip compile (cmux-tui workspace)
     needs: [ci-infra-overlay, coalesce]
     if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && (github.repository_owner == 'manaflow-ai' && format('{0}', vars.TIP_COMPILE_WATCH) != '0') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # Never the overflow switch's small label: the whole workspace's acpmux lib test compile was SIGKILLed on it (no verdict, red tip compile).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || 'cmux-linux' }}
     # The tip's compile over the seed (about 10 min; 26 min when the seed misses) and at most 6 bisect probes
     # (64 suspects), each incremental in the same target.
     timeout-minutes: 90
@@ -215,9 +216,11 @@ jobs:
           KNOWN_CULPRIT: ${{ steps.state.outputs.culprit }}
           TIP_COMPILE_COMMAND: python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base ""
         run: |
-          # The tip's copy, kept outside the tree: a bisect probe checks an older commit out in place.
-          cp scripts/ci/tip_compile_watch.py "$RUNNER_TEMP/tip_compile_watch.py"
-          python3 -I "$RUNNER_TEMP/tip_compile_watch.py" watch --repo "$GITHUB_WORKSPACE" --good "$GOOD" \
+          # The tip's copy, kept outside the tree: a bisect probe checks an older commit out in place. The whole
+          # scripts/ci folder goes with it, so the siblings it imports (ci_process_tree, gh_pages) load from there.
+          mkdir -p "$RUNNER_TEMP/tip-compile-ci"
+          cp -R scripts/ci/. "$RUNNER_TEMP/tip-compile-ci/"
+          python3 -I "$RUNNER_TEMP/tip-compile-ci/tip_compile_watch.py" watch --repo "$GITHUB_WORKSPACE" --good "$GOOD" \
             --known-culprit "$KNOWN_CULPRIT" --out "$RUNNER_TEMP/tip-compile-result.json"
 
       - name: Keep the result for the jobs after

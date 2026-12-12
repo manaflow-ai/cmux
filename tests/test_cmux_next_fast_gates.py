@@ -164,7 +164,7 @@ class WorkflowShape(unittest.TestCase):
         doc = workflow()
         self.assertEqual(doc["name"], "cmux-next fast gates")
         self.assertEqual(list(doc["jobs"]), ["resolve", "fast-gates", "compile-route", "static-checks", "compile-swift",
-                                           "compile-swift-tests", "compile-rust", "compile-ios-rust", "cargo-locks",
+                                           "compile-swift-tests", "settings-schema", "compile-rust", "compile-ios-rust", "cargo-locks",
                                            "compile-ts", "panic-ratchet", "post", "fast-gates-fail-fast",
                                            "compile-swift-fail-fast", "compile-swift-tests-fail-fast",
                                            "compile-rust-fail-fast", "cargo-locks-fail-fast", "compile-ts-fail-fast", "merged-past-red",
@@ -181,13 +181,23 @@ class WorkflowShape(unittest.TestCase):
             # the decision takes no pool runner.
             if key == "resolve":
                 continue
-            # post holds the App key and a statuses write, so it reads the hosted gate switch (Blacksmith, then the gate
-            # label on attempt 1, Namespace on a re-run) like pr-router's gate jobs, not cmux-linux (cmux#77433; Leo,
-            # 2026-12-08: "I think it's fine to go to blacksmith or namespace at the least").
-            # tests/test_ci_namespace_overflow_read.py holds its exact tail.
+            # post holds the App key and a statuses write, so it runs on owned runners only: the gate label on attempt
+            # 1, else cmux-linux; no overflow switch and no vendor label (cmux#79871 moved it off the hosted gate switch
+            # of cmux#77433). tests/test_ci_namespace_overflow_read.py OWNED_GATE_JOBS holds the same tail.
             if key == "post":
-                self.assertIn("|| vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && "
-                              "'cmux-need-gate' || 'nscloud-ubuntu-", str(each.get("runs-on")))
+                runs_on = str(each.get("runs-on"))
+                self.assertTrue(runs_on.endswith("|| github.run_attempt == 1 && 'cmux-need-gate' || 'cmux-linux' }}"),
+                                runs_on)
+                for vendor in ("CI_GATE_LINUX", "CI_OVERFLOW_LINUX", "nscloud-", "blacksmith-"):
+                    self.assertNotIn(vendor, runs_on)
+                continue
+            # compile-ts takes the m class (4 cores, 16 GiB), never the bare overflow variable: webviews' tsgolint
+            # peaks at 7.7 GiB and was SIGKILLed on an 8 GiB runner (cmux#80216). tests/test_ci_compile_ts_runner_fits.py
+            # holds its exact tail.
+            if key == "compile-ts":
+                self.assertTrue(str(each.get("runs-on")).endswith(
+                    "|| vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_m || "
+                    "fromJSON('[\"cmux-linux\",\"cmux-m\"]') }}"), each.get("runs-on"))
                 continue
             # A reusable-workflow caller (the head fail-fast job) takes its runner and bound in the called workflow.
             if "uses" in each:
@@ -225,6 +235,8 @@ class WorkflowShape(unittest.TestCase):
                 # its seed steps on a cold runner; at 70 a cold run was cancelled 38 min into a 60 min clippy (#75859).
                 limit = {"panic-ratchet": 40, "fast-gates": 25, "compile-swift": 25, "compile-swift-tests": 30,
                          "compile-rust": 110, "compile-ios-rust": 30,
+                         # settings-schema runs cmux-config's tests on settings PRs (cmux#78772).
+                         "settings-schema": 30,
                          # compile-ts installs and typechecks up to 15 workspaces, 4 at a time, each bounded at 10 min
                          # (TS_TIMEOUT_S; webviews 15, TS_TIMEOUTS), and again on the base for a red.
                          "compile-ts": 40}.get(key, 15)
@@ -826,13 +838,11 @@ class WorkflowShape(unittest.TestCase):
             repo = root / "repo"
             repo.mkdir()
             git(repo, "init", "-q")
-            for rel in ("scripts/ci/fast_check_route.py", "scripts/ci/fast-check-inputs.json",
-                        "scripts/ci/detect_linux_guard_changes.py", "scripts/ci/workflow_guard_groups.py",
-                        "scripts/ci/workload_entrypoints.py", ".github/runners.json",
-                        "scripts/ci/cmux_next_fast_gates.py", "scripts/ci/ci_scratch.py",
-                        "scripts/ci/pr_head_ref.py"):
-                (repo / rel).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(ROOT / rel, repo / rel)
+            # All of scripts/ci, as the dispatch checks out: a hand list here missed ci_process_tree.py.
+            shutil.copytree(ROOT / "scripts/ci", repo / "scripts/ci",
+                            ignore=shutil.ignore_patterns("__pycache__"))
+            (repo / ".github").mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / ".github/runners.json", repo / ".github/runners.json")
             base = commit(repo, {".github/workflows/cmux-next-fast-gates.yml": WORKFLOW.read_text()}, "base")
             bin_dir = root / "bin"
             bin_dir.mkdir()
@@ -1714,18 +1724,28 @@ class ScriptBehavior(unittest.TestCase):
         self.assertEqual(self.outputs()["ratchet"], "true")
         self.assertIn("acpmux", result.stderr)
 
-    def test_a_row_lowered_for_another_crate_reruns_nothing(self):
+    # Since the 2026-12-11 cmux-infra pin the landing dispatch judges every crate the pull request changes, not
+    # only one whose row the tip lowered: with cmux-tui-spec's clippy job skipped (Tier B), no other check judged a
+    # pull request's own new hits (#80378, #80385). It names the changed crates and only them.
+    def test_a_row_lowered_for_another_crate_judges_only_the_changed_crate(self):
         result = self.ratchet_dispatch({"cmux-tui/crates/acpmux/src/lib.rs": "fn f() {}\n"},
                                        cmux_tui__indexing_slicing=800)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.outputs()["ratchet"], "true")
+        self.assertIn("#8 changes acpmux:", result.stderr)
+
+    def test_a_crate_change_with_no_rust_input_judges_nothing(self):
+        result = self.ratchet_dispatch({"cmux-tui/crates/acpmux/README.md": "notes\n"}, acpmux__indexing_slicing=693)
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.outputs()["ratchet"], "false")
 
-    def test_a_lowered_tracked_lint_reruns_nothing(self):
-        # arithmetic_side_effects only warns, so a PR over its lowered row cannot turn the base red.
+    def test_a_changed_crate_is_judged_whatever_row_the_tip_lowered(self):
+        # A lowered tracked lint (arithmetic_side_effects only warns) no longer decides it: the change does.
         result = self.ratchet_dispatch({"cmux-tui/crates/acpmux/src/lib.rs": "fn f() {}\n"},
                                        acpmux__arithmetic_side_effects=1400)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.outputs()["ratchet"], "false")
+        self.assertEqual(self.outputs()["ratchet"], "true")
+        self.assertIn("#8 changes acpmux:", result.stderr)
 
     def test_a_pull_request_with_no_rust_reruns_nothing(self):
         result = self.ratchet_dispatch({"docs/notes.md": "notes\n"}, acpmux__indexing_slicing=693)
@@ -1739,7 +1759,8 @@ class ScriptBehavior(unittest.TestCase):
 
     def test_a_crate_dropped_from_the_baseline_counts_as_lowered_to_zero(self):
         result = self.ratchet_dispatch({"cmux-tui/crates/cmux-tui/src/lib.rs": "fn f() {}\n"})
-        self.assertEqual(self.outputs()["ratchet"], "false", "nothing lowered yet")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.outputs()["ratchet"], "true", "the pull request changes cmux-tui")
         seed = self.seed
         rows = json.loads(self.panic_baseline())
         del rows["crates"]["cmux-tui"]

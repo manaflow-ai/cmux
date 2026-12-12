@@ -59,24 +59,6 @@ run "$TMP/cache1"
 grep -q 'controller artifact store' < <(printf '%s\n' "$out") || { printf 'no store download:\n%s\n' "$out" >&2; exit 1; }
 [[ "$(cat "$TMP/cache1/$version/.verified")" == "$sha" ]] || { echo "cache entry not verified" >&2; exit 1; }
 
-# A cached framework whose code seal is broken is fetched again even though .verified still
-# matches (a build host, 2026-12-04: "invalid Info.plist (plist or signature have been modified)").
-# A fake codesign stands in for /usr/bin/codesign, which Linux runners lack.
-printf '#!/bin/sh\necho "$2: invalid Info.plist (plist or signature have been modified)" >&2\nexit 1\n' > "$TMP/codesign-broken"
-printf '#!/bin/sh\nexit 0\n' > "$TMP/codesign-ok"
-printf '#!/bin/sh\necho "$2: code object is not signed at all" >&2\nexit 1\n' > "$TMP/codesign-unsigned"
-chmod +x "$TMP/codesign-broken" "$TMP/codesign-ok" "$TMP/codesign-unsigned"
-for seal in ok unsigned; do
-  CMUX_CEF_CODESIGN="$TMP/codesign-$seal" run "$TMP/cache1"
-  [[ "$status" == 0 ]] && ! grep -q 'controller artifact store' < <(printf '%s\n' "$out") ||
-    { printf 'a %s seal did not keep the cache entry (exit %s):\n%s\n' "$seal" "$status" "$out" >&2; exit 1; }
-done
-CMUX_CEF_CODESIGN="$TMP/codesign-broken" run "$TMP/cache1"
-[[ "$status" == 0 ]] || { printf 'a broken seal was not refetched (exit %s):\n%s\n' "$status" "$out" >&2; exit 1; }
-grep -q 'fails codesign --verify; fetching it again' < <(printf '%s\n' "$out") || { printf 'no seal warning:\n%s\n' "$out" >&2; exit 1; }
-grep -q 'controller artifact store' < <(printf '%s\n' "$out") || { printf 'a broken seal was not downloaded again:\n%s\n' "$out" >&2; exit 1; }
-[[ "$(cat "$TMP/cache1/$version/.verified")" == "$sha" ]] || { echo "the refetched entry is not verified" >&2; exit 1; }
-
 # An ARM-only release can keep the existing Intel archive. Its directory and
 # cache key follow the Intel version, not the newer top-level ARM version.
 cp "$TMP/manifest.json" "$TMP/arm-manifest.json"

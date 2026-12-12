@@ -475,7 +475,7 @@ def test_release_build_waits_for_linux_preflight_admission() -> None:
         "runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'"
         " || github.event_name == 'pull_request'"
         " && github.event.pull_request.head.repo.full_name != github.repository"
-        " && 'ubuntu-24.04' || 'cmux-linux' }}"
+        " && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}"
     ) in admission
     assert 'TARGET_JOB: "linux-preflight"' in admission
     assert "actions/runs/{run_id}/jobs?filter=latest&per_page=100" in admission
@@ -3655,6 +3655,19 @@ def _pins_a_checkout_has(with_: dict) -> tuple[set[str], str]:
     return present, f"a no-cone sparse checkout of {patterns}"
 
 
+STEP_SCRIPT = re.compile(r"^\s*bash\s+(?:\"?\$GITHUB_WORKSPACE\"?/)?(scripts/ci/nightly-steps/[\w.-]+\.sh)\s*$")
+
+
+def _step_shell(step: dict) -> str:
+    """A step's shell: its run block, or the scripts/ci/nightly-steps body it calls (#79079 moved
+    nightly.yml's inline run bodies there verbatim), so the pin checks judge what the step runs."""
+    run = str(step.get("run", ""))
+    called = STEP_SCRIPT.match(run.strip())
+    if called and (ROOT / called.group(1)).is_file():
+        return (ROOT / called.group(1)).read_text(encoding="utf-8")
+    return run
+
+
 def _run_pin_step(script: str, pin: str, value: str | None) -> dict[str, str]:
     """Run a pin step's shell in a scratch tree, with `pin` holding `value` (or absent), and return the
     outputs it wrote. The step is judged by what it does, so any wording that reads the pin passes."""
@@ -3705,7 +3718,7 @@ def _assert_setup_node_reads_a_pin_file(workflows: Path, minimum: int = 100) -> 
                              if step.get("id") == source_job]
                 else:
                     steps = (jobs.get(source_job) or {}).get("steps") or []
-                source = "\n".join(str(step.get("run", "")) for step in steps if f"{output}=" in str(step.get("run", "")))
+                source = "\n".join(_step_shell(step) for step in steps if f"{output}=" in _step_shell(step))
                 pin = ".node-version-22" if output.endswith("_22") else ".node-version"
                 assert _run_pin_step(source, pin, "1.2.3").get(output) == "1.2.3", (
                     f"{rel}:{number}: job {source_job} must read output {output} from {pin}"
@@ -3782,7 +3795,7 @@ def _assert_setup_node_reads_a_pin_file(workflows: Path, minimum: int = 100) -> 
                     if alternate and relayed and relayed.group(1) not in read_here:
                         # Read from the switched tree: it must key a tree without the file the way
                         # web-bundle-key.py does, not fail on it.
-                        source = "\n".join(str(s.get("run", "")) for s in job.get("steps") or []
+                        source = "\n".join(_step_shell(s) for s in job.get("steps") or []
                                            if s.get("id") == relayed.group(1))
                         assert (_run_pin_step(source, ".node-version", "1.2.3").get("node_version") == "1.2.3"
                                 and _run_pin_step(source, ".node-version", None).get("node_version") == PRE_NODE), (
@@ -3807,6 +3820,51 @@ def _assert_setup_node_reads_a_pin_file(workflows: Path, minimum: int = 100) -> 
                 )
                 has_pin(source, "setup-node")
     assert found >= minimum, "setup-node inventory unexpectedly disappeared"
+
+
+def test_a_relayed_node_pin_read_by_a_step_script_is_judged_by_the_script() -> None:
+    # #79079 moved nightly.yml's inline run bodies into scripts/ci/nightly-steps/*.sh, decide's
+    # "Read the Node pins" among them. The relay check then judged the step's one-line `bash` call,
+    # which writes no output in a scratch tree, and failed every tree (base job
+    # dc3865708042240905b28e69: "nightly.yml:1238: job decide must read output node_version").
+    script = ROOT / "scripts" / "ci" / "nightly-steps" / "inline-01-read-the-node-pins.sh"
+    assert script.is_file(), script
+    with tempfile.TemporaryDirectory() as directory:
+        workflows = Path(directory)
+        (workflows / "w.yml").write_text(textwrap.dedent(f"""\
+            jobs:
+              decide:
+                steps:
+                  - id: node-pins
+                    run: bash {script.relative_to(ROOT)}
+              build:
+                needs: decide
+                steps:
+                  - uses: actions/setup-node@x
+                    with:
+                      node-version: ${{{{ needs.decide.outputs.node_version }}}}
+            """), encoding="utf-8")
+        _assert_setup_node_reads_a_pin_file(workflows, minimum=1)
+        # A script that writes no pin is still named.
+        (workflows / "w.yml").write_text(textwrap.dedent("""\
+            jobs:
+              decide:
+                steps:
+                  - id: node-pins
+                    run: bash scripts/ci/nightly-steps/no-such-step.sh
+              build:
+                needs: decide
+                steps:
+                  - uses: actions/setup-node@x
+                    with:
+                      node-version: ${{ needs.decide.outputs.node_version }}
+            """), encoding="utf-8")
+        try:
+            _assert_setup_node_reads_a_pin_file(workflows, minimum=1)
+        except AssertionError as error:
+            assert "job decide must read output node_version" in str(error), error
+        else:
+            raise AssertionError("a relay step that writes no pin passed")
 
 
 def test_setup_node_fails_on_a_pin_its_checkouts_cannot_have() -> None:
@@ -3971,6 +4029,9 @@ def _runs_on_is_linux(runs_on: str) -> bool:
 def test_macos_admission_gate_needs_every_fast_linux_only_job() -> None:
     jobs = _ci_jobs()
     entry = {"changes", "static-preflight"}
+    # ci-infra-overlay only lays scripts/ci for the jobs after it (#78543): a
+    # job behind it still starts right after the entry jobs.
+    setup = {"ci-infra-overlay"}
     # The gate is derived, not hand-picked: every job that starts right after
     # the entry jobs and runs only on Linux. A job with any Mac runner is
     # already billed and slow, so waiting on it would save nothing. A job
@@ -3979,8 +4040,8 @@ def test_macos_admission_gate_needs_every_fast_linux_only_job() -> None:
     expected = entry | {
         key
         for key in jobs
-        if key not in entry | {"macos-admission-gate"}
-        and set(_job_needs(jobs, key)) <= entry
+        if key not in entry | setup | {"macos-admission-gate"}
+        and set(_job_needs(jobs, key)) <= entry | setup
         and _job_runs_only_on_linux(jobs[key])
         and jobs[key].get("continue-on-error") is not True
     }
@@ -4022,7 +4083,9 @@ def test_macos_admission_gate_uses_job_results_not_polling() -> None:
     # second red job for it.
     assert "needs.static-preflight.result == 'success'" in gate
     assert "needs.changes.outputs.macos != 'false'" in gate
-    assert "macos" not in gate.split("runs-on:", 1)[1].split("\n", 1)[0]
+    # The CI_LINUX_SPLIT key names the job (ci/macos-admission-gate), not a Mac label.
+    gate_runs_on = gate.split("runs-on:", 1)[1].split("\n", 1)[0]
+    assert "macos" not in re.sub(r"\['ci/[\w-]+'\]", "", gate_runs_on), gate_runs_on
     # No API budget: GITHUB_TOKEN requests are shared by every workflow.
     assert "    permissions: {}" in gate
     step = workflow_job_step_script("macos-admission-gate", "Decline macOS after a failed Linux gate")
@@ -4904,16 +4967,12 @@ def product_runner_output(key: str) -> str:
 
 
 PRODUCT_RUNNER_OUTPUT = product_runner_output(PRODUCT_RUNNER_KEYS["cli-product-tests"])
-# Compile admission may take the pinned labels admission-placement outputs in
-# this attempt (scripts/ci/admission_placement.py, spread-first) or, on attempt
-# 1, those pr_admission_runner carries (pr_runner_pool.py, warm affinity), a
-# JSON array whose first label is always pr_root_runner; CMUX_PRODUCT_RUNNER
-# restates it, the root label, which the consumers take.
-WARM_ADMISSION = ("needs.admission-placement.outputs.attempt == github.run_attempt && "
-                  "needs.admission-placement.outputs.runner && fromJSON(needs.admission-placement.outputs.runner) || "
-                  "github.run_attempt == 1 && inputs.pr_admission_runner && fromJSON(inputs.pr_admission_runner)")
-WARM_ADMISSION_FIRST = WARM_ADMISSION.replace("fromJSON(needs.admission-placement.outputs.runner)",
-                                              "fromJSON(needs.admission-placement.outputs.runner)[0]") + "[0]"
+# Compile admission may take, on attempt 1, the labels pr_admission_runner
+# carries (pr_runner_pool.py, warm affinity), a JSON array whose first label is
+# always pr_root_runner; CMUX_PRODUCT_RUNNER restates it, the root label, which
+# the consumers take. (#75170 deleted the admission-placement picker.)
+WARM_ADMISSION = "github.run_attempt == 1 && inputs.pr_admission_runner && fromJSON(inputs.pr_admission_runner)"
+WARM_ADMISSION_FIRST = WARM_ADMISSION + "[0]"
 
 
 # An overflow run's compile alone may take a free 12vcpu slot the picker names
@@ -5004,18 +5063,6 @@ def test_app_host_product_consumers_run_on_the_producers_pool_and_xcode() -> Non
     assert cells is not None, "cli-product-tests: runs-on matrix does not resolve"
     assert [late_placement_route(workflow, "cli-product-tests", cell) for cell in cells] == [PRODUCT_RUNNER_OUTPUT]
     assert workflow_jobs.effective_env(workflow, cli)["CMUX_CI_XCODE_APP"] == PRODUCT_XCODE_OUTPUT
-
-
-def test_late_placement_must_keep_the_admissions_xcode() -> None:
-    # late-placement picks the owned root label for the admission's Xcode. If it
-    # stopped reading that output, its label could name another Xcode, and
-    # every consumer taking it would be reported.
-    workflow = yaml.safe_load(MACOS_WORKFLOW.read_text(encoding="utf-8"))
-    assert product_consumer_route_violations(workflow) == []
-    place = next(step for step in workflow["jobs"]["late-placement"]["steps"] if step.get("id") == "place")
-    place["env"]["ADMISSION_XCODE_APP"] = "${{ inputs.pr_xcode_app }}"
-    reported = {line.split(":", 1)[0] for line in product_consumer_route_violations(workflow)}
-    assert {"cli-product-tests"} <= reported, reported
 
 
 def test_product_consumer_guard_follows_a_new_admission_route() -> None:
@@ -5818,10 +5865,8 @@ def test_package_lane_routing_leaves_the_full_suite_jobs_alone() -> None:
         for job in yaml.safe_load(workflow)["jobs"]
         if "inputs.full_suite == 'true'" in workflow_job_block(job, MACOS_WORKFLOW)
     }
-    # admission-placement restates compile admission's condition, so it runs
-    # only when admission does.
     assert gated_jobs == full_suite_only | {
-        "swift-package-tests", "macos-compile-admission", "admission-placement", "cli-product-tests"
+        "swift-package-tests", "macos-compile-admission", "cli-product-tests"
     }, gated_jobs
     # Package routing must not independently request the shell regressions.
     cli_condition = next(
