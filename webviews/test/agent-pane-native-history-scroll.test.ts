@@ -36,6 +36,14 @@ await requireBrowserLane("agent-pane-native-history-scroll.test.ts", async () =>
     params: { sessionId: "agent-1", update },
   });
   type Step = [dir: string, kind: string, msg: Record<string, unknown>];
+  const scrollReturnFixture = [
+    "Scroll return fixture",
+    ...Array.from(
+      { length: 60 },
+      (_, index) =>
+        `History entry ${String(index + 1).padStart(2, "0")}. Earlier content for this isolated transcript.`,
+    ),
+  ].join("\n\n");
   /// A turn as acpmux logs an adopted one (hub/native_history.rs turn_records).
   const turn = (n: number): Step[] => [
     ["mux", "turn_started", { prompt: `Question ${n}`, turnId: `t-${n}` }],
@@ -45,7 +53,13 @@ await requireBrowserLane("agent-pane-native-history-scroll.test.ts", async () =>
       "agent_message_chunk",
       update({
         sessionUpdate: "agent_message_chunk",
-        content: { type: "text", text: `Answer ${n}: the build on this branch passes and its checks are green.` },
+        content: {
+          type: "text",
+          text:
+            n === 1
+              ? `${scrollReturnFixture}\n\nAnswer ${n}: the build on this branch passes and its checks are green.`
+              : `Answer ${n}: the build on this branch passes and its checks are green.`,
+        },
       }),
     ],
     ["mux", "turn_end", { stopReason: "end_turn", turnId: `t-${n}` }],
@@ -250,6 +264,28 @@ await requireBrowserLane("agent-pane-native-history-scroll.test.ts", async () =>
     expect(seen).toEqual(Array.from({ length: TURNS }, (_, index) => `Question ${TURNS - index}`));
     // Each page once, each before the one before it, back to the transcript's start.
     expect(nativeReads).toEqual([4, 3, 2, 1].map((p) => offset(p * PAGE_TURNS + 1)));
+
+    // Returning from the oldest native page to the live edge must re-engage following at the actual
+    // bottom. The fixture's long oldest reply keeps the return path in the virtualized transcript.
+    for (let step = 0; step < 600; step += 1) {
+      const before = await page.evaluate(() => {
+        const node = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+        return node.scrollHeight - node.scrollTop - node.clientHeight;
+      });
+      if (before <= 1) break;
+      await page.mouse.wheel(0, 300);
+      await settle();
+    }
+    const returned = await page.evaluate(() => {
+      const node = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+      const jump = document.querySelector<HTMLElement>(".acpmux-jump-latest:not(.acpmux-jump-up)");
+      return {
+        fromEnd: node.scrollHeight - node.scrollTop - node.clientHeight,
+        jumpShown: jump?.hasAttribute("data-shown") ?? false,
+      };
+    });
+    expect(returned.fromEnd).toBeLessThanOrEqual(1);
+    expect(returned.jumpShown).toBe(false);
     await page.close();
   });
 });

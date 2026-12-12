@@ -80,14 +80,14 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
     events.push(event);
     return event;
   };
-  // History that fills the view, so the chat opens at its latest line.
-  record("mux", "user_message", { text: "Say a lot", promptId: "p-0" });
+  // A long isolated transcript makes the native scroll return exercise the same range as a real chat.
+  record("mux", "user_message", { text: "Scroll return fixture", promptId: "p-0" });
   record("mux", "turn_started", {});
-  for (let index = 0; index < 20; index++)
+  for (let index = 1; index <= 60; index++)
     record(
       "in",
       "agent_message_chunk",
-      chunk(`Opening paragraph ${index}. Words that fill the view with history.\n\n`),
+      chunk(`History entry ${String(index).padStart(2, "0")}. Earlier content for this isolated transcript.\n\n`),
     );
   record("mux", "turn_result", { status: "completed" });
   const opened = events.length;
@@ -259,7 +259,7 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
     const { port } = vite!.httpServer!.address() as { port: number };
     const endpoint = `ws://127.0.0.1:${daemon!.port}/`;
     await page.goto(`http://127.0.0.1:${port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&session=${SESSION}`);
-    await page.getByText("Opening paragraph 19.").waitFor();
+    await page.getByText("History entry 60.").waitFor();
     // Do not begin motion sampling while the fallback font can still be replaced: a late font
     // reflow changes every row's height and looks like a follow jump even though no stream event ran.
     await page.evaluate(() => document.fonts.ready);
@@ -664,6 +664,75 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
         behind: true,
       });
       await page.close();
+    },
+  );
+
+  test.each(engines.map(([name]) => name))(
+    "%s: returning to the latest row after tool calls arrive preserves the painted scroll range",
+    async (name) => {
+      const page = await open(name);
+      const turn = events.length;
+      const marker = `Return marker ${turn}`;
+      const box = (await page.locator(".acpmux-scroll").boundingBox())!;
+      try {
+        enqueue(`q-${turn}`, "then write the changelog line for it");
+        await page.locator(".acpmux-queued").first().waitFor();
+        await rest(page);
+        await page.mouse.move(box.x + box.width / 2, box.y + 120);
+        await page.mouse.wheel(0, -400);
+        const away = await settledScrollTop(page);
+        expect(await fromEnd(page)).toBeGreaterThan(200);
+
+        await stream(`p-${turn}`, `Return turn ${turn}`, marker, 50, (index) => {
+          if (index === 10) toolCall(`return-${turn}-first`);
+          if (index === 15) toolDone(`return-${turn}-first`);
+          if (index === 20) toolCall(`return-${turn}-second`);
+          if (index === 25) toolDone(`return-${turn}-second`);
+          if (index === 30) unqueue("queue_removed", `q-${turn}`);
+        });
+        endTurn();
+        await rest(page);
+        const held = await scrollTop(page);
+        expect(Math.abs(held - away)).toBeLessThanOrEqual(1);
+
+        await page.evaluate(() => {
+          const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+          const w = window as unknown as { __returnFrames: [offset: number, end: number][] };
+          w.__returnFrames = [];
+          window.cmuxAfterPaint(() => {
+            const thread = scroller.querySelector<HTMLElement>(".acpmux-thread");
+            const lag = thread ? Number.parseFloat(getComputedStyle(thread).translate.split(" ")[1] ?? "") || 0 : 0;
+            w.__returnFrames.push([scroller.scrollTop - lag, scroller.scrollHeight - scroller.clientHeight]);
+          });
+        });
+        await painted(page, 2);
+        for (let step = 0; step < 24 && (await fromEnd(page)) > 4; step += 1) {
+          await page.mouse.wheel(0, 80);
+          await settledScrollTop(page);
+        }
+        // The footer may be outside the rendered range while the reader is scrolled up.
+        await ended(page, marker);
+        await page.getByText(marker, { exact: false }).waitFor();
+        await rest(page);
+        const frames = await page.evaluate(
+          () => (window as unknown as { __returnFrames: [offset: number, end: number][] }).__returnFrames,
+        );
+        const backward = Math.max(0, ...frames.slice(1).map(([offset], i) => frames[i]![0] - offset));
+        const start = frames[0]!;
+        const end = frames.at(-1)!;
+        console.log(
+          `${name}: return scroll ${start[0]} -> ${end[0]}px, range ${start[1]} -> ${end[1]}px, backward ${backward}px`,
+        );
+        expect({ backward, rangeLost: start[1] - end[1], fromEnd: await fromEnd(page) }).toEqual({
+          backward: expect.closeTo(0, 0),
+          rangeLost: expect.closeTo(0, 0),
+          fromEnd: expect.closeTo(0, 0),
+        });
+      } finally {
+        if (queue.some((entry) => entry.promptId === `q-${turn}`)) unqueue("queue_removed", `q-${turn}`);
+        if (status === "running") endTurn();
+        await page.close();
+      }
     },
   );
 
