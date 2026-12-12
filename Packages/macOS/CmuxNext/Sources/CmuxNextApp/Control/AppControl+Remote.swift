@@ -17,7 +17,7 @@ extension AppControl {
                 if let refusal = ControlError.policyRefusal("remote.machines", disabled: services.registry.disabledFeatures) { throw refusal }
                 let rows = services.machines.ssh.map { s -> JSONValue in
                     let c = services.machines.compatibility(of: s.daemon), ws = s.daemon.store.workspaces.enumerated().map { ($1.id, "\(s.host.label):workspace:\($0 + 1)", $1.displayName) }
-                    return RemoteSSHParams.machineRow(id: s.machineID, name: s.host.label, destination: s.host.destination.description, session: s.host.session, remoteBinary: s.host.remoteBinary, status: "\(SidebarBridge.sshStatus(s, compatibility: c))", link: "\(s.linkStatus)", detail: RemoteStrings.detail(s), autoConnect: s.autoConnect, sessionID: c?.sessionID, daemonVersion: c?.versionLabel, compatibility: c?.level.rawValue, missingFeatures: c?.missingOptional ?? [], workspaces: ws)
+                    return RemoteSSHParams.machineRow(id: s.machineID, name: s.host.label, destination: s.host.destination.description, session: s.host.session, remoteBinary: s.host.remoteBinary, status: "\(SidebarBridge.sshStatus(s, compatibility: c, headers: services.machines.headers))", link: "\(s.linkStatus)", detail: RemoteStrings.detail(s), autoConnect: s.autoConnect, sessionID: c?.sessionID, daemonVersion: c?.versionLabel, compatibility: c?.level.rawValue, missingFeatures: c?.missingOptional ?? [], workspaces: ws)
                 }
                 return .value(.object(["machines": .array(rows), "unavailable": services.ssh.unavailableReason.map(JSONValue.string) ?? .null]))
             },
@@ -28,7 +28,7 @@ extension AppControl {
                 do { session = try services.ssh.connect(destination: req.destination, session: req.session, binary: req.binary, stateDir: req.stateDir, offerInstall: req.focus, byPerson: true) } catch let f as ActionFailure { throw ControlError(code: "unavailable", message: f.message) }
                 if let name = req.name, session.host.label != name { session.host = session.host.named(name); services.ssh.rememberHost(session) }
                 RemoteHandlers.showWhenConnected(session, AppActionContext(services: services), createNewWorkspace: req.newWorkspace, focus: req.focus)
-                return .value(RemoteSSHParams.reply(machineID: session.machineID, name: session.host.label, destination: session.host.destination.description, status: "\(SidebarBridge.sshStatus(session, compatibility: services.machines.compatibility(of: session.daemon)))"))
+                return .value(RemoteSSHParams.reply(machineID: session.machineID, name: session.host.label, destination: session.host.destination.description, status: "\(SidebarBridge.sshStatus(session, compatibility: services.machines.compatibility(of: session.daemon), headers: services.machines.headers))"))
             },
             .async("machine.list") { [weak services] call in
                 guard let services else { return .null }

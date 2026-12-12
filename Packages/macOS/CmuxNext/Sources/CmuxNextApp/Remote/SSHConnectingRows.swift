@@ -14,7 +14,7 @@ enum SSHConnectingRows {
             let machineID = MachineID(session.machineID)
             let index = sections.firstIndex { $0.machine?.id == machineID }
             if let index, !sections[index].workspaces.isEmpty { continue }
-            let status = SidebarBridge.sshStatus(session, compatibility: machines.compatibility(of: session.daemon))
+            let status = SidebarBridge.sshStatus(session, compatibility: machines.compatibility(of: session.daemon), headers: machines.headers)
             guard status == .connecting || status == .installing else { continue }
             let row = SidebarWorkspace(
                 id: WorkspaceID(ConnectingRowWindows.prefix + session.machineID), machineID: machineID,

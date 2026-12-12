@@ -5,6 +5,7 @@ import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextRemote
+import CmuxNextSidebar
 import CmuxNextWorkspaceRepair
 import Foundation
 import Observation
@@ -53,6 +54,7 @@ final class MachineRegistry {
 
     /// Every machine's daemon update state (the app's ``DaemonUpdates/board``; a test's registry has its own).
     let updates: DaemonUpdateBoard
+    let headers = SidebarMachineHeaders() // the pass's machine headers (`SidebarBridgeRules.machineStatus`): an unchanged machine crosses no FFI
 
     init(local: DaemonService, updates: DaemonUpdateBoard = DaemonUpdateBoard()) {
         self.local = local
