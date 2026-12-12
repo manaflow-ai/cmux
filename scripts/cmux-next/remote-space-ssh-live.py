@@ -2052,8 +2052,10 @@ def relaunch_connected():
     samples = drawn_samples(S["space"], 60.0, windows=windows, until=settled)
     reveals, revealed_here = launch_reveals("app-relaunch-connected.log", windows, keys_here)
     bad = left_or_this_mac(samples, keys_here, space_keys) + revealed_here
-    came_back = bool(samples) and settled(samples)
-    evidence = dict(this_mac_or_left=bad[:6], bad=len(bad), samples=len(samples), windows=windows, reveals=reveals[:12],
+    # Settled at some sample: a link drop after it (the tail's sample, rs-int-17 run 3: connected and shown, then
+    # `reconnecting` 8 s later) is not R14's case; every sample, the later ones too, still counts for `bad`.
+    came_back = any(settled(samples[:i + 1]) for i in range(len(samples)))
+    evidence = dict(last_link=samples[-1]["link"] if samples else None,this_mac_or_left=bad[:6], bad=len(bad), samples=len(samples), windows=windows, reveals=reveals[:12],
                     waiting=sum(1 for x in samples if x["shows"] == "connecting"), first=samples[:3], last=samples[-3:],
                     host_back=came_back, first_connected=next((x["t"] for x in samples if x["link"] == "connected"), None))
     note("relaunch with the host connected", windows=windows, samples=len(samples), host_back=came_back)
@@ -2129,19 +2131,26 @@ def removed_host():
     row_of = lambda w: next((x for x in rpc("debug.windows").get("windows") or [] if x.get("id") == w), {})  # noqa: E731
     act("space.switch", {"space": a}, target={"kind": "window", "id": w1})
     in_space = lambda w, space: row_of(w).get("space") == space  # noqa: E731
-    # A switch into a Space of another instance shows it in a window of that instance: W1 is the window that shows A.
-    w1 = wait(lambda: w1 if in_space(w1, a) else next((w for w in window_ids() if in_space(w, a)), None), "a window in A", 20) or w1
+    # A switch into a Space of another instance shows it in a window of that instance (`room create` puts a Space in the
+    # active window's instance, which after R13's and R14's relaunches need not be W1's), and a run without view
+    # permission opens none when that instance has no open window (rs-int-17 run 3): W1 is the window that shows A, else
+    # New Window in Space A makes one.
+    w1 = wait(lambda: w1 if in_space(w1, a) else next((w for w in window_ids() if in_space(w, a)), None), "a window in A", 20)
+    if not w1:
+        before = set(window_ids())
+        evidence["new_window_a"] = str(act("space.newWindow", {"space": a}))[:200]
+        w1 = wait(lambda: next((w for w in set(window_ids()) - before if in_space(w, a)), None), "the R16 window in A", 30)
     evidence["w1"] = w1
-    # W2: New Window in Space B (`space.newWindow`, the person's menu item): a new window of B's instance (A and B are
-    # both in W1's: `room create` puts a Space in the active window's) whose only workspace is a new one on B's computer,
+    # W2: New Window in Space B (`space.newWindow`, the person's menu item): a new window of B's instance whose only
+    # workspace is a new one on B's computer,
     # so it holds no workspace in another Space. A plain newWindow starts an instance of its own, and a switch of an older
     # window into B shows B in a window of B's instance instead (rs-int-17 runs 1 and 2).
     before = set(window_ids())
     made = act("space.newWindow", {"space": b})
     w2 = wait(lambda: next((w for w in set(window_ids()) - before if in_space(w, b)), None), "the R16 window in B", 30)
     evidence.update(w2=w2, new_window=str(made)[:200])
-    if not w2 or not in_space(w1, a):
-        return record("reconnect", "R16", "UNVERIFIED", why="New Window in Space B made no window in B, or W1 left A", windows=window_ids(),
+    if not w1 or not w2 or not in_space(w1, a):
+        return record("reconnect", "R16", "UNVERIFIED", why="no window in A, or New Window in Space B made no window in B", windows=window_ids(),
                       w1_row={k: row_of(w1).get(k) for k in ("space", "selected")}, **evidence)
     moved = []
     in_host = lambda w, space: (lambda r: r.get("space") == space and r.get("selected") and r.get("selected") in host_keys())(row_of(w))  # noqa: E731
