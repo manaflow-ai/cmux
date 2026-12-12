@@ -111,8 +111,9 @@ struct ColumnEdgeAtStripEndTests {
         let frame = try #require(rig.window.contentView?.superview ?? rig.window.contentView)
         var checked = 0
         for (kind, view) in screen.dividerViews where !view.isHidden {
-            let band = view.convert(view.cursorRectInBounds, to: nil)
-            guard band.width > 0, band.height > 0 else { continue }
+            // A press lands only inside the window: the band of the edge at the strip's end may reach past it.
+            let band = view.convert(view.cursorRectInBounds, to: nil).intersection(frame.convert(frame.bounds, to: nil))
+            guard !band.isNull, band.width > 0, band.height > 0 else { continue }
             let fractions: [CGFloat] = [0.1, 0.5, 0.9]
             var points: [CGPoint] = []
             for f in fractions {

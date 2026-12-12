@@ -246,24 +246,34 @@ struct RightDockToggleTests {
 
     // MARK: - Dock rim
 
+    private func rim(of view: NSView) -> NSView? {
+        view.subviews.first { $0.identifier?.rawValue == "cmux.dock.rim" }
+    }
+
     /// An edge-held dock (what Cmd-Opt-B opens) draws a hairline rim with rounded corners and no shadow; the
     /// Floating look keeps its shadow; the stage and a view leaving the frame draw plainly (cmux#74660).
     @Test func edgeDockDrawsBorderWithoutShadowAndStageStaysPlain() throws {
         let view = NSView()
         view.applyDockedWorkspaceChrome(floating: false, docked: true)
-        let layer = try #require(view.layer)
-        #expect(layer.borderWidth == 1)
-        #expect(layer.cornerRadius > 0)
-        #expect(layer.shadowOpacity == 0)
+        let hostLayer = try #require(view.layer)
+        let dockRim = try #require(rim(of: view))
+        let rimLayer = try #require(dockRim.layer)
+        #expect(rimLayer.borderWidth > 0)
+        #expect(rimLayer.cornerRadius > 0)
+        #expect(hostLayer.borderWidth == 0)
+        #expect(hostLayer.shadowOpacity == 0)
 
         view.applyDockedWorkspaceChrome(floating: true)
-        #expect(layer.borderWidth == 1)
-        #expect(layer.shadowOpacity > 0)
+        #expect(rim(of: view) === dockRim)
+        #expect(rimLayer.borderWidth > 0)
+        #expect(hostLayer.borderWidth == 0)
+        #expect(hostLayer.shadowOpacity > 0)
 
         view.applyDockedWorkspaceChrome(floating: false)
-        #expect(layer.borderWidth == 0)
-        #expect(layer.cornerRadius == 0)
-        #expect(layer.shadowOpacity == 0)
+        #expect(rim(of: view) == nil)
+        #expect(hostLayer.borderWidth == 0)
+        #expect(hostLayer.cornerRadius == 0)
+        #expect(hostLayer.shadowOpacity == 0)
 
         let stage = NSView()
         stage.applyDockedWorkspaceChrome(floating: false, docked: false)
@@ -279,8 +289,8 @@ struct RightDockToggleTests {
         right.applyDockedWorkspaceChrome(workspace: "right", in: docks)
         float.applyDockedWorkspaceChrome(workspace: "float", in: docks)
         stage.applyDockedWorkspaceChrome(workspace: "stage", in: docks)
-        #expect(right.layer?.borderWidth == 1 && right.layer?.shadowOpacity == 0)
-        #expect(float.layer?.borderWidth == 1 && (float.layer?.shadowOpacity ?? 0) > 0)
-        #expect(stage.layer?.borderWidth == 0)
+        #expect((rim(of: right)?.layer?.borderWidth ?? 0) > 0 && right.layer?.borderWidth == 0 && right.layer?.shadowOpacity == 0)
+        #expect((rim(of: float)?.layer?.borderWidth ?? 0) > 0 && float.layer?.borderWidth == 0 && (float.layer?.shadowOpacity ?? 0) > 0)
+        #expect(rim(of: stage) == nil && stage.layer?.borderWidth == 0)
     }
 }
