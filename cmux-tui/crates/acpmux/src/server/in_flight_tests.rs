@@ -108,16 +108,42 @@ fn a_finished_request_stays_owed_until_its_ticket_drops() {
     let ticket = flights.begin(&json!(1), "_acpmux/status", None, None);
     let duplicate = flights.begin(&json!(1), "_acpmux/status", None, None);
     let cancelled = flights.begin(&json!(2), "m", None, None);
-    assert_eq!(flights.owed(), 0, "running, not owed");
+    let running = flights.unanswered().expect("running, not owed");
+    assert!(running.len() == 2 && running.contains(&json!(1)) && running.contains(&json!(2)));
     assert!(flights.cancel(&json!(2)).is_some());
     assert!(!flights.finish(&cancelled));
     assert!(flights.finish(&duplicate));
-    assert_eq!(flights.owed(), 0);
+    assert_eq!(flights.unanswered(), Some(vec![json!(1)]));
     assert!(flights.finish(&ticket));
-    assert!(flights.is_idle(), "off the map");
-    assert_eq!(flights.owed(), 1, "its answer is not queued yet");
+    assert_eq!(flights.unanswered(), None, "off the map, its answer not queued yet");
     drop((cancelled, duplicate));
-    assert_eq!(flights.owed(), 1);
+    assert_eq!(flights.unanswered(), None);
     drop(ticket);
-    assert_eq!(flights.owed(), 0);
+    assert_eq!(flights.unanswered(), Some(vec![]));
+}
+
+/// A take-over's idle check races the request's own `finish` on another worker. Read in one
+/// piece, the request is on the map or owed at every instant until its ticket drops: never seen
+/// as no request at all (a status read's answer was left behind a take-over's fence, its client
+/// unanswered, about one take-over in 75 on a loaded Linux host).
+#[test]
+fn a_request_finishing_during_an_idle_check_is_never_seen_as_none() {
+    for round in 0..2000 {
+        let flights = Arc::new(InFlight::counted(Arc::new(AtomicUsize::new(0))));
+        let ticket = flights.begin(&json!(round), "_acpmux/status", None, None);
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let checker = {
+            let (flights, done) = (flights.clone(), done.clone());
+            std::thread::spawn(move || {
+                while !done.load(Ordering::SeqCst) {
+                    assert_ne!(flights.unanswered(), Some(vec![]), "round {round}");
+                }
+            })
+        };
+        assert!(flights.finish(&ticket));
+        done.store(true, Ordering::SeqCst);
+        checker.join().unwrap();
+        drop(ticket);
+        assert_eq!(flights.unanswered(), Some(vec![]));
+    }
 }

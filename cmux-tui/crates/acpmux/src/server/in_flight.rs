@@ -320,6 +320,12 @@ impl InFlight {
     /// an earlier claim), false when a cancel answered the request already. A cancel read after
     /// it finds nothing.
     pub(crate) fn claim(&self, claim: &Claim) -> bool {
+        self.claim_owing(claim, None)
+    }
+
+    /// [`Self::claim`], counting `owed` under the map's lock as the entry leaves it, so
+    /// [`Self::unanswered`] sees the request either on the map or owed, never neither.
+    fn claim_owing(&self, claim: &Claim, owed: Option<&Owed>) -> bool {
         if claim.won.load(Ordering::SeqCst) {
             return true;
         }
@@ -327,6 +333,9 @@ impl InFlight {
         match map.get(&claim.key) {
             Some(entry) if entry.generation == claim.generation => {
                 self.remove(&mut map, &claim.key);
+                if let Some(owed) = owed {
+                    owed.mark();
+                }
                 claim.won.store(true, Ordering::SeqCst);
                 true
             }
@@ -340,22 +349,21 @@ impl InFlight {
         let Some(claim) = ticket.claim.as_ref() else {
             return true;
         };
-        let sends = self.claim(claim);
-        if sends {
-            ticket.owed.mark();
+        self.claim_owing(claim, Some(&ticket.owed))
+    }
+
+    /// The ids of the requests still running, or None while an answer [`Self::finish`] took off
+    /// the map is not queued yet (it counts until its ticket drops, after its task queued it).
+    /// One read under the map's lock, where `finish` counts it as it takes it: two reads, the
+    /// count then the map, let a `finish` between them pass for no request at all, and a
+    /// take-over fenced ahead of that answer, which the client then never got
+    /// (`prompt_carry::settled`, RFD 0082).
+    pub(crate) fn unanswered(&self) -> Option<Vec<Id>> {
+        let map = self.map();
+        if self.owed.load(Ordering::SeqCst) > 0 {
+            return None;
         }
-        sends
-    }
-
-    /// How many answers [`Self::finish`] took off the map are not queued yet: each counts until
-    /// its ticket drops, after its task queued it (`prompt_carry::settled`).
-    pub(crate) fn owed(&self) -> usize {
-        self.owed.load(Ordering::SeqCst)
-    }
-
-    /// Whether no request is in flight.
-    pub(crate) fn is_idle(&self) -> bool {
-        self.map().is_empty()
+        Some(map.values().map(|entry| entry.id.clone()).collect())
     }
 
     /// How many requests are in flight now.
