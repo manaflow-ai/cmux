@@ -24,9 +24,10 @@ ROOT = Path(__file__).resolve().parents[1]
 NIGHTLY_YML = ROOT / ".github/workflows/nightly.yml"
 STEP_CALL = re.compile(
     r"^(?P<indent> *)run: (?:bash (?:-e )?(?:\.publish-tooling/)?(?P<path>(?:scripts/ci/nightly-steps|scripts/nightly|\.github/scripts/nightly)/[A-Za-z0-9_.-]+\.sh)"
-    r"|s=(?P<signing_path>scripts/ci/nightly-steps/[A-Za-z0-9_.-]+\.sh); "
-    r'\[ -f "\$s" \] \|\| s="\.nightly-signing-control/\$s"; '
-    r'(?:\[ -f "\$s" \] \|\| s="\.publish-tooling/\$\{s#\*/\}"; )?bash (?:-e )?"\$s")[ \t]*$',
+    r"|s=(?P<signing_path>(?:scripts/ci/nightly-steps|scripts/nightly|\.github/scripts/nightly)/[A-Za-z0-9_.-]+\.sh); "
+    r'(?:\[ -f "\$s" \] \|\| s="\.nightly-signing-control/\$s"; (?:\[ -f "\$s" \] \|\| s="\.publish-tooling/\$\{s#\*/\}"; )?'
+    r'|for r in \.nightly-signing-control \.publish-tooling; do \[ ! -f "\$r/\$s" \] \|\| \{ s=\$r/\$s; break; \}; done; )'
+    r'bash (?:-e )?"\$s")[ \t]*$',
     re.MULTILINE,
 )
 
