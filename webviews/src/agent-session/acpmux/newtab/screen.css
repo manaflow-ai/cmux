@@ -1531,16 +1531,30 @@
 }
 /* New Tab's composer: one borderless card (Lucas 2026-11-25, newtab-composer-lab "Unified Card"). The field has the
    first row to itself; one bar inside the card holds +, the permissions and model chips, the mic and Send. The card is the
-   theme's text at 4.5 % over its surface (42 % surface over white in light), with no edge, rim or focus shift, and the
-   composer's depth. Every size here was measured on screen (a 2x capture: ink where a pixel is past half way from the
-   fill to the glyph's peak), so each glyph reads one size and sits on its label's cap center. */
+   surface lifted one fixed contrast step, --nt-card-step (42 % surface over white in light), with no edge, rim or focus
+   shift, and the composer's depth. Every size here was measured on screen (a 2x capture: ink where a pixel is past half
+   way from the fill to the glyph's peak), so each glyph reads one size and sits on its label's cap center. */
+/* THE DARK CARD IS ONE CONTRAST STEP OFF ITS PAGE, ON EVERY PAGE (composer-contrast: "almost no contrast between the
+   composer main menu vs the background", a black theme). Borderless and with no visible drop on a dark page, the fill is
+   the card's only separation. It was the text at 4.5 % mixed in gamma-encoded sRGB: a near-constant step in encoded value,
+   whose luminance step collapses toward black (10/255 is 0.3 % luminance), so the card read 1.12:1 on a #1e1e1e page and
+   1.06:1 on black (1.04:1 under the see-through glass's share: #080808 on #000). Glass was never the cause: on an opaque
+   window the card is the same solid with Liquid Glass on or off. The lift is now added in linear light, sized to the page's
+   own luminance, so the card stands --nt-card-step (1.14:1, WCAG luminance with its 0.05 flare: what 4.5 % gave the
+   brightest default dark themes) off every surface, black included (newtab-card-contrast.test.ts). */
 :root .nt-screen .nt-composer,
 :root .ui-popup.nt-popover {
+  --nt-card-step: 0.14;
   --acpmux-composer-solid: var(
     --cmux-composer-fill,
     light-dark(
       color-mix(in srgb, var(--cmux-surface-solid, var(--acpmux-base)) 42%, var(--cmux-tone-light, #fff)),
-      color-mix(in srgb, var(--cmux-text, var(--agent-text)) 4.5%, var(--cmux-surface-solid, var(--acpmux-base)))
+      color(
+        from var(--cmux-surface-solid, var(--acpmux-base)) srgb-linear
+          calc(r + (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05) * var(--nt-card-step))
+          calc(g + (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05) * var(--nt-card-step))
+          calc(b + (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05) * var(--nt-card-step))
+      )
     )
   );
   --acpmux-composer-surface: var(--acpmux-composer-solid);
@@ -1580,7 +1594,7 @@
 }
 /* The card, not its popups: they read the shared transient material (glass-levels.test.ts). */
 :root:not([data-cmux-see-through]) .nt-composer > .nt-box.nt-composer-surface.ui-glass {
-  /* glass-opaque-allow: opaque windows paint the New Tab 4.5% theme surface solid, with no backdrop blur */
+  /* glass-opaque-allow: opaque windows paint the New Tab card (the surface one --nt-card-step lighter) solid, with no backdrop blur */
   --glass-tint: var(--acpmux-composer-solid);
   --glass-backdrop: none;
 }
