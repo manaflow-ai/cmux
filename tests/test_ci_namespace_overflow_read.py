@@ -58,6 +58,7 @@ NS_SWITCH = re.compile(r"\|\|\s*vars\.CI_GATE_LINUX\s*\|\|\s*(?:fromJSON\(vars\.
 # workflow -> jobs that read the Namespace switch.
 NS_JOBS: dict[str, tuple[str, ...]] = {
     "cmux-next-fast-gates.yml": ("compile-route", "static-checks", "settings-schema"),
+    "cmux-next-ui-shells.yml": ("scenes",),
     "docs-only-fallback.yml": ("gate",),
     "ios-link-ffi-cache-seed.yml": ("key",),
     "rust-workspaces.yml": ("plan",),
@@ -101,6 +102,7 @@ NS_SMALL_SWITCH = re.compile(r"\|\|\s*startsWith\(vars\.CI_GATE_LINUX, 'blacksmi
                              r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'\s*}}\s*$")
 NS_SMALL_JOBS: dict[str, tuple[str, ...]] = {
     "ci-infra-overlay.yml": ("fetch-public",),
+    "ci.yml": ("changes",),
 }
 
 

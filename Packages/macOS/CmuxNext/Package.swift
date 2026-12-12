@@ -264,6 +264,10 @@ let uiLayerPreviewProducts: [Product] = [
     .library(name: "CmuxNextUiActionsModules", targets: ["CmuxNextActions"]),
     // The Accounts section host (cmux-ui-accounts --shoot): AccountsSectionView over MockAccountsServices.
     .library(name: "CmuxNextUiAccountsModules", targets: ["CmuxNextAccounts"]),
+    // The command palette host (cmux-ui-palette --shoot): the Cmd-Shift-P palette over the full action catalog.
+    .library(name: "CmuxNextUiPaletteModules", targets: ["CmuxNextPalette"]),
+    // The terminal chrome host (cmux-ui-terminal --shoot): real TerminalHostView around a deterministic grid fixture.
+    .library(name: "CmuxNextUiTerminalModules", targets: ["CmuxNextTerminal"]),
 ]
 
 // Debug-only: the preview leaf and its tests share this one condition.
@@ -2852,6 +2856,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 // CmuxNextWakeups: the resting preview's DemandTimer.
                 "CmuxNextWakeups",
                 .product(name: "CmuxAgentBrands", package: "CmuxAgentBrands"),
+                .product(name: "CmuxTheme", package: "CmuxTheme"),
             ],
             resources: [
                 .process("Localizable.xcstrings"),

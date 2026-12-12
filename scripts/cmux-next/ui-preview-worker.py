@@ -146,6 +146,9 @@ SHELL_SCENES = ("tabs", "sidebar-states", "all-themes", "keycaps", "sidebar", "u
 HEAVY_SCENES = {
     "chief-teleport": "cmux-ui-home",  # CmuxNextHomeEngine: ChiefTeleportPlayground
     "agentpane-native": "cmux-ui-agentpane",  # CmuxNextAgentPane: AgentPaneUiScene
+    "agentpane-header": "cmux-ui-agentpane",
+    "agentpane-placement": "cmux-ui-agentpane",
+    "agentpane-permission": "cmux-ui-agentpane",
     "mac-screen-home": "cmux-ui-screen",  # CmuxNextMacScreen: MacScreenUiScene
     "browser-chrome": "cmux-ui-browser",  # CmuxNextBrowser: BrowserUiScene
     "screen-share-picker": "cmux-ui-browser",  # CmuxNextBrowser: ScreenShareUiScene
@@ -157,10 +160,12 @@ HEAVY_SCENES = {
     "action-menus": "cmux-ui-actions",  # CmuxNextActions: ActionsUiScene
     "menu-bar": "cmux-ui-actions",  # CmuxNextActions: MenuBarUiScene
     "accounts-section": "cmux-ui-accounts",  # CmuxNextAccounts: AccountsUiScene
+    "palette-commands": "cmux-ui-palette",  # CmuxNextPalette: PaletteUiScene
+    "terminal-chrome": "cmux-ui-terminal",  # CmuxNextTerminal: TerminalUiScene
 }
 HEAVY_HOST_SOURCES = {
     "UiHomeHost": ("chief-teleport",),
-    "UiAgentPaneHost": ("agentpane-native",),
+    "UiAgentPaneHost": ("agentpane-native", "agentpane-header", "agentpane-placement", "agentpane-permission"),
     "UiScreenHost": ("mac-screen-home",),
     "UiBrowserHost": ("browser-chrome", "screen-share-picker", "screen-share-grant", "page-location"),
     "UiLayoutHost": ("layout-columns",),
@@ -168,6 +173,8 @@ HEAVY_HOST_SOURCES = {
     "UiCloudHost": ("env-secrets",),
     "UiActionsHost": ("action-menus", "menu-bar"),
     "UiAccountsHost": ("accounts-section",),
+    "UiPaletteHost": ("palette-commands",),
+    "UiTerminalHost": ("terminal-chrome",),
 }
 ALL_SWIFT_SCENES = SHELL_SCENES + tuple(HEAVY_SCENES)
 SWIFT_SCENES = {
@@ -177,7 +184,7 @@ SWIFT_SCENES = {
     "CmuxNextDesignTokens": SHELL_SCENES,
     "CmuxNextIcons": SHELL_SCENES,
     "CmuxNextHomeEngine": ("chief-teleport",),
-    "CmuxNextAgentPane": ("agentpane-native",),
+    "CmuxNextAgentPane": ("agentpane-native", "agentpane-header", "agentpane-placement", "agentpane-permission"),
     "CmuxNextMacScreen": ("mac-screen-home",),
     "CmuxNextBrowser": ("browser-chrome", "screen-share-picker", "screen-share-grant", "page-location"),
     "CmuxNextLayout": ("layout-columns",),
@@ -185,18 +192,74 @@ SWIFT_SCENES = {
     "CmuxNextCloudUI": ("env-secrets",),
     "CmuxNextActions": ("action-menus", "menu-bar"),
     "CmuxNextAccounts": ("accounts-section",),
+    "CmuxNextPalette": ("palette-commands",),
+    "CmuxNextTerminal": ("terminal-chrome",),
 }
 # A Swift module whose screen is a bundled web page (build-web-bundles.sh copies webviews/ into its Resources): the
 # page is the module's picture, so a push to it gets that page's gallery entries (touched.ts over these web files),
 # not a needs_build miss. AgentActivityHostView is a WKWebView over webviews/src/agent-activity; its Swift is the
 # socket source, the model and the bridge. The gallery draws the page over fixtures, so a Swift-only change shows
 # the screen it feeds with no visible change, which the note says (web_page_of). CmuxNextPages bundles many pages,
-# one per file name: not tabled until a file-to-page map exists.
+# with explicit entries for page-specific providers and a fallback for the shared web view and bridge.
 SWIFT_WEB_PAGES = {
     "CmuxNextAgentActivity": ("webviews/src/agent-activity/agent-activity.gallery.tsx",),
+    "CmuxNextPages/AppsPageNativeOps.swift": ("webviews/src/pages/apps/apps.gallery.ts",),
+    "CmuxNextPages/AppsPageConfirmations.swift": ("webviews/src/pages/apps/apps.gallery.ts",),
+    "CmuxNextPages/AppsPageConfirmations+Source.swift": ("webviews/src/pages/apps/apps.gallery.ts",),
+    "CmuxNextPages/AppsStoreChange.swift": ("webviews/src/pages/apps/apps.gallery.ts",),
+    "CmuxNextPages/ArtifactsPageProvider.swift": ("webviews/src/pages/artifacts/artifacts.gallery.tsx",),
+    "CmuxNextPages/BackdropImagesPageProvider.swift": ("webviews/src/pages/settings/settings.gallery.ts",),
+    "CmuxNextPages/ChiefUsagePageProvider.swift": ("webviews/src/pages/chief-usage/usage-billing.gallery.tsx",),
+    "CmuxNextPages/ContextMenusPageProvider.swift": ("webviews/src/pages/settings/contextMenus.gallery.ts",),
+    "CmuxNextPages/CustomizeDoctorNotice.swift": ("webviews/src/pages/settings/customizeDoctor.gallery.ts",),
+    "CmuxNextPages/FileTreePageProvider.swift": ("webviews/src/pages/files/files.gallery.tsx",),
+    "CmuxNextPages/IconPickerSymbolCatalog.swift": ("webviews/src/pages/icon-picker/icon-picker.gallery.ts",),
+    "CmuxNextPages/LocalFilePageFiles.swift": ("webviews/src/pages/files/files.gallery.tsx",),
+    "CmuxNextPages/PageDescriptor+Onboarding.swift": ("webviews/src/pages/onboarding/Onboarding.gallery.tsx",),
+    "CmuxNextPages/SettingsAgentConfig.swift": ("webviews/src/pages/settings/agentCustomization.gallery.ts",),
+    "CmuxNextPages/SettingsCustomizeLibrary.swift": ("webviews/src/pages/settings/customizeLibrary.gallery.ts",),
+    "CmuxNextPages/SettingsHostSection.swift": ("webviews/src/pages/settings/settings.gallery.ts",),
+    "CmuxNextPages/SettingsThemeFileOpener.swift": ("webviews/src/pages/settings/settings.gallery.ts",),
+    "CmuxNextPages/SlackPageProvider.swift": ("webviews/src/pages/settings/slackConnection.gallery.tsx",),
+    "CmuxNextPages/StatsPageProvider.swift": ("webviews/src/pages/stats/stats.gallery.tsx",),
+    "CmuxNextPages/WhatsNewTunables.swift": ("webviews/src/pages/changelog/changelog.gallery.ts",),
+    # CmuxNextPages owns the bundled page hosts. A Swift change can affect any of these page
+    # surfaces, so the worker shoots the page gallery fixtures instead of reporting needs_build.
+    "CmuxNextPages": (
+        "webviews/src/pages/apps/apps.gallery.ts",
+        "webviews/src/pages/apps/community.gallery.ts",
+        "webviews/src/pages/artifacts/artifacts.gallery.tsx",
+        "webviews/src/pages/bookmarks/bookmarks.gallery.tsx",
+        "webviews/src/pages/changelog/updateSurfaces.gallery.tsx",
+        "webviews/src/pages/chief-inspector/chief-inspector.gallery.tsx",
+        "webviews/src/pages/chief-usage/usage-billing.gallery.tsx",
+        "webviews/src/pages/chief-views/chief-views.gallery.tsx",
+        "webviews/src/pages/cloud/FilesSection.gallery.tsx",
+        "webviews/src/pages/debug-settings/debug-settings.gallery.tsx",
+        "webviews/src/pages/feed/feed.gallery.tsx",
+        "webviews/src/pages/files/files.gallery.tsx",
+        "webviews/src/pages/forum/forum.gallery.tsx",
+        "webviews/src/pages/github/github.gallery.tsx",
+        "webviews/src/pages/group-editor/group-editor.gallery.tsx",
+        "webviews/src/pages/history/history.gallery.ts",
+        "webviews/src/pages/home-channels/home-channels.gallery.tsx",
+        "webviews/src/pages/icon-picker/icon-picker.gallery.ts",
+        "webviews/src/pages/keybindings/keybindings.gallery.ts",
+        "webviews/src/pages/onboarding/Onboarding.gallery.tsx",
+        "webviews/src/pages/passwords/passwords.gallery.ts",
+        "webviews/src/pages/setup-card/SetupCard.gallery.tsx",
+        "webviews/src/pages/sidebar-chats/sidebar-chats.gallery.tsx",
+        "webviews/src/pages/settings/settings.gallery.ts",
+        "webviews/src/pages/stash/stash.gallery.tsx",
+        "webviews/src/pages/stats/stats.gallery.tsx",
+        "webviews/src/pages/task-manager/taskManager.gallery.tsx",
+        "webviews/src/pages/tasks/tasks.gallery.ts",
+        "webviews/src/pages/terminal-history/terminal-history.gallery.tsx",
+    ),
 }
 # A host that links CmuxNext's CmuxGhosttyKit binary target needs the prebuilt GhosttyKit.xcframework at the tree's
 # root (HomeEngine's, AgentPane's, MacScreen's, Browser's and Layout's closures do not).
+# CmuxNextTerminal resolves GhosttyNextKit through SwiftPM, so it needs no local GhosttyKit download.
 GHOSTTY_PRODUCTS: set[str] = set()
 GHOSTTY_STAMP = ".ui-preview-ghostty-sha"
 SHELL_LINKED = {"CmuxNextUiLayerPreview", "CmuxNextSettings", "CmuxNextCompat"}
@@ -679,7 +742,7 @@ def plan(files: list[str]) -> dict:
                 swift.extend(SWIFT_SCENES[module])
             elif module in SWIFT_WEB_PAGES:
                 web = True
-                web_pages.extend(SWIFT_WEB_PAGES[module])
+                web_pages.extend(SWIFT_WEB_PAGES.get(path[len(SWIFT_ROOT):], SWIFT_WEB_PAGES[module]))
                 web_page_of.append(module)
             elif module in SHELL_LINKED:
                 nothing.append(path)

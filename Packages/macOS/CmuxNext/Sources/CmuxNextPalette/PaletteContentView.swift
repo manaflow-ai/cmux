@@ -283,6 +283,23 @@ final class PaletteContentView: NSView {
         if wasHidden { animateActionsMenu(appearing: true) }
     }
 
+    #if DEBUG
+    /// AppKit bitmap capture does not composite the scroll mask and backdrop the way the window server does.
+    /// Keep the real search bar and table, using the same frames and insets without those effects.
+    func prepareForOffscreenCapture() {
+        glass.materialOverride = .opaque
+        // glass-opaque-allow: The DEBUG bitmap has no window-server backdrop for the footer’s separate glass effect.
+        footer.reduceTransparency = .alwaysOpaque
+        footer.needsLayout = true
+        fieldBlur.isHidden = true
+        list.removeFromSuperview()
+        body.replaceSubview(listHost, with: list)
+        needsLayout = true
+        searchBar.needsLayout = true
+        layoutSubtreeIfNeeded()
+    }
+    #endif
+
     // MARK: Layout
 
     override func layout() {
@@ -311,7 +328,13 @@ final class PaletteContentView: NSView {
         // curve from the card's top (PaletteFieldBlurView.rowFade) and blurs under the field, and the field stays above
         // it, live for typing. At rest the top inset keeps every row below the field and nothing fades.
         let underField = listFrame.minY
-        listHost.frame = NSRect(x: listFrame.minX, y: 0, width: listFrame.width, height: listFrame.maxY)
+        let scrollFrame = NSRect(x: listFrame.minX, y: 0, width: listFrame.width, height: listFrame.maxY)
+        #if DEBUG
+        if list.superview === body {
+            list.frame = scrollFrame
+        }
+        #endif
+        listHost.frame = scrollFrame
         listHost.topClip = 0
         listHost.topCurve = PaletteFieldBlurView.rowFade
         listUnderField = underField
