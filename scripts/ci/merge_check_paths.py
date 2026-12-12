@@ -186,8 +186,12 @@ class Api:
         stopped and dispatched again: 13 cancelled runs in 17 minutes, none finished. A run already going for the
         pull request is followed, not cancelled by a new one.
         """
-        data = self.json(f"repos/{self.repo}/actions/workflows/{WORKFLOW}/runs?event=workflow_dispatch&per_page=50",
-                         "--jq", "{runs: [.workflow_runs[] | {id, status, display_title}]}")
+        # A best-effort read: when it fails the gate dispatches, as it did before this lookup existed.
+        try:
+            data = self.json(f"repos/{self.repo}/actions/workflows/{WORKFLOW}/runs?event=workflow_dispatch&per_page=50",
+                             "--jq", "{runs: [.workflow_runs[] | {id, status, display_title}]}")
+        except Refused:
+            return None
         title = f"pr={number}"
         for item in data.get("runs") or []:
             if (isinstance(item, dict) and item.get("status") in ACTIVE
