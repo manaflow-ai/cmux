@@ -1167,7 +1167,8 @@ jobs:
           head_log="$RUNNER_TEMP/acpmux-tests-head.log"
           suites=(--locked -p acpmux -p acpmux-book -p acpmux-build-id -p acpmux-client -p acpmux-core
             -p acpmux-list-types -p acpmux-sandbox --lib --test hub_integration --test ffi --test v2_client
-            --test v2_gate_home --test v2_chat_recorded_stream --test stand_in_tests
+            --test v2_gate_home --test v2_chat_recorded_stream --test stand_in_harnesses
+            --test stand_in_remote --test stand_in_sessions --test stand_in_tests
             --test deny_tests --test transfer_cli --no-fail-fast)
           # Probe commits can predate a workspace split (for example, acpmux-sandbox was added after several
           # historical batch reds).  Cargo rejects an absent -p selector before it runs any tests, so retain the
