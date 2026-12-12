@@ -386,9 +386,10 @@ jobs:
           fetch-depth: 1
           filter: blob:none
           sparse-checkout-cone-mode: false
-          # All of scripts/ci (about 14 MiB), not a hand list of files: the router and the verifier import siblings,
-          # and the list missed pr_head_ref.py (cmux_next_fast_gates.py) and fleet_config.py (ci_receipt.py), so from
-          # 12-10 every dispatch's compile route died with ModuleNotFoundError and all of its compiles skipped.
+          # All of scripts/ci (about 14 MiB), not a hand list of files: the router and the verifier import siblings.
+          # cmux_next_fast_gates.py imports pr_head_ref and ci_receipt.py imports fleet_config at load; the list missed
+          # both, so from 12-10 the dispatch's compile-route crashed, swift stayed unset and every dispatched compile
+          # was skipped (cmux#79912, cmux#79555 stuck on compile_missing, 2026-12-11).
           sparse-checkout: &verifier-sparse |
             /scripts/ci/
             /.gitmodules
