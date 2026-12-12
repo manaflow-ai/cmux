@@ -108,6 +108,10 @@ main() {
   unset COMPILE_GATE_TOKEN
   compile_gate="${CMUX_BASE_AUTOFIX_COMPILE_GATE:-}"
   unset CMUX_BASE_AUTOFIX_COMPILE_GATE
+  # The gate's staging ref is a new ref, which a token without workflows cannot make on this repository
+  # (base-autofix-compile-gate.sh): it gets the sources-branch token (cmux-bot, workflows) when that differs.
+  gate_push_token=""
+  [[ "$sources_token" == "$token" ]] || gate_push_token="$sources_token"
   if [[ -z "$compile_gate" && -n "$gate_token" ]]; then
     cp "$here/base-autofix-compile-gate.sh" "$work/compile-gate.sh"
     compile_gate="$work/compile-gate.sh"
@@ -321,11 +325,11 @@ none" >/dev/null; then
       auth="$(printf 'x-access-token:%s' "$token" | base64 -w0)"
       env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
         GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" CMUX_BASE_AUTOFIX_HELD="$work/held" CMUX_BASE_AUTOFIX_COMPILE_HELD="$work/compile_held" \
-        CMUX_BASE_AUTOFIX_COMPILE_GATE="$compile_gate" COMPILE_GATE_TOKEN="$gate_token" CMUX_BASE_AUTOFIX_COMPILED="$work/compiled" \
+        CMUX_BASE_AUTOFIX_COMPILE_GATE="$compile_gate" COMPILE_GATE_TOKEN="$gate_token" COMPILE_GATE_PUSH_TOKEN="$gate_push_token" CMUX_BASE_AUTOFIX_COMPILED="$work/compiled" \
         "$push_script" "$remote" "$branch" "$@" || status=$?
     else
       CMUX_BASE_AUTOFIX_HELD="$work/held" CMUX_BASE_AUTOFIX_COMPILE_HELD="$work/compile_held" \
-        CMUX_BASE_AUTOFIX_COMPILE_GATE="$compile_gate" COMPILE_GATE_TOKEN="$gate_token" CMUX_BASE_AUTOFIX_COMPILED="$work/compiled" \
+        CMUX_BASE_AUTOFIX_COMPILE_GATE="$compile_gate" COMPILE_GATE_TOKEN="$gate_token" COMPILE_GATE_PUSH_TOKEN="$gate_push_token" CMUX_BASE_AUTOFIX_COMPILED="$work/compiled" \
         "$push_script" "$remote" "$branch" "$@" || status=$?
     fi
     # Swift the build fleet did not pass is a refusal, not a move: the run fails for it.
@@ -343,8 +347,8 @@ none" >/dev/null; then
     if [[ -z "$held" ]]; then
       if ((status == 75)); then
         # A base that keeps moving is no red: every push to it starts a run (cancel-in-progress: false keeps
-        # the newest pending one), and that run repairs these (Leo, 2026-11-20: "WHY IS LINT EVEN STOPPING
-        # SHIT INSTEAD OF JUST BEING OOPS").
+        # the newest pending one), and that run repairs these (Leo, 2026-11-20: "Why is lint even stopping
+        # stuff instead of just being oops").
         echo "$branch kept moving under every push; the run its newest push started repairs it."
         finish
       fi

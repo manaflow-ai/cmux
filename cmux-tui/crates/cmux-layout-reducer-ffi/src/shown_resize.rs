@@ -188,8 +188,9 @@ pub unsafe extern "C" fn cmux_shown_resize_dock_width(
     .unwrap_or(ERR_PANIC)
 }
 
-/// The width trade of a key press between two neighbor strip columns: 1 with the move and the two width pairs to
-/// try, 0 when the press would move nothing.
+/// The width trade of a key press between two neighbor strip columns, on a strip with the same gap at its ends as
+/// between its columns ([`cmux_shown_resize_trade_with_outer_gap`] with the input's `gap` at the ends): 1 with the
+/// move and the two width pairs to try, 0 when the press would move nothing.
 ///
 /// # Safety
 ///
@@ -203,11 +204,40 @@ pub unsafe extern "C" fn cmux_shown_resize_trade(
     // SAFETY: the caller's contract.
     let (input, out) = unsafe { (input.as_ref(), out.as_mut()) };
     let (Some(input), Some(out)) = (input, out) else { return ERR_NULL };
+    trade(input, input.gap, out)
+}
+
+/// The width trade of a key press between two neighbor strip columns, on a strip with `outer_gap` at each of its two
+/// ends (`LayoutStyle.stripOuterGap`: none under the Shell style) and the input's `gap` between two columns: 1 with
+/// the move and the two width pairs to try, 0 when the press would move nothing.
+///
+/// # Safety
+///
+/// `input` is null or points to a readable `CmuxShownResizeTrade`; `out` is null or points to a writable
+/// `CmuxShownResizeTradeAnswer`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_shown_resize_trade_with_outer_gap(
+    input: *const CmuxShownResizeTrade,
+    outer_gap: f64,
+    out: *mut CmuxShownResizeTradeAnswer,
+) -> i32 {
+    // SAFETY: the caller's contract.
+    let (input, out) = unsafe { (input.as_ref(), out.as_mut()) };
+    let (Some(input), Some(out)) = (input, out) else { return ERR_NULL };
+    trade(input, outer_gap, out)
+}
+
+fn trade(
+    input: &CmuxShownResizeTrade,
+    outer_gap: f64,
+    out: &mut CmuxShownResizeTradeAnswer,
+) -> i32 {
     catch_unwind(AssertUnwindSafe(|| {
         let rule = TradeInput {
             is_columns: input.is_columns != 0,
             strip_width: input.strip_width,
             gap: input.gap,
+            outer_gap,
             scale: input.scale,
             delta: input.delta,
             left_min_x: input.left_min_x,

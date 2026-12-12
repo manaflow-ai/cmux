@@ -20,6 +20,7 @@ them and checks four legs per phone build:
   attach   the Mac's daemon channel answers `identify` ok
   stream   the echo channel moved the bytes asked for
   reconnect the hold leg's link answered a probe after the Mac host restarted, after a redial
+            (n/a, named, when that build's own dial cannot hold a link: meta.json hold_unsupported)
 """
 
 from __future__ import annotations
@@ -209,6 +210,10 @@ def judge_leg_set(pair_rows: list[dict], hold_rows: list[dict], meta: dict) -> d
     v["stream"] = (f"FAIL echo moved under {want_bytes} bytes over {', '.join(bad_stream)}" if bad_stream
                    else "ok " + ", ".join(f"{t} {by_t[t].get('echo_mbit_per_s_each_way')} Mbit/s" for t in sorted(want)))
 
+    if meta.get("hold_unsupported"):
+        # The phone build's own dial cannot hold a link (mobile-old-phones.sh dial_has): nothing drove this leg.
+        v["reconnect"] = f"n/a {meta['hold_unsupported']}"
+        return v
     redials = [r for r in hold_rows if r.get("event") == "redial" and int(r.get("epoch_ms") or 0) >= restart_ms]
     after = [r for r in hold_rows if r.get("event") == "probe" and int(r.get("epoch_ms") or 0) > restart_ms]
     if not restart_ms:
@@ -271,6 +276,8 @@ def main() -> int:
     for line in lines:
         if "FAIL" in line:
             print(f"::error::{line}")
+        elif "| n/a " in line:
+            print(f"::warning::{line}")
     return 1 if failed else 0
 
 

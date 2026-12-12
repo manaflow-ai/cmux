@@ -6,7 +6,7 @@ import Testing
 /// RFD 0226 row 2 (rendering-DS item 7): the layout service folded its pending log with one whole-document
 /// `sidebar_layout_reduce` per intent on every recompute, and `pinOps`/`legacyPinMigrationOps` with one per ref.
 /// Leo: "we can probably ge tmore sophisticated about this and deltas and whatnot so our app doesnt do tons of
-/// meaningless operations on bullshit". These count bridge calls and bytes, before (the per-op Swift fold) and
+/// meaningless operations on nonsense". These count bridge calls and bytes, before (the per-op Swift fold) and
 /// after (one Rust batch), at N = 1 and 1,100 workspaces. Counts, not times: they never flake. Prints
 /// `SIDEBAR-LAYOUT-BATCH` lines. The meter counts attempts: a reply past the 4 KB first buffer is a second
 /// attempt of the same call, so one logical call reads as at most two.

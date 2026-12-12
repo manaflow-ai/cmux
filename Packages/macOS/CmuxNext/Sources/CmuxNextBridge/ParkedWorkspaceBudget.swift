@@ -1,9 +1,6 @@
 /// How many workspaces a window keeps parked (mounted, paused) after it showed them (issue 26046):
-/// visiting 400 workspaces kept 400 controllers, layout trees, panes and strips until critical
-/// memory pressure, and the app's footprint grew with every one (310 MiB to 868 MiB). Past
-/// ``capacity`` the least recently parked one leaves (as under critical pressure) and mounts again
-/// when shown. 32 keeps the switches between a working set warm: the old budget of 8 made cycling 9
-/// workspaces a cold mount on every switch (cx-8w027.5).
+/// past ``capacity`` the least recently parked one leaves (as under critical pressure) and mounts
+/// again when shown. 8 keeps recent switches warm while capping parked view/layer/observer overhead.
 public struct ParkedWorkspaceBudget: Hashable, Sendable {
     public var capacity: Int
 
@@ -11,7 +8,7 @@ public struct ParkedWorkspaceBudget: Hashable, Sendable {
         self.capacity = max(0, capacity)
     }
 
-    public static let standard = ParkedWorkspaceBudget(capacity: 32)
+    public static let standard = ParkedWorkspaceBudget(capacity: 8)
 
     /// The parked workspaces to tear down, least recently parked first: all but the `capacity` most
     /// recent, never one in `kept` (the one under a top page, the ones on screen beside the shown one).

@@ -96,14 +96,20 @@ fn pooled_host_spec(
 ) -> agent_host::SpawnSpec {
     let dir = pool_dir();
     let claude = profile.kind == crate::config::HarnessKind::ClaudeStdio;
+    let codex_bridge = !claude && crate::codex_app_server::is_profile_launch(&profile.argv);
     agent_host::SpawnSpec {
         session_id: session_id.to_owned(),
         program: std_cmd.get_program().to_string_lossy().into_owned(),
         args: std_cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect(),
         env,
         cwd: draft.cwd.clone(),
-        codex_bridge: !claude && crate::codex_app_server::is_profile_launch(&profile.argv),
+        codex_bridge,
         codex_prompt_suggestions,
+        codex_broker_cache: if codex_bridge {
+            crate::codex_app_server::broker_cache::local_root(draft.remote_origin)
+        } else {
+            None
+        },
         translator,
         socket: agent_host::socket_path(&dir, session_id),
         hosts_dir: dir,
@@ -146,7 +152,10 @@ impl Hub {
             // As `ensure_child` starts a fresh Claude session.
             let fresh_id = uuid::Uuid::now_v7().to_string();
             let effort = current_effort(draft).unwrap_or_else(|| "default".into());
-            let mode = crate::claude_stdio::OWN_MODE.to_owned();
+            // The mode a chat on this profile starts in when nothing chose one: a pooled spare of a
+            // profile that passes `--dangerously-skip-permissions` waits in Bypass permissions, as
+            // acpmux sets no start mode over that pin when the spare is taken.
+            let mode = crate::claude_stdio::unchosen_mode(profile).to_owned();
             let model = current_model(draft).unwrap_or_else(|| "default".into());
             let plan = crate::claude_stdio::spawn_plan(
                 profile,

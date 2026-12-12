@@ -2,7 +2,7 @@
 """scripts/ci/oops/fixit_lint.py: a red web lint whose own safe fixes clear it writes the fixit-compile patch.
 
 Leo, 2026-11-22: "should've been caught and fixed faster. hell, maybe even should've been automatic. how are our
-fixit type things for lint errors and random bullshit?"
+fixit type things for lint errors and random nonsense?"
 """
 from __future__ import annotations
 

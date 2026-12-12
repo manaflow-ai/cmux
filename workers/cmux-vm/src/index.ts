@@ -40,7 +40,7 @@ import { addressCensus, censusLogLines, parseDefaultNetworkAddresses } from "./u
 import { parseAddressReserve } from "./limits/address-reserve.ts";
 import { sweepIdleVms } from "./upstream/idle-sweep.ts";
 import { parseAddressRelease, releasePausedAddresses } from "./upstream/address-release.ts";
-import { memberNetworks } from "./db/address-release.ts";
+import { clearNetworkHeld, memberNetworks } from "./db/address-release.ts";
 import { cronPlan } from "./cron-plan.ts";
 import type { DeferringHandler } from "./after-response.ts";
 
@@ -274,7 +274,8 @@ const runOrphanSweep = async (env: Env) => {
   const addresses = !plan.addressRelease || !addressMode.reattach
     ? Promise.resolve()
     : Effect.runPromise(
-      withRequestConnection(releasePausedAddresses(config, { nowMs: Date.now(), mode: addressMode, members: memberNetworks, dryRun: false })).pipe(
+      withRequestConnection(releasePausedAddresses(config, { nowMs: Date.now(), mode: addressMode, members: memberNetworks,
+        beforeRelease: (vm) => clearNetworkHeld(vm.tenant, vm.cmuxId), dryRun: false })).pipe(
         Effect.provide(hyperdriveSqlLayer(env.HYPERDRIVE.connectionString)),
       ),
     ).then(

@@ -25,6 +25,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/ci/lib/swiftpm-seed.sh
+source "$SCRIPT_DIR/lib/swiftpm-seed.sh"
 
 usage() {
   echo "usage: $0 fingerprint <derived-data>" >&2
@@ -148,6 +150,8 @@ resolve() {
   fi
   # Stamped again only by a resolve that succeeds below.
   rm -f "$source_packages/$RESOLVED_STAMP"
+  # The binary artifacts come from the host's store, not GitHub, when it has them (scripts/ci/lib/swiftpm-seed.sh).
+  swiftpm_seed_package_cache "$SCRIPT_DIR/../.." "$source_packages/.package-cache"
   if [ -n "$offline" ]; then
     mkdir -p "$source_packages" "$derived_data"
     if FileSystemMode="$XCBUILD_FILE_SYSTEM_MODE" "$SCRIPT_DIR/swiftpm-manifest-cache.sh" run \
@@ -249,7 +253,7 @@ build() {
   local -a fleet_cache_setting=()
   while IFS= read -r setting; do
     fleet_cache_setting+=("$setting")
-  done < <(bash "$SCRIPT_DIR/fleet-compilation-cache.sh")
+  done < <(CMUX_FLEET_CAS_DERIVED_DATA="$derived_data" bash "$SCRIPT_DIR/fleet-compilation-cache.sh")
   # xcodebuild runs under the resolve's fixed environment (see resolve()), but
   # the app's script phases still need the caller's: PATH for cargo, rustup,
   # go and zig (the diff sidecar, wireguard-go, bundled

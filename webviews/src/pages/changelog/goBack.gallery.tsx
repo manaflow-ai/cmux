@@ -25,7 +25,7 @@ const data: UpdateHighlights = {
     {
       id: "restart",
       title: "Restart to Update opens the new build in about a second",
-      summary: null,
+      summary: "The update opens with your sessions and workspace ready.",
       category: "improved",
     },
     { id: "composer", title: "The composer keeps its height while a reply streams", summary: null, category: "fixed" },
@@ -40,6 +40,14 @@ const data: UpdateHighlights = {
     title: "Go Back to nightly 4288034 from Nov 10",
   },
 };
+
+const extraChanges: UpdateHighlights["items"] = [
+  { id: "tabs", title: "Pinned tabs stay visible in narrow windows", summary: null, category: "improved" },
+  { id: "search", title: "Search keeps the selected result in view", summary: null, category: "fixed" },
+  { id: "files", title: "Folders open from the Files page", summary: null, category: "fixed" },
+  { id: "keyboard", title: "Keyboard focus returns to the previous tab", summary: null, category: "fixed" },
+  { id: "notes", title: "Release notes remember where you left off", summary: null, category: "fixed" },
+];
 
 const builds: RecentBuildRow[] = [
   {
@@ -93,20 +101,22 @@ type Props = {
   /** No kept build: the entry is gone and only the list offers a way back (a download). */
   nothingKept?: boolean;
   theme?: "dark" | "light";
+  compact?: boolean;
 };
 
-function GoBackGallery({ look, open, state, nothingKept = false, theme = "dark" }: Props) {
+function GoBackGallery({ look, open, state, nothingKept = false, theme = "dark", compact = false }: Props) {
   const [strings] = useState(() => createStrings(table));
   const noop = () => undefined;
+  const width = compact ? 288 : 340;
   return (
-    <div className="wn-gallery-stage" style={{ colorScheme: theme, width: 360, padding: "var(--ds-space-2)" }}>
+    <div className="wn-gallery-stage" style={{ colorScheme: theme, width: width + 20, padding: "var(--ds-space-2)" }}>
       <div
         style={{
           // The hover card window beside the sidebar, 340 wide, as UpdatedNotes stands in it.
-          width: 340,
+          width,
           display: "flex",
           flexDirection: "column",
-          maxHeight: 460,
+          maxHeight: compact ? 320 : 460,
           borderRadius: "var(--ds-radius-control)",
           background: "var(--page-elevated)",
           boxShadow: "0 0 0 1px var(--page-separator)",
@@ -114,7 +124,11 @@ function GoBackGallery({ look, open, state, nothingKept = false, theme = "dark" 
         }}
       >
         <UpdatedNotes
-          data={nothingKept ? { ...data, goBack: null } : data}
+          data={{
+            ...data,
+            goBack: nothingKept ? null : data.goBack,
+            items: compact ? [...data.items, ...extraChanges] : data.items,
+          }}
           strings={strings}
           actions={{
             openChangelog: noop,
@@ -122,7 +136,7 @@ function GoBackGallery({ look, open, state, nothingKept = false, theme = "dark" 
             goBack: async () => null,
             builds: async () => builds,
           }}
-          look="sections"
+          look="release"
           goBackLook={look}
           goBackFixture={{ builds, open, state }}
         />
@@ -162,6 +176,22 @@ export default componentEntry<Props>({
     "footer-light": {
       note: "The shipped look in the light theme, list open.",
       props: { look: "footer", open: true, theme: "light" },
+    },
+    "footer-capped": {
+      note: "A narrow, short popover with enough changes to scroll while Other builds and Go Back stay visible.",
+      props: { look: "footer", compact: true },
+      play: async (ctx) => {
+        await ctx.waitFor(() => {
+          const notes = ctx.document.querySelector(".wn-notes-scroll");
+          const footer = ctx.document.querySelector(".wn-goback");
+          return (
+            notes != null &&
+            footer != null &&
+            notes.scrollHeight > notes.clientHeight &&
+            notes.getBoundingClientRect().bottom <= footer.getBoundingClientRect().top
+          );
+        });
+      },
     },
     "footer-failed": {
       note: "It did not run: the reason, in place, with what to do (here the kept copy failed its signature check, so the card offers the download).",

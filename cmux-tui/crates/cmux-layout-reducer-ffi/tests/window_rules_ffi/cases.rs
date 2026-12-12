@@ -28,6 +28,20 @@ fn call_json(operation: &CStr, request: &Value) -> (i32, Value) {
 }
 
 #[test]
+fn close_key_closes_a_window_holding_only_its_chief() {
+    let (code, body) = call_json(c"window_close_key", &json!({"key": "tab", "shownIsHome": true}));
+    assert_eq!(code, OK);
+    assert_eq!(body, json!({"decision": "closeWindow"}));
+    let (code, body) = call_json(
+        c"window_close_key",
+        &json!({"key": "workspace", "shownIsHome": true, "otherWorkspaces": 1}),
+    );
+    assert_eq!(code, OK);
+    assert_eq!(body, json!({"decision": "run"}));
+    assert_eq!(call(c"window_close_key", b"not json").0, ERR_INVALID);
+}
+
+#[test]
 fn close_toast_skips_an_idle_terminal() {
     let (code, body) = call_json(
         c"window_close_toast",

@@ -83,11 +83,13 @@ pub(super) fn follow(conn: &Arc<Conn>, asked: bool, session: &str, cwd: &Path) {
     if !asked || killed(std::env::var(KILL_SWITCH).ok().as_deref()) {
         return;
     }
-    let Some(first) = fill_of(cwd) else { return };
-    conn.send(&note(session, first));
     let (conn_task, session, cwd) = (conn.clone(), session.to_owned(), cwd.to_path_buf());
     conn.scope.spawn_named("fill-follow", async move {
         let conn = conn_task;
+        let probe_cwd = cwd.clone();
+        let first = tokio::task::spawn_blocking(move || fill_of(&probe_cwd)).await.ok().flatten();
+        let Some(first) = first else { return };
+        conn.send(&note(&session, first));
         let mut last = first;
         let started = tokio::time::Instant::now();
         loop {
@@ -95,7 +97,8 @@ pub(super) fn follow(conn: &Arc<Conn>, asked: bool, session: &str, cwd: &Path) {
                 () = conn.closed() => return,
                 () = tokio::time::sleep(EVERY) => {}
             }
-            let now = fill_of(&cwd);
+            let poll_cwd = cwd.clone();
+            let now = tokio::task::spawn_blocking(move || fill_of(&poll_cwd)).await.ok().flatten();
             let fill = now.unwrap_or(100);
             if fill != last {
                 conn.send(&note(&session, fill));

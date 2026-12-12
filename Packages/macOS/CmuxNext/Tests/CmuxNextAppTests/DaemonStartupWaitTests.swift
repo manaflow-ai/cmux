@@ -4,7 +4,7 @@ import CmuxNextCompat
 import Observation
 import Testing
 
-/// Leo, 2026-11-17: "remove bullshit ceremony + bullshit text + bullshit belt and suspenders". What a person does
+/// Leo, 2026-11-17: "remove nonsense ceremony + nonsense text + nonsense belt and suspenders". What a person does
 /// while cmux is still starting waits and runs once it is ready, in order, instead of "cmux is still starting its
 /// background service. Try again in a moment."; only a start that never comes shows one line
 /// (``DaemonStartupWait``). The CLI, MCP and scripts are refused with the reason as before.

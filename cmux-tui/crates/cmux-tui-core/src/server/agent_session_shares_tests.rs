@@ -51,6 +51,7 @@ fn the_owner_creates_lists_kicks_and_revokes() {
     let mux = mux_with(&fake, "share-verbs");
     let surface = agent_tab(&mux, Some(SESSION));
     let mut owner = Client::connect(&mux, "share-verbs-owner");
+    let created = std::time::Instant::now();
     let share = create(&mut owner, surface, json!({}));
     assert_eq!((share["session"].clone(), share["uses_left"].clone()), (json!(SESSION), json!(1)));
     assert!(share["url"].is_null());
@@ -73,7 +74,11 @@ fn the_owner_creates_lists_kicks_and_revokes() {
     let shares = list(&mut owner);
     assert_eq!(shares.as_array().unwrap().len(), 1);
     assert_eq!(shares[0]["state"], "active");
-    assert!((86_390..=86_400).contains(&shares[0]["expires_in_secs"].as_u64().unwrap()));
+    // The default TTL less the time since the create, read with no fixed slack: a loaded agent-set
+    // run (32 test threads) took over 10 s between the create and this list.
+    let elapsed = created.elapsed().as_secs() + 1;
+    let expires_in = shares[0]["expires_in_secs"].as_u64().unwrap();
+    assert!((86_400 - elapsed..=86_400).contains(&expires_in), "{expires_in} after {elapsed} s");
     let text = shares.to_string();
     assert!(!text.contains(share["secret"].as_str().unwrap()) && !text.contains("sha256"));
     let guest = redeem(&mut owner, &share, "Theo", "attempt-1");
@@ -514,9 +519,8 @@ fn an_expiry_any_path_notices_ends_the_guests_connection_and_stream() {
     // answer, as the connection's queues meet), never the record after the expiry. A time window
     // after the close also returned an attach record its answer had buffered.
     seen.extend(ann.lines_until_end(WAIT).expect("the list closes Ann's connection"));
-    let after_expiry = |line: &Value| {
-        line["event"] == "agent-session-record" && line["record"]["seq"] == json!(9)
-    };
+    let after_expiry =
+        |line: &Value| line["event"] == "agent-session-record" && line["record"]["seq"] == json!(9);
     assert!(!seen.iter().any(after_expiry), "the record after the expiry reached Ann: {seen:?}");
 }
 
@@ -1623,7 +1627,7 @@ fn a_link_shares_role_survives_a_restart_and_old_files_have_none() {
         .unwrap();
     let guest_id = ann["guest_id"].as_str().unwrap();
     let second = LinkShares::default();
-    let (_, _, author) = second.guest(dir, &share_id, guest_id).unwrap();
+    let (_, _, author, _) = second.guest(dir, &share_id, guest_id).unwrap();
     assert_eq!(author["role"], "view");
     assert!(view_only(&author));
     let text = std::fs::read_to_string(directory.join(FILE)).unwrap();
@@ -1636,7 +1640,7 @@ fn a_link_shares_role_survives_a_restart_and_old_files_have_none() {
     }
     std::fs::write(directory.join(FILE), old.to_string()).unwrap();
     let third = LinkShares::default();
-    let (_, _, author) = third.guest(dir, &share_id, guest_id).unwrap();
+    let (_, _, author, _) = third.guest(dir, &share_id, guest_id).unwrap();
     assert_eq!(author["role"], "view", "{author}");
     assert!(view_only(&author));
     assert!(view_only(&json!({"id":"guest:s.g", "name":"x", "approval":"owner"})), "no role");

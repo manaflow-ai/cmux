@@ -207,3 +207,59 @@ fn project_chats_commits_a_busy_folders_time_once_per_step_not_once_per_turn() {
     assert_eq!(revision(), before + 1, "a new chat folder waits for no step");
     mux.shutdown();
 }
+
+fn upsert(key: &str, harness: &str, cwd: &str, updated_ms: i64) -> Value {
+    json!({"kind": "upsert", "seq": 9, "key": key,
+        "chat": {"key": key, "harness": harness, "sessionId": "s", "cwd": cwd,
+            "updatedMs": updated_ms, "title": "t"}})
+}
+
+/// acpmux sends `_acpmux/chat_changed` for each turn of every agent at work,
+/// and each read of `_acpmux/chat_projects` walks every chat on the machine:
+/// on 2026-12-06, 29,321 chats, two cmux-tui daemons reading 80 times a
+/// minute each, 38 MB of answers a minute, the first method by acpmux busy
+/// time. A turn in a folder its harness's list already holds, less than a
+/// step newer than that list's time, changes no list: no read.
+#[test]
+fn project_chats_reads_no_list_for_a_turn_in_a_folder_already_imported() {
+    let mut imported = Imported::new();
+    imported.insert("claude-code".to_owned(), vec![seen("/srv/a", 1_000)]);
+    let mut quiet = Quiet::default();
+    let turn = upsert("claude-code:s1", "claude-code", "/srv/a", 4_000);
+    assert!(!changes_projects(&turn, &imported, &mut quiet), "a turn in an imported folder");
+    // A step newer, a new folder, another harness, a removal, or a change that
+    // names no chat may change a list: read it.
+    let stepped = upsert("claude-code:s1", "claude-code", "/srv/a", 1_000 + RECENCY_STEP_MS);
+    assert!(changes_projects(&stepped, &imported, &mut quiet), "a step newer");
+    let new_folder = upsert("claude-code:s2", "claude-code", "/srv/b", 4_000);
+    assert!(changes_projects(&new_folder, &imported, &mut quiet), "a new folder");
+    let other_harness = upsert("codex:s3", "codex", "/srv/a", 4_000);
+    assert!(changes_projects(&other_harness, &imported, &mut quiet), "another harness");
+    let removed = json!({"kind": "removed", "seq": 9, "key": "claude-code:s1"});
+    assert!(changes_projects(&removed, &imported, &mut quiet), "a removal");
+    let bare = json!({"kind": "upsert", "seq": 9, "key": "claude-code:s1"});
+    assert!(changes_projects(&bare, &imported, &mut quiet), "no chat row");
+}
+
+/// A chat another chat started (a subagent, a compaction) works in a folder
+/// acpmux lists for no harness: after one read showed that, its turns read
+/// no list again. Another chat in that folder still does.
+#[test]
+fn project_chats_a_chat_the_last_read_left_out_reads_no_list_again() {
+    let mut imported = Imported::new();
+    imported.insert("claude-code".to_owned(), vec![seen("/srv/a", 1_000)]);
+    let mut quiet = Quiet::default();
+    let child = |updated_ms| upsert("claude-code:child", "claude-code", "/srv/sub", updated_ms);
+    assert!(changes_projects(&child(2_000), &imported, &mut quiet), "not read yet");
+    // The read's answer did not list /srv/sub.
+    quiet.settle(&imported);
+    for turn in 1..=50 {
+        assert!(!changes_projects(&child(2_000 + turn * 3_000), &imported, &mut quiet), "{turn}");
+    }
+    let other = upsert("claude-code:top", "claude-code", "/srv/sub", 9_000);
+    assert!(changes_projects(&other, &imported, &mut quiet), "a new chat in that folder");
+    // A chat that is gone and comes back is asked about again.
+    let removed = json!({"kind": "removed", "seq": 9, "key": "claude-code:child"});
+    assert!(changes_projects(&removed, &imported, &mut quiet));
+    assert!(changes_projects(&child(400_000), &imported, &mut quiet), "back after removal");
+}

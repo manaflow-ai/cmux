@@ -93,6 +93,12 @@ pub enum SignalPayload {
         /// older peers, which still send relay frames and their marker.
         #[serde(default, skip_serializing_if = "is_zero")]
         version: u32,
+        /// cmux's WebSocket relay (PROTOCOL.md "WebSocket relay"):
+        /// [`RELAY_READY`] when this side can join it, [`RELAY_NOW`] when it
+        /// joins at once (it has no other path); absent from older peers,
+        /// which never join.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relay: Option<String>,
     },
     #[serde(rename = "wg-resp")]
     WgResp {
@@ -116,6 +122,10 @@ pub enum SignalPayload {
         /// older Macs.
         #[serde(default, skip_serializing_if = "is_zero")]
         version: u32,
+        /// As in `wg-init`: [`RELAY_READY`] or [`RELAY_NOW`]; absent from
+        /// older Macs.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relay: Option<String>,
     },
     /// A WireGuard side's new endpoints after a roam (or a new TURN
     /// allocation), the same announcement it sends inside the tunnel
@@ -131,6 +141,29 @@ pub enum SignalPayload {
         #[serde(rename = "relayedTls", default, skip_serializing_if = "Vec::is_empty")]
         relayed_tls: Vec<String>,
     },
+    /// A Tailscale-only dial (PROTOCOL.md "Tailscale-only links"): the
+    /// phone's one-session token (32 bytes, hex) that the Mac checks on the
+    /// TCP connection's hello. Older Macs ignore it (an unknown kind).
+    #[serde(rename = "tailnet-init")]
+    TailnetInit {
+        token: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lanes: Vec<String>,
+    },
+    /// The Mac's answer to `tailnet-init`: `ip:port` of the one-session TCP
+    /// listener on each of its tailnet addresses.
+    #[serde(rename = "tailnet-resp")]
+    TailnetResp {
+        endpoints: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lanes: Vec<String>,
+    },
+    /// This side joined cmux's WebSocket relay for the session (PROTOCOL.md
+    /// "WebSocket relay"): its datagrams no longer reach the peer any other
+    /// way, so the peer joins too. Sent only to a peer that offered the
+    /// relay (`relay` in its `wg-init` / `wg-resp`).
+    #[serde(rename = "wg-relay")]
+    WgRelay {},
     #[serde(rename = "bye")]
     Bye {
         #[serde(default)]
@@ -150,6 +183,11 @@ pub struct SignalEnvelope {
     /// sender. Clients never set it (the backend overwrites it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_user_id: Option<String>,
+    /// Stamped by the backend on forwarded `wg-*` signals (API 0.17.0): this
+    /// device's own ticket for the session's WebSocket relay, which a relay
+    /// join presents (PROTOCOL.md "WebSocket relay"). Clients never set it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_ticket: Option<String>,
 }
 
 /// One sealed reply the backend held for this Mac (PROTOCOL.md "Reply
@@ -199,6 +237,19 @@ pub enum SignalMessage {
     MailboxAck {
         results: Vec<MailboxResult>,
     },
+    /// Mac → backend: why this Mac is about to let go (PROTOCOL.md "Why a Mac is offline"):
+    /// one of [`OFFLINE_REASONS`].
+    #[serde(rename = "going_offline")]
+    GoingOffline {
+        reason: String,
+    },
+    /// Backend → Mac: the backend kept `reason` for this Mac (null: a word it does not know, so
+    /// nothing was kept). The answer to `going_offline`.
+    #[serde(rename = "offline_noted")]
+    OfflineNoted {
+        #[serde(default)]
+        reason: Option<String>,
+    },
     Error {
         code: String,
         #[serde(default)]
@@ -207,6 +258,14 @@ pub enum SignalMessage {
         session_id: Option<String>,
     },
 }
+
+/// `relay` in `wg-init` / `wg-resp`: this side can join cmux's WebSocket
+/// relay (PROTOCOL.md "WebSocket relay") when nothing else reaches the peer.
+pub const RELAY_READY: &str = "ready";
+/// `relay`: this side joins the relay at once, since it has no other path
+/// (no plain UDP and no TURN allocation); the peer joins too, without
+/// waiting for its own paths to fail.
+pub const RELAY_NOW: &str = "now";
 
 /// The WireGuard protocol version this side speaks (`version` in `wg-init`
 /// and `wg-resp`, PROTOCOL.md):
@@ -259,7 +318,28 @@ pub enum SignalingEvent {
         message: String,
         session_id: Option<String>,
     },
+    /// The backend's answer to [`SignalingClient::going_offline`]: `Some(reason)` kept, `None`
+    /// not (a word it does not know, or a Worker that predates the frame).
+    OfflineNoted(Option<String>),
     Disconnected(String),
+}
+
+/// Why a Mac lets go (PROTOCOL.md "Why a Mac is offline"): cmux quit, the Mac goes to sleep,
+/// iPhone connections turned off, the account signed out. The backend keeps only these.
+pub const OFFLINE_REASONS: [&str; 4] = ["quit", "sleep", "connections_off", "signed_out"];
+
+/// What became of a [`SignalingClient::going_offline`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OfflineNote {
+    /// The backend kept the reason: phones see it once this socket closes (at once for `sleep`).
+    Noted(String),
+    /// The backend answered but kept nothing: a word it does not know, or a Worker that predates
+    /// `going_offline` (it refused the frame type).
+    NotKept,
+    /// No answer within the wait.
+    TimedOut,
+    /// The socket was closed, or closed before an answer came.
+    Closed,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -284,6 +364,15 @@ pub enum SignalingError {
 /// whole timeout.
 pub const KEEPALIVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
 pub const KEEPALIVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(40);
+/// How long a keepalive ping may go unanswered (no frame at all after it, its pong included)
+/// before the socket counts as dead. [`KEEPALIVE_TIMEOUT`] alone finds a socket that died right
+/// after a pong only at the third tick after it, 40 to 45 s later, and for all of that time the
+/// device is online to the service and deaf to every offer sent to it (2026-12-10: the service
+/// stopped answering three Macs' sockets within 35 s of each other; each stayed deaf for its
+/// 40 s, and a phone's redial reached its Mac 160 ms after the Mac's new socket came up). TCP
+/// repeats what a slow network loses, so a pong 10 s late means the path is gone, not slow. A dead
+/// socket is found at most one keepalive interval plus this after its last frame.
+pub const PONG_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// A socket that heard nothing for this long missed the pong to its last keepalive: one
 /// [`KEEPALIVE_INTERVAL`] plus room for a slow network's round trip. A live socket always hears
 /// within it; one that did not was half open through a suspension or a sleep, or its path died.
@@ -299,9 +388,10 @@ pub const APP_PING: &str = "ping";
 pub const APP_PONG: &str = "pong";
 
 /// What one keepalive tick sends: the WebSocket ping (its pong proves the path) and the
-/// application ping (its time proves the device awake to the service).
-pub(crate) fn keepalive_signals() -> [Signal; 2] {
-    [Signal::Ping, Signal::Text(APP_PING.to_owned())]
+/// application ping (its time proves the device awake to the service). A `quiet` socket (its Mac
+/// said it is going to sleep) sends only the WebSocket ping: nothing it sends may say it is awake.
+pub(crate) fn keepalive_signals(quiet: bool) -> Vec<Signal> {
+    if quiet { vec![Signal::Ping] } else { vec![Signal::Ping, Signal::Text(APP_PING.to_owned())] }
 }
 
 /// The keepalive tick after `now` (a tick, or the socket's opening): one
@@ -315,6 +405,17 @@ pub(crate) fn next_keepalive(now: tokio::time::Instant) -> tokio::time::Instant 
         crate::keepalive::next_beat(now, crate::keepalive::BEAT)
     } else {
         now + KEEPALIVE_INTERVAL
+    }
+}
+
+/// How long an overdue pong's socket gets to hand over a frame it already holds.
+const PONG_LATE_READ: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Resolves when a keepalive ping has gone unanswered until `due`; never while none is out.
+async fn pong_overdue(due: Option<tokio::time::Instant>) {
+    match due {
+        Some(due) => tokio::time::sleep_until(due).await,
+        None => std::future::pending().await,
     }
 }
 
@@ -346,6 +447,17 @@ struct Shared {
     link_stat_sent: Mutex<Option<std::time::Instant>>,
     /// An older Worker refused `link_stat`: none is sent on this socket again.
     link_stat_refused: std::sync::atomic::AtomicBool,
+    /// When this socket said `going_offline` ([`SignalingClient::going_offline`]): an older
+    /// Worker's session-less `bad_request "unknown frame type"` within
+    /// [`LINK_STAT_ANSWER_WITHIN`] of it is that frame's answer, never a dial's refusal.
+    going_offline_sent: Mutex<Option<std::time::Instant>>,
+    /// The Mac said it is going to sleep on this socket: its keepalives stop sending the
+    /// application ping ([`keepalive_signals`]), so the service never hears it awake again on
+    /// this half-open socket (a dark wake included); the wake opens a new one. Any other reason
+    /// keeps the ping: a quit that waits on the person must not look asleep meanwhile, and the
+    /// service hides a reason other than sleep while the socket is open. The WebSocket ping
+    /// still goes, so the socket itself stays checked.
+    quiet: std::sync::atomic::AtomicBool,
 }
 
 /// How long after a `link_stat` an older Worker's refusal of it is taken for its answer.
@@ -404,6 +516,91 @@ fn connect_error(error: tokio_tungstenite::tungstenite::Error) -> SignalingError
     }
 }
 
+/// The upgrade, on a TCP stream that left through the system's proxy for the
+/// service when the settings name one (`CONNECT`, PAC included), with TLS
+/// verified against the OS trust store ([`crate::egress`]): a network whose
+/// only way out is its proxy, or that inspects TLS with a company root,
+/// reaches the service as URLSession does.
+type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn open_socket(
+    request: tokio_tungstenite::tungstenite::handshake::client::Request,
+    egress: crate::egress::Egress,
+) -> Result<Socket, SignalingError> {
+    // Through the egress gate (docs/privacy.md) before any dial, proxy or direct.
+    let request = cmux_egress::ws::checked(request, "cmux_mobile_link::signaling").map_err(connect_error)?;
+    if let Some(captured) = crate::egress::capture_stream(&request).await {
+        let (tcp, connector) = captured.map_err(|error| SignalingError::Connect(error.to_string()))?;
+        let (socket, _) =
+            tokio_tungstenite::client_async_tls_with_config(request, tcp, None, Some(connector))
+                .await
+                .map_err(connect_error)?;
+        return Ok(socket);
+    }
+    let uri = request.uri().clone();
+    let secure = uri.scheme_str() == Some("wss");
+    let host = uri.host().ok_or_else(|| SignalingError::BadUrl(uri.to_string()))?;
+    let host = host.trim_start_matches('[').trim_end_matches(']').to_owned();
+    let port = uri.port_u16().unwrap_or(if secure { 443 } else { 80 });
+    // Direct, or through a proxy: `CONNECT` or SOCKS5 to the proxy.
+    let (tcp, via) = crate::egress::connect_tcp(&host, port, secure, &egress)
+        .await
+        .map_err(|error| SignalingError::Connect(error.to_string()))?;
+    if let crate::egress::Via::Proxy(hop) = via {
+        tracing::info!(%hop, host, "signaling through the proxy");
+    }
+    // Nagle off: offers, answers and candidates are small messages sent in
+    // bursts, and each one behind an unacknowledged one waited for its ACK,
+    // which stretches the dial.
+    let _ = tcp.set_nodelay(true);
+    let connector = if secure {
+        let config = crate::egress::tls::client_config(&egress.trust).map_err(SignalingError::Connect)?;
+        tokio_tungstenite::Connector::Rustls(config)
+    } else {
+        tokio_tungstenite::Connector::Plain
+    };
+    tokio_tungstenite::client_async_tls_with_config(request, tcp, None, Some(connector))
+        .await
+        .map(|(socket, _)| socket)
+        .map_err(connect_error)
+}
+
+/// The Mac helper's standby socket (PROTOCOL.md "Starting cmux from a phone"):
+/// `GET /v1/standby?deviceId=<id>` with `X-Cmux-Standby: <header>` and no Stack token,
+/// through the same egress gate, proxy and trust store as the signaling socket.
+pub async fn connect_standby(
+    base_url: &str,
+    device_id: &str,
+    header: &str,
+    build_space: Option<&str>,
+) -> Result<
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    SignalingError,
+> {
+    crate::install_crypto_provider();
+    let base = base_url.trim_end_matches('/');
+    let ws = if let Some(rest) = base.strip_prefix("https://") {
+        format!("wss://{rest}")
+    } else if let Some(rest) = base.strip_prefix("http://") {
+        format!("ws://{rest}")
+    } else {
+        return Err(SignalingError::BadUrl(base_url.to_owned()));
+    };
+    let url = format!("{ws}/v1/standby?deviceId={}", encode_segment(device_id));
+    let mut request = url.into_client_request().map_err(|e| SignalingError::BadUrl(e.to_string()))?;
+    request.headers_mut().insert(
+        "x-cmux-standby",
+        header.parse().map_err(|_| SignalingError::BadUrl("standby header is not a header value".into()))?,
+    );
+    if let Some(space) = build_space {
+        request.headers_mut().insert(
+            crate::build_space::HEADER,
+            space.parse().map_err(|_| SignalingError::BadUrl("build space is not a header value".into()))?,
+        );
+    }
+    open_socket(request, crate::egress::Egress::default()).await
+}
+
 impl SignalingClient {
     /// Connect with `Authorization: Bearer <token>` and no build space.
     pub async fn connect(
@@ -424,8 +621,23 @@ impl SignalingClient {
         device_id: &str,
         build_space: Option<&crate::build_space::BuildSpace>,
     ) -> Result<Self, SignalingError> {
+        Self::connect_via(base_url, token, team_id, device_id, build_space, &crate::egress::Egress::default())
+            .await
+    }
+
+    /// [`Self::connect_in`] leaving this device as `egress` says (tests: a
+    /// given proxy, given roots); the others follow the system's settings.
+    pub async fn connect_via(
+        base_url: &str,
+        token: &str,
+        team_id: &str,
+        device_id: &str,
+        build_space: Option<&crate::build_space::BuildSpace>,
+        egress: &crate::egress::Egress,
+    ) -> Result<Self, SignalingError> {
         crate::install_crypto_provider();
         let url = signal_url(base_url, team_id, device_id)?;
+        let egress = egress.clone();
         let mut request = url.into_client_request().map_err(|e| SignalingError::BadUrl(e.to_string()))?;
         request.headers_mut().insert(
             "authorization",
@@ -442,10 +654,8 @@ impl SignalingClient {
                     .map_err(|_| SignalingError::BadUrl("build space is not a header value".into()))?,
             );
         }
-        // Through the egress gate (docs/privacy.md) before the dial.
-        let (socket, _) = cmux_egress::ws::connect_async(request, "cmux_mobile_link::signaling")
-            .await
-            .map_err(connect_error)?;
+        // Through the egress gate (docs/privacy.md), then the system's proxy and trust store.
+        let socket = open_socket(request, egress).await?;
         let (sink, mut source) = socket.split();
         let out = Arc::new(SendQueue::default());
         let (incoming_tx, incoming_rx) = mpsc::unbounded_channel();
@@ -464,6 +674,8 @@ impl SignalingClient {
             pings_unanswered: std::sync::atomic::AtomicU32::new(0),
             link_stat_sent: Mutex::new(None),
             link_stat_refused: std::sync::atomic::AtomicBool::new(false),
+            going_offline_sent: Mutex::new(None),
+            quiet: std::sync::atomic::AtomicBool::new(false),
         });
         let pinger = Arc::clone(&out);
         tokio::spawn(async move { out.write_out(sink).await });
@@ -472,16 +684,34 @@ impl SignalingClient {
             let shared = reader_shared;
             let mut keepalive = next_keepalive(tokio::time::Instant::now());
             let mut last_inbound = tokio::time::Instant::now();
+            // When the oldest keepalive ping still unanswered counts the socket dead
+            // ([`PONG_WAIT`]); any frame from the service clears it.
+            let mut pong_due: Option<tokio::time::Instant> = None;
             let reason = loop {
                 let next = tokio::select! {
                     next = source.next() => next,
+                    () = pong_overdue(pong_due) => {
+                        // A timer that fires late (the process was suspended with the pong
+                        // already in the socket's buffer) must not close a live socket: a
+                        // frame that is there to read is read first.
+                        match tokio::time::timeout(PONG_LATE_READ, source.next()).await {
+                            Ok(next) => next,
+                            Err(_) => {
+                                pinger.close();
+                                break "signaling keepalive timed out (a ping went unanswered)".to_owned();
+                            }
+                        }
+                    }
                     () = tokio::time::sleep_until(keepalive) => {
-                        keepalive = next_keepalive(tokio::time::Instant::now());
+                        let now = tokio::time::Instant::now();
+                        keepalive = next_keepalive(now);
                         if last_inbound.elapsed() >= KEEPALIVE_TIMEOUT {
                             pinger.close();
                             break "signaling keepalive timed out".to_owned();
                         }
-                        for signal in keepalive_signals() {
+                        pong_due.get_or_insert(now + PONG_WAIT);
+                        let quiet = shared.quiet.load(std::sync::atomic::Ordering::Relaxed);
+                        for signal in keepalive_signals(quiet) {
                             let is_app_ping = matches!(&signal, Signal::Text(text) if text == APP_PING);
                             let is_ping = signal == Signal::Ping;
                             if pinger.push_signal(signal).is_ok() {
@@ -501,6 +731,7 @@ impl SignalingClient {
                     None => break "signaling socket closed".to_owned(),
                 };
                 last_inbound = tokio::time::Instant::now();
+                pong_due = None;
                 *shared.last_inbound.lock().unwrap_or_else(PoisonError::into_inner) =
                     (std::time::Instant::now(), std::time::SystemTime::now());
                 shared.inbound.send_modify(|count| *count += 1);
@@ -523,14 +754,13 @@ impl SignalingClient {
             // The writer waits on the queue, not on the socket: stop it, so
             // it releases the socket's write half.
             pinger.close();
-            *shared.closed.lock().unwrap_or_else(PoisonError::into_inner) = Some(reason.clone());
-            let sessions: Vec<_> = shared
-                .sessions
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .drain()
-                .map(|(_, tx)| tx)
-                .collect();
+            // Hold `sessions` while marking the socket closed so a concurrent
+            // `subscribe()` cannot check an open socket and insert afterward.
+            let sessions: Vec<_> = {
+                let mut sessions = shared.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+                *shared.closed.lock().unwrap_or_else(PoisonError::into_inner) = Some(reason.clone());
+                sessions.drain().map(|(_, tx)| tx).collect()
+            };
             for tx in sessions {
                 let _ = tx.send(SessionEvent::Disconnected);
             }
@@ -628,10 +858,12 @@ impl SignalingClient {
     /// returned receiver.
     pub fn subscribe(&self, session_id: &str) -> mpsc::UnboundedReceiver<SessionEvent> {
         let (tx, rx) = mpsc::unbounded_channel();
-        if self.closed_reason().is_some() {
+        let mut sessions = self.shared.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.shared.closed.lock().unwrap_or_else(PoisonError::into_inner).is_some() {
             let _ = tx.send(SessionEvent::Disconnected);
+        } else {
+            sessions.insert(session_id.to_owned(), tx);
         }
-        self.shared.sessions.lock().unwrap_or_else(PoisonError::into_inner).insert(session_id.to_owned(), tx);
         rx
     }
 
@@ -652,6 +884,7 @@ impl SignalingClient {
             session_id: session_id.to_owned(),
             payload,
             from_user_id: None,
+            relay_ticket: None,
         });
         let text = serde_json::to_string(&message).expect("signal serializes");
         self.shared.out.push_signal(Signal::Text(text))
@@ -674,9 +907,50 @@ impl SignalingClient {
         self.shared.out.push_signal(Signal::Text(text))
     }
 
+    /// Whether this socket's keepalives still send the application ping: false once the Mac said on
+    /// it that it is going to sleep (`going_offline`, [`keepalive_signals`]).
+    pub fn sends_app_ping(&self) -> bool {
+        !self.shared.quiet.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Whether this socket still sends `link_stat`: false once an older Worker refused one.
     pub fn sends_link_stats(&self) -> bool {
         !self.shared.link_stat_refused.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Say why this Mac is about to let go (`going_offline`, PROTOCOL.md "Why a Mac is offline")
+    /// and wait up to `wait` for the backend to keep it, so the caller lets go only once phones
+    /// can be told. After `sleep` this socket sends no application ping (`quiet`): the service
+    /// must not hear the Mac awake on it again. The socket stays open: a sleeping Mac's stays half
+    /// open, and the process that quits closes it as it exits.
+    pub async fn going_offline(&self, reason: &str, wait: std::time::Duration) -> OfflineNote {
+        if self.closed_reason().is_some() {
+            return OfflineNote::Closed;
+        }
+        let mut events = self.shared.events.subscribe();
+        if reason == "sleep" {
+            self.shared.quiet.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        *self.shared.going_offline_sent.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some(std::time::Instant::now());
+        let text = serde_json::to_string(&SignalMessage::GoingOffline { reason: reason.to_owned() })
+            .expect("going_offline serializes");
+        if self.shared.out.push_signal(Signal::Text(text)).is_err() {
+            return OfflineNote::Closed;
+        }
+        let answer = async {
+            loop {
+                match events.recv().await {
+                    Ok(SignalingEvent::OfflineNoted(Some(kept))) => return OfflineNote::Noted(kept),
+                    Ok(SignalingEvent::OfflineNoted(None)) => return OfflineNote::NotKept,
+                    Ok(SignalingEvent::Disconnected(_)) | Err(broadcast::error::RecvError::Closed) => {
+                        return OfflineNote::Closed;
+                    }
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                }
+            }
+        };
+        tokio::time::timeout(wait, answer).await.unwrap_or(OfflineNote::TimedOut)
     }
 
     /// Close the socket. Sessions see `Disconnected`.
@@ -733,7 +1007,7 @@ impl Shared {
             return false;
         }
         let sent = *self.link_stat_sent.lock().unwrap_or_else(PoisonError::into_inner);
-        if !sent.is_some_and(|at| at.elapsed() < LINK_STAT_ANSWER_WITHIN) {
+        if sent.is_none_or(|at| at.elapsed() >= LINK_STAT_ANSWER_WITHIN) {
             return false;
         }
         match serde_json::from_str::<SignalMessage>(text) {
@@ -748,8 +1022,34 @@ impl Shared {
         }
     }
 
+    /// Whether `text` is an older Worker's refusal of the `going_offline` this socket just sent:
+    /// a session-less `bad_request "unknown frame type"` within [`LINK_STAT_ANSWER_WITHIN`] of
+    /// it. It answers the wait as "not kept" and never reaches a dial.
+    fn answers_going_offline(&self, text: &str) -> bool {
+        if !text.contains(UNKNOWN_FRAME_TYPE) {
+            return false;
+        }
+        let mut sent = self.going_offline_sent.lock().unwrap_or_else(PoisonError::into_inner);
+        if sent.is_none_or(|at| at.elapsed() >= LINK_STAT_ANSWER_WITHIN) {
+            return false;
+        }
+        match serde_json::from_str::<SignalMessage>(text) {
+            Ok(SignalMessage::Error { code, message, session_id: None })
+                if code == "bad_request" && message == UNKNOWN_FRAME_TYPE =>
+            {
+                // One refusal per word said: a later one is a stat's, or a dial's.
+                *sent = None;
+                drop(sent);
+                tracing::debug!("this Worker does not take going_offline");
+                let _ = self.events.send(SignalingEvent::OfflineNoted(None));
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn dispatch_text(&self, text: &str, incoming: &mpsc::UnboundedSender<IncomingSession>) {
-        if self.answers_link_stat(text) || self.answers_app_ping(text) {
+        if self.answers_going_offline(text) || self.answers_link_stat(text) || self.answers_app_ping(text) {
             return;
         }
         let message = match serde_json::from_str::<SignalMessage>(text) {
@@ -773,7 +1073,11 @@ impl Shared {
                 let _ = self.mailbox.send(items.clone());
                 let _ = self.events.send(SignalingEvent::Mailbox(items));
             }
-            SignalMessage::MailboxAck { .. } => {}
+            SignalMessage::MailboxAck { .. } | SignalMessage::GoingOffline { .. } => {}
+            SignalMessage::OfflineNoted { reason } => {
+                *self.going_offline_sent.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                let _ = self.events.send(SignalingEvent::OfflineNoted(reason));
+            }
             SignalMessage::Signal(envelope) => {
                 let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
                 if let Some(tx) = sessions.get(&envelope.session_id) {
@@ -784,7 +1088,9 @@ impl Shared {
                 }
                 if !matches!(
                     envelope.payload,
-                    SignalPayload::WebrtcOffer { .. } | SignalPayload::WgInit { .. }
+                    SignalPayload::WebrtcOffer { .. }
+                        | SignalPayload::WgInit { .. }
+                        | SignalPayload::TailnetInit { .. }
                 ) {
                     tracing::debug!(
                         session = envelope.session_id,
@@ -806,7 +1112,7 @@ mod tests {
     #[test]
     fn a_keepalive_tick_sends_the_websocket_ping_and_the_application_ping() {
         use crate::send_queue::Signal;
-        assert_eq!(super::keepalive_signals(), [Signal::Ping, Signal::Text("ping".to_owned())]);
+        assert_eq!(super::keepalive_signals(false), [Signal::Ping, Signal::Text("ping".to_owned())]);
         // The service's answer is not a signaling message; the reader ignores it.
         assert!(serde_json::from_str::<super::SignalMessage>("pong").is_err());
     }
@@ -829,6 +1135,8 @@ mod tests {
             pings_unanswered: std::sync::atomic::AtomicU32::new(0),
             link_stat_sent: Mutex::new(None),
             link_stat_refused: std::sync::atomic::AtomicBool::new(false),
+            going_offline_sent: Mutex::new(None),
+            quiet: std::sync::atomic::AtomicBool::new(false),
         };
         (shared, rx)
     }
@@ -856,6 +1164,21 @@ mod tests {
         shared.dispatch_text("pong", &incoming);
         assert_eq!(shared.pings_unanswered.load(std::sync::atomic::Ordering::Relaxed), 0);
         assert!(events.try_recv().is_err());
+    }
+
+    #[test]
+    fn subscribing_after_close_does_not_retain_a_dead_session() {
+        let (shared, _events) = shared_for_test();
+        *shared.closed.lock().unwrap() = Some("signaling socket closed".to_owned());
+        let client = super::SignalingClient {
+            shared: Arc::new(shared),
+            incoming: Arc::new(tokio::sync::Mutex::new(mpsc::unbounded_channel().1)),
+            mailbox: Arc::new(tokio::sync::Mutex::new(mpsc::unbounded_channel().1)),
+        };
+
+        let mut events = client.subscribe("closed-session");
+        assert!(matches!(events.try_recv(), Ok(SessionEvent::Disconnected)));
+        assert!(client.shared.sessions.lock().unwrap().is_empty());
     }
 
     use super::*;
@@ -929,6 +1252,7 @@ mod tests {
                 sdp_m_line_index: Some(0),
             },
             from_user_id: None,
+            relay_ticket: None,
         });
         let json: serde_json::Value = serde_json::to_value(&offer).unwrap();
         assert_eq!(
@@ -970,6 +1294,46 @@ mod tests {
         assert!(matches!(old, SignalPayload::WgResp { version: 0, .. }));
         let text = serde_json::to_string(&old).unwrap();
         assert!(!text.contains("version") && !text.contains("relayed"), "{text}");
+    }
+
+    #[test]
+    fn a_quiet_socket_sends_no_application_ping() {
+        use crate::send_queue::Signal;
+        // A Mac that said it is going to sleep must not be heard awake again on that socket.
+        assert_eq!(super::keepalive_signals(true), [Signal::Ping]);
+    }
+
+    #[test]
+    fn going_offline_frames_match_the_contract() {
+        let said = SignalMessage::GoingOffline { reason: "sleep".into() };
+        assert_eq!(
+            serde_json::to_value(&said).unwrap(),
+            serde_json::json!({"type":"going_offline","reason":"sleep"})
+        );
+        let noted: SignalMessage =
+            serde_json::from_str(r#"{"type":"offline_noted","reason":"quit"}"#).unwrap();
+        assert_eq!(noted, SignalMessage::OfflineNoted { reason: Some("quit".into()) });
+        let unknown: SignalMessage =
+            serde_json::from_str(r#"{"type":"offline_noted","reason":null}"#).unwrap();
+        assert_eq!(unknown, SignalMessage::OfflineNoted { reason: None });
+        assert_eq!(super::OFFLINE_REASONS, ["quit", "sleep", "connections_off", "signed_out"]);
+    }
+
+    #[test]
+    fn the_answer_to_going_offline_reaches_its_wait_and_an_older_workers_refusal_fails_no_dial() {
+        let (shared, mut events) = shared_for_test();
+        let (incoming, _in_rx) = mpsc::unbounded_channel();
+        shared.dispatch_text(r#"{"type":"offline_noted","reason":"quit"}"#, &incoming);
+        assert!(matches!(events.try_recv(), Ok(SignalingEvent::OfflineNoted(Some(r))) if r == "quit"));
+        let refusal = r#"{"type":"error","code":"bad_request","message":"unknown frame type"}"#;
+        // Said just now: an older Worker's refusal is that word's answer, not a dial's error.
+        *shared.going_offline_sent.lock().unwrap() = Some(std::time::Instant::now());
+        shared.dispatch_text(refusal, &incoming);
+        assert!(matches!(events.try_recv(), Ok(SignalingEvent::OfflineNoted(None))));
+        assert!(events.try_recv().is_err());
+        // Only one refusal per word: the next is a real session-less error.
+        shared.dispatch_text(refusal, &incoming);
+        assert!(matches!(events.try_recv(), Ok(SignalingEvent::Error { session_id: None, .. })));
     }
 
     #[test]

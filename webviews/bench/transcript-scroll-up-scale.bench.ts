@@ -1,6 +1,6 @@
 // l10n-allow-file: bench output labels, not shipped UI.
 // Scrolling up a long agent chat, page by page, at 1k, 10k and 100k rows (Leo, 2026-11-16: "i scroll up and it
-// loads the shit"). The target (cmuxterm-hq docs/design/chat-instant-under-load.md): no loading row or blank; each
+// loads the stuff"). The target (cmuxterm-hq docs/design/chat-instant-under-load.md): no loading row or blank; each
 // older page drawn in under 50 ms p95; 100k rows within 1.2x of 1k. This runs bench/transcript-scroll-up.bench.ts
 // once per size on the 100k-row chat's fixture (FIXTURE=flat ROWS=N, the chat of chat-100k-flat.bench.ts), the
 // reader wheeling up from the latest message, and reads its summary per older page:

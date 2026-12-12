@@ -75,6 +75,14 @@ import Testing
         #expect(Self.decision(try Self.key("[", "[", [.command], 33), in: 0).contains("browserBack"))
     }
 
+    /// Cmd-[ / Cmd-] switch pane surfaces outside browser content; the browser page keeps its own history.
+    @Test(arguments: 2...5) func cmdBracketsSwitchSurfacesOutsideAWebPage(_ pane: Int) throws {
+        for (typed, scan, action) in [("[", UInt16(33), "prevSurface"), ("]", UInt16(30), "nextSurface")] {
+            let result = Self.decision(try Self.key(typed, typed, [.command], scan), in: pane)
+            #expect(result.contains(action), "pane \(pane), Cmd-\(typed): \(result)")
+        }
+    }
+
     /// Ctrl-- (VS Code's Go Back) still works outside a terminal. Cmd-[ / Cmd-] are no Go Back /
     /// Go Forward keys any more (Lawrence 2026-12-02; cmux-action-catalog tests/history_keys.rs).
     @Test func ctrlMinusStillGoesBackOutsideATerminal() throws {

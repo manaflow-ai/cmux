@@ -51,8 +51,8 @@ public struct PushForm: Sendable, Equatable {
                 }
             }
         case .permission:
-            // The Feed's options (`PushPayload.phoneOptions`).
-            return payload.phoneOptions.compactMap { option in
+            // Every answer the agent offers, as the Feed.
+            return payload.options.compactMap { option in
                 if option.isAllow { return Row(id: option.id, question: 0, label: option.label, detail: nil, style: .allow) }
                 if option.isReject { return Row(id: option.id, question: 0, label: option.label, detail: nil, style: .deny) }
                 return nil

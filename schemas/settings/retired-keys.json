@@ -2,6 +2,83 @@
   "$comment": "HAND-EDITED source of the cmux.json keys cmux used to read and no longer does (cx-d5b5d). The daemon (cmux-config) embeds this file; scripts/cmux-next/gen-settings-sources.py writes the Swift copy (SettingsSchema+RetiredKeys.generated.swift). Loading drops a retired key without a diagnostic, the schema export and Settings never list it, a write is refused as removed (reason shown), and a reset prunes it from an old file. Add an entry when a key is removed; never reuse a retired key for a new meaning. replaced_by names the row that took a key's place, and values what the old key's values read as in it (any other reads as the row's default): while the row is unset Settings and the daemon read the old key through it, and every write or reset of the row, and Reset All, removes the old key, so it never applies behind the row. A replaced_by with no values is a plain rename: the old key's value reads as is. RENAMES AND REMOVALS OVER TIME: this is also the migration table for customizations written for another cmux (cmux-config migrations::migrate). A setup, a profile, a library import or a theme file that names a key here is rewritten before it is checked: a renamed key installs under its new name, a removed key is skipped, and the install lists both. since is when the old name stopped being the setting and until the end of its deprecation window (each YYYY-MM-DD or a cmux version X.Y.Z). The window is two NEXT releases or 60 days after since, whichever is longer. Install migrates an old name for ever; past until, an author-time check (cmux setup check) reports it as an error instead of a warning. An entry is never deleted.",
   "retired": [
     {
+      "key": "labs.hostsSidebar",
+      "reason": "the Hosts sidebar was removed from cmux NEXT",
+      "why": "The native Hosts projection and its Labs toggle were retired together so stale config cannot re-enable the removed surface.",
+      "since": "2026-12-11",
+      "until": "2027-02-09"
+    },
+    {
+      "key": "cloud.newWorkspacesInCloud",
+      "reason": "Cloud v1 workspace creation settings were removed; Cloud workspaces are created directly via Cloud v2",
+      "why": "Cloud v1 was ripped out (2026-12-07), removing v1 workspace-in-cloud toggle.",
+      "since": "2026-12-07",
+      "until": "2027-02-05"
+    },
+    {
+      "key": "cloud.newWorkspaceFolder",
+      "reason": "Cloud v1 workspace folder sync settings were removed",
+      "why": "Cloud v1 was ripped out (2026-12-07), removing v1 new-workspace folder inherit/empty choice.",
+      "since": "2026-12-07",
+      "until": "2027-02-05"
+    },
+    {
+      "key": "cloud.defaultImage",
+      "reason": "Cloud v1 default image setting was removed; pick an environment when creating a Cloud v2 chat",
+      "why": "Cloud v1 was ripped out (2026-12-07), removing v1 cloud.defaultImage.",
+      "since": "2026-12-07",
+      "until": "2027-02-05"
+    },
+    {
+      "key": "cloud.agentsStartWithoutAsking",
+      "reason": "Cloud v1 agent start consent toggle was removed",
+      "why": "Cloud v1 was ripped out (2026-12-07), removing v1 cloud.agentsStartWithoutAsking.",
+      "since": "2026-12-07",
+      "until": "2027-02-05"
+    },
+    {
+      "key": "cloud.turnCheckpoints",
+      "reason": "Cloud v1 per-turn VM checkpoints and rewind were removed",
+      "why": "Cloud v1 was ripped out (2026-12-07), removing v1 per-turn VM snapshot checkpoints.",
+      "since": "2026-12-07",
+      "until": "2027-02-05"
+    },
+    {
+      "key": "cloud.addFolderLive",
+      "reason": "Cloud v1 live folder sharing to running chats was removed",
+      "why": "Cloud v1 was ripped out (2026-12-07), removing v1 cloud.folder.add and its setting.",
+      "since": "2026-12-07",
+      "until": "2027-02-05"
+    },
+    {
+      "key": "cloud.autoCloud",
+      "reason": "Cloud v1 AutoCloud placement was removed",
+      "why": "Cloud v1 was ripped out (2026-12-07), removing v1 AutoCloud auto-placement and keep-running switch.",
+      "since": "2026-12-07",
+      "until": "2027-02-05"
+    },
+    {
+      "key": "cloud.agentMemory.follow",
+      "reason": "Cloud v1 agent memory sync was removed",
+      "why": "Cloud v1 was ripped out (2026-12-07), removing v1 agent memory follow sync.",
+      "since": "2026-12-07",
+      "until": "2027-02-05"
+    },
+    {
+      "key": "cloud.backend",
+      "reason": "there is one Cloud now, so there is nothing to choose",
+      "why": "Cloud is cloud-ts (2026-12-04): the Cloud before it is off, so the v1 value had nothing left to select.",
+      "since": "2026-12-04",
+      "until": "2027-02-02"
+    },
+    {
+      "key": "agentPane.display.promptCoach",
+      "reason": "the prompt coach card in chats was removed",
+      "why": "Austin asked to remove the card that rewrote a chat's first prompt after several corrections (cmux#74913), so the setting has nothing to control.",
+      "since": "2026-12-04",
+      "until": "2027-02-02"
+    },
+    {
       "key": "developerTools.overloadNotice",
       "reason": "the overload warning in chats was removed",
       "why": "The banner it turned on is gone (#55840), so the setting has nothing to control.",
@@ -11,7 +88,7 @@
     {
       "key": "agentPane.display.sessionInfo.sections.carried",
       "reason": "Session Info no longer has a Carried memory section",
-      "why": "Leo: \"session info \\\"carried memory\\\" wtf get rid of it\". The section (session-info/CarriedSection.tsx) was removed, so its show/hide toggle has nothing to switch."
+      "why": "Leo: \"session info \\\"carried memory\\\" get rid of it\". The section (session-info/CarriedSection.tsx) was removed, so its show/hide toggle has nothing to switch."
     },
     {
       "key": "agents.modelRouter.model",
@@ -32,7 +109,12 @@
       "key": "remote.ultraMode",
       "reason": "Ultra Connection Mode is now remote.ultra: Off, Auto or Always (true reads as Always)",
       "replaced_by": "remote.ultra",
-      "values": [{"from": true, "to": "always"}],
+      "values": [
+        {
+          "from": true,
+          "to": "always"
+        }
+      ],
       "since": "2026-11-14",
       "until": "2027-01-13",
       "why": "Auto became the default on Mac and iPhone (Leo, 2026-11-09: it is a different kind of default, it is auto)."
@@ -81,7 +163,7 @@
     {
       "key": "tabs.terminalFirst",
       "reason": "cmux Classic Mode was removed; New Tab opens the New Tab page, where a terminal is one pick",
-      "why": "One app for everyone (Lawrence 2026-10-30: \"wtf is cmux classic mode get rid of it\")."
+      "why": "One app for everyone (Lawrence 2026-10-30: \"what is cmux classic mode get rid of it\")."
     },
     {
       "key": "sidebar.showWorkspaceTabs",
@@ -102,7 +184,12 @@
       "key": "computerUse.enabled",
       "reason": "computerUse.mode replaces it: set it to \"off\" to turn Computer Use off",
       "replaced_by": "computerUse.mode",
-      "values": [{"from": false, "to": "off"}],
+      "values": [
+        {
+          "from": false,
+          "to": "off"
+        }
+      ],
       "why": "cmux Computer Use is built in and on by default (Aziz 2026-11-05); the mode picker (off, look only, ask every time, approved apps, full access) replaces the switch. An old \"enabled\": false still reads as mode \"off\" (RenamedSettingKeys)."
     },
     {
@@ -226,8 +313,13 @@
       "replaced_by": "updates.automatic",
       "since": "2026-11-23",
       "until": "2027-01-22",
-      "values": [{"from": false, "to": "off"}],
-      "why": "One Automatic Updates choice replaced three update toggles (Leo 2026-11-22: \"maybe too many settings and bullshit that can be consolidated\"); read in this order while updates.automatic is unset."
+      "values": [
+        {
+          "from": false,
+          "to": "off"
+        }
+      ],
+      "why": "One Automatic Updates choice replaced three update toggles (Leo 2026-11-22: \"maybe too many settings and nonsense that can be consolidated\"); read in this order while updates.automatic is unset."
     },
     {
       "key": "updates.installWhenIdle",
@@ -235,8 +327,13 @@
       "replaced_by": "updates.automatic",
       "since": "2026-11-23",
       "until": "2027-01-22",
-      "values": [{"from": true, "to": "idle"}],
-      "why": "One Automatic Updates choice replaced three update toggles (Leo 2026-11-22: \"maybe too many settings and bullshit that can be consolidated\"); read in this order while updates.automatic is unset."
+      "values": [
+        {
+          "from": true,
+          "to": "idle"
+        }
+      ],
+      "why": "One Automatic Updates choice replaced three update toggles (Leo 2026-11-22: \"maybe too many settings and nonsense that can be consolidated\"); read in this order while updates.automatic is unset."
     },
     {
       "key": "updates.downloadAutomatically",
@@ -244,8 +341,17 @@
       "replaced_by": "updates.automatic",
       "since": "2026-11-23",
       "until": "2027-01-22",
-      "values": [{"from": true, "to": "download"}, {"from": false, "to": "notify"}],
-      "why": "One Automatic Updates choice replaced three update toggles (Leo 2026-11-22: \"maybe too many settings and bullshit that can be consolidated\"); read in this order while updates.automatic is unset."
+      "values": [
+        {
+          "from": true,
+          "to": "download"
+        },
+        {
+          "from": false,
+          "to": "notify"
+        }
+      ],
+      "why": "One Automatic Updates choice replaced three update toggles (Leo 2026-11-22: \"maybe too many settings and nonsense that can be consolidated\"); read in this order while updates.automatic is unset."
     },
     {
       "key": "agentPane.display.inspector.placement",
@@ -253,7 +359,7 @@
       "replaced_by": "agentPane.display.sessionInfo.placement",
       "since": "2026-11-02",
       "until": "2027-01-01",
-      "why": "Session Info's setting keys drop the Inspector name (#32184; Leo 2026-11-01: \"WHY THE F***ING HAS IT STILL BEEN CALLED INSPECTOR\")."
+      "why": "Session Info's setting keys drop the Inspector name (#32184; Leo 2026-11-01: \"WHY HAS IT STILL BEEN CALLED INSPECTOR\")."
     },
     {
       "key": "sidebar.showWorkspaceDirectory",
@@ -284,6 +390,27 @@
       "since": "2026-11-25",
       "until": "2027-01-24",
       "why": "The Automatic (N) sidebar row is removed (#55721, taking back #49506; Leo 2026-11-25: \"PLS REMOVE\"); workspace auto-renaming stays as silent behaviour."
+    },
+    {
+      "key": "agentPane.display.layout.messages",
+      "reason": "the chat always draws your messages as bubbles",
+      "since": "2026-12-08",
+      "until": "2027-02-06",
+      "why": "Message Layout (Bubbles, Flat Rows, Cards) is removed from Settings > Chat (Leo, 2026-12-08: \"this is also a really weird option to have? ... i dont think we want those options\"); a stored flat or card reads as nothing, so the chat draws bubbles."
+    },
+    {
+      "key": "home.chiefPetEnabled",
+      "reason": "cmux has no Chief pet",
+      "since": "2026-12-07",
+      "until": "2027-02-05",
+      "why": "The floating Chief pet is removed from every surface (2026-12-07): its mini, notices, reply box, Show Chief Pet and Message the Chief."
+    },
+    {
+      "key": "home.chiefPetMascot",
+      "reason": "cmux has no Chief pet characters",
+      "since": "2026-12-07",
+      "until": "2027-02-05",
+      "why": "The Chief pet's characters are removed with the pet (2026-12-07): a Chief shows its own picture or its monogram."
     }
   ]
 }

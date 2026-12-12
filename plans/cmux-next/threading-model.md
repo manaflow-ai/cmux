@@ -56,6 +56,9 @@ How it is enforced:
   main. Lexical isolation cannot follow synchronous `nonisolated` helpers back to their main-actor
   callers: move actual path searches and signature checks onto `BackgroundWork`'s `.files` lane,
   as `HarnessIconBook` does. An `@concurrent` task alone still blocks the cooperative pool.
+- **The count (the debt left to pay down).** `scripts/cmux-next/guardrails.py --sites main-blocking` judges the
+  whole tree (base debt included) and prints every main-blocking site and their count: 70 at 61b432d048a
+  (feat-cmux-next). Any rule id works.
 
 ## Threads and queues
 
@@ -71,6 +74,7 @@ and changes both with the code).
 | **Daemon connection** reader thread `cmux-tui reader <path>`; writer queue `com.cmuxterm.next.daemon.write`; `actor DaemonConnection`; `EventInbox` pump task | Socket read and line split; outbox drain; handshake and reconnect; off-main event buffer | Blocking `read(2)` (reader); `write` (writer) | user-interactive (reader), default (writer) | Line over 64 MiB closes the connection; outbox 64 MiB, past it `write` fails `.backlog`; inbox 4096 events, field events coalesced, overflow collapses to one resync; main drains 32 per slice under the visible budget |
 | **Cloud link credentials** `cmux.cloud.link-credential` (CloudLinkLauncher) | Listener lifecycle; Mutex protects peer generation and owned request tasks | Bind and peer inspection on the serial queue; socket reads/writes on utility dispatch workers, never the cooperative pool | utility | At most 32 requests including Worker calls; excess connections close. One 64 KiB line, 5 s read deadline and 5 s write timeout. Stop cancels owned tasks and invalidates the generation; each request closes its descriptor |
 | **Remote-localhost peer scan** `com.cmuxterm.next.remote-localhost.peer-scan` (`PeerProcess.isTrustedOffPool`) | Whether a machine listener's peer is this app or a helper | `proc_pidinfo`/`proc_pidfdinfo` over the app's and its children's sockets, one scan at a time | user-initiated | A caller waits at most 2 s, or less if cancelled, then counts as untrusted and its queued scan is skipped; at most 32 scans pending, past that a caller is untrusted at once |
+| **Remote-localhost direct DNS** `com.cmuxterm.next.remote-localhost.dns` (`DirectAddressResolver`) | Pre-connect DNS resolution for direct proxy routes so refused local/private IPs never get a TCP SYN | Blocking `getaddrinfo(3)` off the cooperative pool | user-initiated | Bounded by `RemoteLocalhostProxy.maxConnections` (256 open proxy connections); returns numeric IPv4/IPv6 endpoints only |
 | **Terminal attach** (`TerminalAttachment` reader → `TerminalEventQueue`) | One terminal's output stream | The reader waits above 8 MiB queued, resumes below 2 MiB | user-interactive | The daemon's attach mailbox overflows and ends the stream |
 | **Terminal output lane** `com.cmuxterm.next.terminal.output`; local PTY `com.cmuxterm.next.localpty.read` / `.write` | Feeding `ghostty_surface_process_output`; local PTY I/O | PTY read/write | user-interactive | 2 MiB high water: the consumer task suspends |
 | **Ghostty renderer and IO threads** (per surface, inside GhosttyKit) | Rendering; termio | Renderer mailbox (64, latest-value-wins, never waits); termio queue 64 | focused user-interactive, visible user-initiated, hidden utility | cmux runs surfaces in manual IO mode: no Ghostty read thread |
@@ -152,7 +156,18 @@ still waits for everything queued before it on that queue.
 A new thread or queue in `Packages/macOS/CmuxNext/Sources` needs its label here (the `thread-doc` guardrail
 matches the label's literal text; `<x>` matches an interpolation). Its owner row above says what it may block on.
 
+- Sounds: `com.cmuxterm.app.next.sound` (SoundLane, userInitiated, serial: one per player (the notification sound
+  player, each chat's finish sound, the terminal runtime's bell); loads and plays its `NSSound`s, never on the main
+  thread (https://github.com/manaflow-ai/cmux/issues/79960); each call is one short `NSSound` call, kept sounds
+  bounded by the player's keys)
 - Disk writes: `com.cmuxterm.app.next.coalescing-file-writer` (CoalescingFileWriter: one utility queue per writer, newest bytes per path, pending bytes bounded, flushed at quit)
+- The app's own output lines: `com.cmuxterm.app.next.output-lines` (OutputLines, utility, serial: writes the lines
+  the app hands it to standard error in the order they came, one `write(2)` per line; it blocks only on that
+  descriptor (a file on a busy disk, a pipe whose reader lags or stopped), never the main thread, which only queues
+  a line's bytes under a lock held for an append or the writer's O(1) batch swap; at most 1 MiB waits, a line that
+  does not fit is dropped and counted in a `cmux: output dropped lines=<n> bytes=<b>` line; the app makes one at
+  launch (`AppEnvironment.output`) and hands it to what writes lines; the quit awaits what is queued as its last
+  step, `output`, for at most 250 ms, holding no thread)
 - Main and frame: `cmux-next main-thread watchdog`, `cmux-next quit deadline`, `cmux-next crash deadline`
 - Hang reports: `com.cmuxterm.app.next.hang-resolve` (HangReportCollector's stack resolution, utility, serial:
   started by a user-data-or source the main thread signals at a sampled stall's end, no allocation on main; it
@@ -181,7 +196,11 @@ matches the label's literal text; `<x>` matches an interpolation). Its owner row
   never a pool thread, so the forced quit's last draft write runs with the pool full; CmuxHomeCore, shared with iOS),
   `cmux.chief.movedMarker` (the Chief home's `state/moved.json` vnode watch, utility, serial: event delivery only,
   it blocks on nothing; one re-arm per folder change; ChiefMovedMarkerAttachment)
-- Remote and mobile: `com.cmuxterm.next.remote-localhost`, `com.cmuxterm.next.remote-localhost.peer-scan`, `com.cmuxterm.next.cloud-browser-proxy`,
+- Page tab titles: `cmux.page-tab-titles` (PageTabDocumentTitles, utility, serial: reads the first 16 KB of a
+  Markdown file a restored tab names, to name it for its title; it blocks only on that read of a regular file on
+  disk (never a pipe, a device or a cloud file not downloaded); one read per path at a time, the main thread only
+  queues it and takes the heading back on the main actor)
+- Remote and mobile: `com.cmuxterm.next.remote-localhost`, `com.cmuxterm.next.remote-localhost.dns`, `com.cmuxterm.next.remote-localhost.peer-scan`, `com.cmuxterm.next.cloud-browser-proxy`,
   `com.cmuxterm.next.cloud-hub-loopback` (Open Desktop's SOCKS connections to the app's WireGuard hub),
   `cmux.cloud.machine-io.stdin` (one Worker machine exec or file call's request into the bundled cmux's stdin,
   one thread per call: its pipe write blocks only it; it ends when the child has read the request or closed its
@@ -274,7 +293,9 @@ matches the label's literal text; `<x>` matches an interpolation). Its owner row
   is read on `com.cmuxterm.app.next.run-marker` when the run marker is written). v229 (2026-10-30): the busy watchdog's
   window end on main stalled it 1,261 ms in `proc_pidinfo`.
 - Launch and misc: `cmux-next resource bundle warm-up`, `cmux-next launch warm-up`, `cmux.updates.network`,
-  `cmux.home.fixture.video`
+  `cmux.home.fixture.video`, `com.cmux.onboarding.audio` (`OnboardingSoundEngine`, user-initiated, serial: brings up
+  and tears down `AVAudioEngine` and adjusts mixer volume off the main thread while immersive onboarding is open;
+  one engine lifecycle at a time, so no back-pressure)
 - Unnamed today (base debt; name and list them when you touch them): the URLSession delegate
   `OperationQueue`s in AcpmuxPaneSocket.swift, AgentChatPullRequestReader.swift,
   URLSessionChromiumRuntimeDownloader.swift and HomePromisedFiles.swift, and WebKitSetupGate.swift's

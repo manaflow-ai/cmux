@@ -40,16 +40,25 @@ env:
   TRIPLE: x86_64-unknown-linux-gnu
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-projection-publish
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   build:
     if: github.repository == 'manaflow-ai/cmux'
     name: build cmux-projection
-    # Why: needs Docker (container); cmux-has-netem keeps it on a pool VM, off the owned container runners and the lane-host runners, which have no Docker (hq build-fleet/owned-ci).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}
+    # Why: needs Docker (container); overflow VMs have Docker, and cmux-has-netem keeps the owned fallback on a pool VM (off owned-ci container runners and lane-host runners, which have no Docker).
+    # As backend.yml's Docker jobs ask: cmux-has-docker alone is not in .github/live-runner-labels.txt (tests/test_ci_runs_on_live_set.py), and a runner gets cmux-has-netem only beside a Docker daemon its user can use.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     timeout-minutes: 60
     container: public.ecr.aws/docker/library/rust:1.95.0-bullseye@sha256:28afaeb8445f2a2e7d878bd34ed39ba02bb517efb29986188cbd59b7cf4f2fdf
     outputs:
       commit: ${{ steps.pick.outputs.commit }}
       sha256: ${{ steps.build.outputs.sha256 }}
+    needs: ci-infra-overlay
     steps:
       - name: Pick the commit
         id: pick
@@ -77,6 +86,12 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/ci
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Build
         id: build
         shell: bash
@@ -118,7 +133,7 @@ jobs:
     environment:
       name: artifacts
       deployment: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -131,6 +146,12 @@ jobs:
           name: cmux-projection
           path: out
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Upload to R2 (write-once)
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}

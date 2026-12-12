@@ -23,6 +23,8 @@
 #   load      devid, measured while one busy loop per CPU runs: how the wait scales with a loaded Mac
 #   helper    devid, the smallest helper app's executable spawned first (suspended, killed): whether a nested bundle's
 #             first exec pays the whole app's check; then the main executable's first exec as above
+#   helper-exec (opt-in) devid, the same helper allowed to run with --version before the app: whether executing the
+#             helper and loading its framework primes more than spawning it alone
 # trace=1 records rep 1 of devid and adhoc with fs_usage (root) and the checkers' system log: which files of the copy
 # each checker read, and how many bytes. Prints FX-INV (the masters' inventory), FX-RUN per exec, FX-TABLE per arm.
 set -uo pipefail
@@ -31,12 +33,13 @@ FX_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # console, fetch_dmg, copy_app, gate, checker_cpu, load1, wait_load, fresh_keychain: the pre-main study's helpers.
 source "$FX_DIR/launch-premain.sh"
 
-ALL_ARMS="devid,nostaple,adhoc,lean,pad,nores,load,helper"
+DEFAULT_ARMS="devid,nostaple,adhoc,lean,pad,nores,load,helper"
+ALL_ARMS="$DEFAULT_ARMS,helper-exec"
 NORESULT='LP-RUN {"error": "no result"}'
 
 main() {
   cd "$FX_DIR/../.." || exit 3
-  local out="$PWD/.build/firstexec-study" dmg=nightly reps=5 arms="$ALL_ARMS" trace=0 arg rc=0 rep arm
+  local out="$PWD/.build/firstexec-study" dmg=nightly reps=5 arms="$DEFAULT_ARMS" trace=0 arg rc=0 rep arm
   for arg in "$@"; do
     case "$arg" in
       dmg=nightly|dmg=https://*|dmg=sha256:*) dmg="${arg#dmg=}" ;;
@@ -47,7 +50,8 @@ main() {
     esac
   done
   [[ "$reps" =~ ^([1-9]|1[0-2])$ ]] || { echo "reps= must be 1 to 12" >&2; exit 2; }
-  [[ "$arms" =~ ^(devid|nostaple|adhoc|lean|pad|nores|load|helper)(,(devid|nostaple|adhoc|lean|pad|nores|load|helper))*$ ]] \
+  local allowed="${ALL_ARMS//,/|}"
+  [[ "$arms" =~ ^($allowed)(,($allowed))*$ ]] \
     || { echo "arms= takes $ALL_ARMS" >&2; exit 2; }
   rm -rf "$out" && mkdir -p "$out" && chmod 0777 "$out"
   OUT="$out"
@@ -66,7 +70,7 @@ main() {
   local needed=() a
   for a in "${list[@]}"; do
     case "$a" in
-      devid|load|helper) needed+=(devid) ;;
+      devid|load|helper|helper-exec) needed+=(devid) ;;
       nostaple) needed+=(nostaple) ;;
       adhoc) needed+=(adhoc) ;;
       lean) needed+=(adhoc lean) ;;
@@ -241,7 +245,7 @@ gone() {
 # run_arm ARM REP: a new copy of ARM's master, its first exec measured, then its second; the copy deleted.
 run_arm() {
   local arm="$1" rep="$2" tag="$1-$2" master app line cpu_before cpu_after rc=0 hogs="" trace_pid="" t0 helper_line="" i
-  case "$arm" in load|helper) master="$OUT/masters/devid/$NAME" ;; *) master="$OUT/masters/$arm/$NAME" ;; esac
+  case "$arm" in load|helper|helper-exec) master="$OUT/masters/devid/$NAME" ;; *) master="$OUT/masters/$arm/$NAME" ;; esac
   [[ -d "$master" ]] || { echo "FX-RUN {\"arm\": \"$arm\", \"rep\": \"$rep\", \"error\": \"no master\"}"; return 1; }
   mkdir -p "$OUT/copy-$tag" "$OUT/home-$tag" && chmod 0777 "$OUT/home-$tag"
   app="$OUT/copy-$tag/$NAME"
@@ -262,12 +266,16 @@ run_arm() {
   cpu_before="$(checker_cpu)"
   # shellcheck disable=SC2086
   [[ "$arm" == load ]] && hogs="$(busy "$(sysctl -n hw.ncpu)")" && spinning $hogs
-  if [[ "$arm" == helper ]]; then
-    local h
+  if [[ "$arm" == helper || "$arm" == helper-exec ]]; then
+    local h mode=spawn
+    [[ "$arm" == helper-exec ]] && mode=stub
     h="$(find "$app/Contents/Frameworks" -maxdepth 1 -name '* Helper*.app' | while read -r d; do
       e="$d/Contents/MacOS/$(basename "$d" .app)"; [[ -x "$e" ]] && echo "$(stat -f %z "$e") $e"; done | sort -n | head -1 | cut -d' ' -f2-)"
-    helper_line="$(console "$OUT/launch-premain" spawn "$h" "$tag" 2>>"$OUT/probe.log" | grep '^LP-RUN ')"
-    record_fx "$arm" "$rep" helper "${helper_line:-$NORESULT}" "$cpu_before" "$(checker_cpu)"
+    helper_line="$(console "$OUT/launch-premain" "$mode" "$h" "$tag" 2>>"$OUT/probe.log" | grep '^LP-RUN ')"
+    if ! record_fx "$arm" "$rep" helper "${helper_line:-$NORESULT}" "$cpu_before" "$(checker_cpu)" && [[ "$arm" == helper-exec ]]; then
+      cleanup_arm "$tag"
+      return 1
+    fi
     cpu_before="$(checker_cpu)"
   fi
   touch "$OUT/hold-$tag" && chmod 0666 "$OUT/hold-$tag"
@@ -283,16 +291,21 @@ run_arm() {
   cpu_before="$(checker_cpu)"
   line="$(console "$OUT/launch-premain" exec "$app" "$OUT/home-$tag" "$tag" "$OUT/hold-$tag" 2>>"$OUT/probe.log" | grep '^LP-RUN ')" || rc=1
   record_fx "$arm" "$rep" second "${line:-$NORESULT}" "$cpu_before" "$(checker_cpu)"
+  cleanup_arm "$tag"
+  return "$rc"
+}
+
+cleanup_arm() {
+  local tag="$1"
   rm -f "$OUT/hold-$tag"
   local pids; pids="$(ps -axo pid=,command= | FX_COPY="$OUT/copy-$tag/" awk 'index($0, ENVIRON["FX_COPY"]) { print $1 }')"
   [[ -n "$pids" ]] && { sudo -n kill $pids 2>/dev/null || kill $pids 2>/dev/null; gone $pids; }
   rm -rf "$OUT/copy-$tag" "$OUT/home-$tag"
-  return $rc
 }
 
 # record_fx ARM REP ROLE LINE BEFORE AFTER: LINE's JSON with the checkers' CPU deltas, to stdout and runs.jsonl.
 record_fx() {
-  local json
+  local json rc=0
   json="$(echo "${4#LP-RUN }" | python3 -I -c '
 import json, sys
 try: r = json.load(sys.stdin)
@@ -300,9 +313,16 @@ except Exception: r = {"error": "unreadable probe line"}
 b = dict(p.split("=") for p in sys.argv[4].split()); a = dict(p.split("=") for p in sys.argv[5].split())
 for k in b: r[k + "_ms"] = (int(a[k]) - int(b[k])) if int(a[k]) >= int(b[k]) else None  # a checker that exited between readings
 r.update(arm=sys.argv[1], rep=sys.argv[2] if sys.argv[2] == "T" else int(sys.argv[2]), role=sys.argv[3], load=float(sys.argv[6]))
-print(json.dumps(r, sort_keys=True))' "$1" "$2" "$3" "$5" "$6" "$(load1)")"
+helper_exec = r["arm"] == "helper-exec" and r["role"] == "helper"
+if helper_exec and not r.get("error"):
+    # CefExecuteProcess returns -1 (exit status 255) without a subprocess type.
+    if r.get("mode") != "stub" or r.get("exit_status") not in (0, 255):
+        r["error"] = "helper did not complete --version"
+print(json.dumps(r, sort_keys=True))
+sys.exit(1 if helper_exec and r.get("error") else 0)' "$1" "$2" "$3" "$5" "$6" "$(load1)")" || rc=$?
   echo "FX-RUN $json"
   echo "$json" >>"$OUT/runs.jsonl"
+  return "$rc"
 }
 
 # fs_reduce TAG APP: from fs-TAG.txt, per checker process, the files of the copy it touched and bytes it read
@@ -342,6 +362,8 @@ for arm in dict.fromkeys(r["arm"] for r in rows):
         for key in ("main_start", "spawn_ms", "resume_to_main", "request_to_start", "user_ms", "system_ms", "pageins",
                     "syspolicyd_ms", "xprotect_ms", "amfid_ms", "trustd_ms", "load"):
             t[key] = med([r.get(key) for r in runs])
+        if arm == "helper-exec" and role == "helper":
+            t["wall_ms"] = med([r.get("wall_ms") for r in runs if not r.get("error")])
         print("FX-TABLE", json.dumps(t), flush=True)
 PY
 }

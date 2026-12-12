@@ -160,7 +160,11 @@ pub(super) fn start(mux: Arc<Mux>, client: u64, writer: MessageWriter, start: Ev
 
 pub(super) fn run(mux: &Arc<Mux>, client: u64, writer: &MessageWriter, mut stream: EventsStart) {
     let mut sequence = 1_u64;
-    if let Some(item) = stream.initial.take() {
+    // A remote device's items leave out the rows that name an incognito workspace's objects,
+    // judged again at each item (`incognito_remote.rs`).
+    let mut incognito = crate::server::incognito_remote::StreamFilter::start(mux, client);
+    if let Some(mut item) = stream.initial.take() {
+        incognito.prune(mux, &mut item);
         let at = cursor(&stream.conversation, stream.rev);
         if stream.cancelled()
             || !send_resource_stream_item(
@@ -216,7 +220,8 @@ pub(super) fn run(mux: &Arc<Mux>, client: u64, writer: &MessageWriter, mut strea
                 end_with_gap(writer, &stream);
                 break;
             }
-            Step::Item(item) => {
+            Step::Item(mut item) => {
+                incognito.prune(mux, &mut item);
                 let at = cursor(&stream.conversation, stream.rev);
                 if !send_resource_stream_item(
                     writer,

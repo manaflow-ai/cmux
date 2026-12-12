@@ -83,7 +83,7 @@ describe("scrollLeadRanges fast fling", () => {
     expect(at(-300)).toBe(at(30));
   });
 
-  // Leo, 2026-11-16: "as in i scroll up and it loads the shit". The scroll-up bench's fling moves 1,500 to
+  // Leo, 2026-11-16: "as in i scroll up and it loads the stuff". The scroll-up bench's fling moves 1,500 to
   // 3,000 px a frame: inside the cap, each frame built a contiguous lead of up to 4 views, rows no frame drew.
   // The view the next frame reaches, with a view of margin either side, was three more views a frame,
   // built and measured in a commit that showed one; the next frame builds its own view.

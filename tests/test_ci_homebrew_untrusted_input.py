@@ -72,7 +72,7 @@ def main():
             for key, value in (step.get("env") or {}).items():
                 env[key] = render(value, context)
             script = render(step["run"], context)
-            subprocess.run(["bash", "-e", "-c", script], env=env, cwd=tmp, capture_output=True, text=True)
+            subprocess.run(["bash", "-e", "-c", script], env=env, cwd=tmp, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             written = open(output).read()
             _check(not os.path.exists(marker), f"{label} never runs as a command in the version step")
             _check("skip=true" in written, f"{label} is skipped, not used as a version")

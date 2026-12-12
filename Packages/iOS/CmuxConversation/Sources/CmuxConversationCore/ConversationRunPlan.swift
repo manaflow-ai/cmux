@@ -11,6 +11,9 @@ public struct ConversationRunPlan: Sendable, Equatable {
         case notDelivered
         /// "Delivered Quietly": the recipient's Focus silenced notifications.
         case deliveredQuietly
+        /// Not out yet: waiting for the link to come back (``ConversationDelivery/waiting(_:)``),
+        /// with what the row says ("Waiting for Studio…").
+        case waiting(String)
     }
 
     public struct Entry: Sendable, Equatable {
@@ -50,11 +53,16 @@ public struct ConversationRunPlan: Sendable, Equatable {
         public var arrival: Arrival?
         /// The next row continues this block, so the line runs on below.
         public var continuesBelow: Bool
+        /// A reply of mine whose block goes on to a reply of theirs: the line
+        /// loops once beside this bubble before it stops above theirs
+        /// (simulator Messages, iOS 27.2).
+        public var loopsBelow: Bool
 
-        public init(showsQuote: Bool, arrival: Arrival?, continuesBelow: Bool) {
+        public init(showsQuote: Bool, arrival: Arrival?, continuesBelow: Bool, loopsBelow: Bool = false) {
             self.showsQuote = showsQuote
             self.arrival = arrival
             self.continuesBelow = continuesBelow
+            self.loopsBelow = loopsBelow
         }
     }
 
@@ -160,6 +168,9 @@ public struct ConversationRunPlan: Sendable, Equatable {
             let status: Status
             if message.delivery?.isFailed == true {
                 status = .notDelivered
+            } else if message.seq == nil, case let .waiting(text)? = message.delivery {
+                // Only this device's own sends wait (a store still offline may know no sender yet).
+                status = .waiting(text)
             } else if message.senderID == meID, index == lastAckedOutgoing {
                 switch message.delivery {
                 case .delivered: status = message.deliveredQuietly ? .deliveredQuietly : .delivered
@@ -173,7 +184,9 @@ public struct ConversationRunPlan: Sendable, Equatable {
             if link == .quoted || link == .continued {
                 let nextLink = nextThread.link
                 let arrival: ReplyThread.Arrival? = link == .quoted ? nil : (messages[index - 1].senderID == meID ? .line : .belowLeading)
-                replyThread = ReplyThread(showsQuote: link == .quoted, arrival: arrival, continuesBelow: nextLink == .continued)
+                let continues = nextLink == .continued
+                let loops = continues && message.senderID == meID && messages[index + 1].senderID != meID
+                replyThread = ReplyThread(showsQuote: link == .quoted, arrival: arrival, continuesBelow: continues, loopsBelow: loops)
             }
             // A status row under a bubble ends its visual run (Messages keeps
             // the tail there until the status moves to a newer message).

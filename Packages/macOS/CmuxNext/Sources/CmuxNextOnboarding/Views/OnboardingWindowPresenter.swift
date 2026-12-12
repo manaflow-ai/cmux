@@ -106,8 +106,9 @@ public final class OnboardingWindowPresenter {
         /// Capture builds, the showcase, `CMUX_NEXT_SKIP_ONBOARDING=1` or `--skip-onboarding`: nothing.
         case none
         /// The default: the long first-run onboarding stays off (Lawrence 2026-11-09: no Agents window, card or
-        /// history page); a new person gets only the one short Make cmux Yours screen (cmux#48416) and then their
-        /// first chat. cmux's tools come with the app (`agents.cmuxMcp` defaults to `on`), so nothing asks.
+        /// history page), and no window opens at launch: a new person goes straight to their first chat. The
+        /// immersive onboarding covers Make cmux Yours' choices; the palette's Make cmux Yours still opens it.
+        /// cmux's tools come with the app (`agents.cmuxMcp` defaults to `on`), so nothing asks.
         case standard
         /// `CMUX_NEXT_ONBOARDING=1` or `--onboarding`: the first-run steps.
         case firstRun
@@ -127,23 +128,6 @@ public final class OnboardingWindowPresenter {
         public var skipsFirstRun: Bool { self != .firstRun }
     }
 
-    /// The launch's steps before the person's own work: none; on a first run Make cmux Yours
-    /// (``showMakeItYoursAtFirstRun(isFirstRun:defaults:)``); or, with onboarding on, the first run,
-    /// for which this returns true.
-    public func showLaunchSteps(_ steps: LaunchSteps, isFirstRun: Bool = false, defaults: UserDefaults = .standard) async -> Bool {
-        switch steps {
-        case .none: return false
-        case .standard:
-            await showMakeItYoursAtFirstRun(isFirstRun: isFirstRun, defaults: defaults)
-            await untilClosed()
-            return false
-        case .firstRun:
-            await showMakeItYoursAtFirstRun(isFirstRun: isFirstRun, defaults: defaults)
-            await untilClosed()
-            return true
-        }
-    }
-
     /// Set once a first run opened its new agent chat, or a launch was no first run (cmux#48416).
     public static let firstChatOpenedKey = "home.firstRun.firstChatOpened"
 
@@ -153,22 +137,6 @@ public final class OnboardingWindowPresenter {
         guard steps != .none, !defaults.bool(forKey: firstChatOpenedKey) else { return false }
         defaults.set(true, forKey: firstChatOpenedKey)
         return isFirstRun && !terminalFirst
-    }
-
-    /// Make cmux Yours' once flag.
-    public static let makeItYoursShownKey = "home.firstRun.makeItYoursShown"
-
-    /// A new person's one setup screen (cmux#48416): how they work (GUI-first, recommended, or
-    /// terminal-first), the density and a background, once per app channel (`defaults`) and only on a
-    /// first run: an existing installation (`isFirstRun` false) keeps its settings and never sees it.
-    public func showMakeItYoursAtFirstRun(isFirstRun: Bool, defaults: UserDefaults = .standard) async {
-        let key = Self.makeItYoursShownKey
-        guard !defaults.bool(forKey: key) else { return }
-        // An upgrade is no first run; a first run marks it only once the step showed.
-        guard isFirstRun else { return defaults.set(true, forKey: key) }
-        guard controller == nil else { return }
-        show(step: .makeItYours)
-        defaults.set(true, forKey: key)
     }
 
     private func windowDidClose(_ closed: OnboardingWindowController?) {

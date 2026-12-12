@@ -8,13 +8,13 @@ import Testing
 /// The app's last check of a key-down, `CrossWindowInputGuard.drops(keyTypedInto:keyWindow:router:)` (what
 /// `CmuxApplication.sendEvent` asks), for the keys a creation hold runs again with `NSApp.sendEvent`, which goes to the
 /// key window (review of #35832). A held line typed in a cmux window never goes into a floating panel no cmux window
-/// owns that was key when its run began: the person opened it during the hold (the Quick Agent Chat, the Chief pet's
-/// reply box), and a window keeps its first responder when it stops being key. When an earlier held key of the same run
-/// opened that panel (Start Agent, then its line), the person typed the line for it: the keys follow it, in order, as
-/// they did before the check.
+/// owns that was key when its run began: the person opened it during the hold (the Quick Agent Chat), and a window
+/// keeps its first responder when it stops being key. When an earlier held key of the same run opened that panel
+/// (Start Agent, then its line), the person typed the line for it: the keys follow it, in order, as they did before
+/// the check.
 @MainActor @Suite(.serialized, .closesItsWindows)
 struct HeldKeyRunPanelTests {
-    /// A panel no cmux window owns (no parent, no sheet parent), as the Quick Agent Chat and the Chief pet's reply box.
+    /// A panel no cmux window owns (no parent, no sheet parent), as the Quick Agent Chat.
     private static func panel() -> NSPanel {
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 80), styleMask: [.titled, .nonactivatingPanel],
                             backing: .buffered, defer: true)
@@ -38,7 +38,7 @@ struct HeldKeyRunPanelTests {
         try await PasswordManagerRouteTests.until({ !coordinator.isHolding(in: h.window) }, report: { "the hold never ended" })
     }
 
-    /// The panel became key during the hold (out of band: a click on the Chief pet, the menu bar, a system-wide key): every
+    /// The panel became key during the hold (out of band: a click on the panel, the menu bar, a system-wide key): every
     /// held key is dropped. A key the person types now in the window still reaches the panel they opened.
     @Test func aHeldLineNeverReachesAPanelThatWasKeyWhenItsRunBegan() async throws {
         let panel = Self.panel()

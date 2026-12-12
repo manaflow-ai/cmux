@@ -13,7 +13,7 @@
 # a newer commit removed, and when no area is known to build it. An earlier
 # base autofix repair made from an older tree is replaced. The exports land as
 # a whole or not at all (the settings schema and docs/mdm; the
-# four action exports), and files built from an export that waits wait with
+# four action exports with the swift_parity re-pin markers they retire), and files built from an export that waits wait with
 # it. The defaults snapshot reads flags anywhere in the app's sources, so it is
 # never copied: on a moved tip it is derived again there
 # (scripts/ci/defaults_guard.py snapshot), and only when nothing else waits.
@@ -43,7 +43,8 @@
 # (run 39633520123, 2026-10-21). When a commit after ACTIONS_MADE_AT wrote one of them itself, its
 # copy stays (a generated file takes either side) and this repair drops them; nothing waits for them.
 # Their inputs are the actions area only; the shortcuts and app-host areas hold what is built from
-# them, which base-autofix-land.sh makes again on the tip from the exports there.
+# them. The merged app catalog index is regenerated in the candidate before its action export
+# lands. base-autofix-land.sh makes the remaining held outputs again from the exports on the tip.
 #
 # The rest lands; when anything waited the run still fails, so the next run
 # diffs from an older successful one and repairs it. Nothing already on the tip
@@ -66,6 +67,8 @@ attempts="${CMUX_BASE_AUTOFIX_PUSH_ATTEMPTS:-5}"
 # SHA after "at" is the tree the repair was made from. Only the subject counts.
 autofix_subject='^chore\(next\): base autofix at ([0-9a-f]{7,40})([^0-9a-f]|$)'
 snapshot=schemas/defaults/cmux-next.json
+app_host_index=cmux-tui/crates/cmux-app-host/schema/merged/index.json
+app_host_generator=cmux-tui/crates/cmux-app-host/tools/gen-cmux-global.ts
 # Every file of the settings export: scripts/cmux-next/settings-exports.txt is the one list, which
 # regenerate-settings-exports.sh exports and check-settings-exports.sh restores.
 settings_exports=()
@@ -74,6 +77,8 @@ while IFS= read -r cmux_next_export; do settings_exports+=("$cmux_next_export");
 (( ${#settings_exports[@]} )) || { echo "::error::scripts/cmux-next/settings-exports.txt lists no export" >&2; exit 1; }
 # Every file of the action export (regenerate-action-exports.sh writes the same list).
 action_exports=(plans/cmux-next/action-surfaces.json plans/cmux-next/action-catalog.json plans/cmux-next/actions.md plans/cmux-next/links.json)
+# swift_parity's re-pin markers (cmux-tui/crates/cmux-action-catalog/tests/swift_parity.rs marker()).
+repin_markers=cmux-tui/crates/cmux-action-catalog/tests/awaiting-repin
 areas_script="${CMUX_BASE_AUTOFIX_AREAS:-$(dirname "${BASH_SOURCE[0]}")/autofix-areas.sh}"
 
 # The areas whose inputs a list of changed paths (stdin) touches.
@@ -93,6 +98,15 @@ output_areas() {
       cmux-tui/bindings/* | cmux-tui/spec/api-compat.surface.json) echo sdk ;;
       # The exports read the actions area only; what is built from them follows them (built_from).
       plans/cmux-next/action-surfaces.json | plans/cmux-next/action-catalog.json | plans/cmux-next/actions.md | plans/cmux-next/links.json) echo actions ;;
+      # The re-pin markers base-autofix.sh deletes once the regenerated exports carry the re-pin; before
+      # cmux-tui/*, which would put them in the fmt area apart from the exports they belong to.
+      "$repin_markers"/*) echo actions ;;
+      # The re-pin markers the repair deletes once the regenerated exports carry the re-pin: they are part of
+      # the action export (export_of), never cmux-tui/* formatting. Claimed by fmt, a moved crate held them
+      # while the exports landed as progress, and swift_parity failed on every candidate ("action-catalog.json
+      # no longer has agentPane.showInMini: ... delete awaiting-repin/removal/agentPane.showInMini", base
+      # autofix run 48434772571, 2026-12-10), so no repair landed and the base stayed red.
+      cmux-tui/crates/cmux-action-catalog/tests/awaiting-repin/*) echo actions ;;
       plans/cmux-next/daemon-capabilities.json) echo capabilities ;;
       schemas/settings/settings-schema.json | docs/mdm/*) echo settings ;;
       # Grown from the settings schema by cmux-config's writer (base-autofix.sh 5c).
@@ -124,15 +138,26 @@ output_areas() {
       # Undeclared jobs recorded as runs-always (base-autofix.sh 6, job_inputs.py fix).
       scripts/ci/job-inputs-always.json) echo jobinputs ;;
       cmux-tui/* | Native/OptChat/*) echo fmt ;;
+      # The probe's answers are per key (base-autofix-repair.sh OBJC_PROBE_ANSWERS): only a tip that wrote the table
+      # itself holds it, and the round on that tip records the answers again.
+      scripts/cmux-next/objc-selector-table.json) echo objcprobe ;;
       *) echo unknown ;;
     esac
   done | sort -u
 }
 
 # The export a file is part of; an export lands whole (regenerate-*-exports.sh list them).
+# swift_parity reads the action exports against the re-pin markers (awaiting-repin/<kind>/<id>), so a marker
+# base-autofix.sh deleted for a regenerated export is part of that export: they land or wait together.
+# Apart, the exports landed as progress on a tip that moved the actions area while the marker deletion
+# waited on the fmt area (cmux-tui/*), the candidate had an export without the row and a marker still naming
+# it, and swift_parity refused every repair (run 48414353889, 2026-12-09: "action-catalog.json no longer has
+# agentPane.showInMini: the re-pin landed, so delete .../awaiting-repin/removal/agentPane.showInMini").
 export_of() {
   case "$1" in
-    plans/cmux-next/action-surfaces.json | plans/cmux-next/action-catalog.json | plans/cmux-next/actions.md | plans/cmux-next/links.json) echo actions ;;
+    plans/cmux-next/action-surfaces.json | plans/cmux-next/action-catalog.json | plans/cmux-next/actions.md | plans/cmux-next/links.json \
+      | cmux-tui/crates/cmux-action-catalog/tests/awaiting-repin/*) echo actions ;;
+    "$repin_markers"/*) echo actions ;;
     schemas/settings/settings-schema.json | docs/mdm/*) echo settings ;;
   esac
 }
@@ -254,7 +279,7 @@ remake_locks() {
   }
   untracked="$(git -C "$top" -c core.quotePath=false ls-files --others --exclude-standard | LC_ALL=C sort)"
   out="$(
-    unset TOKEN GH_TOKEN GITHUB_TOKEN COMPILE_GATE_TOKEN GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+    unset TOKEN GH_TOKEN GITHUB_TOKEN COMPILE_GATE_TOKEN COMPILE_GATE_PUSH_TOKEN GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
     for auth_var in "${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}"; do
       [[ -z "$auth_var" ]] || unset "$auth_var"
     done
@@ -280,16 +305,17 @@ held_everything() {
   printf '%s' "$held" | sed 's/^/  /' >&2
   exit 1
 }
-action_parity() { # <dir>
-  (
-    unset TOKEN GH_TOKEN GITHUB_TOKEN COMPILE_GATE_TOKEN GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
-    for auth_var in "${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}"; do
-      [[ -z "$auth_var" ]] || unset "$auth_var"
-    done
-    cd "$1"
-    cargo test --locked --manifest-path "$1/cmux-tui/Cargo.toml" -p cmux-action-catalog --test swift_parity
-  )
-}
+without_publish_credentials() (
+  unset TOKEN GH_TOKEN GITHUB_TOKEN COMPILE_GATE_TOKEN COMPILE_GATE_PUSH_TOKEN GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
+  for auth_var in "${!GIT_CONFIG_KEY_@}" "${!GIT_CONFIG_VALUE_@}"; do
+    [[ -z "$auth_var" ]] || unset "$auth_var"
+  done
+  "$@"
+)
+action_parity() ( # <dir>
+  cd "$1"
+  without_publish_credentials cargo test --locked --manifest-path "$1/cmux-tui/Cargo.toml" -p cmux-action-catalog --test swift_parity
+)
 # The same check at commit REV (output to the log OUT, else stdout), in a second worktree at one fixed
 # path with its own target dir. The tests bake their checkout's path in (env!("CARGO_MANIFEST_DIR")),
 # and cargo's fingerprints are workspace-relative: a build of another tree into the candidate's target
@@ -538,6 +564,18 @@ for ((attempt = 1; attempt <= attempts; attempt++)); do
         rm -f -- "$path"
       fi
     done
+    # The moved tip may have changed the app catalog too. Generate its index from the staged
+    # action export and the candidate's app inputs before a single push publishes both.
+    if [[ -f "$app_host_generator" && -f "$app_host_index" ]] \
+      && ! git diff --cached --quiet -- plans/cmux-next/action-surfaces.json; then
+      if ! without_publish_credentials bun "$app_host_generator" --write-merged-index; then
+        echo "::error::could not regenerate $app_host_index on ${tip:0:12}; the action export was not pushed" >&2
+        exit 1
+      fi
+      git add -- "$app_host_index"
+      held="$(grep -vxF -- "$app_host_index" < <(printf '%s\n' "$held") | sed '/^$/d' || true)"
+      [[ -z "$held" ]] || held+=$'\n'
+    fi
     if printf '%s\n' "${kept[@]}" | grep -qxF -- "$snapshot"; then
       if [[ -f scripts/ci/defaults_guard.py ]] && python3 scripts/ci/defaults_guard.py snapshot >/dev/null; then
         git add -- "$snapshot"

@@ -21,9 +21,16 @@ extension HomeChannelsSetting {
     /// disable while off) succeeds and writes nothing (hq-6d 2026-10-15). `unavailable` is the refusal
     /// while settings are not loaded. Also keeps the registry's `homeChannelsEnabled` fact current, so
     /// actions that need Channels (Open Channels) show only while it is on.
+    private static func peopleMessagingEnabled() -> Bool {
+        TunableStore.shared.override("home.peopleMessaging") == .bool(true)
+    }
+
     @MainActor public func bind(into registry: ActionRegistry, settings: @escaping @MainActor () -> SettingsController?, unavailable: String) {
         for (id, on) in [("home.enableChannels", true), ("home.disableChannels", false)] as [(ActionID, Bool)] {
-            registry.bind(id, invoke: { invocation in
+            registry.bind(id, unavailable: {
+                guard on else { return nil }
+                return Self.peopleMessagingEnabled() ? nil : "Group chats and DMs to other people are disabled right now. Enable them in Debug Settings."
+            }, invoke: { invocation in
                 guard DesignSettings.shared.homeChannelsEnabled != on else { return } // already so
                 guard let settings = settings() else { return registry.refuse(unavailable) }
                 let writer = SettingWriter(invocation.origin)
@@ -37,7 +44,7 @@ extension HomeChannelsSetting {
         }
         // task-owner: the registry's life (one per app); event-driven (Observation)
         Task { [weak registry] in
-            for await on in ObservationStream({ DesignSettings.shared.homeChannelsEnabled }) {
+            for await on in ObservationStream({ DesignSettings.shared.homeChannelsEnabled && Self.peopleMessagingEnabled() }) {
                 guard let registry else { return }
                 var context = registry.context
                 if on { context.insert(.homeChannelsEnabled) } else { context.remove(.homeChannelsEnabled) }
@@ -48,13 +55,12 @@ extension HomeChannelsSetting {
 }
 
 extension CmuxConfigSnapshot {
-    /// The `home.*` rows: attachment location, the Channels entry, the Chief pet, the messages server, the + menu's
+    /// The `home.*` rows: attachment location, the Channels entry, the messages server, the + menu's
     /// clipboard history and the Chief's engine (read from `root` as it applies, ``homeChiefEngine``; here only its
     /// diagnostic); its toggles are read with the other plain keys (``takePlainKeys(_:)``).
     mutating func takeHome(_ root: JSONValue) {
         if let diagnostic = HomeChiefEngineSetting.parse(root).1 { diagnostics.append(diagnostic) }
         take(HomeKeepLocationSetting.parse(root), \.homeKeepLocation)
-        take(HomeChiefPetSetting.parseMascot(root), \.homeChiefPetMascot)
         take(ChiefDockSetting.parseEdge(root), \.chiefDockEdge)
         take(ChiefDockSetting.parseStyle(root), \.chiefPanelStyle)
         take(HomeServerSetting.parse(root), \.homeServer)

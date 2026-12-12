@@ -1,0 +1,31 @@
+{
+  "id": "agent-empty-tab-picker",
+  "title": "An agent tab no one sent a message in shows the composer's model, mode and effort picker before its first message, with the Mac's own values for the tab's agent (its _acpmux/harnesses start model and effort and reported modes, its _acpmux/models list and each model's levels): loading until the Mac answers, the last values kept for that Mac at once, nothing made up when the Mac does not answer; a model, effort or mode picked before the first message is what that message starts the chat with",
+  "source": [
+    "aziz:2026-12-04-empty-tab-picker"
+  ],
+  "kit": [
+    "CmuxMobileLiveTests/EmptyChatPickerTests",
+    "CmuxMobileLiveTests/AgentCatalogCacheTests",
+    "CmuxMobileLiveTests/StartOnSendAgentSourceTests",
+    "CmuxMobileLiveTests/AgentCatalogTests"
+  ],
+  "ui": [
+    "AgentPickerEmptyTabUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/NewChatPicker.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentSessionSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/AgentCatalog.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/AgentNewChatChoices.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AgentCatalogReader.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/StartOnSendAgentSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+NewTabNow.swift",
+    "cmux-next-ios/UITests/AgentPickerEmptyTabUITests.swift",
+    "cmux-next-ios/UITests/MacCatalogFixture.swift"
+  ]
+}

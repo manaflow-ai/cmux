@@ -13,6 +13,8 @@ scripts/cmux-next/check-no-swift-cli.sh "$GITHUB_WORKSPACE"
 scripts/cmux-next/check-no-swift-closed-history.sh "$GITHUB_WORKSPACE"
 # One omnibar (popups, New Tab and tabs share AddressBarView)
 python3 -I scripts/cmux-next/check-single-omnibar.py "$GITHUB_WORKSPACE"
+# No new unbounded calls in acpmux
+python3 -I scripts/cmux-next/check-unbounded-calls.py --root . --ratchet scripts/cmux-next/unbounded-calls-ratchet.json cmux-tui/crates/acpmux/src
 # Launch stages (stage 0 is only the shell, docs/design/launch-shell-first.md)
 python3 -I scripts/cmux-next/check-launch-stages.py "$GITHUB_WORKSPACE"
 # Default cursor (no pointing hand in app UI)
@@ -22,8 +24,9 @@ python3 -I scripts/cmux-next/check-dialog-key-hints.py "$GITHUB_WORKSPACE"
 # One web view factory
 python3 -I scripts/cmux-next/check-webview-factory.py "$GITHUB_WORKSPACE/Packages/macOS/CmuxNext"
 # Private KVC is checked
-python3 -I scripts/cmux-next/test_check_raw_kvc.py
-python3 -I scripts/cmux-next/check-raw-kvc.py "$GITHUB_WORKSPACE/Packages/macOS/CmuxNext"
+bash -e scripts/ci/cmux-next-steps/checks-private-kvc-is-checked.sh
+# AppKit subclasses carry no unimplemented-initializer traps
+bash -e scripts/ci/cmux-next-steps/checks-appkit-subclasses-carry-no-unimplemented-initializer-traps.sh
 # Tests inject their notification center
 scripts/cmux-next/check-test-notification-centers.sh "$GITHUB_WORKSPACE/Packages/macOS/CmuxNext"
 # Module resource bundles
@@ -37,8 +40,7 @@ python3 -I scripts/cmux-next/check-pressed-state.py "$GITHUB_WORKSPACE"
 # Motion tokens
 scripts/cmux-next/check-motion.sh "$GITHUB_WORKSPACE/Packages/macOS/CmuxNext"
 # Reduce Motion audit
-python3 -I scripts/cmux-next/test_reduce_motion_audit.py
-python3 -I scripts/cmux-next/reduce-motion-audit.py --root "$GITHUB_WORKSPACE" --check
+bash -e scripts/ci/cmux-next-steps/checks-reduce-motion-audit.sh
 # Type scale
 python3 -I scripts/cmux-next/gen-type-scale.py --check
 python3 -I scripts/cmux-next/check-swift-type-scale.py
@@ -59,24 +61,18 @@ python3 -I scripts/cmux-next/gen-menu-metrics.py --check
 python3 -I scripts/cmux-next/check-menu-metrics.py "$GITHUB_WORKSPACE"
 # Protected-folder copies
 python3 -I scripts/cmux-next/gen-protected-folders.py --check
-# Phone lane field allowlist
-python3 -I scripts/cmux-next/gen-phone-lane-fields.py --check
 # Backdrop art export
 python3 -I scripts/cmux-next/export-backdrop-art.py --check
 # Stale scheme PCM cleanup
 bash tests/test_cmux_next_stale_pcm_cleanup.sh
+# Ghostty resources bundle
+bash -e scripts/ci/cmux-next-steps/checks-ghostty-resources-bundle.sh
 # Bundled terminfo
 bash scripts/cmux-next/tests/bundled-terminfo.test.sh
 # Browser chrome icons
-python3 scripts/icons/chromium_icons.py --check
-python3 scripts/icons/build_pack.py --check
-python3 scripts/cmux-next/lint-browser-chrome-icons.py
-python3 -I scripts/icons/check_native_symbols.py
+bash -e scripts/ci/cmux-next-steps/checks-browser-chrome-icons.sh
 # App Store review rules (cmux-next-ios intents, Info.plist)
-python3 tests/test_app_store_rules.py
-python3 tests/test_cmux_next_ios_test_notes_retry.py
-python3 tests/test_testflight_build_checkers.py
-python3 -I scripts/cmux-next/check-app-store-rules.py --source .
+bash -e scripts/ci/cmux-next-steps/checks-app-store-review-rules-cmux-next-ios-intents-info-plist.sh
 # Perf source guard (no window capture or CATransaction.flush)
 python3 tests/test_cmux_next_perf_source_guard.py
 python3 -I scripts/cmux-next/check-perf-source-guard.py
@@ -88,11 +84,10 @@ python3 tests/test_cmux_next_kill_switches.py
 python3 -I scripts/cmux-next/check-kill-switches.py
 # Prebuilt web bundles install and stamp
 bash tests/test_build_web_bundles_from.sh
+# OpenSSL with ML-DSA-87 (signed update envelopes)
+bash scripts/ci/ensure-openssl-pq.sh
 # Web update pointer
-python3 tests/test_web_ota_publication_contract.py
-python3 tests/test_web_ota_pointer_openssl.py
-bash tests/test_web_ota_pointer.sh
-bash tests/test_web_pieces_file.sh
+bash -e scripts/ci/cmux-next-steps/checks-web-update-pointer.sh
 # DEV update and classic import scripts
 python3 tests/test_cmux_next_update_dev_daily.py
 python3 tests/test_cmux_next_classic_to_next.py

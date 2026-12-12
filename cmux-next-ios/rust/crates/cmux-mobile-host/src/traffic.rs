@@ -104,12 +104,12 @@ impl Kind {
             "daemon" => Kind::Terminal,
             "chief" | "acpmux" => Kind::Chat,
             "cloud-acpmux" | "cloud-directory" => Kind::CloudChat,
-            "browser" => Kind::Browser,
+            "browser" | "site-data" => Kind::Browser,
             "surface" => {
                 let tab = args.get("tab").and_then(Value::as_str).unwrap_or_default();
                 if crate::surface::cloud_desktop_of(tab).is_some() { Kind::Desktop } else { Kind::Simulator }
             }
-            "file" | "file-preview" | "upload" => Kind::File,
+            "file" | "file-preview" | "upload" | "folders" => Kind::File,
             "localhost" => Kind::Localhost,
             "appearance" | "appearance-wallpaper" => Kind::Appearance,
             "auth" | "echo" | "version" | "machine" | "needs-you" => Kind::Control,
@@ -238,12 +238,33 @@ pub async fn run_sampler() {
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut seconds = 0u64;
+    let mut timeline_base: Totals = TRAFFIC.totals();
     loop {
         tick.tick().await;
         let now = Instant::now();
         TRAFFIC.sample(now);
         seconds += 1;
+        // The session timeline: what each kind moved in the last 10 s (every phone's links together).
+        if seconds.is_multiple_of(10) && crate::timeline::TIMELINE.is_on() {
+            let totals = TRAFFIC.totals();
+            for ((kind, current), before) in Kind::ALL.iter().zip(totals).zip(timeline_base) {
+                let (received, sent) =
+                    (current.0.saturating_sub(before.0), current.1.saturating_sub(before.1));
+                if received + sent > 0 {
+                    crate::timeline::Event::new("traffic", "window")
+                        .id("service", kind.name())
+                        .num("bytes_in", received)
+                        .num("bytes_out", sent)
+                        .num("ms", 10_000)
+                        .emit();
+                }
+            }
+            timeline_base = totals;
+        } else if seconds.is_multiple_of(10) {
+            timeline_base = TRAFFIC.totals();
+        }
         if seconds.is_multiple_of(60) {
+            crate::chat_traffic::log_minute();
             let report = TRAFFIC.report(now);
             let number = |row: &Value, key: &str| row.get(key).and_then(Value::as_u64).unwrap_or(0);
             let busy: Vec<String> = report
@@ -343,6 +364,8 @@ mod tests {
             assert_eq!(kind.index(), index);
         }
         assert_eq!(Kind::of_service("daemon", &json!({})), Kind::Terminal);
+        assert_eq!(Kind::of_service("site-data", &json!({})), Kind::Browser);
+        assert_eq!(Kind::of_service("folders", &json!({})), Kind::File);
         assert_eq!(Kind::Simulator.video(), Kind::SimulatorVideo);
         assert_eq!(Kind::Browser.video(), Kind::BrowserVideo);
     }

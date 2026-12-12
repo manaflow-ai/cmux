@@ -58,6 +58,11 @@
 //! `owner.slack` and `owner.slack_awake` are Settings' Slack page: the connection, its install
 //! link, a bot of the person's own and a Chief's Slack awake time (`slack.rs`).
 //!
+//! `owner.account` is the Cloud control plane's four account routes (`args.method`, `args.path`:
+//! the plan's included models, the data tier's switch, the account's usage and a credit pack's
+//! payment page), on Cloud's mount of the API: it answers `{status, body}` for every status, and
+//! the app reads a refusal ([`account`]).
+//!
 //! An answer is `Ok(body)` or a [`Failure`]; [`answer_line`] writes `{"ok": true, "body": B}` or
 //! `{"ok": false, "error": E}`, where `E.kind` is `timed_out` (with `path`), `transport`
 //! (`message`), `no_backend`, `http` (`status`, `code`, `message`, `action`, `trace_id`),
@@ -76,8 +81,8 @@
 
 #![cfg(unix)]
 
+mod account;
 mod artifacts;
-pub mod auto_sessions;
 pub mod background;
 mod chat;
 mod chat_secrets;
@@ -198,6 +203,7 @@ pub async fn perform(request: &Request, tail: Zeroizing<Vec<u8>>) -> Result<Valu
         "owner.acpmux_keyed_start" => owner::keyed_start(&http, args, tail).await,
         "owner.slack" => slack::slack(&http, args).await,
         "owner.slack_awake" => slack::slack_awake(&http, args).await,
+        "owner.account" => account::run(&http, args).await,
         "owner.turn_checkpoint" | "owner.turn_rewind" | "owner.turns" => {
             turns::run(&http, request.call.as_str(), args).await
         }
@@ -239,7 +245,7 @@ pub fn answer_line(result: &Result<Value, Failure>) -> String {
 }
 
 /// Every call [`perform`] answers.
-pub const CALLS: [&str; 54] = [
+pub const CALLS: [&str; 55] = [
     "vm.scp_endpoint",
     "vm.agent_key_create",
     "vm.tunnel_enroll",
@@ -279,6 +285,7 @@ pub const CALLS: [&str; 54] = [
     "owner.github_clone_token",
     "owner.slack",
     "owner.slack_awake",
+    "owner.account",
     "owner.turn_checkpoint",
     "owner.turn_rewind",
     "owner.turns",
@@ -316,6 +323,26 @@ pub fn longest(request: &Request) -> std::time::Duration {
         _ => 0,
     };
     std::time::Duration::from_millis(call_ms.max(LONGEST_FIXED_MS))
+}
+
+/// Whether `token` is an install token (`FeedInstallPrincipal.install(ofToken:)`: a JWT whose
+/// payload has an `inst` claim), not a person's session. Owner auth carries either (the app's
+/// feed sends this Mac's install token); `team.device.policy` answers for the install principal
+/// only, and `owner.account` refuses one ([`account`]).
+pub fn is_install_token(token: &str) -> bool {
+    use base64::Engine as _;
+    let mut parts = token.split('.');
+    let (Some(_), Some(payload), Some(_), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return false;
+    };
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload.trim_end_matches('='))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|claims| claims.get("inst").and_then(|inst| inst.as_str()).map(str::len))
+        .is_some_and(|len| len > 0)
 }
 
 /// A refusal never carries the caller's credentials back (a server or proxy that echoed one).

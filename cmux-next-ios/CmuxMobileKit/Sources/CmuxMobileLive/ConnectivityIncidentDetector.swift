@@ -183,10 +183,17 @@ public struct ConnectivityIncidentDetector: Sendable {
         hasNetwork = kind != nil
         if let kind { networkKind = kind }
         guard hasNetwork else { return had ? endAll(.networkLost, at: date) : [] }
-        guard changed || !had || previous != kind else { return [] }
+        guard Self.restartsStretches(hadNetwork: had, previousKind: previous, kind: kind, changed: changed) else { return [] }
         lastNetworkChange = date
         restartStretches(at: date)
         return []
+    }
+
+    /// Whether a report of the phone's network is a change that sends every link to redial onto it (the
+    /// stretches restart, and the settle period starts): the network came back, its kind changed, or the
+    /// report says it changed. The connection ledger (``ConnectionLedger``) reads the same rule.
+    public static func restartsStretches(hadNetwork: Bool, previousKind: String?, kind: String?, changed: Bool) -> Bool {
+        kind != nil && (changed || !hadNetwork || previousKind != kind)
     }
 
     /// The service held this unstable link as the Mac's host restarting: forget it, its drops and its

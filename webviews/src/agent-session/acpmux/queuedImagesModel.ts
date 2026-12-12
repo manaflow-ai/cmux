@@ -1,13 +1,25 @@
-import type { QueuedPromptImage } from "./model";
+import type { PromptContentPart, QueuedPromptImage } from "./model";
 import { isVideoFrameName } from "./composer/videoPrompt";
+import { linkedImagePath } from "./conversation/userBubbleModel";
+import { sentImageEntry } from "./conversation/imageEntries";
+import { attachmentPath } from "./fileAttachmentModel";
 
 /// The most tiles a row draws when not edited: past it, the last place is "+N".
 export const QUEUED_TILES_SHOWN = 6;
 
-/// One tile of a queued prompt: an image, or a video with every frame of it the prompt carries.
+/// One tile of a queued prompt: an image (inline bytes or linked local file), or a video with every frame of it the prompt carries.
 export type QueuedTile =
-  | { kind: "image"; image: QueuedPromptImage }
+  | { kind: "image"; image: QueuedPromptImage; linkedPath?: string }
   | { kind: "video"; name: string; poster: QueuedPromptImage; ids: string[]; durationMs?: number };
+
+/// One non-image file attachment of a queued prompt (PDF, linked file/folder, audio, frameless video, or fallback chip).
+export type QueuedFileAttachment = {
+  key: string;
+  kind: "file" | "document" | "audio" | "image";
+  name: string;
+  mimeType?: string;
+  path?: string;
+};
 
 /// One video the prompt carries, as its file part says (`video`): its name, length and how many
 /// frames it sent, for its tile.
@@ -19,7 +31,13 @@ export type QueuedVideo = { name: string; durationMs?: number; frames?: number }
 /// videos in order, gives each tile its own video's length and frame count, so two videos of one
 /// name stay two tiles even when the times go on across them; a video the parts don't describe (a
 /// record from before a reload) ends where the time stops going on or passes its length (a frame's name rounds it to a tenth).
-export function queuedTiles(images: readonly QueuedPromptImage[], videos?: readonly QueuedVideo[]): QueuedTile[] {
+/// Linked image files from `inlineParts` (pasted/dropped local image files, oversized original links)
+/// become image tiles too, using any primed thumbnail immediately.
+export function queuedTiles(
+  images: readonly QueuedPromptImage[],
+  videos?: readonly QueuedVideo[],
+  inlineParts?: readonly PromptContentPart[],
+): QueuedTile[] {
   const tiles: QueuedTile[] = [];
   const unused = [...(videos ?? [])];
   let lastAt = -1;
@@ -49,5 +67,69 @@ export function queuedTiles(images: readonly QueuedPromptImage[], videos?: reado
     }
     lastAt = at;
   }
+  if (inlineParts?.length) {
+    const seenPaths = new Set<string>();
+    for (const part of inlineParts) {
+      const path = linkedImagePath(part);
+      if (!path || seenPaths.has(path)) continue;
+      seenPaths.add(path);
+      const id = `file:${path}`;
+      const primed = sentImageEntry(id)?.src;
+      const mimeType = "mimeType" in part && part.mimeType ? part.mimeType : "image/png";
+      const name = "name" in part && part.name ? part.name : path.split("/").pop() || "image";
+      const source = "source" in part ? part.source : undefined;
+      tiles.push({
+        kind: "image",
+        image: {
+          id,
+          mimeType,
+          name,
+          ...(primed ? { src: primed } : {}),
+          local: true,
+          ...(source ? { source } : {}),
+        },
+        linkedPath: path,
+      });
+    }
+  }
   return tiles;
+}
+
+/// Non-image file, document, audio and frameless-video attachments from a queued prompt's `inlineParts`.
+export function queuedFileAttachments(
+  inlineParts?: readonly PromptContentPart[],
+  videos?: readonly QueuedVideo[],
+  images?: readonly QueuedPromptImage[],
+): QueuedFileAttachment[] {
+  if (!inlineParts?.length) return [];
+  const videoTileNames = new Set(
+    queuedTiles(images ?? [], videos)
+      .filter((tile): tile is Extract<QueuedTile, { kind: "video" }> => tile.kind === "video")
+      .map((tile) => tile.name),
+  );
+  const files: QueuedFileAttachment[] = [];
+  inlineParts.forEach((part, index) => {
+    if (part.kind === "text" || part.kind === "image" || part.kind === "pasted") return;
+    if (part.kind === "file") {
+      if (part.companionOf !== undefined) return;
+      if (linkedImagePath(part)) return;
+      if (!part.uri) return;
+      if (part.video && videoTileNames.has(part.name)) return;
+      files.push({
+        key: `file-${index}-${part.name}`,
+        kind: part.mimeType?.startsWith("image/") ? "image" : "file",
+        name: part.name,
+        ...(part.mimeType ? { mimeType: part.mimeType } : {}),
+        ...(part.uri ? { path: attachmentPath(part.uri) } : {}),
+      });
+      return;
+    }
+    files.push({
+      key: `${part.kind}-${index}-${part.name}`,
+      kind: part.kind,
+      name: part.name,
+      ...(part.mimeType ? { mimeType: part.mimeType } : {}),
+    });
+  });
+  return files;
 }

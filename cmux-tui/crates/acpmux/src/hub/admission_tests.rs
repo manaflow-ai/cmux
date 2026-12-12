@@ -9,6 +9,7 @@ fn the_waiting_note_says_a_machine_is_being_added() {
         force: false,
         can_force: false,
         person: true,
+        chief: false,
         name: None,
         who: "test",
         local: false,
@@ -38,7 +39,7 @@ fn the_waiting_note_says_a_machine_is_being_added() {
 /// resident filler is room a real start takes.
 #[tokio::test]
 async fn a_hibernated_session_does_not_count_toward_the_cap() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut cfg: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "defaultHarness": "fake",
@@ -396,6 +397,7 @@ fn agent_ask(person: bool, force: bool) -> Ask<'static> {
         force,
         can_force: true,
         person,
+        chief: false,
         name: None,
         who: "test",
         local: true,
@@ -423,6 +425,38 @@ fn an_over_cap_saturated_host_holds_a_create_no_person_asked_for() {
     assert!(!holds_saturated(true, true, &agent_ask(false, false), true));
 }
 
+/// Leo, 2026-12-09: "i dont think the chief should be limited like this. it should be granted an
+/// exception". Past the cap with the host saturated and the hold on, the Chief's own session is
+/// admitted (and logged as exempt); an ordinary agent's create is still refused.
+#[test]
+fn the_chief_is_admitted_at_cap_and_saturated_and_an_ordinary_session_is_still_refused() {
+    let chief = Ask { chief: true, caller: None, ..agent_ask(false, false) };
+    assert!(!holds_saturated(true, true, &chief, false), "the Chief is never held");
+    assert!(chief_exempt(true, true, &chief, false), "and its admission is logged as exempt");
+    let ordinary = agent_ask(false, false);
+    assert!(holds_saturated(true, true, &ordinary, false), "an ordinary create is still refused");
+    assert!(!chief_exempt(true, true, &ordinary, false));
+    // Nothing to log where the hold would not have refused anyway.
+    assert!(!chief_exempt(false, true, &chief, false), "hold off");
+    assert!(!chief_exempt(true, false, &chief, false), "host calm");
+    assert!(!chief_exempt(true, true, &chief, true), "moved to a peer");
+}
+
+/// The Chief's own session declares `cmux.chief` in its create's tags (optchat-chief
+/// `session_meta`); its children and every other create do not, and a blank home is no Chief.
+#[test]
+fn only_a_create_tagged_as_the_chiefs_own_session_asks_as_the_chief() {
+    let chief =
+        json!({"_meta": {"acpmux": {"tags": {"cmux.chief": "home", "cmux.chief.role": "turn"}}}});
+    assert!(chief_asked(&chief));
+    let child =
+        json!({"_meta": {"acpmux": {"tags": {"mux.parent": "home", "priority": "interactive"}}}});
+    assert!(!chief_asked(&child));
+    assert!(!chief_asked(&json!({"_meta": {"acpmux": {"tags": {"cmux.chief": "  "}}}})));
+    assert!(!chief_asked(&json!({"_meta": {"acpmux": {}}})));
+    assert!(!chief_asked(&json!({})));
+}
+
 /// The hold is off unless the registry or the environment turns it on; `0` wins over both.
 #[test]
 fn the_saturated_hold_is_off_unless_opted_in() {
@@ -430,11 +464,51 @@ fn the_saturated_hold_is_off_unless_opted_in() {
     let env = |v: &'static str| move |k: &str| (k == SATURATED_HOLD_ENV).then(|| v.to_owned());
     let on = json!({"lane_place": {"hold_saturated": true}});
     let off = json!({"lane_place": {}});
-    assert!(!saturated_hold_on(None, none));
-    assert!(!saturated_hold_on(Some(&off), none));
-    assert!(saturated_hold_on(Some(&on), none));
-    assert!(saturated_hold_on(Some(&off), env("1")));
-    assert!(!saturated_hold_on(Some(&on), env("0")));
+    assert!(!saturated_hold_on(None, None, none));
+    assert!(!saturated_hold_on(Some(&off), None, none));
+    assert!(saturated_hold_on(Some(&on), None, none));
+    assert!(saturated_hold_on(Some(&off), None, env("1")));
+    assert!(!saturated_hold_on(Some(&on), None, env("0")));
+}
+
+/// A person's Mac turns the hold on in its own registry record while the fleet stays
+/// warn-only, so daemon-side creates (fork, offer_session, sessions_new) that never pass
+/// the shim are held past its cap there (2026-12-09). Its own `false` wins over
+/// a fleet-wide `true`; another machine keeps the fleet setting; env `0` still wins.
+#[test]
+fn a_hosts_own_record_turns_the_saturated_hold_on() {
+    let none = |_: &str| None;
+    let env0 = |k: &str| (k == SATURATED_HOLD_ENV).then(|| "0".to_owned());
+    let reg = json!({
+        "lane_place": {},
+        "machines": {
+            "person-mac": {"lanes": {"max_lanes": 16, "hold_saturated": true}},
+            "fleet-host": {"lanes": {"max_lanes": 12}}
+        }
+    });
+    assert!(saturated_hold_on(Some(&reg), Some("person-mac"), none));
+    assert!(!saturated_hold_on(Some(&reg), Some("fleet-host"), none));
+    assert!(!saturated_hold_on(Some(&reg), None, none));
+    assert!(!saturated_hold_on(Some(&reg), Some("person-mac"), env0));
+    let fleet_on = json!({
+        "lane_place": {"hold_saturated": true},
+        "machines": {"quiet": {"lanes": {"hold_saturated": false}}, "other": {"lanes": {}}}
+    });
+    assert!(!saturated_hold_on(Some(&fleet_on), Some("quiet"), none));
+    assert!(saturated_hold_on(Some(&fleet_on), Some("other"), none));
+}
+
+/// Only the saturated hold's refusal is queued for a slot; any other refusal is final.
+#[test]
+fn only_the_saturated_refusal_waits_for_a_slot() {
+    let over = OverCap { live: 32, max: 16, machine: "m".into(), ..Default::default() };
+    let held = saturated_refusal(&over, "saturated:cpu", None, false);
+    assert!(is_slot_refusal(&held));
+    let note = slot_note(&held);
+    assert_eq!(note["queued"], json!(true));
+    assert_eq!(note["live"], json!(32));
+    assert_eq!(note["maxLanes"], json!(16));
+    assert!(!is_slot_refusal(&RpcError::internal("x".to_string())));
 }
 
 /// The refusal names the host, its count, why it is saturated and where to start instead.
@@ -456,4 +530,28 @@ fn the_saturated_refusal_names_the_next_step() {
         assert_eq!(data["reason"], json!(REASON));
         assert_eq!(data["suggestedHost"], json!(peer));
     }
+}
+
+/// Leo 2026-11-21: "lanes dont count if they are idle and out of usage".
+#[test]
+fn an_idle_session_whose_lane_failed_holds_no_lane() {
+    let usage_limit = json!({"status": "ready", "updatedAt": 9, "createdAt": 1,
+        "lastTurn": {"endedAt": 8, "status": "failed",
+                     "errorText": "You've hit your usage limit"}});
+    assert!(lane_failed(&usage_limit));
+    assert!(idle_dead_lane(SessionStatus::Ready, || lane_failed(&usage_limit)));
+    // An agent host still runs it after a restart: idle, its lane dead, not counted.
+    assert!(idle_dead_lane(SessionStatus::Idle, || true));
+    assert!(idle_dead_lane(SessionStatus::Disconnected, || true));
+    // Inside a turn it holds its lane whatever its lane says, and is never asked.
+    assert!(!idle_dead_lane(SessionStatus::Running, || panic!("asked mid-turn")));
+    assert!(!idle_dead_lane(SessionStatus::Waiting, || panic!("asked mid-turn")));
+    // A lane whose last turn completed, or that waits on a person, still counts.
+    let done = json!({"status": "ready", "lastTurn": {"endedAt": 8, "status": "completed"}});
+    assert!(!lane_failed(&done));
+    assert!(!idle_dead_lane(SessionStatus::Ready, || lane_failed(&done)));
+    let asking = json!({"status": "ready", "pendingPermissions": 1,
+        "lastTurn": {"endedAt": 8, "status": "failed"}});
+    assert!(!lane_failed(&asking));
+    assert!(!idle_dead_lane(SessionStatus::Ready, || lane_failed(&asking)));
 }

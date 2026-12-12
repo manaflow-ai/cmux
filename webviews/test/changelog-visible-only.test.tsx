@@ -74,9 +74,9 @@ beforeAll(() => {
     disconnect() {}
   }
   const size = (el: HTMLElement) =>
-    el.classList.contains("wn-notes")
+    el.classList.contains("wn-notes-scroll")
       ? CARD
-      : el.tagName === "LI" && el.closest(".wn-notes")
+      : el.tagName === "LI" && el.closest(".wn-notes-scroll")
         ? ROW
         : el.classList.contains("clj-section")
           ? DAY
@@ -322,7 +322,7 @@ describe.each(["release", "flat"] as const)("the Updated card's %s list", (look)
       expect([...rowDraws.keys()].filter((id) => id !== "c0")).toEqual([]);
 
       // One scroll step (a row): the rows still drawn are not drawn again, and no row's box is read.
-      const scroller = card.querySelector<HTMLElement>(".wn-notes")!;
+      const scroller = card.querySelector<HTMLElement>(".wn-notes-scroll")!;
       const before = new Set(ids());
       rowDraws.clear();
       boxReads = 0;

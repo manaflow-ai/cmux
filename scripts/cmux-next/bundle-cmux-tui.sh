@@ -149,6 +149,20 @@ key=""
 expected_commit=""
 run_id=""
 url=""
+# A caller building CMUX_NEXT_TUI_BIN beside this app build (the warm loop's cargo build, scripts/cmux-next/loop.py
+# CargoJob) names a marker it writes when that build ends: "ok", or the error. Wait for it, bounded, before copying.
+if [[ -n "${CMUX_NEXT_TUI_BIN:-}" && -n "${CMUX_NEXT_TUI_BIN_READY:-}" ]]; then
+  ready_wait="${CMUX_NEXT_TUI_BIN_READY_WAIT_SECONDS:-3700}"
+  ready_start=$SECONDS
+  [[ -s "$CMUX_NEXT_TUI_BIN_READY" ]] || echo "waiting for the cargo build of $CMUX_NEXT_TUI_BIN (marker $CMUX_NEXT_TUI_BIN_READY, up to ${ready_wait}s)"
+  while [[ ! -s "$CMUX_NEXT_TUI_BIN_READY" ]]; do
+    (( SECONDS - ready_start < ready_wait )) || { clear_outputs; echo "error: the cargo build of $CMUX_NEXT_TUI_BIN did not finish in ${ready_wait}s" >&2; exit 1; }
+    sleep 1
+  done
+  ready_line="$(head -n 1 "$CMUX_NEXT_TUI_BIN_READY")"
+  [[ "$ready_line" == ok ]] || { clear_outputs; echo "error: the cargo build of $CMUX_NEXT_TUI_BIN failed: $ready_line" >&2; exit 1; }
+  echo "cargo build of $CMUX_NEXT_TUI_BIN ready after $(( SECONDS - ready_start ))s of waiting"
+fi
 if [[ -n "${CMUX_NEXT_TUI_BIN:-}" ]]; then
   src="$CMUX_NEXT_TUI_BIN"
   source_kind="override"

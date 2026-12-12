@@ -2627,6 +2627,47 @@
             "name": "boolean"
           }
         },
+        "pinned": {
+          "required": false,
+          "type": {
+            "kind": "primitive",
+            "name": "boolean"
+          },
+          "description": "Whether the workspace is pinned in the sidebar."
+        },
+        "group_id": {
+          "required": false,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "primitive",
+              "name": "string"
+            }
+          },
+          "description": "The sidebar group id, when the workspace belongs to a group."
+        },
+        "group_name": {
+          "required": false,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "primitive",
+              "name": "string"
+            }
+          },
+          "description": "The sidebar group name, when the workspace belongs to a group."
+        },
+        "sidebar_position": {
+          "required": false,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "primitive",
+              "name": "uint32"
+            }
+          },
+          "description": "Zero-based position among this session's workspace rows in sidebar order, before filtering."
+        },
         "extra": {
           "required": false,
           "type": {
@@ -16358,6 +16399,67 @@
       },
       "extra": false
     },
+    "ChatLimitWindow": {
+      "kind": "object",
+      "fields": {
+        "id": {
+          "required": true,
+          "type": {
+            "kind": "primitive",
+            "name": "string"
+          },
+          "description": "session (the 5-hour window), weekly, weekly_opus, weekly_sonnet, or a length such as 60m."
+        },
+        "used_percent": {
+          "required": true,
+          "type": {
+            "kind": "primitive",
+            "name": "float64"
+          },
+          "description": "Percent of the window used, 0 to 100."
+        },
+        "resets_at": {
+          "required": true,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "primitive",
+              "name": "float64"
+            }
+          },
+          "description": "Unix seconds of the window's reset, when the harness gave one."
+        }
+      },
+      "extra": false
+    },
+    "ChatLimits": {
+      "kind": "object",
+      "fields": {
+        "plan": {
+          "required": true,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "primitive",
+              "name": "string"
+            }
+          },
+          "description": "The plan the harness named (Codex does; Claude Code does not)."
+        },
+        "windows": {
+          "required": true,
+          "type": {
+            "kind": "array",
+            "items": {
+              "kind": "ref",
+              "name": "ChatLimitWindow"
+            }
+          },
+          "description": "Each limit window, at least one."
+        }
+      },
+      "extra": false
+    },
     "ChatState": {
       "kind": "enum",
       "values": [
@@ -16367,6 +16469,67 @@
         "failed",
         "lost"
       ]
+    },
+    "ChatUsage": {
+      "kind": "object",
+      "fields": {
+        "tokens_24h": {
+          "required": true,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "primitive",
+              "name": "float64"
+            }
+          },
+          "description": "Tokens of the last 24 hours, subagents included: input, output, cache read and cache write; null when acpmux could not read the whole day."
+        },
+        "cost_usd_24h": {
+          "required": true,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "primitive",
+              "name": "float64"
+            }
+          },
+          "description": "Those tokens at the model catalog's list prices, USD; null when no model they ran on has a price."
+        },
+        "calls_24h": {
+          "required": true,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "primitive",
+              "name": "float64"
+            }
+          },
+          "description": "Model calls of the last 24 hours, subagents included."
+        },
+        "context_tokens": {
+          "required": true,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "primitive",
+              "name": "float64"
+            }
+          },
+          "description": "The last call's context: input, cache read and cache write tokens."
+        },
+        "context_window": {
+          "required": true,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "primitive",
+              "name": "float64"
+            }
+          },
+          "description": "The model's context window."
+        }
+      },
+      "extra": false
     },
     "ChatSummary": {
       "kind": "object",
@@ -16585,6 +16748,39 @@
             }
           },
           "description": "Its last reply, one short line as acpmux keeps it (a New Tab card's message); null before the first reply. Kept fresh with updated_ms and, like it, no change signal of its own. Absent from a daemon older than the field."
+        },
+        "family": {
+          "required": false,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "primitive",
+              "name": "string"
+            }
+          },
+          "description": "The agent family its harness belongs to (claude, codex, gemini, ...), which names the provider whose plan it spends; null when acpmux does not know."
+        },
+        "usage": {
+          "required": false,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "ref",
+              "name": "ChatUsage"
+            }
+          },
+          "description": "Its spend as its harness recorded it, subagents included; null until acpmux found the harness's records (Claude Code and Codex only)."
+        },
+        "limits": {
+          "required": false,
+          "type": {
+            "kind": "nullable",
+            "value": {
+              "kind": "ref",
+              "name": "ChatLimits"
+            }
+          },
+          "description": "The plan limits of the account it runs on, as its harness last reported them; null before the harness reported any (an API key reports none)."
         }
       },
       "extra": false
@@ -17661,6 +17857,7 @@
       },
       "errors": [
         "operation.failed",
+        "origin.forbidden",
         "selector.ambiguous",
         "selector.invalid",
         "selector.not_found",
@@ -17765,6 +17962,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "resource.not_found",
         "revision.conflict",
         "selector.ambiguous",
@@ -17844,6 +18042,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "resource.not_found",
         "revision.conflict",
         "selector.ambiguous",
@@ -17960,6 +18159,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "resource.not_found",
         "revision.conflict",
         "selector.ambiguous",
@@ -18032,6 +18232,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "resource.not_found",
         "revision.conflict",
         "selector.ambiguous",
@@ -21542,6 +21743,18 @@
             },
             "description": "With workspace: pending before the app makes it, created once it exists, done once made."
           },
+          "terminal_resumes": {
+            "required": false,
+            "type": {
+              "kind": "array",
+              "items": {
+                "kind": "ref",
+                "name": "JsonValue"
+              },
+              "max_items": 256
+            },
+            "description": "With workspace done, local terminals and their planned agent sessions. A replay never resumes them again."
+          },
           "next_workspace": {
             "required": false,
             "type": {
@@ -22007,6 +22220,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "resource.not_found",
         "revision.conflict",
         "selector.ambiguous",
@@ -23246,6 +23460,127 @@
           "A Cloud refusal is operation.failed: reason is the failure's kind (timed_out, transport, no_backend, http, plan_required or decoding) and extra.failure the failure object (kind and its fields: path; message; status, code, message, action, trace_id; upgrade_url, plan). Neither credential is ever in it.",
           "No redirect is followed and nothing is cached. An answer over 16 MiB less 64 KiB is a transport failure.",
           "The daemon keeps no ledger of these calls: revision is \"0\" and replayed is false. A call that must not run twice carries the API's own key in args (idempotencyKey)."
+        ]
+      },
+      "result": {
+        "kind": "apply",
+        "name": "MutationResult",
+        "arguments": [
+          {
+            "kind": "ref",
+            "name": "JsonValue"
+          }
+        ]
+      },
+      "errors": [
+        "idempotency.conflict",
+        "operation.failed",
+        "origin.forbidden",
+        "selector.ambiguous",
+        "selector.invalid",
+        "selector.not_found",
+        "validation.invalid"
+      ]
+    },
+    "cloud.owner.account": {
+      "class": "mutation",
+      "idempotency": "required",
+      "target": "session",
+      "ancestors": [
+        "machine"
+      ],
+      "params": {
+        "selectors": {
+          "machine": "required",
+          "session": "required"
+        },
+        "fields": {
+          "api": {
+            "required": true,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 2048
+            },
+            "description": "The API's base URL: https, or http to a loopback host; no user, query or fragment. A path prefix is kept."
+          },
+          "auth": {
+            "required": true,
+            "type": {
+              "kind": "enum",
+              "values": [
+                "stack",
+                "owner",
+                "worker"
+              ]
+            },
+            "description": "Which credentials and headers the call sends: stack (classic cmux.com's Stack session), owner (the API Worker's person routes) or worker (the platform's machine routes)."
+          },
+          "access_token": {
+            "required": true,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1
+            },
+            "description": "The caller's bearer credential. Never kept, logged, put in a URL or echoed in a refusal."
+          },
+          "refresh_token": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1
+            },
+            "description": "stack: the Stack refresh token, sent as X-Stack-Refresh-Token."
+          },
+          "team": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 256
+            },
+            "description": "The team the call acts for."
+          },
+          "app_version": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 128
+            },
+            "description": "stack: X-Cmux-App-Version (default cmux-next)."
+          },
+          "local_only": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "boolean"
+            },
+            "description": "The build points at a loopback backend: a refused connection is the no_backend failure."
+          },
+          "args": {
+            "required": false,
+            "type": {
+              "kind": "map",
+              "values": {
+                "kind": "ref",
+                "name": "JsonValue"
+              }
+            },
+            "description": "The call's arguments (the cmux-cloud-api crate's call of the same name reads them)."
+          }
+        },
+        "extra": false,
+        "constraints": [
+          "Calls one of the Cloud control plane's four account routes on Cloud's mount of the API (args.method and args.path: GET v1/model-route/inference, PUT v1/model-route/retention, GET v1/account/usage or POST v1/model-route/credits/checkout; any other is refused before a request), a write with its JSON object body (args.body, or args.body_json as text). Owner auth with the person's session only (an install token is refused before a request): Authorization, the same access token in x-cmux-account-token (the control plane's model route keeps it as the account's), x-cmux-team and accept. One deadline, args.timeout_ms (15 s when absent, 1 to 60 s). Answers {status, body} for every HTTP status: body is the answer as text.",
+          "The daemon keeps no credential and grants none: the call runs with the request's own. Only a local socket client may call (operation.failed reason \"operation requires a trusted local connection\" otherwise).",
+          "A Cloud refusal is operation.failed: reason is the failure's kind (timed_out, transport, no_backend, http, plan_required or decoding) and extra.failure the failure object (kind and its fields: path; message; status, code, message, action, trace_id; upgrade_url, plan). Neither credential is ever in it.",
+          "No redirect is followed and nothing is cached. An answer over 16 MiB less 64 KiB is a transport failure."
         ]
       },
       "result": {
@@ -30885,6 +31220,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "selector.ambiguous",
         "selector.invalid",
         "selector.not_found",
@@ -31326,6 +31662,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "selector.ambiguous",
         "selector.invalid",
         "selector.not_found",
@@ -31435,6 +31772,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "selector.ambiguous",
         "selector.invalid",
         "selector.not_found",
@@ -31580,6 +31918,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "selector.ambiguous",
         "selector.invalid",
         "selector.not_found",
@@ -31690,6 +32029,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "selector.ambiguous",
         "selector.invalid",
         "selector.not_found",
@@ -31767,6 +32107,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "selector.ambiguous",
         "selector.invalid",
         "selector.not_found",
@@ -31832,6 +32173,7 @@
       "errors": [
         "idempotency.conflict",
         "operation.failed",
+        "origin.forbidden",
         "selector.ambiguous",
         "selector.invalid",
         "selector.not_found",
@@ -44965,7 +45307,55 @@
           "machine": "required",
           "session": "required"
         },
-        "fields": {},
+        "fields": {
+          "part": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 64
+            },
+            "description": "With install_id and window_id: answer that record alone, its record holding one page of this list (an array of keys for workspace_keys, else an object) and parts_next, the key to pass as after for the next page or null (window-record-patch-v1). A record over 1 MiB is listed without its lists, with parts_omitted: {part: entries}."
+          },
+          "install_id": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 128
+            }
+          },
+          "window_id": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 128
+            }
+          },
+          "after": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "string",
+              "min_length": 1,
+              "max_length": 256
+            },
+            "description": "The key of the last entry of the page before; omit for the first page."
+          },
+          "limit": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "uint32",
+              "minimum": 1,
+              "maximum": 1024
+            }
+          }
+        },
         "extra": false
       },
       "result": {
@@ -45019,12 +45409,20 @@
             }
           },
           "record": {
-            "required": true,
+            "required": false,
             "type": {
               "kind": "ref",
               "name": "JsonValue"
             },
-            "description": "A JSON object of at most 64 KiB; replaces the stored record."
+            "description": "A JSON object of at most 1 MiB; replaces the stored record. A larger one is refused with operation.failed, details.extra {reason_code: record_too_large, bytes, limit}, and writes nothing; the same record is refused again. One of record and patch."
+          },
+          "patch": {
+            "required": false,
+            "type": {
+              "kind": "ref",
+              "name": "JsonValue"
+            },
+            "description": "What changed (window-record-patch-v1): {set: {field: value}, unset: [field], selected_tabs: {set: {pane: tab}, remove: [pane]}, workspace_keys: {remove: [key], insert: [{key, before: key or null}]}}. At most 64 KiB and 1024 list operations; the record's lists have no size limit. The result's record is the record without its lists."
           },
           "expected_revision": {
             "required": false,
@@ -45694,6 +46092,14 @@
               ]
             },
             "description": "personal-mixed-order-v1. session: the session's workspace order. personal: the sidebar order. Absent: the sidebar order with the sidebar document (sidebar-doc-v1), else the session order. With the document the sidebar order is the document's order of this machine's workspaces (Pinned first, group members in place, unplaced ones where workspaces.newPlacement puts a new one); without it, the personal order (loose workspaces, and each group's members at the group's place), then this session's workspaces without a personal row in session order."
+          },
+          "pinned": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "boolean"
+            },
+            "description": "Keep only workspaces pinned in the sidebar."
           }
         },
         "extra": false
@@ -46253,6 +46659,14 @@
             },
             "description": "workspace-status-v1: the task lane the person pinned the workspace to; null makes it automatic again. Shown as the workspace's extra.task_status while set."
           },
+          "pinned": {
+            "required": false,
+            "type": {
+              "kind": "primitive",
+              "name": "boolean"
+            },
+            "description": "workspace-pin-v1: true pins the workspace in the sidebar, false unpins it."
+          },
           "expected_revision": {
             "required": false,
             "type": {
@@ -46264,7 +46678,7 @@
         },
         "extra": false,
         "constraints": [
-          "At least one of title, color, icon, description, or task_status is present."
+          "At least one of title, color, icon, description, task_status, or pinned is present."
         ]
       },
       "result": {

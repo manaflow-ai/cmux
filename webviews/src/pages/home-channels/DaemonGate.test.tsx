@@ -10,7 +10,7 @@ import { pageError } from "../shared/pageClient";
 import { userMessage } from "../shared/userMessage";
 import { settleReact } from "../../../test/support/domTeardown";
 
-// Leo, 2026-10-29: "STOP SHOWING FUCKING BULLSHIT ON LOAD". While this build's Chief or the local
+// Leo, 2026-10-29: "Stop showing nonsense on load". While this build's Chief or the local
 // daemon starts or restarts the Channels tab shows nothing; a connect that lasts past the grace is
 // one muted line, never the red failure.
 let dom: JSDOM | undefined;
@@ -232,7 +232,7 @@ async function askTimes(visibility: "visible" | "hidden", forMs: number): Promis
   return asks;
 }
 
-// Leo, 2026-11-14: "i also want all our connectivity stuff to shut the f*** up and load
+// Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet and load
 // faster/percievably load faster / whatever it takes". A shown Channels or Messages page whose daemon
 // restarts asks again at least every 2 s, so it is back within 2 s of the daemon answering; its
 // backoff went to 10 s, so a 10 s restart came back up to 5.5 s late. A hidden page keeps the 10 s step.

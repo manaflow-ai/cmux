@@ -16,6 +16,11 @@ import Testing
         let density = DesignSettings.shared.densityTokens
         DesignSettings.shared.densityTokens = DensityPreset.cozy.tokens
         defer { DesignSettings.shared.densityTokens = density }
+        // Only Connected Tab Sheet connects a selected tab to the card (#76900, `TabLayoutStyle.connectsActiveTab`);
+        // Flat, the default window style, keeps every tab a pill.
+        let style = DesignSettings.shared.chromeStyle
+        DesignSettings.shared.chromeStyle = .connectedTabSheet
+        defer { DesignSettings.shared.chromeStyle = style }
         let store = TunableStore.shared
         store.register([CornerFlush.tunable.descriptor])
         if !store.isActive { store.activate(file: nil) }

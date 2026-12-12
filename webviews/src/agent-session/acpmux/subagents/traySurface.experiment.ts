@@ -3,7 +3,7 @@ import { defineExperiment } from "../../../experiments/experiment";
 
 /// The headed tray's own surface (SubagentTray.tsx) while nothing runs. #29276 took the card away
 /// from a settled tray, so its header and lines sat on the chat's own glass and read as part of it
-/// (Leo, 2026-11-01: "you fucking glassed way too hard now there's no difference at all" and "i mean
+/// (Leo, 2026-11-01: "you glassed way too hard now there's no difference at all" and "i mean
 /// you can't just have it be the exact same glass as the background"). Every arm stays see-through
 /// (never opaque) and keeps the composer's rounded join; they differ in how much the fill and the rim
 /// set it apart. A lone ended line (no header) stays quiet in every arm. Compare them in the

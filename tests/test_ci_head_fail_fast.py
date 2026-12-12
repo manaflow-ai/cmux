@@ -11,6 +11,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts", "ci"))
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 import head_fail_fast as hff  # noqa: E402
 
 WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
@@ -132,7 +133,7 @@ def _job(text, job):
 
 
 def _if(body):
-    return re.search(r"^    if: \$\{\{ (.*) \}\}$", body, re.M).group(1)
+    return gh_expressions.STRIPPED.fullmatch(re.search(r"^    if: (.*)$", body, re.M).group(1)).group(1)
 
 
 class CheapGateTests(unittest.TestCase):
@@ -215,7 +216,7 @@ class CheapGateTests(unittest.TestCase):
     def test_cmux_next_release_compiles_wait_for_cargo(self):
         text = self.read("cmux-next.yml")
         # The Release compile and the compile verdict wait for the cargo tier (#58899). The two placement jobs start
-        # beside it (#56955, merged after #58899; Leo: "is this literally preventing shit from compiling and building
+        # beside it (#56955, merged after #58899; Leo: "is this literally preventing stuff from compiling and building
         # so we can find true reds or not"): they place the PR compile, which then reds beside the cargo tier.
         for job in ("macos-placement", "app-compile-placement"):
             with self.subTest(job=job):

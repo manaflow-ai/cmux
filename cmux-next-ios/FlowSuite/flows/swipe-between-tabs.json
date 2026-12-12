@@ -1,0 +1,39 @@
+{
+  "id": "swipe-between-tabs",
+  "title": "A sideways swipe on a workspace's page moves to the tab beside it, as a paging scroll view turns its pages: the page follows the finger, a fling or a release past half way turns it, a short drag springs back, past the first and the last tab it rubber-bands (never onto New Tab), across a pane's end to the next pane; the strip's selected chip and title follow through the strip's own landing; the terminal's key row scrolls without paging, a web page keeps its drags and pages from its bottom row, the left edge still goes back, the keyboard stays through a spring-back and goes down on a switch; the address bar pages too; the switch off pages nothing (light and dark)",
+  "source": [
+    "aziz:2026-12-05-swipe-between-tabs"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/WorkspaceContentPagingTests"
+  ],
+  "ui": [
+    "ContentPagingUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/ContentPaging.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/Logic/StripPaging.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/ContentPagingGesture.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/ChromeState.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/PagedTabStrip.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Toolbar.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/API/TabsDataSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+ContentPaging.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/NavigationPopExclusion.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/BrowserTab.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "cmux-next-ios/UITests/ContentPagingUITests.swift"
+  ],
+  "swift": [
+    {
+      "package": "Packages/iOS/CmuxTabsKit",
+      "filter": "ContentPagingTests"
+    },
+    {
+      "package": "Packages/iOS/CmuxTabsKit",
+      "filter": "StripPagingTests"
+    }
+  ]
+}

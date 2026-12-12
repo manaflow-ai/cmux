@@ -13,6 +13,7 @@ import { ImageViewerContext } from "./imageViewerContext";
 import { FailedSendsContext } from "./promptDeliveryModel";
 import { TranscriptReadOnly } from "./readOnly";
 import { RenderPages } from "./renderCall";
+import { RenderActionContext } from "./renderFrame";
 import { RunInBackgroundContext } from "./runInBackground";
 import { TurnActionsContext, type TurnActions } from "./turnActions";
 import { ChatAccountsContext } from "../chatAccounts";
@@ -45,6 +46,7 @@ export function GuestActionsBoundary({ children }: { children: ReactNode }) {
     [ArtifactContext.Provider, undefined],
     [ImageViewerContext.Provider, undefined],
     [RenderPages.Provider, undefined],
+    [RenderActionContext.Provider, {}],
     [RunInBackgroundContext.Provider, undefined],
     [BackgroundTaskOutputContext.Provider, undefined],
     [FailedSendsContext.Provider, undefined],

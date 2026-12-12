@@ -24,7 +24,8 @@ public struct TerminalDemoRoot: View {
                 accent: "blue")), keep: false)
         }
         let session: any TerminalSession = TerminalHostGridDemoSession.requestedSpec
-            .flatMap(TerminalHostGridDemoSession.init(spec:)) ?? MockTerminalSession(macResize: Self.macResize)
+            .flatMap(TerminalHostGridDemoSession.init(spec:)) ?? MockTerminalSession(macResize: Self.macResize,
+                                                                           rowCodes: CommandLine.arguments.contains("-CmuxMobileTerminalDemoRowCodes"))
         let model = TerminalModel(session: session, artifactSource: MockArtifactSource(), title: "zsh — cmux-next")
         _model = State(initialValue: model)
         _host = State(initialValue: TerminalTabHost(model: model))
@@ -152,13 +153,66 @@ final class TerminalDemoDriver {
         if selected.contains("kbinterrupt") { await keyboardInterrupt() }
         if selected.contains("kbtui") { await keyboardOverTUI() }
         if selected.contains("kbclaude") { await keyboardOverTUI(command: "claude") }
+        // The same with the agent's transcript streaming under its header (Aziz, 2026-12-04).
+        if selected.contains("kbclaudestream") { await keyboardOverTUI(command: "claude --stream") }
+        // Claude Code as it really draws: no fixed header, the whole screen
+        // scrolls and is redrawn for each line (Aziz, 2026-12-04 19:4x).
+        if selected.contains("kbclaudereal") { await keyboardOverTUI(command: "claude --real") }
+        if selected.contains("kbclauderealstream") { await keyboardOverTUI(command: "claude --real --stream") }
         if selected.contains("kbshell") { await keyboardOverShell() }
+        if selected.contains("findlower") { await findThenLowerKeyboard() }
         if selected.contains("historyfling") { await historyFling() }
+        if selected.contains("photos") { await photoLibrary(keyboard: false) }
+        if selected.contains("photoskb") { await photoLibrary(keyboard: true) }
         mark("end")
         if let log = model.controller?.presentLog, !log.isEmpty,
            let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
             try? log.joined(separator: "\n").write(to: documents.appendingPathComponent("present-log.txt"), atomically: true, encoding: .utf8)
         }
+    }
+
+    /// Find in the composer's place: opened with the keyboard up, a query typed, the keyboard
+    /// lowered and raised under it, stepped, closed; then opened with the keyboard down
+    /// (Aziz, 2026-12-04: "while find is on it replaces the composer bar until it's away").
+    private func findThenLowerKeyboard() async {
+        mark("find kb show")
+        model.controller?.focusTerminal()
+        await wait(1.5)
+        mark("find show")
+        model.showFind()
+        await wait(1.5)
+        for character in "Checking" {
+            model.findQuery.append(character)
+            model.controller?.findQueryChanged(model.findQuery)
+            await wait(0.08)
+        }
+        await wait(1)
+        mark("find lower")
+        model.toggleKeyboard()
+        await wait(2)
+        mark("find step")
+        model.findStep(forward: true)
+        await wait(0.8)
+        model.findStep(forward: true)
+        await wait(1)
+        mark("find raise")
+        model.toggleKeyboard()
+        await wait(2)
+        mark("find hide")
+        model.hideFind()
+        await wait(2)
+        mark("find kb down")
+        model.toggleKeyboard()
+        await wait(1.5)
+        mark("find show, keyboard down")
+        model.showFind()
+        await wait(2)
+        model.toggleKeyboard()
+        await wait(1.5)
+        mark("find hide 2")
+        model.hideFind()
+        await wait(1.5)
+        mark("state " + (model.controller?.debugState ?? "-"))
     }
 
     /// D1: keyboard hide and show over Codex's short document, 10 times each.
@@ -276,7 +330,14 @@ final class TerminalDemoDriver {
     /// instead of vim.
     /// `kbclaude` (opt-in): the same with the mock Claude Code screen (its
     /// header box on the first rows, the cursor in its input box at the
-    /// bottom), whose header stays pinned above the keyboard.
+    /// bottom).
+    /// `kbclaudestream` (opt-in): `kbclaude` with its transcript streaming.
+    /// `kbclaudereal` (opt-in): a screen drawn as Claude Code draws its own
+    /// (`claude --real`: no fixed header, everything scrolls);
+    /// `kbclauderealstream`: the same, redrawn for a new line every 120 ms.
+    /// A full-screen app gets the rows above the keyboard: each toggle is one
+    /// resize, and the done label's `redraw=` gives how long each redraw
+    /// took after the keyboard stopped (`TerminalModel.keyboardRedrawMs`).
     private func keyboardOverTUI(command: String? = nil) async {
         let program = command ?? (UserDefaults.standard.string(forKey: "CmuxMobileTerminalDemoTUI") == "htop" ? "htop" : "vim README.md")
         model.controller?.surface.sendText(program, pressReturn: true)
@@ -384,6 +445,11 @@ final class TerminalDemoDriver {
             model.composerText = "codex 14"
             model.send()
             await wait(2)
+        case "codes":
+            // Numbered rows ending in their row code (the continuity check).
+            model.composerText = "rowlines 200"
+            model.send()
+            await wait(3)
         default:
             await wait(1)
         }
@@ -414,7 +480,10 @@ final class TerminalDemoDriver {
             stepLog.append(label + ":")
             stepResizes = model.ptyResizesSent
         }
-        model.demoNote = label.hasPrefix("done.") ? label + ".steps=" + stepLog.joined(separator: ",") : label
+        // `redraw=` before `steps=`, which readers take to the label's end.
+        model.demoNote = label.hasPrefix("done.")
+            ? label + ".redraw=" + model.keyboardRedrawMs.map(String.init).joined(separator: ",") + ".steps=" + stepLog.joined(separator: ",")
+            : label
     }
 
     private func keyboardInterrupt() async {
@@ -498,6 +567,34 @@ final class TerminalDemoDriver {
         await wait(1.2)
         model.controller?.hideKeyboard()
         await wait(1.5)
+    }
+
+    /// `photos`, `photoskb` (opt-in): the composer's photo library opened and closed twice, as the attach menu's
+    /// Photo Library does (`showPhotoPicker`), with the keyboard down (`photos`) or up (`photoskb`); the first open
+    /// builds the lazy picker. PhotosPickerSlideUITests reads each sheet from the sheet trace. It goes around the menu:
+    /// in the simulator the attach menu ignores XCUITest's tap on its items, on the base as well
+    /// (PhotosPickerFirstTapUITests, T53).
+    private func photoLibrary(keyboard: Bool) async {
+        for open in ["first", "later"] {
+            if model.keyboardVisible != keyboard {
+                if keyboard { model.toggleKeyboard() } else { model.hideKeyboard() }
+                await wait(1.5)
+            }
+            if open == "first" {
+                // The composer has been on screen 10 s and more: the test reads the photo library count here,
+                // while the note still says so. The note changes in the same turn as the request below.
+                model.demoNote = "photos ready"
+                await wait(4)
+            }
+            mark("photo library \(open), keyboard \(keyboard ? "up" : "down")")
+            model.demoNote = "photos \(open)"
+            model.showPhotoPicker = true
+            // Held past the sheet's settling: a fresh simulator's first system picker can be slow to come up.
+            await wait(6)
+            model.showPhotoPicker = false
+            await wait(2)
+        }
+        model.demoNote = "photos done"
     }
 
     private func attachments() async {

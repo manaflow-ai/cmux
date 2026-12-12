@@ -6,5 +6,6 @@
   "author": "claude session for azooz2003-bit (drmswap)",
   "owner": "azooz2003-bit (moves the forwards when TabContentCache and BrowserTabService leave CmuxNextApp, Browser row of the destination map)",
   "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at ee448f25bd58680c9cc20929b5d097504be97659",
-  "expiry": "2027-03-02"
+  "expiry": "2027-03-02",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
 }

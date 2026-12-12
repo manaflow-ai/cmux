@@ -192,7 +192,7 @@ EPHEMERAL_LABEL = signing_runner_variables.EPHEMERAL_LABEL
 # nothing in manaflow-ai (Leo, 2026-11-21 00:14Z: "the ci must flow"), so the nightly's secret-holding Linux jobs
 # take it on every attempt. Admitted as a runs-on literal only: an ephemeral-only variable still holds only
 # blacksmith-* or ubuntu-* (signing_runner_variables.allowed_value), and a persistent runner or a mini never matches.
-JIT_EPHEMERAL_LABELS = frozenset({"cmux-gcp-nightly-jit-x64"})
+JIT_EPHEMERAL_LABELS = frozenset({"cmux-need-secret-nightly"})
 
 
 def ephemeral_literal(label: str | None) -> bool:
@@ -775,12 +775,18 @@ def step_level_fixture_failures(documents: dict[str, dict]) -> list[str]:
 
 
 def inline_keychain_fixture_failures(documents: dict[str, dict]) -> list[str]:
-    """INLINE_DEVELOPER_ID_KEYCHAINS (an exemption, guarded): a copy of the listed job under a new id."""
+    """INLINE_DEVELOPER_ID_KEYCHAINS (an exemption, guarded): a copy of the listed job under a new id, or, with the
+    list empty (#56767), a job that reads the certificate by bracket and runs `security import`, so the trait is
+    still checked."""
     problems = []
-    if not INLINE_DEVELOPER_ID_KEYCHAINS:
-        return problems
-    workflow, job_name = sorted(INLINE_DEVELOPER_ID_KEYCHAINS)[0]
-    base = workflow_jobs.copy_job(bracketed(documents[workflow]["jobs"][job_name]), {"environment": workflow_jobs.DROP})
+    if INLINE_DEVELOPER_ID_KEYCHAINS:
+        workflow, job_name = sorted(INLINE_DEVELOPER_ID_KEYCHAINS)[0]
+        base = workflow_jobs.copy_job(bracketed(documents[workflow]["jobs"][job_name]),
+                                      {"environment": workflow_jobs.DROP})
+    else:
+        workflow = "release.yml"
+        base = {"runs-on": "blacksmith-6vcpu-macos-26",
+                "steps": [{**CERTIFICATE_STEP, "run": 'security import "$RUNNER_TEMP/cert.p12" -k build.keychain'}]}
     fixture = with_job(documents, workflow, "inline-keychain-fixture", base)
     label = f"{workflow} inline-keychain-fixture"
     found = inline_keychain_classification(fixture)
@@ -1180,13 +1186,13 @@ def check_literal_selectors(failures: list[str]) -> None:
         "${{ vars.LINUX_RUNNER == 'blacksmith-16vcpu-ubuntu-2404' && 'glaeda-std-xcode-26.6' || 'blacksmith-32vcpu-ubuntu-2404' }}": None,
         "${{ vars.X == 'glaeda-std-xcode-26.6' && 'glaeda-std-xcode-26.6' || 'blacksmith-32vcpu-ubuntu-2404' }}": None,
         # The nightly's hosted switch, routed to the one-job JIT VM: dropped.
-        "${{ vars.X == 'ubuntu-24.04' && 'cmux-gcp-nightly-jit-x64' || 'glaeda-trusted-next-signing' }}":
+        "${{ vars.X == 'ubuntu-24.04' && 'cmux-need-secret-nightly' || 'glaeda-trusted-next-signing' }}":
             "${{ 'glaeda-trusted-next-signing' }}",
         # A JIT label behind a persistent runner's name, or a persistent label behind an ephemeral one: kept.
-        "${{ vars.X == 'glaeda-std-xcode-26.6' && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-32vcpu-ubuntu-2404' }}": None,
+        "${{ vars.X == 'glaeda-std-xcode-26.6' && 'cmux-need-secret-nightly' || 'blacksmith-32vcpu-ubuntu-2404' }}": None,
         "${{ vars.X == 'ubuntu-24.04' && 'glaeda-std-xcode-26.6' || 'blacksmith-32vcpu-ubuntu-2404' }}": None,
-        # Any other cmux-gcp label (outside JIT_EPHEMERAL_LABELS) is not admitted as ephemeral.
-        "${{ vars.X == 'cmux-gcp-nightly-x64' && 'cmux-gcp-nightly-x64' || 'blacksmith-32vcpu-ubuntu-2404' }}": None,
+        # Any other cmux-need label (outside JIT_EPHEMERAL_LABELS) is not admitted as ephemeral.
+        "${{ vars.X == 'cmux-need-xl' && 'cmux-need-xl' || 'blacksmith-32vcpu-ubuntu-2404' }}": None,
     }
     for runs_on, expected in cases.items():
         if strip_literal_selectors(runs_on) != (runs_on if expected is None else expected):

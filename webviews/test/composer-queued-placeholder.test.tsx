@@ -179,7 +179,7 @@ test("Return steers a steering agent's running turn", async () => {
 });
 
 /** Types `text` and clicks the composer's send control; returns each send's steer flag and the
- * send-like controls drawn (Leo 2026-10-31: "THE F***ING TWO SEND BUTTONS"). */
+ * send-like controls drawn (Leo 2026-10-31: "The two send buttons"). */
 async function click(
   snapshot: AcpmuxSnapshot,
   text = "Use the cache",
@@ -518,7 +518,7 @@ test("a Return the input method passed on as a new paragraph sends, never adds a
   });
 });
 
-// Leo, 2026-10-29: "the fucking rendering is stupid as hell": a running composer drawn with an idle
+// Leo, 2026-10-29: "the rendering is really stupid": a running composer drawn with an idle
 // one over it, at another width. The page draws
 // exactly one composer: the same form and field through running↔idle and a pane resize, never a
 // kept copy beside it.

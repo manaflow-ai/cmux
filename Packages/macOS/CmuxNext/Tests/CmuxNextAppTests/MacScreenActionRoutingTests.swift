@@ -73,7 +73,13 @@ struct MacScreenActionRoutingTests {
             invocation.viaControlSocket = true
             #expect(registry.perform("macScreen.open", invocation: invocation))
             let key = try #require(opened.items.last)
-            return try #require(pages.tab(key)?.pane?.model.hub).resumeScope
+            let hub = try #require(pages.tab(key)?.pane?.model.hub)
+            // An automation start asks the hub at once, shown or not (#45227): the scope it asked for is the request's
+            // (refused here: this test has no signed-in hub); one still waiting at Connect keeps none.
+            switch hub.phase {
+            case let .requesting(scope), let .refused(_, requested: scope): return scope
+            default: return hub.resumeScope
+            }
         }
         #expect(try run(nil) == nil, "default off: the tab waits at Connect")
         #expect(try run(.bool(false)) == nil)
@@ -161,7 +167,11 @@ struct MacScreenActionRoutingTests {
         // A `cmux device list` row id names the machine (2026-11-23: a Linux desktop's `--device peer:NAME` named no device).
         let linux = [HubDevice(id: third, name: "desk-1", online: true)]
         #expect(try MacScreenActions.deviceID(named: "peer:desk-1", among: linux) == third)
-        // A non-person invocation opens the tab at Connect: it asks for no scope.
+        // A CLI open of one of the person's own devices (one the hub lists) asks for View Only at once (#45227), and a
+        // CLI open of a device the hub does not list waits at Connect: it asks for no scope.
+        #expect(pages.pendingScopes == [device: .view])
+        pages.pendingScopes = [:]
+        _ = try MacScreenActions.record(ActionInvocation(arguments: ["device": .string(third)], origin: .cli), pages: pages, devices: devices)
         #expect(pages.pendingScopes.isEmpty)
     }
 
@@ -315,7 +325,7 @@ struct MacScreenActionRoutingTests {
         #expect(services.pages.tabIDs(in: pane.paneKey).count == before.count + 1)
     }
 
-    /// cmd+shift+s, File > Screen Sharing, the + chevron and the palette run `macScreen.open` as a person: with Home as
+    /// cmd+shift+s and the palette (its only rows since 2026-12-07) run `macScreen.open` as a person: with Home as
     /// the window's top page the tab opened under Home, selected but never drawn (feature-flows walk 11-27 04:04Z read
     /// Home's transcript and composer, no macScreen.home). The open now leaves the top page, as the sidebar's does.
     @Test func aPersonsOpenLeavesHomeSoTheTabShows() throws {

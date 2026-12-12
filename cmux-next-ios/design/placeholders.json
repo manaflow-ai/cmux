@@ -41,7 +41,7 @@
     },
     {
       "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RecoveryGalleryRoot.swift",
-      "text": "CmuxSpinner(label: Text(\"Connecting to your Mac…\")).frame(height: 120)",
+      "text": "CmuxSpinner(label: Text(\"Connecting to your Mac…\"), role: .connecting).frame(height: 120)",
       "reason": "design gallery"
     },
     {
@@ -95,11 +95,6 @@
       "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
     },
     {
-      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileChief/ConversationsHome.swift",
-      "text": "loadingNote(String(localized: \"Loading conversations…\"), identifier: \"home.note.loading\")",
-      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
-    },
-    {
       "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedScreen.swift",
       "text": "Text(\"Connecting to your Mac…\")",
       "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
@@ -116,7 +111,7 @@
     },
     {
       "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/TerminalSizingPages.swift",
-      "text": "CmuxSpinner(label: Text(\"Loading Macs…\"))",
+      "text": "Text(\"Loading Macs…\").foregroundStyle(theme.colors.label2)",
       "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
     },
     {
@@ -126,7 +121,7 @@
     },
     {
       "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/CloudChatsScreen.swift",
-      "text": "CmuxSpinner(label: Text(\"Connecting to \\(machine) through \\(mac)…\"))",
+      "text": "CmuxSpinner(label: Text(\"Connecting to \\(machine) through \\(mac)…\"), role: .connecting)",
       "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
     },
     {
@@ -135,23 +130,13 @@
       "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
     },
     {
-      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalScreen.swift",
-      "text": "TerminalConnectingView(lastFrame: model.coldFrame, showsPlaceholder: !model.connectionState.keepsWarmFrame)",
-      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
+      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalConnectingView.swift",
+      "text": "TerminalConnectingView(topInset: layout.topInset, lastFrame: model.coldFrame,",
+      "reason": "the terminal page's cover, the same view and rules the 2026-11-22 page drew as an overlay (TerminalTabPage, TerminalScreen; exempt there), moved under the key row and composer (TerminalPageCover, #74240): the page's last frame is last-known state; the skeleton for a terminal never opened here keeps the pre-bounds exemption until its bound comes back with the later work"
     },
     {
       "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalTabPage.swift",
-      "text": "TerminalConnectingView(topInset: insets.top, lastFrame: model.coldFrame, showsPlaceholder: false)",
-      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
-    },
-    {
-      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalTabPage.swift",
-      "text": "TerminalConnectingView(topInset: insets.top, lastFrame: model.coldFrame)",
-      "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
-    },
-    {
-      "file": "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalTabPage.swift",
-      "text": "TerminalConnectingView(topInset: insets.top, lastFrame: model.snapshot)",
+      "text": "TerminalConnectingView(topInset: insets.top, lastFrame: model.snapshot,",
       "reason": "the 2026-11-22 app, from before placeholder bounds (iOS time travel to bfc6831e); the replay of later work brings its bounds back"
     },
     {

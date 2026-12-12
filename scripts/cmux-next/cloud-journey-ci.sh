@@ -144,7 +144,12 @@ run() { # label, extra args...
   # The credentialed staging job supplies a Linux cmux-tui so the link path is exercised.
   # Keep the existing sync skip for app-less jobs, and let the caller select the model used
   # by the guest chat (the staging smoke uses the local model stub, never a real credential).
-  if [ -n "${CMUX_PATH:-}" ]; then args+=(--cmux "$CMUX_PATH"); else args+=(--skip sync); fi
+  # JOURNEY_SKIP (comma list, cloud-journey.ts --skip): cells the caller leaves out. One --skip: the journey reads the
+  # first, so the sync skip joins it. A deploy gate can pass keys: the clean-room walk is report-only there (no verdict
+  # reads it) yet takes minutes of each journey; the scheduled journeys still walk it.
+  local skip="${JOURNEY_SKIP:-}"
+  if [ -n "${CMUX_PATH:-}" ]; then args+=(--cmux "$CMUX_PATH"); else skip="sync${skip:+,$skip}"; fi
+  if [ -n "$skip" ]; then args+=(--skip "$skip"); fi
   if [ -n "${JOURNEY_MODEL:-}" ]; then args+=(--model "$JOURNEY_MODEL"); fi
   # cmux-autocloud (RFD 0139) chats over the carrier after the journey's own dial; needs --cmux.
   if [ -n "${AUTOCLOUD_TUI_PATH:-}" ] && [ -n "${CMUX_PATH:-}" ]; then args+=(--autocloud-tui "$AUTOCLOUD_TUI_PATH"); fi
@@ -201,6 +206,21 @@ run() { # label, extra args...
     elif [ "$rc" != 0 ]; then echo "::warning title=Cloud journey::compare failed (exit $rc); not rolling back"; fi
   fi
 }
+# Production in the cmux-next-cloud-journey environment (cmux-vm.yml journey-production): the production probe account's
+# sweep (cloud-test-sweep.ts, the same run cloud-prod-test-sweep.yml dispatches: machines paused or idle past 6 h)
+# before the first run, the way the HQ app-chat probe sweeps before its first row. Run 48857611300 (2026-12-11) went
+# red on both attempts at the capacity preflight, quota_machines held 80/80 with 0 leaving soon: Cloud chat leases
+# left on the account, which only that manual workflow deletes. A sweep that fails is a warning, never the journey's
+# red; it is bounded so a hung sweep cannot eat the journey's time.
+if [ "$TARGET" = prod ] && [ "${CMUX_SWEEP_ENVIRONMENT:-}" = cmux-next-cloud-journey ]; then
+  sweep_bound=()
+  if command -v timeout >/dev/null 2>&1; then sweep_bound=(timeout --signal=TERM --kill-after=15 "${JOURNEY_SWEEP_TIMEOUT_S:-180}"); fi
+  if ${sweep_bound[@]+"${sweep_bound[@]}"} bun "$here/cloud-test-sweep.ts" --backend prod --production-probe-account --min-age-hours 6 --out "$out/sweep"; then
+    { printf '### probe account sweep (before the journey)\n\n'; cat "$out/sweep/summary.md" 2>/dev/null || echo "(no summary written)"; echo; } >> "$summary"
+  else
+    echo "::warning title=Cloud journey sweep::the production probe account's sweep failed (exit $?); the journey runs anyway, and its capacity preflight says what is held"
+  fi
+fi
 run test-team
 if [ -n "${PRODUCT_TEAM:-}" ]; then
   run product-team --team "$PRODUCT_TEAM"

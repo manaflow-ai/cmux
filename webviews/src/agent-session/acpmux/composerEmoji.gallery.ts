@@ -1,5 +1,5 @@
 // l10n-allow-file: gallery fixtures (sample prompts), not shipped UI.
-// Emoji by shortcode in the prompt (Leo, 2026-11-03: "yo wtf i want this kind of feature in
+// Emoji by shortcode in the prompt (Leo, 2026-11-03: "yo i want this kind of feature in
 // cmux-next too", of Claude desktop's `:` popover). `:` and two letters at a word start list emoji
 // whose GitHub shortcode matches; a text emoticon lists its face. The first row is always
 // highlighted and Return or Tab writes it (Leo, 2026-11-20: "i click enter and it should do it");

@@ -10,6 +10,7 @@
 #
 # Usage: finish-stapled-app-dmgs.sh <handoff-file>...
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 [ "$#" -ge 1 ] || { echo "usage: finish-stapled-app-dmgs.sh <handoff-file>..." >&2; exit 2; }
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 XCRUN_TOOL="${CMUX_XCRUN_TOOL:-xcrun}"
@@ -25,6 +26,8 @@ for tool in ASC_API_KEY_ID ASC_API_ISSUER_ID ASC_API_KEY_P8_BASE64; do
 done
 # shellcheck source=lib/notary-auth.sh
 source "$ROOT_DIR/scripts/ci/lib/notary-auth.sh"
+# shellcheck source=lib/staple-retry.sh
+source "$ROOT_DIR/scripts/ci/lib/staple-retry.sh"
 TMP_DIR="$(mktemp -d)"
 MOUNT_DIR=""
 pids=()
@@ -112,7 +115,7 @@ for handoff in "${handoffs[@]}"; do
     echo "The stapled-app DMG changed after its submission: $dmg" >&2
     exit 1
   fi
-  "$XCRUN_TOOL" stapler staple "$dmg"
+  staple_with_retry "$XCRUN_TOOL" "$dmg"
   "$XCRUN_TOOL" stapler validate "$dmg"
   MOUNT_DIR="$(mktemp -d "$TMP_DIR/mount.XXXXXX")"
   "$HDIUTIL_TOOL" attach "$dmg" -nobrowse -readonly -mountpoint "$MOUNT_DIR"
@@ -131,6 +134,7 @@ for handoff in "${handoffs[@]}"; do
   rmdir "$MOUNT_DIR" 2>/dev/null || true
   MOUNT_DIR=""
   /bin/mv -f "$dmg" "$release"
-  cp "$release" "$immutable"
+  # Independent copy-on-write files on APFS, ordinary copies on other volumes.
+  cp -c "$release" "$immutable" 2>/dev/null || cp "$release" "$immutable"
   echo "Finished the DMG around the stapled app: $release"
 done

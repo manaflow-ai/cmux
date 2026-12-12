@@ -61,6 +61,9 @@ public final class IPhoneHostService {
         var accessToken: @Sendable (_ forceRefresh: Bool) async throws -> String
         /// The app's own cmux-tui daemon socket.
         var daemonSocket: @MainActor () async throws -> String
+        /// The daemon before its first connection (a cold launch): the socket hostd starts on at once, and what
+        /// phones hear meanwhile (``IPhoneHostDaemonColdStart``). Read in Observation: it follows the daemon.
+        var daemonColdStart: @MainActor () -> IPhoneHostDaemonColdStart = { IPhoneHostDaemonColdStart() }
         /// The app's acpmux WebSocket, starting acpmux when needed.
         var acpmux: @Sendable () async -> (url: URL, token: String)?
         /// Folders the phone may preview files from (the chat roots).
@@ -80,6 +83,10 @@ public final class IPhoneHostService {
         var browserHosts: (any MobileHostBrowserHosting)?
         /// The app's simulator surface sources for the phone's streamed phone tabs; nil when it cannot stream simulators.
         var surfaceHosts: (any MobileHostSurfaceHosting)?
+        /// Reads a Mac browser tab's cookies and site storage for Open on iPhone; nil when this build cannot.
+        var siteData: (@Sendable (MobileHostSiteDataRequest) async throws -> MobileHostSiteData)?
+        /// Starting cmux from a phone: the standby folder and the login item (``IPhoneHostStandby``).
+        var standby = IPhoneHostStandby.Setup()
         var cloudLinks: @Sendable () async -> MobileHostCloudLinks = { MobileHostCloudLinks() }
         /// Test-only (DEBUG): phones this tagged test instance trusts without the prompt.
         var pairingSeed: IPhonePairingSeed?
@@ -102,34 +109,7 @@ public final class IPhoneHostService {
     }
 
     /// Where this app's Chief owner listens (``Dependencies/chief``).
-    public struct ChiefPlacement: Equatable, Sendable {
-        /// `ChiefHome.session` of the app's Chief home.
-        public var session: String
-        /// The owner's socket, once the app is connected to it.
-        public var socket: String?
-
-        public init(session: String, socket: String?) {
-            self.session = session
-            self.socket = socket
-        }
-    }
-
-    /// hostd's launch for `account`: the app's daemon, chat roots, agent tab host and its own Chief.
-    static func launch(_ dependencies: Dependencies, executable: URL, account: Account, deviceID: String,
-                       deviceName: String, daemonSocket: String, chief: ChiefPlacement?) -> MobileHostLaunch {
-        var launch = MobileHostLaunch(
-            executable: executable, baseURL: dependencies.baseURL, teamID: account.teamID, userID: account.userID,
-            deviceID: deviceID, deviceName: deviceName, daemonSocket: daemonSocket,
-            stateDirectory: dependencies.stateDirectory, fileRoots: dependencies.fileRoots(),
-            stackProjectID: dependencies.stackProjectID, agentTabHost: dependencies.agentTabHost())
-        launch.browserHosts = dependencies.browserHosts != nil
-        launch.surfaceHosts = dependencies.surfaceHosts != nil
-        launch.simulatorSurfaces = dependencies.surfaceHosts?.streamsSimulators ?? false
-        launch.chiefSession = chief?.session
-        launch.chiefSocket = chief?.socket
-        launch.buildSpace = dependencies.buildSpace.space
-        return launch
-    }
+    public typealias ChiefPlacement = MobileHostChiefPlacement
 
     /// `mobile.allowIPhoneConnections`, as the settings file has it.
     private(set) var allowed = false
@@ -150,11 +130,8 @@ public final class IPhoneHostService {
     private(set) var state = MobileHostState()
     /// The account's phones on the mobile service (Settings > Mobile's list with Remove).
     private(set) var knownPhones: [MobileHostKnownPhone] = []
-    /// Which phones may hold an acpmux credential is known: ``knownPhones`` is the signed-in
-    /// account's list, read since it signed in, or iPhone connections are off (none may).
-    @ObservationIgnored private(set) var phonesKnown = false
     /// The setting has been read once (``allowed`` false before that is not "off").
-    @ObservationIgnored private var allowedRead = false
+    @ObservationIgnored private(set) var allowedRead = false
     /// Why the last list read or removal failed, shown under the list; nil when it worked.
     private(set) var phonesError: String?
     /// The phones the signed-in user allowed on this Mac (cmux-next-ios verify/phone-approvals.md).
@@ -185,7 +162,14 @@ public final class IPhoneHostService {
     @ObservationIgnored private var listing: Task<Void, Never>?
     @ObservationIgnored let supervisor = MobileHostSupervisor()
     /// Pairing requests waiting for the person, and the anti-flood state (Settings > Mobile lists them).
-    internal(set) var prompts = MobileHostPairPrompts()
+    /// hostd hears every change of the waiting set (`pair_asking`): only those phones say "Approve
+    /// this iPhone"; a phone this app lets in by itself (its list still loading, the dev auto-approve,
+    /// Approve Phone Requests Automatically) is only held, so it never asks its person for nothing.
+    internal(set) var prompts = MobileHostPairPrompts() {
+        didSet {
+            if prompts.pending != oldValue.pending { supervisor.setPairAsking(prompts.pending) }
+        }
+    }
     /// Pair requests that came before the paired list was in, answered once it is (``MobileHostHeldPairRequests``).
     @ObservationIgnored var heldPairRequests = MobileHostHeldPairRequests()
     /// The open "Allow … to connect?" dialog: its dialog id and the request it shows.
@@ -206,15 +190,19 @@ public final class IPhoneHostService {
     /// This Mac's theme and wallpaper for the phones (`followAppearance(of:)`).
     @ObservationIgnored var followingAppearance: Task<Void, Never>?
     @ObservationIgnored private var pairingWatch: Task<Void, Never>?
-    /// App-lifetime wake observer; released on stop or deinit.
-    @ObservationIgnored private var wakeObserver: MainActorObservation?
+    /// App-lifetime sleep and wake observers (``IPhoneHostOffline/observePower(_:_:)``); released on stop or deinit.
+    @ObservationIgnored private var powerObservers: [MainActorObservation] = []
     /// The one reconcile in flight; each waits for the previous one.
     @ObservationIgnored private var applying: Task<Void, Never>?
     @ObservationIgnored private var watching: Task<Void, Never>?
     @ObservationIgnored private var following: Task<Void, Never>?
     @ObservationIgnored private var followingAccount: Task<Void, Never>?
+    /// Follows the person's site-data hand-off and folder access switches; cancelled when the app stops.
+    @ObservationIgnored var followingSwitches: Task<Void, Never>?
+    /// Starting cmux from a phone and the phone-link keep-awake (`mobile.startFromPhone`, `phone.keepAwakeWhileConnected`).
+    let standby = IPhoneHostStandby()
     /// The user and team hostd runs for now (the toggle on); a name or email change does not restart it.
-    @ObservationIgnored private var running: String?
+    @ObservationIgnored var running: String?
     /// Counts the starts ``reconcile()`` makes: a start lets the Mac sleep only while no newer one has
     /// begun since. The account key alone cannot tell (off and on again, or A to B to A, gives the
     /// same key back), so an older start that finishes late would end the hold a newer one set
@@ -225,6 +213,13 @@ public final class IPhoneHostService {
     /// The last start stopped without serving (blocked socket, build space, Keychain wait): no hold until the next start.
     @ObservationIgnored var hostIdle = false
     @ObservationIgnored var followingAutoApprove: Task<Void, Never>?
+    /// Follows the daemon's cold start for hostd (``followDaemonColdStart()``); cancelled when the app stops.
+    @ObservationIgnored var followingDaemon: Task<Void, Never>?
+    /// The socket hostd started on before the daemon answered (``IPhoneHostDaemonColdStart/socket``), checked
+    /// once it does; nil when hostd started on the connected daemon's own.
+    @ObservationIgnored var hostSocket: String?
+    /// Counts the reads of the daemon's state sent to hostd (``sendDaemonReadiness()``).
+    @ObservationIgnored var daemonReadinessSerial: UInt64 = 0
     /// The next try at this Mac's identity key after the Keychain refused the read, and how many
     /// were refused in a row (``MobileHostMacIdentityStore/loadOrCreate(fileStoreOnRefusal:)``).
     @ObservationIgnored private var identityRetry: Task<Void, Never>?
@@ -255,11 +250,11 @@ public final class IPhoneHostService {
     #else
     static let mayUseFileStoreOnRefusal = false
     #endif
-    @ObservationIgnored private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.iphone")
+    @ObservationIgnored let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.iphone")
 
     /// A host that runs nothing until it is wired and an account with the setting on arrives.
-    /// `appearance`: the scope whose theme and wallpaper the phones get (the app's; ask-87d30da8e5).
-    public init(loginKeychain: LoginKeychain, pairedStore: MobileHostPairedStore? = nil, appearance: ThemeScope? = nil) {
+    /// `appearance`: the scope whose theme and wallpaper the phones get (the app's; ask-87d30da8e5); `workspace`: where the Mac's sleep and wake are posted.
+    public init(loginKeychain: LoginKeychain, pairedStore: MobileHostPairedStore? = nil, appearance: ThemeScope? = nil, workspace: NotificationCenter = NSWorkspace.shared.notificationCenter) {
         self.loginKeychain = loginKeychain
         let pairedStore = pairedStore ?? MobileHostPairedStore(loginKeychain: loginKeychain)
         self.pairedStore = pairedStore
@@ -272,11 +267,11 @@ public final class IPhoneHostService {
                 answerHeldPairRequests()
             }
         }
-        wakeObserver = MainActorObservation(NSWorkspace.didWakeNotification, center: NSWorkspace.shared.notificationCenter) { [weak self] in
+        powerObservers = IPhoneHostOffline.observePower(workspace) { [weak self] asleep in
             guard let self, allowed, account != nil, !removed else { return }
             let supervisor = supervisor
-            // task-owner: one control-line write per wake; ends after the actor hop.
-            Task { await supervisor.networkChanged() }
+            // task-owner: one control line per sleep or wake; a sleep's answer waits at most MobileHostSupervisor.offlineWait.
+            Task { if asleep { await supervisor.goingOffline(.sleep) } else { await supervisor.networkChanged() } }
         }
         let states = supervisor.states
         // task-owner: lives as long as the app; follows the supervisor's state stream
@@ -297,6 +292,7 @@ public final class IPhoneHostService {
                     || next.sessionExposureAvailable != before.sessionExposureAvailable {
                     sessionExposureRevision &+= 1
                 }
+                if next.phones.isEmpty != before.phones.isEmpty { self.standby.phoneLinksChanged(linked: !next.phones.isEmpty) }
                 if next.phase == .removed, before.phase != .removed { self.recordRemoval() }
                 if next.phase == .deviceIDTaken, before.phase != .deviceIDTaken { self.renewDeviceID() }
                 // The list follows what hostd reports: online, and each phone that comes or goes.
@@ -338,12 +334,14 @@ public final class IPhoneHostService {
         listing?.cancel()
         guard allowed, account != nil, let dependencies else {
             knownPhones = []
-            // Connections turned off: no phone holds a credential and their records end. Before the
-            // setting or the account is read, which phones may is not known yet.
-            phonesKnown = allowedRead && !allowed && account != nil
+            // Connections turned off: no phone holds a credential and their records end
+            // (`pushListedPhones`).
             phonesError = nil
             return pushListedPhones()
         }
+        // Every paired phone's credential goes now, not after the list below: a failed or slow
+        // read must not leave a phone a stranger to acpmux (T45).
+        pushListedPhones()
         let directory = MobileHostDeviceDirectory(baseURL: dependencies.baseURL, buildSpace: dependencies.buildSpace)
         // task-owner: stored in `listing`; a newer read cancels it
         listing = Task { [weak self] in
@@ -351,7 +349,6 @@ public final class IPhoneHostService {
                 let phones = try await directory.phones(token: dependencies.accessToken(false))
                 guard !Task.isCancelled else { return }
                 self?.knownPhones = phones
-                self?.phonesKnown = true
                 self?.phonesError = nil
                 self?.pushListedPhones()
             } catch {
@@ -398,7 +395,6 @@ public final class IPhoneHostService {
             clearRemoval()
         }
         self.account = account
-        phonesKnown = false
         loadPaired(signedOut: signedOut)
         reconcile()
         refreshPhones()
@@ -497,7 +493,7 @@ public final class IPhoneHostService {
 
     /// hostd reported the removal: remember it (across relaunches) and forget the device id.
     private func recordRemoval() {
-        if let dependencies, let key = running, let owner = Self.owner(of: key),
+        if let dependencies, let key = running, let owner = IPhoneHostOffline.owner(of: key),
            let stopped = state.stoppedDevice, stopped.owner != owner {
             // An older account's hostd, still running after a switch, was removed: that account's id
             // goes (only that exact id), and this account's own start and keep-awake carry on.
@@ -508,7 +504,7 @@ public final class IPhoneHostService {
         }
         removed = true
         setKeepAwake(false)
-        guard let dependencies, let key = running, let owner = Self.owner(of: key) else { return }
+        guard let dependencies, let key = running, let owner = IPhoneHostOffline.owner(of: key) else { return }
         resolvedDevice = nil
         do {
             try MobileHostRemovalMarker(directory: dependencies.stateDirectory)
@@ -521,7 +517,7 @@ public final class IPhoneHostService {
     /// The service refused this account's device id (another account registered it, say an id an
     /// older build kept for whoever signed in first): forget it and start hostd with a new one.
     private func renewDeviceID() {
-        guard let dependencies, let key = running, let owner = Self.owner(of: key) else { return }
+        guard let dependencies, let key = running, let owner = IPhoneHostOffline.owner(of: key) else { return }
         // An older account's hostd, still running after a switch, was refused with this account's
         // token: that says nothing about this account's id. This account's own start follows.
         guard let refused = state.stoppedDevice, refused.owner == owner else { return }
@@ -545,11 +541,6 @@ public final class IPhoneHostService {
             self.running = nil
             self.reconcile()
         }
-    }
-
-    /// The account (Stack user id) of a running key (`<user> NUL <team>`).
-    static func owner(of key: String) -> String? {
-        key.split(separator: "\u{0}", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// The person allowed iPhone connections again after a removal (Settings > Mobile >
@@ -583,14 +574,19 @@ public final class IPhoneHostService {
         refreshPhones()
     }
 
+    /// The decided quit: phones hear that cmux is not open (bounded by ``MobileHostSupervisor/offlineWait``); ``stop()`` follows.
+    public func quitting() async { await supervisor.goingOffline(.quit) }
+
     /// App quit: hostd ends with the app (closing its stdin ends it too). Called only from
     /// `applicationWillTerminate`; the quit awaited the paired list's saves before it (``pairedSavesDrained()``).
     public func stop() {
-        wakeObserver = nil
+        powerObservers = []
         setKeepAwake(false)
         running = nil
         following?.cancel()
         followingAccount?.cancel()
+        followingSwitches?.cancel()
+        standby.stop()
         applying?.cancel()
         identityRetry?.cancel()
         pairingWatch?.cancel()
@@ -599,6 +595,7 @@ public final class IPhoneHostService {
         followingBrowserWorkspaceSource?.cancel()
         followingAppearance?.cancel()
         followingAutoApprove?.cancel()
+        followingDaemon?.cancel()
         approverSync?.stop()
         quietAttention()
         let supervisor = supervisor
@@ -656,8 +653,9 @@ public final class IPhoneHostService {
         }
     }
 
-    private func reconcile() {
+    func reconcile() {
         updateKeepAwake()
+        standby.apply()
         let want = allowed ? account : nil
         let key = want.map { "\($0.userID)\u{0}\($0.teamID)" }
         // A Keychain wait leaves `running` nil with a retry pending: turning connections off or
@@ -666,6 +664,7 @@ public final class IPhoneHostService {
         guard key != running || (key == nil && waitingOnIdentity) else { return }
         identityRetry?.cancel()
         identityRetry = nil
+        let farewell = IPhoneHostOffline.farewell(running: running, allowed: allowed, account: account) // said before hostd stops or is replaced
         running = key
         hostIdle = false
         updateKeepAwake()
@@ -680,6 +679,7 @@ public final class IPhoneHostService {
         // task-owner: stored in `applying`; each reconcile awaits the one before it
         applying = Task { [weak self, logger, loginKeychain] in
             await previous?.value
+            if let farewell { await supervisor.goingOffline(farewell) }
             guard let want, let dependencies else {
                 await supervisor.stop(phase: .off)
                 if allowed, self?.account == nil { await supervisor.show(.unavailable(IPhoneHostStrings.signedOut)) }
@@ -696,9 +696,13 @@ public final class IPhoneHostService {
                 await supervisor.stop(phase: .removed)
                 return
             }
-            let socket: String
+            var socket: String
+            // A cold launch (T16): the daemon still starts or restores. hostd starts now on the socket the last
+            // launch used, and phones wait in it for the daemon (``IPhoneHostDaemonColdStart``), rather than
+            // this Mac staying offline to them until the daemon answers.
+            let early = dependencies.daemonColdStart().socket
             do {
-                socket = try await dependencies.daemonSocket()
+                if let early { socket = early } else { socket = try await dependencies.daemonSocket() }
                 self?.daemonBackoff.reset()
             } catch let blocked as DaemonSocketBlocked {
                 // The organization turned cmux-tui's endpoint off: that does not pass by itself, so no
@@ -752,14 +756,20 @@ public final class IPhoneHostService {
                 self?.identityBackoff.reset()
                 let name = await dependencies.computerName()
                 let chief = await dependencies.chief?()
+                // What the daemon is now, before hostd's first line: a phone's first channel already waits for it.
+                // Connected meanwhile: hostd starts on the socket the daemon answered on.
+                let cold = dependencies.daemonColdStart()
+                if early != nil, cold.socket == nil, let connected = try? await dependencies.daemonSocket() { socket = connected }
                 guard !Task.isCancelled, self?.running == key else { return }
-                let launch = Self.launch(dependencies, executable: executable, account: want, deviceID: deviceID,
-                                         deviceName: name, daemonSocket: socket, chief: chief)
+                self?.hostSocket = cold.socket
+                await self?.sendDaemonReadiness()
+                let launch = MobileHostLaunch.iPhoneHost(dependencies, executable: executable, account: want, deviceID: deviceID,
+                                                         deviceName: name, daemonSocket: socket, chief: chief)
                 await supervisor.start(.init(
                     launch: launch, accessToken: dependencies.accessToken, acpmux: dependencies.acpmux,
                     log: dependencies.stateDirectory.appendingPathComponent("cmux-mobile-host.log", isDirectory: false),
                     browserHosts: dependencies.browserHosts, macIdentity: identity,
-                    surfaceHosts: dependencies.surfaceHosts, cloudLinks: dependencies.cloudLinks))
+                    surfaceHosts: dependencies.surfaceHosts, cloudLinks: dependencies.cloudLinks, siteData: dependencies.siteData))
             } catch let refusal as CMUXBuildSpaceError {
                 // Does not pass by itself (a rebuild with a tag does): no retry, as for a blocked daemon socket.
                 guard !Task.isCancelled, self?.running == key else { return }

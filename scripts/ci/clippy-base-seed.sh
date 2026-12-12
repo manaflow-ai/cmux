@@ -45,7 +45,7 @@ seed_cargo_home="${CMUX_CLIPPY_SEED_CARGO_HOME:-$repo/.build/clippy-seed-cargo-h
 
 # A box with several runner users (the Hetzner pool: runner, runner2..runner16, skills/infra/linux-runner-pool/pool.sh)
 # shares one /srv. The old step made the path with sudo and chowned it to the first slot's user, so every other slot
-# found it not writable and skipped the seed: job 141573963774 (hetzner-2-16, 2026-11-30) rebuilt all 231 units in
+# found it not writable and skipped the seed: job 141573963774 (a Linux host, 2026-11-30) rebuilt all 231 units in
 # 12 min 26 s. So the path is made (or, when an earlier run of this step left it owned by one runner user, re-made)
 # setgid and group-writable for the box's shared cache group (pool.sh adds every runner user to cmux-cache), with a
 # default ACL so files cargo writes later stay group-writable whatever the umask. A path some other owner made (the
@@ -122,7 +122,7 @@ restore() {
   # The writer is a Linux X64 runner; a fleet step has no RUNNER_OS or RUNNER_ARCH.
   export CI_CACHE_R2_NAMESPACE="${CI_CACHE_R2_NAMESPACE:-Linux-X64}"
   inputs="$(seed_inputs)" || { echo "clippy base seed: miss (no key: $?)"; return 0; }
-  # The overlay holds a whole workspace delta (11-13 GB). It was never removed: ovh-2's runner2 tmp held two,
+  # The overlay holds a whole workspace delta (11-13 GB). It was never removed: one Linux host's runner2 tmp held two,
   # 24 GB together, while the host sat at 91-100% full (2026-11-30). It goes on every exit now, a killed run's
   # included (TERM, INT, HUP exit through the EXIT trap); one a SIGKILL left behind is swept by age on the next restore.
   mkdir -p "$target"
@@ -141,10 +141,15 @@ restore() {
   # It reads the names with a default and is cleared once the overlay is removed below.
   trap '[[ -z "${overlay:-}" ]] || rm -rf -- "$overlay" "$overlay.stamp" "$overlay.stamp.list"' EXIT
   trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
-  bash "$here/r2-cache.sh" restore "$target" "cmux-tui-clippy-seed-deps-v2-$inputs" "cmux-tui-clippy-seed-deps-v2-" \
-    || echo "clippy base seed: dependency entry not restored"
-  bash "$here/r2-cache.sh" restore "$overlay" "cmux-tui-clippy-seed-ws-v2-$inputs-" "cmux-tui-clippy-seed-ws-v2-$inputs-" "cmux-tui-clippy-seed-ws-v2-" \
-    || echo "clippy base seed: workspace delta not restored"
+  # Each archive has its own destination. Wait for both before applying the overlay.
+  # Keep these as direct children so r2-cache can detect if this restore was killed.
+  local deps_pid overlay_pid
+  GITHUB_OUTPUT= bash "$here/r2-cache.sh" restore "$target" "cmux-tui-clippy-seed-deps-v2-$inputs" "cmux-tui-clippy-seed-deps-v2-" &
+  deps_pid=$!
+  GITHUB_OUTPUT= bash "$here/r2-cache.sh" restore "$overlay" "cmux-tui-clippy-seed-ws-v2-$inputs-" "cmux-tui-clippy-seed-ws-v2-$inputs-" "cmux-tui-clippy-seed-ws-v2-" &
+  overlay_pid=$!
+  wait "$deps_pid" || echo "clippy base seed: dependency entry not restored"
+  wait "$overlay_pid" || echo "clippy base seed: workspace delta not restored"
   # x86_64-unknown-linux-gnu as the clippy job's warm target: libghostty-vt is built for baseline x86-64 (CMUX_GHOSTTY_VT_ZIG_CPU).
   local delta=""
   if [[ -n "$(find "$overlay" -mindepth 1 -print -quit 2>/dev/null)" ]] \

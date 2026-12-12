@@ -37,8 +37,8 @@ payload() { # COMMITTED_AT OUT
 payload 100 "$TMP/p1"
 python3 "$PTR" sign --payload "$TMP/p1" --key "$TMP/a.pem" --keys "$TMP/keys-a.json" --out "$TMP/ptr1.json"
 out=$(python3 "$PTR" verify --pointer "$TMP/ptr1.json" --keys "$TMP/keys-a.json" --channel every-merge)
-python3 -c 'import json,sys; v=json.loads(sys.argv[1]); assert v["abi"]==3 and v["committed_at"]==100 and v["size"]==42, v' "$out" \
-  || fail "the verified payload lost a field"
+python3 -c 'import json,sys; v=json.loads(sys.argv[1]); assert v["abi"]==3 and v["committed_at"]==100 and v["size"]==42 and v["expires_at"]==v["published_at"]+30*86400, v' "$out" \
+  || fail "the verified payload lost a field or default expires_at"
 
 # The signer must be listed: an unlisted key never signs a pointer the app would refuse.
 python3 "$PTR" sign --payload "$TMP/p1" --key "$TMP/b.pem" --keys "$TMP/keys-a.json" --out "$TMP/x.json" 2>/dev/null \

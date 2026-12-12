@@ -1,5 +1,6 @@
 // Only the launcher: CmuxNextDaemon has a JSONValue of its own, and this file speaks the page's.
 import class CmuxNextDaemon.BundledExecutable
+import CmuxNextCompat
 public import CmuxNextPages
 public import CmuxNextSettings
 import CmuxNextWakeups
@@ -78,7 +79,7 @@ public final class CustomizeChatPage: PageProvider {
         guard let cli = await cli() else {
             throw PageError(code: "cmux.page.unavailable", message: "no cmux CLI")
         }
-        let (status, stdout, stderr) = try await runCLI(cli, arguments)
+        let (status, stdout, stderr) = try await awaitConcurrently({ try await runCLI(cli, arguments) })
         return (try? JSONValue.parse(status == 0 ? stdout : stderr)) ?? .object([:])
     }
 }

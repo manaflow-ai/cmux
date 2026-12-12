@@ -34,6 +34,8 @@ extension CEFRuntime {
            router.browserTab(tab, keyEquivalent: event) == .handledByHost {
             return true
         }
+        // Paste and Match Style in a cmux page, when no shortcut the person bound to its key took it first.
+        if ChromiumPasteAndMatchStyleRoute().takesKey(event, in: event.window) { return true }
         guard !event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
               tab.keyRouter?.pageOwnsAllKeys(tab) != true else { return false }
         let store = extensionStores.readyStore(for: tab.profileID)

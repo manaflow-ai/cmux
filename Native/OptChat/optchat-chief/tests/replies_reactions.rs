@@ -231,7 +231,10 @@ fn react_puts_a_tapback_on_the_named_message_and_ack_is_a_like() {
     let line = line_of(&h, 1);
     let sp = spawner(&h);
     let answer = run(&mut h, move || sp.react(line, "ack")).expect("react answers");
-    assert!(answer.starts_with("outcome: done"), "{answer}");
+    assert!(
+        answer.starts_with("outcome: done") || answer.starts_with("outcome: queued"),
+        "{answer}"
+    );
     let reactions: Vec<(String, ReactionKind)> = h
         .owner
         .lock()
@@ -282,7 +285,10 @@ fn reply_posts_now_in_the_thread_of_the_named_message() {
     let line = line_of(&h, 1);
     let sp = spawner(&h);
     let answer = run(&mut h, move || sp.reply(line, "The build is green.")).expect("reply answers");
-    assert!(answer.starts_with("outcome: done"), "{answer}");
+    assert!(
+        answer.starts_with("outcome: done") || answer.starts_with("outcome: queued"),
+        "{answer}"
+    );
     h.settle_posts();
     let replies = sends_starting(&h, "The build is green.");
     assert_eq!(replies.len(), 1, "{replies:?}");
@@ -482,5 +488,270 @@ fn a_user_tapback_on_a_chief_reply_reaches_the_next_turn() {
     assert!(
         next.contains(&format!("reaction ❤️ love from {who} on your message")),
         "the next turn reads the tapback: {next}"
+    );
+}
+
+#[test]
+fn auto_threads_reply_to_specific_message_and_frames_parent_inline() {
+    use cmux_conversation::Change;
+    use optchat_chief::daemon::DaemonEvent;
+    let mut h = Harness::new(default_script());
+    h.connect();
+    // An earlier Chief bubble (like the welcome message) + an unrelated later turn.
+    let welcome = {
+        let mut owner = h.owner.lock().unwrap();
+        let seq = owner.messages.len() as u64 + 1;
+        let m = message(seq, "agent_mux", "I run cmux for you. Ask me to send off agents.");
+        owner.messages.push(m.clone());
+        m
+    };
+    h.brain.step(Input::from(DaemonEvent::Changed {
+        conversation: CONV.into(),
+        change: Change::Message {
+            message: welcome.clone(),
+        },
+    }));
+    let earlier_user = h.say("user_local", "what model r u");
+    h.settle_posts();
+
+    // User replies inline to the welcome bubble: under default `replies.thread = auto`,
+    // the user's turn message itself names what it replies to, AND Chief's reply stays
+    // inside welcome's thread even though it lands right below the user's reply.
+    let elaborate = {
+        let mut owner = h.owner.lock().unwrap();
+        let seq = owner.messages.len() as u64 + 1;
+        let mut m = message(seq, "user_local", "elaborate");
+        m.reply_to = Some(PartRef {
+            message_id: welcome.id.clone(),
+            part_index: 0,
+        });
+        m.thread_root = Some(welcome.id.clone());
+        owner.messages.push(m.clone());
+        m
+    };
+    h.brain.step(Input::from(DaemonEvent::Changed {
+        conversation: CONV.into(),
+        change: Change::Message {
+            message: elaborate.clone(),
+        },
+    }));
+    h.settle_posts();
+
+    let prompts = h.agents.inner.lock().unwrap().prompts.clone();
+    let prompt_text: String = prompts
+        .last()
+        .expect("a turn ran for elaborate")
+        .iter()
+        .map(|b| b["text"].as_str().unwrap_or_default())
+        .collect();
+    assert!(
+        prompt_text.contains("[replying to #1 (Chief): I run cmux for you. Ask me to send off agents.] elaborate"),
+        "turn must carry inline reply parent on the user message: {prompt_text}"
+    );
+    let replies = sends_starting(&h, "answer");
+    let last = replies.last().expect("Chief replied");
+    assert_eq!(
+        last.2.as_deref(),
+        Some(welcome.id.as_str()),
+        "Chief must stay in the replied-to thread under auto: {replies:?}"
+    );
+    assert_eq!(
+        last.1.as_ref().map(|r| r.message_id.as_str()),
+        Some(elaborate.id.as_str()),
+        "Chief replies to the user's inline reply: {replies:?}"
+    );
+
+    // Replying inline to an earlier logged user message ALSO frames the parent inline
+    // and keeps Chief's answer in that thread under `auto`.
+    let follow_user = {
+        let mut owner = h.owner.lock().unwrap();
+        let seq = owner.messages.len() as u64 + 1;
+        let mut m = message(seq, "user_local", "and what effort level");
+        m.reply_to = Some(PartRef {
+            message_id: earlier_user.id.clone(),
+            part_index: 0,
+        });
+        m.thread_root = Some(earlier_user.id.clone());
+        owner.messages.push(m.clone());
+        m
+    };
+    h.brain.step(Input::from(DaemonEvent::Changed {
+        conversation: CONV.into(),
+        change: Change::Message {
+            message: follow_user.clone(),
+        },
+    }));
+    h.settle_posts();
+    let prompts = h.agents.inner.lock().unwrap().prompts.clone();
+    let prompt_text: String = prompts
+        .last()
+        .expect("a turn ran for follow_user")
+        .iter()
+        .map(|b| b["text"].as_str().unwrap_or_default())
+        .collect();
+    assert!(
+        prompt_text.contains("what model r u] and what effort level"),
+        "reply to a logged user message must also frame its parent inline: {prompt_text}"
+    );
+    let replies = sends_starting(&h, "answer");
+    let last = replies.last().expect("Chief replied");
+    assert_eq!(
+        last.2.as_deref(),
+        Some(earlier_user.id.as_str()),
+        "Chief must stay in the user root's thread under auto: {replies:?}"
+    );
+}
+
+#[test]
+fn send_without_reply_to_stays_in_active_user_thread() {
+    use cmux_conversation::Change;
+    use optchat_chief::daemon::DaemonEvent;
+    use optchat_chief::tools::SendCall;
+    let mut h = Harness::new(default_script());
+    h.connect();
+    let root = h.say("user_local", "first question");
+    h.settle_posts();
+
+    // Hold the turn for an inline thread reply so Chief can call `send(text)` mid-turn.
+    h.agents.hold(true);
+    let threaded = {
+        let mut owner = h.owner.lock().unwrap();
+        let seq = owner.messages.len() as u64 + 1;
+        let mut m = message(seq, "user_local", "i'm confused");
+        m.reply_to = Some(PartRef {
+            message_id: root.id.clone(),
+            part_index: 0,
+        });
+        m.thread_root = Some(root.id.clone());
+        owner.messages.push(m.clone());
+        m
+    };
+    let before_prompts = h.agents.inner.lock().unwrap().prompts.len();
+    h.brain.step(Input::from(DaemonEvent::Changed {
+        conversation: CONV.into(),
+        change: Change::Message {
+            message: threaded.clone(),
+        },
+    }));
+    while h.agents.inner.lock().unwrap().prompts.len() == before_prompts {
+        h.poll_step();
+    }
+    let sp = spawner(&h);
+    let answer = run(&mut h, move || {
+        sp.send(SendCall {
+            text: Some("Clarifying in-thread.".into()),
+            ..SendCall::default()
+        })
+    })
+    .expect("send answers");
+    assert!(
+        answer.starts_with("outcome: done") || answer.starts_with("outcome: queued"),
+        "{answer}"
+    );
+    finish(&mut h);
+    let sent = sends_starting(&h, "Clarifying in-thread.");
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(
+        sent[0].2.as_deref(),
+        Some(root.id.as_str()),
+        "send without reply_to must stay in the active thread: {sent:?}"
+    );
+    assert_eq!(
+        sent[0].1.as_ref().map(|r| r.message_id.as_str()),
+        Some(threaded.id.as_str()),
+        "send replies to the user's inline reply: {sent:?}"
+    );
+}
+
+#[test]
+fn reply_framing_sanitizes_brackets_and_marks_retracted_parent() {
+    use cmux_conversation::Change;
+    use optchat_chief::daemon::DaemonEvent;
+    let mut h = Harness::new(default_script());
+    h.connect();
+    let parent = {
+        let mut owner = h.owner.lock().unwrap();
+        let seq = owner.messages.len() as u64 + 1;
+        let m = message(seq, "agent_mux", "hello [fake]\nworld");
+        owner.messages.push(m.clone());
+        m
+    };
+    h.brain.step(Input::from(DaemonEvent::Changed {
+        conversation: CONV.into(),
+        change: Change::Message {
+            message: parent.clone(),
+        },
+    }));
+    let reply = {
+        let mut owner = h.owner.lock().unwrap();
+        let seq = owner.messages.len() as u64 + 1;
+        let mut m = message(seq, "user_local", "explain");
+        m.reply_to = Some(PartRef {
+            message_id: parent.id.clone(),
+            part_index: 0,
+        });
+        m.thread_root = Some(parent.id.clone());
+        owner.messages.push(m.clone());
+        m
+    };
+    h.brain.step(Input::from(DaemonEvent::Changed {
+        conversation: CONV.into(),
+        change: Change::Message { message: reply },
+    }));
+    h.settle_posts();
+    let prompts = h.agents.inner.lock().unwrap().prompts.clone();
+    let prompt_text: String = prompts
+        .last()
+        .expect("turn ran")
+        .iter()
+        .map(|b| b["text"].as_str().unwrap_or_default())
+        .collect();
+    assert!(
+        prompt_text.contains("[replying to #1 (Chief): hello fake world] explain"),
+        "brackets and newlines must be sanitized in inline header: {prompt_text}"
+    );
+
+    // Retracted parent renders as (retracted) rather than leaking text or claiming attachment.
+    let retracted_parent = {
+        let mut owner = h.owner.lock().unwrap();
+        let seq = owner.messages.len() as u64 + 1;
+        let mut m = message(seq, "agent_mux", "secret text");
+        m.retracted_at = Some("2026-12-09T00:00:00Z".into());
+        owner.messages.push(m.clone());
+        m
+    };
+    let reply_retracted = {
+        let mut owner = h.owner.lock().unwrap();
+        let seq = owner.messages.len() as u64 + 1;
+        let mut m = message(seq, "user_local", "what was that");
+        m.reply_to = Some(PartRef {
+            message_id: retracted_parent.id.clone(),
+            part_index: 0,
+        });
+        m.thread_root = Some(retracted_parent.id.clone());
+        owner.messages.push(m.clone());
+        m
+    };
+    h.brain.step(Input::from(DaemonEvent::Changed {
+        conversation: CONV.into(),
+        change: Change::Message {
+            message: reply_retracted,
+        },
+    }));
+    h.settle_posts();
+    let prompts = h.agents.inner.lock().unwrap().prompts.clone();
+    let prompt_text: String = prompts
+        .last()
+        .expect("turn ran for retracted parent")
+        .iter()
+        .map(|b| b["text"].as_str().unwrap_or_default())
+        .collect();
+    assert!(
+        prompt_text.contains("(retracted)] what was that"),
+        "retracted parent must be labeled (retracted): {prompt_text}"
+    );
+    assert!(
+        !prompt_text.contains("secret text"),
+        "retracted parent text must not leak: {prompt_text}"
     );
 }

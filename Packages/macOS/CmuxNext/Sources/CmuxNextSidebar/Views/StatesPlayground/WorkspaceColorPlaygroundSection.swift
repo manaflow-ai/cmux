@@ -2,7 +2,8 @@ import AppKit
 import CmuxNextDesign
 
 /// The Sidebar States Playground's "Workspace colors" sheet (Lawrence 2026-11-20, "make many versions of 'colors' we
-/// need this to be better"): the real ``WorkspaceRowView`` with a picked color in each treatment, a bar's width,
+/// need this to be better"): the real ``WorkspaceRowView`` with a picked color in each treatment, the app's glass tint
+/// first (`workspaceColors.indicatorStyle` `glass`, Lawrence 2026-12-05, #75022), a bar's width,
 /// length, radius and place, its ink (the full swatch, a quiet or a muted one), a wash over the row, a tinted title, the
 /// dot, the filled row and none, at every density and text size, in the light and dark sheets. Each look draws a long
 /// blue title at rest and selected, a green and a purple row, and an uncolored row at rest and selected.
@@ -31,7 +32,8 @@ struct WorkspaceColorPlaygroundSection {
     /// Every treatment the sheet draws, the app's own first.
     static var variants: [Variant] {
         [
-            Variant(title: Strings.standard),
+            Variant(title: Strings.glass, style: .glass),
+            Variant(title: Strings.leftRail),
             Variant(title: Strings.stripe, look: WorkspaceRailLook(barWidth: 3, length: .row, lead: 1.5, ink: .swatch)),
             Variant(title: Strings.hairline, look: WorkspaceRailLook(barWidth: 2, length: .row, lead: 0, rounded: false, ink: .quiet)),
             Variant(title: Strings.mutedStripe, look: WorkspaceRailLook(barWidth: 3, length: .row, lead: 1.5, ink: .muted)),
@@ -84,8 +86,11 @@ struct WorkspaceColorPlaygroundSection {
         static var title: String {
             String(localized: "sidebar.workspaceColorPlayground.title", defaultValue: "Workspace colors", bundle: .localizedModule)
         }
-        static var standard: String {
-            String(localized: "sidebar.workspaceColorPlayground.standard", defaultValue: "Quiet pill (app)", bundle: .localizedModule)
+        static var glass: String {
+            String(localized: "sidebar.workspaceColorPlayground.glass", defaultValue: "Glass Tint (app)", bundle: .localizedModule)
+        }
+        static var leftRail: String {
+            String(localized: "sidebar.workspaceColorPlayground.leftRail", defaultValue: "Quiet pill (Left Rail)", bundle: .localizedModule)
         }
         static var stripe: String {
             String(localized: "sidebar.workspaceColorPlayground.stripe", defaultValue: "Full stripe (before)", bundle: .localizedModule)

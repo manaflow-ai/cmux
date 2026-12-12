@@ -1,6 +1,6 @@
 // cmux-web-test-timeout: 300
 // The composer's + menu in the real gallery stages, laid out by Chromium (Leo, 2026-10-31: "our +
-// button is ass" / "inside chat and in the composer it's ass"; the reference is ChatGPT's + menu):
+// button is bad" / "inside chat and in the composer it's bad"; the reference is ChatGPT's + menu):
 // - skills are not rows of +: a chat with 30 skills shows one Commands and skills… row, which opens the slash list;
 // - each row's title and muted description sit on one line with a gap between them;
 // - the menu's height is bounded, and it scrolls inside past that;

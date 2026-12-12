@@ -16,7 +16,7 @@ Why (2026-11-02): cmux-next-web.yml ran on every feat-cmux-next push, 919 runs, 
 shards plus react-doctor: about $4.1k of Blacksmith a day (cmuxterm-hq build-fleet/data/raw/2026/11/02). Most of
 those runs tested a commit a newer push already contained. So the web checks now run at most once every HOLD
 minutes, on the first push or tick after the window; each run routes from the last run's commit (push_base), so it checks
-everything since. Three rules from the decision (claude-sr2-coord, 2026-11-03):
+everything since. Three rules from the decision (the coordinator, 2026-11-03):
 
 1. A run starts at least every HOLD (120) minutes while pushes land, so a base red is at most about 120 minutes of
    landings wide (30 until 2026-11-21: 46 runs and about 20,000 runner-minutes a day, every shard red; the CI time

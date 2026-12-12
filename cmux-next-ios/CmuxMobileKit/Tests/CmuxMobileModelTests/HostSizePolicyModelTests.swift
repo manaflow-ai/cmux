@@ -135,9 +135,9 @@ import Testing
         #expect(model.info?.policy == HostSizePolicy(mode: .mac))
     }
 
-    /// A refusal from a Mac whose cmux lets no phone change the policy
-    /// reads as that, not as the daemon's error text.
-    @Test func aMacThatRefusesPhonesSaysSo() async {
+    /// A refusal from a Mac whose cmux has no lane for the change reads as
+    /// that, not as the daemon's error text, and names no phone rule (T45).
+    @Test func aMacWithoutTheLaneSaysSo() async {
         let mac = SlowMac()
         let model = HostSizePolicyModel(macID: "m", service: mac)
         await model.reload()
@@ -146,7 +146,8 @@ import Testing
         let (_, continuation) = mac.waiting.removeFirst()
         continuation.resume(throwing: HostSizePolicyError.refused("forbidden: set-host-size-policy needs the cmux app or a phone lane"))
         await settle()
-        #expect(model.saveError == HostSizePolicyModel.phoneRefusedMessage)
+        #expect(model.saveError == HostSizePolicyModel.notTakenMessage)
+        #expect(model.saveError?.contains("phone") == false)
     }
 
     @Test func thePriorityOrderHoldsOnlyTokensTheMacAccepts() throws {

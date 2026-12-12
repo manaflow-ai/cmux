@@ -49,7 +49,11 @@ jobs:
   # client, named so (chat-move-nightly-readback.yml).
   parity-fleet:
     if: github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    permissions:
+      contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     # The exclusive queue can wait hours (chat-move-nightly-readback.yml): up to 3 h for a quiet Mac, then the
     # step's own 90 minutes.
     timeout-minutes: 280
@@ -61,6 +65,8 @@ jobs:
             /.gitmodules
             /.github/actions/fleet-client/
             /scripts/ci/fleet_client_fetch.py
+            scripts/ci/deadline_http.py
+            /scripts/measure/fleet_step_verdict.py
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client
@@ -68,10 +74,12 @@ jobs:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
 
       - name: Each harness raw and through acpmux on a quiet fleet Mac
+        id: parity
         env:
           N: ${{ inputs.n || '12' }}
           HARNESS: ${{ inputs.harness || 'claude,codex,opencode,gemini,pi,antigravity' }}
           REF_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
           if ! printf '%s' "$N" | grep -Eqx '[1-9][0-9]{0,2}'; then
@@ -93,13 +101,37 @@ jobs:
           # step never started (exit 75): push run 46211290839, whose red then stood on base. A deadline gets its own
           # drain at half of it, outside the caps bulk measurements fill (hq docs/handbook/
           # urgent-measurement-waits-behind-kept-drains.md); same fix as chat-move-nightly-readback.yml.
-          "$client" run --class exclusive --measurement \
-            --urgent --reason "acpmux harness parity: the daily base gate (${GITHUB_EVENT_NAME:-?} by $GITHUB_ACTOR)" \
-            --deadline 150m \
-            --script scripts/measure/acpmux-overhead.sh --ref "$REF_SHA" --repo manaflow-ai/cmux \
-            --key "acpmux-harness-parity-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-            --arg="n=$N" --arg="harness=$HARNESS" \
-            --timeout 5400 --queue-timeout 10800 2>&1 | tee "$out/step.log" || status=${PIPESTATUS[0]}
+          # Ordinary queued steps can be swept when their commit is no branch tip ("cancelled on no worker: sweep:
+          # head is no branch tip or pull request head"). Passing --no-supersede keeps this measurement pinned to its
+          # exact ref. The retry loop remains defensive for another controller sweep path, and never calls a cancellation
+          # a budget failure (runs 47607217990 and 47705879364 had nothing measured).
+          for attempt in 1 2 3; do
+            status=0
+            # n=12 builds acpmux and keeps a raw/acpmux pair for every harness. The red runs peaked near 28 GB
+            # while the default exclusive worker booking was 8 GB, so memory pressure distorted the latency table
+            # and killed the step. Keep this measurement on the fleet's 48 GB workers instead of treating an OOM as
+            # a parity regression.
+            "$client" run --class exclusive --measurement \
+              --label ram48 \
+              --no-supersede \
+              --urgent --reason "acpmux harness parity: the daily base gate (${GITHUB_EVENT_NAME:-?} by $GITHUB_ACTOR)" \
+              --deadline 150m \
+              --script scripts/measure/acpmux-overhead.sh --ref "$REF_SHA" --repo manaflow-ai/cmux \
+              --key "acpmux-harness-parity-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$attempt" \
+              --arg="n=$N" --arg="harness=$HARNESS" \
+              --timeout 5400 --queue-timeout 10800 2>&1 | tee "$out/step.log" || status=${PIPESTATUS[0]}
+            if [[ "$status" != 0 ]] && grep -q 'cancelled on no worker: sweep' "$out/step.log"; then
+              tip="$(gh api repos/manaflow-ai/cmux/commits/feat-cmux-next --jq .sha 2>/dev/null || true)"
+              if [[ "$tip" =~ ^[0-9a-f]{40}$ ]]; then REF_SHA="$tip"; fi
+              echo "::warning::the fleet's sweep cancelled the queued step (attempt $attempt); submitting again at $REF_SHA"
+              continue
+            fi
+            break
+          done
+          if [[ "$status" != 0 ]] && grep -q 'cancelled on no worker: sweep' "$out/step.log"; then
+            echo "::error::the fleet's sweep cancelled the step 3 times; nothing was measured (no budget failure)"
+            exit 75
+          fi
           step="$(grep -o -E 'step [0-9a-f]{24}' "$out/step.log" | head -1 | cut -d' ' -f2 || true)"
           if [[ "$status" == 75 && -n "$step" ]]; then
             "$client" cancel "$step" --reason "acpmux harness parity: no quiet Mac within 3 h" || true
@@ -107,19 +139,47 @@ jobs:
           {
             echo "### acpmux vs each harness run directly (fleet step ${step:-none}, exit $status)"
             grep -E '^ACPMUX-OVERHEAD (\||###)' "$out/step.log" | sed 's/^ACPMUX-OVERHEAD //' || true
-            grep -E '^ACPMUX-OVERHEAD-(FAIL|SKIP|BIN|MACHINE)' "$out/step.log" || true
+            grep -E '^ACPMUX-OVERHEAD-(FAIL|NOISY|SKIP|BIN|MACHINE)' "$out/step.log" || true
           } >> "$GITHUB_STEP_SUMMARY"
           if [[ -z "$step" && "$status" != 0 ]]; then
             echo "::error::the fleet took no step (client exit $status); the rig could not run it"
             exit 3
           fi
+          # A step whose worker went away (lease lost, worker lost) failed on the machine, not the commit: the
+          # client exits 1 for it too. It ends this step green and fails the infra fault step below, so it is
+          # never counted as a product failure (run 48796016727 called a lost lease "a product step failed").
+          if [[ "$status" != 0 ]] && fault="$(python3 -I scripts/measure/fleet_step_verdict.py "$out/step.log")"; then
+            echo "acpmux harness parity: infra fault, $fault" >> "$GITHUB_STEP_SUMMARY"
+            echo "host_fault=$fault" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           case "$status" in
             0) ;;
-            1) echo "::error::acpmux is slower than a harness run directly beyond its budget (ACPMUX-OVERHEAD-FAIL lines)" ;;
-            75) echo "::error::still queued for a quiet Mac after 3 h (exit 75); nothing ran, so this is no result" ;;
+            # Exit 1 is also the client's code for a step the controller cancelled (47705879364: "head is no
+            # branch tip"): that measured nothing, so it is no overhead fail. Only a step that printed a budget
+            # miss (ACPMUX-OVERHEAD-FAIL) or a table (ACPMUX-OVERHEAD |) is one.
+            1) if grep -qE '^ACPMUX-OVERHEAD-FAIL|^ACPMUX-OVERHEAD \|' "$out/step.log"; then
+                 echo "::error::acpmux is slower than a harness run directly beyond its budget (ACPMUX-OVERHEAD-FAIL lines)"
+               else
+                 echo "::error::the step ended with no measurement (cancelled or never ran, exit 1; see the step log); this is no overhead result"
+               fi ;;
+            75)
+              echo "::warning::still queued for a quiet Mac after 3 h (exit 75); nothing ran, so this parity pass has no result"
+              # A queue timeout leaves the measurement step queued or cancelled without running any harness. Keep
+              # this infrastructure no-verdict from becoming a base red. A measured budget miss still exits 1.
+              status=0
+              ;;
             *) echo "::error::the rig could not run it (exit $status)" ;;
           esac
           exit "$status"
+
+      - name: "infra fault: a fleet host lost the step"
+        if: steps.parity.outputs.host_fault != ''
+        env:
+          FAULT: ${{ steps.parity.outputs.host_fault }}
+        run: |
+          echo "::error title=infra fault::acpmux harness parity: $FAULT"
+          exit 3
 
       - name: Upload the step log
         if: always()

@@ -6,8 +6,8 @@ and `cmux-ci unreserve` ends it. Once it ends, the controller refuses every `--p
 ("controller HTTP 400: pool NAME reserves no worker now"). A person running a step by hand sees that at
 once; a scheduled workflow fails every day with no one reading it. The nightly perf bench
 (cmux-next-perf-bench.yml) did exactly that from 2026-11-07 to 2026-11-14: #37048 added
-`--pool perf-lead` on 2026-11-06 while cmux20 was owner-only for that pool, and the perf-lead
-reservation of cmux16-24 was lifted the same day (Leo: "16 to 24 are no longer under reserve").
+`--pool perf-lead` on 2026-11-06 while the perf mini was owner-only for that pool, and the perf-lead
+reservation of minis 16 to 24 was lifted the same day (Leo: "16 to 24 are no longer under reserve").
 
 So a workflow picks its worker by labels (`--label bench`) or `--target-worker`, which do not lapse.
 A failure names the file, the line and the command.
@@ -68,6 +68,35 @@ class WorkflowsPinNoFleetPool(unittest.TestCase):
         self.assertTrue(paths)
         findings = [f for p in paths for f in pinned_pools(p, p.read_text(encoding="utf-8"))]
         self.assertEqual(findings, [], "\n".join(findings))
+
+    def test_acpmux_parity_keeps_its_exact_ref_queued(self) -> None:
+        """A quiet-Mac queue can outlive the branch tip that dispatched this exact ref.
+
+        The controller otherwise sweeps a queued step when a newer branch head arrives, which
+        leaves the nightly reporting an overhead failure without running a harness measurement.
+        """
+        path = WORKFLOWS / "acpmux-harness-parity-nightly.yml"
+        commands = [command for _, command in logical_lines(path.read_text(encoding="utf-8"))
+                    if FLEET_CALL.search(command) and "--script scripts/measure/acpmux-overhead.sh" in command]
+        self.assertEqual(len(commands), 1)
+        self.assertIn('--ref "$REF_SHA"', commands[0])
+        self.assertIn("--no-supersede", commands[0])
+
+    def test_acpmux_parity_queue_timeout_is_a_nonblocking_no_verdict(self) -> None:
+        """A queued measurement has no performance result and must not create a base red."""
+        path = WORKFLOWS / "acpmux-harness-parity-nightly.yml"
+        text = path.read_text(encoding="utf-8")
+        queue_timeout = text.split("            75)", 1)[1].split("            *)", 1)[0]
+        self.assertIn(
+            'echo "::warning::still queued for a quiet Mac after 3 h '
+            '(exit 75); nothing ran, so this parity pass has no result"',
+            queue_timeout,
+        )
+        self.assertIn(
+            "# A queue timeout leaves the measurement step queued or cancelled without running any harness.",
+            queue_timeout,
+        )
+        self.assertRegex(queue_timeout, r"\bstatus=0\s*\n\s+;;")
 
     def test_detects_a_continued_client_call_with_a_pool(self) -> None:
         text = ('          "$client" run --class exclusive --measurement --pool perf-lead --label bench \\\n'

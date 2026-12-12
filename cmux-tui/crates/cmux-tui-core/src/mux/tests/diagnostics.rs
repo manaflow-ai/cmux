@@ -104,3 +104,106 @@ fn diagnostic_reporter_receives_skip_reported_before_installation() {
             &["skipped terminal startup reconnect checkpoint (replay starts from the previous boundary): startup checkpoint race".to_string()]
         );
 }
+
+/// One `history.trail.record` step of `tab` in `workspace` at `at_ms`.
+fn trail_step(tab: &str, workspace: &str, at_ms: i64) -> Map<String, Value> {
+    let mut fields = Map::new();
+    fields.insert("window".into(), serde_json::json!("window-1"));
+    fields.insert("at_ms".into(), serde_json::json!(at_ms.to_string()));
+    fields.insert(
+        "location".into(),
+        serde_json::json!({"machine": "local", "tab": tab, "title": tab, "workspace": workspace}),
+    );
+    fields
+}
+
+/// Records `steps` location steps, each in its own workspace a second apart
+/// (each is appended), then one step the trail refuses (no location).
+fn record_trail_steps(mux: &Arc<Mux>, steps: usize) {
+    let mut at_ms = 1_000_000_i64;
+    for step in 0..steps {
+        at_ms += 1_000;
+        let fields = trail_step(&format!("tab_{step}"), &format!("ws_{step}"), at_ms);
+        let answer = crate::history_ops::mutate_for_test(
+            mux,
+            &format!("trail-step-{step}"),
+            "history.trail.record",
+            &fields,
+        )
+        .expect("the step is recorded");
+        assert_eq!(answer["recorded"], true, "step {step} did not change the trail");
+    }
+    let mut refused = Map::new();
+    refused.insert("window".into(), serde_json::json!("window-1"));
+    crate::history_ops::mutate_for_test(mux, "trail-refused", "history.trail.record", &refused)
+        .expect_err("a step with no location is refused");
+}
+
+fn trail_lines(sink: &Arc<Mutex<Vec<String>>>, word: &str) -> usize {
+    sink.lock()
+        .unwrap()
+        .iter()
+        .filter(|line| line.starts_with("history.trail.record: ") && line.contains(word))
+        .count()
+}
+
+/// Every settled focus of the app is one `history.trail.record`, and the
+/// daemon logged each accepted one through its diagnostic sink, which the
+/// client log writes at WARN: 8,857 of the 9,526 lines of a 17-day log were
+/// "accepted location" warnings. An accepted step is a routine record: it
+/// goes to the note sink (INFO in the client log), and the diagnostic sink
+/// gets only the refusal. Counted at two trail lengths: none of the accepted
+/// steps reaches the diagnostic sink, however many there are.
+#[test]
+fn accepted_location_steps_are_notes_and_only_a_refusal_is_a_diagnostic() {
+    for steps in [200usize, 2_000] {
+        let root = std::env::temp_dir()
+            .join(format!("cmux-trail-notes-{steps}-{}", crate::workspace_registry::new_uuid_v4()));
+        let mux = open_persistent_test_mux(&format!("trail-notes-{steps}"), &root);
+        let notes = Arc::new(Mutex::new(Vec::<String>::new()));
+        let diagnostics = Arc::new(Mutex::new(Vec::<String>::new()));
+        let (note_sink, diagnostic_sink) = (Arc::clone(&notes), Arc::clone(&diagnostics));
+        assert!(mux.set_note_reporter(Arc::new(move |message| {
+            note_sink.lock().unwrap().push(message.to_string());
+        })));
+        assert!(!mux.set_note_reporter(Arc::new(|_| {})), "the first note sink stays");
+        assert!(mux.set_diagnostic_reporter(Arc::new(move |message| {
+            diagnostic_sink.lock().unwrap().push(message.to_string());
+        })));
+
+        record_trail_steps(&mux, steps);
+
+        assert_eq!(trail_lines(&notes, "accepted location:"), steps, "one note per accepted step");
+        assert_eq!(
+            trail_lines(&diagnostics, "accepted"),
+            0,
+            "{steps} accepted steps wrote warnings: {:?}",
+            diagnostics.lock().unwrap().first()
+        );
+        assert_eq!(trail_lines(&diagnostics, "refused"), 1, "the refusal is a diagnostic");
+        assert_eq!(trail_lines(&notes, "refused"), 0, "a refusal is no routine record");
+        drop(mux);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+/// A frontend that installs no note sink loses no line: the routine records
+/// go to its diagnostic sink, as before there were notes.
+#[test]
+fn location_step_notes_go_to_the_diagnostic_sink_when_there_is_no_note_sink() {
+    let root = std::env::temp_dir()
+        .join(format!("cmux-trail-notes-fallback-{}", crate::workspace_registry::new_uuid_v4()));
+    let mux = open_persistent_test_mux("trail-notes-fallback", &root);
+    let diagnostics = Arc::new(Mutex::new(Vec::<String>::new()));
+    let sink = Arc::clone(&diagnostics);
+    assert!(mux.set_diagnostic_reporter(Arc::new(move |message| {
+        sink.lock().unwrap().push(message.to_string());
+    })));
+
+    record_trail_steps(&mux, 3);
+
+    assert_eq!(trail_lines(&diagnostics, "accepted location:"), 3);
+    assert_eq!(trail_lines(&diagnostics, "refused"), 1);
+    drop(mux);
+    let _ = std::fs::remove_dir_all(&root);
+}

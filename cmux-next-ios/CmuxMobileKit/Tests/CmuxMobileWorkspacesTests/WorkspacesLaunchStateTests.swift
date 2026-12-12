@@ -47,11 +47,11 @@ import Testing
         #expect(state(.failed, macs: true, workspaces: false) == .content(refreshFailed: true))
     }
 
-    @Test func updatingSubtitleOnlyOverRows() {
-        #expect(!WorkspacesLaunchState.firstLoad(offline: false).allowsUpdatingSubtitle)
-        #expect(!WorkspacesLaunchState.failed(offline: false).allowsUpdatingSubtitle)
-        #expect(!WorkspacesLaunchState.noMacs.allowsUpdatingSubtitle)
-        #expect(!WorkspacesLaunchState.content(refreshFailed: true).allowsUpdatingSubtitle)
-        #expect(WorkspacesLaunchState.content(refreshFailed: false).allowsUpdatingSubtitle)
+    @Test func updatingToastOnlyOverRows() {
+        #expect(!WorkspacesLaunchState.firstLoad(offline: false).allowsUpdatingNotice)
+        #expect(!WorkspacesLaunchState.failed(offline: false).allowsUpdatingNotice)
+        #expect(!WorkspacesLaunchState.noMacs.allowsUpdatingNotice)
+        #expect(!WorkspacesLaunchState.content(refreshFailed: true).allowsUpdatingNotice)
+        #expect(WorkspacesLaunchState.content(refreshFailed: false).allowsUpdatingNotice)
     }
 }

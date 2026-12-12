@@ -47,8 +47,10 @@ import Testing
 
     /// Prod to prod is unchanged: the App Store or TestFlight phone (or an older one that names no
     /// bundle) pairs silently with a NIGHTLY or release Mac whose person turned the setting on.
+    /// cmux β (`com.cmux.app.beta`, the public TestFlight beta) is one of them: no Mac release lists it,
+    /// since only a `dev.cmux.mobile.` phone is held by the quiet ask.
     @Test func aProdPhoneOnAProdMacStillPairsSilently() {
-        for bundleID: String? in [Self.prodPhone, "dev.cmux.app.beta", "dev.cmux.app.internal", "", nil] {
+        for bundleID: String? in [Self.prodPhone, "com.cmux.app.beta", "dev.cmux.app.beta", "dev.cmux.app.internal", "", nil] {
             #expect(Self.approves(Self.request(bundleID: bundleID)), "\(bundleID ?? "nil")")
             #expect(!IPhoneDevAutoApprove.asksQuietly(Self.request(bundleID: bundleID), macDevTag: nil), "\(bundleID ?? "nil")")
         }

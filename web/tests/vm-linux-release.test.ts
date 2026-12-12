@@ -6,7 +6,9 @@ import {
   LINUX_RELEASE_FILES_PREFIX,
   LINUX_RELEASE_KEYS,
   LINUX_RELEASE_MAX_FILE_BYTES,
+  LINUX_RELEASE_PQ_PARTNERS,
   linuxReleaseKey,
+  linuxReleasePqPartner,
   linuxReleaseTrustedKeys,
   verifyLinuxRelease,
   type LinuxReleaseKey,
@@ -75,12 +77,22 @@ function payload(prefix = `${LINUX_RELEASE_FILES_PREFIX}${COMMIT}/`, extra: Reco
 
 describe("linux release file", () => {
   test("the keys compiled in equal web-update-keys.json", () => {
-    const web = JSON.parse(readFileSync(WEB_UPDATE_KEYS, "utf8")) as { keys: { id: string; ed25519: string }[] };
+    type PqEntry = { id: string; key: string; required: boolean };
+    const web = JSON.parse(readFileSync(WEB_UPDATE_KEYS, "utf8")) as {
+      keys: { id: string; ed25519: string; ml_dsa_87?: PqEntry | PqEntry[] }[];
+    };
     expect([...LINUX_RELEASE_KEYS].map(([id, key]) => [id, key]).sort()).toEqual(web.keys.map((k) => [k.id, k.ed25519]).sort());
     // Each id is the first 16 hex of the key's sha256, as the envelope's readers compute it.
     for (const [id, key] of LINUX_RELEASE_KEYS) {
       expect(createHash("sha256").update(Buffer.from(key, "base64")).digest("hex").slice(0, 16)).toBe(id);
     }
+    const wantPartners = web.keys
+      .flatMap((k) => {
+        const list = k.ml_dsa_87 ? (Array.isArray(k.ml_dsa_87) ? k.ml_dsa_87 : [k.ml_dsa_87]) : [];
+        return list.map((p) => [k.id, p.id, p.key, p.required] as const);
+      })
+      .sort();
+    expect([...LINUX_RELEASE_PQ_PARTNERS].map(([c, id, key, req]) => [c, id, key, req]).sort()).toEqual(wantPartners);
   });
 
   test("CI's published release file verifies with the compiled-in keys", () => {
@@ -152,6 +164,65 @@ describe("linux release file", () => {
     expect(verifyLinuxRelease(envelope(s, alias), { tree: TREE }, keys).treeKey).toBe(TREE);
     const mixed = payload(undefined, { tree_key: TREE });
     expect(() => verifyLinuxRelease(envelope(s, mixed), { commit: COMMIT }, keys).file(TARGET, "cmux-tui")).toThrow(/url/);
+  });
+
+  test("hybrid ML-DSA-87 partners verify, refuse downgrade and tampered PQ sigs, and enforce strict encoding", () => {
+    const s1 = signer();
+    const s2 = signer();
+    // @types/node predates Node 24's "ml-dsa-87" overload; cast via unknown so tsrs accepts it.
+    const pq = (generateKeyPairSync as unknown as (type: string) => { publicKey: KeyObject; privateKey: KeyObject })("ml-dsa-87");
+    const pqRaw = pq.publicKey.export({ format: "der", type: "spki" }).subarray(-2592);
+    const pqId = createHash("sha256").update(pqRaw).digest("hex").slice(0, 16);
+    const partner = linuxReleasePqPartner(s1.key.id, pqId, pqRaw, true);
+    const optionalPartner = linuxReleasePqPartner(s1.key.id, pqId, pqRaw, false);
+    const bytes = Buffer.from(JSON.stringify(payload()));
+    const ed1Sig = sign(null, bytes, s1.privateKey).toString("base64");
+    const ed2Sig = sign(null, bytes, s2.privateKey).toString("base64");
+    const pqSig = sign(null, bytes, pq.privateKey);
+    const hybridBody = JSON.stringify({
+      schema: 1,
+      payload: bytes.toString("base64"),
+      signatures: [
+        { key_id: s1.key.id, sig: ed1Sig },
+        { key_id: pqId, alg: "ml-dsa-87", sig: pqSig.toString("base64") },
+      ],
+    });
+    expect(verifyLinuxRelease(hybridBody, { commit: COMMIT }, [s1.key, s2.key], [partner]).commit).toBe(COMMIT);
+    // Classical-only under primary or sibling key is refused when any partner is required.
+    expect(() => verifyLinuxRelease(envelope(s1, payload()), { commit: COMMIT }, [s1.key, s2.key], [partner])).toThrow(/ML-DSA-87/);
+    expect(() => verifyLinuxRelease(envelope(s2, payload()), { commit: COMMIT }, [s1.key, s2.key], [partner])).toThrow(/ML-DSA-87/);
+    // Tampered ML-DSA-87 fails closed even with a valid sibling Ed25519 signature and optional partner.
+    const badPq = Buffer.from(pqSig);
+    badPq[10] ^= 1;
+    const tamperedBody = JSON.stringify({
+      schema: 1,
+      payload: bytes.toString("base64"),
+      signatures: [
+        { key_id: s1.key.id, sig: ed1Sig },
+        { key_id: pqId, alg: "ml-dsa-87", sig: badPq.toString("base64") },
+        { key_id: s2.key.id, sig: ed2Sig },
+      ],
+    });
+    expect(() => verifyLinuxRelease(tamperedBody, { commit: COMMIT }, [s1.key, s2.key], [optionalPartner])).toThrow(/ML-DSA-87/);
+    // Non-null alg on Ed25519, duplicate key_id, and non-canonical base64 are refused.
+    const bogusAlg = JSON.stringify({
+      schema: 1,
+      payload: bytes.toString("base64"),
+      signatures: [{ key_id: s1.key.id, alg: "bogus", sig: ed1Sig }],
+    });
+    expect(() => verifyLinuxRelease(bogusAlg, { commit: COMMIT }, [s1.key])).toThrow();
+    const dupId = JSON.stringify({
+      schema: 1,
+      payload: bytes.toString("base64"),
+      signatures: [{ key_id: s1.key.id, sig: ed1Sig }, { key_id: s1.key.id, sig: ed1Sig }],
+    });
+    expect(() => verifyLinuxRelease(dupId, { commit: COMMIT }, [s1.key])).toThrow(/duplicate/);
+    const nonCanon = JSON.stringify({
+      schema: 1,
+      payload: `${bytes.toString("base64")}!`,
+      signatures: [{ key_id: s1.key.id, sig: ed1Sig }],
+    });
+    expect(() => verifyLinuxRelease(nonCanon, { commit: COMMIT }, [s1.key])).toThrow();
   });
 });
 

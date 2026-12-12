@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fleet entry for the infinite tabs bench (cmuxterm-hq goals/infinite-tabs-flat.md; Leo, 2026-11-22:
-# "i also want us to keep pursuing the ability to have infinite fucking tabs and workspaces and shit
+# "i also want us to keep pursuing the ability to have infinite tabs and workspaces and stuff
 # without getting starved of cpu/ram. having ultra awesome hibernation"): builds a tagged cmux-next
 # DEV app at this checkout, then runs scripts/cmux-next/bench_infinite_tabs.py: the app empty, then
 # with 500 Chromium tabs, 200 workspaces and 100 agent chats, all but the front workspace hibernated

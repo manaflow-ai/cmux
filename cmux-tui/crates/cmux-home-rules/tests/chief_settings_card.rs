@@ -123,7 +123,7 @@ fn a_picker_keeps_its_current_value_and_names_ids() {
         json!({ "items": [
             { "value": "low", "title": "Low", "toolTip": "low" },
             { "value": "high", "title": "High", "toolTip": "high" }
-        ], "selected": 2 })
+        ], "selected": 2, "selectedItem": 1 })
     );
     let kept =
         op("popupItems", json!({ "values": values, "current": "ultra", "currentTitle": "Ultra" }));
@@ -136,6 +136,24 @@ fn a_picker_keeps_its_current_value_and_names_ids() {
         "a value titled by its id has no tooltip"
     );
     assert_eq!(op("popupItems", json!({ "values": values }))["selected"], json!(0));
+    // selectedItem: the index in items alone (no Default row before them).
+    assert_eq!(
+        op("popupItems", json!({ "values": values, "current": "high" }))["selectedItem"],
+        json!(1)
+    );
+    assert_eq!(
+        op("popupItems", json!({ "values": values, "standing": "high" }))["selectedItem"],
+        json!(1)
+    );
+    assert_eq!(
+        op("popupItems", json!({ "values": values, "current": "low", "standing": "high" }))["selectedItem"],
+        json!(0),
+        "the current value wins over the standing one"
+    );
+    assert_eq!(
+        op("popupItems", json!({ "values": values, "standing": "gone" }))["selectedItem"],
+        json!(0)
+    );
     assert_eq!(
         op("popupItems", json!({ "values": [{ "value": "fast", "title": "Fast" }] }))["selected"],
         json!(0)

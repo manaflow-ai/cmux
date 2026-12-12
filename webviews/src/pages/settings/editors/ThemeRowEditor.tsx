@@ -3,7 +3,7 @@ import { withAllEdits, isEdited, type ThemeEditMap } from "../../../theme/themeE
 import { useColorScheme } from "../colorScheme";
 import { useSettingsSelector, useStore } from "../context";
 import { ThemePicker, useThemeFavorites } from "../components/ThemePicker";
-import { valueOf } from "../store";
+import { managedOf, valueOf } from "../store";
 import { t, text } from "../strings";
 import { configThemeColors, terminalThemeColors } from "../themeDefaults";
 import { formatThemeSpec, parseThemeSpec, themeFor, type ThemeSpec } from "../themeSpec";
@@ -12,13 +12,16 @@ import type { EditorProps } from "./types";
 
 const THEME_EDITS_KEY = "appearance.themeEdits";
 const THEME_KEY = "appearance.theme";
+const APP_THEME_KEY = "appearance.appTheme";
+const FOLLOW_TERMINAL = "followTerminal";
 
 /**
- * A `theme` row outside the Theme section (search results): the Theme section's own picker, so a
- * theme is chosen the same way everywhere. A light/dark pair shows and replaces the side in effect;
- * the Theme section edits both sides. With no published names, a text field for the spec.
+ * A `theme` row outside the Theme section (Phase 1 Color scheme and search results): the Theme
+ * section's own picker, so a theme is chosen the same way everywhere. A light/dark pair shows and
+ * replaces the side in effect; with `syncAppTheme`, picking or previewing `appearance.theme` also
+ * keeps `appearance.appTheme` on `followTerminal` so chrome and terminals stay in sync.
  */
-export function ThemeRowEditor({ row, value, disabled, labelId }: EditorProps) {
+export function ThemeRowEditor({ row, value, disabled, labelId, syncAppTheme = false }: EditorProps) {
   const store = useStore();
   const side = useColorScheme();
   const names = useSettingsSelector((state) => state.domains.themes);
@@ -31,6 +34,16 @@ export function ThemeRowEditor({ row, value, disabled, labelId }: EditorProps) {
   // terminal theme, the terminal's resolved theme on the app theme.
   const config = useSettingsSelector((state) => state.host?.theme?.config ?? null);
   const terminalValue = useSettingsSelector((state) => valueOf(state, THEME_KEY));
+  const appThemeValue = useSettingsSelector((state) => valueOf(state, APP_THEME_KEY));
+  const appThemeManaged = useSettingsSelector((state) => managedOf(state, APP_THEME_KEY));
+  const splitAppTheme = Boolean(
+    syncAppTheme &&
+    row.key === THEME_KEY &&
+    typeof appThemeValue === "string" &&
+    appThemeValue !== "" &&
+    appThemeValue !== FOLLOW_TERMINAL &&
+    appThemeManaged === null,
+  );
   const starred = useThemeFavorites();
   const configLabel = text(row.default_label) || t("settingsWindow.themeUseConfig");
   const configColors = useMemo(() => {
@@ -53,17 +66,34 @@ export function ThemeRowEditor({ row, value, disabled, labelId }: EditorProps) {
       favorites={starred.favorites}
       onToggleFavorite={starred.toggle}
       // A light/dark pair keeps its other side: the pick replaces the side in effect.
-      onPick={(name) => {
-        if (!name) return store.reset(row.key);
-        const next: ThemeSpec =
-          spec?.kind !== "pair"
-            ? { kind: "single", name }
-            : side === "light"
-              ? { ...spec, light: name }
-              : { ...spec, dark: name };
-        return store.set(row.key, formatThemeSpec(next));
+      onPick={async (name) => {
+        const result = !name
+          ? await store.reset(row.key)
+          : await store.set(
+              row.key,
+              formatThemeSpec(
+                spec?.kind !== "pair"
+                  ? { kind: "single", name }
+                  : side === "light"
+                    ? { ...spec, light: name }
+                    : { ...spec, dark: name },
+              ),
+            );
+        if (splitAppTheme && result.ok) {
+          return store.set(APP_THEME_KEY, FOLLOW_TERMINAL);
+        }
+        return result;
       }}
-      onPreview={(name, owner) => (name ? store.preview(row.key, name, owner) : store.previewEnd(row.key, owner))}
+      onPreview={(name, owner) =>
+        name
+          ? store.preview(
+              row.key,
+              name,
+              owner,
+              splitAppTheme ? [{ key: APP_THEME_KEY, value: FOLLOW_TERMINAL }] : undefined,
+            )
+          : store.previewEnd(row.key, owner)
+      }
     />
   );
 }

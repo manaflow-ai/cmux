@@ -40,6 +40,9 @@ POOL_FILES = ("scripts/ci/ci_pool_tokens.py", "scripts/ci/gh_http.py", "scripts/
 REVIEWED = {
     ("backend.yml", "deploy-dashboard-staging", "Dashboard inputs changed since its last deploy"):
         "push only (exits at once on any other event), and a refused read deploys",
+    ("backend.yml", "vitest-affected-shadow", "Select, then compare with the full run"):
+        "shadow mode (#73341): the job is continue-on-error and its reads of this run's own jobs and logs only "
+        "feed a comparison report, so a refused read is never a red",
     ("backend-migrations.yml", "plan", "Changed files and head migrations"):
         "pull_request_target runs main's copy (left to main, above); its merge_group trigger has started no run (0, 2026-11-29)",
     ("backend-migrations.yml", "apply-staging", "Consume the apply label"):

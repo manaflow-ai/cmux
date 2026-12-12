@@ -56,10 +56,12 @@ impl Starved {
         }
         let second = self.second(at);
         let i = (second % KEPT as u64) as usize;
-        if self.epochs[i].swap(second, Relaxed) != second {
-            self.millis[i].store(0, Relaxed);
+        if let (Some(epoch), Some(ms)) = (self.epochs.get(i), self.millis.get(i)) {
+            if epoch.swap(second, Relaxed) != second {
+                ms.store(0, Relaxed);
+            }
+            ms.fetch_add(late.as_millis() as u64, Relaxed);
         }
-        self.millis[i].fetch_add(late.as_millis() as u64, Relaxed);
     }
 
     /// The time this process was starved in the `window` before `now` (to the second, one
@@ -70,8 +72,10 @@ impl Starved {
         let mut millis = 0;
         for second in last.saturating_sub(seconds)..=last {
             let i = (second % KEPT as u64) as usize;
-            if self.epochs[i].load(Relaxed) == second {
-                millis += self.millis[i].load(Relaxed);
+            if let (Some(epoch), Some(ms)) = (self.epochs.get(i), self.millis.get(i))
+                && epoch.load(Relaxed) == second
+            {
+                millis += ms.load(Relaxed);
             }
         }
         Duration::from_millis(millis).min(window)
@@ -136,10 +140,19 @@ fn gate() -> &'static Gate {
 
 /// A link loop wants the meter until the guard drops. Starts the canary on this runtime, once
 /// per process. Outside a runtime, nothing: the meter reads zero and no silence is discounted.
+///
+/// Nor in this crate's unit tests. The meter is process-wide and runs on wall-clock time. A test
+/// binary runs its ~11,600 tests in parallel, each on its own runtime, the link tests on a paused
+/// clock. The canary, on whichever test's runtime started it, would record the whole binary's
+/// load. Every other test's link would then take that real starvation off its virtual silence.
+/// On a loaded runner, a dead quiet link was dropped 3.5 s after a request instead of within 2 s
+/// (`a_request_on_a_dead_quiet_link_drops_it_within_2_s`). The canary's own tests drive
+/// [`canary`] with their own meter (`peer_starved_tests.rs`).
 pub fn watch() -> Watch {
     static STARTED: AtomicBool = AtomicBool::new(false);
     let watch = gate().watch();
-    if let Ok(handle) = tokio::runtime::Handle::try_current()
+    if !cfg!(test)
+        && let Ok(handle) = tokio::runtime::Handle::try_current()
         && !STARTED.swap(true, Relaxed)
     {
         handle.spawn(canary(global(), gate()));

@@ -112,14 +112,12 @@ describe("Move to terminal (header/terminalMoveRow.ts)", () => {
     expect(before.steps).toEqual([]);
   });
 
-  test("the chat menu draws the row, guarded, and releases with a conditional stop that keeps the chat", () => {
-    // AcpmuxPane's chatMenu builds its rows in pane/chatMenu.ts.
+  test("the chat menu omits Move to terminal while direct.ts keeps its conditional stop helper", () => {
     const menu = readFileSync(join(import.meta.dir, "../pane/chatMenu.ts"), "utf8");
     const start = menu.indexOf("export function chatMenuItems(");
     const chatMenu = menu.slice(start, menu.indexOf("\n}\n", start));
-    expect(chatMenu).toContain("const terminalMove = guarded(");
-    expect(chatMenu).toContain('callNative("chats.openInTerminal", { key: chat })');
-    expect(chatMenu).toContain("...terminalMove");
+    expect(chatMenu).not.toContain("terminalMoveRow(");
+    expect(chatMenu).not.toContain("terminalSwitchRow(");
     const direct = readFileSync(join(import.meta.dir, "../direct.ts"), "utf8");
     expect(direct).toContain('this.request("_acpmux/kill", { sessionId, purge: false, ifIdle: true })');
   });

@@ -757,6 +757,31 @@ async fn authenticated_control_socket_has_an_idle_deadline() {
     ));
 }
 
+/// A daemon whose VM pauses says so on its last Ping: the relay does not idle-close the
+/// registration (that close resumes the paused VM) while the daemon is silent.
+#[tokio::test]
+async fn a_pausing_ping_holds_off_the_idle_close() {
+    let config = RelayConfig {
+        lease_duration: Duration::from_secs(5),
+        control_idle_timeout: Duration::from_millis(50),
+        ..RelayConfig { allow_open: true, ..RelayConfig::default() }
+    };
+    let server = TestServer::start(config).await;
+    let mut daemon = register_open_daemon(&server, "slot-a").await;
+    send_control(&mut daemon, RelayControl::Ping { nonce: 4, pausing: true }).await;
+    assert!(matches!(receive_control(&mut daemon).await, RelayControl::Pong { nonce: 4 }));
+    // Silent for 6x the idle deadline: no close.
+    let quiet = timeout(Duration::from_millis(300), daemon.next()).await;
+    assert!(quiet.is_err(), "the relay wrote to a paused daemon: {quiet:?}");
+    // Back from the pause: a plain Ping restores the idle deadline.
+    send_control(&mut daemon, RelayControl::Ping { nonce: 5, pausing: false }).await;
+    assert!(matches!(receive_control(&mut daemon).await, RelayControl::Pong { nonce: 5 }));
+    assert!(matches!(
+        receive_control(&mut daemon).await,
+        RelayControl::Error { code, retryable: true, .. } if code == "control-idle-timeout"
+    ));
+}
+
 /// A Connect to `slot-a` with a fresh Connect ticket: what the relay answers first.
 async fn connect_answer(server: &TestServer, config: &RelayConfig) -> RelayControl {
     let lane = LaneToken("interactive".into());
@@ -886,7 +911,7 @@ async fn inline_connect_pairs_with_a_standby_and_forwards_both_ways() {
     let mut daemon = register_open_daemon(&server, "slot-a").await;
     let mut standby = open_standby(&server, "slot-a").await;
 
-    send_control(&mut standby, RelayControl::Ping { nonce: 7 }).await;
+    send_control(&mut standby, RelayControl::Ping { nonce: 7, pausing: false }).await;
     assert!(matches!(receive_control(&mut standby).await, RelayControl::Pong { nonce: 7 }));
 
     let mut client = server.connect().await;
@@ -909,7 +934,7 @@ async fn inline_connect_pairs_with_a_standby_and_forwards_both_ways() {
     assert_eq!(receive_binary(&mut client).await, Bytes::from_static(b"daemon->client"));
 
     // The registration was never sent Incoming: its next control is the Pong it asked for.
-    send_control(&mut daemon, RelayControl::Ping { nonce: 9 }).await;
+    send_control(&mut daemon, RelayControl::Ping { nonce: 9, pausing: false }).await;
     assert!(matches!(receive_control(&mut daemon).await, RelayControl::Pong { nonce: 9 }));
 
     // A standby is taken once: the next inline Connect, with none free, is answered classically.
@@ -964,7 +989,7 @@ async fn a_standby_socket_pings_before_it_attaches_while_the_hold_lasts() {
     .await;
     let mut socket = held.connect().await;
     for nonce in [1, 2] {
-        send_control(&mut socket, RelayControl::Ping { nonce }).await;
+        send_control(&mut socket, RelayControl::Ping { nonce, pausing: false }).await;
         assert!(
             matches!(receive_control(&mut socket).await, RelayControl::Pong { nonce: n } if n == nonce)
         );
@@ -983,7 +1008,7 @@ async fn a_standby_socket_pings_before_it_attaches_while_the_hold_lasts() {
     // The default, no hold: a Ping first is answered, then the socket is refused.
     let plain = TestServer::start(RelayConfig { allow_open: true, ..RelayConfig::default() }).await;
     let mut socket = plain.connect().await;
-    send_control(&mut socket, RelayControl::Ping { nonce: 3 }).await;
+    send_control(&mut socket, RelayControl::Ping { nonce: 3, pausing: false }).await;
     assert!(matches!(receive_control(&mut socket).await, RelayControl::Pong { nonce: 3 }));
     assert_eq!(code_of(&receive_control(&mut socket).await), ("missing-attachment", false));
 }
@@ -1296,8 +1321,8 @@ async fn mux_socket_carries_a_client_control_and_its_circuit_as_two_streams() {
     assert!(ended.is_ok(), "the daemon's circuit socket did not close");
 
     // An id at or below the newest opened one is never opened again.
-    mux_send(&mut mux_socket, 2, RelayControl::Ping { nonce: 1 }).await;
-    mux_send(&mut mux_socket, 5, RelayControl::Ping { nonce: 2 }).await;
+    mux_send(&mut mux_socket, 2, RelayControl::Ping { nonce: 1, pausing: false }).await;
+    mux_send(&mut mux_socket, 5, RelayControl::Ping { nonce: 2, pausing: false }).await;
     loop {
         let (kind, stream, _) = mux_receive(&mut mux_socket).await;
         // Stream 2's own CLOSE (the relay ending it) may still arrive; a reply to the Ping may not.
@@ -1306,4 +1331,56 @@ async fn mux_socket_carries_a_client_control_and_its_circuit_as_two_streams() {
             break; // the Pong (then missing-attachment) on the new stream
         }
     }
+}
+
+/// A paused VM's silent daemon control + standby sockets must not receive any error or close frame
+/// when their lease expires or past `control_idle_timeout` (any inbound packet wakes a paused VM).
+/// Once the daemon wakes and sends a Ping, the relay immediately answers `lease-expired`.
+#[tokio::test]
+async fn silent_daemon_and_standby_expiry_send_nothing_until_daemon_speaks() {
+    let config = RelayConfig {
+        ticket_secret: Some(vec![7; 32]),
+        ticket_issuer: "relay.test".into(),
+        lease_duration: Duration::from_millis(80),
+        control_idle_timeout: Duration::from_millis(200),
+        ..RelayConfig::default()
+    };
+    let server = TestServer::start(config.clone()).await;
+    let ticket = provider_ticket(&config, RelayPermission::Register, None, None);
+    let mut daemon = register(&server, ticket.clone()).await;
+    let mut standby = server.connect().await;
+    send_control(
+        &mut standby,
+        RelayControl::Standby { protocol: REMOTE_PROTOCOL_VERSION, slot: "slot-a".into(), ticket },
+    )
+    .await;
+    assert!(matches!(receive_control(&mut standby).await, RelayControl::Registered { .. }));
+
+    // Let the daemon lease expire silently and run cleanup.
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    server.relay.cleanup_expired(Instant::now()).await;
+    assert_eq!(code_of(&connect_answer(&server, &config).await), ("slot-offline", true));
+
+    // Stay silent past `control_idle_timeout`: neither control nor standby may receive any frame.
+    let quiet = Duration::from_millis(300);
+    assert!(
+        timeout(quiet, daemon.next()).await.is_err(),
+        "silent expired daemon control socket received a frame or close that would wake a paused VM"
+    );
+    assert!(
+        timeout(quiet, standby.next()).await.is_err(),
+        "silent expired daemon standby socket received a frame or close that would wake a paused VM"
+    );
+
+    // Simulating VM resume: daemon sends Ping -> relay immediately replies lease-expired.
+    send_control(&mut daemon, RelayControl::Ping { nonce: 42, pausing: false }).await;
+    assert!(matches!(
+        receive_control(&mut daemon).await,
+        RelayControl::Error { code, retryable: true, .. } if code == "lease-expired"
+    ));
+    send_control(&mut standby, RelayControl::Ping { nonce: 43, pausing: false }).await;
+    assert!(matches!(
+        receive_control(&mut standby).await,
+        RelayControl::Error { code, retryable: true, .. } if code == "lease-expired"
+    ));
 }

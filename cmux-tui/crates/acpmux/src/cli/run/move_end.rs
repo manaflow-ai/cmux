@@ -288,10 +288,7 @@ fn alive(pid: u32) -> bool {
         if pid == std::process::id() {
             return true;
         }
-        let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
-        // SAFETY: signal 0 only checks that the pid exists.
-        let sent = unsafe { libc::kill(pid, 0) } == 0;
-        sent || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+        cmux_process::pid::alive(pid)
     }
     #[cfg(not(unix))]
     {

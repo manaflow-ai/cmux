@@ -35,9 +35,10 @@ public struct LayoutMapping {
             var tiled = paneIDs
             for entry in screen.floating where !floating.isEmpty { tiled[entry.pane] = nil }
             guard let layout = layout(of: screen, paneIDs: tiled, handles: &handles) else { continue }
+            let covered = zoomed ? Set(paneIDs.values).subtracting(layout.panes) : nil
             screens.append(LayoutScreen(id: screenID, name: screen.name ?? "", layout: layout, zoomed: zoomed,
                                         hiddenDividers: hiddenDividers(of: screen, in: layout, handles: handles),
-                                        floating: floating))
+                                        floating: floating, coveredPanes: covered))
         }
         return Result(screens: screens, handles: handles)
     }

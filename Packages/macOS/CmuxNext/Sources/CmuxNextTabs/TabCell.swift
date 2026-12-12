@@ -43,7 +43,7 @@ final class TabCell {
             guard oldValue != isLifted else { return }
             updateLift()
             // The flush corner's foot comes off while the tab is lifted, and back on the drop.
-            if cornerFoot > 0, isSelected { layoutLayers() }
+            if cornerFoot > 0, isSelected, !ConnectedSheetTabDrag.keepsConnected(self) { layoutLayers() }
         }
     }
     /// The strip's window is main (in front); off, the selected tab's fill is dimmer (never
@@ -88,16 +88,30 @@ final class TabCell {
     var cornerFeetSkipsLeading = false {
         didSet { if cornerFeetSkipsLeading != oldValue, isSelected { layoutLayers() } }
     }
-    /// The selected tab runs into the card (``cornerFoot``); a lifted (dragged) tab is a pill again.
-    var runsIntoCard: Bool { cornerFoot > 0 && isSelected && !isLifted }
+    /// The selected tab runs into the card (``cornerFoot``); stays connected during in-strip drag on Connected Tab Sheet.
+    var runsIntoCard: Bool { cornerFoot > 0 && isSelected && (!isLifted || ConnectedSheetTabDrag.keepsConnected(self)) }
+    /// The active website's chrome color (0xAARRGGBB), applied while this tab connects into the card.
+    var siteChromeARGB: UInt32? {
+        didSet { if oldValue != siteChromeARGB, isSelected { updateColors(animated: false) } }
+    }
+    /// Resolved fill and contrasting ink matching the active website when this tab connects into the card.
+    /// Nil for Shell, inactive tabs, lifted/dragged tabs, and non-website tabs.
+    var activeSiteChrome: (fill: CGColor, ink: NSColor, isDark: Bool)? {
+        guard runsIntoCard, let argb = siteChromeARGB else { return nil }
+        let bg = ThemeRGB(hex: argb & 0x00FF_FFFF)
+        let isDark = bg.relativeLuminance < 0.179
+        let ink = (isDark ? ThemeRGB(hex: 0xF2F3F5) : ThemeRGB(hex: 0x1D1F23)).nsColor
+        return (bg.nsColor.cgColor, ink, isDark)
+    }
     /// The share of the selected fill's alpha a background window's active tab keeps.
-    static let backgroundWindowSelectionShare: CGFloat = 0.55
+    static let backgroundWindowSelectionShare = PaneTabRowFieldRow.backgroundWindowFillShare
     /// Hover may start the title marquee (off while a drag or rename runs).
     var allowsMarquee = true { didSet { if !allowsMarquee { titleFade.stopMarquee(animated: false) } } }
-    /// A closing tab keeps the content it showed when the close began
-    /// (`TabCell+Motion`).
+    /// A closing tab keeps the content it showed when the close began (`TabCell+Motion`, `TabClosingForm`).
     var isClosing = false { didSet { if oldValue != isClosing { closingChanged() } } }
-    var closingVisibility: TabChromeVisibility?
+    var closingForm: TabClosingForm?
+    /// The last layout was the pass in which the marks give the title their room (`layoutParts(yielding:)`).
+    var marksYield = false
     /// The parts following a moving width (`TabCell+InnerPath`); nil at rest.
     var innerPath: InnerPath?
     /// The title's geometry of the last `layoutParts(onPath: true)` sample; nil when it hides there.
@@ -161,6 +175,8 @@ final class TabCell {
     let iconLayer = CALayer()
     let titleLayer = ChromeTextLayer()
     let separatorLayer = TabCell.makeSeparatorLayer()
+    /// A colored tab's glass tint (`TabCell+Glass`): made on first need, removed when the tab has no color.
+    var glassLayer: CAGradientLayer?
     /// Fades the clipped title and runs its hover marquee (one mask layer,
     /// present only while the title is clipped).
     private(set) lazy var titleFade = TitleFade(textLayer: titleLayer, gate: Motion.tabs)
@@ -168,7 +184,7 @@ final class TabCell {
     // five layers each (architecture.md 3): spinner while busy, badge while
     // unread or showing status, close button on the selected/hovered tab.
     var spinnerLayer: StatusIndicatorLayer?
-    var isSpinnerExiting = false
+    var isSpinnerExiting = false; var spinnerFadeGeneration = 0
     /// The unread dot about to take the leaving spinner's place fades in with its exit (`TabBusyUnreadMark`).
     var dotFadesIn = false
     /// The leaving spinner fades out in the status slot it held, under the dot taking its place, never in the
@@ -177,7 +193,9 @@ final class TabCell {
     var badgeLayer: CALayer?
     var statusGlyphLayer: StatusIndicatorLayer? // a status icon set's badge mark (TabCell+StatusBadge)
     var closeBackgroundLayer: CALayer?
-    var closeGlyphLayer: CAShapeLayer?
+    var closeGlyphLayer: CALayer?
+    /// Last tint applied to `closeGlyphLayer` (rest: `Palette.textSecondary`, hovered/pressed: `Palette.textPrimary`).
+    var closeGlyphTint: NSColor?
     /// The machine badge, created while the item names a remote machine.
     var machineLayer: ChromeTextLayer?
     /// The machine badge as a glyph (`TabItem.machineBadgeIcon`), in place of `machineLayer`.
@@ -245,7 +263,8 @@ final class TabCell {
             root.addSublayer(sublayer)
         }
         // Fills fade; geometry never implicitly animates.
-        backgroundLayer.actions = ["backgroundColor": Self.fade, "shadowOpacity": Self.fade, "bounds": NSNull(), "position": NSNull()]
+        backgroundLayer.actions = ["backgroundColor": Self.fade, "shadowOpacity": Self.fade, "bounds": NSNull(), "position": NSNull(),
+                                   "borderWidth": NSNull(), "borderColor": NSNull(), "shadowRadius": NSNull(), "shadowOffset": NSNull()]
     }
 
     static let noActions: [String: any CAAction] = [
@@ -342,7 +361,7 @@ final class TabCell {
         let elevation = PopupStyle.elevation2
         backgroundLayer.shadowRadius = elevation.layerRadius
         backgroundLayer.shadowOffset = elevation.layerOffset(flipped: true)
-        Motion.tabs.set(backgroundLayer, "shadowOpacity", to: Float(isLifted ? elevation.alpha : 0), fade: .lift)
+        Motion.tabs.set(backgroundLayer, "shadowOpacity", to: Float(isLifted && !ConnectedSheetTabDrag.keepsConnected(self) ? elevation.alpha : 0), fade: .lift)
         updateStacking()
         if isLifted { titleFade.stopMarquee(animated: false) }
         // The lifted fill reads as solid from the first frame, so nothing it
@@ -356,17 +375,17 @@ final class TabCell {
         let token = animated ? ChromeHover.fade(showing: showing ?? (isLifted || fillsSelection || isMultiSelected || isHovered)) : nil
         // An instant change also ends a fill still easing in.
         if (token.map(Motion.tabs.duration) ?? 0) == 0 {
-            for layer in [backgroundLayer, closeBackgroundLayer, audioBackgroundLayer].compactMap({ $0 }) { layer.removeAnimation(forKey: "backgroundColor") }
+            for layer in [backgroundLayer, audioBackgroundLayer].compactMap({ $0 }) { layer.removeAnimation(forKey: "backgroundColor") }
         }
-        Motion.tabs.transaction(token) { applyColors() }
+        Motion.tabs.transaction(token) { applyColors(animated: animated) }
     }
 
-    private func applyColors() {
+    private func applyColors(animated: Bool) {
         themeScope.perform {
             backgroundLayer.shadowColor = Palette.shadow.cgColor
             let multi = isMultiSelected && !isSelected
-            let selection = isWindowMain || isLifted ? Palette.selectionFill
-                : Palette.selectionFill.withAlphaComponent(Palette.selectionFill.alphaComponent * Self.backgroundWindowSelectionShare)
+            let selection = (isWindowMain || isLifted ? Palette.selectionFill
+                : Palette.selectionFill.withAlphaComponent(Palette.selectionFill.alphaComponent * Self.backgroundWindowSelectionShare)).onByteAlpha
             // On Subtle Tone's ink frame every state is one theme step over the frame (`Metrics.frameStateFills`,
             // `FrameTone`), the same ink and the same transparency as the frame, the goo and the folder.
             let onFrame = Metrics.frameStateFills(themeScope.tokens)
@@ -374,13 +393,43 @@ final class TabCell {
             let fill: NSColor? = fillsSelection ? selection : multi ? (onFrame?.hover ?? Palette.secondarySelectionFill)
                 : (isHovered && DesignSettings.shared.showsHoverFills ? hover : nil)
             backgroundLayer.backgroundColor = fill?.cgColor
+            let shellActivePill = CornerFlush.isShellActive && TabLayoutStyle.current == .shell
+                && fillsSelection && !runsIntoCard
+            let floatingHoverPill = CornerFlush.isShellActive && !fillsSelection && !multi && !isLifted
+                && isHovered && DesignSettings.shared.showsHoverFills
+            if shellActivePill {
+                let pill = ShellActiveTabPill.current(highlighted: isWindowMain || isLifted)
+                backgroundLayer.backgroundColor = pill.fill.cgColor
+                backgroundLayer.borderWidth = pill.borderWidth
+                backgroundLayer.borderColor = pill.border.cgColor
+                if !isLifted {
+                    backgroundLayer.shadowRadius = pill.shadowRadius
+                    backgroundLayer.shadowOffset = CGSize(width: 0, height: 1)
+                    backgroundLayer.shadowOpacity = pill.shadowOpacity
+                }
+            } else if floatingHoverPill {
+                let tokens = themeScope.tokens
+                let dark = tokens.isDark
+                let fg = tokens.textPrimary.withAlpha(1).nsColor
+                let hoverFill = fg.withAlphaComponent(dark ? 0.055 : 0.045)
+                let hoverBorder = fg.withAlphaComponent(dark ? 0.05 : 0.04)
+                backgroundLayer.backgroundColor = hoverFill.cgColor
+                backgroundLayer.borderWidth = Metrics.lineWidth(0.5)
+                backgroundLayer.borderColor = hoverBorder.cgColor
+                backgroundLayer.shadowOpacity = 0
+            } else {
+                backgroundLayer.borderWidth = 0
+                backgroundLayer.borderColor = nil
+                if !isLifted { backgroundLayer.shadowOpacity = 0 }
+            }
             // The flush corner: the content's own glass (`Palette.folderTabFill`: what the content paints, with the
-            // chrome's shade cut away under the tab), so the tab and the card read as one shape and the same
-            // transparency. Where that would not stand out of the chrome, the selection fill.
-            let folder = Palette.folderTabFill ?? selection
-            if runsIntoCard { backgroundLayer.backgroundColor = gooFill == nil ? folder.cgColor : nil }
-            for feet in [cornerFeetLayer, gooFill] { feet?.fillColor = folder.cgColor }
-            if isLifted {
+            // chrome's shade cut away under the tab), or the active website's chrome color in Connected Tab Sheet,
+            // so the tab, its concave fillets, and the omnibar read as one continuous surface.
+            let site = activeSiteChrome
+            let folderCGColor = site?.fill ?? (Palette.folderTabFill ?? selection).cgColor
+            if runsIntoCard { backgroundLayer.backgroundColor = gooFill == nil ? folderCGColor : nil }
+            for feet in [cornerFeetLayer, gooFill] { feet?.fillColor = folderCGColor }
+            if isLifted && !shellActivePill && !runsIntoCard {
                 // The floating-card token (`Palette.elevatedBackground`, the window a step toward the text) keeps the
                 // tabs sliding under it quiet: solid when opaque, thicker glass when translucent.
                 // glass-opaque-allow: `dragLiftFill` keeps it translucent over glass; solid only in an opaque window.
@@ -389,7 +438,7 @@ final class TabCell {
                 backgroundLayer.backgroundColor = WindowBackdrop.dragPreview(themeScope).dragLiftFill(lift).cgColor
             }
             // A hibernated tab keeps its title color (Chrome's discarded tabs do too); the ring marks it.
-            let text = isSelected ? Palette.textPrimary : Palette.textSecondary
+            let text = site?.ink ?? (isSelected ? Palette.textPrimary : Palette.textSecondary)
             hibernationRingLayer?.strokeColor = Self.hibernationRingColor.cgColor
             applyNeedsYouGlowColor()
             titleLayer.foregroundColor = text.cgColor
@@ -407,10 +456,14 @@ final class TabCell {
             }
             spinnerLayer?.colors = spinnerColors
             statusGlyphLayer?.colors = indicatorColors
-            iconLayer.contents = iconImage(tint: item.tint?.markColor ?? AgentIdentityTone.rgb(item.agentTone, tokens: themeScope.tokens)?.nsColor ?? text)
+            // A colored tab says its color with its glass tint, so its icon keeps the tab's own ink: the person's color
+            // wins over an agent's identity hue (#34670), which would otherwise draw a second color on the glass.
+            let tone = item.tint == nil ? AgentIdentityTone.rgb(item.agentTone, tokens: themeScope.tokens)?.nsColor : nil
+            iconLayer.contents = iconImage(tint: tone ?? text)
+            applyGlass()
             applySeparatorColor()
         }
-        applyCloseColors()
+        applyCloseColors(animated: animated)
         applyBadgeColor()
     }
 
@@ -466,6 +519,7 @@ final class TabCell {
             layoutParts(slotWidth: bounds.width, onPath: false)
             if wasOnPath { updateMarquee() }
         }
+        Motion.tabs.settleTitleRoll(titleLayer) // one title: a rename's outgoing copy stays only where the title still is
     }
 
     /// The icon's leading x in a pill `pillWidth` wide for `form`: the content inset beside a title,
@@ -486,10 +540,12 @@ final class TabCell {
     func layoutParts(slotWidth: CGFloat, onPath: Bool, form: TabChromeVisibility? = nil, yielding: Bool = false) {
         let slot = CGRect(x: 0, y: 0, width: slotWidth, height: layer.bounds.height)
         let m = metrics
+        let yielding = closingForm?.marksYield ?? yielding
+        marksYield = yielding
         // The pill leaves the gap to the next tab at its trailing side (the
         // first pill starts on the border's line); content lays out in it.
         let bounds = m.pillFrame(slotWidth: slot.width, height: slot.height)
-        visibility = closingVisibility ?? form ?? TabChromeVisibility.resolve(
+        visibility = closingForm?.visibility ?? form ?? TabChromeVisibility.resolve(
             width: slot.width,
             isPinned: item.isPinned,
             isSelected: isSelected,
@@ -503,11 +559,16 @@ final class TabCell {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
 
-        backgroundLayer.frame = bounds
-        layoutNeedsYouGlow(pill: bounds, onPath: onPath)
+        // In Connected Tab Sheet, unselected and hovered tabs float as detached pills (matching Shell)
+        // with clean breathing room above the card rim and beside the selected tab's concave fillets.
+        let floatsInConnectedSheet = CornerFlush.isShellActive && TabLayoutStyle.current == .connectedSheet
+            && !runsIntoCard && !isLifted && bounds.width > 12 && bounds.height > 12
+        let pillFrame = floatsInConnectedSheet ? bounds.insetBy(dx: 1.5, dy: 1) : bounds
+        backgroundLayer.frame = pillFrame
+        layoutNeedsYouGlow(pill: pillFrame, onPath: onPath)
         layoutSeparator(slot: slot, pill: bounds)
-        // At most half the pill's height: a capsule (`appearance.tabShape` rounded) on a pill shorter than the tab.
-        backgroundLayer.cornerRadius = min(m.cornerRadius, bounds.height / 2)
+        // At most half the pill's height; inset Connected Tab Sheet pills subtract 1 pt to stay concentric.
+        backgroundLayer.cornerRadius = min(floatsInConnectedSheet ? max(4, m.cornerRadius - 1) : m.cornerRadius, pillFrame.height / 2)
         // A folder tab takes the circular curve of its shade cut-out and fillets (``folderPath()``, ``feetPath``), so a
         // squircle `tabs.cornerCurve` leaves no halo of shade at its top corners.
         backgroundLayer.cornerCurve = runsIntoCard ? .circular : Metrics.tabCornerCurve
@@ -555,6 +616,8 @@ final class TabCell {
         iconLayer.bounds = CGRect(origin: .zero, size: iconFrame.size)
         iconLayer.position = CGPoint(x: iconFrame.midX, y: iconFrame.midY)
         layoutHibernationRing(iconFrame: iconFrame, visible: showsIconArt)
+        // `bounds` is the pill before a folder tab's foot: the tint stays on the tab, never down in the card.
+        layoutGlass(pill: bounds)
         // A hover that gives an untitled tab's slot to the x fades the icon and its marks with the x (and back).
         let fadesStatus = animatesCloseChange && !onPath && m.hoverCloseSwap != .instant
         setStatusMark(iconLayer, shown: showsIconArt, was: iconLayer.opacity, animated: fadesStatus, landsShown: true)
@@ -586,22 +649,18 @@ final class TabCell {
         if let closeRect {
             let appearing = !hasCloseLayers
             let (closeBackgroundLayer, closeGlyphLayer) = makeCloseLayers()
-            // Helium's plate, centered on the x's square (tab_close_button.cc's highlight around its contents or its
-            // whole button): 14 pt on a tab under 32 pt, 24 pt from 32 pt, with its 4 pt corner. It stays inside the
-            // pill and a point clear of a favicon shown before it, so a narrow tab shrinks it, centered still.
+            // Match the sidebar workspace row's close button (`SidebarIconButton.rowClose`): a `closePlateSide` square
+            // with its continuous proportional corner, centered on `closeRect`, kept inside the pill and clear of the icon.
             var plateSide = min(m.closePlateSide, bounds.height, 2 * (bounds.width - closeRect.midX))
             if visibility.showsIcon, iconFrame.maxX <= closeRect.minX { plateSide = min(plateSide, 2 * (closeRect.midX - iconFrame.maxX - 1)) }
             plateSide = max(closeRect.width, plateSide)
             let plate = CGRect(x: pixel(closeRect.midX - plateSide / 2), y: pixel(midY - plateSide / 2), width: plateSide, height: plateSide)
             closeBackgroundLayer.frame = plate
             closeBackgroundLayer.cornerRadius = min(m.closeCornerRadius, plateSide / 2)
-            closeGlyphLayer.lineWidth = m.closeGlyphLineWidth
-            let ink = m.closeGlyphInk, inset = m.closeGlyphPathInset
-            let glyph = CGRect(x: pixel(plate.midX - ink / 2), y: pixel(plate.midY - ink / 2), width: ink, height: ink)
-                .insetBy(dx: inset, dy: inset)
-            // The glyph's layer is its own rect, so a strip move animates where it is, not its path.
+            let glyphSide = min(m.closeGlyphSize, plateSide)
+            let glyph = CGRect(x: pixel(plate.midX - glyphSide / 2), y: pixel(plate.midY - glyphSide / 2), width: glyphSide, height: glyphSide)
             closeGlyphLayer.frame = glyph
-            closeGlyphLayer.path = Self.closeGlyphPath(in: CGRect(origin: .zero, size: glyph.size))
+            if let mask = closeGlyphLayer.mask { mask.frame = CGRect(origin: .zero, size: glyph.size) }
             if onPath {
                 closeBackgroundLayer.opacity = 1
                 closeGlyphLayer.opacity = 1
@@ -675,20 +734,13 @@ final class TabCell {
             } else {
                 titleFade.apply(geometry, frame: frame, animated: animatesCloseChange)
             }
-            // Leo 2026-11-23: "what the hell? you guys still didnt merge stuff for fixing this..." (a 1-2 px sliver of a
-            // clipped title beside the icon). Marks that leave the title less than ~3 characters hide it: the icon
-            // alone, never a sliver. A title shorter than that (an "A") still shows.
-            //
-            // Leo 2026-11-27: "ok why dont your tabs have any names/letters showing up? that intentional?". A crowded
-            // agent tab's status, machine and presence marks took all of its title room, so the title hid. The marks
-            // give way first (`metrics.crowdedMarks`, by default onto the icon) when that leaves the title its minimum.
-            let minTitle = min(textWidth, max(m.titleMinVisibleWidth, ceil(titleFont.pointSize * 0.55 * m.titleMinCharacters)))
-            if visibleWidth < minTitle {
-                if !yielding, m.crowdedMarks != .trailing, visibleEnd < titleEnd - 0.5, titleEnd - titleX >= minTitle {
-                    layoutParts(slotWidth: slotWidth, onPath: onPath, form: form, yielding: true)
-                    return
-                }
-                titleLayer.opacity = 0
+            // Marks that leave the title less than its floor give it their room or hide it; a closing tab keeps its
+            // title at every width, cut where the tab ends (`TabTitleRoom`).
+            switch TabTitleRoom.resolve(closing: closingForm, visibleWidth: visibleWidth, floor: min(textWidth, m.titleFloor(fontSize: titleFont.pointSize)),
+                                        canYield: !yielding && m.crowdedMarks != .trailing && visibleEnd < titleEnd - 0.5, yieldedRoom: titleEnd - titleX) {
+            case .shows: break
+            case .yields: return layoutParts(slotWidth: slotWidth, onPath: onPath, form: form, yielding: true)
+            case .hides: titleLayer.opacity = 0
             }
         } else {
             titleLayer.opacity = 0

@@ -33,6 +33,7 @@ final class HomeDropHighlightView: NSView {
     static let fillAlpha: CGFloat = 0.06
 
     private(set) var isShowing = false
+    private var fadeGeneration = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -68,6 +69,8 @@ final class HomeDropHighlightView: NSView {
     func show(_ shown: Bool) {
         guard shown != isShowing else { return }
         isShowing = shown
+        fadeGeneration += 1
+        let gen = fadeGeneration
         if shown {
             // The pane's size now, inset (a frame set at install, from zero bounds, would be null).
             if let pane = superview?.bounds, pane.width > 2 * Self.inset, pane.height > 2 * Self.inset {
@@ -75,10 +78,12 @@ final class HomeDropHighlightView: NSView {
             }
             applyTheme()
             isHidden = false
+            Motion.home.animate(.fadeIn, in: self) { self.animator().alphaValue = 1 }
+        } else {
+            Motion.home.animate(.fadeOut, in: self, { self.animator().alphaValue = 0 }, completion: { [weak self] in
+                guard let self, self.fadeGeneration == gen, !self.isShowing else { return }
+                self.isHidden = true
+            })
         }
-        Motion.home.animate(shown ? .fadeIn : .fadeOut, in: self, { self.animator().alphaValue = shown ? 1 : 0 }, completion: { [weak self] in
-            guard let self, !self.isShowing else { return }
-            self.isHidden = true
-        })
     }
 }

@@ -15,7 +15,7 @@ nonisolated extension Strings {
         String(localized: "browser.toolbar.favorites", defaultValue: "Bookmarks", bundle: .localizedModule)
     }
     static var toolbarDesignMode: String {
-        String(localized: "browser.toolbar.designMode", defaultValue: "Design Mode", bundle: .localizedModule)
+        String(localized: "browser.toolbar.designMode", defaultValue: "Annotate Page", bundle: .localizedModule)
     }
     static func toolbarProfile(_ name: String) -> String {
         String(localized: "browser.toolbar.profile", defaultValue: "Browser Profile: \(name)", bundle: .localizedModule)
@@ -53,6 +53,10 @@ nonisolated extension Strings {
     static var toolbarMenuZoom: String {
         String(localized: "browser.toolbar.menu.zoom", defaultValue: "Zoom", bundle: .localizedModule)
     }
+    // The Zoom popover's row that forgets every site's zoom (`resetAllSitesZoomItem`).
+    static var toolbarZoomResetAllSites: String {
+        String(localized: "browser.toolbar.zoom.resetAllSites", defaultValue: "Reset Zoom for All Sites", bundle: .localizedModule)
+    }
     static var toolbarPinZoom: String {
         String(localized: "browser.toolbar.pin.zoom", defaultValue: "Zoom Level", bundle: .localizedModule)
     }
@@ -61,5 +65,41 @@ nonisolated extension Strings {
     }
     static var toolbarPinDevTools: String {
         String(localized: "browser.toolbar.pin.devTools", defaultValue: "Developer Tools", bundle: .localizedModule)
+    }
+
+    // The Cloud browser's egress switch (CloudEgressButton).
+    static var egressFromThisMac: String {
+        String(localized: "browser.egress.fromThisMac", defaultValue: "Loads from This Mac", bundle: .localizedModule)
+    }
+    static func egressFromMachine(_ machine: String) -> String {
+        String(localized: "browser.egress.fromMachine", defaultValue: "Loads from \(machine)", bundle: .localizedModule)
+    }
+    static func egressHelpAutomaticCloud(_ machine: String) -> String {
+        String(localized: "browser.egress.help.automaticCloud",
+               defaultValue: "This page loads from \(machine); other sites load from this Mac. Click to load every site from this Mac.",
+               bundle: .localizedModule)
+    }
+    static func egressHelpAutomaticLocal(_ machine: String) -> String {
+        String(localized: "browser.egress.help.automaticLocal",
+               defaultValue: "This page loads from this Mac; localhost loads from \(machine). Click to load every site from \(machine).",
+               bundle: .localizedModule)
+    }
+    static func egressHelpCloud(_ machine: String) -> String {
+        String(localized: "browser.egress.help.cloud",
+               defaultValue: "Every site loads from \(machine). Click to load every site from this Mac.", bundle: .localizedModule)
+    }
+    static func egressHelpLocal(_ machine: String) -> String {
+        String(localized: "browser.egress.help.local",
+               defaultValue: "Every site loads from this Mac, localhost too. Click to load every site from \(machine).",
+               bundle: .localizedModule)
+    }
+    static func egressMenuAutomatic(_ machine: String) -> String {
+        String(localized: "browser.egress.menu.automatic", defaultValue: "Automatic: localhost from \(machine)", bundle: .localizedModule)
+    }
+    static func egressMenuCloud(_ machine: String) -> String {
+        String(localized: "browser.egress.menu.cloud", defaultValue: "Every Site from \(machine)", bundle: .localizedModule)
+    }
+    static var egressMenuLocal: String {
+        String(localized: "browser.egress.menu.local", defaultValue: "Every Site from This Mac", bundle: .localizedModule)
     }
 }

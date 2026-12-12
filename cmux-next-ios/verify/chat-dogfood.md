@@ -20,7 +20,7 @@ keeps feature parity with the Mac's acpmux web UI (`webviews/src/agent-session/a
   `-18`, `-19`, `-21` and `-25`; and `grok-01`, `-05` and `-06`.
 - Logic fixes have Swift Testing coverage in `Tests/CmuxMobileAgentChatTests/ChatDogfoodTests.swift`:
   `WorkingIndicatorTests`, `ReplyInsteadTests`, `StopWhileWaitingTests`,
-  `ComposerMentionTests` and `MenuTimestampTests`. Each regression was committed red before
+  `ComposerMentionTests` (removed with the `@` list, 2026-12-10) and `MenuTimestampTests`. Each regression was committed red before
   its fix. `swift test --filter CmuxMobileAgentChatTests` on macOS ran 24 tests in 10 suites, and all
   passed. `nx-remote` could not resolve `cmux-lawrence-2`, which REPAIR.md already lists, so
   the tests ran locally.
@@ -79,7 +79,7 @@ These were checked on iOS 26.5, and the main turn was repeated on iOS 27.0:
 | 17 | Stop | A stopped turn left an interactive question card, so you could still answer it. | A turn that ends cancels its open questions and permissions. | `r12` → test |
 | 18 | Model menu | The "Model" and "Effort" section headers were missing, because inline pickers drop them. | Checkmark buttons in titled sections. | `r7` → `r13` |
 | 19 | Context menus | The header read "Tuesday 3:03 PM" for a message sent today. | "Today, 3:03 PM", "Yesterday, …", then a weekday, then a date (ChatGPT `chatgpt-19`). | `r8`, `MenuTimestampTests` |
-| 20 | Mentions | There were no `@` file mentions (acpmux `MentionMenu`). | Typing `@` offers files the session referenced, written as `@path ` and quoted when the path has a space. The `+` menu gains "Mention a file". | `mention1`, `ComposerMentionTests` |
+| 20 | Mentions | There were no `@` file mentions (acpmux `MentionMenu`). | Typing `@` offers files the session referenced, written as `@path ` and quoted when the path has a space. The `+` menu gains "Mention a file". Removed 2026-12-10: the list was unreliable and redundant, and `@` is plain text again (`AgentChatAtSignPlainTextUITests`). | `mention1` |
 | 21 | Empty state | "What should Claude do?" sat pinned to the composer, from the bottom anchor plus a fixed 220 pt top pad. | Centered in the visible transcript. | `r13` → `newchat1` |
 | 22 | New tab (mock) | A new Claude tab replayed the demo history, so its empty state could never be seen. | Mock sessions made on the phone ("New session") start empty. | `newchat1` |
 | 23 | Workspace tab | The transcript ran under the status bar's clock. Tab mode has no navigation bar to draw the scroll edge effect. | A background fade under the status bar. | `ws-cmux` → `ws-cmux2` |
@@ -111,9 +111,6 @@ These were checked on iOS 26.5, and the main turn was repeated on iOS 27.0:
 - "Mac offline mid-stream" and "reconnect" were not exercised. The mock session cannot
   drop its link. The live session against a mock ACP agent through `cmux-mobile-host`
   (`verify/live.md`) was not run in this pass. Live attach is `feat-cnx-ios-e2e`'s area.
-- `@` mentions offer only files the session already referenced. A full search needs a
-  `file.search` channel over the link, the Mac's `git.files.search` (PROTOCOL.md has none
-  yet).
 
 ## Keyboard (for feat-cnx-ios-kbd)
 

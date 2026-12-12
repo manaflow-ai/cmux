@@ -3,8 +3,8 @@
 // placing it (the pane's own row at the send, acpmux's record of it, the agent reading it) never moves
 // a row above it.
 //
-// Leo, 2026-11-22: "WHAT THE HELL? WHY DID IT FUCKING DISPLAY NOTHING THEN COPY BUTTONS THEN YOU SENT
-// SHIT THEN MY STEER WENT UNDER IT THEN FUCKKKK". Earlier: "this is also a crazy situation for the
+// Leo, 2026-11-22: "What? Why did it display nothing then copy buttons then you sent
+// stuff then my steer went under it". Earlier: "this is also a crazy situation for the
 // folding and whatever the steer and you think and messages and situations come in and subagents come
 // in and out".
 //

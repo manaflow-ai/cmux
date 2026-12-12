@@ -1,6 +1,6 @@
 // l10n-allow-file: test fixture prompts and replies, not shipped UI.
 // A turn that ends folds its steps into one row, and the commit that folds builds no row above the
-// view that the last commit did not have (Leo, 2026-11-29: "especially the fucking typing-related
+// view that the last commit did not have (Leo, 2026-11-29: "especially the typing-related
 // speed ones"). The stack under a followed view shrinks by the folded steps, so the history kept
 // above it (VirtualTranscript HISTORY_VIEWPORTS) reached that much further up: at 6,000 rows the
 // turn-end commit mounted 69 rows above the view (1,766 elements), none of them in sight, and it was

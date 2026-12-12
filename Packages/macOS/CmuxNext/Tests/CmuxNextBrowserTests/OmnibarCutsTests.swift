@@ -7,7 +7,7 @@ import Testing
 /// The omnibar, cut down (Lawrence 2026-11-21, "drastically simplify all parts of the UI"): at rest the field shows
 /// Chrome's compact URL (the host alone read as a wrong link, https://github.com/manaflow-ai/cmux/issues/50986); the site-info chip and the star always show, and the profile avatar shows only on hover or focus,
 /// keeping their room; a suggestion row is its title and the host, at most 6 rows; the placeholder is a short
-/// "Search or enter address".
+/// "Search or type a URL".
 @MainActor
 @Suite(.closesItsWindows)
 struct OmnibarCutsTests {
@@ -154,6 +154,6 @@ struct OmnibarCutsTests {
     // MARK: 4. Placeholder
 
     @Test func thePlaceholderIsShort() {
-        #expect(Strings.omnibarPlaceholder == "Search or enter address")
+        #expect(Strings.omnibarPlaceholder == "Search or type a URL")
     }
 }

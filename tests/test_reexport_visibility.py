@@ -2,7 +2,7 @@
 """scripts/cmux-next/reexport-visibility.py: a `use` re-export wider than the item it names (rustc E0364/E0365) is
 named from the source text, with no build; the repository's own Rust has none.
 
-Leo, 2026-11-29: "this is lint level shit you would've seen block scompiles and thereforeshouldnt merge".
+Leo, 2026-11-29: "this is lint level stuff you would've seen block scompiles and thereforeshouldnt merge".
 cmux#67401's `pub(super) use chat_name::ChatName;` for a `pub(super) struct ChatName` stopped cmux-tui compiling on
 feat-cmux-next until #67967.
 """

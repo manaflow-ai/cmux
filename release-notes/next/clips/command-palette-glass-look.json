@@ -1,0 +1,13 @@
+{
+  "caption": "⇧⌘P shows larger rows with kind labels, and a glass footer that names what Return does.",
+  "frameInterval": 0.25,
+  "launch_args": ["--showcase"],
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "A fixed window", "rpc": {"method": "debug.window_frame", "params": {"frame": [80, 80, 1200, 800]}}, "wait": 0.5},
+    {"title": "Open the palette", "rpc": {"method": "action.run", "params": {"action": "palette.open", "focus": true}}, "wait": 1.5, "clip": true},
+    {"title": "Search for a command", "rpc": {"method": "action.run", "params": {"action": "palette.open", "args": {"query": "theme"}, "focus": true}}, "wait": 1.5, "clip": true},
+    {"title": "End", "wait": 0.3}
+  ],
+  "crop": [0.15, 0.05, 0.7, 0.85]
+}

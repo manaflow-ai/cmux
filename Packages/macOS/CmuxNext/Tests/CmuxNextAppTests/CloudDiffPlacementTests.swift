@@ -17,7 +17,7 @@ struct CloudDiffPlacementTests {
         services.windows.ordersWindowsIn = false
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let machine = CloudMoveTests.machine(services, cli: URL(fileURLWithPath: "/usr/bin/false"), root: root)
+        let machine = try CloudFileRoutingTests.remoteMachine(services, root: root)
         services.machines.add(machine)
         let store = machine.daemon.store
         let identity = DaemonIdentity(capabilities: ["page-tabs-v1", "page-tab-route-v1"], generation: "cloud-diff-placement")
@@ -201,7 +201,7 @@ struct CloudDiffPlacementTests {
             PaneHandlers.focus(source.layoutPaneID, in: content)
             let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
             defer { try? FileManager.default.removeItem(at: root) }
-            let machine = CloudMoveTests.machine(services, cli: URL(fileURLWithPath: "/usr/bin/false"), root: root)
+            let machine = try CloudFileRoutingTests.remoteMachine(services, root: root)
             services.machines.add(machine)
             let create = services.pages.createStoreTab
             var release: CheckedContinuation<Void, Never>?

@@ -3,7 +3,7 @@ import AppKit
 import Testing
 
 /// The class guard for row chrome at rest (Leo 2026-11-16, on the share arrow drawn on every sidebar row: "Holy moly is
-/// THIS the icon for screen sharing???", then "WHAT THE HELL KIND OF BONEHEADED DECISION WAS THAT"). No sidebar row
+/// THIS the icon for screen sharing???", then "What kind of boneheaded decision was that"). No sidebar row
 /// draws an action at rest: a row's buttons show on hover, on the selected row, or while their menu is open. Every
 /// mounted row is walked with no pointer and no selection, and any interactive subview it draws fails the test, so a
 /// control a future change adds to a row's `interactiveSubviews` is caught here before it reaches a nightly. The only

@@ -1,0 +1,26 @@
+{
+  "id": "chat-polish-sender-copy-press",
+  "title": "Agent chat polish: a sender is named once with a dot for its mark, a code block's copy glyph is the header's size and morphs to a checkmark and back, and disclosure rows draw no press wash",
+  "source": ["aziz:I53", "aziz:I54", "aziz:I59"],
+  "kit": [
+    "CmuxMobileAgentChatTests/AgentIncomingTests",
+    "CmuxMobileAgentChatTests/AgentSenderIconTests",
+    "CmuxMobileAgentChatTests/CodeCardCopyGlyphTests"
+  ],
+  "ui": ["AgentChatPolishUITests"],
+  "scripts": ["bash scripts/cmux-next/tests/check-pressed-state.test.sh"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentIncoming.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentIncomingCard.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentSenderIcon.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatNativeRowCell.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ToolViews.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/WhoElseCard.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChiefEnvelope.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileMarkdown/CodeCard.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/CopyMorph.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/PressFillStyle.swift",
+    "scripts/cmux-next/check-pressed-state.py",
+    "cmux-next-ios/UITests/AgentChatPolishUITests.swift"
+  ]
+}

@@ -10,6 +10,7 @@ public nonisolated enum BrowserURLDisplay {
     /// pass their own), as a shell and the Markdown tab's mock show it.
     public static func displayText(for url: URL?, home: String = NSHomeDirectory()) -> String {
         guard let url else { return "" }
+        if let demo = onboardingDemoDisplayURL(for: url) { return demo }
         if BrowserNewTabPage.isNewTabPage(url) || isRemoteDesktopPage(url) { return "" }
         if url.isFileURL { return tildePath(url.path(percentEncoded: false), home: home) }
 
@@ -71,6 +72,13 @@ public nonisolated enum BrowserURLDisplay {
     /// (Chromium's host emphasis). Nil for file URLs and blank pages. `text`
     /// is the compact text or the full URL (`browser.omnibar.showFullURLs`).
     public static func hostRange(in text: String, for url: URL?) -> NSRange? {
+        if let url, let demo = onboardingDemoDisplayURL(for: url) {
+            let host = demo.split(separator: "/", maxSplits: 1).first.map(String.init) ?? demo
+            if text.lowercased().hasPrefix(host.lowercased()) {
+                return NSRange(location: 0, length: host.utf16.count)
+            }
+            return nil
+        }
         guard let url, !url.isFileURL, let fullHost = url.host(percentEncoded: false), !fullHost.isEmpty else { return nil }
         var host = fullHost
         if host.lowercased().hasPrefix("www."), host.split(separator: ".").count > 2 { host = String(host.dropFirst(4)) }
@@ -87,7 +95,35 @@ public nonisolated enum BrowserURLDisplay {
     /// Full text placed in the field when editing starts.
     public static func editingText(for url: URL?) -> String {
         guard let url, !BrowserNewTabPage.isNewTabPage(url), !isRemoteDesktopPage(url) else { return "" }
+        if let demo = onboardingDemoDisplayURL(for: url) { return demo }
         return url.absoluteString
+    }
+
+    /// Clean display URL for self-contained static onboarding `data:text/html` preview pages
+    /// tagged with `;cmux-demo=<display>` (in the MIME parameter list, preserved by both WebKit
+    /// and Chromium) or `#cmux-demo=<display>` so no local HTTP server or Vite process is needed.
+    public static func onboardingDemoDisplayURL(for url: URL) -> String? {
+        guard url.scheme?.lowercased() == "data" else { return nil }
+        if let comma = url.absoluteString.firstIndex(of: ",") {
+            let header = url.absoluteString[..<comma]
+            for param in header.split(separator: ";") where param.hasPrefix("cmux-demo=") {
+                let raw = String(param.dropFirst("cmux-demo=".count))
+                let decoded = raw.removingPercentEncoding ?? raw
+                if !decoded.isEmpty { return decoded }
+            }
+        }
+        if let fragment = url.fragment, fragment.hasPrefix("cmux-demo=") {
+            let raw = String(fragment.dropFirst("cmux-demo=".count))
+            let decoded = raw.removingPercentEncoding ?? raw
+            if !decoded.isEmpty { return decoded }
+        }
+        // WebKit percent-encodes `#` to `%23` on `data:` URLs.
+        if let range = url.absoluteString.range(of: "%23cmux-demo=", options: .backwards) {
+            let raw = String(url.absoluteString[range.upperBound...])
+            let decoded = raw.removingPercentEncoding ?? raw
+            if !decoded.isEmpty { return decoded }
+        }
+        return nil
     }
 
     /// A remote desktop tab (`cmux://remote-view?…`, the native Swift pane): its address is the

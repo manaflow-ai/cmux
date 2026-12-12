@@ -238,7 +238,6 @@
               "appearance.metrics.chromeFontSize",
               "appearance.fontSmoothing",
               "appearance.appFont",
-              "appearance.borders",
               "appearance.liquidGlass",
               "appearance.focusIndicator",
               "focus.inactiveTabStyle",
@@ -303,7 +302,8 @@
               "ui.animations.cursor",
               "ui.animations.indicators",
               "ui.animations.feedback",
-              "ui.animations.web"
+              "ui.animations.web",
+              "ui.haptics.dragReorder"
             ],
             "title" : {
               "key" : "settings.group.motion",
@@ -723,6 +723,7 @@
               "tabs.plusButton",
               "tabs.barPosition",
               "browser.toolbarPosition",
+              "browser.addressBarLayout",
               "tabs.barOrder",
               "appearance.metrics.tabFontSize",
               "appearance.metrics.tabStripHeight",
@@ -775,7 +776,8 @@
             "rows" : [
               "layout.newPanePlacement",
               "layout.tileBrowsers",
-              "layout.linkPlacement"
+              "layout.linkPlacement",
+              "appearance.borders"
             ],
             "title" : {
               "key" : "settings.pageGroup.newPanes",
@@ -1359,6 +1361,7 @@
           {
             "key" : "chat.0",
             "rows" : [
+              "agentPane.display.transcriptLook",
               "agentPane.display.detail",
               "agentPane.display.sendPop",
               "agentPane.display.sendScrollsToTop",
@@ -1406,10 +1409,10 @@
               "agentPane.display.trayHandle",
               "agentPane.display.headerBreadcrumb",
               "agentPane.display.subagentOf",
-              "agentPane.display.layout.messages",
               "agentPane.display.layout.composer",
               "agentPane.display.layout.header",
-              "agentPane.display.changesPill"
+              "agentPane.display.changesPill",
+              "agentPane.display.framesPreview"
             ],
             "title" : {
               "key" : "settings.pageGroup.chatLayout",
@@ -1487,8 +1490,7 @@
               "agentPane.scrollToBottomOnSend",
               "agentPane.followUpMode",
               "agentPane.display.ownHarnessUpdatesOnly",
-              "agentPane.display.queueing",
-              "agentPane.display.promptCoach"
+              "agentPane.display.queueing"
             ],
             "title" : {
               "key" : "settings.pageGroup.messageBox",
@@ -1570,7 +1572,6 @@
           {
             "key" : "settings.group.agentChat",
             "rows" : [
-              "agentPane.display.transcriptLook",
               "agentPane.newChatsIn",
               "agentPane.sessionWorktrees",
               "agentPane.savedPrompts",
@@ -1585,6 +1586,7 @@
               "agents.codexPersonality",
               "agents.commitAttribution",
               "agents.claudeCodeInboxRelay",
+              "agents.desktopSessions.enabled",
               "app.warnBeforeClosingAgentSession"
             ],
             "title" : {
@@ -1658,6 +1660,8 @@
               "sessions.keepAwakeWhenLocked",
               "sessions.keepAwakeForCommands",
               "sessions.resumeAgents",
+              "sessions.askAgentResume",
+              "sessions.agentResumeNeverAsk",
               "sessions.allowFullAccess",
               "sessions.lockdown",
               "sessions.lockdownHarnesses",
@@ -1819,17 +1823,6 @@
             }
           },
           {
-            "key" : "settings.group.chiefPet",
-            "rows" : [
-              "home.chiefPetEnabled",
-              "home.chiefPetMascot"
-            ],
-            "title" : {
-              "key" : "settings.group.chiefPet",
-              "text" : "Chief Pet"
-            }
-          },
-          {
             "key" : "settings.group.chiefEngine",
             "rows" : [
               "home.chiefEngine",
@@ -1870,9 +1863,7 @@
         ],
         "id" : "chief",
         "lead" : [
-          "chiefs",
-          "chiefPet",
-          "voiceInput"
+          "chiefs"
         ],
         "symbol" : "crown",
         "title" : {
@@ -1917,16 +1908,9 @@
           {
             "key" : "settings.group.cloudWorkspaces",
             "rows" : [
-              "cloud.newWorkspacesInCloud",
-              "cloud.newWorkspaceFolder",
               "cloud.useMyGitHubLogin",
-              "cloud.defaultImage",
-              "cloud.defaultMachineSize",
-              "cloud.agentsStartWithoutAsking",
-              "cloud.turnCheckpoints",
-              "cloud.addFolderLive",
-              "cloud.autoCloud",
-              "cloud.agentMemory.follow"
+              "cloud.githubAuthMode",
+              "cloud.defaultMachineSize"
             ],
             "title" : {
               "key" : "settings.group.cloudWorkspaces",
@@ -1937,13 +1921,36 @@
         "id" : "cloud",
         "lead" : [
           "cloudModels",
-          "cloudEnvironments",
+          "environmentVault",
           "cloudCompute"
         ],
         "symbol" : "cloud",
         "title" : {
           "key" : "settings.category.cloud",
           "text" : "Cloud"
+        },
+        "trail" : [
+
+        ]
+      },
+      {
+        "actions" : [
+
+        ],
+        "aliases" : [
+
+        ],
+        "groups" : [
+
+        ],
+        "id" : "projects",
+        "lead" : [
+          "cloudEnvironments"
+        ],
+        "symbol" : "folder",
+        "title" : {
+          "key" : "settings.category.projects",
+          "text" : "Environments"
         },
         "trail" : [
 
@@ -2248,7 +2255,9 @@
             "rows" : [
               "mobile.allowIPhoneConnections",
               "mobile.siteDataHandoff",
+              "mobile.phoneFolderAccess",
               "mobile.autoApprovePhones",
+              "mobile.startFromPhone",
               "mobile.terminalSizing"
             ],
             "title" : {
@@ -2260,6 +2269,7 @@
             "key" : "settings.group.phone",
             "rows" : [
               "phone.keepAwake",
+              "phone.keepAwakeWhileConnected",
               "phone.cloudReplica",
               "phone.cloudDesktop"
             ],
@@ -2548,7 +2558,16 @@
 
         ],
         "groups" : [
-
+          {
+            "key" : "settings.group.pointAtElement",
+            "rows" : [
+              "developerTools.pointAtElement"
+            ],
+            "title" : {
+              "key" : "settings.group.pointAtElement",
+              "text" : "UI Inspection"
+            }
+          }
         ],
         "id" : "developer",
         "lead" : [
@@ -2712,31 +2731,6 @@
 
         ],
         "groups" : [
-          {
-            "key" : "settings.group.labs",
-            "rows" : [
-              "labs.previewFeatures",
-              "labs.appStore",
-              "labs.liveTree",
-              "labs.voiceRoom",
-              "labs.voiceRoomURL",
-              "labs.machineJoin",
-              "labs.liveCode",
-              "labs.bundledCodexAppServer",
-              "labs.pauseAgentMachines",
-              "labs.chatMultiplayer",
-              "labs.automations",
-              "labs.commentThreads",
-              "labs.previousBuild",
-              "labs.teamCompute",
-              "labs.hostsSidebar",
-              "labs.connectionsUpcoming"
-            ],
-            "title" : {
-              "key" : "settings.group.labs",
-              "text" : "Labs"
-            }
-          },
           {
             "key" : "experimental.1",
             "rows" : [
@@ -2944,6 +2938,7 @@
           "chief",
           "models",
           "cloud",
+          "projects",
           "automations"
         ],
         "id" : "ai",
@@ -7333,6 +7328,160 @@
     },
     {
       "accepts" : [
+        "separate",
+        "compact"
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "choices" : [
+        {
+          "title" : {
+            "key" : "settings.choice.addressBarLayout.separate",
+            "text" : "Separate"
+          },
+          "value" : "separate"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.addressBarLayout.compact",
+            "text" : "Compact"
+          },
+          "value" : "compact"
+        }
+      ],
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : "separate",
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.tabs",
+        "text" : "Tabs"
+      },
+      "help" : {
+        "key" : "settings.browser.addressBarLayout.help",
+        "text" : "Separate gives the search bar its own row. Compact puts it in the tab bar, before the tabs."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "browser.addressBarLayout",
+      "keywords" : [
+        "omnibar",
+        "address bar",
+        "url bar",
+        "browser",
+        "tab row",
+        "tabs",
+        "compact",
+        "separate",
+        "layout"
+      ],
+      "kind" : "choice",
+      "page_hidden" : false,
+      "path" : [
+        "browser",
+        "addressBarLayout"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "__not_a_choice__",
+        1,
+        true
+      ],
+      "section" : "general",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "options",
+          "offered" : true,
+          "operations" : [
+
+          ],
+          "reason" : null,
+          "row" : "setting:browser.addressBarLayout"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.browser.addressBarLayout",
+        "text" : "Search Bar Layout"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
         "aboveToolbar",
         "belowToolbar"
       ],
@@ -9037,7 +9186,7 @@
       },
       "help" : {
         "key" : "settings.tabs.verticalTabs.help",
-        "text" : "Tabs in a list beside the panes. A tab bar's menu changes one workspace."
+        "text" : "Tabs in a list beside the panes, in every workspace."
       },
       "kept_on_reset_all" : false,
       "key" : "tabs.verticalTabs",
@@ -16784,6 +16933,286 @@
         true,
         false
       ],
+      "agent_refusal" : "userOnly",
+      "agent_settable" : false,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : true,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.sessions",
+        "text" : "Agent Sessions"
+      },
+      "help" : {
+        "key" : "settings.sessions.askAgentResume.help",
+        "text" : "When an agent without resume support starts in a terminal, cmux asks once to turn it on."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "sessions.askAgentResume",
+      "keywords" : [
+        "resume",
+        "restart",
+        "crash",
+        "hooks",
+        "agents",
+        "agy",
+        "gemini",
+        "ask",
+        "toast"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "sessions",
+        "askAgentResume"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "general",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:sessions.askAgentResume"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.sessions.askAgentResume",
+        "text" : "Offer Resume for Other Agents"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+
+      ],
+      "agent_refusal" : "userOnly",
+      "agent_settable" : false,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : [
+
+      ],
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.sessions",
+        "text" : "Agent Sessions"
+      },
+      "help" : {
+        "key" : "settings.sessions.agentResumeNeverAsk.help",
+        "text" : "Agents cmux never asks about turning on resume, such as [\"antigravity\"]."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "sessions.agentResumeNeverAsk",
+      "keywords" : [
+        "resume",
+        "hooks",
+        "agents",
+        "never",
+        "ask",
+        "toast"
+      ],
+      "kind" : "json",
+      "page_hidden" : false,
+      "path" : [
+        "sessions",
+        "agentResumeNeverAsk"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "[[\"name\"]]",
+        1,
+        true
+      ],
+      "section" : "general",
+      "shape" : {
+        "items" : {
+          "maxLength" : 64,
+          "minLength" : 1,
+          "type" : "string"
+        },
+        "maxItems" : 64,
+        "type" : "array",
+        "uniqueItems" : true
+      },
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : false,
+          "operations" : [
+
+          ],
+          "reason" : "Settings > Agents > Agent integrations edits it per agent: the palette has no list value page",
+          "row" : null
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.sessions.agentResumeNeverAsk",
+        "text" : "Never Offer Resume For"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
       "agent_refusal" : "destructive",
       "agent_settable" : false,
       "consumers" : [
@@ -17748,6 +18177,141 @@
         true,
         false
       ],
+      "agent_refusal" : "userOnly",
+      "agent_settable" : false,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : false,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.phone",
+        "text" : "Phone Access"
+      },
+      "help" : {
+        "key" : "settings.phone.keepAwakeWhileConnected.help",
+        "text" : "Also on battery, while a phone is connected and for two minutes after. Closing the lid still puts the Mac to sleep."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "phone.keepAwakeWhileConnected",
+      "keywords" : [
+        "sleep",
+        "awake",
+        "iphone",
+        "phone",
+        "mobile",
+        "battery",
+        "connected",
+        "power"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "phone",
+        "keepAwakeWhileConnected"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "machines",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:phone.keepAwakeWhileConnected"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.phone.keepAwakeWhileConnected",
+        "text" : "Stay Awake While a Phone Is Connected"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
       "agent_refusal" : "privacy",
       "agent_settable" : false,
       "consumers" : [
@@ -18552,7 +19116,7 @@
         true,
         false
       ],
-      "agent_refusal" : "privacy",
+      "agent_refusal" : "userOnly",
       "agent_settable" : false,
       "consumers" : [
         "cmux-next"
@@ -18564,296 +19128,8 @@
         "text" : "Cloud Workspaces"
       },
       "help" : {
-        "key" : "settings.cloud.newWorkspacesInCloud.help",
-        "text" : "Each new workspace gets its own Cloud machine, and its chats run there."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "cloud.newWorkspacesInCloud",
-      "keywords" : [
-        "cloud",
-        "vm",
-        "remote",
-        "machine",
-        "new workspace",
-        "cmd-n",
-        "agent",
-        "local",
-        "toggle"
-      ],
-      "kind" : "toggle",
-      "page_hidden" : false,
-      "path" : [
-        "cloud",
-        "newWorkspacesInCloud"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "true",
-        1,
-        null
-      ],
-      "section" : "machines",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get"
-          ],
-          "reason" : "agent_settable_false",
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "toggle",
-          "offered" : true,
-          "operations" : [
-            "palette.toggleSetting"
-          ],
-          "reason" : null,
-          "row" : "setting:cloud.newWorkspacesInCloud"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.cloud.newWorkspacesInCloud",
-        "text" : "Run New Workspaces in Cloud"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        "inherit",
-        "empty"
-      ],
-      "agent_refusal" : "privacy",
-      "agent_settable" : false,
-      "choices" : [
-        {
-          "title" : {
-            "key" : "settings.choice.cloudFolderInherit",
-            "text" : "Current Folder"
-          },
-          "value" : "inherit"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.cloudFolderEmpty",
-            "text" : "Empty Folder"
-          },
-          "value" : "empty"
-        }
-      ],
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : "inherit",
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.cloudWorkspaces",
-        "text" : "Cloud Workspaces"
-      },
-      "help" : {
-        "key" : "settings.cloud.newWorkspaceFolder.help",
-        "text" : "Current Folder copies your git working copy to the new machine."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "cloud.newWorkspaceFolder",
-      "keywords" : [
-        "cloud",
-        "vm",
-        "folder",
-        "sync",
-        "copy",
-        "inherit",
-        "empty",
-        "snapshot",
-        "working directory"
-      ],
-      "kind" : "choice",
-      "page_hidden" : false,
-      "path" : [
-        "cloud",
-        "newWorkspaceFolder"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "__not_a_choice__",
-        1,
-        true
-      ],
-      "section" : "machines",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get"
-          ],
-          "reason" : "agent_settable_false",
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "options",
-          "offered" : true,
-          "operations" : [
-
-          ],
-          "reason" : null,
-          "row" : "setting:cloud.newWorkspaceFolder"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.cloud.newWorkspaceFolder",
-        "text" : "New Cloud Workspaces Start In"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        true,
-        false
-      ],
-      "agent_refusal" : "userOnly",
-      "agent_settable" : false,
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : true,
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.cloudWorkspaces",
-        "text" : "Cloud Workspaces"
-      },
-      "help" : {
         "key" : "settings.cloud.useMyGitHubLogin.help",
-        "text" : "Cloud machines you start use this Mac’s GitHub CLI login for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine."
+        "text" : "Off by default. Turn this on to carry this Mac’s GitHub CLI (gh) login to your own Cloud machines as a fallback when the cmux GitHub App does not cover a repository. Team policies always win. To remove a shared login, run cmux github login forget on that machine."
       },
       "kept_on_reset_all" : false,
       "key" : "cloud.useMyGitHubLogin",
@@ -18975,47 +19251,79 @@
     },
     {
       "accepts" : [
-
+        "unset",
+        "app",
+        "local",
+        "none"
       ],
       "agent_refusal" : "userOnly",
       "agent_settable" : false,
+      "choices" : [
+        {
+          "title" : {
+            "key" : "settings.choice.cloudGithubAuthModeUnset",
+            "text" : "Not Set"
+          },
+          "value" : "unset"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.cloudGithubAuthModeApp",
+            "text" : "cmux GitHub App"
+          },
+          "value" : "app"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.cloudGithubAuthModeLocal",
+            "text" : "Local GitHub Login (Fallback)"
+          },
+          "value" : "local"
+        },
+        {
+          "title" : {
+            "key" : "settings.choice.cloudGithubAuthModeNone",
+            "text" : "None"
+          },
+          "value" : "none"
+        }
+      ],
       "consumers" : [
         "cmux-next"
       ],
-      "default" : "auto",
+      "default" : "unset",
       "default_label" : null,
       "group" : {
         "key" : "settings.group.cloudWorkspaces",
         "text" : "Cloud Workspaces"
       },
       "help" : {
-        "key" : "settings.cloud.defaultImage.help",
-        "text" : "The Cloud environment new Cloud chats start from. Auto picks one from the chat's repository. Any other environment gives each new chat its own machine."
+        "key" : "settings.cloud.githubAuthMode.help",
+        "text" : "How Cloud machines authenticate with GitHub: the cmux GitHub App, your local GitHub CLI login as a fallback, or none."
       },
       "kept_on_reset_all" : false,
-      "key" : "cloud.defaultImage",
+      "key" : "cloud.githubAuthMode",
       "keywords" : [
         "cloud",
-        "image",
-        "environment",
-        "default",
-        "auto",
-        "snapshot",
-        "vm",
-        "machine",
-        "new chat"
+        "github",
+        "auth",
+        "login",
+        "app",
+        "local",
+        "mode",
+        "onboarding"
       ],
-      "kind" : "text",
+      "kind" : "choice",
       "page_hidden" : false,
       "path" : [
         "cloud",
-        "defaultImage"
+        "githubAuthMode"
       ],
       "placeholder" : null,
       "refuses" : [
+        "__not_a_choice__",
         1,
-        true,
-        null
+        true
       ],
       "section" : "machines",
       "summary" : null,
@@ -19076,7 +19384,7 @@
 
           ],
           "reason" : null,
-          "row" : "setting:cloud.defaultImage"
+          "row" : "setting:cloud.githubAuthMode"
         },
         "socket" : {
           "aliases" : [
@@ -19103,8 +19411,8 @@
         }
       },
       "title" : {
-        "key" : "settings.cloud.defaultImage",
-        "text" : "Default Image"
+        "key" : "settings.cloud.githubAuthMode",
+        "text" : "Cloud GitHub Auth Mode"
       },
       "validation" : "portable"
     },
@@ -19293,691 +19601,6 @@
       "title" : {
         "key" : "settings.cloud.defaultMachineSize",
         "text" : "Default Machine Size"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        true,
-        false
-      ],
-      "agent_refusal" : "userOnly",
-      "agent_settable" : false,
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : true,
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.cloudWorkspaces",
-        "text" : "Cloud Workspaces"
-      },
-      "help" : {
-        "key" : "settings.cloud.agentsStartWithoutAsking.help",
-        "text" : "Agents, `cmux cloud` in a terminal and scripts create Cloud machines, move chats to Cloud and start sessions there with no card asking you first. Your plan's limits still apply. Only you can change this."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "cloud.agentsStartWithoutAsking",
-      "keywords" : [
-        "cloud",
-        "vm",
-        "machine",
-        "agent",
-        "start",
-        "session",
-        "create",
-        "new machine",
-        "move",
-        "ask",
-        "approve",
-        "permission",
-        "bypass",
-        "without asking",
-        "delegate"
-      ],
-      "kind" : "toggle",
-      "page_hidden" : false,
-      "path" : [
-        "cloud",
-        "agentsStartWithoutAsking"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "true",
-        1,
-        null
-      ],
-      "section" : "machines",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get"
-          ],
-          "reason" : "agent_settable_false",
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "toggle",
-          "offered" : true,
-          "operations" : [
-            "palette.toggleSetting"
-          ],
-          "reason" : null,
-          "row" : "setting:cloud.agentsStartWithoutAsking"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.cloud.agentsStartWithoutAsking",
-        "text" : "Let Agents Use Cloud Without Asking"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        true,
-        false
-      ],
-      "agent_refusal" : "userOnly",
-      "agent_settable" : false,
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : false,
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.cloudWorkspaces",
-        "text" : "Cloud Workspaces"
-      },
-      "help" : {
-        "key" : "settings.cloud.turnCheckpoints.help",
-        "text" : "Back to Before This Turn restores the machine in seconds. Keeps the newest few."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "cloud.turnCheckpoints",
-      "keywords" : [
-        "cloud",
-        "checkpoint",
-        "snapshot",
-        "undo",
-        "rewind",
-        "restore",
-        "turn",
-        "back",
-        "machine"
-      ],
-      "kind" : "toggle",
-      "page_hidden" : false,
-      "path" : [
-        "cloud",
-        "turnCheckpoints"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "true",
-        1,
-        null
-      ],
-      "section" : "machines",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get"
-          ],
-          "reason" : "agent_settable_false",
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "toggle",
-          "offered" : true,
-          "operations" : [
-            "palette.toggleSetting"
-          ],
-          "reason" : null,
-          "row" : "setting:cloud.turnCheckpoints"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.cloud.turnCheckpoints",
-        "text" : "Save a Checkpoint Before Each Cloud Chat Turn"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        true,
-        false
-      ],
-      "agent_refusal" : "userOnly",
-      "agent_settable" : false,
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : true,
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.cloudWorkspaces",
-        "text" : "Cloud Workspaces"
-      },
-      "help" : {
-        "key" : "settings.cloud.addFolderLive.help",
-        "text" : "Sources shows Add Folder, and a folder an agent asks for joins its chat. Copies are read-only; secret files never go."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "cloud.addFolderLive",
-      "keywords" : [
-        "cloud",
-        "folder",
-        "add",
-        "sources",
-        "share",
-        "access",
-        "directory",
-        "attach",
-        "machine"
-      ],
-      "kind" : "toggle",
-      "page_hidden" : false,
-      "path" : [
-        "cloud",
-        "addFolderLive"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "true",
-        1,
-        null
-      ],
-      "section" : "machines",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get"
-          ],
-          "reason" : "agent_settable_false",
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "toggle",
-          "offered" : true,
-          "operations" : [
-            "palette.toggleSetting"
-          ],
-          "reason" : null,
-          "row" : "setting:cloud.addFolderLive"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.cloud.addFolderLive",
-        "text" : "Add Folders to Running Cloud Chats"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        true,
-        false
-      ],
-      "agent_refusal" : null,
-      "agent_settable" : true,
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : false,
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.cloudWorkspaces",
-        "text" : "Cloud Workspaces"
-      },
-      "help" : {
-        "key" : "settings.cloud.autoCloud.help",
-        "text" : "Auto runs a new chat on this Mac when it has room, else on a Cloud machine."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "cloud.autoCloud",
-      "keywords" : [
-        "cloud",
-        "auto",
-        "place",
-        "where"
-      ],
-      "kind" : "toggle",
-      "page_hidden" : false,
-      "path" : [
-        "cloud",
-        "autoCloud"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "true",
-        1,
-        null
-      ],
-      "section" : "machines",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "toggle",
-          "offered" : true,
-          "operations" : [
-            "palette.toggleSetting"
-          ],
-          "reason" : null,
-          "row" : "setting:cloud.autoCloud"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.cloud.autoCloud",
-        "text" : "Auto Places Chats in Cloud"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        true,
-        false
-      ],
-      "agent_refusal" : "userOnly",
-      "agent_settable" : false,
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : true,
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.cloudWorkspaces",
-        "text" : "Cloud Workspaces"
-      },
-      "help" : {
-        "key" : "settings.cloud.agentMemory.follow.help",
-        "text" : "Your CLAUDE.md, AGENTS.md, agents, commands, skills and Claude's memory notes follow you to Cloud machines. Never credentials or settings files. Agents' changes wait for you in Session Info; only you can change this. Off deletes your copy in the cloud and stops every push."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "cloud.agentMemory.follow",
-      "keywords" : [
-        "cloud",
-        "agent",
-        "memory",
-        "claude",
-        "agents",
-        "skills",
-        "commands",
-        "sync",
-        "follow",
-        "machine"
-      ],
-      "kind" : "toggle",
-      "page_hidden" : false,
-      "path" : [
-        "cloud",
-        "agentMemory",
-        "follow"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "true",
-        1,
-        null
-      ],
-      "section" : "machines",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get"
-          ],
-          "reason" : "agent_settable_false",
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "toggle",
-          "offered" : true,
-          "operations" : [
-            "palette.toggleSetting"
-          ],
-          "reason" : null,
-          "row" : "setting:cloud.agentMemory.follow"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.cloud.agentMemory.follow",
-        "text" : "Carry Your Agent Memory to Cloud Machines"
       },
       "validation" : "portable"
     },
@@ -23726,7 +23349,7 @@
       },
       "help" : {
         "key" : "settings.mobile.allowIPhoneConnections.help",
-        "text" : "The cmux app on your iPhone, signed in to the same account, can open this Mac's workspaces. You allow each new phone once."
+        "text" : "The cmux app on your iPhone, signed in to the same account, can do anything you can do in cmux on this Mac. You allow each new phone once."
       },
       "kept_on_reset_all" : false,
       "key" : "mobile.allowIPhoneConnections",
@@ -23853,7 +23476,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : false,
+      "default" : true,
       "default_label" : null,
       "group" : {
         "key" : "settings.group.mobile",
@@ -23992,6 +23615,142 @@
       "consumers" : [
         "cmux-next"
       ],
+      "default" : true,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.mobile",
+        "text" : "iPhone"
+      },
+      "help" : {
+        "key" : "settings.mobile.phoneFolderAccess.help",
+        "text" : "After you allow it on your iPhone, the iPhone can list and open the folders cmux can open on this Mac. Turning this off stops every iPhone at once and clears this Mac's list of allowed iPhones."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "mobile.phoneFolderAccess",
+      "keywords" : [
+        "iphone",
+        "phone",
+        "mobile",
+        "folders",
+        "files",
+        "browse"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "mobile",
+        "phoneFolderAccess"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "accounts",
+      "summary" : {
+        "key" : "settings.mobile.phoneFolderAccess.summary",
+        "text" : "iPhones can browse this Mac's folders"
+      },
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:mobile.phoneFolderAccess"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.mobile.phoneFolderAccess",
+        "text" : "Let iPhones Browse Folders"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
+      "agent_refusal" : "userOnly",
+      "agent_settable" : false,
+      "consumers" : [
+        "cmux-next"
+      ],
       "default" : false,
       "default_label" : null,
       "group" : {
@@ -24116,6 +23875,147 @@
       "title" : {
         "key" : "settings.mobile.autoApprovePhones",
         "text" : "Approve Phone Requests Automatically"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
+      "agent_refusal" : "userOnly",
+      "agent_settable" : false,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : true,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.mobile",
+        "text" : "iPhone"
+      },
+      "help" : {
+        "key" : "settings.mobile.startFromPhone.help",
+        "text" : "When cmux isn't open, your paired phones can still see this Mac and start cmux in the background, including after a restart. It can't wake a Mac that's asleep."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "mobile.startFromPhone",
+      "keywords" : [
+        "iphone",
+        "phone",
+        "mobile",
+        "start",
+        "launch",
+        "open",
+        "quit",
+        "login",
+        "restart",
+        "background",
+        "standby"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "mobile",
+        "startFromPhone"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "accounts",
+      "summary" : {
+        "key" : "settings.mobile.startFromPhone.summary",
+        "text" : "Paired phones can start cmux when it isn't open"
+      },
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:mobile.startFromPhone"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.mobile.startFromPhone",
+        "text" : "Let Your Phone Start cmux"
       },
       "validation" : "portable"
     },
@@ -33976,6 +33876,13 @@
       "key" : "appearance.theme",
       "keywords" : [
         "theme",
+        "default",
+        "global",
+        "change",
+        "switch",
+        "choose",
+        "pick",
+        "select",
         "color",
         "colors",
         "color scheme",
@@ -50170,41 +50077,13 @@
     },
     {
       "accepts" : [
-        "default",
-        "card",
-        "card-outlined",
         "flat",
-        "flat-sidebar-line",
-        "bare",
-        "panes",
-        "two-tone",
-        "floating",
-        "blocks"
+        "shell",
+        "connected-tab-sheet"
       ],
       "agent_refusal" : null,
       "agent_settable" : true,
       "choices" : [
-        {
-          "title" : {
-            "key" : "settings.choice.chromeStyle.default",
-            "text" : "Default"
-          },
-          "value" : "default"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chromeStyle.card",
-            "text" : "Card"
-          },
-          "value" : "card"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chromeStyle.cardOutlined",
-            "text" : "Card with Outlines"
-          },
-          "value" : "card-outlined"
-        },
         {
           "title" : {
             "key" : "settings.choice.chromeStyle.flat",
@@ -50214,45 +50093,17 @@
         },
         {
           "title" : {
-            "key" : "settings.choice.chromeStyle.flatSidebarLine",
-            "text" : "Flat with Sidebar Line"
+            "key" : "settings.choice.chromeStyle.shell",
+            "text" : "Shell"
           },
-          "value" : "flat-sidebar-line"
+          "value" : "shell"
         },
         {
           "title" : {
-            "key" : "settings.choice.chromeStyle.bare",
-            "text" : "Bare"
+            "key" : "settings.choice.chromeStyle.connectedTabSheet",
+            "text" : "Connected Tab Sheet"
           },
-          "value" : "bare"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chromeStyle.panes",
-            "text" : "Panes"
-          },
-          "value" : "panes"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chromeStyle.twoTone",
-            "text" : "Two-Tone"
-          },
-          "value" : "two-tone"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chromeStyle.floating",
-            "text" : "Floating Panes"
-          },
-          "value" : "floating"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chromeStyle.blocks",
-            "text" : "Blocks"
-          },
-          "value" : "blocks"
+          "value" : "connected-tab-sheet"
         }
       ],
       "consumers" : [
@@ -50274,21 +50125,17 @@
         "window",
         "style",
         "chrome",
-        "card",
         "flat",
-        "border",
-        "borders",
-        "lines",
-        "divider",
-        "outline",
-        "seam",
-        "sidebar",
-        "two-tone",
-        "minimal",
-        "bare",
-        "floating",
-        "gaps",
-        "blocks"
+        "shell",
+        "connected",
+        "tab",
+        "sheet",
+        "card",
+        "rounded",
+        "frame",
+        "dividers",
+        "tabs",
+        "layout"
       ],
       "kind" : "choice",
       "page_hidden" : false,
@@ -60151,6 +59998,147 @@
       "title" : {
         "key" : "settings.ui.animations.web",
         "text" : "Animate cmux Web Pages"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : true,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.motion",
+        "text" : "Motion"
+      },
+      "help" : {
+        "key" : "settings.ui.haptics.dragReorder.help",
+        "text" : "Plays a light trackpad tick as items shift while dragging to reorder. Follows System Settings > Trackpad."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "ui.haptics.dragReorder",
+      "keywords" : [
+        "haptic",
+        "haptics",
+        "trackpad",
+        "tick",
+        "tactile",
+        "feedback",
+        "drag",
+        "reorder",
+        "sidebar",
+        "tabs",
+        "model picker"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "ui",
+        "haptics",
+        "dragReorder"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "appearance",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:ui.haptics.dragReorder"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.ui.haptics.dragReorder",
+        "text" : "Drag-to-Reorder Haptics"
       },
       "validation" : "portable"
     },
@@ -70363,6 +70351,144 @@
         true,
         false
       ],
+      "agent_refusal" : "userOnly",
+      "agent_settable" : false,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : false,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.agentChat",
+        "text" : "Agent Chat"
+      },
+      "help" : {
+        "key" : "settings.agentPane.display.framesPreview.help",
+        "text" : "A floating window over the chat with a live picture of what the agent's turn changes."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "agentPane.display.framesPreview",
+      "keywords" : [
+        "agent",
+        "chat",
+        "display",
+        "preview",
+        "frames",
+        "live",
+        "floating",
+        "window",
+        "screenshot",
+        "picture"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "agentPane",
+        "display",
+        "framesPreview"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "appearance",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:agentPane.display.framesPreview"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.agentPane.display.framesPreview",
+        "text" : "Floating Turn Preview"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
       "agent_refusal" : null,
       "agent_settable" : true,
       "consumers" : [
@@ -75033,7 +75159,6 @@
     {
       "accepts" : [
         "compact",
-        "full",
         "off"
       ],
       "agent_refusal" : null,
@@ -75045,13 +75170,6 @@
             "text" : "Rail"
           },
           "value" : "compact"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.agentChatMinimapFull",
-            "text" : "Full Map"
-          },
-          "value" : "full"
         },
         {
           "title" : {
@@ -75273,7 +75391,9 @@
         "thoughts",
         "reasoning",
         "tool output",
-        "tools"
+        "tools",
+        "hooks",
+        "ctrl+o"
       ],
       "kind" : "choice",
       "page_hidden" : false,
@@ -76021,147 +76141,6 @@
         "text" : "Transcript Look Tokens"
       },
       "validation" : "domain:transcript_tokens"
-    },
-    {
-      "accepts" : [
-        true,
-        false
-      ],
-      "agent_refusal" : null,
-      "agent_settable" : true,
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : true,
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.agentChat",
-        "text" : "Agent Chat"
-      },
-      "help" : {
-        "key" : "settings.agentPane.display.promptCoach.help",
-        "text" : "After a chat with many corrections, shows a better first prompt."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "agentPane.display.promptCoach",
-      "keywords" : [
-        "agent",
-        "chat",
-        "acp",
-        "prompt",
-        "coach",
-        "rewrite",
-        "corrections",
-        "tips",
-        "one shot",
-        "first prompt",
-        "copy"
-      ],
-      "kind" : "toggle",
-      "page_hidden" : false,
-      "path" : [
-        "agentPane",
-        "display",
-        "promptCoach"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "true",
-        1,
-        null
-      ],
-      "section" : "appearance",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "toggle",
-          "offered" : true,
-          "operations" : [
-            "palette.toggleSetting"
-          ],
-          "reason" : null,
-          "row" : "setting:agentPane.display.promptCoach"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.agentPane.display.promptCoach",
-        "text" : "Prompt Coach"
-      },
-      "validation" : "portable"
     },
     {
       "accepts" : [
@@ -80029,171 +80008,6 @@
       "title" : {
         "key" : "settings.experiments.chat_render_pipeline",
         "text" : "Chat Render Pipeline"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        "bubbles",
-        "flat",
-        "card"
-      ],
-      "agent_refusal" : null,
-      "agent_settable" : true,
-      "choices" : [
-        {
-          "title" : {
-            "key" : "settings.choice.chatLayout.bubbles",
-            "text" : "Bubbles"
-          },
-          "value" : "bubbles"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chatLayout.flat",
-            "text" : "Flat Rows"
-          },
-          "value" : "flat"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chatLayout.card",
-            "text" : "Cards"
-          },
-          "value" : "card"
-        }
-      ],
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : "bubbles",
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.agentChat",
-        "text" : "Agent Chat"
-      },
-      "help" : {
-        "key" : "settings.agentPane.display.layout.messages.help",
-        "text" : "How your messages sit in the chat: a bubble on the right, a flat row on the left with an accent rule, or a card on the left."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "agentPane.display.layout.messages",
-      "keywords" : [
-        "agent",
-        "chat",
-        "display",
-        "layout",
-        "look",
-        "messages",
-        "bubbles",
-        "flat",
-        "cards",
-        "prompt"
-      ],
-      "kind" : "choice",
-      "page_hidden" : false,
-      "path" : [
-        "agentPane",
-        "display",
-        "layout",
-        "messages"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "__not_a_choice__",
-        1,
-        true
-      ],
-      "section" : "appearance",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "options",
-          "offered" : true,
-          "operations" : [
-
-          ],
-          "reason" : null,
-          "row" : "setting:agentPane.display.layout.messages"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.agentPane.display.layout.messages",
-        "text" : "Message Layout"
       },
       "validation" : "portable"
     },
@@ -93026,7 +92840,7 @@
       },
       "help" : {
         "key" : "settings.sidebar.profileMenu.style.help",
-        "text" : "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Usage, Help and Sign Out."
+        "text" : "What the profile button at the sidebar's foot opens: the app menu, or an account menu with your accounts and teams to switch between, then Settings, Help and Sign Out."
       },
       "kept_on_reset_all" : false,
       "key" : "sidebar.profileMenu.style",
@@ -93038,7 +92852,6 @@
         "switching",
         "sign out",
         "log out",
-        "usage",
         "menu",
         "claude",
         "codex"
@@ -93986,6 +93799,7 @@
     },
     {
       "accepts" : [
+        "glass",
         "dot",
         "leftRail",
         "fill"
@@ -93993,6 +93807,13 @@
       "agent_refusal" : null,
       "agent_settable" : true,
       "choices" : [
+        {
+          "title" : {
+            "key" : "settings.choice.workspaceColorGlass",
+            "text" : "Glass Tint"
+          },
+          "value" : "glass"
+        },
         {
           "title" : {
             "key" : "settings.choice.workspaceColorDot",
@@ -94018,7 +93839,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : "leftRail",
+      "default" : "glass",
       "default_label" : null,
       "group" : {
         "key" : "settings.group.sidebar",
@@ -94040,6 +93861,7 @@
         "row",
         "background",
         "rail",
+        "glass",
         "bar",
         "dot",
         "highlight",
@@ -122332,7 +122154,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : true,
+      "default" : false,
       "default_label" : null,
       "group" : {
         "key" : "settings.group.chiefChat",
@@ -123437,410 +123259,6 @@
       "title" : {
         "key" : "settings.home.channelsEnabled",
         "text" : "Channels"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        true,
-        false
-      ],
-      "agent_refusal" : null,
-      "agent_settable" : true,
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : false,
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.chiefPet",
-        "text" : "Chief Pet"
-      },
-      "help" : {
-        "key" : "settings.home.chiefPetEnabled.help",
-        "text" : "A small Chief over every app shows agent events. ⌃⌥⌘C opens its reply box."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "home.chiefPetEnabled",
-      "keywords" : [
-        "chief",
-        "pet",
-        "mascot",
-        "floating",
-        "notifications",
-        "reply",
-        "dock"
-      ],
-      "kind" : "toggle",
-      "page_hidden" : false,
-      "path" : [
-        "home",
-        "chiefPetEnabled"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "true",
-        1,
-        null
-      ],
-      "section" : "home",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "toggle",
-          "offered" : true,
-          "operations" : [
-            "palette.toggleSetting"
-          ],
-          "reason" : null,
-          "row" : "setting:home.chiefPetEnabled"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.home.chiefPetEnabled",
-        "text" : "Show Chief Pet"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        "fox",
-        "machine",
-        "machine-cyan",
-        "machine-blue",
-        "moon",
-        "moon-blue",
-        "mochi",
-        "captain",
-        "sprout",
-        "bolt",
-        "fox-arctic",
-        "machine-violet",
-        "machine-gold",
-        "moon-rose",
-        "orb",
-        "orb-spark",
-        "orb-hood"
-      ],
-      "agent_refusal" : null,
-      "agent_settable" : true,
-      "choices" : [
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.fox",
-            "text" : "Fox"
-          },
-          "value" : "fox"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.machine",
-            "text" : "Machine"
-          },
-          "value" : "machine"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.machine-cyan",
-            "text" : "Cyan Machine"
-          },
-          "value" : "machine-cyan"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.machine-blue",
-            "text" : "Blue Machine"
-          },
-          "value" : "machine-blue"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.moon",
-            "text" : "Moon"
-          },
-          "value" : "moon"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.moon-blue",
-            "text" : "Blue Moon"
-          },
-          "value" : "moon-blue"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.mochi",
-            "text" : "Mochi"
-          },
-          "value" : "mochi"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.captain",
-            "text" : "Captain"
-          },
-          "value" : "captain"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.sprout",
-            "text" : "Sprout"
-          },
-          "value" : "sprout"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.bolt",
-            "text" : "Bolt"
-          },
-          "value" : "bolt"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.fox-arctic",
-            "text" : "Arctic Fox"
-          },
-          "value" : "fox-arctic"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.machine-violet",
-            "text" : "Violet Machine"
-          },
-          "value" : "machine-violet"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.machine-gold",
-            "text" : "Gold Machine"
-          },
-          "value" : "machine-gold"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.moon-rose",
-            "text" : "Rose Moon"
-          },
-          "value" : "moon-rose"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.orb",
-            "text" : "Orb"
-          },
-          "value" : "orb"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.orb-spark",
-            "text" : "Orb Spark"
-          },
-          "value" : "orb-spark"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.chiefPetMascot.orb-hood",
-            "text" : "Hooded Orb"
-          },
-          "value" : "orb-hood"
-        }
-      ],
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : "orb",
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.chiefPet",
-        "text" : "Chief Pet"
-      },
-      "help" : null,
-      "kept_on_reset_all" : false,
-      "key" : "home.chiefPetMascot",
-      "keywords" : [
-        "chief",
-        "pet",
-        "mascot",
-        "character",
-        "avatar",
-        "pixel"
-      ],
-      "kind" : "choice",
-      "page_hidden" : false,
-      "path" : [
-        "home",
-        "chiefPetMascot"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "__not_a_choice__",
-        1,
-        true
-      ],
-      "section" : "home",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "options",
-          "offered" : true,
-          "operations" : [
-
-          ],
-          "reason" : null,
-          "row" : "setting:home.chiefPetMascot"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.home.chiefPetMascot",
-        "text" : "Character"
       },
       "validation" : "portable"
     },
@@ -135715,6 +135133,139 @@
         "text" : "Labs"
       },
       "help" : {
+        "key" : "settings.labs.autoCloud.help",
+        "text" : "Offer Auto as a place for chats: it runs each chat on this Mac or in the Cloud."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "labs.autoCloud",
+      "keywords" : [
+        "labs",
+        "autocloud",
+        "auto",
+        "cloud",
+        "place",
+        "move"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "labs",
+        "autoCloud"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "advanced",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:labs.autoCloud"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.labs.autoCloud",
+        "text" : "AutoCloud"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
+      "agent_refusal" : "userOnly",
+      "agent_settable" : false,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : false,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.labs",
+        "text" : "Labs"
+      },
+      "help" : {
         "key" : "settings.labs.teamCompute.help",
         "text" : "Show your team's compute allotment and each member's use in Settings > Cloud."
       },
@@ -135830,140 +135381,6 @@
       "title" : {
         "key" : "settings.labs.teamCompute",
         "text" : "Team Compute"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        true,
-        false
-      ],
-      "agent_refusal" : "userOnly",
-      "agent_settable" : false,
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : false,
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.labs",
-        "text" : "Labs"
-      },
-      "help" : {
-        "key" : "settings.labs.hostsSidebar.help",
-        "text" : "Shows your machines in the sidebar with Add Host and per-host terminal actions."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "labs.hostsSidebar",
-      "keywords" : [
-        "labs",
-        "hosts",
-        "sidebar",
-        "machines",
-        "remote",
-        "add",
-        "terminal"
-      ],
-      "kind" : "toggle",
-      "page_hidden" : false,
-      "path" : [
-        "labs",
-        "hostsSidebar"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "true",
-        1,
-        null
-      ],
-      "section" : "advanced",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get"
-          ],
-          "reason" : "agent_settable_false",
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "toggle",
-          "offered" : true,
-          "operations" : [
-            "palette.toggleSetting"
-          ],
-          "reason" : null,
-          "row" : "setting:labs.hostsSidebar"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.labs.hostsSidebar",
-        "text" : "Hosts Sidebar"
       },
       "validation" : "portable"
     },
@@ -144735,7 +144152,7 @@
       "consumers" : [
         "cmux-next"
       ],
-      "default" : "strip",
+      "default" : "inline",
       "default_label" : null,
       "group" : {
         "key" : "settings.group.agentChat",
@@ -148014,6 +147431,142 @@
     },
     {
       "accepts" : [
+        true,
+        false
+      ],
+      "agent_refusal" : "userOnly",
+      "agent_settable" : false,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : true,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.agentChat",
+        "text" : "Agent Chat"
+      },
+      "help" : {
+        "key" : "settings.agents.desktopSessions.enabled.help",
+        "text" : "Lists the chats open in the Claude and Codex desktop apps on this Mac beside your own. Each one takes messages by its own name."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "agents.desktopSessions.enabled",
+      "keywords" : [
+        "desktop",
+        "claude desktop",
+        "codex desktop",
+        "external",
+        "sessions",
+        "chats",
+        "view only",
+        "bridge"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "agents",
+        "desktopSessions",
+        "enabled"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "general",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get"
+          ],
+          "reason" : "agent_settable_false",
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:agents.desktopSessions.enabled"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.agents.desktopSessions.enabled",
+        "text" : "Show Desktop App Chats"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
 
       ],
       "agent_refusal" : null,
@@ -151250,6 +150803,144 @@
       "title" : {
         "key" : "settings.developerTools.appPages",
         "text" : "Developer Tools for cmux Pages"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : false,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.pointAtElement",
+        "text" : "UI Inspection"
+      },
+      "help" : {
+        "key" : "settings.developerTools.pointAtElement.help",
+        "text" : "Adds Point at Element… to right-click menus."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "developerTools.pointAtElement",
+      "keywords" : [
+        "point at element",
+        "pointer",
+        "inspect",
+        "inspect element",
+        "ui inspector",
+        "context menu",
+        "right click",
+        "developer",
+        "debug"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "developerTools",
+        "pointAtElement"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "advanced",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:developerTools.pointAtElement"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.developerTools.pointAtElement",
+        "text" : "Point at Element in Menus"
       },
       "validation" : "portable"
     },

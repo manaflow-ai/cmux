@@ -188,16 +188,20 @@ pub struct Swipe {
 }
 
 impl Swipe {
-    /// The gesture so far is horizontal (`isHorizontal`).
+    /// The travel, in points, before a gesture's direction is decided: past the first events, whose deltas are
+    /// small and often more up or down than the fingers mean.
+    pub const DECIDE: f64 = 6.0;
+
+    /// The gesture so far is horizontal (`isHorizontal`): more sideways than up or down. A 2:1 rule over 4 points
+    /// took many sideways swipes that started a little diagonal as a vertical scroll for the whole gesture, so
+    /// the spaces did not move (Lucas 2026-12-05: "a sensitivity issue with horizontal scrolling").
     pub fn is_horizontal(&self) -> bool {
-        self.active && self.dx.abs() > self.dy.abs() * 2.0 && self.dx.abs() > 4.0
+        self.active && self.dx.abs() > self.dy.abs() && self.dx.abs() > Self::DECIDE
     }
 
-    /// The gesture so far can no longer turn horizontal (`isVertical`).
+    /// The gesture so far can no longer turn horizontal (`isVertical`): at least as much up or down as sideways.
     pub fn is_vertical(&self) -> bool {
-        self.active
-            && self.dy.abs() * 2.0 >= self.dx.abs()
-            && self.dx.abs().max(self.dy.abs()) > 4.0
+        self.active && self.dy.abs() >= self.dx.abs() && self.dy.abs() > Self::DECIDE
     }
 
     /// Feeds one scroll event: -1 (previous) or 1 (next) once per qualifying gesture (`feed`).

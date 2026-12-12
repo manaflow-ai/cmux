@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """launch_tti_check.fresh_copy and updated_copy: a cold round's copy goes to a new folder, never back into the path the app just ran
 from. On 2026-11-20 (cmuxterm-hq run 44723138688) the re-copy in place hit "Operation not permitted" on every file
-of the bundle on cmux-austin-mini-0, every cold round failed, and the three launch-to-interaction rows read STALE.
+of the bundle on a remote mini, every cold round failed, and the three launch-to-interaction rows read STALE.
 
 No Mac: `ditto` is replaced by a copy. So this proves where the copy goes and what is removed, NOT how macOS treats a
 launched bundle's path.
@@ -239,7 +239,7 @@ class RoundFits(unittest.TestCase):
 
 
 class LoadWaitBudget(unittest.TestCase):
-    """A busy Mac spent the plan's deadline on load waits: job 141303190061 (2026-11-29, cmux33) waited 1031 of 1359 s
+    """A busy Mac spent the plan's deadline on load waits: job 141303190061 (2026-11-29, a fleet mini) waited 1031 of 1359 s
     and stopped at 15 of 48 rounds. The plan's waits now share --load-wait-total."""
 
     def test_a_round_waits_its_own_bound_while_the_budget_lasts(self):
@@ -265,6 +265,24 @@ class LoadWaitBudget(unittest.TestCase):
 
     def test_the_default_budget_and_flag(self):
         self.assertEqual(M.LOAD_WAIT_TOTAL_S, 300.0)
+
+    def test_a_short_cell_keeps_its_wait_past_the_shared_budget(self):
+        """Run 47551223162 (build 4754941361301): the 300 s went to warm and cold_after_update rounds, and the
+        cold_install:terminal rounds launched at once into their own load; 4 of 27 cold_install rounds were quiet."""
+        self.assertEqual(M.next_round_wait(120.0, 300.0, 600.0, 300.0, short=False), 0.0)
+        self.assertEqual(M.next_round_wait(120.0, 300.0, 600.0, 300.0, short=True), 120.0)
+        self.assertEqual(M.next_round_wait(120.0, 300.0, 600.0, 850.0, short=True), 50.0)
+        self.assertEqual(M.next_round_wait(120.0, 300.0, 600.0, 900.0, short=True), 0.0)
+        self.assertEqual(M.next_round_wait(120.0, 300.0, 600.0, 100.0, short=False), 120.0)
+
+    def test_a_cell_is_short_until_min_quiet_quiet_measured_rounds(self):
+        def row(lpc, ms=900.0, kind="cold_install", front="terminal", **more):
+            return {"kind": kind, "front": front, "load_per_core": lpc, "input_ms": ms, **more}
+        rounds = [row(0.3), row(0.4), row(1.2), row(0.2, ms=None), row(0.1, load="busy"),
+                  row(0.1, kind="warm"), row(0.1, front="chat"), row(0.5)]
+        self.assertTrue(M.cell_short(rounds, "cold_install", "terminal", 0.5, 5))
+        self.assertFalse(M.cell_short(rounds + [row(0.45), row(0.2)], "cold_install", "terminal", 0.5, 5))
+        self.assertTrue(M.cell_short([], "warm", "chat", 0.5, 5))
 
 
 class FrontStillRunning(unittest.TestCase):

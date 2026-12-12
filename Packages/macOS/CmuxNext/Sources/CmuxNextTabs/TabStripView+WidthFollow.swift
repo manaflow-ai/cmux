@@ -57,7 +57,7 @@ extension TabStripView {
         scrollOffset = TabScrollMath.clamp(scrollOffset, contentWidth: result.contentWidth, viewportWidth: viewportWidth)
         if narrower, let slot = model.selectedID.flatMap({ slotIndex.slots[$0] }) {
             scrollOffset = TabScrollMath.offset(revealing: slot, current: scrollOffset, contentWidth: result.contentWidth, viewportWidth: viewportWidth,
-                                                margin: metrics.scrollFadeWidth, fixedLeading: scrollMapping.band)
+                                                margin: metrics.scrollFadeWidth, leadingMargin: edgeFade.leadingMargin, fixedLeading: scrollMapping.band)
         }
         writeFollowedFrames(slotsMoved: slotsMoved)
     }
@@ -105,6 +105,8 @@ extension TabStripView {
             }
             framedCells = FramedCells(basis: basis, trailing: trailing, count: cells.count)
         }
+        // Keep Connected Tab Sheet's cutout and rim locked to the moved tab cells on every width/clip update.
+        updateCornerFlush(tabY: basis.tabTop, tabHeight: basis.tabHeight)
         let buttonWidth = metrics.newTabButtonWidth
         let buttonX = tabsClip.frame.minX + min(trailing - mapping.offset(isPinned: false), viewportWidth) + newTabLeadingGap
         let buttonHeight = NewTabButtonView.frameHeight

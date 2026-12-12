@@ -433,7 +433,8 @@ def base_covers(fetch: Fetch, *, repo: str, job: str, where: str, receipt_base: 
 LANE_JOBS = ("fast-gates",)
 LANE_ENDPOINT = "https://gh-events.cmux.com/github/lane-receipt"
 LANE_AUDIENCE = "cmux-ci-lane-receipt"
-LANE_CONTROLLER = "http://100.89.225.106:18765"  # scripts/ci/expected_wait.py DEFAULT_CONTROLLER
+import fleet_config  # noqa: E402
+LANE_CONTROLLER = fleet_config.controller()  # scripts/ci/fleet_config.py: read from private config at run time, never written here
 
 
 def lane_oidc_token(env=os.environ) -> str:
@@ -653,6 +654,18 @@ def tested_head(repo: Path) -> str:
     return head
 
 
+def add_full_worktree(repo: Path, into: Path, rev: str) -> None:
+    """Add a detached worktree of REV at INTO with every tracked file in it. `git worktree add` copies the source
+    checkout's sparse-checkout patterns into the new worktree, and wt makes sparse lane checkouts, so the scratch merge
+    had no Packages/ or cmux-tui/: the gates that read them (static capabilities, palette coverage, crash-class
+    rules) failed with FileNotFoundError on every head pushed from a sparse checkout (a lane VM, 2026-12-06), and the
+    red was pushed past with an override. The gates run on the whole merge, as CI's full checkout does. Detector:
+    test_ci_receipt.Produce.test_the_scratch_merge_worktree_is_full_from_a_sparse_checkout."""
+    git(repo, "worktree", "add", "--quiet", "--detach", str(into), rev)
+    if git(into, "config", "--bool", "core.sparseCheckout", check=False).stdout.strip() == "true":
+        git(into, "sparse-checkout", "disable")
+
+
 def merge_worktree(repo: Path, remote: str, head: str, into: Path) -> str:
     """Fetch the feat-cmux-next tip, deepen until it meets HEAD, and merge HEAD into it at INTO (a worktree, so the
     checkout's own HEAD never moves). Returns the base."""
@@ -669,7 +682,7 @@ def merge_worktree(repo: Path, remote: str, head: str, into: Path) -> str:
     # The tested commit's own history is cut at depth 2 too: deepen both sides until they meet.
     gates.deepen(repo, remote, [f"+refs/heads/{BRANCH}:{ref}", head], head, base)
     git(repo, "worktree", "prune")
-    git(repo, "worktree", "add", "--quiet", "--detach", str(into), base)
+    add_full_worktree(repo, into, base)
     merged = git(into, *MERGE_IDENTITY, "merge", "--no-ff", "--no-edit", "--quiet", head, check=False)
     if merged.returncode != 0:
         raise SystemExit(f"ci-receipt: {head} does not merge cleanly into {BRANCH} ({base}); merge {BRANCH} into the "

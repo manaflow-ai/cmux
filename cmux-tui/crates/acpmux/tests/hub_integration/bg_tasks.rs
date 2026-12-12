@@ -17,6 +17,75 @@ async fn output(r: &mut Rig, id: &str, task: &str, from: Option<u64>) -> Value {
     r.c.request(method::MUX_BG_OUTPUT, params).await.unwrap()
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn bg_wait_command_returns_on_request_deadline_and_then_task_end() {
+    let mut r = rig(PermissionPolicy::ApproveAll).await;
+    r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
+    let id = new_session(&mut r.c, "event wait").await;
+    let gate = r.dir.join("wait-gate");
+    assert!(std::process::Command::new("mkfifo").arg(&gate).status().unwrap().success());
+    let command = format!("read -r line < '{}'; printf '%s' \"$line\"", gate.display());
+    let started = start(&mut r, &id, &command).await;
+    let task = started["id"].as_str().unwrap();
+    let before =
+        r.c.request(
+            method::MUX_BG_OUTPUT,
+            json!({
+                "sessionId": id, "id": task, "waitMs": 20
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(before["state"], "running", "{before}");
+    let (after, released) = tokio::join!(
+        r.c.request(
+            method::MUX_BG_OUTPUT,
+            json!({
+                "sessionId": id, "id": task, "waitMs": 5000
+            }),
+        ),
+        async {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            tokio::fs::write(&gate, b"finished\n").await
+        },
+    );
+    released.unwrap();
+    let after = after.unwrap();
+    assert_eq!(after["state"], "exited", "{after}");
+    assert_eq!(after["text"], "finished", "{after}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn bg_wait_command_supervisor_bounds_the_task() {
+    let mut r = rig(PermissionPolicy::ApproveAll).await;
+    r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
+    let id = new_session(&mut r.c, "wait deadline").await;
+    let started =
+        r.c.request(
+            method::MUX_BG_START,
+            json!({
+                "sessionId": id, "command": "sleep 30", "timeoutSeconds": 1
+            }),
+        )
+        .await
+        .unwrap();
+    let task = started["id"].as_str().unwrap();
+    let after =
+        r.c.request(
+            method::MUX_BG_OUTPUT,
+            json!({
+                "sessionId": id, "id": task, "waitMs": 10000
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(after["state"], "stopped", "{after}");
+    assert_eq!(after["exitCode"], 124, "{after}");
+    assert!(after["text"].as_str().unwrap().contains("Wait timed out after 1 s."), "{after}");
+}
+
 /// A connection that proved it runs in chat `id` (`hub/person.rs` (a)): its agent's tools.
 async fn acpmux_caller(hub: &Arc<Hub>, id: &str) -> TestClient {
     let (tx, in_rx) = tokio::sync::mpsc::channel(64);
@@ -191,8 +260,10 @@ async fn an_agent_lists_and_stops_only_the_tasks_its_caller_started() {
     let mine = agent.request(method::MUX_BG_LIST, list).await.unwrap();
     assert_eq!(ids(&mine), vec![b2_task.clone()], "{mine}");
     assert_eq!(mine["otherOwners"], 2, "{mine}");
-    // The lead (no subagent) sees its own.
-    let lead = agent.request(method::MUX_BG_LIST, json!({"sessionId": id})).await.unwrap();
+    // The lead (no subagent; this Codex chat's CLI matched its own thread, `callerLead`) sees
+    // its own.
+    let list = json!({"sessionId": id, "callerLead": true});
+    let lead = agent.request(method::MUX_BG_LIST, list).await.unwrap();
     assert_eq!(ids(&lead), vec![lead_task.clone()], "{lead}");
     // all: true lists every task, each with who started it.
     let list = json!({"sessionId": id, "callerSubagent": b2, "all": true});
@@ -211,8 +282,9 @@ async fn an_agent_lists_and_stops_only_the_tasks_its_caller_started() {
     let stop = json!({"sessionId": id, "id": lead_task, "callerSubagent": b2});
     let refused = agent.request(method::MUX_BG_STOP, stop).await.unwrap_err();
     assert!(refused.contains("lead agent"), "{refused}");
-    let stop = json!({"sessionId": id, "id": b2_task});
-    assert!(agent.request(method::MUX_BG_STOP, stop).await.is_err(), "the lead stopped b2's");
+    let stop = json!({"sessionId": id, "id": b2_task, "callerLead": true});
+    let refused = agent.request(method::MUX_BG_STOP, stop).await.unwrap_err();
+    assert!(refused.contains("general-purpose subagent b2"), "the lead stopped b2's: {refused}");
     assert_eq!(state(&r, &id, lead_task), "running");
     assert_eq!(state(&r, &id, b2_task), "running");
 
@@ -663,7 +735,9 @@ async fn a_task_its_own_agent_stops_tells_the_chat_nothing_more() {
     let own = own["id"].as_str().unwrap().to_owned();
     let theirs = agent.request(method::MUX_BG_START, start("person's stop")).await.unwrap();
     let theirs = theirs["id"].as_str().unwrap().to_owned();
-    let stopped = agent.request(method::MUX_BG_STOP, json!({"sessionId": id, "id": own})).await;
+    // The lead stops it (this Codex chat's CLI matched its own thread: `callerLead`).
+    let stop = json!({"sessionId": id, "id": own, "callerLead": true});
+    let stopped = agent.request(method::MUX_BG_STOP, stop).await;
     assert_eq!(stopped.unwrap()["state"], "stopped", "the stop's answer carries the end");
     let stopped = r.c.request(method::MUX_BG_STOP, json!({"sessionId": id, "id": theirs})).await;
     assert_eq!(stopped.unwrap()["state"], "stopped");
@@ -705,9 +779,13 @@ async fn a_task_end_its_agent_read_mid_turn_brings_no_notice_after_it() {
         session.queue().iter().any(|q| q.prompt_id == want)
     };
     r.until("the ends never queued behind the turn", || queued(&read) && queued(&part)).await;
-    let whole = agent.request(method::MUX_BG_OUTPUT, json!({"sessionId": id, "id": read})).await;
+    // The lead reads them (this Codex chat's CLI matched its own thread: `callerLead`); a read
+    // by a caller no one can tell claims no end.
+    let whole = json!({"sessionId": id, "id": read, "callerLead": true});
+    let whole = agent.request(method::MUX_BG_OUTPUT, whole).await;
     assert_eq!(whole.unwrap()["state"], "exited");
-    let first = json!({"sessionId": id, "id": part, "fromByte": 0, "maxBytes": 2});
+    let first =
+        json!({"sessionId": id, "id": part, "fromByte": 0, "maxBytes": 2, "callerLead": true});
     assert_eq!(agent.request(method::MUX_BG_OUTPUT, first).await.unwrap()["text"], "1\n");
     assert!(!queued(&read), "the end its agent read still waits to wake the chat");
     assert!(queued(&part), "a part read took the end's notice");
@@ -955,4 +1033,38 @@ fn reached(hub: &Hub, id: &str) -> Vec<String> {
         .filter(|t| t.contains("Background command"))
         .map(str::to_owned)
         .collect()
+}
+
+/// `running: true` and `ids` narrow a list to what a hook asks after (a chat had run 8,594
+/// tasks, so every whole list answered about 10 MB): the running task, or the named one,
+/// with `filteredOut` counting the rest. A list without them still answers every task.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_list_narrowed_to_running_or_ids_answers_only_those() {
+    let mut r = rig(PermissionPolicy::ApproveAll).await;
+    r.hub.set_bg_runner(crate::daemon_env::bg_runner(), acpmux::bg_run::SEGMENT);
+    let id = new_session(&mut r.c, "server").await;
+    let done = start(&mut r, &id, "echo done").await["id"].as_str().unwrap().to_owned();
+    let live = start(&mut r, &id, "sleep 30").await["id"].as_str().unwrap().to_owned();
+    r.until("the task never exited", || state(&r, &id, &done) == "exited").await;
+    let ids = |v: &Value| -> Vec<String> {
+        v["tasks"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap().into()).collect()
+    };
+    let list = |extra: Value| {
+        let mut params = extra;
+        params["sessionId"] = json!(id);
+        params
+    };
+    let every = r.c.request(method::MUX_BG_LIST, list(json!({}))).await.unwrap();
+    assert_eq!(ids(&every), vec![done.clone(), live.clone()], "{every}");
+    assert!(every.get("filteredOut").is_none(), "{every}");
+    let running = r.c.request(method::MUX_BG_LIST, list(json!({"running": true}))).await.unwrap();
+    assert_eq!(ids(&running), vec![live.clone()], "{running}");
+    assert_eq!(running["filteredOut"], 1, "{running}");
+    let one = r.c.request(method::MUX_BG_LIST, list(json!({"ids": [done]}))).await.unwrap();
+    assert_eq!(ids(&one), vec![done.clone()], "{one}");
+    assert_eq!(one["tasks"][0]["state"], "exited", "{one}");
+    let bad = r.c.request(method::MUX_BG_LIST, list(json!({"ids": "x"}))).await;
+    assert!(bad.is_err(), "{bad:?}");
+    r.c.request(method::MUX_BG_STOP, json!({"sessionId": id, "id": live})).await.unwrap();
 }

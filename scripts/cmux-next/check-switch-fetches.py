@@ -65,11 +65,6 @@ ALLOWED_LISTENERS = {
     (f"{ACPMUX}/newtab/NewTabClock.tsx", "visibilitychange"): "the New Tab clock re-reads only `Date.now()` when shown again, so the time is not a minute stale after a hide; no server or projection read",
     (f"{ACPMUX}/focusVisibleMark.ts", "focus"): "re-checks whether focus-visible is inside the "
     "composer or dock as the window regains focus (`data-focused`); it reads the DOM's focus, no data",
-    (f"{ACPMUX}/header/worktreePillModel.ts", "visibilitychange"): "the worktree pill reads "
-    "`git.status` as the page shows only when a read came due while it was hidden (its chat started "
-    "or ended a turn, or came back to a folder: the one read it held back, `owed`); a switch away "
-    "and back with nothing due reads nothing. Listed in shared-projections.md section 6 with the "
-    "change that removes it",
     (f"{ACPMUX}/chatSnapshot/live.ts", "visibilitychange"): "writes the chat's drawn copy for the "
     "next launch as the page hides (`chat.snapshot.put`, a write, not a read)",
     (f"{ACPMUX}/snapshotCache.ts", "visibilitychange"): "writes the reload copy as the page hides "
@@ -80,6 +75,18 @@ ALLOWED_LISTENERS = {
     "above (the page shows); reads no data",
     (f"{ACPMUX}/VirtualTranscript.tsx", "visibilitychange"): "forgets the rows still entering when "
     "the page hides, so they don't replay on return; reads no data",
+    (f"{ACPMUX}/list/useListArrivals.ts", "visibilitychange"): "forgets the rows still entering when "
+    "the page hides, so they don't replay on return, as VirtualTranscript.tsx does; reads no data",
+    (f"{ACPMUX}/list/useListFolds.tsx", "visibilitychange"): "settles a fold in flight and removes its "
+    "copies as the page hides, so none stays frozen over the rows; reads no data",
+    (f"{ACPMUX}/list/TanStackTranscript.tsx", "visibilitychange"): "re-runs deferred cold-open scroll "
+    "positioning and re-pins bottom when a following tab shows again; reads no data",
+    (f"{ACPMUX}/transcript/useHiddenRelease.ts", "visibilitychange"): "lets a hidden page's rows go and "
+    "draws them again when it shows, for both lists; reads no data",
+    (f"{ACPMUX}/transcript/useHiddenRelease.ts", "pageshow"): "restores rows released while hidden if a "
+    "page returns without a fresh visibilitychange; reads no data",
+    (f"{ACPMUX}/transcript/useHiddenRelease.ts", "focus"): "restores rows released while hidden when the "
+    "window gains focus while drawn; reads no data",
     (f"{ACPMUX}/conversation/sendTuck.ts", "visibilitychange"): "ends a send's tuck animation and "
     "removes its copies as the page hides; reads no data",
     (f"{ACPMUX}/conversation/turnEndFold.ts", "visibilitychange"): "settles a turn-end fold in flight as "

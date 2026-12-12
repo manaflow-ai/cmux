@@ -34,7 +34,7 @@ import Testing
             refusal = error.code
         }
         await client.close()
-        return (refusal, daemon.frames.first { $0["cmd"] as? String == "agent-session-start" })
+        return (refusal, await daemon.waitForFrame("agent-session-start"))
     }
 
     @Test func aCloudStartGoesOutOnlyOnTheOwnerAnswerOfTheSameLink() async throws {
@@ -210,9 +210,9 @@ import Testing
         let refresher = AgentSessionAttachClient(surface: 7) { DaemonEndpoint(socketPath: daemon.path) }
         _ = try await refresher.updateCredentials(token, sessionID: "durable-chat", ownerLink: link(3, 3))
         await refresher.close()
-        let start = try #require(daemon.frames.first { $0["cmd"] as? String == "agent-session-start" })
+        let start = try #require(await daemon.waitForFrame("agent-session-start"))
         #expect((start["credentials"] as? [String: Any])?["env"] as? [String: String] == token)
-        let refresh = try #require(daemon.frames.first { $0["cmd"] as? String == "agent-session-credentials" })
+        let refresh = try #require(await daemon.waitForFrame("agent-session-credentials"))
         #expect(refresh["env"] as? [String: String] == token)
         #expect(refresh["vm_kind"] as? String == "owner")
         #expect(refresh["session"] as? String == (supportsBoundCredentials ? "durable-chat" : nil))

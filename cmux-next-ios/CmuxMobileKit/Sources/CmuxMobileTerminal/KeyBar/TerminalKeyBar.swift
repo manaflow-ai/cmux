@@ -14,26 +14,17 @@ struct TerminalKeyBar: View {
     /// Scroller keys clipped at its edges (`KeyBarClipping`): hidden from
     /// accessibility, offered as row actions.
     @State private var clipped = KeyBarClippedKeys()
+    /// The row's keys as the person arranged them (Customize Keys).
+    @State private var layout = KeyBarLayoutStore.shared
+    @State private var customizing = false
 
     var body: some View {
-        ScrollView(.horizontal) {
-            // Its own view, fed only reference types, so SwiftUI skips the
-            // ~30 glass keys' bodies when the bar's body runs again with the
-            // same inputs.
-            KeyBarScrollerKeys(model: model, clipped: clipped)
-        }
-        .scrollIndicators(.hidden)
-        // Apple's scroll edge effect, not a hand-made mask: keys soften as
-        // they slide under the pinned keys (the scroller's leading bar, so
-        // the system draws the effect behind them) and off the trailing
-        // edge. Soft, the style iOS gives a toolbar over scrolling content
-        // (HIG, Scroll views: "scroll edge effect"). The mask it replaces sat
-        // over the system Paste control, which draws nothing when it judges
-        // itself covered (the blank key between Shift and Tab).
-        .scrollEdgeEffectStyle(.soft, for: .horizontal)
-        // The pinned keys are the scroller's leading bar, as a toolbar is a
-        // scroll view's: the keys scroll under them.
-        .safeAreaBar(edge: .leading, spacing: TerminalDockMetrics.keySpacing) {
+        // The pinned keys sit beside the scroller, not over it: the scroller
+        // starts after them and clips its keys at its own bounds, so no key
+        // is ever drawn under or through the pinned keys' glass (as a
+        // `safeAreaBar` they let keys scroll under their glass and show
+        // through it).
+        HStack(spacing: 0) {
             GlassEffectContainer(spacing: 0) {
                 HStack(spacing: 6) {
                     KeyboardToggleKey(model: model)
@@ -43,28 +34,71 @@ struct TerminalKeyBar: View {
                 }
                 .padding(.leading, TerminalDockMetrics.horizontalInset)
             }
-            // The gaps between the pinned keys take their taps too, so none
-            // falls through to a hidden key scrolled under them.
             .contentShape(.rect)
+            ScrollView(.horizontal) {
+                // Its own view, fed only reference types, so SwiftUI skips the
+                // ~30 glass keys' bodies when the bar's body runs again with the
+                // same inputs.
+                KeyBarScrollerKeys(model: model, clipped: clipped, keys: layout.layout.keys)
+            }
+            .scrollIndicators(.hidden)
+            // Its edges (shared with the browser's key bar, `KeyRowScrollEdges`): the
+            // leading edge is classic cmux iOS's fade (Aziz, 2026-12-03: "see how we
+            // implemented it in cmux classic ios app cause it did it perfectly"): keys
+            // dissolve over 24 pt as they reach the pinned keys, more the farther the row is
+            // scrolled, and not at all at rest, drawn in the terminal's background over the
+            // dock's solid backing (`bottomBacking`). Customize Keys is pinned at the trailing
+            // end, so the trailing edge is the same fade mirrored (Aziz, 2026-12-04: "the scroll
+            // edge effect on the right side of the shortcuts scroll should have the exact same
+            // scroll edge effect"): keys dissolve into it as they dissolve into the leading
+            // pinned keys, full while keys lie past the edge, none at the row's end.
+            // `-cmux-mobile-keybar-offset POINTS|end` (DEBUG) starts it scrolled.
+            .keyRowScrollEdges(background: Color(uiColor: model.hostTheme?.backgroundColor ?? CmuxMobileGhosttyApp.background),
+                               keyHeight: TerminalDockMetrics.keyRowHeight, trailingFade: true)
+            // Room above and below the 28 pt row for the glass's touch lift,
+            // which the scroller would otherwise clip.
+            .contentMargins(.vertical, KeyRowGlass.liftRoom, for: .scrollContent)
+            // The gap after the pinned keys is the scroller's leading inset
+            // (classic): the scroller, and its fade, start right at the
+            // pinned keys, so keys dissolve into the gap, not against a line
+            // 4 pt short of them.
+            .contentMargins(.leading, TerminalDockMetrics.keySpacing, for: .scrollContent)
+            // The gap before Customize Keys is the scroller's trailing inset, the mirror of the
+            // leading one: the scroller, and its trailing fade, run right up to the pinned key.
+            .contentMargins(.trailing, TerminalDockMetrics.keySpacing, for: .scrollContent)
+            .frame(height: TerminalDockMetrics.keyRowHeight + 2 * KeyRowGlass.liftRoom)
+            // Pinned at the trailing end, as the leading keys are: the scroller's trailing
+            // edge (and its fade) meets it. Drawn below the scroller in its own glass
+            // container, as the leading keys are (they come first): a Liquid Glass key lenses
+            // what is drawn under it, and drawn above, Customize Keys' leading rim took on the
+            // keys fading beside it (up to 4 luma darker with the band on, iPhone 16 Plus
+            // simulator, 2026-12-05) while the compose key's never changed.
+            GlassEffectContainer(spacing: 0) {
+                KeyBarCustomizeKey { customizing = true }
+                    .padding(.trailing, TerminalDockMetrics.horizontalInset)
+            }
+            .zIndex(-1)
         }
-        // Room above and below the 28 pt row for the glass's touch lift,
-        // which the scroller would otherwise clip; the row's layout height
-        // stays 28 pt.
-        .contentMargins(.vertical, KeyRowGlass.liftRoom, for: .scrollContent)
-        .frame(height: TerminalDockMetrics.keyRowHeight + 2 * KeyRowGlass.liftRoom)
+        .sheet(isPresented: $customizing) {
+            // The row is always dark (it sits on the terminal); the sheet
+            // follows the phone's own appearance.
+            KeyBarCustomizeSheet(store: layout)
+                .preferredColorScheme(Self.systemColorScheme)
+        }
+        // The row's layout height stays 28 pt.
         .padding(.vertical, -KeyRowGlass.liftRoom)
         .tint(.primary)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("More keys")
         .accessibilityActions {
-            ForEach(KeyBarKey.row.filter { clipped.keys.contains($0) }, id: \.self) { key in
+            ForEach(layout.layout.keys.filter { clipped.keys.contains($0) }, id: \.self) { key in
                 Button(key.accessibilityLabel) { model.keyBar(key) }
             }
         }
     }
 }
 
-/// Scroller keys whose center is under the pinned keys or past the edge.
+/// Scroller keys whose center is past either edge of the scroller.
 /// Observable so only readers of `keys` update when a key crosses an edge.
 @Observable @MainActor
 final class KeyBarClippedKeys {
@@ -81,16 +115,41 @@ final class KeyBarClippedKeys {
 struct KeyBarScrollerKeys: View {
     let model: TerminalModel
     let clipped: KeyBarClippedKeys
+    let keys: [KeyBarKey]
 
     var body: some View {
         GlassEffectContainer(spacing: 0) {
             HStack(spacing: TerminalDockMetrics.keySpacing) {
-                ForEach(KeyBarKey.row, id: \.self) { key in
+                ForEach(keys, id: \.self) { key in
                     KeyBarScrollerKey(key: key, model: model, clipped: clipped)
                 }
             }
-            .padding(.trailing, TerminalDockMetrics.horizontalInset)
         }
+    }
+}
+
+extension TerminalKeyBar {
+    /// The phone's appearance, not the dark one the terminal's chrome is forced to.
+    static var systemColorScheme: ColorScheme {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        return scene?.traitCollection.userInterfaceStyle == .light ? .light : .dark
+    }
+}
+
+/// The key row's trailing pinned key: opens Customize Keys.
+struct KeyBarCustomizeKey: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "slider.horizontal.3")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Color.primary.opacity(0.78))
+        }
+        .buttonStyle(KeyCapStyle(width: TerminalDockMetrics.minKeyWidth))
+        .keyGlass()
+        .accessibilityLabel(Text("Customize Keys"))
+        .accessibilityIdentifier("terminal.key.customize")
     }
 }
 
@@ -102,25 +161,20 @@ struct KeyBarScrollerKey: View {
 
     var body: some View {
         let isClipped = clipped.keys.contains(key)
-        Group {
-            if key == .paste {
-                // The system paste control: no "Allow Paste" prompt (Codex QA F14).
-                PasteKeyCap(model: model)
-                    .frame(width: TerminalDockMetrics.minKeyWidth, height: TerminalDockMetrics.keyRowHeight)
-                    .keyGlass(armed: false)
-            } else {
-                KeyCap(key: key, model: model)
-            }
-        }
+        // Paste is a glyph key like Tab or Esc: the same glass cap, size and press. A system
+        // `UIPasteControl` (no "Allow Paste" prompt, Codex QA F14) cannot be one: iOS draws it
+        // itself, with an opaque background (a clear one came out as a black slab on a phone,
+        // Aziz 2026-12-03 and 2026-12-04) at no less than 41 x 34 pt, and draws nothing, nor
+        // pastes, when anything covers it or it is made smaller.
+        KeyCap(key: key, model: model)
         .onGeometryChange(for: Bool.self) { proxy in
-            // Measured on iOS 26.5: the scroll view's visible bounds already
-            // start after its leading bar (the pinned keys), so a key under
-            // them reads as clipped with no offset here.
+            // The scroll view starts after the pinned keys, so its visible
+            // bounds are exactly where a key can be seen.
             KeyBarClipping().isActivatable(CGRect(origin: .zero, size: proxy.size), in: proxy.bounds(of: .scrollView))
         } action: { visible in
             clipped.set(key, clipped: !visible)
         }
-        // A key under the pinned keys is neither seen, read nor tapped.
+        // A key scrolled past an edge is neither read nor tapped.
         .accessibilityHidden(isClipped)
         .allowsHitTesting(!isClipped)
     }
@@ -144,7 +198,7 @@ struct KeyboardToggleKey: View {
                 .animation(.easeInOut(duration: 0.2).unlessReduceMotion, value: shown)
         }
         .buttonStyle(KeyCapStyle(width: TerminalDockMetrics.keyRowHeight + 12))
-        .keyGlass(armed: false)
+        .keyGlass()
         .accessibilityLabel(shown ? "Hide Keyboard" : "Show Keyboard")
         .accessibilityIdentifier("terminal.key.keyboard")
     }
@@ -186,7 +240,7 @@ struct KeyCap: View {
         }
         .buttonStyle(KeyCapStyle(locked: locked, armed: armed,
                                  width: key.isGlyph ? TerminalDockMetrics.minKeyWidth : nil))
-        .keyGlass(armed: locked || armed)
+        .keyGlass()
         .buttonRepeatBehavior(key.repeats ? .enabled : .disabled)
         .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: taps)
         .accessibilityLabel(key.accessibilityLabel)
@@ -209,6 +263,13 @@ enum KeyClick {
 /// A key cap's shape and size: 28 pt tall, hugging its label (a glyph key is
 /// 32 pt wide), radius 8 (cmux NEXT draws no capsules). The glass is
 /// `keyGlass`; pressed, the label dims a little under the glass's own lift.
+///
+/// An armed or locked modifier is the accent filling the key, over its glass (classic's `.prominentGlass()`
+/// look), not an accent-tinted glass: the keys share one `GlassEffectContainer`, which draws their glass
+/// together, and a tinted key's glass lit the facing rim of each key beside it (Aziz, 2026-12-06: "when a
+/// glass shortcut item is highlighted the nearby glass buttons have a reflection of it"; up to 106 of 255
+/// luma on his iPhone 17 Pro Max). A fill is the key's own content, drawn above the shared glass, so no other
+/// key's glass takes it up (`TerminalKeyGlassSpillUITests`).
 struct KeyCapStyle: ButtonStyle {
     var locked = false
     var armed = false
@@ -221,54 +282,29 @@ struct KeyCapStyle: ButtonStyle {
             .frame(minWidth: width ?? TerminalDockMetrics.minKeyWidth, maxWidth: width,
                    minHeight: TerminalDockMetrics.keyRowHeight, maxHeight: TerminalDockMetrics.keyRowHeight)
             .overlay(alignment: .bottom) {
-                // Locked: a 2 pt underline under the armed tint (SPEC M1).
+                // Locked: a 2 pt underline on the accent fill (SPEC M1).
                 if locked {
                     Capsule().fill(Color.cmuxMobileOnAccent).frame(height: 2).padding(.horizontal, 7).padding(.bottom, 2)
                 }
             }
-            .cmuxMobilePressFill(configuration.isPressed,
+            .cmuxMobilePressFill(configuration.isPressed, rest: locked || armed ? AnyShapeStyle(Color.cmuxMobileAccent) : nil,
                                  in: RoundedRectangle(cornerRadius: KeyRowGlass.cornerRadius, style: .continuous))
             .contentShape(.rect(cornerRadius: KeyRowGlass.cornerRadius, style: .continuous))
     }
 }
 
-/// The key row's Liquid Glass (classic: `UIButton.Configuration.glass()`,
-/// `.prominentGlass()` with the accent when a modifier is armed or locked;
-/// the monochrome accent, never blue: design/ios.md).
+/// The key row's Liquid Glass (classic: `UIButton.Configuration.glass()`; an armed or locked modifier adds
+/// the accent as a fill over it, `KeyCapStyle`: the monochrome accent, never blue: design/ios.md).
 enum KeyRowGlass {
     static let cornerRadius: CGFloat = 8
     /// Space the scroller leaves above and below its keys for the glass's lift on touch.
-    static let liftRoom: CGFloat = 8
+    static let liftRoom = KeyRowMetrics.liftRoom
 }
 
 extension View {
-    func keyGlass(armed: Bool) -> some View {
-        let shape = RoundedRectangle(cornerRadius: KeyRowGlass.cornerRadius, style: .continuous)
-        return glassEffect(armed ? .regular.tint(Color.cmuxMobileAccent).interactive() : .regular.interactive(), in: shape)
-    }
-}
-
-/// The key row's Paste: a `UIPasteControl` that pastes into the terminal
-/// surface. A tap on it is the explicit paste gesture iOS trusts, so it never
-/// raises the "Allow Paste" prompt (Codex QA F14).
-struct PasteKeyCap: UIViewRepresentable {
-    let model: TerminalModel
-
-    func makeUIView(context: Context) -> UIPasteControl {
-        let configuration = UIPasteControl.Configuration()
-        configuration.displayMode = .iconOnly
-        configuration.cornerStyle = .medium
-        // The glass behind it is drawn by SwiftUI (`keyGlass`), like every other key.
-        configuration.baseBackgroundColor = .clear
-        configuration.baseForegroundColor = .label
-        let control = UIPasteControl(configuration: configuration)
-        control.target = model.controller?.surface
-        control.accessibilityIdentifier = "terminal.key.paste"
-        return control
-    }
-
-    func updateUIView(_ control: UIPasteControl, context: Context) {
-        if control.target == nil { control.target = model.controller?.surface }
+    /// Every key's glass is the same, armed or not: a tint on one key's glass shows on its neighbors'.
+    func keyGlass() -> some View {
+        glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: KeyRowGlass.cornerRadius, style: .continuous))
     }
 }
 #endif

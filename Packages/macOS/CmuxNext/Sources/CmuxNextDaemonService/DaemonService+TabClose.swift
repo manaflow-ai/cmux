@@ -13,8 +13,8 @@ extension DaemonService {
     /// started without a reap grace) keeps detached terminals until the
     /// session ends, so there the tab ends its terminal (`close-terminal`)
     /// and Reopen Closed Tab starts a new shell in the saved directory.
-    public func closeCommand(for tab: TabModel) -> TabCloseCommand {
-        let close = Self.closeCommand(for: tab, reaps: Self.reapsDetachedTerminals(supports))
+    public func closeCommand(for tab: TabModel, closeSizing: CloseSizingPolicy? = nil) -> TabCloseCommand {
+        let close = Self.closeCommand(for: tab, reaps: Self.reapsDetachedTerminals(supports), closeSizing: closeSizing)
         guard tab.kind == .browser else { return close }
         return (close.label, preparingClose(of: [tab.surface], then: close.run))
     }
@@ -42,7 +42,7 @@ extension DaemonService {
         supports(DaemonCapability.terminalReaperActive.rawValue)
     }
 
-    static func closeCommand(for tab: TabModel, reaps: Bool) -> TabCloseCommand {
+    static func closeCommand(for tab: TabModel, reaps: Bool, closeSizing: CloseSizingPolicy? = nil) -> TabCloseCommand {
         // Capture before the optimistic close removes the record, and before an
         // async command outlives the action scope that explains its entrypoint.
         let scope = ActionRunScope.current
@@ -53,6 +53,6 @@ extension DaemonService {
             return ("close-terminal \(context)", { try await $0.closeTerminal(terminal, incarnation: incarnation) })
         }
         let surface = tab.surface
-        return ("close-surface \(context)", { try await $0.closeTab(surface) })
+        return ("close-surface \(context)", { try await $0.closeTab(surface, closeSizing: closeSizing) })
     }
 }

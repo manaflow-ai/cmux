@@ -15,7 +15,7 @@
     // tokens: the terminal theme the colors below edit, the accent, and the chrome's shape.
     "appearance.theme": "Sakura",
     "appearance.accent": "theme",
-    "appearance.chromeStyle": "two-tone",
+    "appearance.chromeStyle": "shell",
     "appearance.sidebarSurface": "separate",
 
     // backgrounds: almond blossom behind frosted glass, tinted by the colors.

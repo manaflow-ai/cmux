@@ -39,6 +39,18 @@ struct QuitDeadlineSoonerTests {
         waits.pass(.seconds(1))
         #expect(waits.ends() == 1)
     }
+
+    /// Update relaunches skip `CefShutdown` and rely on `flushCookieStores` to commit Chromium's
+    /// in-memory cookie queue before `_exit(0)`. Bounding the browser-close wait leaves
+    /// `cookieFlushReserve` intact inside the quit deadline even when earlier save steps ran slow.
+    @Test func boundedEngineCloseWaitAlwaysReservesCookieFlushTime() {
+        #expect(QuitDeadline.boundedEngineCloseWait(remaining: nil) == QuitDeadline.engineCloseWait)
+        #expect(QuitDeadline.boundedEngineCloseWait(remaining: .seconds(3)) == QuitDeadline.engineCloseWait)
+        #expect(QuitDeadline.boundedEngineCloseWait(remaining: .milliseconds(1_200))
+            == .milliseconds(1_200) - QuitDeadline.cookieFlushReserve)
+        #expect(QuitDeadline.boundedEngineCloseWait(remaining: QuitDeadline.cookieFlushReserve) == .zero)
+        #expect(QuitDeadline.boundedEngineCloseWait(remaining: .milliseconds(100)) == .zero)
+    }
 }
 
 /// A ``QuitDeadline``'s limits, recorded instead of waited out; ``pass(_:)`` ends one's wait. Its ends counted.

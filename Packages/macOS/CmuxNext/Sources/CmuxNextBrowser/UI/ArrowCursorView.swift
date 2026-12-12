@@ -233,6 +233,9 @@ enum MoveHookStats {
 }
 #endif
 
+/// Under a pane's tab row (the compact address bar layout) the row's empty space is the tab bar's.
+extension ArrowCursorView: PaneTabRowSpace {}
+
 /// In a pane the layout screen's one tracking area hit-tests the pointer and calls these; the screen sets the cursor
 /// (unless a divider shows its resize cursor there), as the row's own area did.
 extension ArrowCursorView: PanePointerFollowing {

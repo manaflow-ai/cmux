@@ -1,9 +1,9 @@
 // l10n-allow-file: test fixture paths and file text, not shipped UI.
 // Every edited-files card shows its Undo and its one chevron at rest. Long ago: every card of every
 // past turn drew Undo, View changes and Second opinion, so a long chat read as a column of buttons
-// (Leo, 2026-11-11: "holy fuck it's so shitty to look at the transcript right now"). Now a card has
+// (Leo, 2026-11-11: "wow it's so poor to look at the transcript right now"). Now a card has
 // one way to a change, inline (Leo, 2026-11-22: "it should be able to just open inline inside the
-// fucking existing agent chat situation."): no View changes button, nothing shown only on hover;
+// existing agent chat situation."): no View changes button, nothing shown only on hover;
 // the opened diff's Open in Changes icon opens the changes pane. Second opinion lives elsewhere.
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { settleReact } from "./support/domTeardown";
@@ -151,7 +151,7 @@ const shown = (card: HTMLElement, selector: string) => {
 
 // One way to see a change, and it opens inside the card (Leo, 2026-11-22: "there's anther issue of you
 // being able to click on it to view changes and also click on a view changes button. decide." then
-// "it should be able to just open inline inside the fucking existing agent chat situation."): no View
+// "it should be able to just open inline inside the existing agent chat situation."): no View
 // changes button, no counts that turn into a link on hover; the header (or its chevron) opens the
 // diff inline, and the opened diff's Open in Changes icon is the way to the changes pane.
 test("every card shows its Undo and its one chevron at rest, as the Codex app does (Lucas, 2026-11-14)", async () => {

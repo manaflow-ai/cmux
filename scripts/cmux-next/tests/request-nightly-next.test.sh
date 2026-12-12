@@ -29,7 +29,7 @@ mkdir -p "$src/cmux-tui" "$src/scripts/cmux-next" "$src/scripts/ci"
 cp "$ROOT/scripts/cmux-next/pin-cmux-tui.sh" "$ROOT/scripts/cmux-next/tree-commit-marker.sh" "$src/scripts/cmux-next/"
 [[ -f "$ROOT/scripts/cmux-next/request-nightly-next.sh" ]] \
   && cp "$ROOT/scripts/cmux-next/request-nightly-next.sh" "$src/scripts/cmux-next/"
-cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$src/scripts/ci/"
+cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$ROOT/scripts/ci/ci_process_tree.py" "$src/scripts/ci/"
 cp "$ROOT/scripts/cmux-next/check_app_ffi_ops.py" "$src/scripts/cmux-next/"
 cp "$ROOT/scripts/ci/app_ffi_pin.py" "$src/scripts/ci/"
 cp "$ROOT/scripts/cmux-next/nightly_quarantine.py" "$src/scripts/cmux-next/"
@@ -100,6 +100,9 @@ if [[ "\$url" == https://gh-events.cmux.com/compile-checks/v1/* ]]; then
   printf 200; exit 0
 fi
 path="\${url#https://files.cmux.com/cmux-tui/}"; path="\${path%%\?*}"
+if [[ -n "\$CDN_PROBE_LOG" && "\$path" != "\$url" ]]; then
+  printf '%s\n' "\$path" >> "\$CDN_PROBE_LOG"
+fi
 # A -w read of a path listed in $cdn/TRUNC transfers, reports its status, then
 # fails (curl exit 18, a truncated transfer).
 if [[ "\$path" != "\$url" && -n "\$fmt" ]] && grep -qxF "\$path" "$cdn/TRUNC" 2>/dev/null; then
@@ -193,6 +196,13 @@ fi
 # The direct-push quarantine's history read: $TMP/gh-graphql's answer, else no status anywhere.
 if [[ "\$1 \$2" == "api graphql" ]]; then
   if [[ -f "$TMP/gh-graphql" ]]; then cat "$TMP/gh-graphql"; else echo '{"data":{"repository":{}}}'; fi
+  exit 0
+fi
+# The golden compile's status read (golden_compiled, already --jq'd to "<state> <description>"):
+# $TMP/gh-golden-<sha>, else no status.
+if [[ "\$1" == api && "\$2" == repos/*/commits/*/statuses\?per_page=100 ]]; then
+  sha="\${2#repos/*/commits/}"; sha="\${sha%%/*}"
+  [[ -f "$TMP/gh-golden-\$sha" ]] && cat "$TMP/gh-golden-\$sha"
   exit 0
 fi
 # A commit's full status list (REST, newest first): $TMP/gh-statuses-<sha>, else none.
@@ -672,6 +682,100 @@ git_q -C "$src" checkout -q --detach "$ffi_repinned"
 RUN_ID=42 request --sha "$ffi_repinned" --release-compile-green
 [[ "$status" == 0 ]] && dispatched "$ffi_repinned" \
   || fail "the re-pinned commit must be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"
+
+# A stale pin can change independently of the published TUI key. Five newer same-key
+# refusals exhaust the publisher's bounded search before it reaches the checked-out
+# candidate. The tick's exact request checks that candidate directly.
+old_tip="$(git -C "$src" rev-parse --verify refs/heads/feat-cmux-next)"
+git_q -C "$src" checkout -q -b ffi-fanout "$ffi_repinned"
+ffi_pin "$ffi_v1"
+for i in {1..5}; do
+  printf '%s\n' "$i" > "$src/AppOnly.swift"
+  git_q -C "$src" add -A
+  git_q -C "$src" commit -m "app change with stale FFI pin $i"
+done
+stale_tip="$(git -C "$src" rev-parse HEAD)"
+[[ "$(key "$stale_tip")" == "$(key "$ffi_repinned")" ]] || fail "fixture: the FFI pin changed the TUI tree key"
+branch "$stale_tip"
+git_q -C "$src" checkout -q --detach "$ffi_repinned"
+RUN_ID=420 request --tree-ready "$ffi_repinned"
+[[ "$status" == 0 ]] && ! dispatched "$ffi_repinned" && [[ "$out" == *"5 newest commits"* ]] \
+  || fail "fixture: the legacy walk did not exhaust its five refusals:" "$out"
+RUN_ID=421 request --tree-ready "$ffi_repinned" --exact-candidate
+[[ "$status" == 0 ]] && dispatched "$ffi_repinned" \
+  || fail "exact admission did not reach the checked-out candidate:" "$out" "$(cat "$TMP/gh.log")"
+git_q -C "$src" checkout -q --detach "$stale_tip"
+RUN_ID=422 request --tree-ready "$stale_tip" --exact-candidate
+[[ "$status" == 0 && "$out" == *"not promoting ${stale_tip:0:12}: its app FFI pin"* ]] \
+  && ! grep -q 'workflow run nightly.yml' "$TMP/gh.log" \
+  || fail "exact admission did not retain the stale pin refusal:" "$out" "$(cat "$TMP/gh.log")"
+branch "$old_tip"
+
+# An uncalled module in a crate the dispatcher mentions must not refuse promotion. Nightly runs
+# 47244232364 and 47252613940 (2026-12-03) failed stale-in-pin on every Swift-called op because the
+# dispatcher's crate closure attributed cmux-cloud-start-core's unused moves/ module to every op.
+git_q -C "$src" checkout -q ffi-pin
+ffi_put cmux-tui/crates/cmux-cloud-start-core/src/moves/target_ask.rs 'pub fn verdict() {}'
+git_q -C "$src" add -A; git_q -C "$src" commit -m "uncalled moves module, the pin still carries create_flow"
+ffi_uncalled=$(git -C "$src" rev-parse HEAD)
+publish "$ffi_uncalled"
+git_q -C "$src" checkout -q --detach "$ffi_uncalled"
+RUN_ID=45 request --sha "$ffi_uncalled" --release-compile-green
+[[ "$status" == 0 ]] && dispatched "$ffi_uncalled" \
+  || fail "a commit that changes an uncalled FFI module must be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"
+git_q -C "$src" checkout -q --detach "$head"
+
+# The golden compile (nightly-golden-compile.yml) gates promotion per commit, and its refusal is not counted:
+# the tick walks first-parent commits newest first and promotes the newest one whose own golden compile
+# finished green. On 2026-12-05 only one compile per burst runs (one running, one waiting per group), so the
+# tip and most commits have no status or a pending one; a red or unfinished tip passes to the newest older
+# commit that compiled, and never holds the feed by itself. That wait is NIGHTLY_NEXT_GOLDEN_WAIT=1 since RFD 0217
+# (2026-12-08); by default only a red verdict holds a commit back (the cases after this block).
+git_q -C "$src" checkout -q -b golden "$head"
+mkdir -p "$src/.github/workflows"; echo "name: nightly golden compile" > "$src/.github/workflows/nightly-golden-compile.yml"
+git_q -C "$src" add -A; git_q -C "$src" commit -m "golden compile workflow"
+golden_ok=$(git -C "$src" rev-parse HEAD)
+echo golden-a > "$src/golden-a.txt"; git_q -C "$src" add -A; git_q -C "$src" commit -m "golden: red compile"
+golden_red=$(git -C "$src" rev-parse HEAD)
+echo golden-b > "$src/golden-b.txt"; git_q -C "$src" add -A; git_q -C "$src" commit -m "golden: compile running"
+golden_pending=$(git -C "$src" rev-parse HEAD)
+for c in "$golden_ok" "$golden_red" "$golden_pending"; do publish "$c"; done
+echo "success Release compile passed" > "$TMP/gh-golden-$golden_ok"
+echo "failure Release compile failed" > "$TMP/gh-golden-$golden_red"
+echo "pending Release compile running" > "$TMP/gh-golden-$golden_pending"
+run_id=60
+for c in "$golden_pending" "$golden_red"; do
+  git_q -C "$src" checkout -q --detach "$c"
+  NIGHTLY_NEXT_GOLDEN_WAIT=1 RUN_ID=$run_id request --sha "$c" --release-compile-green
+  [[ "$status" == 0 ]] && ! dispatched "$c" \
+    || fail "a commit whose golden compile is not green must not be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"
+  grep -q "not promoting ${c:0:12}: .*golden" < <(printf '%s\n' "$out") || fail "the refusal must name the golden compile:" "$out"
+  run_id=$((run_id + 1))
+done
+git_q -C "$src" checkout -q --detach "$golden_ok"
+RUN_ID=$run_id request --sha "$golden_ok" --release-compile-green
+[[ "$status" == 0 ]] && dispatched "$golden_ok" \
+  || fail "the newest older commit with a green golden compile must be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"
+# No status at all (its compile never ran: a superseded waiting run) is "not compiled yet", never promoted.
+git_q -C "$src" checkout -q golden
+echo golden-c > "$src/golden-c.txt"; git_q -C "$src" add -A; git_q -C "$src" commit -m "golden: never compiled"
+golden_none=$(git -C "$src" rev-parse HEAD); publish "$golden_none"
+git_q -C "$src" checkout -q --detach "$golden_none"
+NIGHTLY_NEXT_GOLDEN_WAIT=1 RUN_ID=$((run_id + 1)) request --sha "$golden_none" --release-compile-green
+[[ "$status" == 0 ]] && ! dispatched "$golden_none" \
+  || fail "a commit with no golden compile must not be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"
+# RFD 0217, the default: a red golden verdict still holds a commit back, but one still compiling or never compiled
+# is promoted at once (its nightly's own Release compile is the compile check; a red one publishes nothing).
+git_q -C "$src" checkout -q --detach "$golden_red"
+RUN_ID=$((run_id + 2)) request --sha "$golden_red" --release-compile-green
+[[ "$status" == 0 ]] && ! dispatched "$golden_red" \
+  || fail "a commit whose golden compile is red must not be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"
+for c in "$golden_pending" "$golden_none"; do
+  git_q -C "$src" checkout -q --detach "$c"
+  RUN_ID=$((run_id + 3)) request --sha "$c" --release-compile-green
+  [[ "$status" == 0 ]] && dispatched "$c" \
+    || fail "a commit whose golden compile has not finished must be promoted without waiting (exit $status):" "$out" "$(cat "$TMP/gh.log")"
+done
 git_q -C "$src" checkout -q --detach "$head"
 
 # A tree published before its daemon tests ended (source.json daemonTests
@@ -1026,7 +1130,7 @@ RUN_ID=123 request --tree-ready "$pending"
 # The tip's own push run, queued with its first job waiting for a runner past
 # CMUX_TREE_RUN_STARVED_MIN (30 min), is no run: it builds no tree, so the tip
 # is not requested as building and the rescue dispatch goes (2026-11-19: 40+
-# feat-cmux-next preflights queued on cmux-gcp-lane-build-x64 since 04:21Z).
+# feat-cmux-next preflights queued on cmux-need-l since 04:21Z).
 ago() { python3 -c 'import sys, datetime as d; print((d.datetime.now(d.timezone.utc) - d.timedelta(minutes=int(sys.argv[1]))).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$1"; }
 echo 1 > "$TMP/gh-runs"
 printf '[{"head_sha":"%s","status":"queued"}]\n' "$pending" > "$TMP/gh-active-runs"
@@ -1084,11 +1188,14 @@ for run in '{"status":"completed","conclusion":"cancelled","event":"workflow_dis
 done
 rm -f "$TMP/gh-runs-json"
 echo 1 > "$TMP/gh-runs"
-# By default (no NIGHTLY_NEXT_PROMOTE_BUILDING_TREE=1) a tip whose tree is still building is never requested:
-# NIGHTLY 46565402781 (578ae30c) was, and failed its bundle step 20 min before the tree published.
-BUILDING= request --tree-ready "$pending"
+# NIGHTLY_NEXT_PROMOTE_BUILDING_TREE=0 turns the early request off: a tip whose tree is still building is not
+# requested.
+BUILDING=0 request --tree-ready "$pending"
 [[ "$status" == 0 ]] && ! dispatched "$pending" && grep -q "before its tree is published" < <(printf '%s\n' "$out") \
-  || fail "by default a building tree must not be requested:" "$out" "$(cat "$TMP/gh.log")"
+  || fail "NIGHTLY_NEXT_PROMOTE_BUILDING_TREE=0 must not request a building tree:" "$out" "$(cat "$TMP/gh.log")"
+# On by default (unset or empty): the bundle step falls back to a contract-proven published tree.
+BUILDING= request --tree-ready "$pending"
+[[ "$status" == 0 ]] && dispatched "$pending" || fail "by default the building tip must be requested:" "$out" "$(cat "$TMP/gh.log")"
 request --tree-ready "$pending"
 [[ "$status" == 0 ]] && dispatched "$pending" || fail "the building tip with the line and an active run must be requested:" "$out" "$(cat "$TMP/gh.log")"
 grep -q "its cmux-tui tree is building" < <(printf '%s\n' "$out") || fail "the request must say the tree is building:" "$out"
@@ -1117,6 +1224,30 @@ RUN_ID=140 request --tree-ready "$older"
 [[ "$status" == 0 ]] && ! dispatched "$older" \
   || fail "a commit with only an older matching published tree must not be promoted:" "$out" "$(cat "$TMP/gh.log")"
 grep -q "not promoting ${older:0:12}: the nightly cannot resolve" < <(printf '%s\n' "$out") || fail "the skip must say why:" "$out"
+# The fallback requests this exact commit. A red golden verdict must
+# leave the older tree unprobed while still letting the tip backfill its own.
+mkdir -p "$src/.github/workflows"
+echo "name: nightly golden compile" > "$src/.github/workflows/nightly-golden-compile.yml"
+git_q -C "$src" add -A; git_q -C "$src" commit -m "require golden compile for fallback"
+golden_fallback=$(git -C "$src" rev-parse HEAD)
+branch "$golden_fallback"
+echo "failure Release compile failed" > "$TMP/gh-golden-$golden_fallback"
+echo 0 > "$TMP/gh-runs"
+CDN_PROBE_LOG="$TMP/fallback-probes" NIGHTLY_NEXT_TREE_FALLBACK_MINUTES=0 RUN_ID=142 request --tree-ready "$golden_fallback"
+[[ "$status" == 0 ]] && ! dispatched "$golden_fallback" && backfilled \
+  || fail "a tip with a red golden compile must still backfill its own missing tree:" "$out" "$(cat "$TMP/gh.log")"
+! grep -Fxq "tree/$olderkey/$bin.sha256" "$TMP/fallback-probes" \
+  || fail "an ineligible fallback candidate must make zero requests for the older tree:" "$out"
+echo "success Release compile passed" > "$TMP/gh-golden-$golden_fallback"
+: > "$TMP/fallback-probes"
+CDN_PROBE_LOG="$TMP/fallback-probes" NIGHTLY_NEXT_TREE_FALLBACK_MINUTES=0 RUN_ID=143 request --tree-ready "$golden_fallback"
+[[ "$status" == 0 ]] && dispatched "$golden_fallback" \
+  || fail "a green fallback candidate must still promote using the older tree:" "$out" "$(cat "$TMP/gh.log")"
+grep -Fxq "tree/$olderkey/$bin.sha256" "$TMP/fallback-probes" \
+  || fail "the eligible fallback candidate must probe the older tree:" "$out"
+rm -f "$TMP/gh-runs"
+git_q -C "$src" checkout -q --detach "$older"
+branch "$older"
 # The helper answers the nightly's resolver the same way: the tip is the build commit, the tree is the older one.
 helper=$(cd "$src" && PATH="$TMP/bin:$PATH" bash scripts/cmux-next/older-tree-for-tip.sh 2>/dev/null)
 grep -qx "source_commit=$older" < <(printf '%s\n' "$helper") && grep -qx "key=$olderkey" < <(printf '%s\n' "$helper") && grep -qx "commit=$olderbase" < <(printf '%s\n' "$helper") \

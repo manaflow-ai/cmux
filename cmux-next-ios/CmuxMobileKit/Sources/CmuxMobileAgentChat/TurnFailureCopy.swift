@@ -18,6 +18,17 @@ public struct TurnFailureCopy: Hashable, Sendable {
     public let sentence: String
     /// The agent's raw message, when it says more than the sentence (under Details).
     public let detail: String?
+    /// The sentence only says the turn failed: no kind matched, and the message had no words
+    /// to show (none, or only a URL or a JSON body).
+    public let isGeneric: Bool
+
+    /// Why, in one short sentence (the sentence's first), for a one-line note such as the
+    /// paused queue's; nil when the copy only says the turn failed.
+    public var reason: String? {
+        guard !isGeneric else { return nil }
+        guard let end = sentence.range(of: ". ") else { return sentence }
+        return String(sentence[..<end.lowerBound]) + "."
+    }
 
     /// - Parameters:
     ///   - message: the turn's error text (`turn_result.errorText`, else `error`).
@@ -28,6 +39,7 @@ public struct TurnFailureCopy: Hashable, Sendable {
             kind = .other
             sentence = "The turn ended with an error."
             detail = nil
+            isGeneric = true
             return
         }
         let parts = Self.apiError(raw)
@@ -35,8 +47,10 @@ public struct TurnFailureCopy: Hashable, Sendable {
         let name = [harnessName, harness].compactMap { $0?.isEmpty == false ? $0 : nil }.first ?? "The agent"
         let status = Self.firstMatch(#"\b([45]\d\d)\b"#, in: raw)
         let via = Self.via(raw, harness: harness)
+        // The JSON body's message as a sentence, else plain text as it is; never a URL or JSON.
+        let otherText = parts.message.flatMap { Self.readable($0).map(Self.capitalized) } ?? Self.readable(raw)
         let sentence: String = switch kind {
-        case .trustPending: "Answer the folder trust question on the Mac first."
+        case .trustPending: "This folder isn't trusted for agents yet."
         case .trustUntrusted: "This folder isn't trusted, so the agent can't take prompts here."
         case .noTeamAccount:
             "\(name) needs a team account on this machine. To add one for the team, run \(Self.firstMatch(Self.addCommand, in: raw) ?? "cr add") in this machine’s terminal."
@@ -54,18 +68,48 @@ public struct TurnFailureCopy: Hashable, Sendable {
         case .subscriptionLogin: "\(name) is signed out or its sign-in expired."
         case .auth: "The provider refused \(name)’s credentials (\(status ?? "401"))."
         case .modelUnavailable: "\(name) can't use this model with the Mac's account. Pick another model."
-        case .other: parts.message.map(Self.capitalized) ?? raw
+        case .other: otherText ?? "\(name) stopped with an error."
         }
         self.kind = kind
         self.sentence = sentence
+        isGeneric = kind == .other && otherText == nil
         detail = sentence == raw ? nil : raw
     }
+
+    /// The copy for a failed turn's card, kept by what it is made from: a row's body runs again
+    /// with every change of its chat (a streamed token of a later turn), and making the copy runs
+    /// about 15 regular expressions over the message (2.3 to 2.7% of a core while a chat streamed
+    /// under a failed turn's card, Time Profiler, 2026-12-08).
+    @MainActor public static func cached(message: String?, harness: String? = nil, harnessName: String? = nil) -> TurnFailureCopy {
+        let key = CacheKey(message: message, harness: harness, harnessName: harnessName)
+        if let copy = cache[key] { return copy }
+        let copy = TurnFailureCopy(message: message, harness: harness, harnessName: harnessName)
+        // A chat's failed turns on screen are a handful; the bound is for a long session's worth.
+        if cache.count >= 64 { cache.removeAll(keepingCapacity: true) }
+        cache[key] = copy
+        return copy
+    }
+
+    private struct CacheKey: Hashable {
+        var message: String?
+        var harness: String?
+        var harnessName: String?
+    }
+
+    @MainActor private static var cache: [CacheKey: TurnFailureCopy] = [:]
 
     /// `message` for a toast or a refusal line: a JSON error body becomes its sentence;
     /// plain text stays as it is.
     public static func plain(_ message: String, harness: String? = nil, harnessName: String? = nil) -> String {
+        plainIfSaid(message, harness: harness, harnessName: harnessName) ?? TurnFailureCopy(message: message, harness: harness, harnessName: harnessName).sentence
+    }
+
+    /// `plain`, or nil when a JSON body says nothing a person can read: a refusal is not a turn that
+    /// stopped, so its caller falls through to its own line ("Your Mac couldn't do that.").
+    public static func plainIfSaid(_ message: String, harness: String? = nil, harnessName: String? = nil) -> String? {
         guard message.contains("{"), message.contains("}") else { return message }
-        return TurnFailureCopy(message: message, harness: harness, harnessName: harnessName).sentence
+        let copy = TurnFailureCopy(message: message, harness: harness, harnessName: harnessName)
+        return copy.isGeneric ? nil : copy.sentence
     }
 
     // MARK: - Classification (the Mac's order: trust, capacity and network first)
@@ -94,6 +138,11 @@ public struct TurnFailureCopy: Hashable, Sendable {
         if matches(Self.rate, raw) { return .rateLimited }
         if matches(Self.modelUnavailable, parts.message ?? raw) { return .modelUnavailable }
         if matches(Self.unreachable, raw) { return .unreachable }
+        // Codex's dropped stream ("stream disconnected before completion: …") prefixes any server
+        // failure, so it is the network only when no sign-in or full context is named after it
+        // (the Mac's DROPPED rule, failureCopy.ts): those keep their own sentence.
+        let signIn = [Self.invalidKey, Self.subscription, Self.auth].contains { matches($0, raw) }
+        if matches(Self.dropped, raw), !signIn, !matches(Self.contextFull, raw) { return .unreachable }
         let via = via(raw, harness: harness)
         if matches(Self.invalidKey, raw), !(matches(Self.subscription, raw) && via == nil) { return .invalidKey }
         if matches(Self.auth, raw), via != nil { return .proxyAuth }
@@ -121,7 +170,13 @@ public struct TurnFailureCopy: Hashable, Sendable {
     private static let addCommand = #"\b(cr add (?:codex|claude|opencode))\b"#
     private static let modelUnavailable = #"\bmodel\b.{0,80}\b(?:is not supported|isn't supported|not supported|does not exist|is not available|not available|not found|unknown model|no access)|(?:unknown|unsupported|invalid) model"#
     private static let rate = #"\b(?:429|529)\b|rate.?limit|too many requests|overloaded|at capacity|no non-exhausted|usage limit|quota|\b503\b|service unavailable"#
-    private static let unreachable = #"ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|ECONNRESET|EHOSTUNREACH|fetch failed|socket hang up|connection (?:refused|reset|closed|error)|could not (?:connect|resolve)|network (?:error|is unreachable)|\bunreachable\b|timed out"#
+    /// Network failures.
+    private static let unreachable = #"ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|ECONNRESET|EHOSTUNREACH|fetch failed|socket hang up|connection (?:refused|reset|closed|error)|could not (?:connect|resolve)|network (?:error|is unreachable)|\bunreachable\b|timed out|error decoding response body|unexpected (?:eof|end of (?:file|stream))"#
+    /// A dropped stream: Codex's Rust client's "stream disconnected before completion: error sending
+    /// request for url (…)" (I35 audit), the Mac's DROPPED words.
+    private static let dropped = #"stream disconnected|error sending request|connection (?:aborted|lost)|upstream connect error|premature close|other side closed|gateway timeout"#
+    /// The conversation outgrew the model's context window (the Mac's CONTEXT_FULL).
+    private static let contextFull = #"prompt is too long|input is too long|context[ _-]?length[ _-]?exceeded|maximum context length|exceeds? (?:the )?(?:model's )?(?:maximum )?context(?: window| length| limit)?|context (?:window|limit) (?:is )?(?:full|exceeded)"#
     private static let invalidKey = #"invalid[ _-]?(?:x-)?api[ _-]?key|incorrect api key|api key (?:is )?(?:missing|not set|not found|invalid)|no api key|(?:ANTHROPIC|OPENAI)_API_KEY"#
     private static let subscription = #"not logged in|login required|please (?:run )?/login|(?:claude|codex) (?:auth )?login|oauth token (?:has )?expired|session (?:has )?expired|refresh token|invalid_grant|sign(?:ed)? ?in again"#
     private static let auth = #"\b40[13]\b|unauthori[sz]ed|forbidden|authenticat|\boauth\b"#
@@ -147,6 +202,14 @@ public struct TurnFailureCopy: Hashable, Sendable {
             return host
         }
         return harness.flatMap { proxyProfiles[$0] }
+    }
+
+    /// `text` when it reads as words: nil when it carries a URL or a JSON body, which the card
+    /// never shows as its sentence (the raw text stays under Details).
+    static func readable(_ text: String) -> String? {
+        if text.range(of: #"[a-z][a-z0-9+.-]*://"#, options: [.regularExpression, .caseInsensitive]) != nil { return nil }
+        if text.range(of: #"[{\[]\s*""#, options: .regularExpression) != nil, text.contains("}") || text.contains("]") { return nil }
+        return text
     }
 
     private static func capitalized(_ text: String) -> String {

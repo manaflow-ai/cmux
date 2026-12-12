@@ -33,7 +33,9 @@ import Testing
     }
 
     @Test func aChatThatLeftTheListGoesButNeverTheShownOne() {
-        let chats = HomeChatStack<String, NSView>(column: NSView())
+        // The stack holds its column weakly (the page owns it): the test keeps it alive, as the page does.
+        let column = NSView()
+        let chats = HomeChatStack<String, NSView>(column: column)
         let a = chats.show("a") { NSView() }
         chats.show("b") { NSView() }
         let c = chats.show("c") { NSView() }
@@ -63,7 +65,12 @@ import Testing
         #expect(midway > 0 && midway < 300)
         slide.retarget(0, parameters: HomeSidebarSlide.baseSpring(open: false))
         slide.advance(1.0 / 60)
-        #expect(abs(slide.reveal - midway) < 40, "no jump on the turn-around")
+        // It turns from where it is: the opening speed points away from the new target, so the no-bounce rule
+        // drops it (#40288, SpringParameters.admitted) and the fold moves as one started there at rest, never
+        // from a reset position or with the opening speed thrown further out.
+        var fresh = HomeSidebarSlide(from: midway, to: 0, parameters: HomeSidebarSlide.baseSpring(open: false))
+        fresh.advance(1.0 / 60)
+        #expect(slide.reveal < midway && abs(slide.reveal - fresh.reveal) < 0.5, "no jump on the turn-around")
         for _ in 0..<240 where !slide.isSettled { slide.advance(1.0 / 60) }
         #expect(slide.isSettled && abs(slide.reveal) < 0.5)
     }

@@ -9701,127 +9701,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Phone: approvals and terminals"
+            "value": "Phone"
           }
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "الهاتف: الموافقات والطرفيات"
+            "state": "translated",
+            "value": "الهاتف"
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Telefon: odobrenja i terminali"
+            "state": "translated",
+            "value": "Telefon"
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Telefon: godkendelser og terminaler"
+            "state": "translated",
+            "value": "Telefon"
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Telefon: Freigaben und Terminals"
+            "state": "translated",
+            "value": "Telefon"
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Teléfono: aprobaciones y terminales"
+            "state": "translated",
+            "value": "Teléfono"
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Téléphone : approbations et terminaux"
+            "state": "translated",
+            "value": "Téléphone"
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Telefono: approvazioni e terminali"
+            "state": "translated",
+            "value": "Telefono"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone：承認とターミナル"
+            "value": "iPhone"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "ទូរសព្ទ៖ ការអនុម័ត និងទែមីណាល់"
+            "state": "translated",
+            "value": "ទូរសព្ទ"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "휴대폰: 승인 및 터미널"
+            "state": "translated",
+            "value": "휴대폰"
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Telefon: godkjenninger og terminaler"
+            "state": "translated",
+            "value": "Telefon"
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Telefon: zatwierdzenia i terminale"
+            "state": "translated",
+            "value": "Telefon"
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Celular: aprovações e terminais"
+            "state": "translated",
+            "value": "Celular"
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Телефон: подтверждения и терминалы"
+            "state": "translated",
+            "value": "Телефон"
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "โทรศัพท์: การอนุมัติและเทอร์มินัล"
+            "state": "translated",
+            "value": "โทรศัพท์"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Telefon: onaylar ve terminaller"
+            "state": "translated",
+            "value": "Telefon"
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Телефон: схвалення й термінали"
+            "state": "translated",
+            "value": "Телефон"
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Điện thoại: phê duyệt và terminal"
+            "state": "translated",
+            "value": "Điện thoại"
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "手机：批准和终端"
+            "state": "translated",
+            "value": "手机"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "手機：核准與終端機"
+            "state": "translated",
+            "value": "手機"
           }
         }
       }
@@ -13097,6 +13097,137 @@
           "stringUnit": {
             "state": "translated",
             "value": "無需詢問即可在此編輯檔案並執行指令"
+          }
+        }
+      }
+    },
+    "devices.fullAccessHelp.phone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Does anything you can do here. Turn off to have it ask"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يفعل كل ما يمكنك فعله هنا. أوقفه ليسأل أولًا"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Radi sve što vi možete ovdje. Isključite da prvo pita"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gør alt, du kan gøre her. Slå fra, så den spørger først"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kann hier alles, was du kannst. Aus: Es fragt zuerst"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hace aquí todo lo que tú puedes. Desactívalo y preguntará"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fait ici tout ce que vous pouvez. Désactivé, il demande"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fa qui tutto ciò che puoi fare. Disattivalo e chiederà"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ここであなたができることをすべて行えます。オフにすると先に確認します"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ធ្វើអ្វីៗដែលអ្នកអាចធ្វើនៅទីនេះ។ បិទ ដើម្បីឱ្យវាសួរមុន"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "여기서 할 수 있는 모든 작업을 합니다. 끄면 먼저 묻습니다"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gjør alt du kan gjøre her. Slå av, så spør den først"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Robi tu wszystko, co Ty. Wyłącz, a najpierw zapyta"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Faz aqui tudo o que você pode. Desative e ele perguntará"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Может здесь всё, что и вы. Выключите, и он будет спрашивать"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ทำได้ทุกอย่างที่คุณทำได้ที่นี่ ปิดเพื่อให้ถามก่อน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Burada yapabildiğiniz her şeyi yapar. Kapatınca önce sorar"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Може тут усе, що й ви. Вимкніть, і він питатиме спершу"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Làm mọi việc bạn làm được ở đây. Tắt để nó hỏi trước"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可在此执行你能做的任何操作。关闭后会先询问"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可在此執行你能做的任何操作。關閉後會先詢問"
           }
         }
       }

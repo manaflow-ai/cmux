@@ -257,6 +257,7 @@ main() {
   cp scripts/measure/launch-ready-summary.py "$out/summary.py"
   cp scripts/cmux-next/launch_shift.py "$out/launch_shift.py" # summary.py's PERCEIVED numbers (record=1)
   cp scripts/ci/fresh_home_launch_smoke.py "$out/fresh_home_launch_smoke.py"
+  cp scripts/ci/apfs_clone.py "$out/apfs_clone.py" # fresh_home_launch_smoke.py imports it beside itself
   cp scripts/measure/launch-ready-cef.py "$out/cef.py"
   cp scripts/measure/launch-ready-applog.py "$out/applog.py"
   echo "LR session $session workspaces ${workspaces:-add60} windows $windows prerun $prerun copy $copy machines $machines engines ${engines:-none}"
@@ -527,7 +528,7 @@ second_links() {
     i=$((i + 1))
     read -r inode links < <(stat -L -f '%i %l' "$path" 2>/dev/null) || continue
     [[ "${links:-1}" -gt 1 ]] || continue
-    other="$(/usr/bin/perl -e 'alarm shift; exec @ARGV' 60 find /private/var/folders "$out" -xdev -inum "$inode" 2>/dev/null \
+    other="$(/usr/bin/perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 60 find /private/var/folders "$out" -xdev -inum "$inode" 2>/dev/null \
       | grep -vxF "$(/usr/bin/perl -MCwd -e 'print Cwd::abs_path(shift)' "$path")" | head -3 | paste -sd , -)"
     echo "LR-LINK $side $label ${names[$((i - 1))]} inode=$inode links=$links other=${other:-not-found}"
   done < <(binary_paths "$app")
@@ -839,6 +840,7 @@ guest_copy() {
   id="$(plutil -extract CFBundleIdentifier raw -o - "$info")" || return 1
   [[ "$id" == *.launch-ready ]] || id="$id.launch-ready"
   plutil -replace CFBundleIdentifier -string "$id" "$info" || return 1
+  plutil -replace CrProductDirName -string "$id/Chromium" "$info" || return 1
   for key in CFBundleURLTypes CFBundleDocumentTypes UTExportedTypeDeclarations NSServices; do
     plutil -remove "$key" "$info" 2>/dev/null || true # absent is fine
   done

@@ -119,6 +119,17 @@ pub fn side_request(params: &Map<String, Value>) -> Option<(Option<i64>, Option<
     }
 }
 
+/// The boundary of an `acp.session.fork` frame: the side chat's rule with no prompt; `None` for
+/// any other shape and for a fork onto another harness or model, a subagent's or a before-prompt
+/// fork, which that machine's daemon does not take from here.
+pub fn fork_boundary(params: &Map<String, Value>) -> Option<Option<i64>> {
+    let foreign = ["harness", "model", "subagentId", "beforePromptId", "prompt"];
+    if foreign.iter().any(|key| params.contains_key(*key)) {
+        return None;
+    }
+    side_request(params).map(|(seq, _)| seq)
+}
+
 /// A page request: forward from `afterSeq`, or the newest `limit` before `beforeSeq`.
 pub fn page(params: &Map<String, Value>, watch: bool) -> Value {
     if watch {

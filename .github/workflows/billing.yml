@@ -230,6 +230,14 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  ci-infra-overlay:
+    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: billing
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   billing:
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: billing
@@ -237,7 +245,7 @@ jobs:
     # environment for non-pull-request runs, as in ios-reliability-matrix.yml.
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     # Why: needs Docker (services, docker steps); cmux-has-netem keeps it on a pool VM, off the owned container runners and the lane-host runners, which have no Docker (hq build-fleet/owned-ci).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }} # owned-only: needs cmux-has-netem, an owned-only label
     timeout-minutes: 25
     permissions:
       contents: read
@@ -252,7 +260,6 @@ jobs:
       # ios-billing's runner (ios_runner_pool.py, lane billing): an owned pool
       # label with glaeda-ios-sim, or the iOS lane's Blacksmith macOS 26 default.
       runs_on: ${{ steps.pool.outputs.runs_on }}
-      retry_runs_on: ${{ steps.pool.outputs.retry_runs_on }}
       mac_label: ${{ steps.pool.outputs.label }}
     services:
       postgres:
@@ -261,13 +268,16 @@ jobs:
           POSTGRES_DB: cmux_test
           POSTGRES_PASSWORD: cmux
           POSTGRES_USER: cmux
+        # A random host port (the container's 5432 on whatever the host frees): two jobs on one runner host
+        # collided on a fixed 5432 ("Bind for 0.0.0.0:5432 failed: port is already allocated", 2026-12-06).
         ports:
-          - 5432:5432
+          - 5432
         options: >-
           --health-cmd "pg_isready -U cmux -d cmux_test"
           --health-interval 1s
           --health-timeout 5s
           --health-retries 30
+    needs: ci-infra-overlay
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -276,6 +286,12 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Test the lane's routing and selection
         run: python3 tests/test_ci_billing_lane.py
 
@@ -305,8 +321,7 @@ jobs:
       # CI_PR_POOL_OWNED and CI_IOS_OWNED allow and a simulator mini is free;
       # else the iOS lane's default (MACOS_RUNNER_TESTS, then
       # MACOS_RUNNER_IOS, a Blacksmith macOS 26 label, which has iOS 26
-      # runtimes). A re-run takes retry_runs_on (Blacksmith macOS 26). The
-      # picker keeps the default on anything it cannot read, so this step
+      # runtimes). The picker keeps the default on anything it cannot read, so this step
       # never fails the lane.
       # The job token cannot read the runner queue (HTTP 403, so the pick kept
       # the default); the routing App's token can, as for the other iOS lanes.
@@ -317,8 +332,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
           # Queue, job and capacity-snapshot reads use this App's quota.
           permission-actions: read
@@ -330,8 +345,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
           permission-actions: read
       - name: Pick the macOS pool
@@ -350,10 +365,10 @@ jobs:
           GH_REPO: ${{ github.repository }}
           ROUTE_TOKEN: ${{ steps.route-token.outputs.token || steps.route-token-repo.outputs.token }}
           FORK_PULL_REQUEST: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
-          # While Blacksmith macOS is off (vars.CI_BLACKSMITH_MACOS not `on`,
-          # note-350) its labels have no runner, so the job waits for an owned
-          # simulator mini (`owned`) instead of the iOS lane's Blacksmith default.
-          REQUESTED_RUNNER: ${{ inputs.runner || vars.CI_BLACKSMITH_MACOS != 'on' && 'owned' || 'auto' }}
+          # Blacksmith macOS labels have no runner (note-350), so the job waits
+          # for an owned simulator mini (`owned`) instead of the iOS lane's
+          # Blacksmith default.
+          REQUESTED_RUNNER: ${{ inputs.runner || 'owned' }}
           RUNNER_VARIABLE: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.MACOS_RUNNER_TESTS || vars.MACOS_RUNNER_IOS }}
           IOS_OWNED: ${{ vars.CI_IOS_OWNED }}
           POOL_OWNED: ${{ vars.CI_PR_POOL_OWNED }}
@@ -479,20 +494,22 @@ jobs:
         if: ${{ !cancelled() && steps.route.outputs.web == 'true' }}
         env:
           SERVICE_ID: ${{ job.services.postgres.id }}
+          PG_PORT: ${{ job.services.postgres.ports['5432'] }}
           PG_IMAGE: postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
         run: |
           set -uo pipefail
-          up() { timeout 3 bash -c '</dev/tcp/127.0.0.1/5432' 2>/dev/null; }
-          if up; then echo "postgres is up"; exit 0; fi
+          up() { timeout 3 bash -c "</dev/tcp/127.0.0.1/$PG_PORT" 2>/dev/null; }
+          if up; then echo "postgres is up on $PG_PORT"; echo "PG_PORT=$PG_PORT" >> "$GITHUB_ENV"; exit 0; fi
           echo "::warning::the postgres service container ${SERVICE_ID:0:12} is unreachable; starting a job-owned one (docker state below)"
           docker ps -a --no-trunc --filter "id=$SERVICE_ID" --format '{{.ID}} {{.Status}}' || true
           docker events --since 40m --until "$(date -u +%s)" --filter "container=$SERVICE_ID" || true
           name="cmux-billing-pg-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          docker run -d --rm --name "$name" -p 5432:5432 \
+          docker run -d --rm --name "$name" -p 127.0.0.1::5432 \
             -e POSTGRES_DB=cmux_test -e POSTGRES_PASSWORD=cmux -e POSTGRES_USER=cmux "$PG_IMAGE"
           for _ in $(seq 1 60); do
-            if docker exec "$name" pg_isready -U cmux -d cmux_test >/dev/null 2>&1 && up; then
-              echo "job-owned postgres $name is up"; exit 0
+            PG_PORT=$(docker port "$name" 5432/tcp | head -1 | sed 's/.*://')
+            if docker exec "$name" pg_isready -U cmux -d cmux_test >/dev/null 2>&1 && [ -n "$PG_PORT" ] && up; then
+              echo "job-owned postgres $name is up on $PG_PORT"; echo "PG_PORT=$PG_PORT" >> "$GITHUB_ENV"; exit 0
             fi
             sleep 1
           done
@@ -506,8 +523,8 @@ jobs:
         if: ${{ !cancelled() && steps.route.outputs.web == 'true' }}
         working-directory: web
         env:
-          DATABASE_URL: postgres://cmux:cmux@localhost:5432/cmux_test
-          DIRECT_DATABASE_URL: postgres://cmux:cmux@localhost:5432/cmux_test
+          DATABASE_URL: postgres://cmux:cmux@localhost:${{ env.PG_PORT }}/cmux_test
+          DIRECT_DATABASE_URL: postgres://cmux:cmux@localhost:${{ env.PG_PORT }}/cmux_test
         run: |
           bun scripts/db-migrate.mjs
           bun scripts/db-migrate.mjs
@@ -517,8 +534,8 @@ jobs:
         working-directory: web
         env:
           CMUX_DB_TEST: "1"
-          DATABASE_URL: postgres://cmux:cmux@localhost:5432/cmux_test
-          DIRECT_DATABASE_URL: postgres://cmux:cmux@localhost:5432/cmux_test
+          DATABASE_URL: postgres://cmux:cmux@localhost:${{ env.PG_PORT }}/cmux_test
+          DIRECT_DATABASE_URL: postgres://cmux:cmux@localhost:${{ env.PG_PORT }}/cmux_test
         run: |
           python3 ../scripts/ci/billing_lane.py web-tests --db > "$RUNNER_TEMP/billing-db-tests.txt"
           mapfile -t files < "$RUNNER_TEMP/billing-db-tests.txt"
@@ -588,11 +605,10 @@ jobs:
     needs: billing
     # Runs even when a web billing step failed, from the routing billing wrote.
     # An iOS simulator host from billing's pick (an owned mini with
-    # glaeda-ios-sim; Blacksmith macOS 26 only while vars.CI_BLACKSMITH_MACOS
-    # is `on`, also for a re-run), Blacksmith macOS 26 for a fork: never a
+    # glaeda-ios-sim), Blacksmith macOS 26 for a fork: never a
     # plain Mac label, which may have no iOS 26 runtime for the StoreKit slot.
     if: ${{ (!cancelled() && (needs.billing.outputs.ios == 'true' || needs.billing.outputs.storekit_kind != '')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || fromJSON(github.run_attempt > 1 && vars.CI_BLACKSMITH_MACOS == 'on' && needs.billing.outputs.retry_runs_on || needs.billing.outputs.runs_on || '"cmux-mac"') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || fromJSON(needs.billing.outputs.runs_on || '"cmux-mac"') }}
     # The timeout also counts the time an owned mini's glaeda hook holds the job
     # in "Set up runner" for capacity: nightly run 45336672494 waited about
     # 26 min there and was cancelled at 30 during checkout. On a mini the job
@@ -618,6 +634,13 @@ jobs:
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "env.IOS == 'true'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # The same watchdog and executed-test check as test-ios.yml's package
       # steps: a hang names the stuck test, and zero executed tests fails.
       - name: Billing package tests
@@ -688,6 +711,13 @@ jobs:
 
       - name: StoreKit Testing (iOS simulator)
         if: ${{ !cancelled() && env.STOREKIT_KIND != '' }}
+        # A project's XcodeGen is the pinned one, never `brew install`: fleet Macs run CI as separate users, and a
+        # job's user may not own /opt/homebrew. scripts/ci/fetch-xcodegen.sh takes the fleet tools copy or this
+        # user's cached, sha256-checked download; tests/test_ci_workflow_fleet_mac_brew.py keeps the pin in step.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          XCODEGEN_VERSION: 2.46.0
+          XCODEGEN_SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
         # billing's pick puts this job on an iOS simulator host (an owned
         # glaeda-ios-sim mini or Blacksmith macOS 26); before it, a side-lane
         # Mac had no ready-made iPhone simulator (push run 44618497833 on
@@ -751,8 +781,8 @@ jobs:
               xcodebuild test -scheme "$package-Package" -only-testing:BillingStoreKitTests "${common[@]}" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$log_path"
               ;;
             project)
-              command -v xcodegen >/dev/null || brew install xcodegen
-              xcodegen generate -q
+              xcodegen="$(bash "$GITHUB_WORKSPACE/scripts/ci/fetch-xcodegen.sh" "$XCODEGEN_VERSION" "$XCODEGEN_SHA256" "$RUNNER_TEMP/xcodegen")"
+              "$xcodegen" generate -q
               if [[ "$STOREKIT_PATH" == cmux-next-ios ]]; then
                 xcodebuild test -project CmuxMobileApp.xcodeproj -scheme BillingStoreKitTests "${common[@]}" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$log_path"
               else

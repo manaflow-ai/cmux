@@ -1,0 +1,13 @@
+# Keep the marker regression in the routed Linux lane: adding it to the shared
+# guard workflow also selects every test that reads that workflow.
+[step.nightly-tree-marker-cutoff]
+job = "linux"
+timeout = 120
+title = "Verified tree marker reuse"
+about = "An installed tree skips the commit marker wait only with verified key and publisher identity; legacy waits remain cancellable."
+inputs = [
+  "scripts/ci/nightly-steps/await-tree-marker.sh",
+  "scripts/cmux-next/tree-commit-marker.sh",
+  "tests/test_nightly_tree_marker_cutoff.py",
+]
+run = "python3 tests/test_nightly_tree_marker_cutoff.py"

@@ -25,9 +25,10 @@ const file = (name: string, version: number) =>
   Array.from({ length: 400 }, (_, line) => `export const ${name}_${line} = ${version}; // padding padding`).join("\n");
 
 /// Waits until `done` or the deadline: the open's backfill runs after two frames and an idle slot.
+/// Each step only yields to the next task, so it ends with the task that draws the turn.
 const settle = async (done: () => boolean) => {
   const deadline = Date.now() + 30_000;
-  while (!done() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+  while (!done() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
 type Row = { kind: string; items?: { tool?: { kind?: string } }[] };

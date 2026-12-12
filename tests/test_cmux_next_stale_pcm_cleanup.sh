@@ -48,3 +48,26 @@ if "$DETECT" "$log"; then
   exit 1
 fi
 echo "PASS: missing serialized module scans request the stale retry"
+
+# An ios-live pair builds its Mac app in PAIR/mac-dd beside its checkout PAIR/src (scripts/ios-live/host.sh
+# pair-up): the retry may clear that one folder of its own pair, nothing wider. Outside /tmp, which the
+# clear script allows on its own. A refusal left cmux10s-mac-mini pair 1's stale module for its second build.
+mkdir -p "$HOME/.cache"
+pair="$(mktemp -d "$HOME/.cache/cmux-stale-pcm-pair.XXXXXX")"
+trap 'rm -rf "$tmp" "$pair"' EXIT
+mkdir -p "$pair/src/scripts/cmux-next" "$pair/mac-dd/Build/Intermediates.noindex" "$pair/other-dd/Build"
+cp "$CLEANUP" "$pair/src/scripts/cmux-next/"
+bash "$pair/src/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$pair/mac-dd"
+test ! -e "$pair/mac-dd/Build" || { echo "FAIL: the pair's mac-dd kept its stale build state" >&2; exit 1; }
+for refused in "$pair/other-dd" "$pair/mac-dd/Build" "$pair"; do
+  mkdir -p "$pair/mac-dd/Build"
+  if bash "$pair/src/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$refused" 2>/dev/null; then
+    echo "FAIL: the pair's checkout cleared $refused" >&2; exit 1
+  fi
+done
+test -e "$pair/other-dd/Build" || { echo "FAIL: a refused clear removed $pair/other-dd/Build" >&2; exit 1; }
+mv "$pair/src" "$pair/checkout"
+if bash "$pair/checkout/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$pair/mac-dd" 2>/dev/null; then
+  echo "FAIL: a checkout not named src cleared its sibling mac-dd" >&2; exit 1
+fi
+echo "PASS: an ios-live pair's retry clears its own mac-dd and nothing wider"

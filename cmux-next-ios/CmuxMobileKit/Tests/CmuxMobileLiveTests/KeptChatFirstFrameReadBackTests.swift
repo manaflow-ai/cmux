@@ -20,7 +20,14 @@ import UIKit
     typealias Kept = AgentKeptTranscriptTests
     typealias Long = LongChatOpenLiveTests
 
-    @Test func readBackARelaunchedChatsFirstFrame() async throws {
+    /// It reads what the run loop's first turn drew, so it runs only in a run of its own
+    /// (`CMUX_KIT_MEASURED_ALONE=1`: each simulator run of the kit runs it after the rest, alone, through
+    /// scripts/ci/ios_kit_measured_alone.py). Beside the other `@MainActor` suites of CmuxMobileLiveTests their
+    /// work came first on the main thread, and the first frame drew the spinner with no turns in three of five
+    /// whole-kit runs ("!first.spinner", "first.turns == 20"); alone it draws all 20 kept turns (T54).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
+                   "reads the first frame the run loop draws: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
+    func readBackARelaunchedChatsFirstFrame() async throws {
         let directory = Kept.folder()
         defer { try? FileManager.default.removeItem(at: directory) }
         let key = try #require(AgentTranscriptCache.key(accountID: "acct", macID: "mac1", tabID: "s7"))

@@ -41,7 +41,7 @@ run-name: "${{ github.event_name == 'workflow_dispatch' && format('cmux ios veri
 # runner minutes, and none of those jobs posted a record (job 141098698495: "step c1ec4df778628e734c89d987 still queued
 # after 141 min"). Leo, 2026-11-28: "de facto, im asking for 99% fewer minutes of ci time, period." Now ios_verify.py
 # stops waiting at --queue-timeout (exit 75: the steps keep their place in the queue), and the job saves an empty
-# cache keyed ios-verify-parked-PR-HEAD-IDS. cmux-next-ios-verify-requeue.yml (scripts/ci/ios_verify_requeue.py) runs every 20
+# cache keyed ios-verify-parked-PR-HEAD-IDS. cmux-next-ios-verify-auto.yml#requeue (scripts/ci/ios_verify_requeue.py) runs every 20
 # min on cmux-linux and dispatches the verify for each parked head still open; that run attaches to the steps by key,
 # posts the record if they ran, and parks again after 120 s if not, keeping the first park time (backoff, 12 h bound).
 on:
@@ -61,6 +61,13 @@ on:
   push:
     branches: [feat-cmux-next]
     paths: [.github/workflows/cmux-next-ios-verify-auto.yml]
+  # cmux-next-ios-verify-auto.yml#resume and cmux-next-ios-verify-auto.yml#requeue folded in here (CI v2 row 3): their jobs
+  # `resume` (check_run) and `requeue` (schedule) below. check_run and schedule run only the default branch's copy,
+  # so main carries this file too; every other job here gates on its own event and skips these runs.
+  check_run:
+    types: [completed]
+  schedule:
+    - cron: "7-59/20 * * * *"
   workflow_dispatch:
     inputs:
       pr:
@@ -96,19 +103,28 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  ci-infra-overlay:
+    if: ${{ github.event_name != 'pull_request' && ((github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0') || (github.event_name == 'schedule' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0')) }}
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-next-ios-verify-auto
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   request:
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: request cmux ios verify
     # Heavy-at-land (the header): with CI_HEAVY_AT_LAND and CI_IOS_VERIFY_AT_LAND on (unset is on), only a non-draft
     # head's ready-to-land or full-ci labeled event requests; with either 0, opened and synchronize do, as before.
     if: ${{ github.event_name == 'pull_request' && github.repository == 'manaflow-ai/cmux' && github.event.pull_request.head.repo.full_name == github.repository && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' && format('{0}', vars.CI_IOS_VERIFY_PROOF) != '0' && ((github.event.action == 'labeled' && github.event.pull_request.draft != true && (vars.CI_HEAVY_AT_LAND || '1') != '0' && (vars.CI_IOS_VERIFY_AT_LAND || '1') != '0') || (github.event.action != 'labeled' && ((vars.CI_HEAVY_AT_LAND || '1') == '0' || (vars.CI_IOS_VERIFY_AT_LAND || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: cmux-linux
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     # A spent pool parks the head (below) instead of holding this runner until its reset, so 10.
     timeout-minutes: 10
     permissions:
       actions: write
     concurrency:
       group: cmux-ios-verify-auto-request-${{ github.event.pull_request.number }}${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id)) || '' }}
-      cancel-in-progress: true
+      cancel-in-progress: ${{ github.event_name != 'push' }}
     steps:
       - name: Record the job's deadline for rate-limit waits
         # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
@@ -192,13 +208,13 @@ jobs:
             echo "::error title=cmux ios verify (auto)::$1; rerun this job's failed jobs, or run \`cmux ios verify --pr $PR\`"
             exit 1
           }
-          # Every pool spent past a short wait: park the head under the key cmux-next-ios-verify-requeue.yml lists
+          # Every pool spent past a short wait: park the head under the key cmux-next-ios-verify-auto.yml#requeue lists
           # (no fleet step yet, so ids `none`); its 20-min pass dispatches the head once a pool has room again.
           park() {
             : > "$RUNNER_TEMP/ios-verify-parked"
             echo "parked=ios-verify-parked-$PR-$SHA-none" >> "$GITHUB_OUTPUT"
-            echo "::notice title=cmux ios verify (auto)::$1; parked #$PR at ${SHA:0:12} for cmux-next-ios-verify-requeue.yml"
-            echo "### cmux ios verify #$PR at ${SHA:0:12}: parked ($1); cmux-next-ios-verify-requeue.yml dispatches it again after a backoff (20 min doubling to 180), for 12 h from the first park" >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=cmux ios verify (auto)::$1; parked #$PR at ${SHA:0:12} for cmux-next-ios-verify-auto.yml#requeue"
+            echo "### cmux ios verify #$PR at ${SHA:0:12}: parked ($1); cmux-next-ios-verify-auto.yml#requeue dispatches it again after a backoff (20 min doubling to 180), for 12 h from the first park" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           }
           # Already verifying this head: leave it to finish. land-judge pulses ready-to-land at the head it lands, and
@@ -246,7 +262,7 @@ jobs:
             sleep $((try * 10))
           done
           refused "dispatch refused 3 times: $(tail -n 1 "$err")"
-      - name: Park the head for cmux-next-ios-verify-requeue.yml
+      - name: Park the head for cmux-next-ios-verify-auto.yml#requeue
         if: ${{ steps.dispatch.outputs.parked != '' }}
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -259,16 +275,19 @@ jobs:
     name: cmux ios verify
     if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' }}
     # It fetches the fleet client, and the cmux-linux pool has no route to the tailnet-only controller (#64245).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     # Two simulator shards in parallel (their own bounds in ios_verify.py), plus queue time for a simulator worker.
     timeout-minutes: 150
     permissions:
       contents: read
       pull-requests: read
       actions: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     concurrency:
       group: cmux-ios-verify-auto-verify-${{ inputs.pr || github.event.pull_request.number }}
-      cancel-in-progress: true
+      cancel-in-progress: ${{ github.event_name != 'push' }}
+    needs: ci-infra-overlay
     steps:
       - name: Record the job's deadline
         # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now. ios_verify.py stops a slot
@@ -277,9 +296,36 @@ jobs:
       # The pool secrets are pushed by the key home every 15 min with 40 min to go; when its pushes stop, both answer
       # 401 and a spent job-token hour leaves no one to post (2026-11-30 04:20Z-06:41Z: 7 ios fast verdict status
       # reds, rerun green). The cmux-bot App's own hour, minted here, is the spare that needs no push.
-      - name: Mint the cmux-bot spare token
-        id: read-spare-token
+      - name: Take a CI pool token over the routing App (read-spare-token)
+        id: read-spare-token-pool
         if: ${{ vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          # Leo, 2026-12-10: "we need that to be useing all our apps". Reads take a pool App token
+          # by headroom; none over POOL_FLOOR mints the App below as before. Writes keep their App.
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "1000"
+        run: &pool-pick |
+          set -u
+          # weight = calls left per second to the hour's reset; a weighted draw spreads jobs over the pool Apps
+          now=$(date +%s); toks=(); scores=(); total=0; best=""
+          for t in $POOL_TOKENS; do
+            rl=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null | tr -d ' \n')
+            left=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
+            reset=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"reset":\([0-9]*\).*/\1/p')
+            [ "${left:--1}" -gt "$POOL_FLOOR" ] || continue
+            win=$(( ${reset:-0} - now )); [ "$win" -gt 0 ] || win=3600; [ "$win" -ge 60 ] || win=60
+            s=$(( left * 1000 / win + 1 )); toks+=("$t"); scores+=("$s"); total=$(( total + s ))
+          done
+          if [ "$total" -gt 0 ]; then
+            r=$(( (RANDOM * 32768 + RANDOM) % total ))
+            for i in "${!toks[@]}"; do r=$(( r - scores[i] )); if [ "$r" -lt 0 ]; then best=${toks[i]}; break; fi; done
+          fi
+          if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; fi
+      - name: Mint the cmux-bot spare token
+        id: read-spare-token-mint
+        if: ${{ (vars.CMUX_BOT_APP_ID != '') && steps.read-spare-token-pool.outputs.token == '' }}
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -290,6 +336,13 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-contents: read
           permission-pull-requests: read
+      - name: App token (read-spare-token)
+        id: read-spare-token
+        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
+        env:
+          POOL: ${{ steps.read-spare-token-pool.outputs.token }}
+          MINT: ${{ steps.read-spare-token-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
       - name: Check the pull request
         id: resolve
         env:
@@ -358,6 +411,13 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.resolve.outputs.go == 'true'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Mint the CI pool's tokens
         if: ${{ steps.resolve.outputs.go == 'true' }}
         continue-on-error: true
@@ -474,7 +534,7 @@ jobs:
           # A step without --sign-in goes `cmux-ci run --report-check NAME --detach` and this job ends (exit 76, no
           # record, the gate stays pending) instead of waiting on the simulator queue (p90 315 min, 11-29): 46 of 197
           # runs in 23:10-03:10Z held this runner to the 150 min timeout. The step's check run, when it ends,
-          # dispatches this workflow again (cmux-next-ios-verify-resume.yml on main), which reads the finished
+          # dispatches this workflow again (cmux-next-ios-verify-auto.yml#resume on main), which reads the finished
           # step by its key and posts the record. A signed-in pair-e2e step cannot detach and keeps the bound above.
           IOS_VERIFY_DETACH: "1"
           # Where the test shards run (cmux#66380). The fleet `simulator` queue waited 215 min p50 for a test step
@@ -506,7 +566,7 @@ jobs:
             --queue-timeout "${QUEUE_TIMEOUT:-600}" --queued-out "$RUNNER_TEMP/ios-verify-queued" \
             --scripts-at "$RUNNER_TEMP/ios-verify-head" --out "$RUNNER_TEMP/ios-verify-record.json" || rc=$?
           # 75: a simulator step was still in the fleet queue at --queue-timeout. It keeps its place; the next step
-          # saves the parked key, and cmux-next-ios-verify-requeue.yml dispatches this head again.
+          # saves the parked key, and cmux-next-ios-verify-auto.yml#requeue dispatches this head again.
           if [[ "$rc" == 75 ]]; then
             ids=$(tr -cd '0-9a-f.' < "$RUNNER_TEMP/ios-verify-queued" 2>/dev/null || true)
             : > "$RUNNER_TEMP/ios-verify-parked"
@@ -515,7 +575,7 @@ jobs:
             n="${PARK_N//[!0-9]/}"
             n=$(( 10#${n:-0} + 1 ))
             echo "parked=ios-verify-parked-$PR-$SHA-${ids:-none}-t$since-n$n" >> "$GITHUB_OUTPUT"
-            echo "### cmux ios verify #$PR at ${SHA:0:12}: parked in the fleet queue (${ids:-no step id}), park $n; cmux-next-ios-verify-requeue.yml dispatches it again after a backoff (20 min doubling to 180), for 12 h from the first park" >> "$GITHUB_STEP_SUMMARY"
+            echo "### cmux ios verify #$PR at ${SHA:0:12}: parked in the fleet queue (${ids:-no step id}), park $n; cmux-next-ios-verify-auto.yml#requeue dispatches it again after a backoff (20 min doubling to 180), for 12 h from the first park" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           # Exit 1 is a failing record, which is posted: the gate then says why. Anything else posted nothing.
@@ -556,8 +616,8 @@ jobs:
           [[ "$rc" -le 1 ]] || { echo "::error title=cmux ios verify (auto)::ios_verify.py exited $rc"; exit "$rc"; }
           [[ "$rc" == 0 && ! -s "$RUNNER_TEMP/ios-verify-record.json" ]] && echo "not iOS-affecting at the plan: no record needed" >> "$GITHUB_STEP_SUMMARY"
           exit 0
-      # The parked key: an empty file under a key cmux-next-ios-verify-requeue.yml lists. Nothing reads its contents.
-      - name: Park the head for cmux-next-ios-verify-requeue.yml
+      # The parked key: an empty file under a key cmux-next-ios-verify-auto.yml#requeue lists. Nothing reads its contents.
+      - name: Park the head for cmux-next-ios-verify-auto.yml#requeue
         if: ${{ steps.verify.outputs.parked != '' }}
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -572,15 +632,18 @@ jobs:
   # failed request of each pull request from the last hours on the bot App's own hour (hq
   # docs/handbook/cron-dispatch-on-job-token.md). Three attempts a run at most, so no request loops.
   catch-up:
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: rerun refused ios verify requests
     if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' }}
-    runs-on: cmux-linux
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
+    env:
+      GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
     permissions:
       actions: write
     concurrency:
       group: cmux-ios-verify-auto-catch-up
-      cancel-in-progress: true
+      cancel-in-progress: ${{ github.event_name != 'push' }}
     steps:
       - name: Mint the cmux-bot rerun token
         id: bot-token
@@ -682,3 +745,112 @@ jobs:
             fi
           done <<< "$vruns"
           echo "reran $v red verify run(s)" >> "$GITHUB_STEP_SUMMARY"
+
+  # --- resume (was cmux-next-ios-verify-auto.yml#resume) ---
+  # Dispatch cmux ios verify (auto) again when one of its detached simulator steps ends. Leo, 2026-11-28: "de facto,
+  # im asking for 99% fewer minutes of ci time, period." scripts/ci/ios_verify.py (IOS_VERIFY_DETACH=1) hands each
+  # step to the fleet with `cmux-ci run --report-check "cmux ios verify step ..." --detach` and frees its mac-gateway
+  # runner at once; the controller posts that check run on the head when the step ends (report_check.go), and its
+  # check_run completed event lands here. The dispatched verify finds the finished steps by their keys and posts the
+  # record, or detaches again in seconds while another step still waits.
+  #
+  # check_run runs only the default branch's workflows, so the same file is on main and feat-cmux-next: main's copy
+  # runs and dispatches the verify workflow on feat-cmux-next. No checkout, no secrets: one `gh workflow run`.
+  resume:
+    name: cmux ios verify resume
+    if: ${{ github.event_name == 'check_run' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' && startsWith(github.event.check_run.name, 'cmux ios verify step') && github.event.check_run.pull_requests[0] != null }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: holds a secret, the CI owner keeps it off hosted overflow
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      pull-requests: read
+    # Steps of one head end close together: one dispatch per head at a time; the verify run's own concurrency
+    # (per PR, cancel-in-progress) keeps only the newest, which reads every step.
+    concurrency:
+      group: cmux-ios-verify-resume-${{ github.event.check_run.head_sha }}
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.check_run.pull_requests[0].number }}
+      SHA: ${{ github.event.check_run.head_sha }}
+      CHECK: ${{ github.event.check_run.name }}
+    steps:
+      - name: Dispatch the verify for this head
+        run: |
+          set -euo pipefail
+          [[ "$PR" =~ ^[0-9]+$ && "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::notice::not a pull request head ($PR, $SHA); nothing dispatched"; exit 0; }
+          # A head the PR moved past is a newer head's job: its own request dispatches it.
+          now="$(gh api "repos/$REPO/pulls/$PR" --jq '[.state, .head.sha, .base.ref] | join(" ")')"
+          [[ "$now" == "open $SHA feat-cmux-next" ]] || { echo "::notice::#$PR is now '$now', not open at $SHA into feat-cmux-next; nothing dispatched"; exit 0; }
+          gh workflow run cmux-next-ios-verify-auto.yml --repo "$REPO" --ref feat-cmux-next -f pr="$PR" -f sha="$SHA"
+          echo "dispatched cmux ios verify (auto) for #$PR at ${SHA:0:12} on \"$CHECK\"" >> "$GITHUB_STEP_SUMMARY"
+
+  # --- requeue (was cmux-next-ios-verify-auto.yml#requeue) ---
+  # Dispatch cmux ios verify (auto) again for heads whose simulator steps it parked in the fleet queue
+  # (cmux-next-ios-verify-auto.yml, scripts/ci/ios_verify_requeue.py). Leo, 2026-11-28: "de facto, im asking for 99%
+  # fewer minutes of ci time, period." A verify job held a gateway Mac up to its 150 min bound waiting on that queue
+  # (about 740 of the workflow's 888 runner minutes in one hour on 2026-11-28); now it parks and this picks it up.
+  #
+  # The same file is on main and feat-cmux-next: a schedule runs main's copy, so it checks out feat-cmux-next's script
+  # and dispatches the verify workflow on feat-cmux-next.
+  # Every 20 min: dispatch the verify run again for each parked head still open at that head
+  # (scripts/ci/ios_verify_requeue.py). On cmux-linux, not a gateway Mac (tests/test_ci_gateway_jobs_on_linux.py): the
+  # pool has no route to the tailnet-only controller, so it does not read the steps' state. A dispatched run attaches
+  # to its steps by key, posts if they ran, and parks again after 120 s if they are still queued: about 3 gateway
+  # minutes per parked head per pass, against up to 150 held before.
+  requeue:
+    name: cmux ios verify requeue
+    # One pass at a time (the folded workflow's own concurrency group).
+    concurrency:
+      group: cmux-ios-verify-requeue
+      cancel-in-progress: false
+    if: ${{ github.event_name == 'schedule' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != '' && format('{0}', vars.CI_IOS_VERIFY_AUTO) != '0' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: holds a secret, the CI owner keeps it off hosted overflow
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
+    needs: ci-infra-overlay
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: feat-cmux-next
+          sparse-checkout: |
+            /.gitmodules
+            scripts/ci/ios_verify_requeue.py
+          sparse-checkout-cone-mode: false
+      # The repository GITHUB_TOKEN hour is shared by every workflow; under its floor this recurring pass sends
+      # nothing on it and the next tick looks again (scripts/ci/job_token_floor.py; GET /rate_limit is free). The
+      # script is main's: feat-cmux-next does not carry it.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: main
+          path: main-floor
+          sparse-checkout: |
+            /.gitmodules
+            scripts/ci/job_token_floor.py
+            scripts/ci/app_spend_mark.py
+          sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: main-floor/scripts/ci
+      - name: Read the GITHUB_TOKEN floor
+        id: job-floor
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          JOB_TOKEN: ${{ github.token }}
+        run: python3 main-floor/scripts/ci/job_token_floor.py cmux-next-ios-verify-auto/requeue
+      - name: Dispatch parked heads still open
+        if: steps.job-floor.outputs.held != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: python3 -I scripts/ci/ios_verify_requeue.py --repo "$REPO"

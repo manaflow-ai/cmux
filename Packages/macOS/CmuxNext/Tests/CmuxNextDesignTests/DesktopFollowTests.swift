@@ -52,7 +52,7 @@ import CmuxNextWakeupsTestSupport
         let bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
         let wide = CGSize(width: 400, height: 100)
         #expect(BackdropArtFit.fill.rect(of: wide, in: bounds) == CGRect(x: -100, y: 0, width: 400, height: 100))
-        #expect(BackdropArtFit.fit.rect(of: wide, in: bounds) == CGRect(x: 0, y: 37.5, width: 200, height: 50))
+        #expect(BackdropArtFit.fit.rect(of: wide, in: bounds) == CGRect(x: 0, y: 25, width: 200, height: 50))
         #expect(BackdropArtFit.stretch.rect(of: wide, in: bounds) == bounds)
         // Center keeps its own size: 400x100 pixels at 2x are 200x50 points.
         #expect(BackdropArtFit.center.rect(of: wide, in: bounds, pointsPerPixel: 0.5) == CGRect(x: 0, y: 25, width: 200, height: 50))
@@ -63,7 +63,7 @@ import CmuxNextWakeupsTestSupport
     @Test func theLensRectFollowsTheFit() throws {
         let art = CGRect(x: 0, y: 0, width: 200, height: 100)
         let rect = try #require(GlassBackdropRect(imageSize: CGSize(width: 400, height: 100), artFrame: art, pageFrame: art, zoom: 1, fit: .fit))
-        #expect(rect == GlassBackdropRect(x: 0, y: 37.5, width: 200, height: 50), "the page lenses the letterboxed picture, not a filled one")
+        #expect(rect == GlassBackdropRect(x: 0, y: 25, width: 200, height: 50), "the page lenses the letterboxed picture, not a filled one")
         let filled = try #require(GlassBackdropRect(imageSize: CGSize(width: 400, height: 100), artFrame: art, pageFrame: art, zoom: 1))
         #expect(filled.width == 400, "every other background still fills")
     }

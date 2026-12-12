@@ -1,0 +1,14 @@
+{
+  "id": "workspaces-live-structure",
+  "title": "With the Workspaces list's live structure on (DEV workspaces.liveStructure), every structure change shows on the next frame and animates, at rest, under a finger and while the list coasts, and the rows on screen never move because of a change above them; with it off, the list is today's",
+  "source": ["aziz:i40-live-structure-2026-12-04"],
+  "kit": ["CmuxMobileWorkspacesTests/WorkspacesLiveStructureTests", "CmuxMobileModelTests/DevSwitchesTests"],
+  "ui": ["WorkspacesStressUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesCollection.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspacesLiveStructure.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/DevSwitches/DevSwitch+WorkspacesLiveStructure.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/WorkspacesLiveStructureTests.swift",
+    "cmux-next-ios/UITests/WorkspacesStressUITests.swift"
+  ]
+}

@@ -1,8 +1,8 @@
 // The prompt rail's vertical placement. Its box is centered in the transcript's view (model.ts railTop)
 // and holds the ticks it draws. Prompts not held yet (the snapshot's `promptCount`, before the prompt
 // index answers or on a daemon without one) reserve no empty rows above the held ticks: that pushed the
-// held ticks to the box's foot, just above the composer (Leo, 2026-11-01: "what a stupid f***ing choice
-// to put the f***ing scroll rail at the bottom???"). The prompt index gives every prompt its tick, so
+// held ticks to the box's foot, just above the composer (Leo, 2026-11-01: "what a stupid choice
+// to put the scroll rail at the bottom???"). The prompt index gives every prompt its tick, so
 // the rail is full height once it answers (Leo, 2026-11-01: "i also want the left scroll rail to be
 // starting off to its max height if there truly are that many prompts in the chat"). Before it answers,
 // the count's prompts draw as pending resting ticks above the held ones (model.ts pendingTurns), so the

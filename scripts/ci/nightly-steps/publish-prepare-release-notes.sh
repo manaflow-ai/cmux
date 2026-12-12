@@ -53,14 +53,21 @@ if [ -z "$span_since" ] && [ "$NIGHTLY_TRACK" = nightly-next ] && [ -n "${NIGHTL
 fi
 download="https://github.com/${GITHUB_REPOSITORY}/releases/download/${CHANNEL_RELEASE_TAG}"
 arm64_line="- [Apple silicon: ${CHANNEL_DMG_PREFIX}-arm64.dmg](${download}/${CHANNEL_DMG_PREFIX}-arm64.dmg), feed \`appcast-arm64.xml\`"
-if [ "$NIGHTLY_TRACK" != rc ]; then
+if [ "$NIGHTLY_TRACK" = nightly-next ] && [[ " ${NIGHTLY_PUBLISH_VARIANTS:-arm64} " == *" x86_64 "* ]]; then
+  intel_line="- [Intel: ${CHANNEL_DMG_PREFIX}-x86_64.dmg](${download}/${CHANNEL_DMG_PREFIX}-x86_64.dmg), feed \`appcast-x86_64.xml\`"
+  downloads="**${NOTES_APP_NAME}** ships for Apple silicon and Intel Macs (bundle ID \`${NOTES_BUNDLE_ID}\`):
+${arm64_line}
+${intel_line}"
+elif [ "$NIGHTLY_TRACK" = rc ]; then
+  universal_line="- [Universal (Apple silicon & Intel): ${CHANNEL_DMG_PREFIX}.dmg](${download}/${CHANNEL_DMG_PREFIX}.dmg), feed \`appcast.xml\`"
+  x86_64_line="- [Intel: ${CHANNEL_DMG_PREFIX}-x86_64.dmg](${download}/${CHANNEL_DMG_PREFIX}-x86_64.dmg), feed \`appcast-x86_64.xml\`"
+  downloads="**${NOTES_APP_NAME}** ships for Apple silicon and Intel Macs (bundle ID \`${NOTES_BUNDLE_ID}\`):
+${universal_line}
+${arm64_line}
+${x86_64_line}"
+else
   downloads="**${NOTES_APP_NAME}** ships for Apple silicon only (bundle ID \`${NOTES_BUNDLE_ID}\`):
 ${arm64_line}"
-else
-  downloads="**${NOTES_APP_NAME}** ships one app per architecture (bundle ID \`${NOTES_BUNDLE_ID}\`):
-${arm64_line}
-- [Intel: ${CHANNEL_DMG_PREFIX}-x86_64.dmg](${download}/${CHANNEL_DMG_PREFIX}-x86_64.dmg), feed \`appcast-x86_64.xml\`
-- [Universal (any Mac): ${CHANNEL_DMG_PREFIX}.dmg](${download}/${CHANNEL_DMG_PREFIX}.dmg), feed \`appcast.xml\`; the app switches to its architecture's feed on the first update check"
 fi
 # The release metadata steps below list the same downloads.
 {
@@ -73,24 +80,28 @@ Automated ${CHANNEL} build for \`${NOTES_HEAD:0:7}\` from \`${NOTES_BRANCH}\`.
 Published commit: \`${NOTES_HEAD}\`.
 ${downloads}
 EOF
-# Older builds on this rolling release bundle GNU libintl in the ghostty
-# CLI helper; keep the LGPL source notice while the source is attached.
-if gh release view "$CHANNEL_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets \
-    -q '.assets[].name' | grep -qx 'gettext-0.24.tar.gz'; then
-  cat >> nightly-downloads.md <<'EOF'
+# nightly-next builds its appcast changelog and PR list below from local git
+# via scripts/cmux-next/release-notes.py and does not publish nightly-notes.md.
+if [ "$NIGHTLY_TRACK" != nightly-next ]; then
+  # Older builds on this rolling release bundle GNU libintl in the ghostty
+  # CLI helper; keep the LGPL source notice while the source is attached.
+  if gh release view "$CHANNEL_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+      -q '.assets[].name' | grep -qx 'gettext-0.24.tar.gz'; then
+    cat >> nightly-downloads.md <<'EOF'
 
 Nightly builds whose ghostty CLI helper contains GNU libintl from gettext 0.24 (LGPL-2.1-or-later) have the complete corresponding source and license text attached to this release (`gettext-0.24.tar.gz`, `COPYING.LIB`).
 EOF
+  fi
+  # Read the live completed publication under the channel writer lock,
+  # rather than the decide job's baseline from before the build started.
+  # nightly_release_notes.py preserves the cmux-published-sha: marker
+  # used for the next exact range and its repair/recovery path.
+  python3 "$PUBLISH_TOOLING/ci/nightly_release_notes.py" \
+    --repo "$GITHUB_REPOSITORY" --tag "$CHANNEL_RELEASE_TAG" \
+    --head "$NOTES_HEAD" --branch "$NOTES_BRANCH" \
+    --details nightly-downloads.md --out nightly-notes.md \
+    --appcasts nightly-out --build "$NIGHTLY_BUILD" --feeds "${feeds[@]}" ${notes_base[@]+"${notes_base[@]}"}
 fi
-# Read the live completed publication under the channel writer lock,
-# rather than the decide job's baseline from before the build started.
-# nightly_release_notes.py preserves the cmux-published-sha: marker
-# used for the next exact range and its repair/recovery path.
-python3 "$PUBLISH_TOOLING/ci/nightly_release_notes.py" \
-  --repo "$GITHUB_REPOSITORY" --tag "$CHANNEL_RELEASE_TAG" \
-  --head "$NOTES_HEAD" --branch "$NOTES_BRANCH" \
-  --details nightly-downloads.md --out nightly-notes.md \
-  --appcasts nightly-out --build "$NIGHTLY_BUILD" --feeds "${feeds[@]}" ${notes_base[@]+"${notes_base[@]}"}
 # cmux-next lands commits, not PRs: its appcast item carries a short
 # changelog of the user-facing commit subjects since the previous
 # published build (New / Fixed / Changed, at most 8 lines, plain
@@ -100,11 +111,12 @@ if [ "$NIGHTLY_TRACK" = nightly-next ] && [ -n "$span_since" ] && [ "$span_since
   # The changelog gate (2026-10-20, Lawrence: "the change log needs to be better at all
   # times"): before any asset uploads, the span's What's New digest must validate, so a
   # malformed entry fails here. A span with nothing user-facing publishes the generic
-  # "Fixes and improvements" entry with a warning (claude-sr2, 2026-10-27: that failure
+  # "Fixes and improvements" entry with a warning (a coordinator, 2026-10-27: that failure
   # threw away 9 of 79 notarized builds); sign-release-notes builds the same notes later.
   gate_dir="$(mktemp -d)"
+  next_base="$(python3 "$PUBLISH_TOOLING/ci/nightly_version.py" next-base --root .)"
   python3 scripts/cmux-next/release-notes.py build --build "$NIGHTLY_BUILD" \
-    --short "1.0.0-nightly.$NIGHTLY_BUILD" --date "$(date -u +%Y-%m-%d)" \
+    --short "${next_base}-nightly.$NIGHTLY_BUILD" --date "$(date -u +%Y-%m-%d)" \
     --head "$NOTES_HEAD" --since "$span_since" --out "$gate_dir" --pr-descriptions >/dev/null
   python3 scripts/cmux-next/release-notes.py check --notes "$gate_dir/$NIGHTLY_BUILD.json"
   rm -rf "$gate_dir"

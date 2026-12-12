@@ -52,7 +52,7 @@ pub(super) fn managed_by_acpmux_unit() -> bool {
 fn launchd_job(xpc_service_name: Option<&str>) -> bool {
     cfg!(target_os = "macos")
         && xpc_service_name.is_some_and(|label| {
-            label == crate::cli::daemon_service::LAUNCHD_LABEL
+            label == crate::daemon_service::LAUNCHD_LABEL
                 || label
                     .strip_prefix(login_placement::LABEL_PREFIX)
                     .is_some_and(|hash| !hash.is_empty())
@@ -98,6 +98,10 @@ pub(super) async fn acquire_daemon_lock(
     // successor of the same update (`daemon/take_over_yield.rs`). A unit's daemon never yields:
     // it must own the home, or the unit is left failed while a detached daemon serves it.
     let yields_since = (!unit).then(crate::store::now_ms);
+    // A take-over start that is not the owner in this long gives up (`handover::gives_up_after`);
+    // a unit's start keeps its home's place, as the service manager expects.
+    let gives_up_at =
+        (!unit).then(|| tokio::time::Instant::now() + super::handover::gives_up_after());
     let stands_by = !unit && launchd_standby::this_start_stands_by(take_over);
     // The build a standby runs: once an update replaces it, the standby exits instead of standing
     // by on (or later taking the home with) the old build (`launchd_standby::Build`).
@@ -153,6 +157,10 @@ pub(super) async fn acquire_daemon_lock(
                     // never asks the holder (the app's daemon keeps serving): it waits.
                     wait_for_lock_release(path.to_owned()).await;
                     continue;
+                }
+                if gives_up_at.is_some_and(|at| tokio::time::Instant::now() >= at) {
+                    tracing::warn!("{error}; no hand-over in time: this take-over start gives up");
+                    return Err(error);
                 }
                 #[cfg(unix)]
                 let holder = live_holder_pid(path);
@@ -287,6 +295,8 @@ async fn take_over_holder(
     if let (Some(side), Some(map)) = (&side, params.as_object_mut()) {
         map.insert(listener_handover::PARAM.to_owned(), serde_json::json!(side.path()));
         map.insert(listener_handover::PARAM_CONNS.to_owned(), serde_json::json!(true));
+        map.insert(listener_handover::PARAM_INIT.to_owned(), serde_json::json!(true));
+        map.insert(listener_handover::PARAM_PROMPTS.to_owned(), serde_json::json!(true));
     }
     let answer = client.request(crate::rpc::method::MUX_SHUTDOWN, params).await;
     #[cfg(unix)]

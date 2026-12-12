@@ -5,7 +5,9 @@ import Foundation
 ///
 /// A lease names its agent and lapses `ttl` after the agent last resolved
 /// the tab, so an agent that stopped without `release` frees it. Each agent
-/// also remembers the tab it opened, which it gets back first.
+/// also remembers the tabs it opened, which it gets back first: one per
+/// workspace, since agents of one name (the CLI's default "Claude" or "Codex")
+/// each work in their own workspace (https://github.com/manaflow-ai/cmux/issues/74419).
 actor BrowserTabLeases {
     private struct Lease {
         var agent: String
@@ -13,7 +15,10 @@ actor BrowserTabLeases {
     }
 
     private var leases: [String: Lease] = [:]
-    private var opened: [String: String] = [:]
+    /// The tabs each agent opened, oldest first (the callers pick the one in their own place).
+    private var opened: [String: [String]] = [:]
+    /// The most tabs remembered per agent name; the oldest is forgotten first.
+    private static let openedLimit = 64
     /// The tab each agent's work shows in Home's right column (one per agent).
     private var homeMirrors: [String: String] = [:]
     private let ttl: Duration
@@ -28,16 +33,15 @@ actor BrowserTabLeases {
         self.now = now
     }
 
-    /// The tab `agent` opened, if it still names one of `tabs`.
+    /// The tab `agent` opened that is one of `tabs` (its newest there).
     func openedTab(of agent: String, among tabs: Set<String>) -> String? {
-        guard let tab = opened[agent], tabs.contains(tab) else { return nil }
-        return tab
+        opened[agent]?.last(where: tabs.contains)
     }
 
     /// The tab of `tabs` that is `agent`'s own: the one it opened, else one it holds a live lease on.
     /// A new tab of the agent's opens right after it.
     func ownTab(of agent: String, among tabs: [String]) -> String? {
-        if let tab = opened[agent], tabs.contains(tab) { return tab }
+        if let tab = opened[agent]?.last(where: tabs.contains) { return tab }
         return heldTab(of: agent, among: tabs)
     }
 
@@ -59,7 +63,11 @@ actor BrowserTabLeases {
         var expires = instant + (lasting ?? ttl)
         if let lease = leases[tab], lease.agent == agent, lease.expires > expires { expires = lease.expires }
         leases[tab] = Lease(agent: agent, expires: expires)
-        if isOwn { opened[agent] = tab }
+        if isOwn {
+            var own = opened[agent, default: []].filter { $0 != tab }
+            own.append(tab)
+            opened[agent] = Array(own.suffix(Self.openedLimit))
+        }
         return nil
     }
 
@@ -76,11 +84,17 @@ actor BrowserTabLeases {
         return homeMirrors[agent]
     }
 
-    /// Drops every lease `agent` holds and forgets its tab; returns the tabs it held.
-    func release(_ agent: String) -> [String] {
-        let held = leases.filter { $0.value.agent == agent }.map(\.key).sorted()
+    /// Drops the leases `agent` holds and forgets the tabs it opened, only among `scope` when given (the
+    /// caller's own workspace: another agent of the same name keeps its tabs elsewhere); returns the
+    /// tabs it held and the tabs it opened itself (its own, which `release` closes; a tab of the
+    /// person's it held is only handed back).
+    func release(_ agent: String, within scope: Set<String>? = nil) -> (held: [String], opened: [String]) {
+        let inScope = { (tab: String) in scope?.contains(tab) ?? true }
+        let held = leases.filter { $0.value.agent == agent && inScope($0.key) }.map(\.key).sorted()
         for tab in held { leases[tab] = nil }
-        opened[agent] = nil
-        return held
+        let own = (opened[agent] ?? []).filter(inScope)
+        let kept = (opened[agent] ?? []).filter { !inScope($0) }
+        opened[agent] = kept.isEmpty ? nil : kept
+        return (held, own)
     }
 }

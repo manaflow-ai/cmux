@@ -65,7 +65,7 @@ import Testing
     @Test func aRelaunchWithColdMemoryShowsTheIconTheOriginHadLastRun() async throws {
         let directory = Self.tempDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let before = OriginFaviconKeeper(directory: directory)
+        let before = OriginFaviconKeeper(directory: directory, persistWindow: 0.01)
         _ = Self.face(Self.icon(), Self.github, before)
         let file = directory.appendingPathComponent(BrowserProfileID.default.rawValue.uuidString, isDirectory: true)
         await Self.until { (try? FileManager.default.contentsOfDirectory(atPath: file.path))?.isEmpty == false }
@@ -112,7 +112,7 @@ import Testing
     @Test func anIncognitoTabsIconNeverReachesTheDisk() async throws {
         let directory = Self.tempDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let keeper = OriginFaviconKeeper(directory: directory)
+        let keeper = OriginFaviconKeeper(directory: directory, persistWindow: 0.01)
         let known = Self.icon()
         _ = Self.face(known, Self.github, keeper, persist: false)
         try? await Task.sleep(for: .milliseconds(300))

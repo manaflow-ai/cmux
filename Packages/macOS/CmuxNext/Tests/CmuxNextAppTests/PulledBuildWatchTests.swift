@@ -3,8 +3,8 @@ import Foundation
 import Testing
 
 /// A pulled build is never offered, kept or installed, and nothing asks about it (Leo 2026-10-29:
-/// "why the fuck am I even getting a thing that I can download that I can just— that was pulled in
-/// the first place? Just fucking cancel it, or, like, do something else about it. Just don't have
+/// "why am I even getting a thing that I can download that I can just— that was pulled in
+/// the first place? Just cancel it, or, like, do something else about it. Just don't have
 /// that be the downloading thing."). Build 4091813159501 was staged on his Mac, then pulled, and
 /// the app showed "This Nightly Was Pulled" with Wait for the Fix and Roll Back. Now the staged
 /// pulled build is dropped quietly and the newest good build downloads; a running pulled build

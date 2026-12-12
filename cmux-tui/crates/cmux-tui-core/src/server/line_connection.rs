@@ -63,6 +63,10 @@ pub(super) fn serve_line_connection(
     // All three close before this returns, also while a clone of `writer`
     // lives on elsewhere: a peer blocked in a read sees the end only then.
     let control = SinkControl::unix(control);
+    // Set when the connection went to a new owner (server/takeover.rs): the
+    // socket is theirs now, so nothing here shuts it down.
+    let handed_away = Arc::new(AtomicBool::new(false));
+    let writer_keeps_socket = handed_away.clone();
     if write_half.set_write_timeout(Some(STREAM_WRITE_TIMEOUT)).is_err() {
         return;
     }
@@ -83,12 +87,16 @@ pub(super) fn serve_line_connection(
                 input_qos::note_thread_qos("mux-line-out");
                 if write_line_outbound_item(&mut *write_half, item).is_err() {
                     writer_outbound.close();
-                    let _ = write_half.shutdown(Shutdown::Both);
+                    if !writer_keeps_socket.load(Ordering::Acquire) {
+                        let _ = write_half.shutdown(Shutdown::Both);
+                    }
                     break;
                 }
             }
             writer_close.close();
-            let _ = write_half.shutdown(Shutdown::Both);
+            if !writer_keeps_socket.load(Ordering::Acquire) {
+                let _ = write_half.shutdown(Shutdown::Both);
+            }
         })
     else {
         writer.close();
@@ -121,6 +129,14 @@ pub(super) fn serve_line_connection(
         control.close();
         return;
     }
+    // Until its first request a local connection may go to a new owner
+    // (server/takeover.rs `first_line`).
+    // Its first request is served here: say when its answer is queued.
+    #[cfg(unix)]
+    let mut takeover_asked = false;
+    #[cfg(unix)]
+    let mut takeover_fresh = matches!(transport, ClientTransport::Unix)
+        && takeover::fresh(&mux, client, stream.raw_fd());
     let mut hello = client_hello::HelloGate::new(transport);
     let surface_scheduler = Arc::new(ConnectionSurfaceScheduler::new_inner(
         mux.surface_operation_admission.clone(),
@@ -159,6 +175,28 @@ pub(super) fn serve_line_connection(
             }
             continue;
         }
+        #[cfg(unix)]
+        if std::mem::take(&mut takeover_fresh) {
+            let mut read = line.as_bytes().to_vec();
+            read.extend_from_slice(reader.buffer());
+            let handed =
+                takeover::first_line(&mux, client, reader.get_ref().stream(), &read, || {
+                    handed_away.store(true, Ordering::Release);
+                    control.release();
+                });
+            read.fill(0);
+            takeover_asked = !handed;
+            if handed {
+                zeroize_string(&mut line);
+                let _ = surface_scheduler.close_and_wait(CONNECTION_SURFACE_SHUTDOWN_TIMEOUT);
+                mux.control_clients().git_lane.abandon(client);
+                disconnect_client(&mux, client, false);
+                let _ = writer_thread.join();
+                takeover::forget(&mux, client);
+                drop(connection_permit);
+                return;
+            }
+        }
         // A projection's dial carried here by the Cloud carrier: the rest of the stream is its
         // manifest and the Mac's answers, raw (fs_wire.rs `serve_local_projection`).
         #[cfg(unix)]
@@ -173,6 +211,8 @@ pub(super) fn serve_line_connection(
             disconnect_client(&mux, client, false);
             let _ = writer_thread.join();
             control.close();
+            #[cfg(unix)]
+            takeover::forget(&mux, client);
             drop(connection_permit);
             return;
         }
@@ -190,6 +230,8 @@ pub(super) fn serve_line_connection(
             disconnect_client(&mux, client, false);
             let _ = writer_thread.join();
             control.close();
+            #[cfg(unix)]
+            takeover::forget(&mux, client);
             drop(connection_permit);
             return;
         }
@@ -244,6 +286,10 @@ pub(super) fn serve_line_connection(
             }
         };
         zeroize_string(&mut line);
+        #[cfg(unix)]
+        if std::mem::take(&mut takeover_asked) {
+            takeover::answered(&mux, client);
+        }
         // A host proxy binds a teammate only on its first line (agent_session_proxy.rs).
         #[cfg(unix)]
         if !first_line_done {
@@ -271,6 +317,8 @@ pub(super) fn serve_line_connection(
     disconnect_client(&mux, client, false);
     let _ = writer_thread.join();
     control.close();
+    #[cfg(unix)]
+    takeover::forget(&mux, client);
     drop(connection_permit);
 }
 

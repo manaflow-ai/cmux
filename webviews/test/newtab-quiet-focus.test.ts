@@ -415,7 +415,7 @@ await requireBrowserLane("newtab-quiet-focus.test.ts", async () => {
     });
   }
   for (const theme of ["dark", "light"] as const) {
-    // One material family (Leo 2026-11-21: "our shitty multi layer glass + web view"): New Tab's box and the
+    // One material family (Leo 2026-11-21: "our poor multi layer glass + web view"): New Tab's box and the
     // chat composer cast the popups' one drop, --elevation-2, in both themes. Before: New Tab --elevation-1
     // in light and none in dark, the chat composer a two-step depth of its own.
     test(`${theme}: New Tab and the chat composer cast the popups' --elevation-2`, async () => {

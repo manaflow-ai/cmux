@@ -1,0 +1,498 @@
+#!/usr/bin/env python3
+"""Every test file a pull request changes runs on that pull request, or the selection fails (2026-12-06).
+
+A suite that runs only the test files its steps name, or a tier that runs no suite until the land ask, lets a pull
+request's own changed tests go unrun while its check is green. This routes each changed test file from the diff alone:
+
+  - a test file this script can run by itself (Python, shell) is listed in `run`; `--run` runs each, its own
+    command, and fails on any failure (a unittest file must also end with its own `Ran N tests` and N > 0);
+  - a test file whose kind only a whole suite runs (Rust, Go, ...) names that suite in `suites`; the workflow turns
+    the suite on whatever the tier;
+  - a test file a pull-request workflow names, which that workflow starts for, is `routed`;
+  - a file in ALLOW (it cannot run on a Linux runner) is `allowed`, reported with its reason;
+  - anything else is `unmapped`, and the selection exits 1 naming it: never dropped silently.
+
+  python3 FILE < changed-paths                 # GitHub outputs: changed_tests=..., suites=...
+  python3 FILE --explain < changed-paths       # the whole routing as JSON
+  python3 FILE --run PATH...                   # run each file, its own command
+The per-repository part is CONFIG below; the rest is the same in every repository that carries this file.
+"""
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import fnmatch
+import functools
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+# --- per repository -------------------------------------------------------------------------------------------------
+ROOT_GUESS = Path(__file__).resolve().parents[2]
+
+CONFIG = {
+    "depth": 2,  # folders between the repository root and this file (scripts/ci/)
+    "allow": "scripts/ci/changed-tests-allow.txt",
+    # (kind, path regex, suites): none here; the route hook and the pull-request workflows route the rest.
+    "suites": [],
+    "cwd": {},
+    # A test file of a kind not run here routes when a pull-request workflow whose path filter admits it runs that
+    # kind's runner.
+    "runners": {
+        "go": r"\bgo test\b",
+        "rust": r"\bcargo (nextest run|test)\b|cmux-tui-rust-check\.sh|cargo-test-selected\.sh",
+        "js": r"\bbun (run )?test\b|\bvitest\b|node --test|run-webviews-tests\.sh|run-tests\.sh|\b(npm|pnpm|yarn|bun) run test",
+        "swift": r"\bswift test\b|xcodebuild[^\n]*\btest\b|package-test-lane\.sh",
+        "ruby": r"\brspec\b",
+    },
+    "route_hook": lambda path, kind, read: _route(path, kind, read),
+    "command_hook": lambda path, root: _command(path, root),
+    "replay_before": "pr-workflows",
+    "replay_runners": {"py": r"run_python_test_lane\.py|focused_tests\.py"},
+    "replay_before_hook": lambda path, read: _ran_before(path, read),
+}
+
+
+def _registry(read) -> dict[str, dict]:
+    """tests/test-execution.d: {path: {"lane": ..., "reason": ...}} (scripts/ci/test_execution_registry.py)."""
+    import tomllib  # noqa: PLC0415
+
+    cached = _registry.__dict__.get("memo")
+    key = id(read)
+    if cached and cached[0] == key:
+        return cached[1]
+    out: dict[str, dict] = {}
+    d = ROOT_GUESS / "tests" / "test-execution.d"
+    names = sorted(p.name for p in d.glob("*.toml")) if d.is_dir() else []
+    for name in names:
+        text = read(f"tests/test-execution.d/{name}")
+        if not text:
+            continue
+        try:
+            for t in tomllib.loads(text).get("test", []):
+                out[t["path"]] = t
+        except (tomllib.TOMLDecodeError, KeyError, TypeError):
+            continue
+    _registry.memo = (key, out)
+    return out
+
+
+def _route(path: str, kind: str, read):
+    """Route tests owned by the Python registry, webview CI, and the PR pipeline."""
+    if kind == "py" and path.startswith("tests/"):
+        entry = _registry(read).get(path)
+        lane = (entry or {}).get("lane", "")
+        if lane.startswith("macos"):
+            return ("allowed", f"lane {lane} needs macOS; its workflow runs it (tests/test-execution.d)")
+        # linux-guard runs through its lane runner; manual, legacy or unregistered runs by itself: a manual entry
+        # means no workflow step runs it, so its own change is the one time CI does.
+        return ("run", "")
+    if kind == "js" and path.startswith("webviews/"):
+        return ("routed", "ci-web.yml react-apps-check: webviews_affected.py runs a changed test file itself")
+    if kind == "go" and path.startswith("daemon/remote/"):
+        return ("routed", "ci/steps.toml: remote-daemon-behavior runs Go daemon tests")
+    return None
+
+
+def _command(path: str, root):
+    if path.startswith("tests/") and path.endswith(".py"):
+        entry = _registry(disk(root)).get(path) or {}
+        if entry.get("lane") == "linux-guard":
+            return (["python3", "scripts/ci/run_python_test_lane.py", "--lane", "linux-guard", "--path", path], root)
+    return None
+
+
+def _ran_before(path: str, read):
+    """The replay's "before" for a tests/ Python file: the registry at that commit names its lane. linux-guard and the
+    macOS lanes ran it; manual, legacy or no entry means no workflow step did."""
+    if not (path.startswith("tests/") and path.endswith(".py")):
+        return None
+    lane = (_registry(read).get(path) or {}).get("lane", "")
+    return lane == "linux-guard" or lane.startswith("macos")
+# --------------------------------------------------------------------------------------------------------------------
+ROOT = Path(__file__).resolve().parents[CONFIG["depth"]]
+
+KINDS = {
+    # Match every conventional Python test basename.  Keep the prefix form broad enough for CI helpers such as
+    # ``scripts/ci/test_compile_carry.py``; the previous alternation could silently miss that path in a merged
+    # checkout even though the basename is an ordinary ``test_*.py`` test.
+    "py": re.compile(r"(^|/)(test[^/]*|[^/]+[-_]test)\.py$"),
+    "sh": re.compile(r"(^|/)(test[-_][^/]*|[^/]*[-_]test)\.(sh|bash|zsh)$"),
+    "go": re.compile(r"_test\.go$"),
+    "rust": re.compile(r"(^|/)tests/[^/]+\.rs$"),
+    "js": re.compile(r"(^|/)([^/]+\.(test|spec)\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)|test_[^/]*\.(ts|mjs|js))$"),
+    "swift": re.compile(r"(^|/)Tests/.*Tests?\.swift$"),
+    "ruby": re.compile(r"(^|/)(test_[^/]*|[^/]*_(test|spec))\.rb$"),
+}
+RUNNABLE = ("py", "sh")
+PR_EVENTS = ("pull_request", "pull_request_target")
+
+
+def kind_of(path: str) -> str | None:
+    # A fixture is test input, not a test. (A vendored copy is a test: allow its folder with the reason, ALLOW.)
+    if any(f"/{d}/" in f"/{path}" for d in ("fixtures", "testdata")):
+        return None
+    for kind, rx in KINDS.items():
+        if rx.search(path):
+            return kind
+    return None
+
+
+def allowed(text: str) -> dict[str, str]:
+    out = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            path, _, why = line.partition("#")
+            out[path.strip()] = why.strip() or "allowed"
+    return out
+
+
+def allow_reason(allow: dict[str, str], path: str) -> str | None:
+    """The allow list's reason for a path: its own line, or a folder line ending in / that holds it."""
+    if path in allow:
+        return allow[path]
+    return next((why for p, why in allow.items() if p.endswith("/") and path.startswith(p)), None)
+
+
+def _glob_regex(pattern: str) -> re.Pattern:
+    """GitHub's path-filter glob: ** crosses folders, * and ? do not."""
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+        elif pattern.startswith("**", i):
+            out, i = out + ".*", i + 2
+        elif pattern[i] == "*":
+            out, i = out + "[^/]*", i + 1
+        elif pattern[i] == "?":
+            out, i = out + "[^/]", i + 1
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return re.compile(out + "$")
+
+
+def admits(patterns: list, path: str, ignore: bool = False) -> bool:
+    matched = False
+    for pattern in patterns:
+        pattern = str(pattern)
+        negated = pattern.startswith("!")
+        if _glob_regex(pattern[1:] if negated else pattern).match(path):
+            matched = not negated
+    return not matched if ignore else matched
+
+
+def pr_workflows(read, files) -> list[tuple[str, str]]:
+    """[(workflow path, text)] for each workflow a pull request changing `path` starts: callers filter by path."""
+    out = []
+    for f in files:
+        if f.startswith(".github/workflows/") and f.endswith((".yml", ".yaml")):
+            text = read(f)
+            if text is not None:
+                out.append((f, text))
+    return out
+
+
+@functools.lru_cache(maxsize=8192)
+def pr_filters(text: str):
+    """{event: (kind, patterns) or None} for the pull-request events a workflow takes, or {}."""
+    try:
+        import yaml  # noqa: PLC0415 - runners and fleet hosts have PyYAML; only routing needs it
+    except ImportError:
+        return {}
+    try:
+        doc = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return {}
+    events = doc.get("on", doc.get(True)) if isinstance(doc, dict) else None
+    if isinstance(events, str):
+        events = {events: None}
+    elif isinstance(events, list):
+        events = {e: None for e in events}
+    elif not isinstance(events, dict):
+        return {}
+    out = {}
+    for event in PR_EVENTS:
+        if event in events:
+            cfg = events[event] if isinstance(events[event], dict) else {}
+            if "paths" in cfg:
+                out[event] = ("paths", list(cfg["paths"] or []))
+            elif "paths-ignore" in cfg:
+                out[event] = ("paths-ignore", list(cfg["paths-ignore"] or []))
+            else:
+                out[event] = None
+    return out
+
+
+def disk(root: Path):
+    def read(f: str) -> str | None:
+        p = root / f
+        if p.is_file() and not p.is_symlink():
+            try:
+                return p.read_text(errors="replace")
+            except OSError:
+                return None
+        return None
+    return read
+
+
+def tracked(root: Path) -> list[str]:
+    try:
+        out = subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True).stdout
+        return [p for p in out.decode().split("\0") if p]
+    except (OSError, subprocess.CalledProcessError):
+        return [str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() and ".git" not in p.parts]
+
+
+PY_TEST_MARK = re.compile(r"^\s*(?:(?:async\s+)?def test\w*\s*\(|class Test\w*|class \w+\([^)]*TestCase[^)]*\)\s*:|"
+                          r"import (?:unittest|pytest)\b|from (?:unittest|pytest)\b)", re.M)
+
+
+def defines_tests(text: str) -> bool:
+    """A Python file named like a test is one only if it defines or imports tests (unittest, pytest, a test_ function
+    or Test class)."""
+    return bool(PY_TEST_MARK.search(text))
+
+
+def route(changed: list[str], root: Path = ROOT, exists=None, read=None, files=None, config=None) -> dict:
+    """{"run", "suites", "routed", "allowed", "unmapped"} for the changed paths.
+
+    exists(path): the head has it (a deleted test has nothing to run). read(path), files: the tree's text and its
+    file list (a replay passes a past commit's)."""
+    config = config or CONFIG
+    read = read or disk(root)
+    exists = exists or (lambda p: read(p) is not None)
+    allow = allowed(read(config["allow"]) or "")
+    r = {"run": [], "suites": {}, "routed": {}, "allowed": {}, "unmapped": []}
+    flows = None
+    for path in dict.fromkeys(p.strip() for p in changed):
+        kind = kind_of(path) if path else None
+        if kind is None or not exists(path):
+            continue
+        if re.search(r"\s", path):
+            r["unmapped"].append(path)
+            continue
+        if kind == "py" and not defines_tests(read(path) or ""):
+            # Named like a test, defines none: a script (scripts/ci/test_reds.py, the base-red classifier, failed
+            # cmux#76625 with "the following arguments are required: command"). Its own tests sit in a test file.
+            continue
+        why = allow_reason(allow, path)
+        if why is not None:
+            r["allowed"][path] = why
+            continue
+        suites = [s for k, rx, ss in config["suites"] if k == kind and re.search(rx, path) for s in ss]
+        if suites:
+            for s in suites:
+                r["suites"].setdefault(s, []).append(path)
+            continue
+        hook = config.get("route_hook")
+        hooked = hook(path, kind, read) if hook else None
+        if hooked:
+            verdict, why = hooked
+            if verdict == "run":
+                r["run"].append(path)
+            else:
+                r[verdict][path] = why
+            continue
+        if kind in config.get("runnable", RUNNABLE):
+            r["run"].append(path)
+            continue
+        if flows is None:
+            flows = [(f, t, pr_filters(t)) for f, t in pr_workflows(read, files if files is not None else tracked(root))]
+        why = None
+        runner = config.get("runners", {}).get(kind)
+        for wf, text, filters in flows:
+            if not filters or not any(f is None or admits(f[1], path, ignore=f[0] == "paths-ignore")
+                                      for f in filters.values()):
+                continue
+            if path in text:
+                why = f"{wf} names it and starts for it"
+                break
+            if runner and re.search(runner, text):
+                why = f"{wf} starts for it and runs {kind} tests"
+                break
+        if why:
+            r["routed"][path] = why
+        else:
+            r["unmapped"].append(path)
+    r["run"].sort()
+    r["unmapped"].sort()
+    return r
+
+
+def command(path: str, root: Path = ROOT, config=None) -> tuple[list[str], Path]:
+    config = config or CONFIG
+    if config.get("command_hook"):
+        hooked = config["command_hook"](path, root)
+        if hooked:
+            return hooked
+    cwd = root
+    for prefix, d in config["cwd"].items():
+        if path.startswith(prefix):
+            cwd = root / d
+    rel = os.path.relpath(root / path, cwd)
+    if kind_of(path) == "sh":
+        return ["bash", rel], cwd
+    src = (root / path).read_text(errors="replace")
+    if "__main__" in src:
+        return [sys.executable, rel], cwd
+    d = os.path.dirname(rel) or "."
+    return [sys.executable, "-m", "unittest", "discover", "-s", d, "-t", d, "-p", os.path.basename(rel), "-v"], cwd
+
+
+RAN = re.compile(r"^Ran (\d+) tests? in ", re.M)
+UNITTEST = re.compile(r"^\s*(import .*\bunittest\b|from unittest[ .])", re.M)
+
+
+def run_one(path: str, root: Path, timeout: int) -> tuple[str, bool, str]:
+    cmd, cwd = command(path, root)
+    try:
+        p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout,
+                           stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired as e:
+        out = (e.stdout or "") + (e.stderr or "") if isinstance(e.stdout, str) else ""
+        return path, False, f"{out}\ntimed out after {timeout} s"
+    out = p.stdout + p.stderr
+    ok = p.returncode == 0
+    hooked = bool(CONFIG.get("command_hook") and CONFIG["command_hook"](path, root))  # its runner judges it
+    if ok and not hooked and kind_of(path) == "py" and UNITTEST.search((root / path).read_text(errors="replace")):
+        counts = RAN.findall(out)
+        if not counts or int(counts[-1]) == 0:
+            ok = False
+            out += "\nexit 0, but no final `Ran N tests` with N > 0: the file ran no test"
+    return path, ok, f"$ (cd {os.path.relpath(cwd, root)} && {' '.join(cmd)})  exit {p.returncode}\n{out}"
+
+
+# The lines that name a failing test, as the base-red classifier reads them (scripts/ci/test_reds.py TEST_FAILED):
+# unittest's FAIL/ERROR headers, pytest's FAILED summary, Go's --- FAIL and cargo's "test X ... FAILED".
+FAILING_TEST_LINE = re.compile(r"^(?:(?:FAIL|ERROR|UNEXPECTED SUCCESS): \S+ \(.*|FAILED \S+::\S+.*|\s*--- FAIL: \S+ \(.*"
+                               r"|test \S+ \.\.\. FAILED)$", re.M)
+SHOWN_CHARS = 20000
+
+
+def shown(out: str, limit: int = SHOWN_CHARS) -> str:
+    """OUT as its log group prints it: its last LIMIT characters, after the failing-test lines the cut dropped. Before
+    2026-12-06 only the tail printed, so a long assertion diff pushed every FAIL: header out of the log: cmux#75241's
+    tests/test_cmux_next_route.py printed "FAILED (failures=4)" naming none, and base_red_excuse could not tell its
+    reds from the base's ("its log reports more failing tests than it names")."""
+    if len(out) <= limit:
+        return out
+    cut_at = len(out) - limit
+    dropped = [m.group(0).strip() for m in FAILING_TEST_LINE.finditer(out) if m.start() < cut_at]
+    head = "".join(f"{line}\n" for line in dropped)
+    note = (f"[failing tests named above the cut; the output's last {limit} characters follow]\n" if dropped
+            else f"[the output's last {limit} characters]\n")
+    return head + note + out[cut_at:]
+
+
+# A changed test file that fails the same way at the merge parent (2026-12-09). The check runs only on pull requests,
+# so the base-red classifier has no base verdict to compare its red with and refused it ("no feat-cmux-next run of its
+# workflow has a verdict for it to compare with"): 73 of the 165 PRs refused that way in the 24 h to 2026-12-09
+# 23:50Z were this check. cmux#78613 changed scripts/cmux-next/loop.py and its tests/test_loop_shim.py, whose three
+# ShimRefreshedOnPush tests already failed on feat-cmux-next. With a BASE (--base, or CHANGED_TESTS_BASE: the
+# workflow's merge parent HEAD^1), each failed file runs again at BASE in a detached worktree. Its red is the base's
+# only when the file exists there, both runs name failing tests, and every test failing at the head fails at BASE
+# too; then it is reported and not counted. A crash, a timeout, a run naming no failing test, a file new in the PR or
+# any test failing only at the head stays a failure. Detector: tests/test_changed_test_files_merge_parent.py.
+def failing_tests(out: str) -> set[str]:
+    """The failing tests OUT names (FAILING_TEST_LINE), without their timing or message."""
+    return {re.sub(r"\s+\(\d+(?:\.\d+)?s\)$", "", m.group(0).strip()) for m in FAILING_TEST_LINE.finditer(out)
+            if "_FailedTest" not in m.group(0)}  # a module that did not import: a crash, never a test to compare
+
+
+def base_worktree(root: Path, base: str) -> Path | None:
+    """A detached worktree of ROOT at BASE, or None when git cannot make one (BASE not fetched)."""
+    import tempfile
+    where = Path(tempfile.mkdtemp(prefix="changed-tests-base-"))
+    made = subprocess.run(["git", "-C", str(root), "worktree", "add", "--detach", str(where / "tree"), base],
+                          capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    return where / "tree" if made.returncode == 0 else None
+
+
+def same_at_base(path: str, head_out: str, base_root: Path | None, timeout: int) -> tuple[bool, str]:
+    """Whether PATH's red at the head is the base's: (True, why) only on the rule above, else (False, why)."""
+    head = failing_tests(head_out)
+    if not head:
+        return False, "its head run names no failing test (a crash, a timeout or a summary only)"
+    if base_root is None:
+        return False, "the merge parent could not be checked out"
+    if not (base_root / path).is_file():
+        return False, "the file does not exist at the merge parent"
+    _, ok, out = run_one(path, base_root, timeout)
+    if ok:
+        return False, "it passes at the merge parent"
+    base = failing_tests(out)
+    if new := sorted(head - base):
+        return False, f"failing only at the head: {new}"
+    return True, f"its {len(head)} failing test(s) fail at the merge parent too: {sorted(head)}"
+
+
+def run(paths: list[str], root: Path = ROOT, jobs: int = 4, timeout: int = 600, base: str | None = None) -> int:
+    failed, base_reds = [], []
+    results = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+        for path, ok, out in pool.map(lambda p: run_one(p, root, timeout), paths):
+            print(f"::group::{'ok' if ok else 'FAILED'} {path}")
+            print(shown(out))
+            print("::endgroup::")
+            results.append((path, ok, out))
+    base_root = base_worktree(root, base) if base and any(not ok for _, ok, _ in results) else None
+    for path, ok, out in results:
+        if ok:
+            continue
+        if base:
+            shared, why = same_at_base(path, out, base_root, timeout)
+            if shared:
+                print(f"::warning file={path}::changed test file fails the same way at the merge parent {base}, "
+                      f"a base red, not this pull request's: {why}")
+                base_reds.append(path)
+                continue
+            print(f"changed test file {path} is not a base red at {base}: {why}")
+        print(f"::error file={path}::changed test file failed")
+        failed.append(path)
+    print(f"{len(paths) - len(failed) - len(base_reds)} of {len(paths)} changed test files passed"
+          + (f"; red at the merge parent too: {base_reds}" if base_reds else "")
+          + (f"; failed: {failed}" if failed else ""))
+    return 1 if failed else 0
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--root", default=str(ROOT))
+    ap.add_argument("--explain", action="store_true", help="print the whole routing as JSON")
+    ap.add_argument("--run", nargs="*", metavar="PATH", help="run each test file, its own command")
+    ap.add_argument("-j", type=int, default=4)
+    ap.add_argument("--timeout", type=int, default=600)
+    ap.add_argument("--base", default=os.environ.get("CHANGED_TESTS_BASE") or None,
+                    help="with --run: a failed file is run again at this ref (the merge parent), and a red it shares "
+                         "test for test is reported, not counted (also CHANGED_TESTS_BASE)")
+    a = ap.parse_args(argv)
+    root = Path(a.root)
+    if a.run is not None:
+        return run(a.run, root, a.j, a.timeout, a.base)
+    r = route(sys.stdin.read().splitlines(), root)
+    if a.explain:
+        print(json.dumps(r, indent=2))
+    else:
+        print(f"changed_tests={' '.join(r['run'])}")
+        print(f"suites={' '.join(sorted(r['suites']))}")
+    for path, why in r["allowed"].items():
+        print(f"changed test file not run here ({CONFIG['allow']}): {path}: {why}", file=sys.stderr)
+    for suite, paths in r["suites"].items():
+        print(f"changed test files turn on {suite}: {' '.join(paths)}", file=sys.stderr)
+    for path, why in r["routed"].items():
+        print(f"changed test file routed: {path}: {why}", file=sys.stderr)
+    if r["unmapped"]:
+        for path in r["unmapped"]:
+            print(f"::error file={path}::changed test file no CI job runs: give its kind or path a suite in "
+                  f"{Path(__file__).name}'s CONFIG, name it in a pull-request workflow, or allow it in "
+                  f"{CONFIG['allow']} with the reason", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

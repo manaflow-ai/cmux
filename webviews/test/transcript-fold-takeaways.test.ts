@@ -1,6 +1,8 @@
-// A completed turn folds its work into one disclosure; only its final answer stays in sight, and every
-// earlier reply folds with the work (Lawrence, 2026-11-19: "in collapsed, literally everything but
-// final assistant message should be collapsed"). The arms that keep every reply in sight (Leo, 2026-11-06) are tested in
+// A completed turn folds its work into one disclosure; its final answer stays in sight, and earlier
+// narration folds with the work (Lawrence, 2026-11-19: "in collapsed, literally everything but
+// final assistant message should be collapsed"). An earlier answer a person is meant to read (a list,
+// a table, a second paragraph) never folds (Leo: "bro the text getting overly hidden bug is here
+// again"; turn-fold-answer-prose.test.ts). The arms that keep every reply in sight (Leo, 2026-11-06) are tested in
 // turn-fold-keeps-replies.test.ts.
 // Short narration between steps folds with them. While running, intermediate dialogue remains visible.
 import { afterEach, expect, test, beforeEach } from "bun:test";
@@ -74,8 +76,14 @@ const leosTurn = () => [
   summary(),
 ];
 
-test("only the final answer stays in sight; earlier answers and narration fold with the work", () => {
-  expect(drawn(leosTurn())).toEqual(["user:u", "worked:worked-u", "assistant:second", "turnSummary:end"]);
+test("closed, the work folds and both list answers stay in sight, in order", () => {
+  expect(drawn(leosTurn())).toEqual([
+    "user:u",
+    "worked:worked-u",
+    "assistant:first",
+    "assistant:second",
+    "turnSummary:end",
+  ]);
 });
 
 test("the one fold opens every intermediate answer and command in order", () => {
@@ -132,9 +140,9 @@ test("short narration folds with the turn and remains separate from its tool gro
   expect(open.find((shaped) => shaped.id === "running")?.text).toBe("Both audits still running.");
 });
 
-test("long reply, then a tool, then 'Pushed.': only the last reply stays visible", () => {
+test("long reply, then a tool, then 'Pushed.': the long reply stays visible beside the closed fold", () => {
   const rows = [row("u", "user"), ran("read"), answer("reply"), ran("git push"), say("pushed", "Pushed."), summary()];
-  expect(drawn(rows)).toEqual(["user:u", "worked:worked-u", "assistant:pushed", "turnSummary:end"]);
+  expect(drawn(rows)).toEqual(["user:u", "worked:worked-u", "assistant:reply", "assistant:pushed", "turnSummary:end"]);
   // Opened, the long reply reads in its place among the work.
   expect(drawn(rows, new Set(["worked-u"]))).toEqual([
     "user:u",
@@ -147,13 +155,19 @@ test("long reply, then a tool, then 'Pushed.': only the last reply stays visible
   ]);
 });
 
-test("an answer with a table folds before a tool and its short receipt, and stays visible while live", () => {
+test("an answer with a table before a tool and its short receipt stays visible, live and ended", () => {
   const substantive = say(
     "answer-before-tool",
     "Small is slower because startup dominates.\n\n| lane | time |\n| --- | ---: |\n| small | 14s |\n| huge | 3s |\n\nThe larger lane amortizes the setup cost.",
   );
   const rows = [row("u", "user"), substantive, ran("ask-lane"), say("receipt", "I sent the question."), summary()];
-  expect(drawn(rows)).toEqual(["user:u", "worked:worked-u", "assistant:receipt", "turnSummary:end"]);
+  expect(drawn(rows)).toEqual([
+    "user:u",
+    "worked:worked-u",
+    "assistant:answer-before-tool",
+    "assistant:receipt",
+    "turnSummary:end",
+  ]);
   // The live projection uses the same rows before a summary arrives; nothing folds while the turn runs.
   expect(drawn(rows.slice(0, -1), new Set(), true)).toEqual([
     "user:u",

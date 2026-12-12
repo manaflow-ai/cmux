@@ -78,6 +78,10 @@
     "glaeda-trusted-next-nightly"
   ],
   "variables": {
+    "CMUX_NEXT_PERF_CRON_LINUX_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 5
+    },
     "NIGHTLY_NEXT_REPUBLISH_ON_SIGNER": {
       "fallback": "another runner pool",
       "after_minutes": 10,
@@ -98,8 +102,24 @@
       "after_minutes": 10,
       "note": "Kept in the maintainers' notes."
     },
+    "CI_LINUX_SPLIT": {
+      "fallback": "unset by default (the {} map), so each job falls through to CI_OVERFLOW_LINUX, then the cmux-linux literal; the HQ ci-overflow watchdog rewrites it every 5 min and sets only nscloud or cmux-linux",
+      "after_minutes": 5
+    },
     "CI_OVERFLOW_LINUX": {
-      "fallback": "another runner pool",
+      "fallback": "unset by default, so pr-pipeline.yml's linux job runs on the cmux-linux literal",
+      "after_minutes": 5
+    },
+    "CI_OVERFLOW_LINUX_L": {
+      "fallback": "unset, the jobs that read it fall through to CI_OVERFLOW_LINUX and then the cmux-linux literal; set, it names a Blacksmith size label (a pool, not one host)",
+      "after_minutes": 5
+    },
+    "CI_OVERFLOW_LINUX_XL": {
+      "fallback": "unset, the jobs that read it fall through to CI_OVERFLOW_LINUX and then the cmux-linux literal; set, it names a Blacksmith size label (a pool, not one host)",
+      "after_minutes": 5
+    },
+    "CI_GATE_LINUX": {
+      "fallback": "unset by default, so the gate jobs that read it fall through to CI_OVERFLOW_LINUX and then the cmux-linux literal",
       "after_minutes": 5
     },
     "CI_FORK_LINUX_RUNNER": {
@@ -138,10 +158,6 @@
     },
     "CI_CLOUD_OVERFLOW_SAVED": {
       "fallback": "another runner pool",
-      "after_minutes": 5
-    },
-    "CI_OVERFLOW_LINUX": {
-      "fallback": "unset by default, so pr-pipeline.yml's linux job runs on the cmux-linux literal",
       "after_minutes": 5
     },
     "CI_CONTROL_RUNNER": {
@@ -352,10 +368,37 @@
     "CI_REPAIR_SKIP_FLEET": {
       "fallback": "another runner pool",
       "after_minutes": 10
+    },
+    "CMUX_TUI_NIGHTLY_RUNNER": {
+      "fallback": "unset by default, so the tree workflow's nightly jobs take the cmux-need-xl pool label; a rerun attempt takes cmux-linux",
+      "after_minutes": 5
+    },
+    "CI_NIGHTLY_LINUX_RUNNER": {
+      "fallback": "another runner pool",
+      "after_minutes": 2,
+      "note": "Unset, the NIGHTLY tip build takes cmux-linux-nightly, which every owned Linux pool host serves first (cmux-ci owned_elastic_runners NIGHTLY_LINUX_LABEL); set to cmux-linux, it moves back to the shared pool."
+    },
+    "CMUX_TUI_PUBLISH_RUNNER": {
+      "fallback": "unset by default, so publish falls through to CMUX_TUI_NIGHTLY_RUNNER and then the cmux-need-xl pool label; a rerun attempt takes cmux-linux",
+      "after_minutes": 5
+    },
+    "CI_CTL_LINUX": {
+      "fallback": "unset by default, so the job runs on the cmux-ctl-linux-x64 literal (many owned ctl slots); set it to move these container jobs to another pool",
+      "after_minutes": 5
     }
   },
   "nightly_workflow_marker": "nightly",
   "nightly_terminal_labels": {
+    "cmux-ctl-linux-x64": {
+      "fallback": "another runner pool",
+      "after_minutes": 10,
+      "served_by": "The packed controller slot serves thin fleet clients; its fallback keeps a stalled nightly job from holding the queue."
+    },
+    "cmux-linux-nightly": {
+      "fallback": "another runner pool",
+      "after_minutes": 2,
+      "served_by": "Every owned Linux pool host serves it first (cmux-ci owned_elastic_runners NIGHTLY_LINUX_LABEL); CI_NIGHTLY_LINUX_RUNNER=cmux-linux moves the tip build back to the shared pool."
+    },
     "cmux-mac": {
       "fallback": "another runner pool",
       "after_minutes": 10,
@@ -506,18 +549,51 @@
       "after_minutes": 25,
       "served_by": "Kept in the maintainers' notes.",
       "note": "Kept in the maintainers' notes."
+    },
+    "cmux-macos-vm-1": {
+      "fallback": "another host of the macOS VM pool: runner-preflight routes each major to the next online host in .github/macos-vm-pool.json's ring, and a leg that had no room runs again on its fallback host",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "One of the pool's six VM hosts. Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md"
+    },
+    "cmux-macos-vm-2": {
+      "fallback": "another host of the macOS VM pool: runner-preflight routes each major to the next online host in .github/macos-vm-pool.json's ring, and a leg that had no room runs again on its fallback host",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "One of the pool's six VM hosts. Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md"
+    },
+    "cmux-macos-vm-3": {
+      "fallback": "another host of the macOS VM pool: runner-preflight routes each major to the next online host in .github/macos-vm-pool.json's ring, and a leg that had no room runs again on its fallback host",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "One of the pool's six VM hosts. Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md"
+    },
+    "cmux-macos-vm-4": {
+      "fallback": "another host of the macOS VM pool: runner-preflight routes each major to the next online host in .github/macos-vm-pool.json's ring, and a leg that had no room runs again on its fallback host",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "One of the pool's six VM hosts. Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md"
+    },
+    "cmux-macos-vm-5": {
+      "fallback": "another host of the macOS VM pool: runner-preflight routes each major to the next online host in .github/macos-vm-pool.json's ring, and a leg that had no room runs again on its fallback host",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "One of the pool's six VM hosts. Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md"
+    },
+    "cmux-lawrence-2": {
+      "fallback": "another host of the macOS VM pool: runner-preflight routes each major to the next online host in .github/macos-vm-pool.json's ring, and a leg that had no room runs again on its fallback host",
+      "after_minutes": 10,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "One of the pool's six VM hosts. Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md"
+    },
+    "glaeda-nightly-only-xl-builder": {
+      "fallback": "another runner pool",
+      "after_minutes": 25,
+      "served_by": "Kept in the maintainers' notes.",
+      "note": "Picked only while one of its runners is online and idle (cmux-infra nightly_build_runner.py rc_xl_builder_route), else build-nightly-app keeps glaeda-nightly-only-m4pro (cmux#80376)."
     }
   },
   "nightly_job_outputs": {
-    "nightly-next-launch-smoke.yml:pick.runner": {
-      "labels": [
-        "vars.CI_SIDE_LANE_RUNNER",
-        "glaeda-side-std-xcode-27.2",
-        "glaeda-std-xcode-27.2"
-      ],
-      "constrained_by": "Kept in the maintainers' notes.",
-      "empty_falls_back_to": "vars.CI_SIDE_LANE_RUNNER, then vars.MACOS_RUNNER_26, then the literal blacksmith-6vcpu-macos-26, in the same runs-on expression; the smoke reads the owned route only when vars.CI_PR_POOL_OWNED is 1 and on attempt 1, and the place step is continue-on-error, so a failed pick reads as empty."
-    },
     "nightly.yml:pick-nightly-build-runner.trusted": {
       "labels": [
         "vars.CI_NIGHTLY_NEXT_TRUSTED_POOL"
@@ -586,14 +662,7 @@
       "constrained_by": "Kept in the maintainers' notes.",
       "empty_falls_back_to": "needs.pick-classic-sign-runner.outputs.runner, then the literal blacksmith-6vcpu-macos-26, in the same runs-on expression."
     },
-    "ios-internal-nightly.yml:pick-archive-runner.dedicated": {
-      "labels": [
-        "vars.CI_IOS_INTERNAL_RUNNER"
-      ],
-      "constrained_by": "Kept in the maintainers' notes.",
-      "empty_falls_back_to": "vars.MACOS_RUNNER_26, then the literal blacksmith-6vcpu-macos-26, in the same runs-on expression; the archive reads the pick only on the attempt it was made for (pick-archive-runner.outputs.attempt), so a re-run takes the same vars.MACOS_RUNNER_26-then-literal chain, and the picker is continue-on-error, so a failed pick reads as empty. vars.MACOS_RUNNER_26 is checked as a declared variable on its own."
-    },
-    "ios-internal-nightly.yml:pick-archive-runner.fallback": {
+    "ios-beta-testflight.yml:pick-archive-runner.fallback": {
       "labels": [
         "vars.MACOS_RUNNER_26",
         "blacksmith-6vcpu-macos-26",
@@ -602,7 +671,7 @@
       ],
       "array_pin": "glaeda-runner-",
       "constrained_by": "Kept in the maintainers' notes.",
-      "empty_falls_back_to": "the picker emits the fleet capability array [cmux-mac, xcode-27.2] when a live Xcode 27 runner exists."
+      "empty_falls_back_to": "the picker emits the fleet capability array [cmux-mac, xcode-27.2] when a live Xcode 27 runner exists; an empty output (the pick failed) takes the same array literal in the runs-on expression."
     },
     "nightly.yml:route-visual-gate-nightly.runs_on": {
       "labels": [
@@ -621,6 +690,85 @@
       "array_pin": "glaeda-runner-",
       "constrained_by": "Kept in the maintainers' notes.",
       "empty_falls_back_to": "recover-nightly-next-notarization reads sign_owned only on the current attempt, then falls back to glaeda-trusted-next-signing. verify-recovered-nightly-next reads the build runner picker, then vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, then mac-nightly."
+    },
+    "nightly.yml:runner-preflight.vm_host_0": {
+      "labels": [
+        "cmux-macos-vm-1",
+        "cmux-macos-vm-2",
+        "cmux-macos-vm-3",
+        "cmux-macos-vm-4",
+        "cmux-macos-vm-5",
+        "cmux-lawrence-2"
+      ],
+      "constrained_by": "scripts/ci/nightly_runner_preflight.py vm_routes(): leg i's host is its major's affinity label when online, else the next online label of .github/macos-vm-pool.json's ring (these six), then any other cmux-macos-vm-N label the census shows, which must be added here and to the ring together; VM_LEGS_MAX is 6, so vm_host_0 .. vm_host_5.",
+      "empty_falls_back_to": "no leg: vm_host_N is set only for a routed leg, and with no pool label proven online vm_host is offline, so macos-matrix-vm is skipped and the build is not published (an infra skip); a major past VM_LEGS_MAX gets no leg and the aggregator holds the build."
+    },
+    "nightly.yml:runner-preflight.vm_host_1": {
+      "labels": [
+        "cmux-macos-vm-1",
+        "cmux-macos-vm-2",
+        "cmux-macos-vm-3",
+        "cmux-macos-vm-4",
+        "cmux-macos-vm-5",
+        "cmux-lawrence-2"
+      ],
+      "constrained_by": "scripts/ci/nightly_runner_preflight.py vm_routes(): leg i's host is its major's affinity label when online, else the next online label of .github/macos-vm-pool.json's ring (these six), then any other cmux-macos-vm-N label the census shows, which must be added here and to the ring together; VM_LEGS_MAX is 6, so vm_host_0 .. vm_host_5.",
+      "empty_falls_back_to": "no leg: vm_host_N is set only for a routed leg, and with no pool label proven online vm_host is offline, so macos-matrix-vm is skipped and the build is not published (an infra skip); a major past VM_LEGS_MAX gets no leg and the aggregator holds the build."
+    },
+    "nightly.yml:runner-preflight.vm_host_2": {
+      "labels": [
+        "cmux-macos-vm-1",
+        "cmux-macos-vm-2",
+        "cmux-macos-vm-3",
+        "cmux-macos-vm-4",
+        "cmux-macos-vm-5",
+        "cmux-lawrence-2"
+      ],
+      "constrained_by": "scripts/ci/nightly_runner_preflight.py vm_routes(): leg i's host is its major's affinity label when online, else the next online label of .github/macos-vm-pool.json's ring (these six), then any other cmux-macos-vm-N label the census shows, which must be added here and to the ring together; VM_LEGS_MAX is 6, so vm_host_0 .. vm_host_5.",
+      "empty_falls_back_to": "no leg: vm_host_N is set only for a routed leg, and with no pool label proven online vm_host is offline, so macos-matrix-vm is skipped and the build is not published (an infra skip); a major past VM_LEGS_MAX gets no leg and the aggregator holds the build."
+    },
+    "nightly.yml:runner-preflight.vm_host_3": {
+      "labels": [
+        "cmux-macos-vm-1",
+        "cmux-macos-vm-2",
+        "cmux-macos-vm-3",
+        "cmux-macos-vm-4",
+        "cmux-macos-vm-5",
+        "cmux-lawrence-2"
+      ],
+      "constrained_by": "scripts/ci/nightly_runner_preflight.py vm_routes(): leg i's host is its major's affinity label when online, else the next online label of .github/macos-vm-pool.json's ring (these six), then any other cmux-macos-vm-N label the census shows, which must be added here and to the ring together; VM_LEGS_MAX is 6, so vm_host_0 .. vm_host_5.",
+      "empty_falls_back_to": "no leg: vm_host_N is set only for a routed leg, and with no pool label proven online vm_host is offline, so macos-matrix-vm is skipped and the build is not published (an infra skip); a major past VM_LEGS_MAX gets no leg and the aggregator holds the build."
+    },
+    "nightly.yml:runner-preflight.vm_host_4": {
+      "labels": [
+        "cmux-macos-vm-1",
+        "cmux-macos-vm-2",
+        "cmux-macos-vm-3",
+        "cmux-macos-vm-4",
+        "cmux-macos-vm-5",
+        "cmux-lawrence-2"
+      ],
+      "constrained_by": "scripts/ci/nightly_runner_preflight.py vm_routes(): leg i's host is its major's affinity label when online, else the next online label of .github/macos-vm-pool.json's ring (these six), then any other cmux-macos-vm-N label the census shows, which must be added here and to the ring together; VM_LEGS_MAX is 6, so vm_host_0 .. vm_host_5.",
+      "empty_falls_back_to": "no leg: vm_host_N is set only for a routed leg, and with no pool label proven online vm_host is offline, so macos-matrix-vm is skipped and the build is not published (an infra skip); a major past VM_LEGS_MAX gets no leg and the aggregator holds the build."
+    },
+    "nightly.yml:runner-preflight.vm_host_5": {
+      "labels": [
+        "cmux-macos-vm-1",
+        "cmux-macos-vm-2",
+        "cmux-macos-vm-3",
+        "cmux-macos-vm-4",
+        "cmux-macos-vm-5",
+        "cmux-lawrence-2"
+      ],
+      "constrained_by": "scripts/ci/nightly_runner_preflight.py vm_routes(): leg i's host is its major's affinity label when online, else the next online label of .github/macos-vm-pool.json's ring (these six), then any other cmux-macos-vm-N label the census shows, which must be added here and to the ring together; VM_LEGS_MAX is 6, so vm_host_0 .. vm_host_5.",
+      "empty_falls_back_to": "no leg: vm_host_N is set only for a routed leg, and with no pool label proven online vm_host is offline, so macos-matrix-vm is skipped and the build is not published (an infra skip); a major past VM_LEGS_MAX gets no leg and the aggregator holds the build."
+    },
+    "nightly.yml:pick-nightly-build-runner.rc_xl_builder": {
+      "labels": [
+        "glaeda-nightly-only-xl-builder"
+      ],
+      "constrained_by": "Kept in the maintainers' notes.",
+      "empty_falls_back_to": "build-nightly-app reads rc_xl_builder only on the first attempt of an Intel-bearing rc/* run, and only when it is non-empty; empty (the xl builder busy or offline, its runners unreadable, or cmux-infra's nightly_build_runner.py without the rc-xl mode) leaves the job on vars.CI_NIGHTLY_ONLY_RUNNER, then glaeda-nightly-only-m4pro, in the same runs-on expression (cmux#80376)."
     }
   }
 }

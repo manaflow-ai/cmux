@@ -269,14 +269,28 @@ async function redraw(snapshot: Snapshot, chat = false) {
   await render(snapshot, chat);
 }
 
-/// New Tab's saved pick, byte for byte: the page's copies and every copy sent to the app.
-const savedPicks = () =>
-  JSON.stringify({
-    thisMac: dom.window.localStorage.getItem("cmux.acpmux.lastPick"),
+/// New Tab's saved pick, value for value: the page's copies and every copy sent to the app. A started
+/// chat's pick is its harness's own last choice (cmux#74125: `harnesses`, sent with `scope: "harness"`),
+/// which names no New Tab start, so it is left out here.
+const savedPicks = () => {
+  const thisMac = JSON.parse(dom.window.localStorage.getItem("cmux.acpmux.lastPick") ?? "null") as Record<
+    string,
+    unknown
+  > | null;
+  const { harnesses: _harnesses, ...start } = thisMac ?? {};
+  return JSON.stringify({
+    thisMac: thisMac ? Object.fromEntries(Object.entries(start).sort(([a], [b]) => a.localeCompare(b))) : null,
     cloud: dom.window.localStorage.getItem("cmux.acpmux.cloudLastPick"),
     place: dom.window.localStorage.getItem("cmux.agentPane.lastNewChatPlace"),
-    app: calls.filter((call) => call.method === "newTab.remember").map((call) => call.params),
+    app: calls
+      .filter((call) => call.method === "newTab.remember")
+      .map((call) => call.params)
+      .filter((params) => (params as { scope?: string }).scope !== "harness"),
   });
+};
+/// The model last picked on each harness (cmux#74125), New Tab's picks and started chats' alike.
+const harnessPicks = () =>
+  (JSON.parse(dom.window.localStorage.getItem("cmux.acpmux.lastPick") ?? "{}") as { harnesses?: unknown }).harnesses;
 
 test("Cmd+N after looking at a Gemini chat opens on the Claude model picked last in a New Tab", async () => {
   calls.length = 0;
@@ -285,7 +299,7 @@ test("Cmd+N after looking at a Gemini chat opens on the Claude model picked last
   await pickModel("Claude Code", "Sonnet 5.5");
   await closeMenu();
   const picked = savedPicks();
-  expect(JSON.parse(JSON.parse(picked).thisMac).global).toEqual({ harness: "claude", model: "claude-sonnet-5-5" });
+  expect(JSON.parse(picked).thisMac.global).toEqual({ harness: "claude", model: "claude-sonnet-5-5" });
 
   const gemini = await startedChat("agy-1", "antigravity", "gemini-4-neon");
   const steps: [string, () => Promise<void>][] = [
@@ -312,6 +326,8 @@ test("Cmd+N after looking at a Gemini chat opens on the Claude model picked last
     await run();
     expect(savedPicks(), step).toBe(picked);
   }
+  // The model picked in that chat is Antigravity's own last choice: coming back to it starts there.
+  expect(harnessPicks()).toEqual({ claude: "claude-sonnet-5-5", antigravity: "gemini-4-hydrogen" });
 
   // Cmd+N: a New Tab starts on the person's own pick (newTabStart, as NewTabScreen does), not the chat
   // looked at, and its chip draws it.
@@ -334,12 +350,20 @@ test("Cmd+N after looking at a Gemini chat opens on the Claude model picked last
 // pick, never on a chat being shown, focused or switched; add it to the list with that reason.
 const WRITERS: Record<string, { module: string; files: string[] }> = {
   rememberPick: { module: "lastPick", files: ["ComposerPickers.tsx", "newtab/screenActions.ts"] },
+  // A harness's own last choice (cmux#74125): never a New Tab start, so ComposerPickers may write it from
+  // a started chat's pick; only a pick writes it, never a chat being shown or focused (the test above).
+  rememberHarnessPick: { module: "lastPick", files: ["ComposerPickers.tsx"] },
   rememberCloudPick: { module: "cloudLastPick", files: ["cloudAgentPick.ts"] },
   rememberNewChatPlace: {
     module: "lastNewChatPlace",
     files: ["App.tsx", "newtab/NewTabScreen.tsx", "pane/PaneComposer.tsx"],
   },
-  rememberNewChatMode: { module: "newChatMode", files: ["cloudModePick.ts", "pane/ComposerChips.tsx"] },
+  // ComposerPickers writes only a pick on the Mode chip of a started chat holding another harness's model
+  // (harnessAccess.ts `pickForkMode`): a click, for the harness that pick starts, never a chat being shown.
+  rememberNewChatMode: {
+    module: "newChatMode",
+    files: ["cloudModePick.ts", "pane/ComposerChips.tsx", "ComposerPickers.tsx"],
+  },
 };
 
 test("only New Tab picks and Where picks import New Tab's remembered-start writers", () => {

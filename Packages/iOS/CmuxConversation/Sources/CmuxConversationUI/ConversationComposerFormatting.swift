@@ -270,12 +270,20 @@ final class TextEffectsPaletteView: UIInputView {
         }
     }
 
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        let inset: CGFloat = 16
-        let width = bounds.width - 2 * inset
+        // 16 pt inside each side's safe area (an iPhone Duo's vertical system
+        // bar is on one side only; 0 on an iPhone in portrait).
+        let inset = 16 + safeAreaInsets.left
+        let trailingInset = 16 + safeAreaInsets.right
+        let width = bounds.width - inset - trailingInset
         titleLabel.frame = CGRect(x: inset + 40, y: 10, width: width - 80, height: 30)
-        closeButton.frame = CGRect(x: bounds.width - inset - 30, y: 10, width: 30, height: 30)
+        closeButton.frame = CGRect(x: bounds.width - trailingInset - 30, y: 10, width: 30, height: 30)
         styleBar.frame = CGRect(x: inset, y: 50, width: width, height: 44)
         let segment = (styleBar.bounds.width - 8) / CGFloat(styleButtons.count)
         for (index, (_, button)) in styleButtons.enumerated() {

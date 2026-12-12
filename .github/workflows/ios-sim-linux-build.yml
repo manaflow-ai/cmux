@@ -31,8 +31,7 @@ on:
         required: false
         default: false
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: ios-sim-linux-build-${{ inputs.ref || github.ref }}
@@ -43,12 +42,24 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: ios-sim-linux-build
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   build-fleet:
     name: Build the iPhone app and UI tests for the simulator
     if: github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != ''
     # The literal fallback never schedules: the job's if: skips outside manaflow-ai and when the variable is unset.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (#54437)
-    timeout-minutes: 45  # the client waits up to 600 s queued plus 1800 s running
+    permissions:
+      contents: read
+      actions: write  # a superseded build cancels its own run (exit 76 below)
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
+    timeout-minutes: 100  # the client waits up to 1800 s queued plus 3600 s running
     steps:
       - name: Resolve the commit
         id: ref
@@ -68,6 +79,7 @@ jobs:
       - name: Build on the build fleet
         env:
           SHA: ${{ steps.ref.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
           client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
@@ -77,8 +89,28 @@ jobs:
           fi
           out="$RUNNER_TEMP/out"
           status=0
-          "$client" ios-build --what sim-products --ref "$SHA" --out "$out" --timeout 1800 --queue-timeout 600 || status=$?
+          # Base-verdict is reserved for the controller's verified GitHub Actions submitter. This gateway's
+          # deployed client can expose the option while submitting a different identity, which the controller rejects
+          # before queueing. Use the supported PR rank instead, and keep the default for older clients.
+          class=""
+          if "$client" ios-build --help 2>/dev/null | grep -q -- '--priority'; then
+            class=pr
+          fi
+          echo "request class: ${class:-default}"
+          # The build runs on the Linux pool (cmux-next-linux), whose placement SLO is 30 min and whose run_p90_s for it
+          # is 3600 s (2026-12-07). A 600 s queue wait expired while the pool was busy (jobs 5e1bdce6, fcb2c76f; runs
+          # 47603074794, 47729239042) and the run went red with no answer, so it waits the SLO and runs the p90.
+          "$client" ios-build --what sim-products --ref "$SHA" --out "$out" --timeout 3600 --queue-timeout 1800 ${class:+--priority "$class"} || status=$?
           if [[ "$status" == 1 ]]; then echo "::error title=iOS simulator build::the app or its UI tests did not build at $SHA"; exit 1; fi
+          # 76: the fleet replaced this build with a newer commit's (run 47937168347: a base build swept while it waited
+          # for a worker read as "no answer" and went red). Not this commit's failure and no answer either: the run
+          # ends cancelled, and the newer commit's build carries the verdict.
+          if [[ "$status" == 76 ]]; then
+            echo "::notice title=build fleet::superseded: a newer commit's build replaced this one; this run ends cancelled"
+            echo "### Superseded: a newer commit's build replaced the build of \`${SHA:0:12}\`" >> "$GITHUB_STEP_SUMMARY"
+            gh run cancel "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" && sleep 300
+            exit 1
+          fi
           if [[ "$status" != 0 ]]; then echo "::error title=build fleet::no answer from the build fleet (exit $status); re-run the job"; exit 1; fi
           ls -la "$out"
           echo "OUT=$out" >> "$GITHUB_ENV"
@@ -127,10 +159,12 @@ jobs:
   # Mac is not asked again. A miss, or any failure here, leaves the Mac render to shots-fleet as before.
   parity-key:
     name: Look up the screen-parity goldens by input key
+    permissions:
+      contents: read
     if: >-
       github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != '' &&
       (inputs.screens || startsWith(github.ref_name, 'lane/ios-sim-linux-screen-parity'))
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     continue-on-error: true
     timeout-minutes: 20
     outputs:
@@ -142,6 +176,7 @@ jobs:
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next
       CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
       CI_CACHE_R2_NAMESPACE: goldens
+    needs: ci-infra-overlay
     steps:
       - name: Resolve the commit
         id: ref
@@ -162,6 +197,12 @@ jobs:
           # Full tree: the cmux-tui workspace reaches path crates outside cmux-tui/ (workers/, rust/, vendor/).
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Build cmux-shotdiff
         working-directory: cmux-tui
         run: |
@@ -219,7 +260,11 @@ jobs:
       !cancelled() && needs.parity-key.outputs.hit != 'true' &&
       github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != '' &&
       (inputs.screens || startsWith(github.ref_name, 'lane/ios-sim-linux-screen-parity'))
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    permissions:
+      contents: read
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     continue-on-error: true
     outputs:
       rendered: ${{ steps.shots.outputs.rendered }}
@@ -271,11 +316,13 @@ jobs:
   # shots-fleet is continue-on-error, so its result reads success even when it failed: gate on its rendered output.
   file-goldens:
     name: File the screen-parity goldens under their input key
+    permissions:
+      contents: read
     needs: [parity-key, shots-fleet]
     if: >-
       !cancelled() && github.ref == 'refs/heads/feat-cmux-next' && needs.shots-fleet.outputs.rendered == 'true' &&
       needs.parity-key.outputs.key != ''
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     continue-on-error: true
     timeout-minutes: 20
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
@@ -296,6 +343,12 @@ jobs:
           path: ${{ runner.temp }}/shots
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Build cmux-shotdiff
         working-directory: cmux-tui
         run: |

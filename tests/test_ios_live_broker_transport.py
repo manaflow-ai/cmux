@@ -36,6 +36,10 @@ SESSION_VARS = ("IOS_LIVE_OWNER", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID",
 
 # reach HOST CMD: the broker relay. Over CAP bytes it refuses, as the relay does; it never passes stdin on.
 REACH = f"""#!/usr/bin/env bash
+if [[ "$1" == unreachable ]]; then
+  echo "reach: unreachable: the broker relay refused this host" >&2
+  exit 1
+fi
 shift
 cmd="$*"
 n="$(printf %s "$cmd" | wc -c | tr -d ' ')"
@@ -54,6 +58,8 @@ case "$1" in
   shot) [[ -z "${FAKE_SHOT_FAIL:-}" ]] || { echo "ios-live: simctl screenshot wrote no $2: $FAKE_SHOT_FAIL"; exit 1; }
     cd "$HOME" && mkdir -p "$(dirname "$2")" && head -c 450000 /dev/urandom >"$2" && echo "$2"; exit 0 ;;
   pull-part) cd "$HOME" && tail -c "+$(($3 + 1))" "$2" | head -c 190000 | base64 | tr -d '\\n'; echo; wc -c <"$2" | tr -d ' '; exit 0 ;;
+  # test-start: the runtime it was sent (ios-live test --runtime), then a refusal, so the client stops there.
+  test-start) echo "${CMUX_CI_IOS_SIM_RUNTIME:-none}" >"$HOME/test-start.runtime"; exit 1 ;;
 esac
 echo "stub=$STUB_TAG"
 echo "args=$*"
@@ -145,6 +151,7 @@ class IosLiveBrokerTransport(unittest.TestCase):
         self.assertGreaterEqual((self.co / "scripts/ios-live/host.sh").stat().st_size, 100_000)
         r = self.ok("slots")
         self.assertIn("fakehost/1\tnot up\tfree", r.stdout)
+        self.assertIn("free: 1 of 1\n", r.stdout)
         self.assertEqual(r.stderr, "")
         big = self.sizes()
         self.assertEqual(len(big), 1)  # one round trip
@@ -153,6 +160,19 @@ class IosLiveBrokerTransport(unittest.TestCase):
         self.ok("slots")
         self.assertEqual(self.sizes(), big)
         self.assertLess(big[0], 4096)
+
+    def test_slots_marks_partial_inventory_unknown(self) -> None:
+        r = self.run_client("slots", IOS_LIVE_HOSTS="unreachable,fakehost")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("fakehost/1\tnot up\tfree", r.stdout)
+        self.assertIn("free: unknown (1 of 1 on 1 of 2 hosts)\n", r.stdout)
+        self.assertIn("unreachable did not report slots", r.stderr)
+
+    def test_slots_marks_unavailable_inventory_unknown(self) -> None:
+        r = self.run_client("slots", IOS_LIVE_HOSTS="unreachable")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.stdout, "free: unknown (no host reported slots)\n")
+        self.assertIn("unreachable did not report slots", r.stderr)
 
     def test_cached_by_sha_then_no_git_needed(self) -> None:
         sha = git(self.co, "rev-parse", "HEAD")
@@ -211,6 +231,27 @@ class IosLiveBrokerTransport(unittest.TestCase):
         self.assertIn("the shot failed on fakehost/1 (rc 1)", r.stderr)
         self.assertIn("device not booted", r.stderr)
         self.assertFalse(out.exists())
+
+    def test_test_runtime_reaches_host_sh_as_its_env(self) -> None:
+        # 2026-12-06: agents ran iOS 26.5 only by calling host.sh test-start by hand with CMUX_CI_IOS_SIM_RUNTIME=23F77;
+        # `ios-live test` sent no runtime.
+        seen = self.host_home / "test-start.runtime"
+        r = self.run_client("test", "--runtime", "23F77", "test", "only=X", IOS_LIVE_AT="fakehost/1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("test-start failed on fakehost/1", r.stderr)
+        self.assertEqual(seen.read_text().strip(), "23F77")
+        r = self.run_client("test", "--ref", git(self.co, "rev-parse", "HEAD"), "--runtime", "23F77", "test",
+                            IOS_LIVE_AT="fakehost/1")
+        self.assertEqual(seen.read_text().strip(), "23F77", r.stderr)
+        seen.unlink()
+        self.run_client("test", "test", IOS_LIVE_AT="fakehost/1")
+        self.assertEqual(seen.read_text().strip(), "none")
+        seen.unlink()
+        r = self.run_client("test", "--runtime", "26.5", "test", IOS_LIVE_AT="fakehost/1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("--runtime wants a simulator runtime build such as 23F77", r.stderr)
+        self.assertEqual(self.sizes(), [])
+        self.assertFalse(seen.exists())
 
     def test_patch_over_the_cap_is_refused_before_reach(self) -> None:
         (self.co / "cmux-next-ios" / "Big.swift").write_text(os.urandom(12_000).hex())

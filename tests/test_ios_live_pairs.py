@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
@@ -124,6 +125,75 @@ class IosLivePairs(unittest.TestCase):
         self.assertEqual(self.ok("a", "pair", "take").splitlines()[-1], "fakehost/1")
         self.assertIn('"reserved_for": "aziz"', self.ok("a", "pair", "list"))
 
+    def without_reach(self, home: Path) -> dict:
+        """PATH without the fake reach (or any other), HOME with nothing where ws-sync or leo-workspace puts one.
+        A folder that holds a reach is replaced by a copy of it made of links to everything else in it, so git or
+        python3 beside a reach (~/.local/bin, /opt/homebrew/bin) stay on PATH."""
+        dirs = []
+        for n, d in enumerate(d for d in os.environ["PATH"].split(os.pathsep) if d):
+            if not (Path(d) / "reach").exists():
+                dirs.append(d)
+                continue
+            mirror = home.parent / f"{home.name}-path-{n}"
+            mirror.mkdir(parents=True, exist_ok=True)
+            for entry in Path(d).iterdir():
+                if entry.name != "reach" and not (mirror / entry.name).exists():
+                    (mirror / entry.name).symlink_to(entry)
+            dirs.append(str(mirror))
+        home.mkdir(parents=True, exist_ok=True)
+        return dict(PATH=os.pathsep.join(dirs), HOME=str(home))
+
+    def test_no_reach_keeps_every_other_tool_in_reachs_folder(self) -> None:
+        # A reach that shares a folder with git or python3 (~/.local/bin, /opt/homebrew/bin) took them off PATH too,
+        # and ios-live then failed on the missing tool, not on the missing reach.
+        tools = self.tmp / "tools"
+        tools.mkdir()
+        for name in ("reach", "only-here"):
+            (tools / name).write_text("#!/bin/sh\n")
+            (tools / name).chmod(0o755)
+        with unittest.mock.patch.dict(os.environ, PATH=f"{tools}{os.pathsep}{os.environ['PATH']}"):
+            path = self.without_reach(self.tmp / "tools-home")["PATH"]
+        self.assertIsNone(shutil.which("reach", path=path))
+        self.assertIsNotNone(shutil.which("only-here", path=path))
+        self.assertIsNotNone(shutil.which("git", path=path))
+
+    def test_with_no_reach_a_host_call_says_reach_is_missing(self) -> None:
+        # Before: every pair said {"up": false, "error": "no answer"} and exited 0: "reach: command not found" went
+        # to /dev/null, so a machine without reach looked like a fleet of dead pairs.
+        for args in (("pair", "list"), ("pair", "take"), ("slots",)):
+            r = self.call("a", *args, **self.without_reach(self.tmp / "empty-home"))
+            self.assertNotEqual(r.returncode, 0, f"ios-live {' '.join(args)}: {r.stdout}")
+            self.assertIn("no reach", r.stderr)
+            self.assertNotIn("no answer", r.stdout)
+        # Help needs no host, so it needs no reach.
+        r = self.call("a", "pair", "help", **self.without_reach(self.tmp / "empty-home"))
+        self.assertNotIn("no reach", r.stderr)
+
+    def test_a_reach_where_ws_sync_deploys_it_is_the_one_every_call_uses(self) -> None:
+        # pool_flag found a reach there, but every call ran a bare `reach` off PATH, which was not there.
+        home = self.tmp / "ws-home"
+        env = self.without_reach(home)
+        deployed = home / ".local" / "share" / "ws-sync" / "deploy" / "tools" / "reach"
+        deployed.parent.mkdir(parents=True)
+        shutil.copy2(self.tmp / "bin" / "reach", deployed)
+        self.assertEqual(self.ok("a", "pair", "take", **env).splitlines()[-1], "fakehost/1")
+        listed = [json.loads(line) for line in self.ok("a", "pair", "list", **env).splitlines() if line.startswith("{")]
+        self.assertEqual([p["pair"] for p in listed], [1, 2])
+
+    def test_a_pair_that_does_not_answer_says_why(self) -> None:
+        down = self.tmp / "down-bin"
+        down.mkdir()
+        reach = down / "reach"
+        reach.write_text('#!/usr/bin/env bash\necho "ssh: connect to host $1 port 22: Connection \\"refused\\"" >&2\nexit 255\n')
+        reach.chmod(0o755)
+        r = self.call("a", "pair", "list", PATH=f"{down}{os.pathsep}{self.env['PATH']}")
+        listed = [json.loads(line) for line in r.stdout.splitlines() if line.startswith("{")]
+        # The fields host.sh's own line has: the pair's number and its host.
+        self.assertEqual([(p["pair"], p["host"]) for p in listed], [(1, "fakehost"), (2, "fakehost")], r.stdout + r.stderr)
+        for p in listed:
+            self.assertFalse(p["up"])
+            self.assertIn('Connection "refused"', p["error"])
+
 
 class OwnTag(unittest.TestCase):
     """cmux_next_pair_e2e.py step_tag: a held pair's tag (host.sh pair_tag) is the run's own, as a step's is."""
@@ -154,9 +224,13 @@ class BrokenTip(unittest.TestCase):
     def test_the_hold_builds_again_once_the_tip_moves_past_the_failed_base(self):
         hold = self.text[self.text.index("  _pair-hold)"):]
         hold = hold[:hold.index("ensure_device")]
+        self.assertIn("hold_heal", hold)
+        heal = self.text[self.text.index("hold_heal() {"):]
+        heal = heal[:heal.index("\n}\n")]
         for needle in ('failed="$(state_get failed_base)"', '! lock_busy "$drive_lock"', '"$tip" != "$failed"',
                        'bash "$self" pair-start'):
-            self.assertIn(needle, hold)
+            self.assertIn(needle, heal)
+        # Its behavior (a vanished Mac app with no failed_base, once per tip): tests/test_ios_live_pair_selfheal.py.
 
 
 class StaleMirror(unittest.TestCase):
@@ -180,6 +254,108 @@ class MacShot(unittest.TestCase):
         self.assertIn('[[ "$out" == /* ]] || out="$PWD/$out"', body)
         self.assertLess(body.index("window screenshot --out"), body.index("screencapture -x"))
         self.assertIn('die "no Mac screenshot', body)
+
+
+class Axe(unittest.TestCase):
+    """host.sh: AXe is pinned and fetched like xcodegen; setup, pair-up and tap/type/tree make sure of the device-set
+    AXe (tests/test_ios_live_pair_device.py runs them)."""
+
+    def test_axe_is_ensured_by_setup_and_every_command_that_uses_it(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        self.assertRegex(text, r"axe_sha256=[0-9a-f]{64}")
+        self.assertIn('[[ "$cmd" == pair-start ]] && { ensure_axe_set; keep_pair_runtimes || true; }', text)
+        self.assertIn("ensure_device; t1=$(now_ms)\n    (ensure_axe_set) ||", text)
+        for cmd in ('    ensure_device; axe_set tap --udid "$udid" "$@" ;;', "  type) ensure_device; axe_set type",
+                    "    ensure_device; axe_set describe-ui"):
+            self.assertIn(cmd, text)
+        self.assertIn("axe_set() {\n  ensure_axe_set\n", text)
+        self.assertNotIn("brew install cameroncooke", text)
+        client = (ROOT / "scripts" / "ios-live" / "ios-live").read_text()
+        self.assertIn('pull_file() {\n  rm -f "$2"', client)
+
+    def test_pair_install_waits_out_the_bootout_and_retries_the_bootstrap(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        body = text[text.index("  pair-install)"):]
+        body = body[:body.index(";;")]
+        self.assertIn('launchctl print "$domain/$label"', body)
+        self.assertIn('launchctl bootstrap "$domain" "$plist" 2>/dev/null && { loaded=1; break; }', body)
+
+
+
+class SupervisePair(unittest.TestCase):
+    """host.sh supervise_one: a pair's phone is relaunched only while its hold has pair.json, checked again right
+    before the launch (cmux13s-mac-mini pair 1, 2026-12-05: a phone launched under a hold that had just stopped it
+    paired before the hold asked, so the hold said NOT paired and started again, over and over)."""
+
+    def test_the_launch_is_skipped_once_the_hold_moved_pair_json_aside(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        body = text[text.index("supervise_one() {"):]
+        body = body[:body.index("\n}\n")]
+        guard = body.index('[[ -z "$pair" || -f "$root/pair.json" ]] || return 0')
+        self.assertLess(body.index("app_running || running=$?"), body.index("(( running == 1 )); then"))
+        self.assertLess(body.index("(( running == 1 )); then"), guard)
+        self.assertLess(guard, body.index('bash "$self" _launch'))
+
+
+class StaleSimService(unittest.TestCase):
+    """host.sh sim_create: a device create that says "runtime path not found" restarts this user's stale
+    CoreSimulatorService once and creates again, only while no simulator of the user runs (cmux25, 2026-12-05)."""
+
+    def test_the_service_restarts_only_with_no_simulator_running(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        body = text[text.index("sim_create() {"):]
+        body = body[:body.index("\n}\n")]
+        guard = body.index('grep -q "runtime path not found" "$err" || pgrep -u "$(id -u)" -x launchd_sim')
+        # By its launchd job in this user's domain, so no other process whose arguments name the service is hit.
+        restart = body.index('launchctl kill SIGTERM "user/$(id -u)/com.apple.CoreSimulator.CoreSimulatorService"')
+        self.assertLess(guard, restart)
+        self.assertLess(restart, body.rindex('simctl create "$@"'))
+        self.assertIn('udid="$(sim_create "$device_name" "$dtype" "$runtime")"', text)
+        self.assertNotIn('udid="$(simctl create ', text)
+
+
+class FleetNode(unittest.TestCase):
+    """host.sh: the Mac app's web bundles get the fleet's newest node on PATH, as bun (cmux25/cmux28, 2026-12-05:
+    "the webviews app build needs node 22.18 or newer on PATH (found: none)" after an hour of building)."""
+
+    def test_the_fleet_node_is_put_on_path_next_to_bun(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        bun = text.index('export PATH="$fleet_bun:$PATH"')
+        node = text.index('fleet_node="$(ls -d /Users/Shared/cmux-build-fleet/tools/node-[0-9]* 2>/dev/null')
+        self.assertLess(bun, node)
+        self.assertLess(node, text.index("own_home() {"), "before any build runs")
+        self.assertIn('if [[ -n "$fleet_node" && -x "$fleet_node/bin/node" ]]; then export PATH="$fleet_node/bin:$PATH"; fi',
+                      text)
+
+    def test_the_newest_fleet_node_wins(self):
+        with tempfile.TemporaryDirectory() as root:
+            for v in ("node-22.9.0", "node-24.22.1", "node-24.3.0"):
+                Path(root, v, "bin").mkdir(parents=True)
+                Path(root, v, "bin", "node").write_text("#!/bin/sh\n")
+                Path(root, v, "bin", "node").chmod(0o755)
+            out = subprocess.run(["bash", "-c", f'ls -d {root}/node-[0-9]* | sort -t- -k2 -V | tail -n 1'],
+                                 capture_output=True, text=True, check=True).stdout.strip()
+            self.assertEqual(Path(out).name, "node-24.22.1")
+
+
+class PairPhoneSetupDone(unittest.TestCase):
+    """host.sh install_and_launch: a pair's phone launches with setup done. A pair's phone is a fresh install signed
+    in at launch, which drops the plist's setupComplete, so every relaunch and swap opened on setup's intro over the
+    shell (cmux28 and cmux13s-mac-mini pair 1, 2026-12-05: phone.png showed the intro, not the paired app)."""
+
+    def test_a_pairs_phone_launch_says_setup_is_done(self):
+        text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+        body = text[text.index("install_and_launch() {"):]
+        body = body[:body.index("\n}\n")]
+        guard = body.index('[[ -z "$pair" ]] || setup=(-cmuxMobile.setupComplete YES)')
+        launch = body.index('launch "$udid" "$bundle_id" ${setup[@]+"${setup[@]}"}')
+        self.assertLess(guard, launch)
+        self.assertLess(launch, body.index('${launch_args[@]+"${launch_args[@]}"}', launch), "the caller's arguments last")
+
+    def test_the_e2e_pairing_launches_say_setup_is_done(self):
+        text = (ROOT / "scripts" / "ci" / "cmux_next_pair_e2e.py").read_text()
+        self.assertEqual(text.count('"-cmux-mobile-settings-page", "devices"] + SETUP_DONE'), 2)
+        self.assertNotIn('"-cmux-mobile-settings-page", "devices"],', text)
 
 
 if __name__ == "__main__":

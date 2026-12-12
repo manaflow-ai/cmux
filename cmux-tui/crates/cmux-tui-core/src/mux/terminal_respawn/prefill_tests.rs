@@ -17,7 +17,33 @@ fn known_harnesses_resume_valid_sessions_only() {
         resume_command("muse", "01a14ec1-9cca-7b72-832c-5148ab7bcd41", None).as_deref(),
         Some("muse resume 01a14ec1-9cca-7b72-832c-5148ab7bcd41")
     );
-    assert_eq!(resume_command("opencode", "abc", None), None);
+    assert_eq!(
+        resume_command("opencode", "ses_d9bb0c53", None).as_deref(),
+        Some("opencode --session ses_d9bb0c53")
+    );
+    assert_eq!(resume_command("opencode", "a;b", None), None);
+}
+
+/// 2026-12-11: loginwindow SIGTERMed the owner daemon at
+/// an update's relaunch, and the opencode in a surviving shell with it.
+#[cfg(unix)]
+#[test]
+fn an_agent_lost_while_away_names_the_owner_stop_only_when_recent() {
+    let stop = r#"{"at_ms":1000,"daemon_pid":76725,"event":"daemon_signal","sender":{"name":"loginwindow","parent_name":null,"ppid":1},"sender_pid":414,"sender_uid":0,"signal":15}"#;
+    let log = format!("{stop}\n{{\"event\":\"terminal_respawned\",\"at_ms\":1500}}\nnot json\n");
+    assert_eq!(owner_stop_in(&log, 4000).as_deref(), Some("SIGTERM from loginwindow"));
+    assert_eq!(owner_stop_in(&log, 1000 + OWNER_STOP_WINDOW_MS + 1), None);
+    assert_eq!(owner_stop_in(&log, 999), None);
+    assert_eq!(owner_stop_in("{\"event\":\"terminal_respawned\"}\n", 4000), None);
+    let unnamed = stop.replace("loginwindow", "");
+    assert_eq!(owner_stop_in(&unnamed, 4000).as_deref(), Some("SIGTERM"));
+    let (title, body) = lost_agent_notice("opencode", Some("SIGTERM from loginwindow"));
+    assert_eq!(title, "opencode resumed");
+    assert_eq!(
+        body,
+        "opencode ended while cmux restarted (SIGTERM from loginwindow). cmux started its session again in this tab."
+    );
+    assert_eq!(lost_agent_notice("antigravity", None).0, "agy resumed");
 }
 
 #[test]
@@ -198,4 +224,159 @@ fn a_resume_on_a_restored_prompt_erases_the_line_first() {
     assert_eq!(last.input(&mut rebuilt, true).as_deref(), Some("claude --resume a"));
     rebuilt.vt_write(b"\r\n\x1b]133;A\x07$ \x1b]133;B\x07");
     assert_eq!(prefill.input(&mut rebuilt, true).as_deref(), Some("claude --resume a\r"));
+}
+
+/// agy resumes as `agy --conversation <id>` with its flags; a conversation
+/// whose model is known resumes on it, in place of any `--model`/`--effort`
+/// it started with (a1420, 2026-12-02).
+#[test]
+fn an_agy_session_resumes_its_conversation_on_its_own_model() {
+    let id = "a12907f0-4506-48bd-abec-f72c05ac2b51";
+    assert_eq!(
+        resume_command("antigravity", id, None).as_deref(),
+        Some(format!("agy --conversation {id}").as_str())
+    );
+    let launch = AgentLaunch {
+        args: strings(&["--model", "Claude Opus 5.5 (Medium)", "--effort=low", "--sandbox"]),
+        env: vec![],
+        wrapper: vec![],
+    };
+    assert_eq!(
+        resume_command("antigravity", id, Some(&launch)).as_deref(),
+        Some(
+            format!(
+                "agy --conversation {id} --model 'Claude Opus 5.5 (Medium)' --effort=low --sandbox"
+            )
+            .as_str()
+        ),
+        "without a known model the flags it started with stay"
+    );
+}
+
+#[test]
+fn an_agy_model_from_its_conversation_replaces_the_started_model_and_effort() {
+    let launch = AgentLaunch {
+        args: strings(&[
+            "--model",
+            "Claude Opus 5.5 (Medium)",
+            "--dangerously-skip-permissions",
+            "--effort=low",
+            "--effort",
+            "max",
+            "--sandbox",
+        ]),
+        env: vec![],
+        wrapper: strings(&["sr2"]),
+    };
+    assert_eq!(
+        resume_command_on("antigravity", "c1", Some(&launch), Some("Gemini 4 Neon (High)"))
+            .as_deref(),
+        Some(
+            "sr2 agy --conversation c1 --model 'Gemini 4 Neon (High)' \
+             --dangerously-skip-permissions --sandbox"
+        )
+    );
+    assert_eq!(
+        resume_command_on("antigravity", "c1", None, Some("Gemini 4 Neon (High)")).as_deref(),
+        Some("agy --conversation c1 --model 'Gemini 4 Neon (High)'")
+    );
+    // The model never reaches another harness.
+    assert_eq!(
+        resume_command_on("claude", "c1", None, Some("Gemini 4 Neon (High)")).as_deref(),
+        Some("claude --resume c1")
+    );
+}
+
+#[test]
+fn classic_resume_uses_the_saved_account_and_waits_for_return_when_ended_or_disabled() {
+    let mut agent = cmux_classic_import::model::Agent {
+        harness: "codex".into(),
+        session_id: "abc-123".into(),
+        account_directory: Some("/account one".into()),
+        working_directory: None,
+        auto_resume: true,
+    };
+    let text = "CODEX_HOME='/account one' codex resume abc-123";
+    let running = classic_prefill(&agent, true).unwrap();
+    assert_eq!(running.input(&mut screen(PROMPT), true), Some(format!("{text}\r")));
+    assert_eq!(running.input(&mut screen(PROMPT), false), None);
+    assert_eq!(running.input(&mut screen(b"question"), true), None);
+    assert!(!classic_prefill(&agent, false).unwrap().run);
+    agent.auto_resume = false;
+    let ended = classic_prefill(&agent, true).unwrap();
+    assert_eq!(ended.input(&mut screen(PROMPT), true).as_deref(), Some(text));
+    agent.session_id = "bad\ncommand".into();
+    assert!(classic_prefill(&agent, true).is_none());
+    agent.session_id = "--last".into();
+    assert!(classic_prefill(&agent, true).is_none());
+}
+
+#[test]
+fn classic_agy_uses_its_conversation_without_an_account_override() {
+    let mut agent = cmux_classic_import::model::Agent {
+        harness: "antigravity".into(),
+        session_id: "a12907f0-4506-48bd-abec-f72c05ac2b51".into(),
+        account_directory: None,
+        working_directory: None,
+        auto_resume: true,
+    };
+    let text = format!("agy --conversation {}", agent.session_id);
+    let running = classic_prefill(&agent, true).unwrap();
+    assert_eq!(running.input(&mut screen(PROMPT), true), Some(format!("{text}\r")));
+    agent.auto_resume = false;
+    assert_eq!(classic_prefill(&agent, true).unwrap().input(&mut screen(PROMPT), true), Some(text));
+    agent.account_directory = Some("/ignored".into());
+    assert!(classic_prefill(&agent, true).is_none());
+}
+
+#[test]
+fn classic_builtins_resume_only_the_saved_id_at_a_shell_prompt() {
+    for (kind, command) in [
+        ("claude", "claude --resume"),
+        ("codex", "codex resume"),
+        ("muse", "muse resume"),
+        ("antigravity", "agy --conversation"),
+        ("grok", "grok -r"),
+        ("pi", "pi --session"),
+        ("omp", "omp --session"),
+        ("campfire", "campfire --session"),
+        ("amp", "amp threads continue"),
+        ("cursor", "cursor-agent --resume"),
+        ("gemini", "gemini --resume"),
+        ("kiro", "kiro-cli chat --resume-id"),
+        ("opencode", "opencode --session"),
+        ("rovodev", "acli rovodev run --restore"),
+        ("hermes-agent", "hermes --resume"),
+        ("copilot", "copilot --resume"),
+        ("codebuddy", "codebuddy --resume"),
+        ("factory", "droid --resume"),
+        ("qoder", "qodercli --resume"),
+        ("kimi", "kimi --resume"),
+    ] {
+        let mut agent = cmux_classic_import::model::Agent {
+            harness: kind.into(),
+            session_id: "saved-123".into(),
+            account_directory: None,
+            working_directory: None,
+            auto_resume: true,
+        };
+        let running = classic_prefill(&agent, true).unwrap();
+        let text = format!("{command} saved-123");
+        assert_eq!(running.input(&mut screen(PROMPT), true), Some(format!("{text}\r")));
+        assert!(!classic_prefill(&agent, false).unwrap().run);
+        agent.auto_resume = false;
+        let ended = classic_prefill(&agent, true).unwrap();
+        assert_eq!(ended.input(&mut screen(PROMPT), true), Some(text));
+        agent.auto_resume = true;
+        for invalid in ["--last", "..", "a;b", "a\nb", "/tmp/session", "$(id)"] {
+            agent.session_id = invalid.into();
+            assert!(classic_prefill(&agent, true).is_none(), "{kind}: {invalid}");
+        }
+        if kind == "gemini" {
+            for selector in ["latest", "1"] {
+                agent.session_id = selector.into();
+                assert!(classic_prefill(&agent, true).is_none());
+            }
+        }
+    }
 }

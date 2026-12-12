@@ -68,7 +68,10 @@ scanners judged, through guardrails; own_pair). A push rebased onto origin/feat-
 counts from where HEAD meets it, a second push from its old remote head. Everything others landed is in that
 base, so it never refuses a push, never cancels the push's own rise (an upstream drop that came in through a
 merge is not the push's) and never lends the push an exception. The count rule, the record rule, the
-exceptions the push adds and every rule module read that one range.
+exceptions the push adds and every rule module read that one range. A branch stacked on another open PR
+(push_range.stacked_parents; #77041 on #77011, 2026-12-07) counts from its base with the parent's head merged in
+(stacked_base), so growth it carries as the parent has it is the parent's and its own still refuses; when that
+merge conflicts, the parent's own refusals are taken off word for word (take_off_stacked).
 
 When a count drops, it passes, and prints `lower plans/cmux-next/arch-ratchet.json:
 scripts/cmux-next/arch-ratchet.py --update` with the rows the pushed json leaves stale, judged over the
@@ -331,7 +334,9 @@ def own_pair(own) -> tuple[str, str]:
     OWN.before (what the branch's old remote head already had, which the gate and guardrails take off a merge)
     is not taken off here: commits of the pushed branch that an earlier push sent count again in a merge push,
     as they do after a rebase (3f25c6b0fc2: the branch lands as one change, and a rule module's refusal has no
-    key to match across ranges)."""
+    key to match across ranges). A stacked parent PR's range (OWN.stacked) is the one exception: push_refusals
+    counts from the base with the parent's head merged in (stacked_base), else takes the parent's refusals off
+    word for word (take_off_stacked)."""
     return own.base, own.head
 
 
@@ -940,11 +945,67 @@ def push_refusals(repo: Path, ranges: list,
     never a gate) reads the refusals from here to name each one as a warning."""
     rules, warnings = load_rules()
     refusals, notes = [], [f"arch-ratchet: WARNING: {w}" for w in warnings]
-    for own in load_push_range().as_own_ranges(repo, ranges, upstream_ref):
-        got, extra = check_own(repo, *own_pair(own), rules, upstream_ref)
+    push_range = load_push_range()
+    for own in push_range.as_own_ranges(repo, ranges, upstream_ref):
+        base, head = own_pair(own)
+        stacked = tuple(getattr(own, "stacked", ()) or ())
+        merged = stacked_base(repo, base, stacked) if stacked else None
+        if merged:
+            notes.append(f"arch-ratchet: counted over {base[:11]} with the stacked parent's "
+                         + ", ".join(tip[:11] for _, tip in stacked) + f" merged in ({merged[:11]})")
+        got, extra = check_own(repo, merged or base, head, rules, upstream_ref)
+        if stacked and not merged:
+            got, extra = take_off_stacked(repo, own, got, extra, rules, upstream_ref, push_range)
         refusals += got
         notes += extra
     return refusals, notes
+
+
+def stacked_base(repo: Path, base: str, stacked) -> str | None:
+    """A commit (never a ref) whose tree is BASE with the head of every stacked parent range (OwnRange.stacked)
+    merged in, by `git merge-tree --write-tree`: counted from it, a branch stacked on another PR owns what it adds
+    over the parent's head and the upstream together, so a file it carries as the parent has it counts zero and its
+    own growth counts in full. None when a merge conflicts or git cannot say (take_off_stacked answers then). Its
+    author, committer and dates are fixed, so the same merge is the same commit (the facts cache keys by it)."""
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_INDEX_FILE", "GIT_WORK_TREE")}
+    env.update(GIT_AUTHOR_NAME="arch-ratchet", GIT_AUTHOR_EMAIL="arch-ratchet@localhost",
+               GIT_COMMITTER_NAME="arch-ratchet", GIT_COMMITTER_EMAIL="arch-ratchet@localhost",
+               GIT_AUTHOR_DATE="1700000000 +0000", GIT_COMMITTER_DATE="1700000000 +0000")
+    merged = base
+    for _start, tip in stacked:
+        tree = subprocess.run(["git", "-C", str(repo), "merge-tree", "--write-tree", "--no-messages", merged, tip],
+                              capture_output=True, text=True, env=env)
+        lines = tree.stdout.split()
+        if tree.returncode != 0 or not lines:
+            return None
+        commit = subprocess.run(["git", "-C", str(repo), "commit-tree", lines[0], "-p", merged, "-p", tip,
+                                 "-m", "arch-ratchet: the base with a stacked parent merged in"],
+                                capture_output=True, text=True, env=env)
+        if commit.returncode != 0 or not commit.stdout.strip():
+            return None
+        merged = commit.stdout.strip()
+    return merged if merged != base else None
+
+
+def take_off_stacked(repo: Path, own, got: list[tuple[str, str]], notes: list[str], rules, upstream_ref: str,
+                     push_range) -> tuple[list[tuple[str, str]], list[str]]:
+    """GOT (the refusals over OWN's base..head) less those its stacked parent PR's own range gives word for word
+    (OwnRange.stacked, push_range.stacked_parents): a parent's growth that HEAD carries as the parent has it is the
+    parent's, judged on its push. A refusal matches only when its row, count and every site line are the same, so
+    the push's own growth in the same row (a larger count, another site) still refuses, with the parent's sites
+    shown beside it."""
+    stacked = tuple(getattr(own, "stacked", ()) or ())
+    if not got or not stacked:
+        return got, notes
+    parents: list[tuple[str, str]] = []
+    for base, head in stacked:
+        parents += check_own(repo, base, head, rules, upstream_ref)[0]
+    kept = push_range.less(got, [parents])
+    if len(kept) < len(got):
+        notes = notes + [f"arch-ratchet: {len(got) - len(kept)} refusal(s) are the stacked parent's own (what "
+                         + ", ".join(f"{h[:11]} adds over {b[:11]}" for b, h in stacked)
+                         + "), not this push's"]
+    return kept, notes
 
 
 def run_push(repo: Path, ranges: list, upstream_ref: str = UPSTREAM,
@@ -1306,6 +1367,13 @@ def update(repo: Path, rev: str = "HEAD", upstream_ref: str = UPSTREAM, anchor: 
             return 1
         if anchor is not None and not counts.SHA.fullmatch(anchor):  # a ref name; a full sha is never looked up
             anchor = git(repo, "rev-parse", "--verify", "--quiet", f"{anchor}^{{commit}}")[1] or anchor
+        if anchor is None:
+            # The refusal's own first candidate is the deterministic next step: take it instead of printing it
+            # (Leo, 2026-12-06: "what if we just had more automated routing"; cmux#74929 stalled on this rerun).
+            anchor = next((candidate for candidate, _ in anchor_candidates(repo, since, upstream_ref)
+                           if valid_anchor(repo, since, candidate, upstream_ref)), None)
+            if anchor:
+                print(f"arch-ratchet: no --anchor given: taking {anchor[:11]}, the first commit to count from")
         if anchor is None or not valid_anchor(repo, since, anchor, upstream_ref):
             print(f"arch-ratchet: --update refused: {path.name} not written. Its measured_sha {since} is not a "
                   f"commit of {shown(upstream_ref)} (a squash or rebase orphaned the commit --update measured), so no rise "
@@ -1440,7 +1508,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         push_range = load_push_range()
         own = (push_range.given_range(repo, args.base, head) if args.base
-               else push_range.manual_range(repo, head, args.upstream))
+               else push_range.manual_range(repo, head, args.upstream, local_ref=args.head))
     except ValueError as error:
         print(f"arch-ratchet: {error}", file=sys.stderr)
         return 2

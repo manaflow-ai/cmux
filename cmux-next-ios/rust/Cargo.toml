@@ -32,10 +32,16 @@ cmux-rd-ffi = { path = "../../cmux-tui/crates/cmux-rd-ffi" }
 cmux-terminal-prediction = { path = "../../cmux-tui/crates/cmux-terminal-prediction" }
 # Toggle Terminal and Chat: the Mac's pair route (`tabs::terminal_chat_toggle`), which the phone asks too.
 cmux-window-rules = { path = "../../cmux-tui/crates/cmux-window-rules" }
+# The Mac's close-focus rule (`close_focus::tab`), for the tab the phone lands on after one closes under it.
+cmux-focus-core = { path = "../../cmux-tui/crates/cmux-focus-core" }
 # A message's Markdown as one line of words, shared with the daemon's Home rows (the Chief's push body).
 cmux-message-preview = { path = "../../cmux-tui/crates/cmux-message-preview" }
 # The egress gate (docs/privacy.md): every HTTP client and WebSocket connect the phone and the Mac bridge make.
 cmux-egress = { path = "../../cmux-tui/crates/cmux-egress" }
+# The Workspaces list's store and plan off the main thread (cmux-mobile-link-ffi src/workspaces_list.rs),
+# ordering rows with the Mac sidebar's own engine (cmux-layout-reducer, a dev-dependency for its documents).
+cmux-mobile-workspaces-list = { path = "../../cmux-tui/crates/cmux-mobile-workspaces-list" }
+cmux-layout-reducer = { path = "../../cmux-tui/crates/cmux-layout-reducer" }
 anyhow = "1"
 base64 = "0.22"
 bytes = "1"

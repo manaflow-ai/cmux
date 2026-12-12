@@ -1,82 +1,113 @@
 import AppKit
 import CmuxNextAgentPane
 import CmuxNextBrowser
+import CmuxNextBrowserTabs
 import CmuxNextDaemon
+import CmuxNextDesign
+import CmuxNextMacScreen
 import CmuxNextSettings
 import Foundation
 
-/// The machine a New Tab page opens on (cx-gaq9): the folder and home it shows
-/// are that machine's, from its daemon's tree, never this Mac's when the tab
-/// runs on an SSH or Cloud machine.
+/// The machine a New Tab page opens on (cx-gaq9): folder, home, and project choices come from that machine's daemon.
 struct NewTabPageMachine {
-    /// The page's folder: the selected tab's, else the first folder another tab of its
-    /// workspace reports on that machine (a remote workspace's chat tab has none).
-    let cwd: String?
-    /// This Mac's home for a local tab; nil on another machine, whose home the app does not
-    /// know, so a typed `~/path` is never read as a file on this Mac.
-    let home: String?
-    /// The project choices on another machine: the folders its workspaces' tabs report there;
-    /// nil for this Mac (the page lists this Mac's projects). Never this Mac's folders (cx-k21v).
-    let remoteFolders: [String]?
-
-    /// `pane`: the pane the page opens in. With no selected tab (an empty pane) its machine
-    /// decides: a pane of another machine uses its workspace's folder there, never this Mac's.
+    let cwd: String?, home: String?, remoteFolders: [String]? // home: nil on another machine; remoteFolders: nil on this Mac (cx-k21v)
     @MainActor init(_ services: AppServices, selected: TabModel?, pane: PaneController? = nil) {
         guard let daemon = selected.map(services.machines.daemon(forTab:)) ?? pane?.daemon, !daemon.isLocal else {
-            // Beside an agent chat, the chat's exact folder (it has no daemon folder).
-            (cwd, home, remoteFolders) = (NewTerminalStart.inherited(besides: selected, in: pane?.pane ?? selected.flatMap { services.locateTab(model: $0)?.1 }, services: services) ?? selected?.cwd,
-                                       NSHomeDirectory(), nil)
-            return
+            (cwd, home, remoteFolders) = (NewTerminalStart.inherited(besides: selected, in: pane?.pane ?? selected.flatMap { services.locateTab(model: $0)?.1 }, services: services) ?? selected?.cwd, NSHomeDirectory(), nil); return
         }
-        let store = daemon.store
-        let workspace = selected.flatMap { store.pane(containing: $0.surface) }.flatMap { store.workspace(containing: $0.handle) }
-            ?? pane.flatMap { store.workspace(containing: $0.pane.handle) }
+        let store = daemon.store, workspace = selected.flatMap { store.pane(containing: $0.surface) }.flatMap { store.workspace(containing: $0.handle) } ?? pane.flatMap { store.workspace(containing: $0.pane.handle) }
         (cwd, home, remoteFolders) = (selected?.cwd ?? workspace?.firstTabFolder, nil, store.tabFolders)
+    }
+    /// Reserves `NewTabOmnibarRow`'s toolbar height on a parked spare so adoption matches destination height (`parkedSize == rest.size`).
+    @MainActor static func reserveOmnibarRowHeight(on view: AgentPaneView) {
+        guard view.topBar.view == nil else { return }
+        view.topBar.reserveHeight { [weak view] in NewTabOmnibarRow.toolbarRowHeight(scale: view?.window?.backingScaleFactor ?? WindowlessScale.current ?? 2) }
     }
 }
 
-/// The New Tab page's omnibar row (``NewTabOmnibarRow``, a browser tab's own chrome) over the page, and the morph when a
-/// pane goes between a New Tab page's row and a browser tab's (``OmnibarRowMorph``).
+/// The New Tab page's omnibar row (`NewTabOmnibarRow`) and morph between New Tab and browser chrome (`OmnibarRowMorph`).
 extension AgentPaneView {
-    /// The omnibar row `view`, a pane's content, shows at its top: a New Tab page's, or a browser tab's chrome.
     static func omnibarRow(of view: NSView?) -> BrowserChromeView? {
         if let page = view as? AgentPaneView, page.showsToolbarRow, let row = page.topBar.view as? NewTabOmnibarRow { return row.chrome }
         return (view as? BrowserChromeView).flatMap { $0.showsToolbarRowAtTop ? $0 : nil }
     }
 
-    /// A pane shows `content` as tab `key`: a New Tab page gets its row; the morph from `rowBefore`, run once the
-    /// content is in the pane.
-    static func showOmnibarRow(_ content: TabContent?, key: String?, after rowBefore: BrowserChromeView?, machine: String?,
-                               services: AppServices) -> OmnibarRowMorph? {
-        if case .agent(let page) = content, let key, page.model.newTab != nil { page.attachOmnibarRow(key: key, machine: machine, services: services) }
-        return OmnibarRowMorph(from: rowBefore, to: omnibarRow(of: content?.view))
+    static func showOmnibarRow(_ content: TabContent?, key: String?, after rowBefore: BrowserChromeView?, machine: String?, services: AppServices) -> OmnibarRowMorph? {
+        if case .agent(let page) = content, let key, page.model.newTab != nil, (page.topBar.view as? NewTabOmnibarRow).map({ $0.key != key || $0.machine != machine }) ?? true { page.attachOmnibarRow(key: key, machine: machine, services: services) }
+        guard let from = rowBefore, let to = omnibarRow(of: content?.view), MotionMove.spring(.move, in: Motion.overlays, window: from.window ?? to.window) != nil else { return nil }
+        return OmnibarRowMorph(from: from, to: to)
     }
 
-    /// Made once per page view; a spare page adopted by another tab, or moved to another machine's pane, follows its tab.
-    private func attachOmnibarRow(key: String, machine: String?, services: AppServices) {
+    /// Made once per page view (pre-attached on parked spares); follows its tab when adopted or moved across machines.
+    func attachOmnibarRow(key: String, machine: String?, services: AppServices) {
         if let row = topBar.view as? NewTabOmnibarRow {
-            (row.key, row.machine) = (key, machine)
-            row.entry.state.profileBadge = services.cache.profileBadge?(key)
-            row.findExtensions()
-            return
+            let store = services.agentTabs; store.newTabOmnibars.rebind(row, to: key, machine: machine, incoming: store.tabKey(key, machine: machine), resolvePrevious: { store.tabKey($0, machine: $1) }, afterRebind: { $0.entry.state.profileBadge = key.isEmpty ? nil : services.cache.profileBadge?(key); $0.findExtensions() }); return
         }
         weak var row: NewTabOmnibarRow?
-        let actions = NewTabOmnibarRow.Actions(open: { [weak services] url, beside in
-            guard let row, let handler = services?.agentTabs.newTabPage(row.key, machine: row.machine)?.handler else { return }
-            handler.open(row.key, AgentPaneOpenTab(kind: .browser, text: url.absoluteString, picked: true, beside: beside))
-        }, focusPage: { [weak self] in
-            if let self, window != nil { focusChat() }
-        }, press: { [weak self] button, anchor in // the page's own menus: Browser Profile and More
-            self?.presentNewTabToolbarMenu(button == .profile ? .profile : .more, anchor: anchor)
-        }, extensions: { [weak services] in services?.cache.cef.extensionStore(for: .default) })
-        let made = NewTabOmnibarRow(key: key, cardClip: self, suggestions: { services.cache.suggestionEngine(forPage: $0) },
-                                    history: services.cache.history(for: .default), actions: actions)
-        made.machine = machine
-        made.entry.state.configureToolbar = { [weak services] buttons in
-            buttons.pins = { [weak services] in services?.settings.map(BrowserToolbarButtonsSetting.current)?.pinned ?? BrowserToolbarButtonsSetting.fallback }
-        }
-        made.entry.state.profileBadge = services.cache.profileBadge?(key)
-        row = made
-        topBar.set(made, height: { [weak made] in made?.chrome.toolbarRowHeight ?? 0 }, focus: { [weak made] in made?.focusLocation() })
+        let actions = NewTabOmnibarRow.Actions(open: { [weak services] url, disposition in
+            guard let row, !row.key.isEmpty, let services else { return }
+            if disposition == .currentTab { services.agentTabs.newTabPage(row.key, machine: row.machine)?.handler.open(row.key, AgentPaneOpenTab(kind: .browser, text: url.absoluteString, picked: true)) }
+            else { NewTabPage.openOmnibar(url, disposition: disposition, from: row.key, machine: row.machine, services: services) }
+        }, focusPage: { [weak self] in if let self, window != nil { focusChat() } },
+           press: { [weak self] button, anchor in self?.presentNewTabToolbarMenu(button == .profile ? .profile : .more, anchor: anchor) },
+           extensions: { [weak services] in services?.cache.cef.extensionStore(for: .default) })
+        let made = NewTabOmnibarRow(key: key, cardClip: self, suggestions: { services.cache.suggestionEngine(forPage: $0) }, history: services.cache.history(for: .default), actions: actions)
+        made.machine = machine; made.entry.state.configureToolbar = { [weak services] buttons in buttons.pins = { [weak services] in services?.settings.map(BrowserToolbarButtonsSetting.current)?.pinned ?? BrowserToolbarButtonsSetting.fallback } }
+        made.entry.state.profileBadge = key.isEmpty ? nil : services.cache.profileBadge?(key); if !key.isEmpty { services.agentTabs.newTabOmnibars.restoreIfSaved(made, for: services.agentTabs.tabKey(key, machine: machine)) }
+        row = made; topBar.set(made, height: { [weak made] in made?.chrome.toolbarRowHeight ?? 0 }, focus: { [weak made] in made?.focusLocation() }, onHide: { [weak made] resign in _ = made?.saveAndEndEditingForTabSwitch(resignKeyboard: resign) })
+    }
+
+    func clearOmnibarRowTab() {
+        guard let row = topBar.view as? NewTabOmnibarRow else { return }; row.resetOmnibarState(); (row.key, row.machine, row.entry.state.profileBadge) = ("", nil, nil)
+    }
+}
+
+extension NewTabPage {
+    @discardableResult static func dismissOmnibarEditing(in view: NSView?, closingOnto next: BrowserEntry? = nil) -> Bool { // `next`: the tab shown next when the leaving one closed; true: a blank tab's suggestion card stays for it (`BrowserChromeView.endOmnibarEditing`)
+        if let chrome = view as? BrowserChromeView { return chrome.endOmnibarEditing(closingOnto: next) } else if let agent = view as? AgentPaneView, let row = agent.topBar.view as? NewTabOmnibarRow { _ = row.saveAndEndEditingForTabSwitch() } else if let page = view as? InternalPageView, let bar = page.topBar as? MarkdownOmnibarBar { _ = bar.toolbar.addressBar.endEditingForTabSwitch() }; return false
+    }
+    static func makeOwnOmnibarRow(in pane: PaneController) -> NewTabOmnibarRow {
+        let row = NewTabOmnibarRow.paneField(key: pane.currentTabKey ?? "pane-field-\(pane.paneKey)", cardClip: pane.view, suggestions: { [weak pane] in pane?.services.cache.suggestionEngine(forPage: $0) ?? OmniboxSuggestionEngine() }, history: pane.services.cache.history(for: .default), open: { [weak pane] url, disposition in if let pane { openOmnibarURL(url, disposition: disposition, in: pane, opener: pane.selectedTab?.surface) } }, focusPage: { [weak pane] in pane?.focusContent() }); pane.view.ownOmnibars.bindNewRow(row, to: pane.currentTabKey); return row
+    }
+    static func hideOwnOmnibarRow(_ row: PaneTabRowFieldRow.OwnRow, in pane: PaneController) { if let own = row as? NewTabOmnibarRow { pane.view.ownOmnibars.hide(row: own, currentTabKey: pane.currentTabKey, isTabLive: { isOwnTabLive($0, in: pane) }, deferKeyboardResign: true) } }
+    static func syncOwnOmnibar(from leaving: String?, to next: String?, in pane: PaneController) { let own = pane.view.rowField.ownRow as? NewTabOmnibarRow; guard own != nil || pane.view.ownOmnibars.hasSavedStates else { pane.view.ownOmnibars.noteTab(next); return }; let standsIn = leaving.flatMap { l in next.map { pane.daemon.store.creations.replacement(ofStandIn: l, in: pane.pane)?.id == $0 } } ?? false; pane.view.ownOmnibars.switchTab(from: leaving, to: next, standsInForNext: standsIn, isTabLive: { isOwnTabLive($0, in: pane) }, row: own) }
+    static func suspendOmnibars(in pane: PaneController) { if let own = pane.view.rowField.shownOwnRow as? NewTabOmnibarRow { pane.view.ownOmnibars.hide(row: own, currentTabKey: pane.currentTabKey, isTabLive: { isOwnTabLive($0, in: pane) }) }; dismissOmnibarEditing(in: pane.view.content) }
+    private static func isOwnTabLive(_ key: String, in pane: PaneController) -> Bool { pane.pane.tabs.contains { $0.id == key } || pane.stripModel.tabs.contains { $0.id.rawValue == key } }
+    static func activeOmnibar(in pane: PaneController?) -> AddressBarView? {
+        guard let pane else { return nil }
+        if case .browser(let entry) = pane.currentContent { return entry.chrome?.addressBar }
+        if case .agent(let page) = pane.currentContent, let row = page.topBar.view as? NewTabOmnibarRow { return row.chrome.addressBar }
+        if case .page(let view) = pane.currentContent, let bar = view.topBar as? MarkdownOmnibarBar { return bar.toolbar.addressBar }
+        return (pane.view.rowField.shownOwnRow as? NewTabOmnibarRow)?.chrome.addressBar
+    }
+    static func editingOmnibar(in content: WorkspaceContentController?) -> AddressBarView? {
+        if let bar = activeOmnibar(in: content?.focusedPane), bar.editsAsFirstResponder { return bar }
+        return content?.panes.values.lazy.compactMap(activeOmnibar(in:)).first(where: \.editsAsFirstResponder)
+    }
+    static func refusesPairingLink(_ url: URL, services: AppServices) -> Bool {
+        guard let refusal = MacScreenPages.pairingLinkRefusal(for: url.absoluteString) else { return false }; services.registry.refuse(refusal); return true
+    }
+    static func openOmnibar(_ url: URL, disposition: OmnibarDisposition, from key: String, machine: String?, services: AppServices) {
+        guard !refusesPairingLink(url, services: services) else { return }
+        if ChromiumPageRoute(url) == .passwordsPage { try? ChromiumPageRouter.showPasswords(services, focus: disposition != .newBackgroundTab); return }
+        guard let pane = Self.hosting(key, services, onMachine: machine ?? "local") ?? services.paneController(showingTab: key) else { return }
+        if let cloud = services.agentTabs.cloudPageOrigins[key], Self.opensOnCloud(AgentPaneOpenTab(kind: .browser, text: url.absoluteString, picked: true), chat: cloud, in: pane, services: services, close: {}) { return }
+        openOmnibarURL(url, disposition: disposition, in: pane, opener: pane.pane.tabs.first(where: { $0.id == key })?.surface)
+    }
+    static func openOmnibarURL(_ url: URL, disposition: OmnibarDisposition, in pane: PaneController, opener: SurfaceID? = nil) {
+        let services = pane.services; guard !refusesPairingLink(url, services: services) else { return }
+        if ChromiumPageRoute(url) == .passwordsPage { try? ChromiumPageRouter.showPasswords(services, focus: disposition != .newBackgroundTab); return }
+        if disposition == .newWindow { return openInNewWindow(url, from: pane, opener: opener) }
+        _ = pane.newBrowserTab(url: url, engine: BrowserEngineTag.engine(for: url), background: disposition == .newBackgroundTab, opener: opener)
+    }
+    static func openInNewWindow(_ url: URL, from pane: PaneController, opener: SurfaceID? = nil) {
+        let services = pane.services, browserTabs = services.cache.browserTabs, daemon = pane.daemon; guard !refusesPairingLink(url, services: services) else { return }
+        if ChromiumPageRoute(url) == .passwordsPage { try? ChromiumPageRouter.showPasswords(services, focus: true); return }
+        guard let routed = ChromiumPageRouter.routed(url, services: services, focus: true, in: pane) else { return }
+        if services.viewers.openMarkdownHandoff(routed, in: pane, focus: true) { return }
+        let engine = BrowserEngineTag.engine(for: routed) ?? FilePageOpener.tabEngine(for: routed), bound = pane.selectedTab.map { services.remoteLocalhost.boundMachine(ofTab: $0.id) != nil } ?? false
+        guard !bound, BrowserAvailability(enabled: browserTabs.browserEnabled()).allows(routed.absoluteString), browserTabs.isAvailable(on: daemon), daemon === services.activeDaemon,
+              !browserTabs.isIncognitoPane(pane.pane), case .open(let choice) = browserTabs.resolve(requested: engine, inherited: nil, url: routed) else { _ = pane.newBrowserTab(url: routed, engine: engine, background: false, opener: opener); return }
+        WorkspaceHandlers.show(.browser(WorkspaceFirstBrowserTab(url: routed.absoluteString, engine: choice.engine, profileID: browserTabs.resolveProfile(pane.pane, nil))) { _, created in await browserTabs.opened(choice, created.surface, on: daemon) }, services: services, newWindow: true)
     }
 }

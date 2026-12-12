@@ -142,5 +142,9 @@ public final class AgentCursorLayer {
         root.add(Motion.cursor.scheduledFade(.cursorHide, "opacity", from: 1, to: 0, after: delay, on: root), forKey: Self.idleHideKey)
     }
 
+    public func markCompletedAndFadeOut() {
+        armIdleHide(after: 0.72)
+    }
+
     static let idleHideKey = "agentCursor.idleHide"
 }

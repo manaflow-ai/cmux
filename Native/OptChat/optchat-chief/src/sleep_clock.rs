@@ -345,8 +345,9 @@ mod os {
                 },
             };
             // SAFETY: spec is initialized; the old value is not asked for.
-            let result =
-                unsafe { libc::timerfd_settime(self.0.as_raw_fd(), 0, &spec, std::ptr::null_mut()) };
+            let result = unsafe {
+                libc::timerfd_settime(self.0.as_raw_fd(), 0, &spec, std::ptr::null_mut())
+            };
             if result < 0 {
                 Err(io::Error::last_os_error())
             } else {
@@ -369,8 +370,9 @@ mod os {
             loop {
                 // SAFETY: count is 8 writable bytes, the size a timerfd read
                 // needs.
-                let result =
-                    unsafe { libc::read(self.0.as_raw_fd(), count.as_mut_ptr().cast(), count.len()) };
+                let result = unsafe {
+                    libc::read(self.0.as_raw_fd(), count.as_mut_ptr().cast(), count.len())
+                };
                 if result < 0 {
                     let error = io::Error::last_os_error();
                     if error.kind() == io::ErrorKind::Interrupted {

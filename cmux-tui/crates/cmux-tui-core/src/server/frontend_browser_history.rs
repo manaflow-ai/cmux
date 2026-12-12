@@ -142,6 +142,12 @@ pub(crate) struct NewTabParams {
     transaction: Option<String>,
 }
 
+impl NewTabParams {
+    pub(super) fn is_split(&self) -> bool {
+        self.split.is_some()
+    }
+}
+
 const fn activate_by_default() -> bool {
     true
 }

@@ -82,7 +82,13 @@ public enum ConversationDetailsHeaderGeometry {
         quickActionSizes[max(0, min(quickActionSizes.count - 1, index))]
     }
 
-    public static func layout(width: CGFloat, safeTop: CGFloat, offset: CGFloat, showsTabs: Bool, isGroup: Bool, titleHeight: CGFloat = Self.titleHeight, quickActionSize: CGFloat = Self.quickActionSize, tabBarHeight: CGFloat = Self.tabBarHeight) -> ConversationDetailsHeaderLayout {
+    /// `sides` is the details view's own side safe-area insets (a Duo's
+    /// vertical system bar on one side, zero on a regular iPhone in portrait):
+    /// the parts centre on the safe band. The tab bar keeps the full width (it
+    /// carries the scroll edge pocket) and centres its tabs on the band.
+    public static func layout(width: CGFloat, safeTop: CGFloat, offset: CGFloat, showsTabs: Bool, isGroup: Bool, titleHeight: CGFloat = Self.titleHeight, quickActionSize: CGFloat = Self.quickActionSize, tabBarHeight: CGFloat = Self.tabBarHeight, sides: ConversationSideInsets = .zero) -> ConversationDetailsHeaderLayout {
+        let left = sides.left
+        let band = width - sides.left - sides.right
         let quickActionsFromTitle = titleHeight + quickActionsBelowTitle
         let p = progress(offset: offset)
         let size = avatarSize - (avatarSize - collapsedAvatarSize) * p
@@ -95,10 +101,10 @@ public enum ConversationDetailsHeaderGeometry {
         let tabTop = restTabTop - collapseDistance * p
         let restHeight = showsTabs ? restTabTop + tabBarHeight + sectionGap : restActionsBottom + sectionGap
         return ConversationDetailsHeaderLayout(
-            avatar: CGRect(x: (width - size) / 2, y: safeTop, width: size, height: size),
+            avatar: CGRect(x: left + (band - size) / 2, y: safeTop, width: size, height: size),
             titleTop: titleTop,
             titleScale: 1 - (1 - collapsedTitleScale) * p,
-            quickActions: CGRect(x: (width - actionsWidth) / 2, y: titleTop + actionsFromTitle, width: actionsWidth, height: quickActionSize),
+            quickActions: CGRect(x: left + (band - actionsWidth) / 2, y: titleTop + actionsFromTitle, width: actionsWidth, height: quickActionSize),
             quickActionsAlpha: max(0, min(1, 1 - p / quickActionsFadeEnd)),
             tabBar: CGRect(x: 0, y: tabTop, width: width, height: tabBarHeight),
             height: restHeight - collapseDistance * max(0, p)
@@ -110,8 +116,8 @@ public enum ConversationDetailsHeaderGeometry {
     /// square around the avatar, so the header's 60 pt avatar grows into it.
     public static let zoomAlignmentSide: CGFloat = 208
 
-    public static func zoomAlignmentRect(width: CGFloat, safeTop: CGFloat) -> CGRect {
-        let center = CGPoint(x: width / 2, y: safeTop + avatarSize / 2)
+    public static func zoomAlignmentRect(width: CGFloat, safeTop: CGFloat, sides: ConversationSideInsets = .zero) -> CGRect {
+        let center = CGPoint(x: sides.left + (width - sides.left - sides.right) / 2, y: safeTop + avatarSize / 2)
         return CGRect(x: center.x - zoomAlignmentSide / 2, y: center.y - zoomAlignmentSide / 2, width: zoomAlignmentSide, height: zoomAlignmentSide)
     }
 }

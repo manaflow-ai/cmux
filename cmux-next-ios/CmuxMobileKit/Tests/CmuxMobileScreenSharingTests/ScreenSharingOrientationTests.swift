@@ -2,27 +2,33 @@
 import CoreGraphics
 import Testing
 import UIKit
+import CmuxMobileDesign
 @testable import CmuxMobileScreenSharing
 
-/// Away from a Mac's screen the app is portrait on a phone's screen and turns
-/// on an unfolded foldable's ("iPhone Duo"), which people hold either way.
+/// Away from a Mac's screen the app is portrait in the `phone` layout and turns in the `wide` one
+/// (regular width and height: iPhone Duo's inner display), which people hold either way. The
+/// layout comes from size classes only (``CmuxMobileLayoutClass``), never a screen size.
 @Suite struct ScreenSharingOrientationTests {
     @Test func everyIPhoneScreenStaysPortraitHoweverItIsHeld() {
-        // iPhone SE, 17, 17 Pro Max, in both orientations.
-        for size in [CGSize(width: 375, height: 667), CGSize(width: 402, height: 874), CGSize(width: 440, height: 956)] {
-            #expect(ScreenSharingOrientation.resting(windowSize: size) == .portrait)
-            #expect(ScreenSharingOrientation.resting(windowSize: CGSize(width: size.height, height: size.width)) == .portrait)
+        // Portrait: compact × regular. Landscape: compact × compact, or regular × compact on a
+        // Plus or Pro Max. iPhone Duo's cover display reads the same.
+        for (h, v) in [(UIUserInterfaceSizeClass.compact, UIUserInterfaceSizeClass.regular),
+                       (.compact, .compact), (.regular, .compact)] {
+            #expect(ScreenSharingOrientation.resting(CmuxMobileLayoutClass(horizontal: h, vertical: v)) == .portrait)
         }
     }
 
-    @Test func anUnfoldedFoldableTurnsInEitherOrientation() {
-        // The inner screen measured on a device: 669 × 951 pt portrait, 951 × 669 pt landscape.
-        #expect(ScreenSharingOrientation.resting(windowSize: CGSize(width: 669, height: 951)) == .allButUpsideDown)
-        #expect(ScreenSharingOrientation.resting(windowSize: CGSize(width: 951, height: 669)) == .allButUpsideDown)
+    @Test func iPhoneDuosInnerDisplayTurnsInEitherOrientation() {
+        // Regular × regular in portrait (669 × 951 pt) and landscape (951 × 669 pt).
+        #expect(ScreenSharingOrientation.resting(CmuxMobileLayoutClass(horizontal: UIUserInterfaceSizeClass.regular, vertical: .regular)) == .allButUpsideDown)
     }
 
-    @Test func noWindowYetIsPortrait() {
-        #expect(ScreenSharingOrientation.resting(windowSize: .zero) == .portrait)
+    @Test func halfOfTheInnerDisplayInSplitViewIsAPhoneLayout() {
+        #expect(CmuxMobileLayoutClass(horizontal: UIUserInterfaceSizeClass.compact, vertical: .regular) == .phone)
+    }
+
+    @Test func noSizeClassYetIsPortrait() {
+        #expect(ScreenSharingOrientation.resting(CmuxMobileLayoutClass(horizontal: UIUserInterfaceSizeClass.unspecified, vertical: .unspecified)) == .portrait)
     }
 
     /// UIKit calls a refused geometry request's error handler on a background queue. A handler

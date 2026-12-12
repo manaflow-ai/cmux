@@ -1,6 +1,7 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileModel
+import CmuxMobileSupport
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -152,7 +153,7 @@ struct DevicesPage: View {
         .settingsPage("Devices")
         .sheet(isPresented: $scanning) { PairCodeScannerSheet() }
         .toolbar { if directory != nil { EditButton() } }
-        .refreshable { await list.load(directory) }
+        .cmuxRefreshable { await list.load(directory) }
         .task { await list.load(directory) }
         // A centered alert, with no arrow: a popover from the page pointed at
         // whichever row it chose, so with same-name Macs it could point at the
@@ -222,13 +223,11 @@ struct DevicesPage: View {
                         .tint(nil)
                 }
             }
-            .contextMenu {
-                if canRemove(device) {
-                    Button(device.kind == .mac ? "Remove Mac" : "Remove iPhone", systemImage: "trash", role: .destructive) {
-                        pendingRemoval = device
-                    }
-                }
-            }
+            // No long-press menu in Settings for v1 (UnfinishedFeature.longPressMenus); the swipe stays.
+            .modifier(DeviceRemoveMenu(shows: UnfinishedFeature.longPressMenus.isEnabled() && canRemove(device),
+                                       title: device.kind == .mac ? "Remove Mac" : "Remove iPhone") {
+                pendingRemoval = device
+            })
     }
 
     /// Whether this phone's link is on the Mac now (or dialing it).
@@ -309,10 +308,11 @@ struct DevicesPage: View {
         let presence: String
         if device.online == true {
             presence = device.ids.lazy.compactMap { store.macLinkStatus[$0] }.first ?? status(device)?.text ?? "Online"
-        } else if let seen = device.lastSeenAt {
-            // The formatter and clock Workspaces uses ("Last seen 2h ago"); reading
+        } else if device.lastSeenAt != nil || device.offlineReason != nil {
+            // The formatter and clock Workspaces uses ("Asleep · Last seen 2h ago"); reading
             // the clock redraws the page on each minute tick.
-            presence = RelativeStamp(now: MinuteClock.shared.now).presence(isOnline: false, lastSeenAt: seen)
+            presence = RelativeStamp(now: MinuteClock.shared.now).presence(isOnline: false, lastSeenAt: device.lastSeenAt,
+                                                                            reason: device.offlineReason)
         } else {
             presence = "Offline"
         }
@@ -361,6 +361,24 @@ struct DevicesPage: View {
         } catch {
             removalError = ServiceFailureMessage(text: "Couldn't remove \(displayName(device)). \(UserFacingError.message(error))")
             theme.haptics.error()
+        }
+    }
+}
+
+/// A device row's long-press Remove (hidden for v1 with Settings' other long-press menus,
+/// UnfinishedFeature.longPressMenus): no menu at all while it is off.
+private struct DeviceRemoveMenu: ViewModifier {
+    let shows: Bool
+    let title: LocalizedStringKey
+    let remove: () -> Void
+
+    func body(content: Content) -> some View {
+        if shows {
+            content.contextMenu {
+                Button(title, systemImage: "trash", role: .destructive, action: remove)
+            }
+        } else {
+            content
         }
     }
 }

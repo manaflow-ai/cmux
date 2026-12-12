@@ -41,7 +41,7 @@ class Routes(unittest.TestCase):
             p = Path(d) / "r.json"
             p.write_text(json.dumps(record))
             return subprocess.run([sys.executable, "-I", str(ROUTES), str(p)], capture_output=True, text=True,
-                                  check=True).stdout
+                                  check=True, stdin=subprocess.DEVNULL).stdout
 
     def test_slot_and_fleet_shards(self):
         out = self.run_routes({"runs": [
@@ -60,7 +60,7 @@ class Routes(unittest.TestCase):
 
     def test_no_record_exits_nonzero(self):
         self.assertEqual(subprocess.run([sys.executable, "-I", str(ROUTES), "/nonexistent"],
-                                        capture_output=True).returncode, 1)
+                                        capture_output=True, stdin=subprocess.DEVNULL).returncode, 1)
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@ export function useAfterDelay(active: boolean, ms: number = RESUME_NOTE_DELAY_MS
 }
 
 /// How long a remote machine's link may be down, dialing or slow before the pane says so (Leo,
-/// 2026-11-14: "i also want all our connectivity stuff to shut the fuck up and load
+/// 2026-11-14: "i also want all our connectivity stuff to be quiet and load
 /// faster/percievably load faster"): the composer row's "Reconnecting…" or "Offline", the peer copy's
 /// "{machine} is offline" and a missing chat's "Reconnecting…" stay out of sight until then, and a
 /// person who can act (a refused sign-in, an update) is told at once. 10 s covers acpmux's own

@@ -577,7 +577,7 @@ fn process_frame(
     }
     match request {
         Request::Hello(hello) => {
-            validate_hello(&hello)?;
+            let protocol = validate_hello(&hello)?;
             if *hello_seen {
                 return Err(ConnError::InvalidRequest("hello was already received".into()));
             }
@@ -585,7 +585,12 @@ fn process_frame(
             state.set_identity(hello.identity.as_deref())?;
             let reply = Frame::json(
                 FrameKind::Hello,
-                &HelloReply { daemon_id: daemon_id.to_owned(), limits: Limits::default() },
+                &HelloReply {
+                    daemon_id: daemon_id.to_owned(),
+                    limits: Limits::default(),
+                    protocol: Some(protocol),
+                    capabilities: crate::wire::shared_capabilities(&hello.capabilities),
+                },
             )?;
             state.offer_reply(reply)?;
             *hello_seen = true;
@@ -876,14 +881,14 @@ async fn write_lease<W: AsyncWrite + Unpin>(
     Ok(writing.offset == writing.lease.bytes.len())
 }
 
-fn validate_hello(hello: &Hello) -> Result<(), ConnError> {
+/// Checks a hello and returns the protocol the connection speaks: the newest one in both the
+/// client's range and this build's, so a client a release ahead or behind still connects.
+fn validate_hello(hello: &Hello) -> Result<u16, ConnError> {
     if hello.identity.as_ref().is_some_and(|identity| identity.len() > 64) {
         return Err(ConnError::IdentityTooLarge);
     }
-    if hello.protocol != 2 {
-        return Err(ConnError::InvalidRequest("unsupported protocol".into()));
-    }
-    Ok(())
+    crate::wire::negotiate_protocol(hello.min_protocol, hello.protocol)
+        .ok_or_else(|| ConnError::InvalidRequest("unsupported protocol".into()))
 }
 
 #[cfg(test)]

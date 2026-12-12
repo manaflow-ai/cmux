@@ -45,7 +45,7 @@
 .nt-row.is-selected{background:var(--ds-color-selection);color:var(--agent-text)}
 /* Hover lights a row without changing the keyboard selection. Not in the suggestions: there the pointer moves the
    selection itself (NewTabScreen.tsx), so the selected row is the only lit one. */
-.nt-row:not(.is-selected,.nt-rows > *):hover,.nt-fix-chip:not(.is-selected):hover{background:var(--ds-color-hover);color:var(--agent-text)}
+.nt-row:not(.is-selected,.nt-rows > *):hover{background:var(--ds-color-hover);color:var(--agent-text)}
 /* One box for every row glyph: an icon, a command symbol, a mark and a favicon all draw centered in it, sized from one
    ink size, `--nt-glyph-ink` (the whole box here, 14 of its 16 in the suggestions), so no glyph is bigger or
    off-center beside another at any density (Lucas 2026-11-18). */
@@ -73,9 +73,6 @@
 /* Filled logos (harness marks and favicons) need less room than outline icons for matching ink height: 12 of the
    outline icons' 14, at every density (Lucas 2026-11-18: Google's favicon read bigger than Claude's mark). */
 .nt-row-glyph > :is(.agent-mark,.nt-row-favicon){width:calc(var(--nt-glyph-ink) * 12 / 14);height:calc(var(--nt-glyph-ink) * 12 / 14)}
-.nt-fix-actions{display:flex;flex-wrap:wrap;gap:var(--ds-space-1);margin-top:var(--ds-space-1);padding-top:var(--ds-space-1);border-top:1px solid var(--ds-color-separator);overflow:hidden}
-.nt-fix-chip{display:flex;flex:1 1 0;align-items:center;justify-content:center;gap:var(--ds-space-2);min-width:0;min-height:var(--acpmux-composer-control);padding:0 var(--ui-row-padding-inline);border-radius:var(--ui-row-radius);color:var(--acpmux-composer-dim);font-size:var(--text-detail);white-space:nowrap;letter-spacing:var(--text-detail--letter-spacing)}
-.nt-fix-error{flex-basis:100%;margin:0;color:var(--agent-status-error,var(--agent-muted));font-size:var(--text-caption);letter-spacing:var(--text-caption--letter-spacing)}
 .nt-chats{margin-top:var(--ds-space-5)}
 .nt-chats-head{display:flex;align-items:center;gap:var(--ds-space-3);height:28px;font-size:var(--text-body);letter-spacing:var(--text-body--letter-spacing)}
 .nt-chats-tab{color:var(--acpmux-composer-dim)}
@@ -135,7 +132,7 @@
 /* A template with a prompt glyph (the Console's `>`) reserves its text column before the first key:
    changing only the textarea's inner inset still shifts its anonymous text box. The shared icon size
    is independent of the mode's font. With no prompt glyph the text starts one lead gap after +
-   (Leo 2026-10-31: "composer still looks like shit with the + spacing indent to the text"), and
+   (Leo 2026-10-31: "composer still looks bad with the + spacing indent to the text"), and
    shell mode's `!` stands in that gap, right before the command, so entering it moves no text. The
    row without chips has no + and no gap before the field, so it keeps the reserved
    column for `!` there too: `!pwd` never draws `!` over the `p`. */
@@ -266,13 +263,33 @@
 .nt-screen[data-template="console"] .nt-field {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
+@property --nt-rest-room {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
 /* The composer template's card sits about the window's middle, at a fixed place: centering the
    page's content moved it up with every row under it (Now Playing, a notice), every pasted image
    and every line of a long draft (Leo 2026-10-19: the composer kept "going to places"). 102px puts
    it where centering put the resting page (the composer and the create row, 212px between 32px
-   and 24px insets). */
+   and 24px insets). When an extremely long prompt encroaches on the bottom reserve, useComposerLift
+   sets --nt-composer-lift on the screen so its first child pulls up into the top padding (never
+   closer than 32px to the top edge, and without changing .nt-screen's own padding-top or content box).
+   --nt-rest-pad-top is that resting place; the lift can take back only what of it lies above the 32px floor
+   (useComposerLift reads the same: the computed padding-top less COMPOSER_LIFT_MIN_PAD_TOP_PX). */
 .nt-screen[data-template="composer"] {
-  padding-top: max(32px, calc(50vh - 102px));
+  --nt-rest-pad-top: calc(50vh - 102px);
+  padding-top: max(32px, var(--nt-rest-pad-top));
+}
+.nt-screen[data-template="composer"] > :first-child {
+  margin-top: calc(-1 * min(var(--nt-composer-lift, 0px), max(0px, var(--nt-rest-pad-top) - 32px)));
+}
+/* When `.nt-composer` itself is `:first-child` (no `props.above`), it carries `--cmux-composer-zoom`,
+   so convert the screen-pixel lift into its zoomed CSS pixels once to avoid double-scaling. */
+.nt-screen[data-template="composer"] > .nt-composer:first-child {
+  margin-top: calc(
+    -1 * min(var(--nt-composer-lift, 0px), max(0px, var(--nt-rest-pad-top) - 32px)) / var(--cmux-composer-zoom, 1)
+  );
 }
 .nt-screen[data-template="composer"] .nt-box {
   border-radius: 24px;
@@ -444,7 +461,7 @@
   margin-bottom: var(--nt-input-pad-block);
 }
 /* The split row's controls, as the chat composer's (composerLocation.css; leo-workspace
-   design/composer.md, Controls; Leo 2026-10-31: "why is our shit not vertically centered like
+   design/composer.md, Controls; Leo 2026-10-31: "why is our stuff not vertically centered like
    claude's is??? applies to the send and mic buttons"): +, the mic and Send one 28 px control, each
    the same inset off every box edge it meets, and every center on the field's line. The row keeps
    its font-scaled padding (newtab-input-scale), so the inset is derived from the one-line row:
@@ -908,7 +925,7 @@
   ) {
   display: none;
 }
-/* The icon-treatment arms (Leo 2026-11-15: "theese are kinda crappy looking icons and stuff"). The
+/* The icon-treatment arms (Leo 2026-11-15: "theese are kinda poor looking icons and stuff"). The
    bare column (pad) is thin 16 px line glyphs in the muted text color, the same weight and size as every
    other control, so nothing in it reads as an icon. These arms change what carries the glyph, never
    the glyph's place: each tile is drawn around the glyph's own box (below), so its center stays on
@@ -1298,10 +1315,15 @@
   box-shadow: var(--acpmux-composer-shadow, var(--elevation-1));
 }
 /* Minimal keeps the composer and create buttons, with no greeting or widgets.
-   The composer sits about the window's middle at a fixed place (a
-   pasted image or a long draft grows it downward, never moves it). */
+   The composer sits about the window's middle at a fixed place for short and medium drafts; once an
+   extremely long prompt approaches the bottom reserve, useComposerLift sets --nt-composer-lift (and
+   --nt-room-lift on short panes after the top padding reaches 32px) so room stays below the box. */
 .nt-screen[data-minimal] {
-  padding-top: max(32px, calc(50vh - 150px));
+  --nt-rest-pad-top: calc(50vh - 150px);
+  padding-top: max(32px, var(--nt-rest-pad-top));
+}
+.nt-screen[data-minimal] > :first-child {
+  margin-top: calc(-1 * min(var(--nt-composer-lift, 0px), max(0px, var(--nt-rest-pad-top) - 32px)));
 }
 .nt-screen[data-minimal] .nt-create {
   justify-content: center;
@@ -1317,7 +1339,8 @@
    6px under it), kept empty so the composer sits where it always sat. */
 .nt-composer-room {
   flex: none;
-  height: calc(var(--text-heading--line-height) + 6px);
+  --nt-rest-room: calc(var(--text-heading--line-height) + 6px);
+  height: max(0px, calc(var(--nt-rest-room) - var(--nt-room-lift, 0px)));
 }
 
 /* New Tab owns one page scroll, including the virtualized All chats rows. History keeps its
@@ -1458,13 +1481,12 @@
    shell command). It takes no room from the title: the row's end, after any shortcut. */
 .nt-row-return{margin-left:auto}
 .nt-row-shortcut + .nt-row-return{margin-left:var(--ds-space-1)}
-/* Signed out (NewTabScreen `signedOut`): the cause in one line, then its two fixes as quiet text
-   buttons (the trust ask's), wrapping under the text on a narrow pane. */
-.nt-signed-out { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--grid-gap); row-gap: var(--grid-half-step); }
-.nt-signed-out-text { flex: 1 1 220px; min-width: 0; }
-.nt-signed-out-text strong { color: var(--agent-text); font-weight: 600; }
-.nt-signed-out-actions { display: flex; flex: none; gap: var(--grid-half-step); }
-.nt-signed-out .acpmux-trust-ask-action { height: var(--grid-pill); font-size: var(--text-detail); }
+/* Signed out (NewTabScreen `signedOut`): fused 38 px top strip inside `.nt-box`. Keep `.nt-composer`
+   and `.nt-above` (folder strip) anchored at their resting Y position with zero negative-margin pull,
+   so toggling the strip never jumps the folder bar upward by 38 px. */
+.nt-box > .acpmux-unsigned-top-strip.nt-signed-out {
+  margin: 0;
+}
 
 /* HOME-CARDS: appearance.homeCardStyle (CmuxNextDesign HomeCardStyle; theme.ts sets data-home-cards). Absent, the
    default `standard`, keeps every card above as it is. The cards: the recent chats' cards (.nt-card, never the
@@ -1666,6 +1688,18 @@ html:root :is(.nt-composer > .nt-composer-surface, .nt-popover.nt-composer-surfa
   height: var(--acpmux-composer-control);
   margin: var(--uc-bar-top) 0 0;
 }
+/* A quiet row that its last step still leaves too long for the room between + and the mic (barWrap.ts) takes a
+   line of its own under them, so nothing spills out of the card (Leo, 2026-12-08: "new tab page's composer gets
+   messed up with its attachments and the permissions icon moving off"). Its shield's glyph stands on +'s centre,
+   as the chat's quiet row puts it under its box; its model ends at the bar's inset, as the mic's column does. */
+:root .nt-screen .nt-input[data-split][data-row-wrap] {
+  grid-template-rows: auto calc(var(--uc-bar-top) + var(--acpmux-composer-control)) var(--uc-bar-h);
+  grid-template-areas: "field field field" "plus . pick" "chips chips chips";
+}
+:root .nt-screen .nt-input[data-split][data-row-wrap] > .nt-foot {
+  margin-inline: calc(var(--uc-bar-inline) + var(--acpmux-composer-control) / 2 - var(--uc-chip-pad) - var(--acpmux-shield-box) / 2)
+    var(--uc-bar-inline);
+}
 :root .nt-screen .nt-foot > * { flex: 1; min-width: 0; }
 :root .nt-screen .nt-foot .acpmux-composer-foot {
   margin: 0;
@@ -1816,7 +1850,7 @@ html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpm
   font-weight: var(--uc-name-weight);
   color: var(--uc-soft);
 }
-:root .nt-screen .nt-foot .acpmux-model .acpmux-picker-button .acpmux-model-detail {
+:root .nt-screen .nt-foot .acpmux-model .acpmux-picker-button .acpmux-model-detail:not([data-auth-warn]) {
   font-weight: 400;
   color: var(--uc-muted);
 }

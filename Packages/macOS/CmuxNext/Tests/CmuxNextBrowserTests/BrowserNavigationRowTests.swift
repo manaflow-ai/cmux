@@ -5,10 +5,10 @@ import CmuxNextTestSupport
 import QuartzCore
 import Testing
 
-/// The New Tab page's bar is a browser tab's row without Back, Forward and Reload (``BrowserChromeView``'s
-/// `navigation: false`); a pane that goes from one to the other shows one bar that moves
-/// (``BrowserChromeView/setShowsNavigation(_:animated:)``). Lucas 2026-12-02: the bar was "very jumpy" between them.
-/// Both bars rest at the same place to the pixel as a row made that way, and a slide ends there.
+/// A browser tab's row without Back, Forward and Reload (``BrowserChromeView``'s `navigation: false`), and the move
+/// between a row with them and one without (``BrowserChromeView/setShowsNavigation(_:animated:)``). Both rows rest at
+/// the same place to the pixel as a row made that way, and a slide ends there. The app makes a browser tab's row with
+/// navigation and a New Tab page's without (`BrowserTabRowFieldTests`): a pane that goes between the two slides.
 @MainActor @Suite(.serialized, .closesItsWindows) struct BrowserNavigationRowTests {
     struct Rest: Equatable {
         var field: NSRect
@@ -26,14 +26,14 @@ import Testing
         return (chrome, ToolbarButtonsStateTests.window(chrome))
     }
 
-    /// A row without navigation starts its field at the toolbar's inset, with the buttons gone.
+    /// A row without navigation starts its field under the first tab's edge (the strip's end gap), with the buttons
+    /// gone.
     @Test func aRowWithoutNavigationStartsItsFieldAtTheInset() {
         let (chrome, window) = Self.chrome(navigation: false)
         defer { window.close() }
         let rest = Self.rest(chrome)
-        // Auto Layout puts the edge on a device pixel (2.75 pt is 3 pt at 2x), as on a browser tab's row.
-        let scale = window.backingScaleFactor
-        #expect(rest.field.minX == (OmnibarStyle.toolbarInset * scale).rounded() / scale)
+        // The inset lies on a device pixel of the window (`OmnibarStyle.fieldInset(scale:)`).
+        #expect(abs(rest.field.minX - OmnibarStyle.fieldInset(scale: window.backingScaleFactor)) < 0.01)
         #expect(!rest.groupShown && !chrome.showsNavigation)
     }
 
@@ -77,8 +77,11 @@ import Testing
     }
 
     /// A pane that goes between the two kinds of row morphs: the next row starts as the row that showed, then moves to
-    /// its own layout. Between two rows of one kind (two browser tabs) nothing moves.
-    @Test func aMorphStartsTheNextRowAsTheRowThatShowed() {
+    /// its own layout, in both address bar layouts. Between two rows of one kind (two browser tabs) nothing moves.
+    @Test(arguments: [OmnibarPlacement.separate, .compact])
+    func aMorphStartsTheNextRowAsTheRowThatShowed(layout: OmnibarPlacement) {
+        DesignSettings.shared.browserAddressBarLayout = layout
+        defer { DesignSettings.shared.browserAddressBarLayout = .separate }
         let (newTab, newTabWindow) = Self.chrome(navigation: false)
         defer { newTabWindow.close() }
         let (browser, browserWindow) = Self.chrome(navigation: true)

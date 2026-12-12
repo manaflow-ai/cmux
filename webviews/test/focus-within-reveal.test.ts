@@ -30,7 +30,6 @@ const ALLOWED: Record<string, string> = {
  * its reason); the list only shrinks. */
 const KNOWN = new Set([
   // Landed on base after this list (2026-11-23 scan, cmux#50446); each still to move to :has(:focus-visible).
-  "src/agent-session/acpmux/conversation/conversation.css: .cv-user:focus-within .cv-user__queued-hover",
   "src/agent-session/acpmux/harnessUpdates.css: .acpmux-harness-update:is(:hover, :focus-within) .acpmux-harness-update-run[data-reveal]",
   "src/agent-session/acpmux/header/header.css: .acpmux-header-tools[data-header-icons=contextualPeek]:is(:hover,:focus-within) [data-header-dormant]",
   "src/agent-session/acpmux/header/header.css: .acpmux-header-tools[data-header-icons=contextualPeek]:is(:has([data-popup-open]),:focus-within) [data-header-dormant]",
@@ -43,19 +42,13 @@ const KNOWN = new Set([
   "src/agent-session/acpmux/conversation/AgentMessageRow.css: .cv-agentmsg__line:is(:hover, :focus-within) .cv-command__ok",
   "src/agent-session/acpmux/conversation/AgentMessageRow.css: .cv-sent-msg.look-hover .cv-agentmsg__open:focus-within .cv-sent__raw > .cv-received__more",
   "src/agent-session/acpmux/conversation/CardCopy.css: .cv-card-copy:focus-within",
-  "src/agent-session/acpmux/conversation/conversation.css: .cv-user__actions:focus-within",
-  "src/agent-session/acpmux/conversation/conversation.css: .cv-received-actions:focus-within",
   "src/agent-session/acpmux/conversation/conversation.css: .cv-table-tools:focus-within",
   "src/agent-session/acpmux/conversation/conversation.css: .cv-codeblock--corner:focus-within .cv-codeblock__header",
   'src/agent-session/acpmux/conversation/conversation.css: :root[data-code-actions="block-hover"] .cv-codeblock:focus-within .cv-codeblock__actions',
   'src/agent-session/acpmux/conversation/conversation.css: :root[data-code-actions="block-hover"] .cv-edit-diff:focus-within .cv-edit-diff__header > .cv-iconbtn',
   'src/agent-session/acpmux/conversation/conversation.css: :root[data-code-actions="block-hover"] .cv-shell:focus-within .cv-shell__actions',
   "src/agent-session/acpmux/conversation/conversation.css: .cv-shell:focus-within .cv-shell__wrap",
-  "src/agent-session/acpmux/conversation/conversation.css: .cv-sent-actions:focus-within",
-  "src/agent-session/acpmux/conversation/conversation.css: .cv-received__hover:focus-within",
   "src/agent-session/acpmux/conversation/conversation.css: .cv-tool-output__actions:focus-within",
-  "src/agent-session/acpmux/conversation/conversation.css: .cv-reply-actions:focus-within .cv-turn-time",
-  "src/agent-session/acpmux/conversation/conversation.css: .cv-reply-actions:focus-within",
   "src/agent-session/acpmux/conversation/conversation.css: .cv-received:focus-within .cv-received__reply",
   "src/agent-session/acpmux/markdownField.css: .acpmux-md-inline-chip:focus-within .acpmux-md-inline-remove",
   "src/agent-session/acpmux/needsYou/needsYou.css: .acpmux-needs-you-item:is(:hover, :focus-within) .acpmux-needs-you-tools",

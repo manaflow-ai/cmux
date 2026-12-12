@@ -3,9 +3,9 @@
 //! daemon keeps beside the log, instead of a grep over the harness's transcript.
 
 use crate::cli::orchestrate::expand_session_key;
-use crate::cli::output::{age, print_json};
 use crate::cli::run::resolve_id;
 use crate::client::Client;
+use crate::output::{age, print_json};
 use crate::rpc::method;
 use anyhow::Result;
 use clap::Args;

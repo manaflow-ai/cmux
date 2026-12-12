@@ -19,18 +19,15 @@ extension SidebarBridge {
     /// by the functions `sections` uses: the one read of a machine's link state, for the sidebar and the agent pane's
     /// composer strip (``AgentPaneMachineLink``). Nil for this Mac and a machine the app does not know.
     static func machineHeader(_ machineID: String, in machines: MachineRegistry) -> SidebarMachine? {
-        if let cloud = machines.session(machineID) {
-            return CloudCreationRows.machine(cloud, compatibility: machines.compatibility(of: cloud.daemon), limits: machines.cloudLimits, updates: machines.updates)
-        }
         if let ssh = machines.sshSession(machineID) { return sshMachine(ssh, machines: machines) }
         return machines.server(machineID)?.sidebarMachine(machines: machines)
     }
 
-    /// Machine `machineID`'s link for an agent pane's composer strip: the header's same word; a link on its way reads connected.
+    /// Machine `machineID`'s link for an agent pane's composer strip: the header's same word (a link on its way reads connected).
     static func paneLink(_ machineID: String, in machines: MachineRegistry) -> AgentPaneMachineLink.State? {
         machineHeader(machineID, in: machines).map {
             let status: SidebarMachine.Status = SidebarPlaceholderGrace.isOnItsWay($0.status) ? .connected : $0.status
-            return AgentPaneMachineLink.State(machine: machineID, link: status.linkState.rawValue, words: status.words)
+            return AgentPaneMachineLink.State(machine: machineID, link: status.linkState.rawValue, words: status.words, status: $0.status.rawValue, detail: nil)
         }
     }
 

@@ -8,7 +8,7 @@ import { defineExperiment, experimentArm } from "../../../experiments/experiment
 /// glance (Leo 2026-11-15, shown four arms about a pixel apart: "those all look the same to me").
 /// Compare the arms in the gallery (agent-pane.new-tab-icon-column); test/newtab-icon-column.test.ts
 /// measures each arm's three centers. tiles, appicon and dock change the glyphs' treatment (Leo
-/// 2026-11-15: "theese are kinda crappy looking icons and stuff"): a tile around each glyph's own
+/// 2026-11-15: "theese are kinda poor looking icons and stuff"): a tile around each glyph's own
 /// box. pad ships again (Lucas 2026-11-23: no container behind the chip icons or the +); tiles was
 /// the blind pick of 2026-11-15 (appicon's accent folder breaks the one chip ink rule,
 /// newtab-chip-ink-edges.test.ts). The arms' looks are newtab/screen.css's `data-icon-column` rules.

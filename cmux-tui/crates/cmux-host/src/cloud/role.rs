@@ -31,25 +31,18 @@ use super::carrier_server::{BindGeneration, CarrierServer, Resumes};
 use super::client::{BindResult, CloudClient, Http, Store, ensure_install_key, ensure_wg_key};
 use super::github;
 use super::github_minter::{Ask, Minter, Stop};
-use super::handoff::{self, HandoffReport};
 use super::sender::{Answer, Backoff, OpRequest};
 use super::session::Session;
-use super::trajectory::Layout;
-use super::trajectory_thread::{AcpmuxImporter, Trajectories};
 use super::wire::{
     AGENT_SOCKET, AGENT_STATE_FILE, BIND_FILE, BOUND_FILE, Bound, DAEMON_ACTIVITY_CAPABILITY,
     DAEMON_INFO_FILE, DAEMON_SOCKET_FILE, DESKTOP_CAPABILITY, DESKTOP_SOCKET_UNIT, DaemonInfo,
     STATE_DIR, daemon_info_from_identify, heartbeat_ms_for,
 };
 use crate::config::Paths;
-use crate::daemon_spec::{ROOT_HOME, WORK_HOME, WORK_USER, binary_path};
 use crate::linux::fds::Inotify;
-use crate::linux::spawn::lookup_user;
 
 /// The dev-only heartbeat test override (read once at role start).
 pub const HEARTBEAT_ENV: &str = "CMUX_VM_AGENT_HEARTBEAT_MS";
-/// Where a trajectory restore stages its bundles (the work user's, 0700).
-pub const TRAJECTORY_STAGING: &str = "/var/lib/cmux-trajectory-restore";
 const MAX_LINE: usize = 64 * 1024;
 /// The ceiling of the activity stream's reconnect backoff (`Worker::activity_reset`).
 const ACTIVITY_RETRY_MAX_MS: u64 = 5_000;
@@ -474,6 +467,10 @@ impl Role for CloudRole {
         if self.worker.is_some() {
             return Ok(());
         }
+        // The pausing mark the platform writes runs the same hook as the pausing line from
+        // acpmux, so the host goes quiet before a pause even when acpmux does not tell it
+        // (`pausing_mark.rs`).
+        super::pausing_mark::watch_once(PAUSE_HOOK);
         let bootstrap = self.bootstrap.as_mut().and_then(|bridge| bridge.start().ok());
         let (ours, theirs) = UnixStream::pair().map_err(|e| RoleError(e.to_string()))?;
         let paths = self.paths.clone();
@@ -601,13 +598,8 @@ struct Worker {
     github: Minter<PosterHttp>,
     /// The session host's relay Register tickets, on their own socket and thread (`carrier_server.rs`).
     carrier: Option<CarrierServer<PosterHttp>>,
-    /// Auto mode's store for the machine's daemon, on its own socket and threads
-    /// (`auto_session_server.rs`).
-    auto_sessions: Option<super::auto_session_server::AutoSessions<PosterHttp>>,
     /// The carrier grant keyset's own fetch (`carrier_keyset.rs`).
     keyset: super::carrier_keyset::Refresher<PosterHttp>,
-    /// ACP chats kept in cmux Cloud and restored on a replacement (`trajectory_thread.rs`).
-    trajectories: Option<Trajectories<PosterHttp>>,
     /// This machine's inference gateway bearer, while the person made it their gateway (gateway_token.rs).
     gateway_token: Option<super::gateway_token::GatewayToken>,
     /// The person's usage-sharing choice and the idle edge, from the status report replies
@@ -652,26 +644,8 @@ impl Worker {
         let inotify = Inotify::new()?;
         inotify.watch_dir(&state_dir)?;
         control.set_nonblocking(true)?;
-        let trajectories =
-            spawn_trajectories(&paths).map_err(|e| log(&format!("trajectory mirror: {e}"))).ok();
         forget_harness_login_state(&paths);
         let keyset = super::carrier_keyset::Refresher::spawn(paths.clone(), log)?;
-        // Before the bind, like the carrier socket: a call made meanwhile is answered `vm.unbound`.
-        let auto_sessions = listen(&paths, super::auto_session_server::AUTO_SESSION_SOCKET)
-            .and_then(|l| {
-                // Before a pause every request in flight fails at once, so none is answered into
-                // the paused VM and wakes it (`auto_session_server.rs`, "A pause").
-                let hooks =
-                    super::auto_session_server::Hooks { now: wall_ms, log, pausing: PAUSE_HOOK };
-                super::auto_session_server::AutoSessions::spawn(
-                    l,
-                    hooks,
-                    Arc::clone(&github_stop),
-                    &resumes,
-                )
-            })
-            .map_err(|e| log(&format!("auto-session socket: {e}")))
-            .ok();
         // Before the bind: a ticket asked meanwhile waits for it there, not in the poll loop.
         let carrier = listen(&paths, super::carrier_server::CARRIER_SOCKET)
             .and_then(|l| {
@@ -706,9 +680,7 @@ impl Worker {
             live: None,
             github: Minter::spawn(wall_ms, log, github_stop)?,
             carrier,
-            auto_sessions,
             keyset,
-            trajectories,
             gateway_token: None,
             additions_gate: super::additions::Gate::default(),
             additions: None,
@@ -1173,24 +1145,9 @@ impl Worker {
                 Err(e) => log(&format!("carrier ticket: {e}")),
             }
         }
-        if let Some(auto_sessions) = self.auto_sessions.as_ref() {
-            // Each call's thread makes or reuses a client of this bind: the same install key,
-            // its own HTTPS connection.
-            let (bind, pkcs8) = (bound.clone(), key.pkcs8().to_vec());
-            auto_sessions.bound(&bound.machine, move || {
-                let key = InstallKey::from_pkcs8(&pkcs8, &SystemRandom::new())?;
-                github_client(&bind, &key)
-            });
-        }
         match github_client(&bound, &key) {
             Ok(client) => self.keyset.bound(client),
             Err(e) => log(&format!("carrier keyset: {e}")),
-        }
-        if let Some(trajectories) = self.trajectories.as_ref() {
-            match github_client(&bound, &key) {
-                Ok(client) => trajectories.bound(client),
-                Err(e) => log(&format!("trajectory mirror: {e}")),
-            }
         }
         self.gateway_token = None;
         match github_client(&bound, &key) {
@@ -1518,42 +1475,9 @@ impl Worker {
 }
 
 /// The acpmux home of the user whose home is `home`: the default `~/.acpmux`, as the image runs
-/// acpmux. The one place cmux-host names it (the trajectory mirror, `clone_mark::marker`).
+/// acpmux.
 pub fn acpmux_home(home: &Path) -> PathBuf {
     home.join(".acpmux")
-}
-
-/// Where the trajectory mirror finds acpmux: the work user's home when the
-/// image has that user (the session host's layout, `linux/spawn.rs`
-/// `select_layout`), else root's. Its staging folder for restores is that
-/// user's (0700): the thread writes bundles as that user.
-fn spawn_trajectories(paths: &Paths) -> io::Result<Trajectories<PosterHttp>> {
-    let user = lookup_user(WORK_USER)
-        .or_else(|| lookup_user("root"))
-        .ok_or_else(|| io::Error::other("no work user and no root user"))?;
-    let home = if user.uid == 0 { PathBuf::from(ROOT_HOME) } else { PathBuf::from(WORK_HOME) };
-    let staging = paths.at(TRAJECTORY_STAGING);
-    match fs::symlink_metadata(&staging) {
-        Ok(meta) if !meta.is_dir() => {
-            return Err(io::Error::other(format!("{} is not a folder", staging.display())));
-        }
-        Ok(_) => {}
-        Err(_) => fs::create_dir_all(&staging)?,
-    }
-    std::os::unix::fs::lchown(&staging, Some(user.uid), Some(user.gid))?;
-    fs::set_permissions(&staging, fs::Permissions::from_mode(0o700))?;
-    let acpmux = acpmux_home(&home);
-    let layout = Layout { sessions: acpmux.join("sessions"), home: home.clone(), staging };
-    let importer = AcpmuxImporter {
-        bin: binary_path(&home),
-        user: user.name.clone(),
-        uid: user.uid,
-        gid: user.gid,
-        home,
-        socket: acpmux.join("acpmux.sock"),
-    };
-    let identity = Some((user.uid, user.gid));
-    Trajectories::spawn(layout, Box::new(importer), identity, wall_ms, random_unit, log)
 }
 
 /// The harness-login sync (removed) kept its state here on machines that ran
@@ -1622,8 +1546,7 @@ fn agent_ask(line: &str, paths: &Paths) -> Option<Ask> {
             return Some(Ask::AppsRun(Box::new((check_run(key, ask), run))));
         }
     }
-    let report = msg.get(handoff::REQUEST_KEY)?;
-    Some(HandoffReport::from_json(report).into())
+    None
 }
 
 /// Reads what is available; `Ok(false)` at end of stream.

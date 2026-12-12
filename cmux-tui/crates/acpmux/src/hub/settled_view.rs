@@ -26,7 +26,7 @@ pub(crate) const FILE: &str = "settled-view.json";
 /// Its layout; a view of another one is not read.
 pub(crate) const SCHEMA: u64 = 1;
 /// The most records a view holds: the pane's open page (`direct.ts` `sendAttach`).
-pub(crate) const MAX_RECORDS: usize = 400;
+pub(crate) const MAX_RECORDS: usize = 1000;
 
 /// The page shape a `settled` attach asked: the view is written for it, and answers only an
 /// attach that asks the same one.
@@ -89,6 +89,14 @@ pub(crate) struct SettledView {
     pub fork_seqs: Vec<u64>,
     /// The chat's status when it was read.
     pub status: Value,
+    /// Prompt that opened the turn `records` starts inside, computed once at write time so a
+    /// settled open never scans older segments for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_opener: Option<EventRecord>,
+    /// True when `turn_opener` was already resolved at write time (distinguishing "checked and
+    /// none" from an older schema-1 file written before this field existed).
+    #[serde(default)]
+    pub turn_opener_checked: bool,
 }
 
 impl SettledView {
@@ -135,7 +143,117 @@ pub(crate) fn fork_seqs(records: &[EventRecord]) -> Vec<u64> {
 static WRITING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
 
+/// Bounded in-memory cache of parsed `SettledView`s, validated on every lookup with a cheap
+/// `fs::metadata` stamp so external disk edits never serve stale data while warm opens avoid
+/// re-reading and JSON-parsing `settled-view.json`.
+const SETTLED_CACHE_CAP: usize = 128;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+    ino: u64,
+}
+
+impl FileStamp {
+    fn of(meta: &std::fs::Metadata) -> Self {
+        #[cfg(unix)]
+        let ino = std::os::unix::fs::MetadataExt::ino(meta);
+        #[cfg(not(unix))]
+        let ino = 0;
+        Self { modified: meta.modified().ok(), len: meta.len(), ino }
+    }
+}
+
+struct CachedSettled {
+    stamp: FileStamp,
+    tick: u64,
+    view: SettledView,
+}
+
+struct SettledCache {
+    tick: u64,
+    entries: HashMap<PathBuf, CachedSettled>,
+}
+
+impl SettledCache {
+    fn get(&mut self, path: &Path, stamp: FileStamp) -> Option<SettledView> {
+        let entry = self.entries.get_mut(path)?;
+        if entry.stamp != stamp {
+            return None;
+        }
+        self.tick = self.tick.wrapping_add(1);
+        entry.tick = self.tick;
+        Some(entry.view.clone())
+    }
+
+    fn put(&mut self, path: PathBuf, stamp: FileStamp, view: SettledView) {
+        self.tick = self.tick.wrapping_add(1);
+        let tick = self.tick;
+        self.entries.insert(path, CachedSettled { stamp, tick, view });
+        if self.entries.len() > SETTLED_CACHE_CAP
+            && let Some(oldest) =
+                self.entries.iter().min_by_key(|(_, e)| e.tick).map(|(k, _)| k.clone())
+        {
+            self.entries.remove(&oldest);
+        }
+    }
+}
+
+// test-hook-allow: holds no hook; a bounded cache of settled views read from disk, keyed by path
+// and file stamp, so a parallel test only ever reads its own files' entries
+static SETTLED_CACHE: std::sync::LazyLock<std::sync::Mutex<SettledCache>> =
+    std::sync::LazyLock::new(|| {
+        std::sync::Mutex::new(SettledCache { tick: 0, entries: HashMap::new() })
+    });
+
+/// Exact seq of the newest `mux/status` record appended by `mark_seen` per `(session_id, created_at)`,
+/// so a `settled` attach whose filter skips `mux/status` can still take the zero-delta fast path
+/// without adding fields to `Session`.
+const SEEN_STATUS_CAP: usize = 256;
+static SEEN_STATUS_SEQ: std::sync::LazyLock<std::sync::Mutex<HashMap<(String, u64), u64>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+pub(crate) fn note_seen_status(session: &Session, seq: u64) {
+    let key = (session.id.clone(), session.read_meta(|m| m.created_at));
+    let mut map = SEEN_STATUS_SEQ.lock().unwrap_or_else(|e| e.into_inner());
+    if map.len() >= SEEN_STATUS_CAP && !map.contains_key(&key) {
+        map.clear();
+    }
+    map.insert(key, seq);
+}
+
+pub(crate) fn seen_status_seq(session: &Session) -> Option<u64> {
+    let key = (session.id.clone(), session.read_meta(|m| m.created_at));
+    SEEN_STATUS_SEQ.lock().unwrap_or_else(|e| e.into_inner()).get(&key).copied()
+}
+
+/// A prompt that starts a turn: acpmux's own `user_message`, not a steer into a running turn.
+pub(crate) fn starts_turn(rec: &EventRecord) -> bool {
+    rec.dir == "mux"
+        && rec.kind == "user_message"
+        && rec.msg.get("steer") != Some(&Value::Bool(true))
+}
+
 impl Hub {
+    /// Prompt that opened the turn an events page starts inside, or `None` when the page starts a
+    /// turn, holds the log from its start, or has no earlier turn opener.
+    pub(crate) fn turn_opener_record(
+        &self,
+        session_id: &str,
+        has_more: bool,
+        events: &[EventRecord],
+    ) -> Option<EventRecord> {
+        if !has_more {
+            return None;
+        }
+        let first = events.first()?;
+        if first.seq <= 1 || starts_turn(first) {
+            return None;
+        }
+        self.turn_opener_before(session_id, first.seq).ok()?
+    }
+
     /// Its own file in the chat's folder: the path only (`Store::session_path`), since
     /// `session_dir` writes the chat's metadata first, which no turn end or open should pay for.
     fn settled_view_path(&self, session: &Session) -> Option<PathBuf> {
@@ -144,9 +262,20 @@ impl Hub {
 
     /// The chat's saved view, if it has one this daemon can read.
     pub(crate) fn settled_view(&self, session: &Session) -> Option<SettledView> {
-        let bytes = std::fs::read(self.settled_view_path(session)?).ok()?;
+        let path = self.settled_view_path(session)?;
+        let stamp = FileStamp::of(&std::fs::metadata(&path).ok()?);
+        if let Some(view) =
+            SETTLED_CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(&path, stamp)
+        {
+            return (view.schema == SCHEMA && view.session_id == session.id).then_some(view);
+        }
+        let bytes = std::fs::read(&path).ok()?;
         let view: SettledView = serde_json::from_slice(&bytes).ok()?;
-        (view.schema == SCHEMA && view.session_id == session.id).then_some(view)
+        if view.schema != SCHEMA || view.session_id != session.id {
+            return None;
+        }
+        SETTLED_CACHE.lock().unwrap_or_else(|e| e.into_inner()).put(path, stamp, view.clone());
+        Some(view)
     }
 
     /// Reads the chat's settled view for `key` now and saves it, unless the saved one is as new.
@@ -206,6 +335,7 @@ impl Hub {
         for p in &mut pending {
             p["personInstance"] = Value::String(self.person.instance().to_owned());
         }
+        let turn_opener = self.turn_opener_record(&session.id, page.has_more, &records);
         let view = SettledView {
             schema: SCHEMA,
             session_id: session.id.clone(),
@@ -220,13 +350,24 @@ impl Hub {
             queued: detail.get("queued").and_then(Value::as_u64).unwrap_or(0),
             pending: Value::Array(pending),
             status: detail.get("status").cloned().unwrap_or(Value::Null),
+            turn_opener,
+            turn_opener_checked: true,
         };
         let bytes = match serde_json::to_vec(&view) {
             Ok(bytes) => bytes,
             Err(_) => return false,
         };
         match crate::config::write_atomic(path, &bytes) {
-            Ok(()) => true,
+            Ok(()) => {
+                if let Ok(meta) = std::fs::metadata(path) {
+                    SETTLED_CACHE.lock().unwrap_or_else(|e| e.into_inner()).put(
+                        path.to_path_buf(),
+                        FileStamp::of(&meta),
+                        view,
+                    );
+                }
+                true
+            }
             Err(e) => {
                 // The chat opens as before; the next turn end writes again.
                 tracing::debug!(session = %session.id, "settled view not saved: {e}");

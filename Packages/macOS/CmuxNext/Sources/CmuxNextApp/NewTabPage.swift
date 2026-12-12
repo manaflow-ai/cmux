@@ -142,7 +142,7 @@ enum NewTabPage {
             lastPicks: services.newTabChoices.picks, home: NSHomeDirectory(),
             template: services.settings?.snapshot.newTabTemplate?.rawValue
         ).showingApp(services.settings?.snapshot.newTabApp).showingClock(services.settings?.snapshot.newTabClock).dismissingHarnessHint(services.newTabChoices.harnessHintDismissed).listingAllChats(showsAllChats(services))
-            .startingIn(services.newTabChoices).warmedOnThisMac()
+            .startingIn(services.newTabChoices).warmedOnThisMac().parkedSpare()
     }
 
     /// Show All Chats on New Tab (`sidebar.showChats`; All chats left the sidebar for this page, cx-n0i9).
@@ -188,9 +188,10 @@ enum NewTabPage {
             toolbarMenu: { [weak services] key in
                 services.map { s in
                     AgentPaneNewTabToolbarMenuContext(tabKey: key, registry: s.registry,
-                        profileMenu: { BrowserToolbarHandlers.profileMenu(forTab: key, services: s, profileSwitchAction: "browserProfile.newTab") },
+                        profileMenu: { scope in BrowserToolbarHandlers.profileMenu(forTab: key, services: s, profileSwitchAction: "browserProfile.newTab", scope: scope) },
                         extensions: { s.cache.cef.extensionStore(for: s.cache.tabModel(key).map { s.browserProfiles.engineProfile(for: $0, incognito: false) } ?? .default)?.extensions.filter(\.isEnabled).map { ($0.id, $0.name) } ?? [] },
-                        showInToolbar: { let pin = BrowserToolbarButtonsSetting.menuToggle(s.settings); return BrowserToolbarButtonsView.showInToolbarItem(pinned: s.settings.map(BrowserToolbarButtonsSetting.current)?.pinned ?? BrowserToolbarButtonsSetting.fallback, enabled: pin.enabled) { [weak r = s.registry] in BrowserToolbarHandlers.runToolbarPin($0.rawValue, registry: r, fallback: pin.toggle) } })
+                        showInToolbar: { let pin = BrowserToolbarButtonsSetting.menuToggle(s.settings); return BrowserToolbarButtonsView.showInToolbarItem(pinned: s.settings.map(BrowserToolbarButtonsSetting.current)?.pinned ?? BrowserToolbarButtonsSetting.fallback, enabled: pin.enabled, omitting: [.zoom]) { [weak r = s.registry] in BrowserToolbarHandlers.runToolbarPin($0.rawValue, registry: r, fallback: pin.toggle) } },
+                        moreMenuExtras: { BrowserToolbarHandlers.moreMenuExtras(forTab: key, services: s) })
                 }
             }
         )
@@ -241,19 +242,16 @@ extension PaneController {
     }
 
     /// Focus Location Bar: a browser tab's address bar; on a New Tab page the browser's omnibar row over it
-    /// (`NewTabOmnibarRow`); in a chat dock beside a browser that browser's address bar; in an agent chat its composer;
-    /// anywhere else a new New Tab page, whose field takes the keyboard (cx-e2aa). ⌃L
-    /// stays the terminal's (clear screen).
+    /// (`NewTabOmnibarRow`); the pane's own field in the tab row while it shows (compact: a chat's, a terminal's; Lucas
+    /// 2026-12-05: "cmd L inside a chat should take you to the omnibar"); in a chat dock beside a browser that browser's
+    /// address bar; in an agent chat its composer; anywhere else a new New Tab page, whose field takes the keyboard (cx-e2aa). ⌃L stays the terminal's (clear screen).
     func focusLocation(_ invocation: ActionInvocation) {
         if case .browser = currentContent {
             _ = services.registry.perform("focusBrowserAddressBar", invocation: invocation)
             return
         }
         // A Markdown tab has the browser's omnibar row above its page (markdown-omnibar-DESIGN.md).
-        if case .page(let view) = currentContent, let bar = view.topBar as? MarkdownOmnibarBar {
-            bar.focusLocation()
-            return
-        }
+        if case .page(let view) = currentContent, let bar = view.topBar as? MarkdownOmnibarBar { return bar.focusLocation() }
         // A docked chat (Home's Chief dock) has no address bar: the browser beside it (focused last, else first) takes Cmd-L.
         if let workspace, let beside = workspace.workspace.screens.lazy.compactMap({ $0.panesBeside(dockedChat: self.pane.handle) }).first,
            let browser = (workspace.recentPanes.compactMap { workspace.panes[$0] } + beside.compactMap { workspace.pane(for: $0.handle) }).first(where: { pane in
@@ -263,6 +261,8 @@ extension PaneController {
             window.focus.send(.focusTarget(.addressBar, source: .intent))
             return
         }
+        // The pane's own field in the tab row (compact): a chat's, a terminal's. After the docked chat's case: beside a browser, that browser's bar is the location bar.
+        if let field = view.rowField.shownOwnRow as? NewTabOmnibarRow { return field.focusLocation() }
         // An agent chat: its composer takes the keyboard, not a new New Tab page beside it.
         if case .agent(let view) = currentContent, view.model.newTab == nil {
             view.focusComposer()

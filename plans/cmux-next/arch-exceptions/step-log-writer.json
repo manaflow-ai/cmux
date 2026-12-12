@@ -6,5 +6,6 @@
   "author": "page-thread lane (claude opus 5.5, in-tree pages)",
   "owner": "page-thread lane (makes ResizeStepLog an instance, with the writer a stored property, when ResizeStepTimes' callers get an injection path, the same trigger as perf-recorder-singletons.json)",
   "receipt": "Review (independent Claude Opus subagent, not the author): SHIP at 38a01aa4ffaed3014793976b5c42942d69cc4bf6",
-  "expiry": "2026-12-28"
+  "expiry": "2026-12-28",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
 }

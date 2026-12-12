@@ -105,7 +105,8 @@ public struct SidebarArrangement: Equatable, Sendable {
         }
     }
 
-    /// One workspace row of a document machine section.
+    /// One workspace row of a document machine section, or the place of a group with no
+    /// workspace (`value` empty): the Mac draws such a group's header there, and so does the phone.
     public struct DocumentRow: Equatable, Sendable {
         public var value: String
         public var group: String?
@@ -198,7 +199,10 @@ public struct SidebarArrangement: Equatable, Sendable {
                     out.append(DocumentRow(value: value))
                 } else if let group = entry.group {
                     let id = Self.groupID(item: group)
-                    for member in (members[group] ?? []).sorted(by: { $0.order.utf8.lexicographicallyPrecedes($1.order.utf8) }) {
+                    let groupMembers = members[group] ?? []
+                    // A group with no workspace keeps its place too: an empty row names it.
+                    if groupMembers.isEmpty { out.append(DocumentRow(value: "", group: id)) }
+                    for member in groupMembers.sorted(by: { $0.order.utf8.lexicographicallyPrecedes($1.order.utf8) }) {
                         out.append(DocumentRow(value: member.value, group: id))
                     }
                 }
@@ -233,14 +237,24 @@ public struct SidebarArrangement: Equatable, Sendable {
     /// store's approximate `top_index`; the rest go after them, with no slot. The document's
     /// name, color, fold and room win over `list-personal`'s, and a group only the document
     /// has is added, so its members stay grouped.
+    /// `places` (``groupPlaces(document:registryID:workspaces:)``) also places the groups with no
+    /// workspace here, in the document's order; without it, the groups `rows` places.
     static func documentPlaced(_ groups: [MacWorkspaceGroup], rows: [Row],
-                               documentGroups: [String: DocumentGroup]?) -> [MacWorkspaceGroup] {
+                               documentGroups: [String: DocumentGroup]?,
+                               places: [(id: String, slot: Int)]? = nil) -> [MacWorkspaceGroup] {
         var firstRow: [String: Int] = [:]
         var placed: [String] = []
-        for row in rows {
-            guard let group = row.group, firstRow[group] == nil else { continue }
-            firstRow[group] = row.index
-            placed.append(group)
+        if let places {
+            for place in places where firstRow[place.id] == nil {
+                firstRow[place.id] = place.slot
+                placed.append(place.id)
+            }
+        } else {
+            for row in rows {
+                guard let group = row.group, firstRow[group] == nil else { continue }
+                firstRow[group] = row.index
+                placed.append(group)
+            }
         }
         var out = groups
         var known = Set(groups.map(\.id))
@@ -287,23 +301,49 @@ public struct SidebarArrangement: Equatable, Sendable {
         return out
     }
 
+    /// Session `registryID`'s groups as its machine section `document` draws them: each group once,
+    /// in the section's order (one with no workspace too), with its slot, the number of
+    /// `workspaces` the section draws before it (as ``rows(document:registryID:workspaces:)``
+    /// numbers them, so a group with rows has its first row's index).
+    static func groupPlaces(document: [DocumentRow], registryID: String, workspaces: [Workspace]) -> [(id: String, slot: Int)] {
+        let refs = Set(workspaces.compactMap { ws in ws.resourceID.map { refValue(registryID: registryID, resourceID: $0) } })
+        var places: [(id: String, slot: Int)] = []
+        var seen: Set<String> = []
+        var drawn = 0
+        for row in document {
+            if let group = row.group, seen.insert(group).inserted { places.append((group, drawn)) }
+            if !row.value.isEmpty, refs.contains(row.value) { drawn += 1 }
+        }
+        return places
+    }
+
     /// The layout ref value of a workspace of session `registryID`.
     public static func refValue(registryID: String, resourceID: String) -> String { "\(registryID):\(resourceID)" }
 
     /// Sets each workspace's pin and sidebar place. `workspaces` are in the
     /// daemon's order; `legacyPinned` holds the ids the daemon flags pinned.
-    public func apply(to workspaces: inout [Workspace], registryID: String?, legacyPinned: Set<String>) {
+    /// Returns the groups of this Mac's sidebar section in its order, each with its place
+    /// (`topIndex`: the `sidebarIndex` of the first row it comes before), a group with no
+    /// workspace too; empty when the Mac answered no document (its groups' places are then only
+    /// the personal store's approximate `top_index`).
+    @discardableResult
+    public func apply(to workspaces: inout [Workspace], registryID: String?, legacyPinned: Set<String>) -> [MacWorkspaceGroup] {
         // With the document, its Pinned section is the whole truth: a stale legacy flag (one the
         // Mac's unpin no longer clears) must not pin a workspace the Mac shows unpinned. Its machine
         // section is the Workspaces order and groups, as the Mac draws them.
         var arranged = self
+        var sectionGroups: [MacWorkspaceGroup] = []
         if let registryID, let document = documentRows?[registryID] {
             let rows = Self.rows(document: document, registryID: registryID, workspaces: workspaces)
+            let places = Self.groupPlaces(document: document, registryID: registryID, workspaces: workspaces)
             arranged.rows = rows
-            arranged.groups = Self.documentPlaced(groups, rows: rows, documentGroups: documentGroups)
+            arranged.groups = Self.documentPlaced(groups, rows: rows, documentGroups: documentGroups, places: places)
+            let inSection = Set(places.map(\.id))
+            sectionGroups = arranged.groups.filter { inSection.contains($0.id) }.sorted { $0.index < $1.index }
         }
         arranged.applyArranged(to: &workspaces, registryID: registryID,
                                legacyPinned: documentItems == nil ? legacyPinned : [])
+        return sectionGroups
     }
 
     private func applyArranged(to workspaces: inout [Workspace], registryID: String?, legacyPinned: Set<String>) {
@@ -649,10 +689,12 @@ extension WorkspaceCreator {
     /// section in the Mac's order). The phone swaps the places at once; the
     /// Mac's answer settles them.
     public func move(_ workspace: Workspace, by offset: Int, among visible: [Workspace]) {
-        guard canArrange(workspace), !workspace.isPinned, let arranger,
+        guard canArrange(workspace), let arranger,
               let position = visible.firstIndex(where: { $0.id == workspace.id }),
               visible.indices.contains(position + offset) else { return }
         let neighbour = visible[position + offset]
+        // A pinned tile goes to the far side of its neighbour in the Mac's Pinned section.
+        if workspace.isPinned { return move(workspace, offset < 0 ? .above : .below, neighbour) }
         let (mine, theirs) = (workspace.sidebarIndex ?? position, neighbour.sidebarIndex ?? position + offset)
         let old = store.updateWorkspace(workspace.id) { $0.sidebarIndex = theirs }
         let oldNeighbour = store.updateWorkspace(neighbour.id) { $0.sidebarIndex = mine }
@@ -672,13 +714,22 @@ extension WorkspaceCreator {
         for workspace in workspaces { close(workspace) }
     }
 
-    /// One Mac's unpinned rows of `workspace`'s container (its group, else the loose rows) in
-    /// the Mac's sidebar order: what Move Workspace to Top / to Bottom moves among. Empty for a
-    /// pinned workspace (the Mac orders its pinned tiles with a layout move a phone may not send).
+    /// One Mac's rows of `workspace`'s container in the Mac's sidebar order: what Move Workspace
+    /// to Top / to Bottom and Above… / Below… move among. A pinned workspace's container is its
+    /// Mac's pinned tiles (T45, Aziz: "Everything should be allowed by default."); an unpinned
+    /// one's is its group, else the loose rows.
     public func container(of workspace: Workspace) -> [Workspace] {
-        guard !workspace.isPinned else { return [] }
+        if workspace.isPinned { return pinnedRows(on: workspace.macID) }
         return containers(on: workspace.macID).first { $0.first?.group?.id == workspace.group?.id }
             .flatMap { $0.contains { $0.id == workspace.id } ? $0 : nil } ?? []
+    }
+
+    /// One Mac's pinned rows this phone may arrange, in the Mac's Pinned order.
+    func pinnedRows(on macID: String) -> [Workspace] {
+        store.workspaces.enumerated()
+            .filter { $0.element.macID == macID && $0.element.isPinned && canArrange($0.element) }
+            .sorted { ($0.element.pinIndex ?? Int.max, $0.offset) < ($1.element.pinIndex ?? Int.max, $1.offset) }
+            .map(\.element)
     }
 
     /// Every container of one Mac's sidebar this phone may arrange (the loose rows, then each
@@ -761,28 +812,35 @@ extension WorkspaceCreator {
         }
     }
 
-    /// Remove All Workspace Colors on one Mac: every workspace there loses its color at once,
-    /// each through the same change as its own Reset Workspace Color. The Mac's group colors
-    /// stay: a phone may set a group only to one of the Mac's nine colors, not to none.
+    /// Remove All Workspace Colors on one Mac, as the Mac's own: every workspace there loses its
+    /// color at once (each through its own Reset Workspace Color) and every group takes no color
+    /// (T45, Aziz: "Everything should be allowed by default.": a phone clears group colors too).
     public func removeAllColors(on macID: String) {
         for workspace in store.workspaces where workspace.macID == macID && workspace.colorHex != nil && canArrange(workspace) {
             setColor(workspace, nil)
         }
+        for group in coloredGroups(on: macID) { clearGroupColor(group, on: macID) }
     }
 
-    /// Whether Remove All Workspace Colors has a workspace to change on `macID`.
+    /// Whether Remove All Workspace Colors has a workspace or group to change on `macID`.
     public func hasColors(on macID: String) -> Bool {
-        store.workspaces.contains { $0.macID == macID && $0.colorHex != nil && canArrange($0) }
+        store.workspaces.contains { $0.macID == macID && $0.colorHex != nil && canArrange($0) } || !coloredGroups(on: macID).isEmpty
     }
 
-    /// Gives `order`'s rows the places of `sorted` (the same rows) and returns their old values.
+    /// Gives `order`'s rows the places of `sorted` (the same rows), their Pinned places for pinned
+    /// rows, and returns their old values.
     private func reorderLocally(_ order: [Workspace], to sorted: [Workspace]) -> [Workspace] {
-        let places = order.enumerated().map { $1.sidebarIndex ?? $0 }
-        return zip(sorted, places).compactMap { workspace, place in store.updateWorkspace(workspace.id) { $0.sidebarIndex = place } }
+        let pinned = order.first?.isPinned == true
+        let places = order.enumerated().map { (pinned ? $1.pinIndex : $1.sidebarIndex) ?? $0 }
+        return zip(sorted, places).compactMap { workspace, place in
+            store.updateWorkspace(workspace.id) { if pinned { $0.pinIndex = place } else { $0.sidebarIndex = place } }
+        }
     }
 
     private func restore(_ old: [Workspace]) {
-        for workspace in old { store.updateWorkspace(workspace.id) { $0.sidebarIndex = workspace.sidebarIndex } }
+        for workspace in old {
+            store.updateWorkspace(workspace.id) { ($0.sidebarIndex, $0.pinIndex) = (workspace.sidebarIndex, workspace.pinIndex) }
+        }
     }
 
     private func arrange(_ workspace: Workspace, old: Workspace?, failure: String, _ work: @escaping @MainActor () async throws -> Void) {

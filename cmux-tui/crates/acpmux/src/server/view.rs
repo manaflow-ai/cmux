@@ -260,7 +260,7 @@ pub(super) fn set_page_visible(hub: &Hub, conn: &Conn, visible: bool) {
         return;
     }
     let subs = conn.subs.lock().unwrap_or_else(|e| e.into_inner());
-    conn.page_hidden.store(!visible, Ordering::SeqCst);
+    conn.hidden.page.store(!visible, Ordering::SeqCst);
     let rows = conn.sync_list_hidden_locked(hub, &subs);
     conn.send_hidden_list_catchup(rows);
 }
@@ -284,7 +284,8 @@ pub(super) fn view_remote(hub: &Hub, conn: &Conn, id: &str, visible: bool) {
 /// watched, as before). `seenSeq` is the log seq the client had at its person's last input, where
 /// a chat they stopped attending was left off (`hub/seen.rs`). `cutoverSeq` is a transient recap
 /// pin for the visible, attending pane. Answers `{lastReturn}` when the person's return put
-/// "New since you looked" on the chat.
+/// "New since you looked" on the chat, and `{readThrough}`, the person's seen cursor, when it shows
+/// the chat to them: they may have read on another client what this one is about to draw as new.
 pub(super) fn view(hub: &Hub, conn: &Conn, params: &Value) -> Result<Value, RpcError> {
     let s = hub.resolve(session_key(params)?)?;
     let visible = params
@@ -368,10 +369,19 @@ pub(super) fn view(hub: &Hub, conn: &Conn, params: &Value) -> Result<Value, RpcE
         // Under the lock, so a detach racing this one counts the same look.
         back = hub.look_changed(&s, before, after_look, seen_through);
     }
-    Ok(match back {
+    let mut done = match back {
         Some(back) => json!({"lastReturn": back}),
         None => json!({}),
-    })
+    };
+    // Only a person's client shows them the chat (`shows_person`, cmux#66105).
+    if visible
+        && attending
+        && (author.is_some() || a_person(conn))
+        && let Some(through) = hub.read_through(&s, crate::hub::reader_of(author.as_ref()))
+    {
+        done.set("readThrough", json!(through));
+    }
+    Ok(done)
 }
 
 /// `_acpmux/typing {sessionId, on}`: the caller's author (or the owner) starts or stops typing

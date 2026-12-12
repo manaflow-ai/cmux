@@ -41,8 +41,6 @@ public struct CmuxMobileMetrics: Sendable {
     public var composerMinHeight: CGFloat = 96
     public var composerSideMargin: CGFloat = 12
     public var smallCircle: CGFloat = 36
-    /// A mini working spinner's backing disc, kept clear of a control's main symbol.
-    public var workingIndicatorBadge: CGFloat = 16
     public var ctaLargeHeight: CGFloat = 52
     /// The welcome's sign-in rows: their minimum height (they grow with
     /// Dynamic Type) and the gap between them.
@@ -207,12 +205,24 @@ public struct CmuxMobileTheme: Sendable {
 
     public var palette: CmuxMobilePalette { CmuxMobilePalette(colors: colors) }
 
+    /// The app's tint (`cmuxMobileTint()`), set at its root (`ShellTabs`), and on a still drawn
+    /// outside it (`StillDrawing`).
+    public var tint: Color { colors.label.color }
+
     public init() {}
 
     public static let standard = CmuxMobileTheme()
 }
 
 extension View {
+    /// The app's tint: `label`, a neutral accent, never the system blue. The app's tabs set it on
+    /// everything under them; a view drawn outside them (a tab's card drawn into a still or lifted
+    /// into a long-press preview) sets it itself, so its controls draw as the page's do (a chat's
+    /// share glyph drew blue in every card picture, Aziz, 2026-12-04).
+    public func cmuxMobileTint() -> some View {
+        tint(CmuxMobileTheme.standard.tint)
+    }
+
     /// Plays `feedback` on `trigger` changes only while haptics are enabled.
     public func cmuxMobileSensoryFeedback<T: Equatable>(_ feedback: SensoryFeedback, trigger: T) -> some View {
         sensoryFeedback(trigger: trigger) { _, _ in

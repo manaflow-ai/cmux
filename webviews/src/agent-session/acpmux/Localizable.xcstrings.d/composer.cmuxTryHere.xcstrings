@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "composer.cmuxTryHere" : {
+      "comment" : "Agent pane: why /try is refused in a chat that runs on a Cloud machine or another computer: `cmux app try` changes the cmux app on this Mac",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "‏/try يغيّر cmux على هذا الحاسوب. استخدمه في محادثة تعمل هنا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try mijenja cmux na ovom računaru. Koristite ga u chatu koji radi ovdje."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try ændrer cmux på denne computer. Brug den i en chat, der kører her."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try ändert cmux auf diesem Computer. Nutze es in einem Chat, der hier läuft."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try changes cmux on this computer. Use it in a chat that runs here."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try cambia cmux en este ordenador. Úsalo en un chat que se ejecute aquí."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try modifie cmux sur cet ordinateur. Utilisez-le dans une discussion qui s'exécute ici."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try modifica cmux su questo computer. Usalo in una chat che gira qui."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try はこのコンピュータの cmux を変更します。ここで動いているチャットで使ってください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try ផ្លាស់ប្ដូរ cmux នៅលើកុំព្យូទ័រនេះ។ ប្រើវានៅក្នុងការជជែកដែលដំណើរការនៅទីនេះ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try는 이 컴퓨터의 cmux를 바꿉니다. 여기서 실행되는 채팅에서 사용하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try endrer cmux på denne datamaskinen. Bruk den i en chat som kjører her."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try zmienia cmux na tym komputerze. Użyj go w czacie działającym tutaj."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try altera o cmux neste computador. Use-o em um chat que roda aqui."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try меняет cmux на этом компьютере. Используйте его в чате, который работает здесь."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try เปลี่ยน cmux บนคอมพิวเตอร์เครื่องนี้ ใช้ในแชตที่ทำงานอยู่ที่นี่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try bu bilgisayardaki cmux'u değiştirir. Burada çalışan bir sohbette kullanın."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try змінює cmux на цьому комп'ютері. Використовуйте його в чаті, що працює тут."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try thay đổi cmux trên máy tính này. Hãy dùng nó trong cuộc trò chuyện chạy tại đây."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try 会更改这台电脑上的 cmux。请在运行于此处的聊天中使用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "/try 會變更這台電腦上的 cmux。請在於此處執行的聊天中使用。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

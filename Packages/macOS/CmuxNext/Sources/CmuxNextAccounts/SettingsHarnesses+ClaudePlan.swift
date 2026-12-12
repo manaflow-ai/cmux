@@ -9,20 +9,44 @@ import Foundation
 /// acpmux lists Claude logins with no plan: on macOS the login is the keychain item, which the
 /// daemon never reads on its own (cx-hh0vu). The app asks the CLI instead, only while the person has
 /// Settings open, with `CLAUDE_CONFIG_DIR` set to an added account's folder. The CLI's answer names
-/// `subscriptionType` (`pro`, `max`, `team`, `enterprise`) for a claude.ai login; only that word is
-/// kept, never a token, and the email stays acpmux's.
+/// `subscriptionType` (`pro`, `max`, `team`, `enterprise`) and `planTier` / `rateLimitTier`
+/// (`max_5x`, `max_20x`, `ultra`) for a claude.ai login; only that word is kept, never a token,
+/// and the email stays acpmux's.
 nonisolated enum ClaudeAuthStatus {
     /// How long one `claude auth status` may take.
     static let timeout: Duration = .seconds(10)
 
+    private static func nonEmpty(_ value: JSONValue?) -> String? {
+        guard let text = value?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return text
+    }
+
+    private static func normalizedTier(_ value: JSONValue?) -> String? {
+        guard let tier = nonEmpty(value)?.lowercased() else { return nil }
+        switch tier {
+        case "ultra", "max_20x", "default_claude_max_20x", "default_claude_ultra":
+            return "ultra"
+        case "max_5x", "default_claude_max_5x":
+            return "max"
+        default:
+            return nil
+        }
+    }
+
     /// The plan of a `claude auth status --json` answer; nil when it is not a signed-in claude.ai login
-    /// (an API key or a gateway names no subscription).
+    /// (an API key or a gateway names no subscription). Anthropic reports both Max (5x) and Ultra (20x)
+    /// under `subscriptionType: "max"` and distinguishes them via `planTier` or `rateLimitTier`.
     static func plan(_ data: Data) -> String? {
         guard let root = try? JSONValue.parse(data), root["loggedIn"]?.boolValue == true,
-              root["authMethod"]?.stringValue == "claude.ai",
-              let plan = root["subscriptionType"]?.stringValue?.trimmingCharacters(in: .whitespaces),
-              !plan.isEmpty else { return nil }
-        return plan
+              root["authMethod"]?.stringValue == "claude.ai" else { return nil }
+        let oauth = root["claudeAiOauth"]
+        if let tier = normalizedTier(root["planTier"])
+            ?? normalizedTier(root["rateLimitTier"])
+            ?? normalizedTier(oauth?["planTier"])
+            ?? normalizedTier(oauth?["rateLimitTier"]) {
+            return tier
+        }
+        return nonEmpty(root["subscriptionType"]) ?? nonEmpty(oauth?["subscriptionType"])
     }
 
     /// Runs `<claude> auth status --json`, in `home` when it is an added account's folder.

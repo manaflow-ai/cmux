@@ -16,6 +16,14 @@
 public protocol ObservationEvaluationRunner: AnyObject {
     /// Runs `body`, one evaluation of the stream made at `site`, as a scheduled main-thread task, and returns its value.
     func evaluate<T>(at site: ObservationSite, _ body: () -> T) -> T
+
+    /// Suspends a stream re-evaluation until the scheduler permits it (for example after an active motion quiet
+    /// window ends). Returns immediately without suspending when no hold is active.
+    func waitUntilMayEvaluate(at site: ObservationSite) async
+}
+
+extension ObservationEvaluationRunner {
+    public func waitUntilMayEvaluate(at site: ObservationSite) async {}
 }
 
 extension ObservationSite: Hashable {
@@ -35,6 +43,13 @@ extension ObservationSite: Hashable {
     package func evaluate<T>(_ body: () -> T) -> T {
         guard let runner = Self.evaluations else { return body() }
         return runner.evaluate(at: self, body)
+    }
+
+    /// Suspends a re-evaluation of a stream made here until the installed runner permits it (no-op with none).
+    @MainActor
+    package func waitUntilMayEvaluate() async {
+        guard let runner = Self.evaluations else { return }
+        await runner.waitUntilMayEvaluate(at: self)
     }
 
     /// Two sites are one when they are the same `#fileID` literal at the same line (the literal's address:

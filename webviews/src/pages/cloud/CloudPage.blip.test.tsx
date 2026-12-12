@@ -1,6 +1,6 @@
 // A Cloud service blip on one of the page's reads (the account read, the machine list) is read again
 // on its own (store.ts `readAgainLater`, 1 s doubling to 10 s) and the page says nothing until it
-// lasts (Leo, 2026-11-14: "i also want all our connectivity stuff to shut the fuck up"): a retryable
+// lasts (Leo, 2026-11-14: "i also want all our connectivity stuff to be quiet"): a retryable
 // answer that heals within the grace shows nothing; one that keeps failing shows one quiet line,
 // with no button (Leo, 2026-11-22: "vacuous decisions like that should be just done").
 import { act } from "react";

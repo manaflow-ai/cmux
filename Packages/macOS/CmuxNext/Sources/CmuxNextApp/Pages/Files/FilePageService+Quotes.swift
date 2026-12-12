@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextActions
+import CmuxNextAgentPane
 import CmuxNextPages
 import CmuxNextSettings
 
@@ -9,7 +10,9 @@ import CmuxNextSettings
 extension FilePageService {
     /// The selection menu of tab `key`'s page; `then` adds the page's own rows after it (the table rows).
     func installSelectionMenu(on page: PageWebView, key: String, then: (@MainActor (NSMenu) -> Void)? = nil) {
-        var rows: [ViewerSelectionMenu.Row] = [
+        // The markdown page annotates a selection itself ("Add to chat", MarkdownAnnotations.tsx,
+        // Lucas 2026-12-03: it replaces Comment… and Quote in Chat there); the code editor keeps them.
+        var rows: [ViewerSelectionMenu.Row] = kind == .markdown ? [] : [
             .init(title: ViewerSelectionMenu.Titles.comment) { [weak self, weak page] in
                 if let page { self?.quoteSelection(of: key, page: page, askComment: true) }
             },
@@ -54,5 +57,17 @@ extension FilePageService {
                 Task { @MainActor in await provider.addComment(quote) }
             }
         }
+    }
+
+    /// The markdown page's send dock, `cmux.markdown.send*` (``ViewerSendPageProvider``), which needs the page's
+    /// window. The page keeps its annotations until then; a send goes to the pane picked, by default the one used
+    /// last, with the chat that opened the file (else the chat a person messaged last, this tab's workspace first,
+    /// else this workspace's agent chat; `ChatQuoteDelivery.chat(for:services:)`) offered too.
+    func annotationRoutes(_ provider: FilePageProvider, key: String) -> (routes: [PageRoute], send: ViewerSendPageProvider?) {
+        guard kind == .markdown, let relay = services.agentTabs.paneShared.viewerAnnotations else { return ([], nil) }
+        let send = ViewerSendPageProvider(services: services, relay: relay, namespace: kind.namespace, key: key,
+                                          scope: { [weak provider] in provider?.file.map { .file(path: $0.path) } },
+                                          owner: { [weak provider] in provider?.file.map { .opener(path: $0.path, viewer: key) } })
+        return ([PageRoute(prefix: kind.namespace + ".send", provider: send)], send)
     }
 }

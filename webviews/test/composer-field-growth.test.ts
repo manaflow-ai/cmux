@@ -142,7 +142,7 @@ test("one line grows and shrinks in CSS pixels at every composer zoom", async ()
           expect(growthHoldsText(field)).toBe(false);
         }
         // A new line is one move, nigh instant: at rest within 60 ms, retargets included (Leo,
-        // 2026-11-23: "stop playing the stupid fucking slow ass animation when new lines are there in
+        // 2026-11-23: "stop playing the stupid slow bad animation when new lines are there in
         // the composer ... one good motion and feeling nigh instant"). The spring before took 178 ms.
         if (zoom === 1) console.log(`composer growth per new line: ${Math.max(...durations)} ms`);
         expect(durations.length).toBeGreaterThan(0);
