@@ -240,6 +240,20 @@ public struct CloudConfiguration: Sendable, Equatable {
         return CloudStartCore().call("cloud_config_backend_label", Request(backend: wire), as: BackendLabel.self)
     }
 
+    /// Whether a browser page at `url` is cmux's own hosted sign-in (Rust's `is_own_auth_page`: the auth web
+    /// origin's scheme, host and port, any path): no browser import card offers itself there. False when the FFI
+    /// does not answer (a pin from before the op).
+    public func isOwnAuthPage(_ url: URL) -> Bool {
+        Self.isOwnAuthPage(url, authWebOrigin: authWebOrigin)
+    }
+
+    public static func isOwnAuthPage(_ url: URL, authWebOrigin: URL) -> Bool {
+        struct Request: Encodable { var url: String, authWebOrigin: String }
+        struct Reply: Decodable { var own: Bool }
+        return CloudStartCore().call("cloud_auth_own_page", Request(url: url.absoluteString, authWebOrigin: authWebOrigin.absoluteString),
+                                     as: Reply.self)?.own ?? false
+    }
+
     /// Hosted sign-in entry (Rust's `sign_in_url`): `handler/native-sign-in` wraps Stack sign-in and
     /// returns to `<scheme>://auth-callback` through `handler/after-sign-in`.
     public func signInURL(callbackState: String?) -> URL {
