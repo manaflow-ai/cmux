@@ -56,3 +56,30 @@ async fn this_host_reads() {
     assert!(host.load1.is_some());
     assert_eq!(host.interactive, cfg!(target_os = "macos"));
 }
+
+/// Leo's Mac, 2026-12-12: a geometric repack's `pack-objects` at 1.2 GB after 30 minutes. Every
+/// repack runs under the memory bounds that halved its peak without slowing it; a Mac's for 10
+/// minutes, a server's for 30.
+#[test]
+fn every_repack_is_bounded_in_memory_and_time() {
+    let mac = mac(1.0, 3600).repack_bounds();
+    assert_eq!(
+        mac.config().join(" "),
+        "-c pack.threads=4 -c pack.windowMemory=64m -c core.packedGitLimit=128m \
+         -c core.packedGitWindowSize=16m -c pack.deltaCacheSize=32m"
+    );
+    assert_eq!(mac.limit.as_secs(), 600);
+    let server = Host { cpus: 32, ..Host::SERVER }.repack_bounds();
+    assert_eq!((server.threads, server.limit.as_secs()), (4, 1800));
+    assert_eq!(Host::SERVER.repack_bounds().threads, 1);
+}
+
+#[test]
+fn a_running_repack_stops_when_the_person_is_back_and_only_then() {
+    assert!(person_back(Some(Duration::from_secs(3))).unwrap().contains("last input 3 s ago"));
+    assert_eq!(person_back(Some(USER_IDLE)), None);
+    assert_eq!(person_back(None), None, "an unreadable input time stops nothing");
+    assert!(mac(1.0, 3600).watches_person());
+    assert!(!Host::SERVER.watches_person());
+    assert!(!Host { user_idle: None, ..mac(1.0, 3600) }.watches_person());
+}

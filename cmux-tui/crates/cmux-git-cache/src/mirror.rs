@@ -1310,7 +1310,7 @@ impl Mirrors {
                         // No keep writes while git rewrites the packs: a failed keep clears every
                         // partial write, the repack's own `.tmp-*` pack among them.
                         let _keeps = keep_lock.lock().await;
-                        Self::consolidate(&dir, plan, host.bitmaps()).await;
+                        Self::consolidate(&dir, plan, &host).await;
                     }
                 }
                 (ok, fetched == Fetched::NoRoom)
@@ -1483,7 +1483,7 @@ impl Mirrors {
     /// clear the repack's `.tmp-*` pack mid-write. gcp-codex-lane-5, 2026-11-28 13:33: the only
     /// repack, spawned beside serving after the first fill, failed "unable to rename temporary
     /// file" and never ran again, and the mirror grew to 73 packs, 20.6 GiB.
-    async fn consolidate(dir: &Path, plan: Consolidate, bitmaps: bool) {
+    async fn consolidate(dir: &Path, plan: Consolidate, host: &crate::quiet::Host) {
         let plan = if plan == Consolidate::Full && has_persistent_keep(dir) {
             eprintln!(
                 "git-cache: {} downgrading Full repack to Geometric: persistent .keep pack present",
@@ -1506,16 +1506,11 @@ impl Mirrors {
             return;
         }
         let before = pack_bytes(dir);
+        let bounds = host.repack_bounds();
         let mut cmd = low_priority_git();
-        cmd.arg("-C").arg(dir);
-        match plan {
-            Consolidate::Full if bitmaps => {
-                cmd.args(["repack", "-a", "-d", "-q", "--write-bitmap-index"])
-            }
-            Consolidate::Full => cmd.args(["repack", "-a", "-d", "-q", "--no-write-bitmap-index"]),
-            _ => cmd.args(["repack", "-d", "-q", "--geometric=2"]),
-        };
-        if status_ok_watched(cmd, "repack", FILL_TIMEOUT, Some(floor_watch(dir))).await {
+        cmd.arg("-C").arg(dir).args(repack_args(plan, host.bitmaps(), bounds));
+        let watch = repack_watch(dir, host.watches_person(), crate::quiet::user_idle_blocking);
+        if status_ok_watched(cmd, "repack", bounds.limit, Some(watch)).await {
             eprintln!(
                 "git-cache: {} repacked ({plan:?}): {} packs, {} MiB -> {} packs, {} MiB",
                 dir.display(),
@@ -1567,11 +1562,58 @@ fn consolidation(sizes: &[u64]) -> Consolidate {
 /// `Full` runs only on a quiet host, and otherwise the increments are rolled up (`Geometric`),
 /// which rewrites only the small packs.
 fn after_fill(fresh: bool, host: &crate::quiet::Host, sizes: &[u64]) -> Consolidate {
-    let plan = if fresh && !host.interactive { Consolidate::Full } else { consolidation(sizes) };
-    if plan == Consolidate::Full && host.quiet().is_err() {
-        return if sizes.len() > MAX_PACKS { Consolidate::Geometric } else { Consolidate::None };
+    // Leo's Mac, 2026-12-12: a geometric roll-up alone ran 30 minutes at 1.2 GB while he
+    // worked. On a person's Mac no repack of any kind starts while he is active; the increments
+    // wait for the first fill that finds the Mac quiet.
+    if host.quiet().is_err() {
+        return Consolidate::None;
     }
-    plan
+    if fresh && !host.interactive { Consolidate::Full } else { consolidation(sizes) }
+}
+
+/// `git repack`'s arguments for `plan` under `bounds` (`RepackBounds::config`).
+fn repack_args(
+    plan: Consolidate,
+    bitmaps: bool,
+    bounds: crate::quiet::RepackBounds,
+) -> Vec<String> {
+    let mut args = bounds.config();
+    args.extend(["repack", "-d", "-q"].map(str::to_owned));
+    args.extend(
+        match plan {
+            Consolidate::Full if bitmaps => &["-a", "--write-bitmap-index"][..],
+            Consolidate::Full => &["-a", "--no-write-bitmap-index"][..],
+            _ => &["--geometric=2"][..],
+        }
+        .iter()
+        .map(|a| (*a).to_owned()),
+    );
+    args
+}
+
+/// The disk floor, and on a person's Mac his return (checked every `PERSON_CHECK_EVERY`
+/// through `read_idle`), as one watch.
+fn repack_watch(
+    dir: &Path,
+    person: bool,
+    read_idle: impl Fn() -> Option<Duration> + Send + 'static,
+) -> Watch {
+    let floor = floor_watch(dir);
+    let last = Mutex::new(None::<std::time::Instant>);
+    Box::new(move || {
+        if let Some(why) = floor() {
+            return Some(why);
+        }
+        if !person {
+            return None;
+        }
+        let mut last = last.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if last.is_some_and(|at| at.elapsed() < crate::quiet::PERSON_CHECK_EVERY) {
+            return None;
+        }
+        *last = Some(std::time::Instant::now());
+        crate::quiet::person_back(read_idle())
+    })
 }
 
 /// Sizes of the mirror's `objects/pack/*.pack` files git may rewrite (no `.keep` beside them).
@@ -1766,14 +1808,70 @@ mod tests {
         assert_eq!(after_fill(false, &busy, &[17 * G, 17 * G]), Consolidate::None);
         assert_eq!(after_fill(false, &quiet, &[17 * G, 17 * G]), Consolidate::Full);
         assert!(!quiet.bitmaps());
-        // Many increments and a second copy on a busy Mac: only the small packs are rolled up.
+        // Leo's Mac, 2026-12-12: no repack at all while he is active, not even the roll-up of
+        // the increments; once quiet, they roll up.
         let mut many = vec![17 * G, 6 * G];
         many.extend(std::iter::repeat_n(50 * M, 20));
-        assert_eq!(after_fill(false, &busy, &many), Consolidate::Geometric);
-        // The increments alone roll up as before, busy or not.
+        assert_eq!(after_fill(false, &busy, &many), Consolidate::None);
         let mut lane5 = vec![17 * G];
         lane5.extend(std::iter::repeat_n(50 * M, 72));
-        assert_eq!(after_fill(false, &busy, &lane5), Consolidate::Geometric);
+        assert_eq!(after_fill(false, &busy, &lane5), Consolidate::None);
+        assert_eq!(after_fill(false, &quiet, &lane5), Consolidate::Geometric);
+        assert_eq!(after_fill(false, &Host::SERVER, &lane5), Consolidate::Geometric);
+    }
+
+    #[test]
+    fn every_repack_names_its_memory_bounds() {
+        let mac = crate::quiet::Host {
+            interactive: true,
+            user_idle: Some(Duration::from_secs(3600)),
+            load1: Some(1.0),
+            cpus: 15,
+        };
+        let args = repack_args(Consolidate::Geometric, mac.bitmaps(), mac.repack_bounds());
+        assert_eq!(
+            args.join(" "),
+            "-c pack.threads=4 -c pack.windowMemory=64m -c core.packedGitLimit=128m \
+             -c core.packedGitWindowSize=16m -c pack.deltaCacheSize=32m repack -d -q --geometric=2"
+        );
+        let host = crate::quiet::Host { cpus: 2, ..crate::quiet::Host::SERVER };
+        let args = repack_args(Consolidate::Full, host.bitmaps(), host.repack_bounds());
+        assert!(args.join(" ").starts_with("-c pack.threads=2 "));
+        assert!(args.join(" ").ends_with(" repack -d -q -a --write-bitmap-index"));
+    }
+
+    /// The person coming back stops a running repack (checked at most every
+    /// `PERSON_CHECK_EVERY`); off a person's Mac the input time is never read.
+    #[test]
+    fn a_repack_watch_stops_when_the_person_is_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let back = repack_watch(dir.path(), true, || Some(Duration::from_secs(2)));
+        assert!(back().unwrap().contains("person back"));
+        let reads = Arc::new(AtomicU64::new(0));
+        let counted = Arc::clone(&reads);
+        let away = repack_watch(dir.path(), false, move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Some(Duration::ZERO)
+        });
+        assert_eq!(away(), None);
+        assert_eq!(reads.load(Ordering::SeqCst), 0);
+    }
+
+    /// The watch's stop reaches git's own children: a repack's `pack-objects` stopped at its
+    /// bound leaves nothing running that writes after the stop.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_person_back_stops_the_repack_and_its_children() {
+        let dir = tempfile::tempdir().unwrap();
+        let late = dir.path().join("tmp_pack_late");
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c").arg(format!("(sleep 3; : > '{}') & sleep 30", late.display()));
+        cmd.process_group(0);
+        let watch = repack_watch(dir.path(), true, || Some(Duration::ZERO));
+        let got = run_watched(cmd, None, Duration::from_secs(60), Some(watch)).await;
+        assert!(got.err().unwrap_or_default().contains("person back"));
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert!(!late.exists(), "a child of the stopped repack wrote after the stop");
     }
 
     #[tokio::test]
@@ -1818,7 +1916,12 @@ mod tests {
             ],
         );
         assert_eq!(packs(mirror.path()).len(), 2);
-        Mirrors::consolidate(mirror.path(), Consolidate::Full, false).await;
+        Mirrors::consolidate(
+            mirror.path(),
+            Consolidate::Full,
+            &crate::quiet::Host { interactive: true, user_idle: None, load1: None, cpus: 2 },
+        )
+        .await;
         assert_eq!(packs(mirror.path()).len(), 1);
         let bitmaps = std::fs::read_dir(mirror.path().join("objects/pack"))
             .unwrap()
@@ -1859,7 +1962,7 @@ mod tests {
         let n = packs(mirror.path()).len();
         assert!(n >= 3, "{n} packs");
         assert_eq!(pack_sizes(mirror.path()).len(), n);
-        Mirrors::consolidate(mirror.path(), Consolidate::Full, true).await;
+        Mirrors::consolidate(mirror.path(), Consolidate::Full, &crate::quiet::Host::SERVER).await;
         assert_eq!(packs(mirror.path()).len(), 1);
         assert_eq!(sh_git(mirror.path(), &["rev-list", "--count", "main"]), "4");
         // A pack with a `.keep` beside it is not counted as one git may rewrite.
