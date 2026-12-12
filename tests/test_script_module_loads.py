@@ -336,7 +336,9 @@ ONE_OBJECT_PER_FILE = textwrap.dedent('''
     for rel in order:
         try:
             loaded.append(importlib.import_module(os.path.basename(rel)[:-3]))
-        except Exception as error:  # a test that needs a Mac library (bench_launch's libproc) cannot import here
+        except (Exception, SystemExit) as error:  # a test that needs a Mac library (bench_launch's libproc) cannot
+            # import here; a script-style test exits at import (sys.exit(1) on its own finding), which must name that
+            # file, not end this driver with exit 1 and empty stderr (2026-12-12: test_nightly_deltas_keyless_prebuild)
             unimportable[rel] = type(error).__name__ + ": " + str(error)[:200]
     def file_of(module):
         path = getattr(module, "__file__", None)
@@ -479,7 +481,7 @@ class ScriptModuleLoadTests(unittest.TestCase):
                 done = subprocess.run([sys.executable, "-c", ONE_OBJECT_PER_FILE, str(ROOT), json.dumps(order)],
                                       cwd=ROOT, capture_output=True, text=True, timeout=600,
                                       env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
-                self.assertEqual(done.returncode, 0, done.stderr[-4000:])
+                self.assertEqual(done.returncode, 0, done.stdout[-2000:] + done.stderr[-4000:])
                 result = json.loads(done.stdout.strip().splitlines()[-1])
                 self.assertEqual(result["two"], {})
                 # Files this host cannot import are skipped, never the ones the check is about, and never most.
