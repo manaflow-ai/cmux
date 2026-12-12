@@ -389,6 +389,11 @@
   },
   "nightly_workflow_marker": "nightly",
   "nightly_terminal_labels": {
+    "cmux-ctl-linux-x64": {
+      "fallback": "another runner pool",
+      "after_minutes": 10,
+      "served_by": "The packed controller slot serves thin fleet clients; its fallback keeps a stalled nightly job from holding the queue."
+    },
     "cmux-linux-nightly": {
       "fallback": "another runner pool",
       "after_minutes": 2,

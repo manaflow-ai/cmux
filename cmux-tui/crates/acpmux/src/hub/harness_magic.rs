@@ -43,21 +43,7 @@ pub(super) mod registry;
 /// The features the shared gate reads off unless their setting is `true` (opinionated nudges).
 pub(crate) const DEFAULT_OFF: &[&str] = &[super::sidecars::FEATURE];
 
-/// The settings key of `feature`'s off switch.
-pub(crate) fn setting_key(feature: &str) -> String {
-    format!("agents.harnessMagic.{feature}.enabled")
-}
-
-/// The environment variable of `feature`'s kill switch: `ACPMUX_HM_` and the name upper-cased,
-/// every character that is not a letter or digit `_` (`prefetch-files` is
-/// `ACPMUX_HM_PREFETCH_FILES`).
-pub(crate) fn env_key(feature: &str) -> String {
-    let name: String = feature
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' })
-        .collect();
-    format!("ACPMUX_HM_{name}")
-}
+pub(crate) use crate::harness_magic_keys::{env_key, setting_key};
 
 /// Whether `feature` is on, given the settings file (`doc`, `None` when missing or unreadable)
 /// and an environment lookup: on unless its setting is `false` or its kill switch is `0`,
