@@ -1360,6 +1360,8 @@ export class AcpmuxDirectClient {
   // `probeDaemon`; any daemon answer, even an error, keeps the socket. Timed from the request:
   // the bridge answers some frames itself (`_acpmux/status`, refusals).
   private static readonly DAEMON_PROBE_AFTER_MS = 5_000;
+  // A liveness check that fires this much past its due time ran in a starved page; it judges nothing.
+  private static readonly PAGE_STARVED_LATE_MS = 3_000;
   // No frame this long after the probe: acpmux restarted under the bridge; re-handshake
   // (ask-34b8c4ef25). Below the 25 s failure deadline.
   private static readonly DAEMON_PROBE_ANSWER_MS = 15_000;
@@ -1448,6 +1450,8 @@ export class AcpmuxDirectClient {
   /// Probe refused: `DAEMON_LIVENESS_GRACE_MS`.
   private daemonProbeRefused = false;
   private daemonLivenessTimer?: ReturnType<typeof setTimeout>;
+  /// When `daemonLivenessTimer` was due; a firing far past it means the page itself was starved.
+  private daemonLivenessDue?: number;
   /// Out `_acpmux/request_state` (`checkRequests`); asks requests ≥`REQUEST_CHECK_MS` old.
   private requestCheck?: { id: number; at: number; asked: Set<number | string> };
   /// Daemon's last answer to it.
@@ -6471,6 +6475,7 @@ export class AcpmuxDirectClient {
       : probe
         ? probe.at + AcpmuxDirectClient.DAEMON_PROBE_ANSWER_MS
         : this.daemonProbeFrom() + AcpmuxDirectClient.DAEMON_PROBE_AFTER_MS;
+    this.daemonLivenessDue = due;
     this.daemonLivenessTimer = setTimeout(
       () => {
         this.daemonLivenessTimer = undefined;
@@ -6510,6 +6515,20 @@ export class AcpmuxDirectClient {
     }
     const now = Date.now();
     const probe = this.daemonProbe;
+    // A check that runs long past its time says the page, not the daemon, was starved: its own
+    // event loop was behind, so the daemon's answer may sit unread in the socket buffer. Judging
+    // now would end a healthy link and cost a full re-attach. Count the wait from now and let the
+    // buffered frames be read first; a daemon that is really gone still fails the next check.
+    const late = this.daemonLivenessDue === undefined ? 0 : now - this.daemonLivenessDue;
+    this.daemonLivenessDue = undefined;
+    if (late > AcpmuxDirectClient.PAGE_STARVED_LATE_MS) {
+      if (probe) this.daemonProbe = { ...probe, at: now };
+      else if (this.daemonUnprobed()) this.daemonLastFrameAt = now;
+      else this.daemonProvedAt = now;
+      this.wire.lifecycle("liveness check late", { lateMs: late });
+      this.armDaemonLiveness();
+      return;
+    }
     if (this.daemonUnprobed()) {
       // Older bound: 2 min with no frame.
       if (now - this.daemonLastFrameAt >= AcpmuxDirectClient.DAEMON_LIVENESS_GRACE_MS) {
