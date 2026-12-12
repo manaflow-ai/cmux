@@ -209,7 +209,7 @@ class Route(unittest.TestCase):
         self.assertIn("hold_minutes: 30", coalesce)
         self.assertIn("vars.CI_NIGHTLY_PR_BUILD_COALESCE", coalesce)
         route = re.search(r"^  route:\n((?:    .*\n|\n)*?)(?=^  [a-z#])", text, re.M).group(1)
-        self.assertIn("needs: [ci-infra-overlay, coalesce]", route)
+        self.assertIn("needs: [coalesce]", route)
         self.assertIn("needs.coalesce.outputs.run != 'false'", route)
         self.assertIn("needs.coalesce.outputs.base", route)
         # A tip push builds and reports on its own sha; no step reads only the pull request's head.
