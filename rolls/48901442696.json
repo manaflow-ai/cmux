@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48901442696",
+  "recorded_at": "2026-12-12T00:06:16Z",
+  "reason": "cmux-tui ecebe4e51c3b changes the image's cmux-tui (pinned 7fb87d9e54ff)",
+  "dry_run": false,
+  "cmux_tui": "ecebe4e51c3b6f5de40af69f45132c497e4f7d10",
+  "fixes": [
+    {
+      "sha": "7b3f4690d63a82f92fe4b7e632cff746942f4966",
+      "mergedAt": "2026-12-11T23:09:50Z",
+      "subject": "acpmux fork test: a custom Claude Code profile is named my-claude, not the team's own launcher (#80970)"
+    },
+    {
+      "sha": "c8f49bef5d1512a99aa2c08d995e050f886da328",
+      "mergedAt": "2026-12-11T23:08:03Z",
+      "subject": "refactor(acpmux): sink five hub pieces into base (RFD 0280, base->hub 93 -> 78) (#80355)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-12T00:06:16Z",
+    "snapshot_id": "sh-a8a33a2434934f85a8c725f8592d1350",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48901442696): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e5466874c78face7b7624163e832f82c4be688f0",
+    "image": "cloud-native-auto-ecebe4e5-48901442696-1",
+    "revision": "ci-48901442696-1",
+    "at": "2026-12-12T00:06:16Z"
+  },
+  "rolled_back": false
+}
