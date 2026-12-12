@@ -179,6 +179,8 @@ pub struct Engine {
     client: Client,
     /// Bytes [`Engine::prefetch`] got for the window being applied (`None`: deleted since).
     prefetched: HashMap<String, Option<Vec<u8>>>,
+    /// The store answered batch with 404 or 405 (one from before the route): one get per file.
+    no_batch: bool,
     scope: Scope,
     dir: PathBuf,
     state_dir: PathBuf,
@@ -280,6 +282,7 @@ impl Engine {
         Ok(Engine {
             client,
             prefetched: HashMap::new(),
+            no_batch: false,
             scope,
             dir,
             state_dir,
@@ -378,8 +381,9 @@ impl Engine {
         Ok(())
     }
 
-    /// Get the bytes a window's entries need, [`PULL_FETCHES`] at a time; one get after another
-    /// left a newly joined host hours behind. A path that still fails is left out, and
+    /// Get the bytes a window's entries need: in batch calls, or [`PULL_FETCHES`] gets at a time
+    /// where the store has no batch route or would not answer one; one get after another left a
+    /// newly joined host hours behind. A path that still fails is left out, and
     /// [`Engine::apply_remote`] gets it itself.
     async fn prefetch(&mut self, window: &[Entry]) {
         use futures::StreamExt;
@@ -399,6 +403,23 @@ impl Engine {
         }
         if paths.is_empty() {
             return;
+        }
+        if !self.no_batch {
+            match self.client.batch(self.scope, &paths).await {
+                Ok(Some(got)) => {
+                    for (path, bytes) in got.files {
+                        self.prefetched.insert(path, Some(bytes));
+                    }
+                    for path in got.missing {
+                        self.prefetched.insert(path, None);
+                    }
+                    paths.retain(|p| !self.prefetched.contains_key(p));
+                }
+                Ok(None) => self.no_batch = true,
+                // A batch the store would not answer: the same paths one get each, so one bad
+                // file is passed over and the rest still land.
+                Err(_) => {}
+            }
         }
         let (client, scope) = (&self.client, self.scope);
         let got: Vec<(String, Result<Option<Vec<u8>>>)> = futures::stream::iter(paths)
