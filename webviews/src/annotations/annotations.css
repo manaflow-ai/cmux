@@ -167,16 +167,7 @@
   --cv-annotation-font-size: var(--text-body);
   --cv-annotation-line: calc(24 * var(--ui-px, 1px));
 }
-/* The composer's material (Leo, 2026-12-12: "the annotation text boxes are styled differently from the
-   composer/other elements in the chat ui. it needs to be themed the same way."): its fill, ring and
-   drop (composerStates.css), which the transcript's scroller carries, since the editor is drawn in it
-   (AnnotationOverlay). A page with no composer keeps the card role's. (0,3,0) outranks the role's
-   values on the same element (surface.css). */
-.cv-annotation-layer .cv-annotation-editor.ui-surface {
-  --ui-surface-fill: var(--acpmux-composer-surface, var(--surface-card-fill));
-  --ui-surface-stroke: var(--acpmux-composer-edge, var(--surface-card-stroke));
-  --ui-surface-elevation: var(--acpmux-composer-shadow, var(--surface-card-elevation));
-}
+/* Its material: the composer's, fed in theme/annotationEditor.css. */
 /* Drawn in its words' scroller layer (AnnotationOverlay): placed in the layer's content px, so the
    compositor moves it with the words and the marker as the chat scrolls (Leo, 2026-12-12: "please fix
    the annotation text box so that it ALSO has the fix for following the scroll like the annotation

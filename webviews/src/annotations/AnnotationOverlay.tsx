@@ -9,12 +9,14 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSPr
 import { createPortal } from "react-dom";
 import { Button } from "../ui/Button";
 import { Surface } from "../ui/surface/Surface";
+import { Tooltip } from "../ui/Tooltip";
 import { focusRoute } from "../ui/focusRoute";
 import { Icon } from "../agent-session/acpmux/icons/Icon";
 import { ArrowUpIcon } from "../agent-session/acpmux/icons/arrowUpIcon";
 import { unionOf, visibleRects } from "./annotationAnchor";
 import { HALF, previewPlacement, spreadMarkers } from "./markerLayout";
 import "./annotations.css";
+import "../theme/annotationEditor.css";
 
 const EDITOR_WIDTH = 294;
 const FIELD_INSET = 16;
@@ -1062,6 +1064,7 @@ const AttachmentRow = memo(function AttachmentRow({
   removeRef.current = remove;
   return (
     <div className="cv-annotation-editor__files">
+      {/* visible-only-ok: at most MAX_ANNOTATION_ATTACHMENTS (10) files per annotation (annotationModel) */}
       {files.map((file) => (
         <AttachmentChip key={file.id} file={file} removeLabel={removeLabel} remove={() => removeRef.current(file.id)} />
       ))}
@@ -1088,22 +1091,24 @@ function AttachmentChip({
     [file.kind, file.mimeType, file.data],
   );
   return (
-    <span className="cv-annotation-editor__file" title={file.name}>
-      {thumb ? (
-        <img className="cv-annotation-editor__file-thumb" src={thumb} alt="" decoding="async" draggable={false} />
-      ) : (
-        <Icon name="composer.attach" size={14} />
-      )}
-      <span className="cv-annotation-editor__file-name">{file.name}</span>
-      <Button
-        bare
-        className="cv-annotation-editor__file-remove"
-        aria-label={removeLabel?.(file.name)}
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={remove}
-      >
-        <Icon name="action.close" size={12} />
-      </Button>
-    </span>
+    <Tooltip label={file.name}>
+      <span className="cv-annotation-editor__file">
+        {thumb ? (
+          <img className="cv-annotation-editor__file-thumb" src={thumb} alt="" decoding="async" draggable={false} />
+        ) : (
+          <Icon name="composer.attach" size={14} />
+        )}
+        <span className="cv-annotation-editor__file-name">{file.name}</span>
+        <Button
+          bare
+          className="cv-annotation-editor__file-remove"
+          aria-label={removeLabel?.(file.name)}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={remove}
+        >
+          <Icon name="action.close" size={12} />
+        </Button>
+      </span>
+    </Tooltip>
   );
 }
