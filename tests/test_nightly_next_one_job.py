@@ -451,6 +451,44 @@ echo provenance > "$2.ref"
         "Verify final DMG artifact", "Launch smoke from a fresh home",
     )
 
+    def test_deltas_join_stops_only_an_unfinished_size_report_before_sparkle(self) -> None:
+        steps = self.job["steps"]
+        names = [step.get("name") for step in steps]
+        self.assertLess(names.index("Wait for the nearest deltas and the notes fetch"),
+                        names.index("Refuse stray processes before the Sparkle key"))
+        helper = ROOT / "scripts/ci/nightly-steps/one-job.sh"
+        for finished in (False, True):
+            with self.subTest(finished=finished), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                state = root / "nightly-helper-builds"
+                state.mkdir()
+                (state / "size-budget.pid").write_text("123\n", encoding="utf-8")
+                if finished:
+                    (state / "size-budget.status").write_text("0\n", encoding="utf-8")
+                ci = root / "ci"
+                ci.mkdir()
+                # Real shell path, fake supervisor: never signal a real PID from a fixture.
+                (ci / "background_build.py").write_text(
+                    "import pathlib,sys\n"
+                    "pathlib.Path(sys.argv[3], 'calls').write_text(' '.join(sys.argv[1:]))\n",
+                    encoding="utf-8",
+                )
+                steps_dir = root / "nightly-steps"
+                steps_dir.mkdir()
+                (steps_dir / "final-dmg-mount.sh").write_text("test \"$1\" = detach\n", encoding="utf-8")
+                (steps_dir / "one-job.sh").write_bytes(helper.read_bytes())
+                result = subprocess.run(
+                    ["bash", str(steps_dir / "one-job.sh"), "deltas-join"],
+                    env={**os.environ, "RUNNER_TEMP": tmp, "PUBLISH_TOOLING": tmp},
+                    capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                calls = state / "calls"
+                if finished:
+                    self.assertFalse(calls.exists())
+                else:
+                    self.assertEqual(calls.read_text(encoding="utf-8"), f"stop --state {state} size-budget")
+
     def test_stray_processes_are_refused_before_each_set_of_secrets(self) -> None:
         steps = self.job.get("steps") or []
         names = [s.get("name") for s in steps]

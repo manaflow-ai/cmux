@@ -13,7 +13,7 @@
 #                        NIGHTLY_NEXT_DELTAS_AFTER_FEED=true it gives an unfinished prebuild a bounded grace
 #                        (NIGHTLY_NEXT_PREBUILD_GRACE_SECONDS, 150) so the feed's first item carries its deltas,
 #                        then stops it; the post-feed delta step then does its work itself
-#   one-job.sh size-budget-join   after the feed: waits for the size budget started beside the smoke; red fails it
+#   one-job.sh size-budget-join   after the feed: reports the size budget started beside the smoke; red fails it
 #   one-job.sh final-dmg the final DMG where verify-final-dmg.sh, the launch smoke and the size budget read it
 #   one-job.sh final-dmg-verify-start   the final DMG, attached once (final-dmg-mount.sh) for every check
 #                        after it, and verify-final-dmg.sh in the background beside the matrix hand-off upload
@@ -87,8 +87,6 @@ case "${1:-}" in
     ;;
   deltas-join)
     state="$RUNNER_TEMP/nightly-helper-builds"
-    # The size budget is not joined here: it reads its own clone of the final DMG (verify-final-dmg-bundle-size-
-    # budget.sh), so the feed never waits on it; `size-budget-join` reads it after the feed.
     for name in nearest-bases nearest-deltas notes-span; do
       [ -f "$state/$name.pid" ] || continue
       if [ "$name" = nearest-deltas ] && [ "${NIGHTLY_NEXT_DELTAS_AFTER_FEED:-}" = true ] && [ ! -f "$state/$name.status" ]; then
@@ -109,8 +107,13 @@ case "${1:-}" in
         echo "::warning title=nightly-next $name::the background $name did not finish; the step that did it before does it"
       fi
     done
+    # The advisory size report must not outlive the unkeyed checks (run 48971206908). Keep any completed
+    # receipt for the post-feed step, but stop this job's unfinished report before the Sparkle process fence.
+    if [ -f "$state/size-budget.pid" ] && [ ! -f "$state/size-budget.status" ]; then
+      python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$state" size-budget
+      echo "::notice title=nightly bundle size::Stopped the unfinished advisory report before the Sparkle key"
+    fi
     # The keyed appcast step attaches the final DMG itself, so the one mount (final-dmg-verify-start) goes before it.
-    # The size budget, still running, reads its own clone at its own mountpoint.
     bash "$(dirname "$0")/final-dmg-mount.sh" detach
     ;;
   size-budget-join)
