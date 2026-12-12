@@ -698,6 +698,8 @@ class SwiftPullTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             web = FakeWorker(Path(tmp))
             web.swift_on, web.swift_peer = False, w.PULL
+            # Pin startup before the patched clock so the no-peer case is past the grace period.
+            web.pulls.started_at = 0.0
             with mock.patch.object(w.time, "monotonic", return_value=w.PULL_STALE_S + 1):
                 started = time.monotonic()
                 receipt = web.look(request())
