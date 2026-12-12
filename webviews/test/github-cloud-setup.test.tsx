@@ -108,13 +108,16 @@ test("shouldShowGitHubCloudSetup is true only for first-time Cloud users with un
     }),
   ).toBe(false);
 
-  // Older host that does not report githubAuthMode.
+  // Older host that does not report githubAuthMode still has the first-use default.
   expect(
     shouldShowGitHubCloudSetup({
+      githubAuthMode: githubCloudSetupStateFromStatus({ state: "not_connected" }).githubAuthMode,
       useMyGitHubLogin: false,
       appConnected: false,
     }),
-  ).toBe(false);
+  ).toBe(true);
+  // Before the status read, keep the setup card hidden to avoid a first-load flash.
+  expect(shouldShowGitHubCloudSetup(githubCloudSetupStateFromStatus(undefined))).toBe(false);
 });
 
 test("applyGitHubCloudSetupChoice updates githubAuthMode and useMyGitHubLogin and dismisses onboarding", () => {
@@ -478,7 +481,6 @@ test("CloudRepositoryPicker keeps search and repo list visible with inline App a
     if (method === "cloud.repo.list") {
       return {
         repos: [{ fullName: "public/demo", private: false, source: "recent" }],
-        github_auth_mode: "unset",
         use_my_github_login: false,
       } as T;
     }
