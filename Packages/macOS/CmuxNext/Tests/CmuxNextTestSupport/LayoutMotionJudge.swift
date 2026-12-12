@@ -72,12 +72,16 @@ public nonisolated struct LayoutMotionDeclaration: Sendable, Equatable {
     public var event: String
     public var scope: Scope
     public var once = false
+    /// Only the targets and what they hold move: a box pushed or pulled by one is a shift (the pages' judge's
+    /// `strict`, which `turn-end` declares).
+    public var strict = false
 
-    public init(key: Int, event: String, scope: Scope, once: Bool = false) {
+    public init(key: Int, event: String, scope: Scope, once: Bool = false, strict: Bool = false) {
         self.key = key
         self.event = event
         self.scope = scope
         self.once = once
+        self.strict = strict
     }
 }
 
@@ -117,6 +121,7 @@ public nonisolated func judgeLayoutMotion(_ frames: [LayoutMotionFrame], contrac
     func covers(_ declaration: LayoutMotionDeclaration, _ sample: LayoutMotionSample, dx: Double, dy: Double) -> Bool {
         guard contract.moves[sample.surface]?.contains(declaration.event) == true else { return false }
         if declaration.scope == .all || sample.targeted { return true }
+        if declaration.strict { return false }
         let straight = abs(dx) <= contract.slackPx
         if sample.after, dy > 0, straight { return true }
         return sample.before && dy < 0 && straight

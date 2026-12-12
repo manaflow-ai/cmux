@@ -135,7 +135,10 @@ extension WorkspaceRowView {
         // line"), and the detail now holds only the facts the person turned on, so it is said on its own,
         // never matched against them: a branch named like the machine is no proof the machine was said
         // (review of #28510 at 4acab8c2).
-        if let spoken = content.machineLabel ?? content.machine?.name { parts.append(spoken) }
+        // An expanded row's third line is the computer and the pull request (`init(expanded:)`, built from the same
+        // machine label), so the label already said it there: saying it again names the computer twice.
+        if let spoken = content.machineLabel ?? content.machine?.name,
+           !(content.expanded && content.meta?.contains(spoken) == true) { parts.append(spoken) }
         parts += presence.map(Strings.presenceLine)
         return parts.joined(separator: ", ")
     }
