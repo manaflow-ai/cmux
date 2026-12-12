@@ -7,6 +7,7 @@ use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
+#[cfg(not(unix))]
 use wait_timeout::ChildExt;
 
 // timeout: harness diagnostics are health-only; after this bound the child process group is
@@ -58,6 +59,7 @@ pub(super) fn run_for(
         cmd
     };
     // As an agent spawn: the login values this check's env plan takes (`login_env::ChildEnv`).
+    #[cfg_attr(unix, allow(unused_mut))]
     let mut cmd = match family {
         Some(family) => {
             let mut plan = crate::login_env::ChildEnv {
@@ -76,11 +78,20 @@ pub(super) fn run_for(
         None => build(),
     };
     #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    // A background check's or auto-update's run: at background priority (`background_cli`).
-    if crate::background_cli::on_background_thread() {
-        crate::background_cli::lower_at_exec_std(&mut cmd);
-    }
+    let mut child = {
+        let mut cmux_cmd = crate::async_spawn::from_std(&cmd, false);
+        cmux_cmd
+            .stdin(cmux_process::Stdio::null())
+            .stdout(cmux_process::Stdio::piped())
+            .stderr(cmux_process::Stdio::piped())
+            .process_group(0);
+        // A background check's or auto-update's run: at background priority (`background_cli`).
+        if crate::background_cli::on_background_thread() {
+            crate::background_cli::lower_at_exec(&mut cmux_cmd);
+        }
+        cmux_process::Command::spawn(&mut cmux_cmd).map_err(|e| format!("{program}: {e}"))?
+    };
+    #[cfg(not(unix))]
     let mut child = cmd.spawn().map_err(|e| format!("{program}: {e}"))?;
     let (tx, rx) = std::sync::mpsc::channel();
     for pipe in [
@@ -136,13 +147,22 @@ pub(super) fn run_for(
 }
 
 /// Ends `child` and everything in its process group.
-fn end_group(child: &mut std::process::Child) {
-    #[cfg(unix)]
+#[cfg(unix)]
+fn end_group(child: &mut cmux_process::Child) {
     if let Ok(pid) = libc::pid_t::try_from(child.id()) {
         // SAFETY: signals the group this module made for the child.
         unsafe { libc::killpg(pid, libc::SIGKILL) };
     }
     let _ = child.kill();
+    // bounded: SIGKILL was sent immediately above; child exits synchronously.
+    let _ = child.wait();
+}
+
+/// Ends `child` on non-Unix platforms.
+#[cfg(not(unix))]
+fn end_group(child: &mut std::process::Child) {
+    let _ = child.kill();
+    // bounded: SIGKILL was sent immediately above; child exits synchronously.
     let _ = child.wait();
 }
 

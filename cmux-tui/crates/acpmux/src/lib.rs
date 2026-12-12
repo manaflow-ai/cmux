@@ -78,6 +78,8 @@ pub mod agent_text;
 pub mod agent_tools;
 mod artifacts_fs;
 pub mod artifacts_sync;
+#[cfg(unix)]
+pub(crate) mod async_spawn;
 pub mod attach;
 pub mod author;
 pub mod autocloud_enroll;

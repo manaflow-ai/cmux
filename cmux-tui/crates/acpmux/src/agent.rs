@@ -3,6 +3,8 @@
 //! Every line in either direction is reported through the `tap` callback so
 //! the session log holds the raw wire traffic.
 
+#[cfg(target_os = "macos")]
+use crate::async_spawn::AsyncChild as Child;
 use crate::config::HarnessProfile;
 use crate::no_panic::{LockExt as _, RwLockExt};
 use crate::rpc::{Id, Message, RpcError};
@@ -12,6 +14,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use tokio::io::{AsyncWriteExt, BufReader};
+#[cfg(not(target_os = "macos"))]
 use tokio::process::Child;
 use tokio::sync::{Mutex, mpsc, oneshot};
 
@@ -756,12 +759,14 @@ impl Spawned {
             &profile.argv,
             env.iter().map(|(k, v)| (k.as_str(), v.as_str())),
         );
-        crate::cpu_class::start_at_normal(&mut cmd);
-        // Never the daemon's OOM protection (`oom_rank.rs`).
-        crate::oom_rank::agent_at_exec(&mut cmd);
-        let mut child = cmd.spawn().map_err(|e| spawn_error(&format!("spawn agent {name}"), e))?;
-        // Not at a background class another process set on this daemon (`cpu_class.rs`, item 1):
-        // the child is held and not reaped, so its pid is its own.
+        #[cfg(target_os = "macos")]
+        let mut child = crate::async_spawn::spawn_direct_agent(name, &cmd, cwd, &profile.env)?;
+        #[cfg(not(target_os = "macos"))]
+        let mut child = {
+            crate::cpu_class::start_at_normal(&mut cmd);
+            crate::oom_rank::agent_at_exec(&mut cmd);
+            cmd.spawn().map_err(|e| spawn_error(&format!("spawn agent {name}"), e))?
+        };
         if let Some(pid) = child.id() {
             crate::cpu_class::clear_running(pid);
         }
@@ -780,13 +785,8 @@ impl Spawned {
             }
         };
         let pid = child.id();
-        // An agent no person works with (a model probe, model list or titler, `unattended_cwd`)
-        // ends with this daemon, however it ends: a restart under systemd's `KillMode=process`,
-        // a crash, the stop watchdog's exit. Its daemon ends it only while it runs, and an ACP
-        // harness such as `cursor-agent acp` waits on its stdin forever (image roll 45732114266:
-        // two cursor-agent probes outlived the bake's restart of acpmux by minutes). A person's
-        // agent is left alone: its harness's work outlives a daemon restart on purpose. The
-        // agent keeps leading its own group (every kill here signals it by its pid).
+        // Unattended probe/titler agents (`unattended_cwd`) die with the daemon via GroupTether;
+        // user agents keep leading their own process group so they outlive daemon restarts.
         #[cfg(unix)]
         let tether = match pid {
             Some(pid) if cwd.starts_with(crate::protected_folders::unattended_cwd()) => {

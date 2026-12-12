@@ -37,6 +37,8 @@ async fn run() -> Result<()> {
         read_frame(&mut stdin).await?.ok_or_else(|| anyhow!("no spawn spec on stdin"))?;
     match start(&spec).await {
         Ok(started) => {
+            #[cfg(target_os = "macos")]
+            crate::qos::enter(crate::qos::Role::AgentHost);
             write_frame(&mut stdout, &BootstrapReply::Ready { record: started.record.clone() })
                 .await?;
             detach_stdio();
@@ -74,7 +76,7 @@ struct Started {
 /// The harness this host runs.
 enum Harness {
     /// Started by this host: its child.
-    Spawned(tokio::process::Child),
+    Spawned(crate::async_spawn::AsyncChild),
     /// A replacement host's (`custody.rs`): the harness of a host that died, no child of this
     /// one, with its stdio inherited and its exit watched by `pidfd` (Linux) or pid.
     Adopted { pid: u32, stdin: OwnedFd, stdout: OwnedFd, stderr: OwnedFd, pidfd: Option<OwnedFd> },
@@ -92,7 +94,7 @@ struct Holder {
 
 /// The holder of a harness this host just started: an empty ring and copies of its pipes. None,
 /// with a warning, when one can not be made (the harness then runs as without the holder).
-fn holder_of(child: &tokio::process::Child, spec: &SpawnSpec) -> Option<Holder> {
+fn holder_of(child: &crate::async_spawn::AsyncChild, spec: &SpawnSpec) -> Option<Holder> {
     use super::custody::{HostFds, Ring, dup, pidfd_open, start_time};
     let made = (|| -> std::io::Result<Holder> {
         let missing = || std::io::Error::other("a harness pipe is missing");
@@ -201,36 +203,24 @@ async fn start(spec: &SpawnSpec) -> Result<Started> {
     let live = lock_live_file(&live_file)?;
     // Until the start succeeds, every early return removes what it created.
     let mut cleanup = StartCleanup { paths: vec![live_file] };
-    let mut cmd = crate::cwd_pin::CwdPin::command(&spec.program, spec.cwd_pin);
-    cmd.args(&spec.args)
-        .env_clear()
-        .envs(spec.env.iter().map(|(k, v)| (k, v)))
-        .env_remove(crate::agent_credentials::LOCAL_REDACTION)
-        // What this host started is found by it after the host is killed (`end_left_behind`).
-        .env(super::HOST_MARK, &nonce)
-        .current_dir(&spec.cwd)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        // Own process group, so ending the session ends everything the agent
-        // started (background shells included).
-        .process_group(0)
-        .kill_on_drop(false);
-    // Never at background class or this host's utility disk tier (`cpu_class.rs`): the daemon
-    // lowers a `background` session's harness once its start is over.
-    crate::cpu_class::start_at_normal(&mut cmd);
     // Bind before the harness starts, so a failure leaves nothing running.
     let _ = crate::home_fs::remove_file(&spec.socket);
     let listener = UnixListener::bind(&spec.socket)
         .with_context(|| format!("bind {}", spec.socket.display()))?;
     cleanup.paths.push(spec.socket.clone());
     crate::home_fs::set_mode(&spec.socket, 0o600)?;
-    let mut child = cmd.spawn().map_err(|e| {
-        // Both a missing folder and a missing program fail as ENOENT: say which.
+    let mut child = crate::async_spawn::spawn_host_harness(
+        &spec.program,
+        &spec.args,
+        &spec.env,
+        &nonce,
+        &spec.cwd,
+        spec.cwd_pin,
+    )
+    .map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound && !spec.cwd.exists() {
             anyhow!("the folder {} does not exist", spec.cwd.display())
         } else if e.kind() == std::io::ErrorKind::PermissionDenied && !can_enter(&spec.cwd) {
-            // The start's chdir fails as EACCES too, which read as the program's own.
             anyhow!("the folder {} cannot be entered by this user", spec.cwd.display())
         } else {
             anyhow!(e).context(format!("spawn harness process {}", spec.program))
@@ -376,7 +366,7 @@ const DRAIN_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
 /// How the host learns of its harness's exit.
 enum HarnessExit {
     /// Its own child: waited for, and reaped.
-    Child(tokio::process::Child),
+    Child(crate::async_spawn::AsyncChild),
     /// A replacement host's harness (`custody.rs`): its exit event only.
     Watch(crate::agent::leader_exit::LeaderExit),
 }
@@ -617,7 +607,7 @@ impl Started {
                 let stdin = child.stdin.take().context("harness stdin")?;
                 let pgid = child.id().map(|p| p as i32);
                 let stdout: Reader = match &holder {
-                    Some(h) => ring_reader(stdout.into_owned_fd()?, h)?,
+                    Some(h) => ring_reader(stdout.into_blocking_fd()?, h)?,
                     None => Box::new(stdout),
                 };
                 (Box::new(stdin), stdout, Box::new(stderr), pgid, HarnessExit::Child(child))

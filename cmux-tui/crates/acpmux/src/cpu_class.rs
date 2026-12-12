@@ -34,13 +34,13 @@
 //!
 //! 1. The harness starts at the daemon's class (its agent host starts there too and takes no
 //!    utility clamp, `qos.rs`: a person waits on a start) and keeps no background class it would
-//!    inherit: between fork and exec it
-//!    clears one set on its starter by the starter itself (an agent host under
-//!    `ACPMUX_QOS=background`, [`start_at_normal`]), and right after the spawn the daemon clears
-//!    one that another process set ([`clear_running`]; a process cannot clear that one itself).
-//!    The exec and the harness's own start run at normal CPU class. Its disk I/O goes back to the
-//!    default tier at its exec (`qos::default_disk_io`): its agent host's `IOPOL_UTILITY` is
-//!    throttled behind any default-tier disk work, and a terminal's shell does not take it.
+//!    inherit: on macOS, zero-`fork` `posix_spawn` uses [`start_at_normal_cmux`]
+//!    (`POSIX_SPAWN_START_SUSPENDED` + clearing external `PRIO_DARWIN_BG` + nice floor `0` +
+//!    `SIGCONT`), and `agent_host::host` defers `qos::enter(Role::AgentHost)` (`IOPOL_UTILITY`)
+//!    until after spawning the harness so the harness starts on the default disk I/O tier without
+//!    needing `fork` + `pre_exec` `qos::default_disk_io()` (non-macOS Unix uses
+//!    [`start_at_normal`]). Right after the spawn the daemon also calls [`clear_running`].
+//!    Callers must not enter self-set/internal `PRIO_DARWIN_BG` before spawning a normal harness.
 //! 2. Once the session's start is over (its `initialize` and `session/new` or `session/load`
 //!    answered, `hub/lifecycle.rs` `ensure_child`), the daemon puts the running harness in its
 //!    class ([`CpuClass::enter`]): `setpriority(PRIO_DARWIN_PROCESS, pid, PRIO_DARWIN_BG)`, which
@@ -243,31 +243,31 @@ impl CpuClass {
     }
 }
 
-/// The class a session's harness takes at its exec: its starter's, without a background class or
-/// a utility disk tier it would inherit (macOS; elsewhere `cmd` is unchanged). Every harness start uses it: each has a
-/// deadline (module docs, item 1).
-pub fn start_at_normal(cmd: &mut tokio::process::Command) {
-    // The disk tier only under acpmux's own policy: with `ACPMUX_QOS=off` its host took no utility
-    // tier, and a starter's own (`taskpolicy -d`) is kept. Read here: the hook reads no env.
-    #[cfg(target_os = "macos")]
-    let reset_disk = crate::qos::enabled();
-    #[cfg(target_os = "macos")]
-    // SAFETY: the hook runs in the child between fork and exec and makes one setpriority(2) and
-    // at most one setiopolicy_np(3) call on itself: no allocation, no lock, async-signal-safe. It
-    // never fails the spawn: a harness whose class could not be cleared starts as before.
-    unsafe {
-        cmd.pre_exec(move || {
-            libc::setpriority(libc::PRIO_DARWIN_PROCESS, 0, 0);
-            if reset_disk {
-                crate::qos::default_disk_io();
-            }
-            Ok(())
-        });
+/// Zero-`fork()` version of [`start_at_normal`] for [`cmux_process::Command`]: clears any
+/// inherited **external** Darwin `PRIO_DARWIN_BG` (`TASK_POLICY_EXTERNAL`) and floors nice at `0`
+/// using `POSIX_SPAWN_START_SUSPENDED` + `setpriority` + `SIGCONT` on macOS (without `fork()`).
+///
+/// XNU does not allow another process to clear internal/self-set `PRIO_DARWIN_BG` or inherited
+/// `IOPOL_UTILITY`; callers (`agent_host::host`) must defer `qos::enter(Role::AgentHost)` until
+/// after spawning the harness and must not self-enter `PRIO_DARWIN_BG` before spawn.
+pub fn start_at_normal_cmux(cmd: &mut cmux_process::Command) {
+    #[cfg(unix)]
+    {
+        cmd.clear_darwin_bg().nice_floor(0);
     }
+    #[cfg(not(unix))]
+    let _ = cmd;
+}
+
+/// The class a session's harness takes at its exec: its starter's, without a background class or
+/// a utility disk tier it would inherit (non-macOS fallback; macOS spawns through
+/// [`start_at_normal_cmux`] with zero `fork()`).
+#[cfg(not(target_os = "macos"))]
+pub fn start_at_normal(cmd: &mut tokio::process::Command) {
     // A daemon that took a negative nice (`daemon_priority.rs`) starts its harness at no better
     // than the default: the daemon outranks its agents, never lends them its rank.
     #[cfg(unix)]
-    // SAFETY: as above: getpriority(2) and setpriority(2) on itself, async-signal-safe.
+    // SAFETY: getpriority(2) and setpriority(2) on itself, async-signal-safe.
     unsafe {
         cmd.pre_exec(|| {
             crate::qos::at_least_default_nice();
@@ -395,6 +395,12 @@ pub fn harness_state(pid: u32) -> Option<HarnessState> {
 /// its kernel CPU accounting. Platforms without a per-process signal return None.
 pub fn harness_cpu_ticks(pid: u32) -> Option<u64> {
     imp::cpu_ticks(pid)
+}
+
+/// `root` and its descendants (up to `max`, inclusive of `root`), read with no process listing.
+#[cfg(target_os = "macos")]
+pub(crate) fn tree_pids(root: u32, max: usize) -> Vec<u32> {
+    imp::tree_pids(root, max)
 }
 
 /// `root` and the processes under it, read the same way as a start's harness tree (only the
@@ -594,16 +600,31 @@ mod imp {
 
     /// [`tree`] with its bound `max`.
     fn tree_bounded(root: libc::c_int, max: usize) -> Vec<(libc::c_int, libc::c_int)> {
+        if root <= 0 {
+            return Vec::new();
+        }
         let max = max.max(1);
         let mut all = vec![(root, 0)];
         let mut next = 0;
-        let mut kids = vec![0 as libc::c_int; max];
+        let mut kids = vec![0 as libc::c_int; max.min(64)];
         while next < all.len() && all.len() < max {
             let parent = all[next].0;
-            let bytes = libc::c_int::try_from(std::mem::size_of_val(kids.as_slice())).unwrap_or(0);
-            // SAFETY: the buffer holds `bytes` bytes of pids, which the kernel fills.
-            let n = unsafe { libc::proc_listchildpids(parent, kids.as_mut_ptr().cast(), bytes) };
-            let n = usize::try_from(n).unwrap_or(0).min(max);
+            let n = loop {
+                let Ok(bytes) = libc::c_int::try_from(std::mem::size_of_val(kids.as_slice()))
+                else {
+                    break 0;
+                };
+                // SAFETY: the buffer holds `bytes` bytes of pids, which the kernel fills.
+                let got =
+                    unsafe { libc::proc_listchildpids(parent, kids.as_mut_ptr().cast(), bytes) };
+                let count = usize::try_from(got).unwrap_or(0);
+                if count >= kids.len() && kids.len() < max {
+                    let next_len = kids.len().saturating_mul(2).min(max);
+                    kids.resize(next_len, 0);
+                    continue;
+                }
+                break count.min(kids.len());
+            };
             for kid in kids[..n].iter().copied() {
                 if all.len() == max {
                     break;

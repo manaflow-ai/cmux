@@ -119,9 +119,9 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     daemon_run_without_turn_scope(&args);
     crate::daemon::set_daemon_prefix(invocation.daemon_prefix.clone());
     // An agent host serves one harness for its controller; it has no CLI.
-    // Its tier (`qos.rs`) is set before any thread starts.
     if args.first().is_some_and(|a| a == crate::agent_host::HOST_ARG) {
         crate::oom_rank::raise_agent();
+        #[cfg(not(target_os = "macos"))]
         crate::qos::enter(crate::qos::Role::AgentHost);
         return crate::agent_host::host::main();
     }
@@ -329,13 +329,10 @@ fn runtime(args: &[OsString]) -> std::io::Result<tokio::runtime::Runtime> {
 fn runtime_with(daemon: bool, workers: Option<usize>) -> std::io::Result<tokio::runtime::Runtime> {
     let mut builder = tokio::runtime::Builder::new_multi_thread();
     builder.thread_stack_size(WORKER_STACK_BYTES);
-    // The daemon outranks the work it supervises (`daemon_priority.rs`): its nice before any
-    // runtime thread starts (they inherit it), and each runtime thread's QoS on macOS.
+    // The daemon outranks the work it supervises (`daemon_priority.rs`).
     if daemon {
         crate::daemon_priority::raise();
         builder.on_thread_start(crate::daemon_priority::thread_start);
-        // Only a worker parks: a stall capture tells the workers from the blocking pool's threads,
-        // which carry the same name, and a park is the stall watch's beat (`daemon/runtime_stall.rs`).
         builder.on_thread_park(crate::daemon::runtime_stall::parked);
         builder.on_thread_unpark(|| {
             crate::daemon::runtime_stall::unparked();
@@ -344,6 +341,8 @@ fn runtime_with(daemon: bool, workers: Option<usize>) -> std::io::Result<tokio::
     }
     if let Some(workers) = workers {
         builder.worker_threads(workers);
+    } else if daemon {
+        crate::daemon_priority::bound_daemon_runtime(&mut builder);
     }
     builder.enable_all().build()
 }

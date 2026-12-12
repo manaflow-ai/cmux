@@ -35,7 +35,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::process::Command;
+#[cfg(not(unix))]
+use tokio::process::{Child, ChildStdin, ChildStdout};
 
 /// One probe's deadline, start to list. The CLIs answer in well under a second
 /// once they run; this bounds a hung or interactive one.
@@ -89,7 +91,7 @@ pub async fn probe(
 }
 
 /// `probe` for `asker`: a `Background` one's CLI starts at background priority
-/// (`background_cli::lower_at_exec_tokio`).
+/// (`background_cli::lower_at_exec`).
 pub async fn probe_as(
     cli: Cli,
     argv: &[String],
@@ -137,8 +139,17 @@ pub async fn codex_rate_limits(
 /// running. The kill takes the whole group too: a wrapper's `claude` (a
 /// launcher that runs it as a child) outlived a kill of the direct child.
 pub(crate) struct Probe {
+    #[cfg(unix)]
+    child: crate::async_spawn::AsyncChild,
+    #[cfg(not(unix))]
     child: Child,
+    #[cfg(unix)]
+    stdin: tokio::net::unix::pipe::Sender,
+    #[cfg(not(unix))]
     stdin: ChildStdin,
+    #[cfg(unix)]
+    lines: Lines<BufReader<tokio::net::unix::pipe::Receiver>>,
+    #[cfg(not(unix))]
     lines: Lines<BufReader<ChildStdout>>,
     #[cfg(unix)]
     group: cmux_process::ChildGroup,
@@ -186,9 +197,6 @@ impl Probe {
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::null())
                 .kill_on_drop(true);
-            if asker == crate::background_cli::Asker::Background {
-                crate::background_cli::lower_at_exec_tokio(&mut cmd);
-            }
             cmd
         };
         // As an agent spawn: the login values this probe's env plan takes (`login_env::ChildEnv`).
@@ -198,6 +206,7 @@ impl Probe {
             remote: false,
             explicit: None,
         };
+        #[cfg_attr(unix, allow(unused_mut))]
         let mut cmd = crate::login_env::build_ready(
             &mut plan,
             || Ok(build()),
@@ -209,7 +218,20 @@ impl Probe {
         #[cfg(unix)]
         let group = cmux_process::ChildGroup::new().context("a process group for the probe")?;
         #[cfg(unix)]
-        cmd.process_group(group.id());
+        let mut child = {
+            let mut cmux_cmd = crate::async_spawn::from_std(cmd.as_std(), false);
+            cmux_cmd
+                .stdin(cmux_process::Stdio::piped())
+                .stdout(cmux_process::Stdio::piped())
+                .stderr(cmux_process::Stdio::null())
+                .process_group(group.id());
+            if asker == crate::background_cli::Asker::Background {
+                crate::background_cli::lower_at_exec(&mut cmux_cmd);
+            }
+            crate::async_spawn::AsyncChild::spawn(&mut cmux_cmd, true, "live models probe")
+                .with_context(|| format!("cannot start {program}"))?
+        };
+        #[cfg(not(unix))]
         let mut child = cmd.spawn().with_context(|| format!("cannot start {program}"))?;
         let stdin = child.stdin.take().ok_or_else(|| anyhow!("{program} has no stdin"))?;
         let stdout = child.stdout.take().ok_or_else(|| anyhow!("{program} has no stdout"))?;

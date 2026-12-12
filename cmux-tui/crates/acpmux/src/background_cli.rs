@@ -7,7 +7,7 @@
 //! fresh 8-CPU Cloud machine nobody had typed into held a load of 21.5 for its first ~90 s, its
 //! `acpmux daemon` children at 325% of a core. They now share [`GATE`]: [`budget`] of them at a
 //! time, in the order they asked, each at the agent tier's nice from its exec
-//! ([`lower_at_exec_std`], [`lower_at_exec_tokio`]; the ACP probes keep `CpuClass::Background`).
+//! ([`lower_at_exec`]; the ACP probes keep `CpuClass::Background`).
 //!
 //! Work a person waits on never queues here: [`Asker::Person`] takes no slot, and a background
 //! run a person then waits on (a check or an update already holding its lock) stops queueing
@@ -137,52 +137,15 @@ pub fn on_background_thread() -> bool {
 }
 
 /// The child of `cmd` starts at the agent tier's nice (`qos::AGENT_NICE`, never raising one
-/// already lower), unless `ACPMUX_QOS=off`. Set before its exec, so every thread and process
-/// it starts inherits it.
-pub fn lower_at_exec_std(cmd: &mut std::process::Command) {
+/// already lower), unless `ACPMUX_QOS=off`. Uses `cmux_process::Command::nice_floor` (zero
+/// `fork()` on macOS via `POSIX_SPAWN_START_SUSPENDED` + `setpriority` + `SIGCONT`).
+pub fn lower_at_exec(cmd: &mut cmux_process::Command) {
     #[cfg(unix)]
     if crate::qos::enabled() {
-        // SAFETY: the hook runs in the child between fork and exec and makes one getpriority(2)
-        // and at most one setpriority(2) call on itself: no allocation, no lock,
-        // async-signal-safe. It never fails the spawn.
-        unsafe {
-            std::os::unix::process::CommandExt::pre_exec(cmd, || {
-                lower_self();
-                Ok(())
-            });
-        }
+        cmd.nice_floor(crate::qos::AGENT_NICE);
     }
     #[cfg(not(unix))]
     let _ = cmd;
-}
-
-/// [`lower_at_exec_std`] for a tokio command.
-pub fn lower_at_exec_tokio(cmd: &mut tokio::process::Command) {
-    #[cfg(unix)]
-    if crate::qos::enabled() {
-        // SAFETY: as in `lower_at_exec_std`.
-        unsafe {
-            cmd.pre_exec(|| {
-                lower_self();
-                Ok(())
-            });
-        }
-    }
-    #[cfg(not(unix))]
-    let _ = cmd;
-}
-
-/// This process (the forked child, its only thread) at `qos::AGENT_NICE` when it runs above it.
-#[cfg(unix)]
-fn lower_self() {
-    // SAFETY: plain syscalls on the caller itself. `getpriority` answers -1 for an error too;
-    // then the set below is at worst a lowering, which never needs a privilege.
-    unsafe {
-        let now = libc::getpriority(libc::PRIO_PROCESS, 0);
-        if now < crate::qos::AGENT_NICE {
-            libc::setpriority(libc::PRIO_PROCESS, 0, crate::qos::AGENT_NICE);
-        }
-    }
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

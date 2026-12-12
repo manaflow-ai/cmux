@@ -1114,23 +1114,15 @@ async fn bg_spawn(
             tracing::debug!("bg task {}: no supervisor, its own runner: {e:#}", spec.id);
         }
     }
-    let mut cmd = tokio::process::Command::from(runner.command(&[bg_run::RUN_ARG]));
-    cmd.stdin(std::process::Stdio::piped())
+    #[cfg(unix)]
+    let mut child = crate::async_spawn::spawn_bg_runner(runner, bg_run::RUN_ARG)
+        .with_context(|| format!("start the task's runner ({})", runner.program().display()))?;
+    #[cfg(not(unix))]
+    let mut child = tokio::process::Command::from(runner.command(&[bg_run::RUN_ARG]))
+        .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
-        .kill_on_drop(false);
-    // SAFETY: setsid is async-signal-safe. The runner leads its own session, so it outlives the
-    // daemon and is in no harness's group.
-    #[cfg(unix)]
-    unsafe {
-        cmd.pre_exec(|| {
-            if libc::setsid() < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    let mut child = cmd
+        .kill_on_drop(false)
         .spawn()
         .with_context(|| format!("start the task's runner ({})", runner.program().display()))?;
     if let Some(pid) = child.id() {

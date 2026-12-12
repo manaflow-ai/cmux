@@ -666,8 +666,8 @@ fn build_harness_command(
     // job object (`job.rs`), made where the agent is spawned.
     #[cfg(unix)]
     cmd.process_group(0);
-    // A sub-session's harness execs only in the folder its start checked (`cwd_pin.rs`).
-    #[cfg(unix)]
+    // Sub-session folder pin (`cwd_pin.rs`; macOS uses open_pinned_dir + addfchdir_np in agent.rs).
+    #[cfg(all(unix, not(target_os = "macos")))]
     crate::cwd_pin::CwdPin::pin(crate::cwd_pin::CwdPin::current(), &mut cmd);
     let before_credential = thread_env.is_some().then(|| explicit_env(cmd.as_std()));
     // Only its own session's credential: never acpmux's, a preset's or a Chief's.

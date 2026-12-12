@@ -22,12 +22,17 @@ use super::*;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "macos"))]
 use std::sync::mpsc::RecvTimeoutError;
+#[cfg(not(target_os = "macos"))]
 use std::time::Instant;
 
+#[cfg(not(target_os = "macos"))]
 use notify::Watcher as _;
 
-use super::harness_watch::{MAX_BURST, QUIET, WakeTx, wake, wake_slot};
+#[cfg(not(target_os = "macos"))]
+use super::harness_watch::MAX_BURST;
+use super::harness_watch::{QUIET, WakeTx, wake, wake_slot};
 use crate::git_state::{GitState, head_dir};
 
 /// The hub's git watch: the task's wake-up, the task, and the branch each
@@ -49,9 +54,25 @@ impl Drop for GitWatchState {
 }
 
 /// The watcher and the folders it watches, used only off the runtime.
+#[cfg(not(target_os = "macos"))]
 struct Watched {
     watcher: notify::RecommendedWatcher,
     dirs: HashSet<PathBuf>,
+}
+
+/// macOS: non-recursive kqueue vnode watches multiplexed on `SharedKqueueWatcher`
+/// (zero dedicated `FSEvents` or `acpmux-git-watch` OS threads).
+#[cfg(target_os = "macos")]
+struct Watched {
+    watch: Option<crate::agent_host::record_watch::DirWatch>,
+    /// The last set of requested HEAD directories (tracked separately from `identities` so a
+    /// partial open failure such as `EACCES` on one repo never triggers a rebuild storm).
+    wanted: HashSet<PathBuf>,
+    /// `(dev, ino)` of each successfully watched HEAD directory at watch creation time, so an
+    /// unlinked and recreated `.git` directory at the same path re-arms immediately.
+    identities: HashMap<PathBuf, (u64, u64)>,
+    signal: WakeTx,
+    fs_dirty: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Hub {
@@ -62,22 +83,42 @@ impl Hub {
             tracing::warn!("git watch: no async runtime");
             return;
         };
-        let (tx, rx) = std::sync::mpsc::channel();
-        let watcher = match notify::recommended_watcher(move |event| {
-            let _ = tx.send(event);
-        }) {
-            Ok(watcher) => watcher,
-            Err(e) => {
-                tracing::warn!("git watch cannot start: {e}");
-                return;
-            }
-        };
-        let watched = Arc::new(StdMutex::new(Watched { watcher, dirs: HashSet::new() }));
         let (signal, mut wakes) = wake_slot();
         *self.git_watch.signal.lock().unwrap_or_else(|p| p.into_inner()) = Some(signal.clone());
+        #[cfg(target_os = "macos")]
+        let fs_dirty = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        #[cfg(target_os = "macos")]
+        let watched = Arc::new(StdMutex::new(Watched {
+            watch: None,
+            wanted: HashSet::new(),
+            identities: HashMap::new(),
+            signal: signal.clone(),
+            fs_dirty: fs_dirty.clone(),
+        }));
+        #[cfg(not(target_os = "macos"))]
+        let (watched, rx) = {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let watcher = match notify::recommended_watcher(move |event| {
+                let _ = tx.send(event);
+            }) {
+                Ok(watcher) => watcher,
+                Err(e) => {
+                    tracing::warn!("git watch cannot start: {e}");
+                    return;
+                }
+            };
+            (Arc::new(StdMutex::new(Watched { watcher, dirs: HashSet::new() })), rx)
+        };
         let hub = Arc::downgrade(self);
         let task = handle.spawn(async move {
             while wakes.recv().await.is_some() {
+                // On macOS coalesce bursts of kqueue directory wakes inside this task (no OS
+                // thread), while running immediate attach/detach wakes with zero artificial delay.
+                #[cfg(target_os = "macos")]
+                if fs_dirty.swap(false, Ordering::AcqRel) {
+                    tokio::time::sleep(QUIET).await;
+                    fs_dirty.store(false, Ordering::Release);
+                }
                 while wakes.try_recv().is_ok() {}
                 let Some(hub) = hub.upgrade() else { break };
                 let held = hub.held_sessions();
@@ -110,11 +151,14 @@ impl Hub {
             }
         });
         *self.git_watch.task.lock().unwrap_or_else(|p| p.into_inner()) = Some(task);
-        let thread = std::thread::Builder::new()
-            .name("acpmux-git-watch".into())
-            .spawn(move || run(&rx, &signal));
-        if let Err(e) = thread {
-            tracing::warn!("git watch thread cannot start: {e}");
+        #[cfg(not(target_os = "macos"))]
+        {
+            let thread = std::thread::Builder::new()
+                .name("acpmux-git-watch".into())
+                .spawn(move || run(&rx, &signal));
+            if let Err(e) = thread {
+                tracing::warn!("git watch thread cannot start: {e}");
+            }
         }
     }
 
@@ -209,8 +253,61 @@ impl Hub {
     }
 }
 
+#[cfg(any(target_os = "macos", all(test, acpmux_tests_hub, unix)))]
+fn dir_identity(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
+}
+
+/// Whether the macOS kqueue watch set must be rebuilt: either the requested directory set changed
+/// or a currently watched directory's `(dev, ino)` changed (e.g. `.git` deleted and recreated at
+/// the same path). Comparing against `prev_wanted` rather than only successfully opened dirs avoids
+/// tearing down healthy watches on every event when one repo fails to open.
+#[cfg(any(target_os = "macos", all(test, acpmux_tests_hub, unix)))]
+fn needs_rearm(
+    wanted: &HashSet<PathBuf>,
+    prev_wanted: &HashSet<PathBuf>,
+    identities: &HashMap<PathBuf, (u64, u64)>,
+    current_id: impl Fn(&Path) -> Option<(u64, u64)>,
+) -> bool {
+    prev_wanted != wanted || identities.iter().any(|(dir, &old)| current_id(dir) != Some(old))
+}
+
 /// The watch moved to the folders' HEADs, then each folder's branch: read
 /// after the watch is in place, so a checkout between the two is not missed.
+#[cfg(target_os = "macos")]
+fn read_and_watch(watched: &StdMutex<Watched>, cwds: Vec<PathBuf>) -> Vec<Option<String>> {
+    let wanted: HashSet<PathBuf> = cwds.iter().filter_map(|cwd| head_dir(cwd)).collect();
+    {
+        let mut watched = watched.lock().unwrap_or_else(|p| p.into_inner());
+        if needs_rearm(&wanted, &watched.wanted, &watched.identities, dir_identity) {
+            watched.watch = None;
+            watched.wanted = wanted.clone();
+            watched.identities.clear();
+            if !wanted.is_empty() {
+                let dirs: Vec<PathBuf> = wanted.iter().cloned().collect();
+                let signal = watched.signal.clone();
+                let fs_dirty = watched.fs_dirty.clone();
+                let (watch, identities) =
+                    crate::agent_host::record_watch::DirWatch::start_with_watched(
+                        &dirs,
+                        move || {
+                            fs_dirty.store(true, Ordering::Release);
+                            wake(&signal);
+                            false
+                        },
+                    );
+                watched.watch = watch;
+                watched.identities = identities;
+            }
+        }
+    }
+    cwds.iter().map(|cwd| GitState::read(cwd).branch).collect()
+}
+
+/// The watch moved to the folders' HEADs, then each folder's branch: read
+/// after the watch is in place, so a checkout between the two is not missed.
+#[cfg(not(target_os = "macos"))]
 fn read_and_watch(watched: &StdMutex<Watched>, cwds: Vec<PathBuf>) -> Vec<Option<String>> {
     let wanted: HashSet<PathBuf> = cwds.iter().filter_map(|cwd| head_dir(cwd)).collect();
     {
@@ -234,12 +331,14 @@ fn read_and_watch(watched: &StdMutex<Watched>, cwds: Vec<PathBuf>) -> Vec<Option
 }
 
 /// A change to a HEAD file (git renames `HEAD.lock` over it).
+#[cfg(not(target_os = "macos"))]
 fn is_head(path: &Path) -> bool {
     path.file_name().is_some_and(|name| name == "HEAD")
 }
 
 /// Ends when the watcher is dropped (the channel closes), or when the task
 /// is gone (the runtime stopped or the hub dropped).
+#[cfg(not(target_os = "macos"))]
 fn run(rx: &std::sync::mpsc::Receiver<notify::Result<notify::Event>>, signal: &WakeTx) {
     let matters = |event: notify::Result<notify::Event>| match event {
         // A watcher error may have dropped events: read again.
@@ -273,5 +372,76 @@ fn run(rx: &std::sync::mpsc::Receiver<notify::Result<notify::Event>>, signal: &W
         if closed {
             return;
         }
+    }
+}
+
+#[cfg(all(test, acpmux_tests_hub, unix))]
+mod rearm_tests {
+    use super::*;
+
+    #[test]
+    fn needs_rearm_detects_git_dir_delete_recreate_and_avoids_partial_open_storm() {
+        let dir = tempfile::tempdir().unwrap();
+        let healthy = dir.path().join("repo-a/.git");
+        let missing = dir.path().join("repo-b/.git");
+        std::fs::create_dir_all(&healthy).unwrap();
+        let old_id = dir_identity(&healthy).expect("healthy .git identity");
+
+        let wanted: HashSet<PathBuf> = [healthy.clone(), missing].into_iter().collect();
+        let prev_wanted = wanted.clone();
+        // Partial open failure: `missing` is in `wanted`/`prev_wanted` but absent from `identities`.
+        let identities: HashMap<PathBuf, (u64, u64)> =
+            [(healthy.clone(), old_id)].into_iter().collect();
+        assert!(
+            !needs_rearm(&wanted, &prev_wanted, &identities, dir_identity),
+            "partial open failure must not trigger a rebuild storm on unchanged healthy dirs"
+        );
+
+        // Replace `.git` at the same path (new inode): must trigger re-arm.
+        let replacement = dir.path().join("repo-a/.git.new");
+        std::fs::create_dir_all(&replacement).unwrap();
+        let backup = dir.path().join("repo-a/.git.old");
+        std::fs::rename(&healthy, &backup).unwrap();
+        std::fs::rename(&replacement, &healthy).unwrap();
+        assert_ne!(dir_identity(&healthy), Some(old_id), "replaced .git should have a new inode");
+        assert!(
+            needs_rearm(&wanted, &prev_wanted, &identities, dir_identity),
+            "replaced .git at the same path must trigger re-arm"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_read_and_watch_rearms_after_git_dir_recreate() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("repo");
+        let git = repo.join(".git");
+        std::fs::create_dir_all(&git).unwrap();
+        std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        let (signal, _wakes) = wake_slot();
+        let watched = StdMutex::new(Watched {
+            watch: None,
+            wanted: HashSet::new(),
+            identities: HashMap::new(),
+            signal,
+            fs_dirty: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        });
+
+        let first = read_and_watch(&watched, vec![repo.clone()]);
+        assert_eq!(first, vec![Some("main".to_owned())]);
+        let old_id = watched.lock().unwrap().identities[&git];
+
+        // Replace `.git` with a new directory at the same path pointing to a new branch.
+        let replacement = repo.join(".git.new");
+        std::fs::create_dir_all(&replacement).unwrap();
+        std::fs::write(replacement.join("HEAD"), "ref: refs/heads/feature\n").unwrap();
+        let backup = repo.join(".git.old");
+        std::fs::rename(&git, &backup).unwrap();
+        std::fs::rename(&replacement, &git).unwrap();
+
+        let second = read_and_watch(&watched, vec![repo]);
+        assert_eq!(second, vec![Some("feature".to_owned())]);
+        let new_id = watched.lock().unwrap().identities[&git];
+        assert_ne!(new_id, old_id, "watch must re-arm onto the recreated .git inode");
     }
 }
