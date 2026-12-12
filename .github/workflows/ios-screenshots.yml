@@ -291,12 +291,12 @@ jobs:
           # macOS system Ruby is 2.6 but fastlane needs >= 3.0, so `bundle install`
           # against system Ruby can't resolve. This matches the local dev setup.
           if ! command -v fastlane >/dev/null 2>&1; then
-            brew install fastlane
+            perl -e 'alarm shift; exec @ARGV' 900 brew install fastlane
           fi
           # frameit AND the bezel-less iPad compositor (compose_ipad.py) use
           # imagemagick. No Pillow / other deps needed.
           if ! command -v magick >/dev/null 2>&1 && ! command -v convert >/dev/null 2>&1; then
-            brew install imagemagick
+            perl -e 'alarm shift; exec @ARGV' 900 brew install imagemagick
           fi
           fastlane --version
 
@@ -386,7 +386,7 @@ jobs:
           set -euo pipefail
           # The Homebrew fastlane (ships its own Ruby), as the screenshots job uses.
           if ! command -v fastlane >/dev/null 2>&1; then
-            brew install fastlane
+            perl -e 'alarm shift; exec @ARGV' 900 brew install fastlane
           fi
           fastlane --version
 

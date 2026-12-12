@@ -161,7 +161,7 @@ runs:
         if [ -f "$helper" ]; then
           bash "$helper" ffmpeg
         else
-          brew install --quiet ffmpeg
+          perl -e 'alarm shift; exec @ARGV' 900 brew install --quiet ffmpeg
         fi
         FFMPEG_PATH=$(which ffmpeg)
         echo "ffmpeg: $FFMPEG_PATH"
@@ -253,7 +253,7 @@ runs:
         if [ -f "$helper" ]; then
           bash "$helper" tmux
         elif ! command -v tmux >/dev/null 2>&1; then
-          brew install --quiet tmux
+          perl -e 'alarm shift; exec @ARGV' 900 brew install --quiet tmux
         fi
         tmux -V
 

@@ -3290,7 +3290,7 @@ jobs:
           # macOS provides the legacy Bash 3.2 path; install Homebrew Bash so
           # this regression also exercises the newer PROMPT_COMMAND array path.
           if ! brew list --formula bash >/dev/null 2>&1; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install bash
+            HOMEBREW_NO_AUTO_UPDATE=1 perl -e 'alarm shift; exec @ARGV' 900 brew install bash
           fi
           BASH_NEW_BIN="$(brew --prefix bash)/bin/bash"
           test -x /bin/bash
@@ -3652,7 +3652,7 @@ jobs:
           set -euo pipefail
 
           if ! command -v fish >/dev/null 2>&1; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install fish
+            HOMEBREW_NO_AUTO_UPDATE=1 perl -e 'alarm shift; exec @ARGV' 900 brew install fish
           fi
           command -v fish >/dev/null 2>&1 || {
             echo "fish is required for the issue #9075 shell socket regression" >&2
