@@ -1,5 +1,5 @@
 import CmuxNextCompat
-import Foundation
+public import Foundation
 import GhosttyNextKit
 
 extension GhosttyRuntime {
@@ -10,6 +10,18 @@ extension GhosttyRuntime {
         let settings = override.flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
             ?? BuildStatePaths.current.settingsFile
         return settings.deletingLastPathComponent().appending(path: "classic-ghostty/config.ghostty")
+    }
+
+    /// What Open Ghostty Config opens: the person's own Ghostty config, then the imported
+    /// classic layer when the applied config loaded it. That layer loads after the person's
+    /// files, so a color or font set there beats the color scheme, and it is the file to edit.
+    /// `loaded` is `loadedConfigFiles`: Ghostty loads the optional include only when it
+    /// exists, so no file is read here.
+    public nonisolated static func configFilesToOpen(own: URL, loaded: [String], importedLayer: URL = importedClassicConfig) -> [URL] {
+        let layer = importedLayer.standardizedFileURL.path
+        guard layer != own.standardizedFileURL.path,
+              loaded.contains(where: { URL(fileURLWithPath: $0).standardizedFileURL.path == layer }) else { return [own] }
+        return [own, importedLayer]
     }
 
     static func loadDefaultFiles(into config: ghostty_config_t, importedLayer: URL = importedClassicConfig) {

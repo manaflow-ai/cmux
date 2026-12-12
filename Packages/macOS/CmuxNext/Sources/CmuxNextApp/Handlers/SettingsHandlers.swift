@@ -150,15 +150,15 @@ enum SettingsHandlers {
     /// editable: no app may claim a `.ghostty` file, and then the system open
     /// refused it ("Could not open file").
     private static func openGhosttyConfig(_ context: AppActionContext) throws {
-        let environment = ProcessInfo.processInfo.environment
-        let base = environment["XDG_CONFIG_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+        let base = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
             ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: ".config")
         let url = GhosttyRuntime.editableConfigPath().map { URL(fileURLWithPath: $0) }
             ?? base.appending(path: "ghostty/config")
         try createIfMissing(url, contents: "")
+        let urls = GhosttyRuntime.configFilesToOpen(own: url, loaded: GhosttyRuntime.shared.loadedConfigFiles) // and the classic layer (R92)
         // With no window to open it in (or a top page covering the panes), the system open is the only way.
-        guard let window = context.services.windows.active, window.shownTopPage == nil, let pane = window.focusedPane else { return try context.open(url) }
-        context.services.linkOpener.openFile(url, from: pane, asText: true, besideChat: true)
+        guard let window = context.services.windows.active, window.shownTopPage == nil, let pane = window.focusedPane else { return try urls.forEach { try context.open($0) } }
+        urls.forEach { context.services.linkOpener.openFile($0, from: pane, asText: true, besideChat: true) }
     }
 
     private static func openCreatingIfMissing(_ url: URL, contents: String, _ context: AppActionContext) throws {
