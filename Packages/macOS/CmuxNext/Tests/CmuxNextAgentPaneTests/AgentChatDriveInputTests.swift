@@ -202,16 +202,32 @@ struct AgentChatDriveInputTests {
         #expect(late.sent && late.presentation == nil && late.pending == nil)
     }
 
+    @Test func aCancelledWebKitWaitIsNotReportedAsBound() async throws {
+        let page = try await Page()
+        defer { page.window.closeAfterTest() }
+        var input = AgentChatDriveInput(webView: page.webView)
+        input.presentationUpdate = { _, _ in
+            try? await Task.sleep(for: .seconds(1))
+            return false
+        }
+        input.pendingMouseEvents = { _, _ in nil }
+        let center = try await page.boxCenter()
+        let operationInput = input
+        let task = Task { await operationInput.wheelTick(at: center, deltaY: 40, before: ContinuousClock.now + .seconds(5)) }
+        task.cancel()
+        let tick = await task.value
+        #expect(tick.presentation?.how == .unknown)
+    }
+
     /// The pause between ticks ends `tick_ms` after the tick started, not after its waits: a tick whose
     /// waits took 10 of 16 ms pauses 6, one that took 20 goes on at once, and none passes the run's end.
     @Test func thePauseIsAnchoredToTheTicksStart() {
         let started = ContinuousClock.now
         let stop = started + .seconds(10)
-        #expect(DriveCadence.nextTick(after: started, every: .milliseconds(16), stop: stop) == started + .milliseconds(16))
-        #expect(DriveCadence.nextTick(after: started, every: .milliseconds(16), stop: started + .milliseconds(5))
+        #expect(DriveCadence(started: started, every: .milliseconds(16), stop: stop).nextTick()
+            == started + .milliseconds(16))
+        #expect(DriveCadence(started: started, every: .milliseconds(16), stop: started + .milliseconds(5)).nextTick()
             == started + .milliseconds(5))
-        #expect(DriveCadence.pause(until: started + .milliseconds(16), now: started + .milliseconds(10)) == .milliseconds(6))
-        #expect(DriveCadence.pause(until: started + .milliseconds(16), now: started + .milliseconds(20)) == .zero)
     }
 
     /// The settle after the last tick can't outlast the run either: its two 1 s waits ran whole after the

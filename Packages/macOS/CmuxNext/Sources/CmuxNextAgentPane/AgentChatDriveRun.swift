@@ -84,6 +84,7 @@ struct DriveRun {
                                      input: AgentChatDriveInput, person: DrivePerson, release: DriveRelease,
                                      started: TimeInterval, stop: ContinuousClock.Instant) async throws -> Bool {
         for tick in 0..<wheel.ticks {
+            try Task.checkCancellation()
             // A trigger from outside the run (the tab or window closing, the app resigning) already released.
             if let trigger = Self.outside(surroundings, release) {
                 interrupted = trigger
@@ -110,14 +111,19 @@ struct DriveRun {
                 // the window and the app are watched every DriveWatch.step, as in a hold; what it sees, the next
                 // tick's checks act on at once.
                 let surroundings = surroundings
+                let cadence = DriveCadence(started: tickStarted, every: .milliseconds(wheel.tickMilliseconds), stop: stop)
                 let pauseStarted = ContinuousClock.now
-                _ = try await DriveWatch.watch(until: DriveCadence.nextTick(after: tickStarted, every: .milliseconds(wheel.tickMilliseconds),
-                                                                            stop: stop), isUsing: {
-                    Self.outside(surroundings, release) != nil || person.isUsing(since: started)
-                })
-                if sentTick.sent {
-                    perTick[perTick.count - 1] = Self.record(sentTick, took: took,
-                                                             paused: AgentPaneSpareOpening.milliseconds(since: pauseStarted))
+                let perTickIndex = sentTick.sent ? perTick.count - 1 : nil
+                do {
+                    defer {
+                        if let perTickIndex {
+                            perTick[perTickIndex] = Self.record(sentTick, took: took,
+                                                                 paused: AgentPaneSpareOpening.milliseconds(since: pauseStarted))
+                        }
+                    }
+                    _ = try await DriveWatch.watch(until: cadence.nextTick(), isUsing: {
+                        Self.outside(surroundings, release) != nil || person.isUsing(since: started)
+                    })
                 }
             }
         }

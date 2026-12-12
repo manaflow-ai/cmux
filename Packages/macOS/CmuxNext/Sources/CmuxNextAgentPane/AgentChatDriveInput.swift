@@ -165,8 +165,14 @@ public struct AgentChatDriveInput {
     private static func timed(_ wait: () async -> Bool?) async -> Wait {
         let started = ContinuousClock.now
         let answered = await wait()
+        let how: Wait.How
+        if Task.isCancelled {
+            how = .unknown
+        } else {
+            how = answered.map { $0 ? .answered : .bound } ?? .unknown
+        }
         return Wait(milliseconds: AgentPaneSpareOpening.milliseconds(since: started),
-                    how: answered.map { $0 ? .answered : .bound } ?? .unknown)
+                    how: how)
     }
 
     /// Gives the hover back to the person's pointer: a move to where the real pointer is when it is
@@ -351,17 +357,14 @@ public struct AgentChatDriveInput {
     }
 }
 
-/// When the drive's next wheel tick goes (``AgentChatDriveControl``): `tick_ms` after the last one
-/// started, not after its waits, so a run's cadence is the one asked for on every machine; never past
+/// When a drive's next wheel tick goes: `every` after the tick started, not after its waits, never past
 /// the run's end. A tick whose own waits took longer goes on at once.
-enum DriveCadence {
-    static func nextTick(after started: ContinuousClock.Instant, every tick: Duration,
-                         stop: ContinuousClock.Instant) -> ContinuousClock.Instant {
-        min(started + tick, stop)
-    }
+struct DriveCadence {
+    let started: ContinuousClock.Instant
+    let every: Duration
+    let stop: ContinuousClock.Instant
 
-    /// The pause from `now` until `next`: none once it has passed.
-    static func pause(until next: ContinuousClock.Instant, now: ContinuousClock.Instant) -> Duration {
-        max(next - now, .zero)
+    func nextTick() -> ContinuousClock.Instant {
+        min(started + every, stop)
     }
 }
