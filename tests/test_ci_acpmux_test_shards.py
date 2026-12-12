@@ -12,7 +12,8 @@ shard. This checks that:
   would compile and run in every shard), or its file opens with `#![cfg(acpmux_tests_<shard>)]`, or is a seam: a test module other code reaches into (a
   hook, a test keychain, the test allocator) stays #[cfg(test)] in every shard, and each of its test
   functions carries #[cfg(acpmux_tests_<shard>)] so it still runs in one shard only;
-- a module's shard is its top-level module's (hub, server, cli; everything else is rest);
+- a module's shard is its top-level module's (hub, server, cli; harness_health and harness_fixture
+  use the opt-in harness gate; everything else is rest). The legacy rest selection includes harness;
 - scripts/ci/acpmux-test-shards.py places the gate's cmux_next_ tests, and finds none outside it;
 - scripts/ci/cmux-next-daemon-tests.sh sets ACPMUX_TEST_SHARD from it.
 """
@@ -27,6 +28,14 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SRC = ROOT / "cmux-tui/crates/acpmux/src"
 SHARDS = {"hub", "server", "cli"}
+HARNESS_MODULES = {"harness_health", "harness_fixture"}
+GATES = SHARDS | {"rest", "harness"}
+
+
+def module_shard(top: str | None) -> str:
+    if top in HARNESS_MODULES:
+        return "harness"
+    return top if top in SHARDS else "rest"
 
 TEST_MOD = re.compile(
     r"^\s*#\[cfg\(([^\n]*)\)\]\n((?:\s*#\[[^\]]*\]\n)*)\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*(?:;|\{)",
@@ -134,7 +143,7 @@ def main() -> int:
         else:
             top = top_module(file)
         text = file.read_text(encoding="utf-8")
-        tops[file] = (top or "rest") if (top or "rest") in SHARDS else "rest"
+        tops[file] = module_shard(top)
         for m in TEST_MOD.finditer(text):
             cond, attrs, name = m.groups()
             if not re.match(r"test\b|all\(test\b", cond) or not is_test_module(name, attrs):
@@ -151,8 +160,7 @@ def main() -> int:
             if not shard and text[m.end() - 1] == ";":
                 child = module_file(file, name, attrs)
                 shard = inner_shard(child) if child else None
-            want = (name if top is None else top)
-            want = want if want in SHARDS else "rest"
+            want = module_shard(name if top is None else top)
             seam = None
             if not shard and text[m.end() - 1] == ";":
                 child = module_file(file, name, attrs)
@@ -213,15 +221,15 @@ def main() -> int:
         text=True,
         check=True,
     ).stdout.strip()
-    if not placed or not set(placed.split(",")) <= SHARDS | {"rest"}:
+    if not placed or not set(placed.split(",")) <= GATES:
         failures.append(f"acpmux-test-shards.py cmux_next_ printed {placed!r}, not a shard list")
 
     gate = (ROOT / "scripts/ci/cmux-next-daemon-tests.sh").read_text(encoding="utf-8")
     if "acpmux-test-shards.py cmux_next_" not in gate or "export ACPMUX_TEST_SHARD" not in gate:
         failures.append("cmux-next-daemon-tests.sh no longer sets ACPMUX_TEST_SHARD from acpmux-test-shards.py")
 
-    build = (ROOT / "cmux-tui/crates/acpmux/build.rs").read_text(encoding="utf-8")
-    for shard in sorted(SHARDS | {"rest"}):
+    build = (ROOT / "cmux-tui/crates/acpmux/test_shard_flags.rs").read_text(encoding="utf-8")
+    for shard in sorted(GATES | {"rest_core"}):
         if f'"{shard}"' not in build:
             failures.append(f"build.rs test_shards does not name shard {shard}")
 

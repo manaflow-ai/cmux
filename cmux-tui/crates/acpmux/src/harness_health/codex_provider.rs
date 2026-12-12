@@ -167,6 +167,6 @@ fn has_word(line: &str, word: &str) -> bool {
     })
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(all(test, acpmux_tests_harness))]
 #[path = "codex_provider_tests.rs"]
 mod tests;
