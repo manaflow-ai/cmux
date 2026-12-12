@@ -1064,10 +1064,13 @@ pub(super) fn connect_command_or_wait(global: &GlobalArgs) -> Result<UnixStream,
 fn connect_command_or_wait_unchecked(global: &GlobalArgs) -> Result<UnixStream, ConnectFailure> {
     let fixed = |error| ConnectFailure { error, may_pass: false };
     let socket = command_socket(global).map_err(fixed)?;
-    let Some(flag) = socket.named_by else {
-        return connect_discovered(&socket.path);
-    };
     let uid = cmux_tui_core::platform::effective_uid();
+    let Some(flag) = socket.named_by else {
+        return connect_for_uid(&socket.path, uid).map_err(|error| ConnectFailure {
+            may_pass: socket_gone(&error),
+            error: typed("app.unreachable", connect_message(&socket.path, &error), None),
+        });
+    };
     let messages = &crate::localization::catalog().app_control;
     let path = socket.path.display().to_string();
     let unreachable = |error: &dyn std::fmt::Display| {
@@ -1616,29 +1619,20 @@ pub(super) fn connect(socket: &Path) -> Result<UnixStream, String> {
         .map_err(|error| connect_message(socket, &error))
 }
 
-pub(super) fn connect_discovered(socket: &Path) -> Result<UnixStream, ConnectFailure> {
-    connect_for_uid(socket, cmux_tui_core::platform::effective_uid()).map_err(|error| {
-        let may_pass = socket_gone(&error);
-        let mut error = typed("app.unreachable", connect_message(socket, &error), None);
-        error["retryable"] = json!(may_pass);
-        ConnectFailure { error, may_pass }
-    })
-}
-
-fn connect_message(socket: &Path, error: &std::io::Error) -> String {
+pub(super) fn connect_message(socket: &Path, error: &std::io::Error) -> String {
     let messages = &crate::localization::catalog().app_control;
     let template = if socket_gone(error) { messages.needs_app } else { messages.unreachable };
     template.replace("{path}", &socket.display().to_string()).replace("{error}", &error.to_string())
 }
 
 /// Restarting or quit app; permission/uid failures are persistent, not this.
-fn socket_gone(error: &std::io::Error) -> bool {
+pub(super) fn socket_gone(error: &std::io::Error) -> bool {
     matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused)
 }
 
 /// Uid-checks the peer before writing: a shared-dir socket can't pose
 /// as the app.
-fn connect_for_uid(socket: &Path, expected_uid: u32) -> std::io::Result<UnixStream> {
+pub(super) fn connect_for_uid(socket: &Path, expected_uid: u32) -> std::io::Result<UnixStream> {
     let stream = UnixStream::connect(socket)?;
     cmux_tui_core::platform::require_unix_peer_uid(&stream, expected_uid)?;
     Ok(stream)
