@@ -348,6 +348,7 @@ jobs:
             scripts/cmux-next/rc_tui_reuse.py
             scripts/ci/cmux-tui-tree-claim.sh
             scripts/ci/cmux_tui_publisher_testing.py
+            scripts/ci/cmux_tui_rerun_daemon_policy.py
             scripts/ci/nightly_tree_source.py
             scripts/ci/job_input_fingerprint.py
             scripts/ci/ci_steps.py
@@ -384,6 +385,7 @@ jobs:
             scripts/cmux-next/rc_tui_reuse.py
             scripts/ci/cmux-tui-tree-claim.sh
             scripts/ci/cmux_tui_publisher_testing.py
+            scripts/ci/cmux_tui_rerun_daemon_policy.py
             scripts/ci/nightly_tree_source.py
             scripts/ci/job_input_fingerprint.py
             scripts/ci/ci_steps.py
@@ -430,6 +432,7 @@ jobs:
             scripts/cmux-next/rc_tui_reuse.py
             scripts/ci/cmux-tui-tree-claim.sh
             scripts/ci/cmux_tui_publisher_testing.py
+            scripts/ci/cmux_tui_rerun_daemon_policy.py
             scripts/ci/nightly_tree_source.py
             scripts/ci/job_input_fingerprint.py
             scripts/ci/ci_steps.py
