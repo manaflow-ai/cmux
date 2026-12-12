@@ -352,6 +352,7 @@ tests/test_ci_why.py
 tests/test_ci_workflow_apt_mirror_sync.py
 tests/test_ci_workflow_file_size.py
 tests/test_ci_workflow_git_fetch_bounds.py
+tests/test_ci_workflow_growth_headroom.py
 tests/test_ci_workflow_guards_are_wired.py
 tests/test_ci_workflow_hashfiles_in_workspace.py
 tests/test_ci_workflow_job_bounds.py

@@ -95,8 +95,22 @@ if git -C "$git_work" rev-parse -q --verify HEAD >/dev/null 2>&1; then
   git -C "$git_work" update-ref refs/remotes/origin/nightly-warm-base HEAD
 fi
 in_mirror() { [ -n "$mirror_ok" ] && git --git-dir="$mirror" cat-file -e "$1^{commit}" 2>/dev/null; }
+borrowed_mirror_has_build() {
+  # The verified full mirror is already the slot's object store via alternates.
+  # Do not start upload-pack just to negotiate objects we can read locally.
+  # A checkout still materializes the requested tree and validates HEAD below.
+  [ -n "$mirror_ok" ] && [ -f "$git_work/.git/glaeda-mirror-borrow.json" ] \
+    && grep -qxF "$mirror/objects" "$git_work/.git/objects/info/alternates" 2>/dev/null \
+    && GIT_NO_LAZY_FETCH=1 git -C "$git_work" cat-file -e "$BUILD_SHA^{commit}" 2>/dev/null \
+    && GIT_NO_LAZY_FETCH=1 git -C "$git_work" cat-file -e "$BUILD_SHA^{tree}" 2>/dev/null
+}
 from_mirror() {
   local try
+  if borrowed_mirror_has_build; then
+    source=mirror
+    echo "using borrowed mirror objects without a fetch"
+    return 0
+  fi
   for try in 1 2; do
     if git -C "$git_work" -c protocol.version=2 -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch -q --no-tags --no-recurse-submodules "$mirror" "$BUILD_SHA" \
         && git -C "$git_work" cat-file -e "$BUILD_SHA^{commit}" 2>/dev/null \
@@ -244,22 +258,28 @@ map_submodules() {  # GIT_DIR COMMIT
       map_submodules "$m" "$gitlink" || true
     done
 }
-n=$GIT_CONFIG_COUNT sm_unmapped=$GIT_CONFIG_COUNT
-while IFS=$'\t' read -r m url; do
-  [ -n "$m" ] || continue
-  echo "submodule $url: from the fleet mirror $m"
-  export "GIT_CONFIG_KEY_$n=url.file://$m.insteadOf" "GIT_CONFIG_VALUE_$n=$url"
-  n=$((n + 1))
-done < <(map_submodules "$GITHUB_WORKSPACE/.git" "$BUILD_SHA" | sort -u)
-if [ "$n" -gt "$GIT_CONFIG_COUNT" ]; then
-  export "GIT_CONFIG_KEY_$n=protocol.file.allow" "GIT_CONFIG_VALUE_$n=always"
-  export GIT_CONFIG_COUNT=$((n + 1))
-fi
+configure_submodule_mirrors() {
+  local n="$GIT_CONFIG_COUNT" m url
+  while IFS=$'\t' read -r m url; do
+    [ -n "$m" ] || continue
+    echo "submodule $url: from the fleet mirror $m"
+    export "GIT_CONFIG_KEY_$n=url.file://$m.insteadOf" "GIT_CONFIG_VALUE_$n=$url"
+    n=$((n + 1))
+  done < <(map_submodules "$GITHUB_WORKSPACE/.git" "$BUILD_SHA" | sort -u)
+  if [ "$n" -gt "$GIT_CONFIG_COUNT" ]; then
+    export "GIT_CONFIG_KEY_$n=protocol.file.allow" "GIT_CONFIG_VALUE_$n=always"
+    export GIT_CONFIG_COUNT=$((n + 1))
+  fi
+}
+# Resident submodules already have their exact gitlinks. Avoid walking and
+# querying every mirror for a URL map that the offline attempt never consumes.
+sm_unmapped=$GIT_CONFIG_COUNT
 started=$SECONDS
 if GIT_CONFIG_COUNT=$sm_unmapped git -c protocol.https.allow=never -c core.hooksPath=/dev/null submodule update --init --force --no-fetch --recursive \
     > "$RUNNER_TEMP/submodule-local.log" 2>&1; then
   echo "updated submodules from local objects in $((SECONDS - started)) s"
 elif [ -n "${FETCH_TOKEN:-}" ]; then
+  configure_submodule_mirrors
   retry git -c protocol.version=2 -c core.hooksPath=/dev/null submodule update --init --force --depth=1 --recursive
   echo "updated submodules from GitHub with the release App token in $((SECONDS - started)) s"
 else
