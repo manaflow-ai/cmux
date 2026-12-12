@@ -11,7 +11,7 @@ extension HoverCardCoordinator {
     /// shown, or a card window already made, makes it do nothing.
     public func warm() {
         guard panel == nil, machine.activeTarget == nil, owned == nil else { return }
-        let warmed = HoverCardPanel(deferred: false)
+        let warmed = makePanel(deferred: false)
         panel = warmed
         // One body: the card window holds one, so warming every window's sidebar would build and draw bodies only to drop them.
         for entry in sources.values {
