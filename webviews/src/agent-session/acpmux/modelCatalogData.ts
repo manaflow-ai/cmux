@@ -117,6 +117,8 @@ export type PickerModel = {
   effortsDeclared?: boolean;
   defaultEffort?: EffortValue;
   fast: boolean;
+  /** Whether the catalog/profile explicitly declared this model's Fast capability. */
+  fastDeclared: boolean;
   inlineFast?: boolean;
   serviceTiers?: (string | { id: string; name?: string; description?: string })[];
   contextWindow?: number;
@@ -1005,6 +1007,7 @@ function pickerModel(
     effortsDeclared: model.efforts !== undefined || Boolean(model.own?.efforts),
     ...(model.defaultEffort ? { defaultEffort: model.defaultEffort } : {}),
     fast: model.fast === true,
+    fastDeclared: model.fast !== undefined || Boolean(model.own?.fast),
     ...(model.inlineFast === true ? { inlineFast: true } : {}),
     ...(model.serviceTiers ? { serviceTiers: model.serviceTiers } : {}),
     ...(contextWindow ? { contextWindow } : {}),
@@ -1148,11 +1151,10 @@ function withLiveOptions(model: PickerModel, options: ConfigOptions): PickerMode
       ? offered.filter((value) => model.efforts.includes(value))
       : offered;
   const efforts = narrowed && (narrowed.length > 0 || model.own?.efforts) ? narrowed : offered;
-  // An adapter can offer fast mode for every model too (Claude Code's, honored on a few): a model
-  // the catalog describes keeps its own, and so does one whose profile or user set it.
+  // An adapter can offer fast mode for every model too (Claude Code's, honored on a few). An
+  // explicit catalog/profile declaration wins, while an omitted declaration follows the live option.
   const fast =
-    !model.own?.fast &&
-    model.efforts.length === 0 &&
+    !model.fastDeclared &&
     options.some((option) => option.id === "fast" || option.id === "fast_mode" || option.id === "fast-mode");
   return {
     ...model,

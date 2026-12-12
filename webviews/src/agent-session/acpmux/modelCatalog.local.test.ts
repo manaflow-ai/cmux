@@ -212,6 +212,41 @@ test("an omitted model effort capability stays distinct from explicit no-effort"
   expect(models.find((model) => model.id === "declared-none")?.effortsDeclared).toBe(true);
 });
 
+test("a live Fast option fills an omitted model capability without overriding an explicit false", async () => {
+  const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
+  const result = buildPickerCatalog({
+    catalog: BUNDLED_MODEL_CATALOG,
+    acpmux: [
+      {
+        id: "custom-harness",
+        name: "Custom",
+        family: "custom",
+        models: [
+          { id: "live-custom", name: "Live custom", efforts: ["low"] },
+          { id: "declared-no-fast", name: "Declared no Fast", efforts: ["low"], fast: false },
+        ],
+      },
+    ],
+    session: {
+      harness: "custom-harness",
+      model: "live-custom",
+      configOptions: [
+        {
+          id: "fast-mode",
+          currentValue: "off",
+          options: [{ value: "off" }, { value: "on" }],
+        },
+      ],
+    },
+  });
+  const models = result.harnesses.find((entry) => entry.id === "custom-harness")!.models;
+  expect(models.find((model) => model.id === "live-custom")).toMatchObject({ fast: true, fastDeclared: false });
+  expect(models.find((model) => model.id === "declared-no-fast")).toMatchObject({
+    fast: false,
+    fastDeclared: true,
+  });
+});
+
 test("a harness acpmux marks pickerHidden (the cmux router fallback) is not a choice", async () => {
   const { buildPickerCatalog, BUNDLED_MODEL_CATALOG } = await import("./modelCatalogData");
   const catalog = mergeModelCatalog(
