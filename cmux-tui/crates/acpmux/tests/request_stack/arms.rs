@@ -282,6 +282,11 @@ pub fn table() -> Vec<(&'static str, Ask)> {
         (method::MUX_LAST, Run(json!({"sessionId": "$S", "count": 1}))),
         (method::MUX_SESSION_RESOURCES, Run(json!({"sessionId": "$S"}))),
         (method::MUX_SESSION_SEARCH, Run(json!({"sessionId": "$S", "query": "echo"}))),
+        // A harness session no transcript holds: the search reads no file and finds nothing.
+        (
+            method::MUX_TRANSCRIPT_SEARCH,
+            Run(json!({"harnessSessionId": "no-such-session", "query": "echo"})),
+        ),
         (method::MUX_DRAFT_GET, Run(json!({"sessionId": "$S"}))),
         (method::MUX_DRAFT_SET, Run(json!({"sessionId": "$S", "text": "lso draft"}))),
         (

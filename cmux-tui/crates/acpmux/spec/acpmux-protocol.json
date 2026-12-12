@@ -1596,6 +1596,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/transcript_search",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/session_resources",
       "params": true,
       "result": true

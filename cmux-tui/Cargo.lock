@@ -13,6 +13,7 @@ dependencies = [
  "acpmux-hot",
  "acpmux-list-types",
  "acpmux-sandbox",
+ "acpmux-transcript-search",
  "aho-corasick",
  "anyhow",
  "arc-swap",
@@ -268,6 +269,16 @@ version = "2.0.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "acpmux-transcript-search"
+version = "0.1.0"
+dependencies = [
+ "memchr",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

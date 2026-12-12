@@ -157,6 +157,7 @@ const EXTENSIONS: &[&str] = &[
     method::MUX_TEAM_SEND,
     method::MUX_TEAM_SESSION_INFO,
     method::MUX_TRANSCRIPT_OFFLOAD,
+    method::MUX_TRANSCRIPT_SEARCH,
     method::MUX_TURN_FRAMES,
     method::MUX_TURN_SHOTS,
     method::MUX_LIVE,

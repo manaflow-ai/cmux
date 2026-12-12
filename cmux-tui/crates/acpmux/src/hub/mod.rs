@@ -525,6 +525,7 @@ mod tool_start;
 mod tools;
 mod touched;
 mod transcript;
+mod transcript_search;
 #[cfg(test)]
 mod transcript_seq_tests;
 mod transfer;

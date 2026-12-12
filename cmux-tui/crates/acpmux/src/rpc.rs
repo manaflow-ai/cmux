@@ -808,6 +808,9 @@ pub mod method {
     pub const MUX_LAST: &str = "_acpmux/last";
     /// One session's messages holding every word of a query, newest first (`session_search.rs`).
     pub const MUX_SESSION_SEARCH: &str = "_acpmux/session_search";
+    /// What was said in the Claude Code and Codex transcripts here (and on peers), newest first
+    /// (`transcript_search.rs`); the local socket, the app and peers only.
+    pub const MUX_TRANSCRIPT_SEARCH: &str = "_acpmux/transcript_search";
     /// CPU time and memory of one chat's agent process tree, read on request
     /// (`server/requests/session_resources.rs`): the app's hover cards' Memory.
     pub const MUX_SESSION_RESOURCES: &str = "_acpmux/session_resources";

@@ -450,6 +450,9 @@ pub const CAPABILITIES: &[Capability] = &[
     // Who else works on these files, topic, branch or folder, here and on peers
     // (`hub/touched.rs`).
     Capability { id: "who-else-v1", wire: &[method::MUX_WHO_ELSE] },
+    // What was said in every Claude Code and Codex transcript, here and on peers
+    // (`transcript_search.rs`).
+    Capability { id: "transcript-search-v1", wire: &[method::MUX_TRANSCRIPT_SEARCH] },
     // One caller's same prompt to many sessions in a minute, noted per send
     // (`send_fanout.rs`).
     Capability { id: "send-fanout-v1", wire: &[method::MUX_SEND_FANOUT] },

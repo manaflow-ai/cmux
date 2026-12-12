@@ -37,6 +37,7 @@ members = [
     "crates/acpmux-standalone",
     "crates/acpmux-book",
     "crates/cmux-history",
+    "crates/acpmux-transcript-search",
     "crates/cmux-forum-hosted",
     "crates/cmux-session-cloud",
     "crates/cmux-imessage",
@@ -585,6 +586,7 @@ cmux-team-messaging = { path = "crates/cmux-team-messaging" }
 cmux-message-preview = { path = "crates/cmux-message-preview" }
 cmux-share-approval = { path = "crates/cmux-share-approval" }
 cmux-history = { path = "crates/cmux-history" }
+acpmux-transcript-search = { path = "crates/acpmux-transcript-search" }
 cmux-tasks = { path = "crates/cmux-tasks" }
 cmux-tasks-core = { path = "crates/cmux-tasks-core" }
 cmux-imessage = { path = "crates/cmux-imessage" }
