@@ -57,9 +57,9 @@ class Verdicts(unittest.TestCase):
                                          "services/vms/repository.ts"])
 
     def test_test_paths(self):
-        self.assertEqual(touches.test_path("tests/a.test.ts"), "web/tests/a.test.ts")
-        self.assertEqual(touches.test_path("./tests/a.test.ts"), "web/tests/a.test.ts")
-        self.assertEqual(touches.test_path("web/tests/a.test.ts"), "web/tests/a.test.ts")
+        self.assertEqual(touches.web_test_path("tests/a.test.ts"), "web/tests/a.test.ts")
+        self.assertEqual(touches.web_test_path("./tests/a.test.ts"), "web/tests/a.test.ts")
+        self.assertEqual(touches.web_test_path("web/tests/a.test.ts"), "web/tests/a.test.ts")
 
     def test_runner_files_reach_every_test(self):
         files = touches.verdicts(["web/bun.lock", "web/bunfig.toml"], EDGES, SIZES, ENTRIES)
