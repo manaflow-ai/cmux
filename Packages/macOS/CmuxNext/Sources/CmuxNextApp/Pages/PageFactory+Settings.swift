@@ -1,7 +1,7 @@
 import AppKit; import CmuxNextAccounts; import CmuxNextActions; import CmuxNextAgentIntegrations; import CmuxNextAgentPane; import CmuxNextApps; import CmuxNextCloud
 import CmuxNextCloudUI; import CmuxNextDaemon; import CmuxNextDaemonService; import CmuxNextDesign; import CmuxNextHistoryPages; import CmuxNextHomeEngine; import CmuxNextKeys; import CmuxNextMacScreen; import CmuxNextPages; import CmuxNextRemoteLocalhostService; import CmuxNextServer; import CmuxNextSettings; import CmuxNextSettingsWindow; import CmuxNextSidebarActions; import CmuxNextTerminal; import CmuxNextUpdater; import Foundation; import UniformTypeIdentifiers; import CmuxNextMobileHost; import CmuxNextWebUpdates
 extension PageFactory {
-    private func makeSettingsPageParts() -> (SettingsPageProvider, AppPageNativeProvider, [PageRoute], SettingsBackdropThumbnails)? {
+    func makeSettingsPageParts() -> (SettingsPageProvider, AppPageNativeProvider, [PageRoute], SettingsBackdropThumbnails)? {
         guard let settings = services.settings else { return nil }; let native = AppPageNativeProvider(services: services, page: .settings)
         let provider = makeSettingsProvider(settings: settings, native: native)
         let museumArt = configureSettingsAppearance(provider: provider, settings: settings)
@@ -123,7 +123,7 @@ extension PageFactory {
                 return path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path
             }
         }
-        provider.themeOverrides = GhosttyRuntime.shared.configDiagnosticsSnapshot?.colorOverrides ?? []
+        provider.themeOverrides = { GhosttyRuntime.shared.configDiagnosticsSnapshot?.colorOverrides ?? [] }
         provider.openThemeOverride = { [weak services] override in
             services?.linkOpener.openFile(URL(fileURLWithPath: override.file), from: services?.windows.active?.focusedPane, asText: true, at: FilePosition(line: override.line), besideChat: true) ?? false
         }
