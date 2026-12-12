@@ -11,6 +11,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+#[cfg(all(unix, not(target_os = "macos")))]
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -174,7 +175,47 @@ pub fn open_tree(folder: &Path) -> Result<Option<u32>, String> {
     open_files(folder, "+D")
 }
 
-#[cfg(unix)]
+/// macOS: one in-process libproc read of every process (`open_files_mac`),
+/// with the matching lsof gave: `+d` the folder or an entry at its top level,
+/// `+D` anything under it, a lone file only itself.
+#[cfg(target_os = "macos")]
+fn open_files(folder: &Path, depth: &str) -> Result<Option<u32>, String> {
+    let wanted = real_paths(folder);
+    let tree = depth == "+D";
+    let is_dir = folder.is_dir();
+    let mut found = None;
+    crate::open_files_mac::each_open(OPEN_CHECK, |pid, path| {
+        let hit = wanted.iter().any(|want| {
+            path == *want
+                || (is_dir
+                    && if tree {
+                        path.starts_with(want)
+                    } else {
+                        path.parent() == Some(want.as_path())
+                    })
+        });
+        if hit {
+            found = Some(pid);
+        }
+        hit
+    })?;
+    Ok(found)
+}
+
+/// `path` as given and as resolved (`/tmp` is `/private/tmp`); libproc
+/// reports resolved paths.
+#[cfg(target_os = "macos")]
+fn real_paths(path: &Path) -> Vec<PathBuf> {
+    let mut paths = vec![path.to_path_buf()];
+    if let Ok(real) = std::fs::canonicalize(path)
+        && real != path
+    {
+        paths.push(real);
+    }
+    paths
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 fn open_files(folder: &Path, depth: &str) -> Result<Option<u32>, String> {
     if !folder.is_dir() {
         return open_lone_file(folder);
@@ -240,8 +281,9 @@ fn dir_snapshot(dir: &Path) -> Result<Arc<HashMap<PathBuf, u32>>, String> {
 }
 
 /// One bounded `lsof` of `folder` with `args` (the crate's only lsof spawn,
-/// the reviewed keep row in `scripts/cmux-next/process-scan-baseline.tsv`).
-#[cfg(unix)]
+/// the reviewed keep row in `scripts/cmux-next/process-scan-baseline.tsv`;
+/// Linux only: macOS reads libproc in process).
+#[cfg(all(unix, not(target_os = "macos")))]
 fn lsof(args: &[&str], folder: &Path, limit: Duration) -> Result<std::process::Output, String> {
     // lsof is in /usr/sbin on macOS, which a daemon's PATH may lack.
     let mut dirs: Vec<PathBuf> = vec!["/usr/sbin".into(), "/usr/bin".into()];
@@ -260,7 +302,7 @@ fn lsof(args: &[&str], folder: &Path, limit: Duration) -> Result<std::process::O
 
 /// lsof exits 1 both when nothing is open and on an error; with warnings off
 /// (-w), only an error says something.
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn lsof_status(output: &std::process::Output) -> Result<(), String> {
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
     if output.status.success() || (output.status.code() == Some(1) && stderr.is_empty()) {
@@ -276,7 +318,25 @@ fn lsof_status(output: &std::process::Output) -> Result<(), String> {
 /// one bounded `lsof -F pn +D root` (for a family of many small files, where
 /// one check per file would take minutes). A timeout or an error is an error,
 /// so the files stay.
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
+pub fn open_files_under(root: &Path, limit: Duration) -> Result<HashSet<PathBuf>, String> {
+    let roots = real_paths(root);
+    let mut set = HashSet::new();
+    crate::open_files_mac::each_open(limit, |_, path| {
+        for want in &roots {
+            if let Ok(rest) = path.strip_prefix(want) {
+                // Both spellings, so a caller holding either finds it open.
+                set.insert(root.join(rest));
+                set.insert(path.clone());
+                break;
+            }
+        }
+        false
+    })?;
+    Ok(set)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 pub fn open_files_under(root: &Path, limit: Duration) -> Result<HashSet<PathBuf>, String> {
     let output = lsof(&["-w", "-F", "pn", "+D"], root, limit)?;
     lsof_status(&output)?;
@@ -289,6 +349,7 @@ pub fn open_files_under(_root: &Path, _limit: Duration) -> Result<HashSet<PathBu
 }
 
 /// `lsof -F pn` output: the files of every process but `own`.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) fn parse_lsof(text: &str, own: u32) -> HashSet<PathBuf> {
     let mut set = HashSet::new();
     let mut mine = false;

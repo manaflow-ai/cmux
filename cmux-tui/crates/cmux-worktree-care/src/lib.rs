@@ -41,6 +41,8 @@ mod git;
 pub mod inventory;
 pub mod ledger;
 pub mod never_delete;
+#[cfg(target_os = "macos")]
+mod open_files_mac;
 pub mod owner;
 mod park;
 pub mod pass;
