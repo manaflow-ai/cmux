@@ -159,6 +159,15 @@ struct SidebarBackgroundChangeCalmTests {
         #expect(!model.followsUserIntent, "a change long after the user's request still counted as theirs")
     }
 
+    @Test func aSidebarIntentMarksTheFollowingChangeAsUserRequested() {
+        let model = SidebarModel(sections: Self.sections([1]))
+        model.onIntent = { _ in }
+
+        #expect(!model.followsUserIntent)
+        model.send(.newWorkspace(machine: nil, group: nil))
+        #expect(model.followsUserIntent, "a direct sidebar control did not mark its daemon reply as user-requested")
+    }
+
     @Test func aWorkspaceAddedAboveTheViewportKeepsTheShownRowsStill() throws {
         let all = Array(1...40)
         let start = Self.sections(all)
