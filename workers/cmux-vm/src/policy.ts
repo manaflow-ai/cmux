@@ -56,6 +56,7 @@ export interface TenantPolicyService {
   readonly maxVms: (tenantId: TenantId) => number;
   /** Live snapshots per tenant; a budget separate from VMs. */
   readonly maxSnapshots: (tenantId: TenantId) => number;
+  /** The per-minute budget for `rateClass`: DEV_TEST_RATE_PER_MINUTE off production, else the default. */
   readonly rate: (rateClass: RateClass) => RateRule;
   /** Largest file upload accepted, in bytes. */
   readonly maxUploadBytes: number;
@@ -95,12 +96,17 @@ export interface PolicyConfig {
 export const NO_VM_COUNT_CAP = Number.MAX_SAFE_INTEGER;
 export const DEFAULT_MAX_VMS = NO_VM_COUNT_CAP;
 /**
- * Dev/test tenants (every tenant off production) keep a cap so a leaked test loop stops early. It is NEXT Max's
- * machines kept (cmux-platform Plan.ts `next_max.max_machines`, paused ones too), the largest plan count, so on
- * development the team's plan is the stop and never this cap: at 20 it refused a company or NEXT Pro team holding
- * 20 machines, most of them paused, below its plan's 100 or 50 (manaflow-ai/cmux#45885).
+ * Dev/test tenants off production have no machine-count cap either, the same as a production product tenant. The
+ * cap was 300 (NEXT Max's machines kept, #45892) so a leaked test loop stopped early, but it stopped the shared
+ * staging test team instead: drills and journeys failed `cloud.quota.vm_limit` at 300 of 300 while the leftovers
+ * waited for their reaper (2026-11-25). What
+ * stops a leak now is what reclaims it, not a count: every dev/test VM pauses after at most DEV_TEST_MAX_IDLE_SECONDS
+ * idle, the agent reaper (src/agents/reaper.ts, every 5 minutes) deletes expired and revoked agent keys' VMs,
+ * cmux-platform's test reaper (CLOUD_TEST_REAP, 6 h on development and staging) deletes test machines, the team's
+ * Cloud plan and spending cap (CLOUD_SPEND_CAP, development and staging) bound a team, and the cloud-journey sweep
+ * deletes its own leftovers before each run. A TENANT_VM_QUOTAS entry still holds one tenant to a number.
  */
-export const DEFAULT_DEV_TEST_MAX_VMS = 300;
+export const DEFAULT_DEV_TEST_MAX_VMS = NO_VM_COUNT_CAP;
 /**
  * A production tenant listed in DEV_TEST_TENANT_IDS (the smoke service) runs on the real account, so a leaked smoke
  * loop still stops at 20 there; only off production does a dev/test tenant get DEFAULT_DEV_TEST_MAX_VMS.
@@ -108,7 +114,32 @@ export const DEFAULT_DEV_TEST_MAX_VMS = 300;
 export const PRODUCTION_DEV_TEST_MAX_VMS = 20;
 /** Warm-start pools keep many snapshots per team; snapshots cost storage, not compute. */
 export const DEFAULT_MAX_SNAPSHOTS = 100;
-export const DEFAULT_RATE_PER_MINUTE: Readonly<Record<RateClass, number>> = { read: 600, write: 60, exec: 300, files: 300 };
+/**
+ * Off production a tenant has no snapshot-count cap, as DEFAULT_DEV_TEST_MAX_VMS has none for machines. The shared
+ * staging test team reached 100 of 100: every snapshot was named by a cmux-platform record (its hourly
+ * cloud.snapshot.census read listed 100, named 100, unnamed 0, 2026-12-01 06:08Z), so its unnamed-snapshot reaper had
+ * nothing to take, and every fork on staging answered 503 cloud.snapshot.failed from 03:09Z (cmux runs 46574298222,
+ * 46587870860). A person's deleted snapshot there is kept for its 7-day grace (cmux-platform SnapshotGrace.ts), so a
+ * drill's deletes hold slots for a week. What bounds a leak off production is what reclaims it: the platform's grace
+ * expiry, its snapshot reaper (CLOUD_SNAPSHOT_REAP) and the team's spending cap. Production keeps DEFAULT_MAX_SNAPSHOTS.
+ */
+export const DEFAULT_DEV_TEST_MAX_SNAPSHOTS = NO_VM_COUNT_CAP;
+/**
+ * `mesh` is its own bucket: mesh, device and ACL writes used to spend `write`, so a tenant's mesh churn (production ACL
+ * PUTs 429ed on the shared bucket 05:00-05:25Z and 06:25-06:39Z, 2026-11-29) could starve its own VM creates and pauses.
+ * `create` is its own bucket for the same reason (see RateClass).
+ */
+export const DEFAULT_RATE_PER_MINUTE: Readonly<Record<RateClass, number>> = { read: 600, write: 60, create: 60, exec: 300, files: 300, mesh: 60 };
+/**
+ * Off production every tenant is dev/test, and most of its traffic is one shared staging test team: every drill,
+ * journey and benchmark spends that one team's bucket. At 60 writes/min, when creates still shared the write bucket
+ * with pauses, resumes, deletes, resizes and mesh writes, a pause-resume drill starved a benchmark's creates: they
+ * failed `VM API: HTTP 429` QuotaExceeded (rate) 943 ms into the create, before any provider call (2026-11-29 06:26Z,
+ * cmuxterm-hq#40294), the same shape as the machine-count cap above (#56552). Creates now spend their own `create`
+ * budget. Ten times the default keeps a brake on a runaway loop. Production is unchanged, its listed smoke tenant
+ * included.
+ */
+export const DEV_TEST_RATE_PER_MINUTE: Readonly<Record<RateClass, number>> = { read: 6000, write: 600, create: 600, exec: 3000, files: 3000, mesh: 600 };
 /** Workers accept request bodies up to 100 MB on most plans; stay under it. */
 export const DEFAULT_MAX_UPLOAD_BYTES = 96 * 1024 * 1024;
 
@@ -132,8 +163,12 @@ export const makeTenantPolicy = (config: PolicyConfig): TenantPolicyService => {
         : listed.has(tenantId)
           ? PRODUCTION_DEV_TEST_MAX_VMS
           : DEFAULT_MAX_VMS),
-    maxSnapshots: () => config.maxSnapshots ?? DEFAULT_MAX_SNAPSHOTS,
-    rate: (rateClass) => ({ perMinute: config.ratePerMinute?.[rateClass] ?? DEFAULT_RATE_PER_MINUTE[rateClass] }),
+    maxSnapshots: () =>
+      config.maxSnapshots ?? (config.environment !== "production" ? DEFAULT_DEV_TEST_MAX_SNAPSHOTS : DEFAULT_MAX_SNAPSHOTS),
+    rate: (rateClass) => ({
+      perMinute: config.ratePerMinute?.[rateClass]
+        ?? (config.environment !== "production" ? DEV_TEST_RATE_PER_MINUTE[rateClass] : DEFAULT_RATE_PER_MINUTE[rateClass]),
+    }),
     maxUploadBytes: config.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES,
   };
 };

@@ -2,9 +2,6 @@
 //! type | payload`, where `length` counts the channel, type and payload
 //! bytes (5 + payload length).
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicI64, Ordering};
-
 use bytes::{Buf, BufMut, Bytes, BytesMut};
 use tokio_util::codec::{Decoder, Encoder};
 
@@ -40,56 +37,12 @@ pub struct Frame {
     pub channel: u32,
     pub kind: FrameType,
     pub payload: Bytes,
-    /// Set when the link's writer has handed this frame to its transport
-    /// (`ChannelSender::send_marked`); never on the wire.
-    pub flushed: Option<FlushMark>,
 }
 
 impl Frame {
     pub fn new(channel: u32, kind: FrameType, payload: impl Into<Bytes>) -> Self {
-        Self { channel, kind, payload: payload.into(), flushed: None }
+        Self { channel, kind, payload: payload.into() }
     }
-}
-
-/// When a frame's bytes were handed to the transport (the link writer's flush
-/// after it): wall clock, Unix epoch microseconds, 0 until then. Clones share
-/// it. Two marks are equal only when they are the same mark.
-#[derive(Clone, Default)]
-pub struct FlushMark(Arc<AtomicI64>);
-
-impl FlushMark {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Epoch microseconds of the flush, or `None` while the frame waits.
-    pub fn flushed_us(&self) -> Option<i64> {
-        Some(self.0.load(Ordering::Acquire)).filter(|us| *us > 0)
-    }
-
-    /// Marks the flush at `us` (epoch microseconds); the first one stays.
-    pub fn set(&self, us: i64) {
-        let _ = self.0.compare_exchange(0, us.max(1), Ordering::AcqRel, Ordering::Acquire);
-    }
-}
-
-impl PartialEq for FlushMark {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl Eq for FlushMark {}
-
-impl std::fmt::Debug for FlushMark {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "FlushMark({:?})", self.flushed_us())
-    }
-}
-
-/// The wall clock in Unix epoch microseconds.
-pub fn epoch_us() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros() as i64)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -131,7 +84,22 @@ impl Decoder for FrameCodec {
         let raw_type = src.get_u8();
         let kind = FrameType::from_u8(raw_type).ok_or(FrameError::UnknownType(raw_type))?;
         let payload = src.split_to(length - 5).freeze();
-        Ok(Some(Frame { channel, kind, payload, flushed: None }))
+        Ok(Some(Frame { channel, kind, payload }))
+    }
+
+    /// The stream ended. With part of a frame read, the peer (or the tunnel under it) closed
+    /// the stream while a frame was on its way: a link that ended, not bytes that could not be
+    /// framed. The codec's default named it "bytes remaining on stream", which read in a phone's
+    /// log as a framing fault (2026-12-09) when it was the Mac closing a link mid-write.
+    fn decode_eof(&mut self, src: &mut BytesMut) -> Result<Option<Frame>, FrameError> {
+        match self.decode(src)? {
+            Some(frame) => Ok(Some(frame)),
+            None if src.is_empty() => Ok(None),
+            None => Err(FrameError::Io(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                format!("the stream closed inside a frame ({} of its bytes read)", src.len()),
+            ))),
+        }
     }
 }
 
@@ -154,6 +122,21 @@ impl Encoder<Frame> for FrameCodec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A stream that ends inside a frame is a closed link, said so; one that ends between two
+    /// frames ends cleanly.
+    #[test]
+    fn a_stream_that_ends_inside_a_frame_says_the_stream_closed() {
+        let mut codec = FrameCodec;
+        let mut buffer = BytesMut::new();
+        codec.encode(Frame::new(7, FrameType::Data, Bytes::from_static(b"hello")), &mut buffer).unwrap();
+        let mut whole = buffer.clone();
+        assert!(codec.decode_eof(&mut whole).unwrap().is_some());
+        assert!(codec.decode_eof(&mut whole).unwrap().is_none());
+        let mut partial = buffer.split_to(6);
+        let error = codec.decode_eof(&mut partial).unwrap_err().to_string();
+        assert!(error.contains("the stream closed inside a frame (6 of its bytes read)"), "{error}");
+    }
 
     #[test]
     fn round_trip_and_partial_input() {

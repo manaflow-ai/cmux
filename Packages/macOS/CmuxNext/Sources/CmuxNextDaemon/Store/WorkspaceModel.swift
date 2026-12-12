@@ -69,6 +69,9 @@ public final class WorkspaceModel: Identifiable {
     @ObservationIgnored var tookOverStandIn: (pane: PaneID, firstTab: SurfaceID?)?
     /// Listed in the sidebar's Pinned section (`workspace-pin-v1`).
     public internal(set) var pinned: Bool
+    /// The daemon's copy of Keep Workspace Awake (`workspace-keep-awake-v1`), which its freeing timer honors;
+    /// the app's own set is `WorkspaceKeepAwakeStore`, mirrored here by `WorkspaceKeepAwakeFlags`.
+    public internal(set) var keepAwake = false
     /// Marked unread by hand (`notification-mark-unread-v1`), apart from
     /// notification markers; cleared when the workspace is used.
     public internal(set) var markedUnread: Bool { didSet { noteUnreadChange() } }
@@ -121,6 +124,14 @@ public final class WorkspaceModel: Identifiable {
         return !number.isEmpty && number.allSatisfy(\.isASCII) && number.allSatisfy(\.isNumber)
     }
 
+    /// Whether the sidebar row draws an unread mark (cmux-layout-reducer `sidebar_face.rs` `unread`): an unread
+    /// tab, marked unread by hand, or a tab marked unread or asking for the person. The workspace row menu and
+    /// Toggle Unread (Option-Command-U) offer Mark as Read by it, else Mark as Unread (#44931).
+    /// Kept counts, never a walk of its tabs: Jump to Latest Unread reads it of every workspace.
+    public var showsUnreadDot: Bool {
+        unreadCount > 0 || markedUnread || mirroredFlaggedTabs > 0
+    }
+
     /// Tabs with an unread marker, counted from the mirrored tabs, which
     /// every tab delta (an acknowledgement included) keeps current. The
     /// daemon rollup arrives only with workspace snapshots, so it goes stale
@@ -134,6 +145,8 @@ public final class WorkspaceModel: Identifiable {
 
     /// Unread tabs in the mirrored screens, assigned only when the count changes.
     public private(set) var mirroredUnreadTabs = 0
+    /// Tabs in the mirrored screens marked unread or asked about by an agent, assigned only when the count changes.
+    public private(set) var mirroredFlaggedTabs = 0
     /// Its screens' unread count (``UnreadTally``), kept by ``recountUnread()``.
     @ObservationIgnored private(set) var unread = UnreadTally()
     /// The store that sums this workspace.
@@ -160,19 +173,21 @@ public final class WorkspaceModel: Identifiable {
         if tally != unread {
             unread = tally
             if mirroredUnreadTabs != tally.tabs { mirroredUnreadTabs = tally.tabs }
+            if mirroredFlaggedTabs != tally.flagged { mirroredFlaggedTabs = tally.flagged }
         }
         noteUnreadChange()
     }
 
-    /// The contribution the store last summed.
-    @ObservationIgnored private var summedContribution = UnreadTotals()
+    /// The contribution the store last summed (``DaemonStore/adoptUnread(from:)`` sets it when the workspace joins).
+    @ObservationIgnored var summedContribution = UnreadTotals()
 
-    /// Tells the store when what this workspace adds changed.
+    /// Tells the store when what this workspace adds changed: the store adds the difference, O(1).
     private func noteUnreadChange() {
         let contribution = unreadContribution
         guard contribution != summedContribution else { return }
+        let old = summedContribution
         summedContribution = contribution
-        unreadStore?.recountUnread()
+        unreadStore?.unreadContributionChanged(from: old, to: contribution)
     }
 
     init(_ s: WorkspaceSnapshot) {
@@ -190,6 +205,7 @@ public final class WorkspaceModel: Identifiable {
         icon = s.icon
         title = s.title
         pinned = s.pinned
+        keepAwake = s.keepAwake
         markedUnread = s.markedUnread
         kind = s.kind
         app = s.app
@@ -214,6 +230,7 @@ public final class WorkspaceModel: Identifiable {
         if icon != s.icon { icon = s.icon }
         if title != s.title { title = s.title }
         if pinned != s.pinned { pinned = s.pinned }
+        if keepAwake != s.keepAwake { keepAwake = s.keepAwake }
         if markedUnread != s.markedUnread { markedUnread = s.markedUnread }
         if kind != s.kind { kind = s.kind }
         if app != s.app { app = s.app }

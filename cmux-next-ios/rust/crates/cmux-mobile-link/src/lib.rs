@@ -5,31 +5,33 @@
 //! - [`signaling`]: the backend signaling WebSocket client.
 //! - [`api`]: the backend HTTP API.
 //! - [`build_space`]: a dev build's `x-cmux-build-space` header.
+//! - [`egress`]: how the link's own TCP connections leave this device: the
+//!   system's proxy (PAC included) and the OS trust store.
 //! - [`dial`]: the WebRTC and WireGuard dialers behind one [`dial::Dialer`]
 //!   trait, selected by [`TransportKind`].
 //! - [`hybrid`]: the phone's WebRTC media session beside a WireGuard link.
+//! - [`stream_deflate`]: one deflate stream over a channel's messages (a terminal's output).
 //! - [`keepalive`]: the phone's one keepalive clock (Align Keepalives).
 //! - [`link_stat`]: the phone's path report (`link_stat` on the signaling socket).
-//! - [`path_report`]: one log line per path change and per 10 s (path, srtt).
-//! - [`names`]: the link's capability names, declared once (PROTOCOL.md "Capabilities").
-//! - [`reconnect`]: the reconnect decision as one pure step (a port of `LinkMachine.swift`).
+//! - [`link_proof`]: what a transport change should move, measured on the link for the app's
+//!   latency records and the person's report.
 
 pub mod api;
 pub mod build_space;
 pub mod class_queue;
 pub mod dial;
+pub mod egress;
 pub mod frame;
 pub mod hybrid;
 pub mod keepalive;
 pub mod link;
+pub mod link_proof;
+pub mod link_report;
 pub mod link_stat;
-mod liveness;
 pub mod media;
-pub mod names;
-pub mod path_report;
-pub mod reconnect;
 mod send_queue;
 pub mod signaling;
+pub mod stream_deflate;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod timing;
@@ -37,8 +39,7 @@ pub mod timing;
 pub use build_space::BuildSpace;
 pub use dial::{Connected, DialError, DialOptions, LinkPath, TransportKind, UltraSetting};
 pub use link::{
-    Channel, ChannelEvent, CloseInfo, IncomingChannel, KEEPALIVE_TIMEOUT, Lane, LaneState, Link, LinkConfig,
-    LinkError, Role,
+    Channel, ChannelEvent, CloseInfo, IncomingChannel, Lane, LaneState, Link, LinkConfig, LinkError, Role,
 };
 pub use signaling::SignalingClient;
 pub use timing::Timeline;

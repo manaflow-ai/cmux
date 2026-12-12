@@ -31,7 +31,8 @@ Home, launch reopens where you were) and their reasons: cmuxterm-hq `decisions/j
 
 ## Check a change in five minutes (from a Linux lane VM)
 
-Push first: the fleet builds the pushed SHA. "here" is the lane VM. Running the app needs a Mac.
+Push first: the fleet builds the pushed SHA. "here" is the lane VM. Running the app needs a Mac; a web or daemon
+change needs no app build there (`cmux app try .`, or `cmux-ci hot-verify N --look` from here).
 
 | What | Command | Where |
 |---|---|---|
@@ -41,15 +42,19 @@ Push first: the fleet builds the pushed SHA. "here" is the lane VM. Running the 
 | Package lists and imports; namespaces | `python3 scripts/cmux-next/check-package-dependency-lists.py`; `./scripts/lint-ios-package-conventions.sh` | here, 10 s; 50 s |
 | New files in their language | `git diff -z --name-status -M origin/feat-cmux-next... > /tmp/f; python3 scripts/ci/language_boundaries.py --files /tmp/f --format git-z` | here |
 | Xcode project, lockfiles | `bash scripts/check-pbxproj.sh`, `python3 scripts/check-package-resolved-policy.py` | here |
+| A UI change, pictured light and dark (tiny build: one UI shell host, not the app) | `cmux-ci run --class light --display --script scripts/ci/ui-shell-shoot.sh --ref SHA --arg=--scene --arg=tabs --arg=--appearance --arg=light,dark --artifact Prototypes/UiLayerHost/.build/ui-shell-shoot.tar` | fleet, light class, paired with the app on one host (hq `docs/rfd/drafts/swift-ui-shells.md`): shell cold build median 182.4 s (p90 209.9 s, n=5), one-file edit rebuild median 14.0 s (p90 23.3 s, n=8), plus about 1.2 s to shoot and the light-class queue; the app is 454.4 s cold (p90 572.2 s, n=6) and 52.4 s per one-file edit (p90 72.8 s, n=10) |
+| UI shell scenes match the preview tables; every host in CI | `python3 scripts/cmux-next/check-ui-shell-scenes.py` (`--json` lists scenes) | here, 1 s |
 
 On a Mac, Swift that only changes function bodies goes into a running app with no build: `cmux live start --swift`.
+For a UI change, prefer: hot-swap (`cmux live start --swift`, web hot reload) > the tiny UI shell build above > a
+full app build. A scene no host draws yet: add a `UiShellScene` to a `Prototypes/UiLayerHost` host.
 
 ## Targeted tests
 
 One suite or test, on a fleet Mac: `cmux-ci run --class light --script scripts/ci/package-test-lane.sh --ref SHA
 --arg=suite --arg=Packages/macOS/CmuxNext --arg=CmuxNextSettingsTests` (filter `TARGET`, `TARGET.Suite` or
 `TARGET/test`; a comma list runs after one build). `cmux-ci test` runs Linux, only for the packages in
-`scripts/ci/swift-linux-packages.txt`. The whole `cmux-next swift test` job took 28 min ([timing](../../docs/ci/cmux-next-swift-test-timing.md)).
+`scripts/ci/swift-linux-packages.txt`. The whole `cmux-next swift test` job took 28 min.
 
 ## What CI gates a Mac Swift PR
 

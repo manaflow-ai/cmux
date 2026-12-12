@@ -27,6 +27,15 @@ struct LiquidGlassSettingTests {
         #expect(snapshot.diagnostics.contains { $0.path == "appearance.liquidGlass" }, "\(snapshot.diagnostics)")
     }
 
+    /// While the Transparency row is hidden (#76331), a saved `true` still draws Solid, and the
+    /// saved value stays so it applies again when the row comes back.
+    @Test func aSavedGlassDrawsSolidWhileTheRowIsHidden() {
+        let snapshot = Self.parse(.bool(true))
+        #expect(snapshot.liquidGlass, "the saved value is kept")
+        #expect(LiquidGlassSetting.effective(in: snapshot) == !LiquidGlassSetting.isHidden)
+        #expect(LiquidGlassSetting.effective(in: Self.parse(.bool(false))) == false)
+    }
+
     @Test func itIsOneToggleInAppearance() throws {
         let descriptor = try #require(SettingsSchema.all.first { $0.path == LiquidGlassSetting.configPath })
         #expect(descriptor.section == .appearance)

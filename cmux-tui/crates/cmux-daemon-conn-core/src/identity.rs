@@ -17,6 +17,10 @@ pub struct Identity {
     pub build_commit: Option<String>,
     #[serde(rename = "protocol")]
     pub protocol: i64,
+    /// The oldest app protocol the daemon still serves; absent on daemons
+    /// that predate the field (they serve only their own `protocol`'s window).
+    #[serde(default)]
+    pub min_protocol: Option<i64>,
     #[serde(default)]
     pub capabilities: Vec<String>,
     #[serde(default)]

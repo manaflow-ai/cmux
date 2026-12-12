@@ -12,11 +12,16 @@ extension AppServices: ChiefComputerHost {
     var defaultChiefConversation: String? { home.defaultChiefConversation }
     var cloudPlanID: String? { machines.cloudLimits?.planId }
     var cloudMachinesListed: Bool { machines.cloudLimits != nil }
-    func cloudMachineRecord(_ id: String) -> CloudMachine? { machines.session(id)?.machine }
+    var cloudPlanError: String? { machines.cloudLimits == nil ? cloud.planReadError : nil }
+    func retryCloudPlan() { Task { await cloud.readPlan() } }
+    var cloudMachineRecords: [(id: String, machine: CloudMachine)] { [] }
+    func cloudMachineRecord(_ id: String) -> CloudMachine? { nil }
     var computerControl: ChiefComputerControlStore { cloud.computerControl }
-    var cloudMachineAPI: CloudAPIClient { cloud.machineAPI }
+    var cloudMachineAPI: CloudDaemon { cloud.machineAPI }
     var chiefBrainRoute: HomeChiefHostedEngine.Send { home.hostedChief.brainRoute }
-    func createCloudMachine(name: String?) async throws -> String { try await cloud.createMachine(name: name, startedByPerson: true).machineID }
+    func chiefComputerLiveFeed(machine: String, name: String, agentActs: @escaping () -> Bool) -> (any HomeChiefComputerLiveFeed)? { nil }
+    func openChiefComputerDesktop(machine: String) {}
+    func createCloudMachine(name: String?) async throws -> String { throw CancellationError() }
     func showChiefSettings() { try? settingsWindow.show(section: nil, focus: true, route: "#/settings/chief") }
     func upgradeToPaidPlan() async { await paidPlanUpgrade().start(plan: "pro", source: .cloudRefusal, fallback: nil) }
     func moveDefaultChiefToCloud() { _ = registry.perform(ChiefMoveHandlers.actionID, invocation: ActionInvocation(arguments: ["target": .string(ChiefMoveTargets.cloudID)], origin: .user)) }

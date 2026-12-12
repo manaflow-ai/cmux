@@ -43,9 +43,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if os.path.exists(control):
                         os.unlink(control)
                         self.send_response(code); self.end_headers(); return
+            # A dropped connection, before or after the bucket kept the upload: curl reports HTTP 000.
+            drop = None
+            if "/objects/" in target:
+                for marker in ("drop-archive", "keep-then-drop-archive"):
+                    control = os.path.join(store, marker)
+                    if os.path.exists(control):
+                        os.unlink(control)
+                        drop = marker
+                        break
+            if drop == "drop-archive":
+                self.close_connection = True; return
             os.makedirs(os.path.dirname(target), exist_ok=True)
             with open(target, "wb") as out: out.write(body)
             metadata[target] = self.headers.get("x-amz-meta-generation", "0")
+            if drop:
+                self.close_connection = True; return
             self.send_response(200); self.end_headers()
     def serve(self, with_body):
         if not os.path.isfile(self.target()):
@@ -56,6 +69,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("ETag", '"' + hashlib.md5(data).hexdigest() + '"')
         self.send_header("x-amz-meta-generation", metadata.get(self.target(), "0"))
         self.end_headers()
+        # A download that stalls once mid-body (the bucket or the path to it going quiet) holds the socket open.
+        control = os.path.join(store, "stall-archive")
+        if with_body and "/objects/" in self.target() and os.path.exists(control):
+            os.unlink(control)
+            self.wfile.write(data[:len(data) // 2]); self.wfile.flush()
+            threading.Event().wait(30)
+            return
         if with_body: self.wfile.write(data)
     def do_GET(self): self.serve(True)
     def do_HEAD(self): self.serve(False)
@@ -75,6 +95,117 @@ NS="$WORK/store/bucket/v1/TestOS-TestArch"
 
 fail() { echo "FAIL: $1"; exit 1; }
 output_of() { GITHUB_OUTPUT="$WORK/out" bash "$SCRIPT" "$@" >"$WORK/log" 2>&1; local rc=$?; cat "$WORK/out" 2>/dev/null; : > "$WORK/out"; return $rc; }
+
+# Exercise the real multipart part function with a local transport stub. A
+# multi-part archive is large enough to trigger SIGPIPE in the old tail | head
+# pipeline; a shortened archive must never upload an incomplete range.
+(
+  set -euo pipefail
+  sed -n '/^upload_part() {/,/^# Prints the HTTP status:/p' "$SCRIPT" > "$WORK/upload_part.sh"
+  source "$WORK/upload_part.sh"
+  part_work="$WORK/multipart-ranges"
+  mkdir -p "$part_work"
+  part_bytes=5242880
+  request() {
+    [[ "$1" == --dump-header && "$3" == -T ]]
+    cp "$4" "$4.uploaded"
+    printf 'etag: "test"\n' > "$2"
+    printf '200'
+  }
+  header() { printf '"test"'; }
+  python3 - "$part_work" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+parts = [bytes([i]) * n for i, n in enumerate((5242880, 5242880, 5242880, 2097152), 1)]
+(p / "archive").write_bytes(b"".join(parts))
+for i, part in enumerate(parts, 1):
+    (p / f"expected.{i}").write_bytes(part)
+PY
+  size=$(wc -c < "$part_work/archive" | tr -d ' ')
+  for n in 1 2 3 4; do
+    upload_part "$part_work/archive" https://example.invalid q "$part_work" "$n" "$(((n - 1) * part_bytes))" "$size" &
+  done
+  wait
+  for n in 1 2 3 4; do
+    cmp "$part_work/part.$n.uploaded" "$part_work/expected.$n"
+    [[ "$(cat "$part_work/part.$n.result")" == '200 "test"' ]]
+    [[ ! -e "$part_work/part.$n" ]]
+  done
+  rm -f "$part_work/part.4.uploaded" "$part_work/part.4.result"
+  python3 - "$part_work/archive" <<'PY'
+import os, sys
+os.truncate(sys.argv[1], 16 * 1024 * 1024)
+PY
+  upload_part "$part_work/archive" https://example.invalid q "$part_work" 4 "$((3 * part_bytes))" "$size"
+  [[ "$(cat "$part_work/part.4.result")" == 000 && ! -e "$part_work/part.4.uploaded" && ! -e "$part_work/part.4" ]]
+)
+echo "PASS: multipart ranges are exact under pipefail; short input never reaches transport"
+
+# A failed batch must stop the upload before scheduling any later batch.
+# Exercise the real coordinator with a deterministic transport/worker stub.
+(
+  set -euo pipefail
+  sed -n '/^multipart_upload() {/,/^publish_pointer() {/p' "$SCRIPT" | sed '$d' > "$WORK/multipart_upload.sh"
+  source "$WORK/multipart_upload.sh"
+  part_bytes=5
+  part_jobs=2
+  printf 'abcdefghijklmnopqrstuvwxyz' > "$WORK/multipart-batches"
+  request_to() {
+    local dest="$1"
+    case "$dest" in
+      */create.xml) printf '<UploadId>fixture</UploadId>\n' > "$dest"; printf 200 ;;
+      */completed.xml) printf 'complete\n' >> "$case_work/operations"; printf '<CompleteMultipartUploadResult/>' > "$dest"; printf 200 ;;
+      *) return 1 ;;
+    esac
+  }
+  request() {
+    [[ "$1 $2" == "-X DELETE" ]] || return 1
+    printf 'abort\n' >> "$case_work/operations"
+  }
+  upload_part() {
+    local work="$4" n="$5"
+    touch "$work/launched.$n"
+    if [[ "$n" == "$failed_part" ]]; then
+      case "$failure" in
+        http) printf '403\n' > "$work/part.$n.result" ;;
+        missing) return 0 ;;
+        etag) printf '200 \n' > "$work/part.$n.result" ;;
+      esac
+    else
+      printf '200 "part-%s"\n' "$n" > "$work/part.$n.result"
+    fi
+  }
+  for scenario in first missing etag later success; do
+    case_work="$WORK/batch-$scenario"
+    mkdir -p "$case_work"
+    : > "$case_work/operations"
+    case "$scenario" in
+      first) failed_part=1; failure=http; expected=403; launched=2 ;;
+      missing) failed_part=2; failure=missing; expected=000; launched=2 ;;
+      etag) failed_part=1; failure=etag; expected=000; launched=2 ;;
+      later) failed_part=3; failure=http; expected=403; launched=4 ;;
+      success) failed_part=0; failure=none; expected=200; launched=6 ;;
+    esac
+    result="$(multipart_upload "$WORK/multipart-batches" https://example.invalid 1 "$case_work")"
+    [[ "$result" == "$expected" ]] || fail "$scenario: unexpected multipart status $result"
+    count="$(find "$case_work" -name 'launched.*' | wc -l | tr -d ' ')"
+    [[ "$count" == "$launched" ]] || fail "$scenario: launched $count parts, wanted $launched"
+    if [[ "$scenario" == success ]]; then
+      [[ "$(cat "$case_work/operations")" == complete ]] || fail "successful batch did not complete exactly once"
+      python3 - "$case_work/complete.xml" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+parts = ET.parse(sys.argv[1]).getroot()
+assert [(int(p.findtext("PartNumber")), p.findtext("ETag")) for p in parts] == [
+    (n, f'"part-{n}"') for n in range(1, 7)
+]
+PY
+    else
+      [[ "$(cat "$case_work/operations")" == abort ]] || fail "$scenario: upload not aborted exactly once"
+    fi
+  done
+)
+echo "PASS: multipart stops after a failed batch and only completes verified receipts"
 
 mkdir -p "$WORK/src/nested"
 echo alpha > "$WORK/src/a.txt"
@@ -119,6 +250,18 @@ grep -q '^cache-matched-key=family-tool-one$' <<<"$out" || fail "a prefix match 
 diff -r "$WORK/src" "$WORK/dst" >/dev/null || fail "prefix-restored contents differ"
 echo "PASS: a prefix restores the newest key without claiming an exact hit"
 
+# Workflows pass a home-relative path (`path: ~/.bun/install/cache`) that no
+# shell expanded: the save must read, and the restore write, the real directory.
+mkdir -p "$WORK/home/.cache/tool"
+echo tilde > "$WORK/home/.cache/tool/t.txt"
+HOME="$WORK/home" output_of save "~/.cache/tool" tilde-tool-one >/dev/null
+ls "$NS/objects/" | grep -q '^tilde-tool-one\.tar\.' || fail "a ~/ path must save its directory, log: $(cat "$WORK/log")"
+rm -rf "$WORK/home/.cache/tool"
+out="$(cd "$WORK" && HOME="$WORK/home" output_of restore "~/.cache/tool" tilde-tool-one)"
+grep -q '^cache-hit=true$' <<<"$out" || fail "a ~/ path must restore, got: $out"
+[[ -f "$WORK/home/.cache/tool/t.txt" && ! -e "$WORK/~" ]] || fail "a ~/ restore must land under HOME, not ./~"
+echo "PASS: a ~/ path saves and restores the home directory"
+
 # Extra tar padding must be consumed so a successful extraction cannot send
 # SIGPIPE to the decompressor under pipefail (notably with macOS bsdtar).
 if command -v zstd >/dev/null 2>&1; then
@@ -130,6 +273,38 @@ if command -v zstd >/dev/null 2>&1; then
   diff -r "$WORK/src" "$WORK/dst" >/dev/null || fail "padded archive contents differ"
   echo "PASS: padded archives restore without decompressor SIGPIPE"
 fi
+
+# A stalled download is cut after R2_CACHE_STALL_S quiet seconds and retried, well inside the caller's bound.
+head -c 2000000 /dev/urandom > "$WORK/src/big.bin"
+output_of save "$WORK/src" stall-one >/dev/null
+rm -f "$WORK/src/big.bin"
+rm -rf "$WORK/dst"
+: > "$WORK/store/stall-archive"
+started=$SECONDS
+out="$(R2_CACHE_STALL_S=2 output_of restore "$WORK/dst" stall-one)"
+elapsed=$((SECONDS - started))
+grep -q '^cache-hit=true$' <<<"$out" || fail "a download that stalled once must restore on its retry, got: $out, log: $(cat "$WORK/log")"
+[[ -f "$WORK/dst/big.bin" ]] || fail "the retried restore must hold the whole archive"
+((elapsed < 20)) || fail "a stall must be cut in seconds, not waited out (${elapsed} s)"
+[[ ! -e "$WORK/store/stall-archive" ]] || fail "the stall was never served"
+rm -rf "$WORK/dst"
+echo "PASS: a stalled download is cut and retried (${elapsed} s)"
+
+# A bounded consumer can move on to a clean build when the cache backend stalls.
+mkdir -p "$WORK/dst" "$WORK/bounded-tmp"
+echo keep > "$WORK/dst/sentinel"
+: > "$WORK/store/stall-archive"
+started=$SECONDS
+out="$(CI_CACHE_R2_RESTORE_FETCH_TIMEOUT_SECONDS=6 TMPDIR="$WORK/bounded-tmp" output_of restore "$WORK/dst" stall-one stall-)"
+elapsed=$((SECONDS - started))
+[[ "$out" == "cache-hit=false" ]] || fail "an expired fetch budget must report a miss, got: $out"
+grep -q 'restore fetch budget of 6s exhausted' "$WORK/log" || fail "an expired budget must explain the miss"
+[[ ! -e "$WORK/store/stall-archive" ]] || fail "the bounded stall was never served"
+[[ "$(cat "$WORK/dst/sentinel")" == keep && ! -e "$WORK/dst/big.bin" ]] || fail "an expired budget changed the target"
+[[ -z "$(ls -A "$WORK/bounded-tmp")" ]] || fail "an expired budget left temporary downloads"
+((elapsed < 20)) || fail "the budget must cover the direct transfer and prefix fallback (${elapsed} s)"
+rm -rf "$WORK/dst"
+echo "PASS: the fetch deadline preserves the target and cleans up a partial download (${elapsed} s)"
 
 before="$(ls -l "$NS/objects/")"
 output_of save "$WORK/src" family-tool-one >/dev/null
@@ -170,6 +345,19 @@ touch "$WORK/store/race-pointer"
 output_of save "$WORK/src" race-one >/dev/null
 [[ "$(cat "$NS/latest/race-")" == "race-one" ]] || fail "a conditional write conflict must retry"
 echo "PASS: conditional pointer conflicts retry"
+
+# A dropped archive upload (HTTP 000) is sent again, and one the bucket kept before the drop
+# reads back as saved: job 140187794318's 1483 MB save got 000 and published nothing.
+touch "$WORK/store/drop-archive"
+output_of save "$WORK/src" dropped-once >/dev/null
+grep -q 'attempt 1 got HTTP 000; retrying' "$WORK/log" || fail "a dropped upload must be retried: $(cat "$WORK/log")"
+grep -q 'r2-cache: saved dropped-once' "$WORK/log" || fail "a retried upload must publish: $(cat "$WORK/log")"
+[[ "$(cat "$NS/latest/dropped-")" == "dropped-once" ]] || fail "a retried upload must write its pointers"
+touch "$WORK/store/keep-then-drop-archive"
+output_of save "$WORK/src" kept-dropped >/dev/null
+grep -q 'r2-cache: saved kept-dropped' "$WORK/log" || fail "an upload kept before the drop must publish: $(cat "$WORK/log")"
+[[ "$(cat "$NS/latest/kept-")" == "kept-dropped" ]] || fail "an upload kept before the drop must write its pointers"
+echo "PASS: a dropped archive upload is retried and published"
 
 echo "other-thing" > "$NS/latest/family-tool-"
 rm -rf "$WORK/dst"
@@ -266,7 +454,28 @@ kill "$LAN_PID" 2>/dev/null || true; wait "$LAN_PID" 2>/dev/null || true
 rm -rf "$lan_dir"; unset CMUX_LAN_CACHE_SOCKET
 echo "PASS: archives come from the LAN cache host first and fall back to the bucket"
 
+CI_CACHE_R2_SAVE_HEADROOM_KIB=$((1 << 40)) output_of save "$WORK/src" no-room-one >/dev/null \
+  || fail "a save without disk room must not fail the job"
+ls "$NS/objects/" | grep -q '^no-room-one' && fail "a save without disk room must upload nothing"
+grep -q '::warning::r2-cache: no-room-one not saved' "$WORK/log" || fail "a save without disk room must warn, log: $(cat "$WORK/log")"
+ls "$NS/latest/" | grep -q '^no-room-' && fail "a skipped save must publish no pointer"
+echo "PASS: a save whose disk lacks room for its archive warns and uploads nothing"
+
 unset AWS_SECRET_ACCESS_KEY
 output_of save "$WORK/src" family-tool-four >/dev/null || fail "a save without credentials must not fail the job"
 ls "$NS/objects/" | grep -q '^family-tool-four' && fail "a save without credentials must upload nothing"
 echo "PASS: a save without credentials warns and uploads nothing"
+
+# A required save (the base's test log pull requests compare against) that writes nothing fails its
+# step: from #57363 to #57975 that save had no credentials, went green, and starved every pull request.
+CACHE_REQUIRED=true output_of save "$WORK/src" family-tool-five >/dev/null && fail "a required save without credentials must fail"
+grep -q '::error::r2-cache: AWS_SECRET_ACCESS_KEY is not set' "$WORK/log" || fail "a required save must say what it lacked, log: $(cat "$WORK/log")"
+echo "PASS: a required save without credentials fails"
+export AWS_SECRET_ACCESS_KEY="test-secret"
+CACHE_REQUIRED=true output_of save "$WORK/missing-dir" family-tool-six >/dev/null && fail "a required save of no directory must fail"
+CACHE_REQUIRED=true output_of save "$WORK/src" required-one >/dev/null || fail "a required save that wrote must pass, log: $(cat "$WORK/log")"
+[[ "$(cat "$NS/latest/required-")" == "required-one" ]] || fail "a required save must publish its pointers"
+touch "$WORK/store/fail-pointer"
+CACHE_REQUIRED=true output_of save "$WORK/src" required-two >/dev/null && fail "a required save whose pointer failed must fail: a prefix reader cannot find it"
+rm -f "$WORK/store/fail-pointer"
+echo "PASS: a required save fails when it saved nothing a reader finds, and passes when it did"

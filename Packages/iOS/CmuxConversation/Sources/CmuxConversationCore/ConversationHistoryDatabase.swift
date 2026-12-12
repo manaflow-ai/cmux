@@ -111,6 +111,12 @@ final class ConversationHistoryDatabase {
                      [.text(conversation), .integer(Int64(beforeSeq)), .integer(Int64(limit))]).reversed()
     }
 
+    /// Up to `limit` messages newer than `afterSeq`, oldest first.
+    func newer(_ conversation: String, afterSeq: Int, limit: Int) throws -> [ConversationMessage] {
+        try messages("SELECT body FROM messages WHERE conversation = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
+                     [.text(conversation), .integer(Int64(afterSeq)), .integer(Int64(limit))])
+    }
+
     func count(_ conversation: String) throws -> Int {
         try queryInt("SELECT COUNT(*) FROM messages WHERE conversation = ?", [.text(conversation)]) ?? 0
     }
@@ -260,10 +266,14 @@ final class ConversationHistoryDatabase {
         try exec("PRAGMA incremental_vacuum")
     }
 
-    /// What is stored of a message: no image bytes picked on the phone (the server has them).
+    /// What is stored of a message: no image bytes picked on the phone and no video poster (the
+    /// server has them; a poster is read again with the page).
     static func stored(_ message: ConversationMessage) -> ConversationMessage {
         var message = message
-        for index in message.attachments.indices { message.attachments[index].localData = nil }
+        for index in message.attachments.indices {
+            message.attachments[index].localData = nil
+            message.attachments[index].video?.poster = nil
+        }
         return message
     }
 

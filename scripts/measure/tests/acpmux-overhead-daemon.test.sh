@@ -11,7 +11,7 @@ ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 GIT=$(command -v git)
 mkdir -p "$TMP/bin" "$TMP/repo/scripts/measure" "$TMP/repo/cmux-tui"
-cp "$ROOT/scripts/measure/acpmux-overhead.sh" "$TMP/repo/scripts/measure/"
+cp "$ROOT/scripts/measure/acpmux-overhead.sh" "$ROOT/scripts/measure/remove-scratch.sh" "$TMP/repo/scripts/measure/"
 echo '[workspace]' > "$TMP/repo/cmux-tui/Cargo.toml"  # the before worktree needs the directory
 for tool in scutil sw_vers; do printf '#!/bin/bash\necho stub\n' > "$TMP/bin/$tool"; done
 printf '#!/bin/bash\ncase "$2" in hw.ncpu) echo 8 ;; *) echo stub ;; esac\n' > "$TMP/bin/sysctl"
@@ -65,42 +65,42 @@ WORK="$TMP/repo/.build/acpmux-overhead"
 # 1. The before side does not build: its error and exit show, and the run is not a passing comparison.
 run STUB_BEFORE=broken -- "before=$BEFORE"
 [[ "$code" -ne 0 ]] || fail "a before side that did not build passed (exit 0): $out"
-grep -q '^ACPMUX-PERF-STATUS before exit=101' <<<"$out" || fail "no exit status for the before side: $out"
-grep -q "no test target named .perf_ops." <<<"$out" || fail "the before side's error is not in the step log: $out"
-grep -q '^ACPMUX-PERF after light\._acpmux/status ' <<<"$out" || fail "the after rows are missing: $out"
+grep -q '^ACPMUX-PERF-STATUS before exit=101' < <(printf '%s\n' "$out") || fail "no exit status for the before side: $out"
+grep -q "no test target named .perf_ops." < <(printf '%s\n' "$out") || fail "the before side's error is not in the step log: $out"
+grep -q '^ACPMUX-PERF after light\._acpmux/status ' < <(printf '%s\n' "$out") || fail "the after rows are missing: $out"
 grep -q 'Compiling acpmux v0.1.0 (before)' "$WORK/perf-before.log" || fail "no full cargo log for the before side"
 grep -q 'Compiling acpmux v0.1.0 (after)' "$WORK/perf-after.log" || fail "no full cargo log for the after side"
 
 # 2. Known over-budget rows (ACPMUX-PERF-OPEN) keep their line and get the side's label.
-grep -q '^ACPMUX-PERF-OPEN after stress\._acpmux/attach ' <<<"$out" || fail "the ACPMUX-PERF-OPEN row was dropped: $out"
-grep -q '^ACPMUX-PERF-STATUS after exit=0' <<<"$out" || fail "no exit status for the after side: $out"
+grep -q '^ACPMUX-PERF-OPEN after stress\._acpmux/attach ' < <(printf '%s\n' "$out") || fail "the ACPMUX-PERF-OPEN row was dropped: $out"
+grep -q '^ACPMUX-PERF-STATUS after exit=0' < <(printf '%s\n' "$out") || fail "no exit status for the after side: $out"
 
 # 3. A before side that ran and missed a budget is a comparison (what a fix is measured against): exit 0.
 run STUB_BEFORE=over -- "before=$BEFORE"
 [[ "$code" -eq 0 ]] || fail "a before side over its budgets failed the run (exit $code): $out"
-grep -q '^ACPMUX-PERF before light\._acpmux/status ' <<<"$out" || fail "the before rows are missing: $out"
-grep -q '^ACPMUX-PERF-STATUS before exit=101' <<<"$out" || fail "no exit status for the over-budget before side: $out"
+grep -q '^ACPMUX-PERF before light\._acpmux/status ' < <(printf '%s\n' "$out") || fail "the before rows are missing: $out"
+grep -q '^ACPMUX-PERF-STATUS before exit=101' < <(printf '%s\n' "$out") || fail "no exit status for the over-budget before side: $out"
 
 # 4. The after side that does not build fails the run and says why.
 run STUB_AFTER=broken --
 [[ "$code" -eq 1 ]] || fail "an after side that did not build exited $code: $out"
-grep -q '^ACPMUX-PERF-STATUS after exit=101' <<<"$out" || fail "no exit status for the broken after side: $out"
-grep -q "no test target named .perf_ops." <<<"$out" || fail "the after side's error is not in the step log: $out"
+grep -q '^ACPMUX-PERF-STATUS after exit=101' < <(printf '%s\n' "$out") || fail "no exit status for the broken after side: $out"
+grep -q "no test target named .perf_ops." < <(printf '%s\n' "$out") || fail "the after side's error is not in the step log: $out"
 
 # 5. A before side whose perf_ops.rs does not compile is a side that did not build, even though rustc's error
 #    quotes the budget assert's text: exit 3 (no comparison), and the compile log stays behind its label.
 run STUB_BEFORE=compile -- "before=$BEFORE"
 [[ "$code" -eq 3 ]] || fail "a before side that did not compile exited $code (read as over its budgets): $out"
-grep -q '^ACPMUX-PERF-STATUS before exit=101 result=failed' <<<"$out" || fail "the before side is not result=failed: $out"
-grep -q '^634 |' <<<"$out" && fail "the compile error spilled into the step log without its label: $out"
-grep -q '^ACPMUX-PERF-LOG before error\[E0609\]' <<<"$out" || fail "the before side's compile error is not in its log tail: $out"
+grep -q '^ACPMUX-PERF-STATUS before exit=101 result=failed' < <(printf '%s\n' "$out") || fail "the before side is not result=failed: $out"
+grep -q '^634 |' < <(printf '%s\n' "$out") && fail "the compile error spilled into the step log without its label: $out"
+grep -q '^ACPMUX-PERF-LOG before error\[E0609\]' < <(printf '%s\n' "$out") || fail "the before side's compile error is not in its log tail: $out"
 
 # 6. A step tree with no `origin` remote (a cmux-ci step) still fetches before= from the repository's URL.
 "$GIT" -C "$TMP/repo" remote remove origin
 run ACPMUX_OVERHEAD_FETCH_URL="$TMP/repo" -- "before=$BEFORE"
 [[ "$code" -eq 0 ]] || fail "before= with no origin remote exited $code: $out"
-grep -q "origin' does not appear to be a git repository" <<<"$out" && fail "the fetch still asked for origin: $out"
-grep -q '^ACPMUX-PERF before light\._acpmux/status ' <<<"$out" || fail "no before rows without an origin remote: $out"
+grep -q "origin' does not appear to be a git repository" < <(printf '%s\n' "$out") && fail "the fetch still asked for origin: $out"
+grep -q '^ACPMUX-PERF before light\._acpmux/status ' < <(printf '%s\n' "$out") || fail "no before rows without an origin remote: $out"
 "$GIT" -C "$TMP/repo" remote add origin "$TMP/repo"
 
 # 7. A worker without a tool the bench calls says which, before anything runs, and exits 2. PATH holds
@@ -116,22 +116,26 @@ iso() {  # iso ARGS...: the script under PATH=$TMP/iso; output in $out, exit in 
 }
 iso bench=daemon
 [[ "$code" -eq 2 ]] || fail "a missing cargo exited $code: $out"
-grep -q '^ACPMUX-OVERHEAD-MISSING-TOOL cargo:' <<<"$out" || fail "the missing cargo is not named: $out"
+grep -q '^ACPMUX-OVERHEAD-MISSING-TOOL cargo:' < <(printf '%s\n' "$out") || fail "the missing cargo is not named: $out"
 [[ ! -e "$WORK" ]] || fail "bench=daemon set up a run before it found the missing tool"
 
-# 8. bench=hibernate on a worker without npm (cmux20-bench) names npm before any build.
+# 8. npm is never a reason to refuse a worker (ultra2 had none: run 46337548148 went red on it); a worker without
+#    npm gets a pinned Node (pinned-node.sh), so what it must have is curl, shasum and tar, named before any build.
 iso bench=hibernate harness=claude
 hib_out="$out"
-[[ "$code" -eq 2 ]] || fail "bench=hibernate without npm exited $code: $out"
-grep -qE '^ACPMUX-OVERHEAD-MISSING-TOOL ([a-z0-9]+ )*npm( |:)' <<<"$out" || fail "the missing npm is not named: $out"
-grep -q 'cargo' <<<"${out%%:*}" && fail "bench=hibernate refused a worker for cargo, which only a build needs: $out"
+[[ "$code" -eq 2 ]] || fail "bench=hibernate without curl exited $code: $out"
+grep -qE '^ACPMUX-OVERHEAD-MISSING-TOOL ([a-z0-9]+ )*curl( |:)' < <(printf '%s\n' "$out") || fail "the missing curl is not named: $out"
+grep -qE '^ACPMUX-OVERHEAD-MISSING-TOOL ([a-z0-9]+ )*tar( |:)' < <(printf '%s\n' "$out") || fail "the missing tar is not named: $out"
+grep -qw 'npm' < <(printf '%s\n' "${out%%:*}") && fail "bench=hibernate refused a worker for npm, which a pinned Node supplies: $out"
+grep -q 'cargo' < <(printf '%s\n' "${out%%:*}") && fail "bench=hibernate refused a worker for cargo, which only a build needs: $out"
 [[ ! -e "$WORK" ]] || fail "bench=hibernate set up a run before it found the missing tool"
 
-# 9. Only bench=hibernate needs ps: bench=harness on the same worker names npm, never ps.
+# 9. Only bench=hibernate needs ps: bench=harness on the same worker names curl, never ps or npm.
 iso bench=harness harness=claude
-[[ "$code" -eq 2 ]] || fail "bench=harness without npm exited $code: $out"
-grep -qE '^ACPMUX-OVERHEAD-MISSING-TOOL ([a-z0-9]+ )*npm( |:)' <<<"$out" || fail "bench=harness did not name npm: $out"
-grep -qw 'ps' <<<"${out%%:*}" && fail "bench=harness refused a worker for ps, which only hibernate calls: $out"
-grep -qw 'ps' <<<"${hib_out%%:*}" || fail "bench=hibernate did not name ps: $hib_out"
+[[ "$code" -eq 2 ]] || fail "bench=harness without curl exited $code: $out"
+grep -qE '^ACPMUX-OVERHEAD-MISSING-TOOL ([a-z0-9]+ )*curl( |:)' < <(printf '%s\n' "$out") || fail "bench=harness did not name curl: $out"
+grep -qw 'npm' < <(printf '%s\n' "${out%%:*}") && fail "bench=harness refused a worker for npm, which a pinned Node supplies: $out"
+grep -qw 'ps' < <(printf '%s\n' "${out%%:*}") && fail "bench=harness refused a worker for ps, which only hibernate calls: $out"
+grep -qw 'ps' < <(printf '%s\n' "${hib_out%%:*}") || fail "bench=hibernate did not name ps: $hib_out"
 
 echo "PASS acpmux-overhead-daemon"

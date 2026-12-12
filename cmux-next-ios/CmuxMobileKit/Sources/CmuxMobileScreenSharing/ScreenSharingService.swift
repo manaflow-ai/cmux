@@ -93,20 +93,6 @@ public final class ScreenSharingService {
     /// The last stop()'s sign-out and socket close (tests wait for it).
     @ObservationIgnored private(set) var stopping: Task<Void, Never>?
 
-    /// Share <Mac> (cmuxterm-hq#18912): what carries this phone's signed approval to the Mac, so the
-    /// Mac turns sharing on with nobody at it. Cut 2 of #18912 fills it; until then it is nil and
-    /// the tap says sharing from the iPhone isn't available yet, having signed nothing.
-    @ObservationIgnored public var shareCarrier: ShareCarrier?
-    /// Signs an approval's canonical bytes with this phone's hub key (tests count the calls).
-    @ObservationIgnored var signApproval: @Sendable (DeviceIdentity, String) throws -> String = { try $0.sign(canonical: $1) }
-    /// How long a shared Mac has to show up as sharing in the list before the tap says it didn't.
-    @ObservationIgnored var shareDeadline: Duration = .seconds(30)
-    /// The Mac a Share tap is asking (its row spins; nil: none).
-    public internal(set) var sharing: PendingSelection?
-    @ObservationIgnored var shareTask: Task<Void, Never>?
-    /// Why the last Share tap did not get the Mac sharing, as an alert (nil: none).
-    public internal(set) var shareProblem: ScreenSharingShareProblem?
-
     /// Where the hub is and who this phone is to it.
     public struct Configuration: Sendable {
         public var baseURL: URL
@@ -115,14 +101,18 @@ public final class ScreenSharingService {
         public var tokens: any DeviceHubAccountTokenProvider
         /// The signed-in account: the Macs list it last read draws before the next read (nil: none).
         public var accountID: String?
+        /// The build's cloud data space (``DeviceHubBuildSpace``): a tagged Debug build lists and reaches only its
+        /// own tag's Macs on the hub, never NIGHTLY's or another tag's of the same account.
+        public var buildSpace: DeviceHubBuildSpace
 
         public init(baseURL: URL, bundleIdentifier: String, deviceName: String, tokens: any DeviceHubAccountTokenProvider,
-                    accountID: String? = nil) {
+                    accountID: String? = nil, buildSpace: DeviceHubBuildSpace = .nightly) {
             self.baseURL = baseURL
             self.bundleIdentifier = bundleIdentifier
             self.deviceName = deviceName
             self.tokens = tokens
             self.accountID = accountID
+            self.buildSpace = buildSpace
         }
     }
 
@@ -153,22 +143,16 @@ public final class ScreenSharingService {
         attach(hub)
     }
 
-    /// The account's Macs and Linux desktops, those sharing their screen and online first, then by
-    /// name. Until the hub's list is read, the ones the last read list held, so the page draws them
-    /// in its first frame instead of "Finding your Macs…" (conn-quiet).
+    /// The account's Macs, those sharing their screen and online first, then by name. Until the
+    /// hub's list is read, the Macs the last read list held, so the page draws them in its first
+    /// frame instead of "Finding your Macs…" (conn-quiet).
     public var macs: [HubDevice] {
         #if DEBUG
         if demoDiscovery != nil { return demoMacs }
         #endif
-        if discovery == .finding { return Self.hosts(preferences.lastMacs(for: configuration.accountID)) }
+        if discovery == .finding { return preferences.lastMacs(for: configuration.accountID).filter { $0.platform == .macos }.sorted(by: Self.listOrder) }
         guard let hub else { return [] }
-        return Self.hosts(hub.otherDevices)
-    }
-
-    /// The devices in `devices` whose screen this phone can view, in list order: Macs and Linux
-    /// desktops (`DevicePlatform.hostsScreen`), never another iPhone or a device that sent no platform.
-    nonisolated static func hosts(_ devices: [HubDevice]) -> [HubDevice] {
-        devices.filter { $0.platform?.hostsScreen == true }.sorted(by: listOrder)
+        return hub.otherDevices.filter { $0.platform == .macos }.sorted(by: Self.listOrder)
     }
 
     /// Why `mac` can't be shared now, as the list last read it (nil: it can be). Tapping such a
@@ -224,7 +208,8 @@ public final class ScreenSharingService {
             let hub: DeviceHub
             do {
                 hub = try await DeviceHub.forApp(baseURL: configuration.baseURL, bundleIdentifier: configuration.bundleIdentifier,
-                                                 deviceName: configuration.deviceName, platform: .ios, tokens: configuration.tokens)
+                                                 deviceName: configuration.deviceName, platform: .ios, tokens: configuration.tokens,
+                                                 buildSpace: configuration.buildSpace)
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.loadStatus = .failed(UserFacingError.message(error, fallback: "Screen sharing couldn't start. Try again."))
@@ -244,8 +229,6 @@ public final class ScreenSharingService {
         viewer = nil
         alert = nil
         pendingSelection = nil
-        endShare()
-        shareProblem = nil
         // The account's Macs are not the next account's to show.
         preferences.forgetMacs()
         if let hub {
@@ -341,7 +324,6 @@ public final class ScreenSharingService {
         }
         let listed = macs
         preferences.rememberMacs(listed, for: configuration.accountID)
-        shareListed(listed)
         guard let pending = pendingSelection else { return }
         pendingSelection = nil
         if let mac = listed.first(where: { $0.id == pending.hostID }) {

@@ -5,18 +5,20 @@ import type {
   AccountsCmux,
   AccountsRow,
   AccountsState,
-  CloudEnvironmentsState,
   HarnessesState,
   HostLists,
   ProviderAccount,
+  IntegrationRow,
 } from "./ops";
 import { pageDensities, pageDensityPlay } from "../../gallery/pageDensityFixtures";
-import { minutesAgo } from "../../gallery/clock";
+import { minutesAgo, GALLERY_NOW } from "../../gallery/clock";
 import { categories, categoryOf, defaultCategory, isCategory } from "./categories";
 import { MockTeams } from "./mockTeams";
+import { mockDefaultEnvironment, mockTeamEnvironment } from "./mockCloudEnvironments";
+import type { CloudEnvironment } from "../cloud/environmentModel";
 import { mockThemeColors } from "./mockThemes";
 import { schema } from "./schema";
-import { mockDevicesState } from "./mockProvider";
+import { mockDevicesState, mockDomains } from "./mockProvider";
 import { ACCOUNT_LISTS } from "../shared/signIn/galleryFixtures";
 import MARTIN_PANDEMONIUM from "../../gallery/fixtures/art/martin-pandemonium.jpg?inline";
 import FRIEDRICH_FOREST_MOONLIGHT from "../../gallery/fixtures/art/friedrich-forest-moonlight.jpg?inline";
@@ -44,16 +46,17 @@ const account: AccountsRow = {
   status: "Signed in",
   statusKind: "success",
   busy: false,
-  buttons: [button("reauth", "Re-authenticate"), button("connect", "Connect to CodeRouter")],
-  linked: [{ id: "sample-account", label: "Sample research account", state: "Healthy", healthy: true, busy: false }],
+  buttons: [button("reauth", "Re-authenticate")],
   note: null,
   outcome: null,
-  confirm: null,
   paste: null,
 };
 const cmuxSignedIn: AccountsCmux = {
   title: "cmux Account",
-  detail: "s…@e…",
+  name: "Sam Okafor",
+  detail: "sam@example.com",
+  avatar: null,
+  initials: "SO",
   status: "Signed in",
   statusKind: "success",
   busy: false,
@@ -66,15 +69,22 @@ const cmuxSignedIn: AccountsCmux = {
 };
 const cmuxSignedOut: AccountsCmux = {
   ...cmuxSignedIn,
+  name: null,
   detail: null,
+  avatar: null,
+  initials: null,
   status: "Signed out",
   statusKind: "attention",
   buttons: [button("cmux.signIn", "Sign In to cmux")],
+  signInBackend: "Signs in to Development backend · dev-abc.cmux.dev",
   error: "Sign-in did not finish: Sign-in timed out. Check your connection and try again. (TIMED_OUT)",
 };
 const cmuxSigningIn: AccountsCmux = {
   ...cmuxSignedIn,
+  name: null,
   detail: null,
+  avatar: null,
+  initials: null,
   status: "Signing in…",
   statusKind: "neutral",
   busy: true,
@@ -86,14 +96,13 @@ const accounts = (patch: Partial<AccountsRow> = {}, state: Partial<AccountsState
   refresh: "Refresh",
   refreshing: false,
   cmux: cmuxSignedIn,
-  removeTitle: "Remove from CodeRouter",
   groups: [{ id: "sample", title: "Sample providers", rows: [{ ...account, ...patch }] }],
   ...state,
 });
 /** The Active Team menu and the Teams group over sample teams, after `edit` (a gesture or a flag). */
 const activeTeamRow = (teams: MockTeams): NonNullable<AccountsState["teams"]> => ({
   title: "Active Team",
-  help: "Cloud machines, CodeRouter and phone access use this team.",
+  help: "Cloud machines and phone access use this team.",
   options: teams.teams.map((team) => ({ id: team.id, name: team.name, active: team.id === teams.active })),
   disabled: false,
   note: null,
@@ -117,6 +126,8 @@ const host: Partial<HostLists> = {
       active: true,
       color: "#7F5FA8",
       color_key: "research build machine",
+      // A Remote machine's AutoCloud enrollment (_acpmux/autocloud_enroll there), off: opt-in for customers.
+      autocloud: { on: false, error: null },
     },
     // A Cloud machine cmux made: its Dedicated agent machine switch (acpmux vmHost), on by default.
     {
@@ -198,22 +209,34 @@ const rowShapeMachines: HostLists["machines"] = [
     vm_host: { on: true, busy: false, error: null },
   },
 ];
-const rowShapeEnvironments: CloudEnvironmentsState = {
-  available: true,
-  loading: false,
-  error: null,
-  environments: [
+/** One Remote machine with its AutoCloud enrollment in `autocloud`, for the autocloud-* variants. */
+function autoCloudMachines(autocloud: NonNullable<HostLists["machines"][number]["autocloud"]>): HostLists["machines"] {
+  return [
     {
-      id: "env-row-shape",
-      name: "Research environment",
-      repo: "manaflow-ai/cmux@feat-cmux-next",
-      setup_script: "bun install",
-      status: "failed",
-      error: "setup exited 3",
-      log_tail: "lockfile mismatch",
+      id: "sample-remote-mac",
+      title: "Studio Mac",
+      subtitle: "Online · Remote",
+      active: true,
+      color: "#7F5FA8",
+      color_key: "studio mac",
+      autocloud,
     },
-  ],
+  ];
+}
+const macCaps = ["arm64", "macos", "xcode", "ios-simulator", "gpu-metal"];
+const autoCloudPlay = async (ctx: Parameters<NonNullable<SettingsPageVariant["play"]>>[0]) => {
+  const card = ctx.find({ selector: '[data-card="machines"]' });
+  card.setAttribute("data-gallery-capture", "");
+  card.scrollIntoView({ block: "center" });
 };
+const rowShapeEnvironments: CloudEnvironment[] = [
+  mockDefaultEnvironment,
+  {
+    ...mockTeamEnvironment,
+    id: "env_0000000000000000000000f3",
+    name: "Research environment for the long-running eval jobs",
+  },
+];
 const click = (selector: string): PageFixtureStep => ({ selector, action: "click" });
 const input = (selector: string, value: string): PageFixtureStep => ({ selector, action: "input", value });
 const wait = (selector: string): PageFixtureStep => ({ selector, action: "wait" });
@@ -275,6 +298,11 @@ const customValues: Record<string, unknown> = Object.fromEntries(
     return [setting.key, value];
   }),
 );
+/** A `link-<app>` row of `agent hook status` (cmux-tui agent_hook_links.rs). */
+function linkRow(app: string, path: string, state: IntegrationRow["state"]): IntegrationRow {
+  return { id: `link-${app}`, path, state, reason: null, detail: null, error: null };
+}
+
 const variant = (section: string, extra: Omit<SettingsPageVariant, "section"> = {}): SettingsPageVariant => {
   // A section that is neither a category id nor one of its aliases opens General (categoryOf), so
   // a state's steps wait for a card that is never drawn: say which section is wrong instead.
@@ -341,17 +369,44 @@ const variants: Record<string, SettingsPageVariant> = {
     options: { values: { "agentPane.display.harnessPlacement": "symbols" } },
     note: "An explicit top symbols choice wins over the old left rail and offers Reset.",
   }),
+  // Taste Board #15: Beta chips on experimental rows (appearance.settingsBetaChips, off by default).
+  "beta-chips-off": variant("experimental", {
+    focus: "appearance.settingsBetaChips",
+    note: "Beta chips off (the default): the Experimental page and its sidebar entry exactly as today.",
+  }),
+  "beta-chips-on": variant("experimental", {
+    focus: "appearance.settingsBetaChips",
+    options: { values: { "appearance.settingsBetaChips": true } },
+    note: "Beta chips on: each experimental row's title and the Experimental sidebar entry carry a small Beta chip.",
+  }),
+  "beta-chips-on-labs": variant("experimental", {
+    focus: "labs.previewFeatures",
+    options: { values: { "appearance.settingsBetaChips": true } },
+    note: "Beta chips on, scrolled to the Labs rows (Preview Features, Voice Room, Live Code).",
+  }),
+  "beta-chips-on-general": variant("general", {
+    options: { values: { "appearance.settingsBetaChips": true } },
+    note: "Beta chips on, on an everyday page: no row gets a chip; only the Experimental sidebar entry does.",
+  }),
   "agent-tools": variant("agents", {
     focus: "agents.cmuxMcp",
     note: "Give Agents cmux’s Tools (on by default) with its Claude Code and Codex switches, each coding agent on this Mac, and the manual lines for agents started elsewhere.",
   }),
+};
+// A category whose only part is a card behind a Labs setting draws nothing while the lab is off
+// (AutomationsCard returns null without labs.automations, #56635), so its plain state never shows
+// a card and the stage stops on "Gallery control missing: [data-card]". Each such category's plain
+// state turns its lab on; add the next gated category here.
+const categoryLabs: Record<string, Record<string, unknown>> = {
+  automations: { "labs.automations": true },
 };
 for (const category of categories) {
   // The theme studio (every bundled theme) is Appearance's since the Theme page moved there.
   const allThemes = category.id === "appearance";
   // Variant names are lower kebab case: the New Tab category's id is newTab.
   const name = category.id.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
-  variants[name] = variant(category.id, { allThemes });
+  const labs = categoryLabs[category.id];
+  variants[name] = variant(category.id, { allThemes, ...(labs && { options: { values: labs } }) });
   variants[`${name}-customized`] = variant(category.id, { allThemes, options: { values: customValues } });
   // Every group gets a scroll/focus target, including controls below the initial viewport.
   for (const [index, group] of category.groups.entries())
@@ -376,6 +431,10 @@ const longProfiles = longRows.map((r, i) => ({
   source: "Imported sample browser profile",
 }));
 
+/// A window's reset time `minutes` after the stage clock (installGalleryClock, GALLERY_NOW), so the
+/// reset labels and even-pace marks read the same in every capture.
+const resetsIn = (minutes: number) => GALLERY_NOW / 1000 + minutes * 60;
+
 // Synthetic accounts only (example.com addresses): the CLI logins and one added Codex account.
 const providerAccounts: ProviderAccount[] = [
   {
@@ -390,11 +449,12 @@ const providerAccounts: ProviderAccount[] = [
     email: "alex@example.com",
     enabled: true,
     builtin: true,
-    // Read when Settings opened (`_acpmux/account/usage`); no reset times, so the capture holds still.
+    // Read when Settings opened (`_acpmux/account/usage`); reset times on the stage clock, so the
+    // capture holds still. Both under even pace (40% and 71% of their windows gone).
     usage: {
       windows: [
-        { id: "session", usedPercent: 22, windowMins: 300 },
-        { id: "weekly", usedPercent: 41, windowMins: 10080 },
+        { id: "session", usedPercent: 22, windowMins: 300, resetsAt: resetsIn(180) },
+        { id: "weekly", usedPercent: 41, windowMins: 10080, resetsAt: resetsIn(2 * 1440) },
       ],
       plan: "pro",
       credits: { balance: "56766" },
@@ -412,7 +472,11 @@ const providerAccounts: ProviderAccount[] = [
     email: "sam@example.com",
     enabled: false,
     builtin: false,
-    usage: { windows: [{ id: "session", usedPercent: 87.5, windowMins: 300 }], plan: "plus" },
+    // Ahead of even pace: 87.5% used with 20% of the 5 hours gone.
+    usage: {
+      windows: [{ id: "session", usedPercent: 87.5, windowMins: 300, resetsAt: resetsIn(240) }],
+      plan: "plus",
+    },
   },
   {
     id: "claude-login",
@@ -426,6 +490,14 @@ const providerAccounts: ProviderAccount[] = [
     email: "alex@example.com",
     enabled: true,
     builtin: true,
+    // Claude's windows carry no length (claude_stdio/usage_limits.rs); the mark reads it by id. The
+    // 5-hour window is near its reset (80% gone, 58% used); the week is ahead (29% gone, 70% used).
+    usage: {
+      windows: [
+        { id: "session", usedPercent: 58, resetsAt: resetsIn(60) },
+        { id: "weekly", usedPercent: 70, resetsAt: resetsIn(5 * 1440) },
+      ],
+    },
   },
 ];
 
@@ -444,7 +516,7 @@ const codexHarness: HarnessesState["harnesses"] = [
 
 Object.assign(variants, {
   "agents-harnesses-registry": variant("agents", {
-    note: "Harnesses: found on PATH, a profile file, an installed ACP Registry agent, a terminal-only harness, and acpmux's problem text. Codex and Claude Code say whose login they use and its plan, list every account routing may use with its switch and, for Codex, its plan's 5-hour and weekly usage read at rest, and Codex offers Add account.",
+    note: "Harnesses: found on PATH, a profile file, an installed ACP Registry agent, a terminal-only harness, and acpmux's problem text. Codex and Claude Code say whose login they use and its plan, list every account routing may use with its switch and each signed-in account's 5-hour and weekly usage read at rest, with an even-pace mark on every bar (ChatGPT 2's and Claude's week run ahead of it, in the warning color), and Codex offers Add account.",
     harnesses: {
       loading: false,
       problem: null,
@@ -486,6 +558,60 @@ Object.assign(variants, {
     note: "Agent integrations in a build without the cmux CLI: it says so and gives the command.",
     focus: "agents.integrations",
     integrations: { loading: false, problem: "unavailable", command: "cmux agent hook install", providers: [] },
+  }),
+  // "Your other apps": the cmux MCP server in Claude desktop, Claude Code and Codex
+  // (`agent hook status` link- rows), above the hooks.
+  "agents-integrations-links": variant("agents", {
+    note: "Your other apps: Claude desktop connected, Claude Code not yet, Codex linked by another cmux build (Reconnect).",
+    focus: "agents.integrations",
+    integrations: {
+      loading: false,
+      problem: null,
+      command: "cmux agent hook install",
+      providers: [
+        linkRow("claude-desktop", "~/Library/Application Support/Claude/claude_desktop_config.json", "installed"),
+        linkRow("claude-code", "~/.claude.json", "absent"),
+        linkRow("codex", "~/.codex/config.toml", "partial"),
+        { id: "claude", path: "~/.claude/settings.json", state: "installed", reason: null, detail: null, error: null },
+        { id: "codex", path: "~/.codex/hooks.json", state: "absent", reason: null, detail: null, error: null },
+      ],
+    },
+  }),
+  "agents-integrations-links-blocked": variant("agents", {
+    note: "Your other apps: Codex already has a server named cmux that cmux did not add (no Connect); Claude desktop's settings file is unreadable.",
+    focus: "agents.integrations",
+    integrations: {
+      loading: false,
+      problem: null,
+      command: "cmux agent hook install",
+      providers: [
+        {
+          ...linkRow(
+            "claude-desktop",
+            "~/Library/Application Support/Claude/claude_desktop_config.json",
+            "unavailable",
+          ),
+          reason: "unreadable",
+        },
+        { ...linkRow("codex", "~/.codex/config.toml", "conflict"), reason: "not_owned" },
+      ],
+    },
+  }),
+  "agents-integrations-links-error": variant("agents", {
+    note: "Your other apps: Connect on Claude Code failed because its CLI is not on the login PATH; the row says what to run.",
+    focus: "agents.integrations",
+    integrations: {
+      loading: false,
+      problem: null,
+      command: "cmux agent hook install",
+      providers: [
+        {
+          ...linkRow("claude-code", "~/.claude.json", "absent"),
+          error: "link-claude-code: the claude CLI is not on PATH; run: claude mcp add-json --scope user cmux '{…}'",
+        },
+        linkRow("codex", "~/.codex/config.toml", "installed"),
+      ],
+    },
   }),
   "agents-harnesses-account-added": variant("agents", {
     note: "Codex right after Add account: ChatGPT 3 has a shadow home of its own, waits for its sign-in, and is on for routing.",
@@ -999,6 +1125,59 @@ Object.assign(variants, {
   "long-rooms": variant("rooms", { host: { ...host, rooms: longRows, browser_profiles: longProfiles } }),
   "long-profiles": variant("browser", { host: { ...host, rooms: [], browser_profiles: longProfiles } }),
   "long-machines": variant("machines", { host: { ...host, machines: longRows } }),
+  "autocloud-off": variant("machines", {
+    host: {
+      ...host,
+      machines: autoCloudMachines({ on: false, error: null }),
+    },
+    note: "A Remote machine not in AutoCloud: Off, where to turn it on, the always-on idle note (customers' default).",
+    play: autoCloudPlay,
+  }),
+  "autocloud-accepting": variant("machines", {
+    host: {
+      ...host,
+      machines: autoCloudMachines({
+        on: true,
+        error: null,
+        accepting: true,
+        owner_idle: true,
+        policy: { teams: [], agents: [], hours: null },
+        caps: macCaps,
+      }),
+    },
+    note: "Enrolled and taking work while the owner is away: the owner-only policy and the Mac's capability badges.",
+    play: autoCloudPlay,
+  }),
+  "autocloud-owner-active": variant("machines", {
+    host: {
+      ...host,
+      machines: autoCloudMachines({
+        on: true,
+        error: null,
+        accepting: false,
+        owner_idle: false,
+        policy: {
+          teams: ["Sample team"],
+          agents: ["claude", "codex"],
+          hours: { from: 22, to: 7 },
+        },
+        caps: macCaps,
+      }),
+    },
+    note: "Enrolled with a team, agents and overnight hours, waiting because the owner is using it.",
+    play: autoCloudPlay,
+  }),
+  "autocloud-error": variant("machines", {
+    host: {
+      ...host,
+      machines: autoCloudMachines({
+        on: false,
+        error: "Studio Mac did not answer.",
+      }),
+    },
+    note: "The machine's AutoCloud report could not be read: its error under the idle note.",
+    play: autoCloudPlay,
+  }),
   "machines-row-shape": variant("accounts", {
     host: { ...host, machines: rowShapeMachines },
     options: { values: { "appearance.machineColors": { "research build machine": "#7F5FA8" } } },
@@ -1009,9 +1188,9 @@ Object.assign(variants, {
       card.scrollIntoView({ block: "center" });
     },
   }),
-  "cloud-environments-row-shape": variant("cloud", {
+  "cloud-environments-row-shape": variant("projects", {
     environments: rowShapeEnvironments,
-    note: "One failed Cloud Environment row with status, repository, error log and actions.",
+    note: "Projects & Setup: the Default, marked and open, above a team environment with a long name.",
     play: async (ctx) => {
       const card = ctx.find({ selector: '[data-card="cloudEnvironments"]' });
       card.setAttribute("data-gallery-capture", "");
@@ -1088,6 +1267,16 @@ Object.assign(variants, {
     options: { values: { "notifications.attention.mark": "glow" } },
     note: "Settings > Notifications with Needs You Look set to Glow: a waiting tab or sidebar row glows in place of its badge.",
   }),
+  // What's New custom-notification-sound (https://github.com/manaflow-ai/cmux/issues/55219): a sound
+  // of the person's own picked with Custom Sound… (the menu's last item) and a Sound Duration.
+  "custom-notification-sound": variant("notifications", {
+    focus: "notifications.sounds.maxSeconds",
+    options: {
+      values: { "notifications.sound": "My Chime", "notifications.sounds.maxSeconds": 3 },
+      domains: { ...mockDomains, sounds: [...mockDomains.sounds, "My Chime"] },
+    },
+    note: "Sound set to a custom file (My Chime) and Sound Duration at 3 s.",
+  }),
   // What's New agent-blocked-notification: Agent Blocked delivery set to Banner (default Off).
   "agent-blocked-banner": variant("notifications", {
     focus: "notifications.delivery.blocked",
@@ -1139,16 +1328,16 @@ Object.assign(variants, {
     host: {
       ...host,
       theme: {
-        levels: ["room", "workspace", "terminal"],
-        current: { room: null, workspace: "Tokyo Night", terminal: "Gruvbox Dark" },
+        levels: ["room", "workspace"],
+        current: { room: "Gruvbox Dark", workspace: "Tokyo Night" },
       },
     },
-    note: "Scope overrides inline on the setting (P4): no space, workspace or terminal tabs.",
+    note: "Scope overrides inline on the setting (P4): no space or workspace tabs. A terminal takes its workspace's theme.",
   }),
   "theme-app-separate": variant("theme", {
     allThemes: true,
     options: { values: { "appearance.theme": "Gruvbox Dark", "appearance.appTheme": "Rose Pine" } },
-    note: "An app theme apart from the terminal theme (appearance.appTheme).",
+    note: "An app theme apart from the terminal theme (appearance.appTheme); the one Match System Appearance switch sets both.",
   }),
   "theme-app-light-dark": variant("theme", {
     allThemes: true,
@@ -1159,7 +1348,7 @@ Object.assign(variants, {
         "appearance.accent": "magenta",
       },
     },
-    note: "One Theme card: the terminal and the app theme each with Match System Appearance, then the accent.",
+    note: "One Theme card: one Match System Appearance for the terminal and the app theme together, then the accent.",
   }),
   "theme-long-name": variant("theme", {
     allThemes: true,
@@ -1510,21 +1699,10 @@ Object.assign(variants, {
     steps: [click('[data-chief="agent_release"]'), wait('[data-card="chiefs"] section.chief-editor')],
     note: "A Chief row opens its editor in the card: backend, lock and history, never a dialog.",
   }),
-  // Settings > Chief's look with the pet off (the default): the Chief's character stays checked.
-  "chief-pet-off": variant("chief", {
-    focus: "home.chiefPetMascot",
-    note: "Chief Pet, pet off: the chosen character (Orb) is checked; Show Pet floats it.",
-  }),
-  // Settings > Chief's look with Mochi, the first animated set, picked and the pet shown.
-  "chief-pet-mochi": variant("chief", {
-    focus: "home.chiefPetMascot",
-    options: { values: { "home.chiefPetMascot": "mochi", "home.chiefPetEnabled": true } },
-    note: "Chief Pet with Mochi picked: the preview and the checked card show its static frame.",
-  }),
-  // Settings > Chief > Look's foot: the chat's Bubble Style, the row a search for it lands on.
+  // Settings > Chief > Chat: the chat's Bubble Style, the row a search for it lands on.
   "chief-look-bubbles": variant("chief", {
     focus: "home.chiefBubbleStyle",
-    note: "Look: the pet, the characters, then Bubble Style at the card's foot (no Chief Chat card of its own).",
+    note: "Chat: Bubble Style and Show the Feed in Chief in the Chief Chat card.",
   }),
   "agents-add-custom": variant("agents", {
     focus: "agents.add",
@@ -1668,12 +1846,6 @@ Object.assign(variants, {
       statusKind: "attention",
       note: "Reconnect to try again.",
       outcome: { kind: "danger", text: "The account service is unavailable." },
-      linked: [{ id: "sample-account", label: "Sample account", state: "Expired", healthy: false, busy: false }],
-    }),
-  }),
-  "accounts-confirmation": variant("accounts", {
-    accounts: accounts({
-      confirm: { text: "Connect this sample account to CodeRouter?", confirm: "Connect", cancel: "Cancel" },
     }),
   }),
   "accounts-paste": variant("accounts", {
@@ -1774,7 +1946,7 @@ Object.assign(variants, {
       {
         teams: {
           title: "Active Team",
-          help: "Cloud machines, CodeRouter and phone access use this team.",
+          help: "Cloud machines and phone access use this team.",
           options: [
             { id: "sample-team-1", name: "Sample team", active: true },
             { id: "sample-team-2", name: "Another sample team", active: false },
@@ -1973,19 +2145,8 @@ variants["devices-screen-sharing-offline"] = variant("devices", {
 
 for (const { name, scale } of pageDensities) {
   variants[`density-${name}`] = variant("appearance", {
-    note: `${name}: scaled content, controls and navigation, with centered disclosure content and concentric corners on hover.`,
-    play: async (ctx) => {
-      await pageDensityPlay(scale)(ctx);
-      await ctx.hover({ selector: ".content .more-options" });
-    },
-  });
-  variants[`density-${name}-disclosure-open`] = variant("appearance", {
-    note: `${name}: centered disclosure content with its rows open.`,
-    play: async (ctx) => {
-      await pageDensityPlay(scale)(ctx);
-      await ctx.click({ selector: ".content .more-options" });
-      await ctx.hover({ selector: ".content .more-options" });
-    },
+    note: `${name}: scaled content, controls and navigation.`,
+    play: pageDensityPlay(scale),
   });
 }
 
@@ -2021,23 +2182,21 @@ export default settingsPageEntry({
     "pages/settings/components/ArtBrowser.tsx",
     "pages/settings/components/BackdropLink.tsx",
     "pages/settings/components/BackdropScope.tsx",
-    "pages/settings/components/ChiefPetCard.tsx",
     "pages/settings/components/ChannelsCard.tsx",
     "pages/settings/components/ImportSuggestionsCard.tsx",
-    "pages/settings/components/VoiceInputCard.tsx",
     "pages/settings/components/FontPicker.tsx",
     "pages/settings/components/GhosttyDiagnostics.tsx",
     "pages/settings/components/GroupList.tsx",
     "pages/settings/components/Highlight.tsx",
     "pages/settings/components/HostCards.tsx",
     "pages/settings/components/HostSections.tsx",
-    "pages/settings/components/MoreOptions.tsx",
     "pages/settings/components/PlaceholderSection.tsx",
     "pages/settings/components/ReadOnlyBanner.tsx",
     "pages/settings/components/RowNotice.tsx",
     "pages/settings/components/SearchField.tsx",
     "pages/settings/components/SearchResults.tsx",
     "pages/settings/components/SectionActions.tsx",
+    "pages/settings/components/BetaChip.tsx",
     "pages/settings/components/SectionList.tsx",
     "pages/settings/components/SectionRoute.tsx",
     "pages/settings/components/SectionView.tsx",

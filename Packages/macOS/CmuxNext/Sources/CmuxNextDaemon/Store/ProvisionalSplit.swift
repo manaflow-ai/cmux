@@ -36,12 +36,22 @@ import Foundation
 
     /// A snapshot that holds a pending split's daemon pane counts as its `pane-added`: a split not
     /// replied to yet can see its pane only through a resync snapshot, and must still settle when
-    /// an event closes that pane later (``paneGone(_:in:)``).
+    /// an event closes that pane later (``paneGone(_:in:)``). For a conversation split, its first
+    /// daemon tab also reports as created so view state and reveals rekey immediately.
     static func noteDaemonPanes(in store: DaemonStore) {
         guard !store.intentLog.isEmpty else { return }
         for entry in store.intentLog.entries {
-            guard let provisional = entry.kind.provisionalPane, daemonPane(provisional, in: store) != nil else { continue }
+            guard let provisional = entry.kind.provisionalPane, let pane = daemonPane(provisional, in: store) else { continue }
             store.intentLog.noteDaemonPane(provisional.paneID)
+            if case .splitPane = entry.kind, let wanted = provisional.tab,
+               let tab = pane.tabs.first, !ProvisionalTab.isProvisional(surface: tab.surface),
+               entry.createdSurface != tab.surface {
+                store.intentLog.noteCreated(entry.transaction, surface: tab.surface)
+                if !entry.closeWhenCreated {
+                    let id = wanted.tabResourceID?.rawValue ?? ""
+                    store.intentLog.noteCreatedToReport(id, page: wanted.conversation?.page != nil, tab: tab)
+                }
+            }
         }
     }
 
@@ -61,7 +71,7 @@ import Foundation
             if intent.closeAttempts == 0, !snapshot { return true }
         }
         switch intent.kind {
-        case .splitPane(_, _, _, let provisional), .dockTab(_, _, let provisional, _, _):
+        case .splitPane(_, _, _, let provisional), .dockTab(_, _, let provisional, _, _), .splitTab(_, _, _, _, let provisional):
             return !daemonPlaces(provisional, in: store) && !paneGone(intent, in: store)
         case .closeTabs(let surfaces):
             return TabCloseOverlay(store: store).daemonHolds(surfaces)
@@ -105,7 +115,8 @@ import Foundation
         for entry in store.intentLog.entries {
             switch entry.kind {
             case .splitPane(_, _, _, let provisional) where provisional.handle == handle,
-                 .dockTab(_, _, let provisional, _, _) where provisional.handle == handle: return .pane(provisional.paneID)
+                 .dockTab(_, _, let provisional, _, _) where provisional.handle == handle,
+                 .splitTab(_, _, _, _, let provisional) where provisional.handle == handle: return .pane(provisional.paneID)
             case .createWorkspace(let provisional, _) where provisional.pane == handle: return .workspace(provisional.key)
             default: continue
             }
@@ -118,7 +129,8 @@ import Foundation
         store.intentLog.entries.contains { entry in
             guard !entry.closeWhenCreated else { return false }
             switch (entry.kind, origin) {
-            case (.splitPane(_, _, _, let provisional), .pane(let paneID)), (.dockTab(_, _, let provisional, _, _), .pane(let paneID)):
+            case (.splitPane(_, _, _, let provisional), .pane(let paneID)), (.dockTab(_, _, let provisional, _, _), .pane(let paneID)),
+                 (.splitTab(_, _, _, _, let provisional), .pane(let paneID)):
                 return provisional.paneID == paneID
             case (.createWorkspace(let provisional, _), .workspace(let key)): return provisional.key == key
             default: return false
@@ -152,8 +164,9 @@ import Foundation
         store.index.panesByResource[ResourceID(rawValue: provisional.paneID)].flatMap { $0.handle != provisional.handle ? $0 : nil }
     }
 
+    /// `empty`: the provisional pane holds no tab of its own (a tab's split moves its tab in, ``ProvisionalTabSplit``).
     static func apply(target: PaneID, direction: SplitDirection, ratio: Double, provisional: ProvisionalPane,
-                      to store: DaemonStore) -> IntentUndo? {
+                      empty: Bool = false, to store: DaemonStore) -> IntentUndo? {
         let daemon = daemonPane(provisional, in: store)
         guard !daemonPlaces(provisional, in: store) else { return nil }
         let leaf = daemon?.handle ?? provisional.handle
@@ -169,27 +182,37 @@ import Foundation
         }
         let around = provisional.around
         let before = provisional.before
+        let equalizesEven = around == nil && provisional.sizing == .even
         // Around a split, only the tree that holds it takes the new pane (cmux-tui `split_around`); the screen's compat
         // tree beside its columns may not name it.
-        guard let layout = split(screen.layout, target, direction, ratio, leaf, provisional.splitID, around: around, before: before)
+        guard var layout = split(screen.layout, target, direction, ratio, leaf, provisional.splitID, around: around, before: before)
             ?? (around != nil && !screen.columns.isEmpty ? screen.layout : nil) else { return nil }
+        if equalizesEven && screen.columns.isEmpty {
+            layout = ProvisionalSplitEqualizer.equalizeChain(in: layout, containing: leaf, direction: direction)
+        }
         // The target's column tree (and row tree) take the split too; a tree the split cannot
         // reach leaves the intent unapplied, as cmux-tui would refuse it.
         var reached = true
         let columns = screen.columns.map { column -> ColumnSnapshot in
             guard column.layout.paneIDs.contains(target) else { return column }
             var column = column
-            guard let tree = split(column.layout, target, direction, ratio, leaf, provisional.splitID, around: around, before: before) else {
+            guard var tree = split(column.layout, target, direction, ratio, leaf, provisional.splitID, around: around, before: before) else {
                 reached = false
                 return column
+            }
+            if equalizesEven && column.rows.isEmpty {
+                tree = ProvisionalSplitEqualizer.equalizeChain(in: tree, containing: leaf, direction: direction)
             }
             column.layout = tree
             column.rows = column.rows.map { row -> RowSnapshot in
                 guard row.layout.paneIDs.contains(target) else { return row }
                 var row = row
-                guard let rowTree = split(row.layout, target, direction, ratio, leaf, provisional.splitID, around: around, before: before) else {
+                guard var rowTree = split(row.layout, target, direction, ratio, leaf, provisional.splitID, around: around, before: before) else {
                     reached = false
                     return row
+                }
+                if equalizesEven {
+                    rowTree = ProvisionalSplitEqualizer.equalizeChain(in: rowTree, containing: leaf, direction: direction)
                 }
                 row.layout = rowTree
                 return row
@@ -203,7 +226,7 @@ import Foundation
         screen.layout = layout
         if columns != screen.columns { screen.columns = columns }
         guard daemon == nil else { return undo }
-        let pane = model(of: provisional, in: store)
+        let pane = model(of: provisional, empty: empty, in: store)
         // The daemon lists a screen's panes in its layout's order: a pane split before its target comes before it.
         let at = before
             ? (screen.panes.firstIndex { $0.handle == target } ?? screen.panes.count)
@@ -283,12 +306,12 @@ import Foundation
 
     /// The one model of `provisional` while its intent is pending: every restore shows the same
     /// object, and the daemon's pane-added takes it over (``DaemonStore/confirmedPane(_:)``).
-    private static func model(of provisional: ProvisionalPane, in store: DaemonStore) -> PaneModel {
+    private static func model(of provisional: ProvisionalPane, empty: Bool = false, in store: DaemonStore) -> PaneModel {
         if let model = store.provisionalPanes[provisional.paneID] { return model }
         let tab = provisional.tab ?? TabSnapshot(surface: provisional.surface, tabResourceID: ResourceID(rawValue: provisional.tabID),
                                                  terminalID: TerminalID(rawValue: provisional.terminalID), kind: .pty, cwd: provisional.cwd)
         let model = PaneModel(PaneSnapshot(id: provisional.handle, resourceID: ResourceID(rawValue: provisional.paneID),
-                                           tabs: [tab]))
+                                           tabs: empty ? [] : [tab]))
         store.provisionalPanes[provisional.paneID] = model
         return model
     }

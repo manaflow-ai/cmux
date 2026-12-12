@@ -23,11 +23,14 @@ mod local_resize_order;
 mod lock_order;
 #[cfg(unix)]
 mod output_publications;
+mod render_feed;
 mod render_geometry;
 #[cfg(unix)]
 mod resize_audit;
 #[cfg(unix)]
 mod resize_conformance;
+#[cfg(unix)]
+mod scroll_stress;
 mod stream_progress;
 mod unviewed_frames;
 use base64::Engine as _;

@@ -1,6 +1,13 @@
 {
   "family": "integration",
   "ops": {
+    "integration.approval.approve": {
+      "source": "cloud",
+      "owner": "cloud:FeedDO",
+      "class": "mutation",
+      "risk": "mutate-own",
+      "digest": "1db88c6ed3db17f2"
+    },
     "integration.approval.get": {
       "source": "cloud",
       "owner": "cloud:ConnectionDO",
@@ -13,14 +20,14 @@
       "owner": "cloud:ConnectionDO",
       "class": "mutation",
       "risk": "mutate-shared",
-      "digest": "0f482a84cd13ea22"
+      "digest": "62b79e37d7eac00a"
     },
     "integration.connect": {
       "source": "cloud",
       "owner": "cloud:ConnectionDO",
       "class": "mutation",
       "risk": "mutate-shared",
-      "digest": "50b1b0162afa649f"
+      "digest": "5db42bfbb8f0fefb"
     },
     "integration.list": {
       "source": "cloud",
@@ -34,14 +41,14 @@
       "owner": "cloud:ConnectionDO",
       "class": "read",
       "risk": "read",
-      "digest": "e9ab8d4f2c910d28"
+      "digest": "74bae828d4beb107"
     },
     "integration.policy.set": {
       "source": "cloud",
       "owner": "cloud:ConnectionDO",
       "class": "mutation",
       "risk": "mutate-shared",
-      "digest": "75c9bc5042d24b80"
+      "digest": "9b0c895b16b274c1"
     },
     "integration.revoke": {
       "source": "cloud",

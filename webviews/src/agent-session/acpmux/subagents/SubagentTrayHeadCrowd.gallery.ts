@@ -2,8 +2,8 @@
 // A crowded running tray's header (SubagentTray.tsx): its kinds drop whole when they do not fit, and
 // its time (trayHeadClock.experiment.ts). The header used to end mid-word and time the first item ever
 // started. Leo, 2026-11-22: "this should not be cutting off so harshly like this. we basically never
-// want that kinda shit. but to be honest, i have no idea what the point of putting time when there's
-// shit like this supposed to be for. what the fuck are you timing man". Compare the times with the
+// want that kinda stuff. but to be honest, i have no idea what the point of putting time when there's
+// stuff like this supposed to be for. what are you timing man". Compare the times with the
 // entry's experiment.
 import { agentPaneEntry } from "../../../gallery/format";
 import { activity, assistant, chat, row, tool, user } from "../../../gallery/fixtures/acpmux";
@@ -87,7 +87,7 @@ export default agentPaneEntry({
       snapshot: crowded,
     },
     "two-kinds": {
-      note: "A subagent and a CI wait: `1 subagent running · 1 wait`, no header time.",
+      note: "A subagent and a CI wait: `1 subagent · 1 wait`, no header time.",
       play: folded,
       snapshot: twoKinds,
     },

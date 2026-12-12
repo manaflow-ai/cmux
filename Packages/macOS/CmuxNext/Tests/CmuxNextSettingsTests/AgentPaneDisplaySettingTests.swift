@@ -1,4 +1,4 @@
-import CmuxNextSettings
+@testable import CmuxNextSettings
 import Testing
 
 /// The agent chat's look (Settings > Appearance > Agent Chat, the chat's ··· menu Text & Width
@@ -22,12 +22,28 @@ struct AgentPaneDisplaySettingTests {
             accepted: [.number(480), .number(1200), .number(4000), .string("narrow"), .string("medium"), .string("wide")],
             refused: [.number(100), .number(5000), .string("wider")]),
         Row(key: "agentPane.display.fullWidth", fallback: .bool(false), accepted: [.bool(true)], refused: [.string("yes")]),
+        // The model picker's harness tabs, first to last (webviews modelPickerOrder.ts): empty is the default order.
+        Row(key: "agentPane.display.modelPickerOrder", fallback: .array([]),
+            accepted: [.array([.string("gemini"), .string("claude")])], refused: [.string("gemini")]),
+        // What the model chip opens (webviews ModelPicker.tsx): the harness columns unless a look picks the compact menu.
+        Row(key: "agentPane.display.modelPickerStyle", fallback: .string("list"), accepted: [.string("menu")],
+            refused: [.string("columns"), .bool(true)]),
+        // The model menus' update footer: every outdated agent CLI unless a look keeps it to the chat's own.
+        Row(key: "agentPane.display.ownHarnessUpdatesOnly", fallback: .bool(false), accepted: [.bool(true)],
+            refused: [.string("own")]),
         // The VS Code-style chat minimap: off unless turned on.
         Row(key: "agentPane.display.vscodeMinimap", fallback: .bool(false), accepted: [.bool(true)], refused: [.string("on")]),
-        // The running turn's task list pinned in the chat: off, the composer's hat shows it.
-        Row(key: "agentPane.display.pinnedPlan", fallback: .bool(false), accepted: [.bool(true)], refused: [.string("on")]),
-        // The prompt coach card after a chat that took several corrections (webviews PromptCoachCard.tsx).
-        Row(key: "agentPane.display.promptCoach", fallback: .bool(true), accepted: [.bool(false)], refused: [.string("off")]),
+        // Status pills on the live chats of All Chats (a taste prototype): off unless turned on.
+        Row(key: "agentPane.display.chatListStatusPills", fallback: .bool(false), accepted: [.bool(true)], refused: [.string("on")]),
+        // The header title as a monospace slash path (taste prototype): off, the plain title.
+        Row(key: "agentPane.display.headerBreadcrumb", fallback: .bool(false), accepted: [.bool(true)], refused: [.string("on")]),
+        // "Subagent of <chat>" beside a subagent's name in its own pane's header: off, the name alone.
+        Row(key: "agentPane.display.subagentOf", fallback: .bool(false), accepted: [.bool(true)], refused: [.string("on")]),
+        // A sent prompt pops in and settles (webviews conversation.css SEND-POP): off unless switched on.
+        Row(key: "agentPane.display.compactShortTurns", fallback: .bool(false), accepted: [.bool(true)], refused: [.string("on")]),
+        Row(key: "agentPane.display.sendPop", fallback: .bool(false), accepted: [.bool(true)], refused: [.string("on")]),
+        // A sent prompt scrolls to the top with room below for the reply: off, the view follows the bottom.
+        Row(key: "agentPane.display.sendScrollsToTop", fallback: .bool(false), accepted: [.bool(true)], refused: [.string("on")]),
         // The hat over the composer tucked away to its pull tab: off, it shows.
         Row(key: "agentPane.display.trayTucked", fallback: .bool(false), accepted: [.bool(true)], refused: [.string("on")]),
         // Where the hat's tuck handle sits along the composer's top edge: the middle unless set.
@@ -62,9 +78,20 @@ struct AgentPaneDisplaySettingTests {
             refused: [.string("left"), .bool(true)]),
         Row(key: "agentPane.display.environment.placement", fallback: .string("left"),
             accepted: [.string("right"), .string("off")], refused: [.string("overlay"), .bool(true)]),
-        Row(key: "agentPane.display.minimap", fallback: .string("compact"), accepted: [.string("off"), .string("full")],
-            refused: [.bool(true), .string("left")]),
-        // The transcript's view (Normal, Thinking, Verbose) of a chat without its own.
+        // The Environment card and the changes pill (webviews session-info/EnvironmentCard.tsx): off by default.
+        Row(key: "agentPane.display.environmentCard", fallback: .bool(false), accepted: [.bool(true)],
+            refused: [.string("on")]),
+        Row(key: "agentPane.display.changesPill", fallback: .bool(false), accepted: [.bool(true)],
+            refused: [.string("on")]),
+        // The floating turn Preview window (webviews liveFrames/FramesDock.tsx): off by default (issue 73995).
+        Row(key: "agentPane.display.framesPreview", fallback: .bool(false), accepted: [.bool(true)],
+            refused: [.string("on")]),
+        Row(key: "agentPane.display.minimap", fallback: .string("compact"), accepted: [.string("off")],
+            refused: [.bool(true), .string("left"), .string("full")]),
+        // The chat detail ladder (Messages, Normal, Thinking, Verbose) of a chat without its own level.
+        Row(key: "agentPane.display.detail", fallback: .string("normal"),
+            accepted: [.string("messages"), .string("thinking"), .string("verbose")], refused: [.string("loud"), .bool(true)]),
+        // The two keys the ladder replaced: off the page, still read.
         Row(key: "agentPane.display.transcriptView", fallback: .string("normal"),
             accepted: [.string("thinking"), .string("verbose")], refused: [.string("loud"), .bool(true)]),
         Row(key: "agentPane.display.presentation", fallback: .string("transcript"),
@@ -112,6 +139,21 @@ struct AgentPaneDisplaySettingTests {
         #expect(AgentPaneDisplaySetting(fileRoot: bad).values[look] == nil)
     }
 
+    /// The reply streaming style (`agentPane.display.streaming`, webviews streamingStyle.ts): a theme
+    /// or profile file's value reaches the page, and a value outside words, lines and instant does not.
+    @Test func theStreamingStyleComesFromTheEffectiveRootAndTakesItsThreeValues() {
+        let key = "agentPane.display.streaming"
+        let themed: JSONValue = ["agentPane": ["display": ["streaming": .string("instant")]]]
+        #expect(AgentPaneDisplaySetting(fileRoot: ["agentPane": ["display": ["width": .number(900)]]], lookRoot: themed).values[key] == .string("instant"))
+        // A theme file may set it: Rust answers which keys are looks (`theme.is_look`, cmux-config LOOK_KEYS; #57013).
+        #expect(SettingsSchema.descriptor(for: ["agentPane", "display", "streaming"]).map(ThemeFileOverlay.isLook) == true)
+        let lines: JSONValue = ["agentPane": ["display": ["streaming": .string("lines")]]]
+        #expect(AgentPaneDisplaySetting(fileRoot: lines).values[key] == .string("lines"))
+        let bad: JSONValue = ["agentPane": ["display": ["streaming": .string("typewriter")]]]
+        #expect(AgentPaneDisplaySetting(fileRoot: bad).values[key] == nil)
+        #expect(SettingsSchema.descriptor(for: ["agentPane", "display", "streaming"])?.defaultValue == .string("words"))
+    }
+
     @Test(arguments: rows)
     func eachRowHasThePageDefaultAndRange(_ row: Row) throws {
         let path = row.key.split(separator: ".").map(String.init)
@@ -156,17 +198,19 @@ struct AgentPaneDisplaySettingTests {
         #expect(AgentPaneDisplaySetting(fileRoot: .object([:])) == .fallback)
     }
 
-    /// `agentPane.display.minimap` was an on/off toggle before it was the Rail / Full Map / Off choice.
-    /// A settings file the toggle wrote keeps its meaning on the way to the page: `true` (the full
-    /// map) arrives as `"full"`, and `false` (the experiment decides) arrives as no value at all,
-    /// as it did before. Without this the choice row refused `true`, the page got nothing, and a
-    /// person who had turned the map on lost it.
+    /// `agentPane.display.minimap` was an on/off toggle before it was the Rail / Off choice, and Full
+    /// Map was a choice until 2026-12-08 (Leo: "let's get rid of it for now as a setting"). A file
+    /// either wrote keeps a minimap on the way to the page: `true` and `"full"` arrive as the rail
+    /// (`"compact"`), and `false` (the experiment decides) arrives as no value at all, as before.
+    /// Without this the choice row refused them, the page got nothing, and a person who had the
+    /// map on lost the rail too.
     @Test func theOldMinimapToggleKeepsItsMeaning() {
         func page(_ value: JSONValue) -> JSONValue? {
             let root: JSONValue = .object(["agentPane": .object(["display": .object(["minimap": value])])])
             return AgentPaneDisplaySetting(fileRoot: root).values["agentPane.display.minimap"]
         }
-        #expect(page(.bool(true)) == .string("full"))
+        #expect(page(.bool(true)) == .string("compact"))
+        #expect(page(.string("full")) == .string("compact"))
         #expect(page(.bool(false)) == nil)
         #expect(page(.string("compact")) == .string("compact"))
         #expect(page(.string("off")) == .string("off"))
@@ -217,7 +261,7 @@ struct AgentPaneDisplaySettingTests {
     @Test(arguments: [
         "agentPane.display.width", "agentPane.display.code.family", "agentPane.display.font.size",
         "agentPane.display.sessionInfo.placement", "agentPane.display.environment.placement",
-        "agentPane.display.minimap", "agentPane.display.transcriptView", "agentPane.display.presentation", "agentPane.display.rail.side",
+        "agentPane.display.minimap", "agentPane.display.detail", "agentPane.display.transcriptView", "agentPane.display.presentation", "agentPane.display.rail.side",
         "agentPane.display.statusVerbs.mode", "agentPane.display.statusVerbs.custom",
     ])
     func thePageMayWriteTheChatKeys(_ key: String) {

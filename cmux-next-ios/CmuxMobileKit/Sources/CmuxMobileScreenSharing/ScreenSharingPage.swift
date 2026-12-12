@@ -1,6 +1,7 @@
 #if os(iOS)
 public import CmuxDeviceHub
 import CmuxMobileDesign
+import CmuxMobileSupport
 import CmuxScreenKit
 import CmuxScreenKitUI
 public import SwiftUI
@@ -39,7 +40,7 @@ public struct ScreenSharingPage: View {
         // tint, and a switch takes its on track from the tint (white under a white knob in Dark
         // Mode, user 2026-11-05). Pickers follow `label`, switches stay green.
         .cmuxMobileNeutralControlTint()
-        .refreshable { await service.refresh() }
+        .cmuxRefreshable { await service.refresh() }
         .onAppear {
             service.start()
             // An already read list is kept for the next showing too, not only one that changes.
@@ -72,23 +73,12 @@ public struct ScreenSharingPage: View {
         } message: { alert in
             if let message = alert.refusal.message { Text(message) }
         }
-        .alert(service.shareProblem.map { "Couldn't share \($0.hostName)" } ?? "",
-               isPresented: Binding(get: { service.shareProblem != nil }, set: { if !$0 { service.shareProblem = nil } }),
-               presenting: service.shareProblem) { _ in
-            Button("OK", role: .cancel) {}
-        } message: { problem in
-            Text(problem.message)
-        }
         .accessibilityIdentifier("screenSharing.page")
     }
 
     @ViewBuilder private func alertActions(_ alert: ScreenSharingMacAlert) -> some View {
         switch alert.refusal {
         case .notShared, .hostOffline, .permissionNone:
-            if alert.refusal == .notShared {
-                // The person's yes: the only thing that signs a share approval (cmuxterm-hq#18912).
-                Button("Share \(alert.hostName)") { service.share(alert.hostID, scope: alert.requested) }
-            }
             Button("Check Again") {
                 checking?.cancel()
                 // task-owner: one list refresh for the alert's Check Again, then that tap's outcome;
@@ -146,37 +136,46 @@ public struct ScreenSharingPage: View {
             switch service.discovery {
             case .finding:
                 if macs.isEmpty {
-                    HStack(spacing: 12) {
+                    CmuxMobileGutterRow {
                         CmuxSpinner()
+                    } content: {
                         Text("Finding your Macs…").foregroundStyle(theme.colors.label2)
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("screenSharing.finding")
                 }
             case let .failed(message):
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Your Macs can't be reached").font(theme.type.rowTitle)
-                    Text(message).font(theme.type.meta).foregroundStyle(theme.colors.label2).lineLimit(3)
+                // The settings pages' failed-load row: the reason, and Try Again beside it.
+                CmuxMobileGutterRow {
+                    ScreenSharingRowIcon("exclamationmark.triangle").foregroundStyle(theme.colors.label2)
+                } content: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Your Macs can't be reached").font(theme.type.rowTitle)
+                            Text(message).font(theme.type.meta).foregroundStyle(theme.colors.label2).lineLimit(3)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("screenSharing.failed")
+                        Spacer(minLength: 8)
+                        Button("Try Again") { Task { await service.refresh() } }
+                            .font(theme.type.rowTitle.weight(.medium))
+                            .buttonStyle(.borderless)
+                    }
                 }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("screenSharing.failed")
-                Button("Try Again") { Task { await service.refresh() } }
             case .listed:
                 if macs.isEmpty {
                     Text("No Macs. Sign in to cmux on your Mac with this account, then turn on Share This Mac in its Settings › Devices.")
                         .font(theme.type.rowSubtitle).foregroundStyle(theme.colors.label2)
+                        .cmuxMobileTextColumn()
                         .accessibilityIdentifier("screenSharing.empty")
                 }
             }
             ForEach(macs) { mac in
                 ScreenSharingMacRow(mac: mac, access: service.access(to: mac),
                                     connecting: service.pendingSelection?.hostID == mac.id
-                                        || service.sharing?.hostID == mac.id
                                         || (service.viewerOnScreen == nil && service.viewer?.hostID == mac.id
                                             && service.viewer?.phase.isRequesting == true)) { scope in
                     select(mac, scope: scope)
-                } share: {
-                    service.share(mac)
                 }
             }
         } header: {
@@ -196,8 +195,6 @@ struct ScreenSharingMacRow: View {
     var connecting = false
     /// Connect, or say why not; nil asks for the default scope.
     let connect: (SessionScope?) -> Void
-    /// Share this Mac from the iPhone (a Mac that's online and not shared).
-    var share: () -> Void = {}
 
     private var available: Bool { mac.online && mac.macScreenShared && access != .none }
 
@@ -214,7 +211,7 @@ struct ScreenSharingMacRow: View {
                 }
                 Spacer(minLength: 8)
                 if connecting {
-                    CmuxSpinner()
+                    CmuxSpinner(role: .connecting)
                 } else if available {
                     Image(systemName: "chevron.right").font(theme.type.meta).foregroundStyle(theme.colors.label2)
                 }
@@ -225,8 +222,6 @@ struct ScreenSharingMacRow: View {
             if available {
                 Button("Connect with Full Control", systemImage: "cursorarrow.click.2") { connect(.full) }
                 Button("Connect View Only", systemImage: "eye") { connect(.view) }
-            } else if mac.online, !mac.macScreenShared {
-                Button("Share \(mac.name)", systemImage: "rectangle.on.rectangle") { share() }
             }
         }
         .accessibilityIdentifier("screenSharing.mac.\(mac.name)")
@@ -251,25 +246,38 @@ struct ScreenSharingViewerSettings: View {
     var body: some View {
         @Bindable var preferences = preferences
         Section {
-            Picker("Connect with", selection: $preferences.defaultScope) {
+            // Icons on every row, as on the other Settings pages.
+            Picker(selection: $preferences.defaultScope) {
                 Text("Full Control").tag(SessionScope.full)
                 Text("View Only").tag(SessionScope.view)
+            } label: {
+                ScreenSharingRowLabel("Connect with", symbol: "hand.raised")
             }
-            Picker("Touch", selection: $preferences.defaults.inputMode) {
-                ForEach(ScreenInputMode.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+            Picker(selection: $preferences.defaults.inputMode) {
+                ForEach(ScreenInputMode.allCases) { Text($0.title).tag($0) }
+            } label: {
+                ScreenSharingRowLabel("Touch", symbol: "hand.tap")
             }
             .accessibilityIdentifier("screenSharing.inputMode")
-            Picker("Quality", selection: $preferences.defaults.quality) {
+            Picker(selection: $preferences.defaults.quality) {
                 ForEach(ScreenQuality.allCases) { Text($0.title).tag($0) }
+            } label: {
+                ScreenSharingRowLabel("Quality", symbol: "sparkles.tv")
             }
-            Toggle("Show Trackpad", isOn: $preferences.defaults.showTrackpad)
-                .accessibilityIdentifier("screenSharing.showTrackpad")
-            Toggle("Fit to Display", isOn: $preferences.defaults.fitToDisplay)
-            Toggle("Show Stats", isOn: $preferences.defaults.showStats)
+            Toggle(isOn: $preferences.defaults.showTrackpad) {
+                ScreenSharingRowLabel("Show Trackpad", symbol: "rectangle.and.hand.point.up.left")
+            }
+            .accessibilityIdentifier("screenSharing.showTrackpad")
+            Toggle(isOn: $preferences.defaults.fitToDisplay) {
+                ScreenSharingRowLabel("Fit to Display", symbol: "arrow.up.left.and.arrow.down.right")
+            }
+            Toggle(isOn: $preferences.defaults.showStats) {
+                ScreenSharingRowLabel("Show Stats", symbol: "chart.bar")
+            }
         } header: {
             Text("Viewer")
         } footer: {
-            Text("Full Control lets this iPhone click and type on the Mac. Direct Touch clicks where you touch; Trackpad moves a pointer like a MacBook trackpad. Show Trackpad keeps a trackpad under the screen; drag its notch down to tuck it away. Quality Auto keeps text sharp and lowers the frame rate on a slow network.")
+            Text("Direct Touch clicks where you touch; Trackpad moves a pointer. Drag the trackpad's notch down to tuck it away. Auto quality keeps text sharp on a slow network.")
         }
     }
 }
@@ -345,7 +353,7 @@ extension ScreenSharingRefusal {
         case .permissionNone: "Change this iPhone's access on the Mac, in Settings › Devices."
         case .viewOnly: "Connect View Only, or allow Full Control on the Mac."
         case .hostOffline: "Open cmux on the Mac and make sure it's online."
-        case .notShared: "Share it from this iPhone, or turn on Share This Mac in the Mac's Settings › Devices."
+        case .notShared: "Turn on Share This Mac in the Mac's Settings › Devices."
         case .notFound: nil
         case let .other(reason?): "The device hub could not start the session: \(reason)"
         case .other: "Check your connection and try again."
@@ -366,6 +374,41 @@ enum ScreenSharingEndCopy {
         case "expired": String(localized: "Nobody answered on \(host).")
         case "failed": String(localized: "The connection to \(host) dropped.")
         default: String(localized: "The session with \(host) is over.")
+        }
+    }
+}
+
+/// A Screen Sharing row's icon: the Settings rows' icon column (17 pt line symbol, growing with
+/// Dynamic Type up to twice its size).
+struct ScreenSharingRowIcon: View {
+    let symbol: String
+    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 17
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    init(_ symbol: String) { self.symbol = symbol }
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: min(size, 34)))
+            .frame(width: CmuxMobileListColumn.grouped(typeSize).mark)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A Screen Sharing row's label: the icon, then the title on the Settings pages' text column.
+struct ScreenSharingRowLabel: View {
+    let title: LocalizedStringKey
+    let symbol: String
+
+    init(_ title: LocalizedStringKey, symbol: String) {
+        self.title = title
+        self.symbol = symbol
+    }
+
+    var body: some View {
+        HStack(spacing: CmuxMobileListColumn.groupedGap) {
+            ScreenSharingRowIcon(symbol).foregroundStyle(theme.colors.label)
+            Text(title).font(theme.type.rowTitle).foregroundStyle(theme.colors.label)
         }
     }
 }

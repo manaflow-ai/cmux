@@ -27,8 +27,12 @@ fn a_plan_over_the_control_limit_still_answers_in_one_reply() {
     let _restore = WireHome(home_path.clone());
     let session = home_path.join("Library/Application Support/cmux/session-com.cmuxterm.app.json");
     std::fs::create_dir_all(session.parent().unwrap()).unwrap();
-    let line = "\u{1b}[32mok\u{1b}[0m compiled a crate\n";
+    // Short lines hit Classic's 4,000-line replay cap before the wire budget.
+    // Keep the sanitized replay itself large enough to require a cut on every tab.
+    let line = format!("\u{1b}[32mok\u{1b}[0m compiled {}\n", "x".repeat(100));
     let scrollback = line.repeat(400_000 / line.len());
+    let replay = cmux_classic_import::replay::replay(&scrollback).unwrap();
+    assert!(100 * replay.len() > crate::REMOTE_SESSION_MESSAGE_MAX_BYTES);
     let workspaces: Vec<Value> = (0..100)
         .map(|index| {
             json!({
@@ -47,13 +51,13 @@ fn a_plan_over_the_control_limit_still_answers_in_one_reply() {
 
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     set_role_for_test(&mux, client, "main");
     set_verified_app_for_test(&mux, client, true);
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let params = json!({"machine": "current", "session": "current",
-                        "bundle_id": "com.cmuxterm.app", "mode": "automatic"});
+                        "bundle_id": "com.cmuxterm.app", "mode": "automatic", "consented": true});
     let request = resource_request("plan", "classic_import.plan", params, None);
     assert!(handle_connection_message(&mux, client, &request, &writer, &scheduler));
 
@@ -75,7 +79,7 @@ fn a_plan_over_the_control_limit_still_answers_in_one_reply() {
         .collect();
     assert_eq!(tabs.len(), 100);
     for kept in tabs {
-        assert!(scrollback.ends_with(kept) && kept.starts_with('\u{1b}'), "{}", kept.len());
+        assert!(replay.ends_with(kept) && kept.starts_with('\u{1b}'), "{}", kept.len());
         assert!(kept.len() > 100_000, "{}", kept.len());
     }
 }

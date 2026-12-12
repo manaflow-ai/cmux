@@ -77,6 +77,15 @@ pub struct Payload {
     pub published_at: u64,
     pub expires_at: u64,
     pub targets: BTreeMap<String, BTreeMap<String, Binary>>,
+    /// Builds no machine keeps (RFD 0224's kill switch): commits or cmux-tui / hook
+    /// SHA-256s. A machine on one takes the channel's build even when it is older, and
+    /// whatever `rollout` says. Missing on older files: none.
+    #[serde(default)]
+    pub revoked: Vec<String>,
+    /// The share of machines that take the build (`hash(host id, commit) mod 100 < pct`).
+    /// Missing on older files: every machine.
+    #[serde(default)]
+    pub rollout: cmux_rollout::Rollout,
 }
 
 impl Payload {
@@ -148,10 +157,34 @@ pub fn open_envelope(body: &[u8], keys: &[(String, [u8; 32])]) -> Result<Vec<u8>
     cmux_signed_envelope::open(body, keys)
 }
 
+/// [`open_envelope`] with an explicit persistent post-quantum ratchet file.
+pub fn open_envelope_with_ratchet(
+    body: &[u8],
+    keys: &[(String, [u8; 32])],
+    ratchet_path: Option<&std::path::Path>,
+) -> Result<Vec<u8>, String> {
+    cmux_signed_envelope::open_with_partners_and_ratchet(body, keys, &[], ratchet_path)
+}
+
+/// Persists the one-way post-quantum downgrade ratchet for `cmux-signed-envelope` at `path`.
+pub fn persist_ratchet_at(path: std::path::PathBuf) {
+    cmux_signed_envelope::hybrid::persist_ratchet_at(path);
+}
+
 /// The payload of `body` when a `keys` signature covers it and it is this
 /// channel's, unexpired at `now` (unix seconds); else why not.
 pub fn verify(body: &[u8], keys: &[(String, [u8; 32])], now: u64) -> Result<Payload, String> {
-    let payload = open_envelope(body, keys)?;
+    verify_at(body, keys, now, None)
+}
+
+/// [`verify`] using an explicit persistent post-quantum ratchet file when given.
+pub fn verify_at(
+    body: &[u8],
+    keys: &[(String, [u8; 32])],
+    now: u64,
+    ratchet_path: Option<&std::path::Path>,
+) -> Result<Payload, String> {
+    let payload = open_envelope_with_ratchet(body, keys, ratchet_path)?;
     let payload: Payload =
         serde_json::from_slice(&payload).map_err(|e| format!("the payload does not parse: {e}"))?;
     if payload.schema != SCHEMA {
@@ -168,6 +201,17 @@ pub fn verify(body: &[u8], keys: &[(String, [u8; 32])], now: u64) -> Result<Payl
     }
     if payload.expires_at <= now {
         return Err(format!("the channel file expired at {} (now {now})", payload.expires_at));
+    }
+    payload.rollout.checked().map_err(|e| format!("the payload's {e}"))?;
+    for entry in &payload.revoked {
+        if !lower_hex(entry, 40) && !lower_hex(entry, 64) {
+            return Err(format!("the payload revokes {entry:?}, not a commit or a SHA-256"));
+        }
+        let own = *entry == payload.commit
+            || payload.targets.values().flat_map(|set| set.values()).any(|b| b.sha256 == *entry);
+        if own {
+            return Err(format!("the payload revokes its own build ({entry})"));
+        }
     }
     Ok(payload)
 }
@@ -280,19 +324,30 @@ impl Cache {
         keys: &[(String, [u8; 32])],
         now: u64,
     ) -> Result<Payload, String> {
+        self.take_at(answer, keys, now, None)
+    }
+
+    /// [`take`] using an explicit persistent post-quantum ratchet file when given.
+    pub fn take_at(
+        &mut self,
+        answer: Answer,
+        keys: &[(String, [u8; 32])],
+        now: u64,
+        ratchet_path: Option<&std::path::Path>,
+    ) -> Result<Payload, String> {
         match answer {
             Answer::NotModified => {
                 let Some(kept) = &self.kept else {
                     return Err("304 Not Modified, but no verified file is kept".to_owned());
                 };
-                let verified = verify(&kept.body, keys, now);
+                let verified = verify_at(&kept.body, keys, now, ratchet_path);
                 if verified.is_err() {
                     self.kept = None;
                 }
                 verified
             }
             Answer::Full { body, etag, last_modified } => {
-                let verified = verify(&body, keys, now);
+                let verified = verify_at(&body, keys, now, ratchet_path);
                 self.kept = match (&verified, etag.is_some() || last_modified.is_some()) {
                     (Ok(_), true) => Some(Kept { body, etag, last_modified }),
                     _ => None,
@@ -305,9 +360,20 @@ impl Cache {
 
 /// This machine's Rust target, as the published binaries name it.
 pub fn local_target() -> Option<&'static str> {
-    match std::env::consts::ARCH {
-        "x86_64" => Some("x86_64-unknown-linux-musl"),
-        "aarch64" => Some("aarch64-unknown-linux-musl"),
+    target_for(std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// The published target for an OS and architecture. Only Linux musl builds are published; any
+/// other OS gets none (the updater turns itself off), never a Linux binary it cannot run.
+pub fn target_for(os: &str, arch: &str) -> Option<&'static str> {
+    match (os, arch) {
+        ("linux", "x86_64") => Some("x86_64-unknown-linux-musl"),
+        ("linux", "aarch64") => Some("aarch64-unknown-linux-musl"),
         _ => None,
     }
+}
+
+/// What `local_target` found no build for, as the updater's off line names it.
+pub fn local_platform() -> String {
+    format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)
 }

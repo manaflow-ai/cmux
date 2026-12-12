@@ -1,6 +1,6 @@
 // l10n-allow-file: test fixtures.
-// A row that cuts its text short opens to all of it (Leo, ask-486cb2cec3: "why the fuck did you guys
-// ffucking ellipsis EVERYTHING WITH NO WAY TO EXPAND WHAT WAS SAID TO SEE"), one test per row kind
+// A row that cuts its text short opens to all of it (Leo, ask-486cb2cec3: "why did you guys
+// ellipsis everything with no way to expand what was said to see"), one test per row kind
 // this fixes:
 // - a tool call's line (no shell): it opens when it has output, or when a long label itself is cut;
 //   a short label with no detail stays an inert row;

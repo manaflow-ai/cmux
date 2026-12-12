@@ -6,7 +6,7 @@ import Testing
 #if os(iOS)
 import UIKit
 
-/// ask-87d30da8e5: the phone's chrome and accent follow the Mac's theme by default. The palette
+/// ask-87d30da8e5: the phone's accent follows the Mac's theme; its backgrounds never do. The palette
 /// is derived from the theme the Mac sends with the Mac's own code, kept on disk so launch and
 /// offline have it before any link, replaced by what a connected Mac sends, and never overrides a
 /// look the person chose on the phone (Match Mac theme off, an accent picked, an explicit Light or Dark).
@@ -194,5 +194,51 @@ import UIKit
         store.set("neutral", forKey: CmuxMobileAccentTheme.settingKey)
         #expect(CmuxMobileAccentTheme(defaults: store, macTheme: macTheme).accentToken == CmuxMobileAccent.neutral.accent)
     }
+
+    #if DEBUG
+    /// 2026-12-04: ChatMacLookUITests' last fixture (light Solarized) stayed in the cache, and the next
+    /// suite on the same simulator (TerminalKeyRowFadeUITests) launched with a cream terminal and failed.
+    /// A launch without `-cmux-mobile-mac-appearance` forgets a fixture's look, live and on disk, and puts
+    /// Match Mac theme back as it was.
+    @Test func aFixturesLookEndsWithTheFixture() async throws {
+        let store = Self.defaults()
+        let cache = Self.cache()
+        let first = CmuxMobileMacTheme(defaults: store, cache: cache)
+        first.matchesMac = false
+        first.applyLaunchFixture(arguments: ["app", "-cmux-mobile-mac-appearance", "mocha"], defaults: store)
+        first.applyLaunchFixture(arguments: ["app", "-cmux-mobile-mac-appearance", "solarized-bubbles"], defaults: store)
+        #expect(first.matchesMac)
+        #expect(first.palette?.isDark == false)
+        await first.settled()
+        #expect(cache.load() != nil)
+
+        // The next launch, a suite with no fixture: the look a fixture left is gone.
+        let next = CmuxMobileMacTheme(defaults: store, cache: cache)
+        #expect(next.palette != nil)
+        next.applyLaunchFixture(arguments: ["app"], defaults: store)
+        #expect(next.appearance == nil)
+        #expect(next.palette == nil)
+        #expect(next.chatLook == nil)
+        #expect(next.matchesMac == false)
+        await next.settled()
+        #expect(cache.load() == nil)
+        #expect(store.object(forKey: CmuxMobileMacTheme.fixtureMarkKey) == nil)
+        #expect(CmuxMobileMacTheme(defaults: store, cache: cache).palette == nil)
+    }
+
+    /// A look a real Mac sent is never a fixture's: a launch without a fixture keeps it.
+    @Test func aLaunchWithNoFixtureKeepsTheMacsLook() async throws {
+        let store = Self.defaults()
+        let cache = Self.cache()
+        let theme = CmuxMobileMacTheme(defaults: store, cache: cache)
+        theme.apply(Self.mocha)
+        await theme.settled()
+        let relaunched = CmuxMobileMacTheme(defaults: store, cache: cache)
+        relaunched.applyLaunchFixture(arguments: ["app"], defaults: store)
+        await relaunched.settled()
+        #expect(relaunched.palette == CmuxMobileMacPalette(Self.mocha))
+        #expect(cache.load() == Self.mocha)
+    }
+    #endif
 }
 #endif

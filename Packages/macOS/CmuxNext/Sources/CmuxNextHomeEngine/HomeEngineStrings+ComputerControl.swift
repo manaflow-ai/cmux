@@ -2,12 +2,29 @@ import Foundation
 
 /// The Chief profile panel's Settings tab and its Computer tab's control bar (who drives the
 /// Chief's computer, ``HomeChiefComputerControlBar``).
-extension HomeEngineStrings {
+nonisolated extension HomeEngineStrings {
     static var tabSettings: String {
         String(localized: "home.engine.tab.settings", defaultValue: "Settings", table: "Home", bundle: .localizedModule)
     }
+    static var tabControls: String {
+        String(localized: "home.engine.tab.controls", defaultValue: "Controls", table: "Home", bundle: .localizedModule)
+    }
     static var editChief: String {
         String(localized: "home.engine.editChief", defaultValue: "Edit Chief…", table: "Home", bundle: .localizedModule)
+    }
+    /// The Harness menu's last item (Settings > Chief's Backend menu says the same).
+    static var connectOtherModels: String {
+        String(localized: "home.engine.connectOtherModels", defaultValue: "Connect other models…", table: "Home", bundle: .localizedModule)
+    }
+    /// A Harness menu row whose harness cannot run now.
+    static func backendUnavailable(_ name: String) -> String {
+        String(localized: "home.engine.backendUnavailable", defaultValue: "\(name) (unavailable)", table: "Home", bundle: .localizedModule)
+    }
+    static var moreSettings: String {
+        String(localized: "home.engine.moreSettings", defaultValue: "More settings...", table: "Home", bundle: .localizedModule)
+    }
+    static var renameChief: String {
+        String(localized: "home.engine.renameChief", defaultValue: "Rename Chief", table: "Home", bundle: .localizedModule)
     }
     static var computerExpand: String {
         String(localized: "home.engine.computer.expand", defaultValue: "Expand", table: "Home", bundle: .localizedModule)

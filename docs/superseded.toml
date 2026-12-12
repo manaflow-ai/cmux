@@ -1,0 +1,86 @@
+# Superseded paths: old code a newer shared runtime replaced, and what to use instead.
+#
+# Leo, 2026-12-04: "we've already done tons of r&d on that stuff. we can't be having old nonsense use old
+# nonsense paths". Move to Cloud still ran the 10-11 transfer path (a whole-folder scan, then the agent
+# transfer pump with its folder copy) while AutoCloud's 11-24 runtime (projected folders, fast start, spare
+# claim) existed, and nothing told the people working on it.
+#
+# scripts/ci/superseded_paths.py (CI step `superseded-paths`, ci/steps.d/superseded-paths.toml) fails a
+# pull request that adds code inside `paths` or adds a line matching one of `symbols` elsewhere, and prints
+# `new`. A change that must touch an old path anyway (a fix while the move to `new` lands, the removal's
+# last step) names the entry: `superseded-ok: ID <why>` beside the code, in a commit message or in the PR
+# description. Deleting old code always passes.
+#
+# Landing a new shared runtime adds an entry here for each path it replaces, in the same pull request
+# (cmuxterm-hq docs/handbook/superseded-path-still-in-use.md). Retire an entry by deleting it once its
+# `paths` are gone.
+#
+# Fields: id, since (the date the replacement landed), old (what the path is), paths (globs: new code
+# there fails), symbols (Python regexes: a new non-comment line matching one, outside `paths`, fails),
+# exempt (globs never checked), new (what to use), new_paths (files of the replacement; --validate checks
+# they exist), why, leo (his words, when he said it).
+
+[[entry]]
+id = "move-to-cloud-agent-transfer"
+since = "2026-11-24"
+old = """
+Move to Cloud's 10-11 path (#19510): `cmux link agent move`, the agent-transfer-v1 pump that freezes the
+chat, pages its bundle from the Mac's daemon to the machine's, and with `--sync` copies the folder while the
+chat is frozen (the app's `CloudMove.swift` / `CloudBringBack.swift` `cli.agentMove`).
+"""
+paths = [
+  "cmux-tui/crates/cmux-tui/src/link/agent_cli.rs",
+  "cmux-tui/crates/cmux-tui/src/link/agent_cli/*.rs",
+]
+symbols = [
+  '\.agentMove\(',
+  'Call::AgentMove\b',
+  '"link",\s*"agent",\s*"move"',
+]
+new = """
+Cloud v2's moves (`cmux-cloud-v2 move --session CHAT --on cloud|local|auto`, cloud-ts/apps/cmux-bridge
+cli-moves.ts and moves.ts; AutoCloud's hand-off at sleep and wake is `cmux-cloud-v2 presence`): the bridge
+stops the chat on the Mac's daemon and runs the same session on a machine, while the folder is read as a
+projection (`cmux link project`): no folder copy before the chat runs. acpmux's `auto_session` runtime
+(#52931, #54159) that this entry first named went with Cloud v1 in #76577.
+"""
+new_paths = [
+  "cloud-ts/apps/cmux-bridge/src/cli-moves.ts",
+  "cloud-ts/apps/cmux-bridge/src/moves.ts",
+  "cmux-tui/crates/cmux-tui/src/link/sync_cli/project.rs",
+]
+why = """
+A Move to Cloud on 2026-12-03 spent most of its time in this path: listing the folder, making a new
+machine with warm spares unclaimed, and pumping the chat across while it was frozen. The replacement sends
+only what changed and does not freeze the chat to copy the folder.
+"""
+leo = "we've already done tons of r&d on that stuff. we can't be having old nonsense use old nonsense paths (2026-12-04)"
+
+[[entry]]
+id = "move-to-cloud-folder-scan"
+since = "2026-11-24"
+old = """
+The whole-folder listing before any machine is picked (`cmux link start-chat preflight`,
+`sync_cli::estimate::of_folder`, #45324 of 2026-11-17): it decides a copy's size and time up front, so a
+move or a start waits on listing the whole folder before the machine starts.
+"""
+paths = [
+  "cmux-tui/crates/cmux-tui/src/link/sync_cli/estimate.rs",
+]
+symbols = [
+  '\.startChatPreflight(Answer)?\(',
+  'Call::StartChatPreflight\b',
+  'estimate::of_folder\(',
+  '"start-chat",\s*"preflight"',
+]
+new = """
+A projected folder (RFD 0007, `cmux link project`, on by default for moves since #63476): the machine
+mounts a stat-only manifest and reads bytes on first use, so nothing waits on a copy; start or claim the
+machine (`link start-chat warm-spare`, cmux-cloud-start-core spare_setup.rs) while the manifest is made.
+"""
+new_paths = [
+  "cmux-tui/crates/cmux-tui/src/link/sync_cli/project.rs",
+  "cmux-tui/crates/cmux-cloud-start-core/src/spare_setup.rs",
+]
+why = "The largest step of a slow Move to Cloud on 2026-12-03 was this listing, run before the machine started."
+leo = "we've already done tons of r&d on that stuff. we can't be having old nonsense use old nonsense paths (2026-12-04)"

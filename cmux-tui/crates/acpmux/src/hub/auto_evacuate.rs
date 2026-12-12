@@ -61,7 +61,7 @@ impl BudgetSource for MeterSource {
 
 /// The daemon's mover: `session move ID --host auto`'s steps, driven over this daemon's own
 /// socket, exactly as the CLI drives them.
-struct SessionMove;
+pub(crate) struct SessionMove;
 
 impl Mover for SessionMove {
     fn move_off<'a>(&'a self, id: &'a str) -> Boxed<'a, Result<String, String>> {
@@ -83,18 +83,13 @@ impl Mover for SessionMove {
 }
 
 /// What the timer keeps between ticks.
+#[derive(Default)]
 pub(crate) struct Evacuator {
     tracker: Tracker,
     state: Hysteresis,
     /// When each chat (by id and by name, so one brought back under a new id counts) was last
     /// moved or tried, in hub-clock ms. Entries past the cooldown are dropped each tick.
     moved: HashMap<String, u64>,
-}
-
-impl Default for Evacuator {
-    fn default() -> Self {
-        Self { tracker: Tracker::default(), state: Hysteresis::default(), moved: HashMap::new() }
-    }
 }
 
 impl Evacuator {
@@ -185,7 +180,7 @@ impl Hub {
         setting: &Setting,
         mover: &dyn Mover,
     ) {
-        let session = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(&m.id).cloned();
+        let session = self.session_get(&m.id);
         let Some(session) = session else { return };
         let idle_min = m.idle_ms / 60_000;
         let back = format!("cmux move {} --from MACHINE --to here", m.name);
@@ -202,15 +197,24 @@ impl Hub {
             json!({"text": text, "why": plan.why, "idleMs": m.idle_ms, "back": back,
                    "cooldownSecs": setting.cooldown_secs}),
         );
-        match mover.move_off(&m.id).await {
+        // The move's wall time, from the request to the chat running on the other machine
+        // (RFD 0072 clause 1: "no move time has been measured"). It goes into the log line (and
+        // a failed move's note), so every real move is a measurement.
+        let started = std::time::Instant::now();
+        let moved = mover.move_off(&m.id).await;
+        let move_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        match moved {
+            // No note here: the chat has left, and its history travels in the move's copy.
             Ok(host) => tracing::info!(
                 session = %m.id, name = %m.name, to = %host, idle_min, why = %plan.why,
+                move_ms,
                 back = %format!("cmux move {} --from {host} --to here", m.name),
                 "autoEvacuate: moved an idle chat off this over-budget machine"
             ),
             Err(why_not) => {
                 tracing::warn!(
                     session = %m.id, name = %m.name, idle_min, why = %plan.why, error = %why_not,
+                    move_ms,
                     "autoEvacuate: an idle chat did not move; it stays here"
                 );
                 self.append(
@@ -218,7 +222,7 @@ impl Hub {
                     "mux",
                     NOTE_KIND,
                     json!({"text": format!("It stayed on this machine: {why_not}"),
-                           "failed": why_not}),
+                           "failed": why_not, "moveMs": move_ms}),
                 );
             }
         }
@@ -272,6 +276,6 @@ pub(crate) fn reading_at(level: crate::host_pressure::Level) -> Reading {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "auto_evacuate_tests.rs"]
 mod tests;

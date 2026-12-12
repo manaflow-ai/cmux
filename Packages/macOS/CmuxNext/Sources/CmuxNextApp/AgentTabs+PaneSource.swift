@@ -14,7 +14,7 @@ import Foundation
     /// the app starts the daemon with no dev origin and no `--dev`
     /// (``AcpmuxEnvironment/resolve(build:bundledBinDirectory:environment:userHome:uid:isExecutable:launchEnvironment:)``). Only the
     /// browser dev slot, with no host, still needs both (dev-slot.sh). `daemons`: the app's local daemons.
-    static func resolvePane(build: BuildIdentity?, environment: [String: String], showcase: Bool, daemons: AcpmuxLocalDaemons, peerApprover: AgentPanePeerApprover?)
+    static func resolvePane(build: BuildIdentity?, environment: [String: String], showcase: Bool, daemons: AcpmuxLocalDaemons, peerApprover: AgentPanePeerApprover?, secondCopy: Bool = false)
         -> (source: AgentPaneSource?, host: any AgentPaneHostProviding) {
         #if DEBUG
         let allowsDevServer = true
@@ -33,13 +33,13 @@ import Foundation
         // presets read its Chief home from the daemon's own environment (chief_builtins.rs).
         let chief = ChiefHome.resolve(tag: build?.tag, environment: environment)
         let chiefMuxHome = chief.usesAppAcpmux ? chief.muxHome.path : nil
-        // A DEV build with `CMUX_NEXT_ACPMUX_ATTACH` reads that home's daemon; its host never starts,
-        // upgrades or hands that daemon off (``AcpmuxEnvironment/isAttached``).
+        // A DEV build with `CMUX_NEXT_ACPMUX_ATTACH` reads that home's daemon, as a second copy reads its build's (`forSecondCopy`);
+        // its host never starts, upgrades or hands that daemon off (``AcpmuxEnvironment/isAttached``).
         let attach = AcpmuxEnvironment.attachHome(build: build, environment: environment)
         let resolve: @Sendable () -> AcpmuxEnvironment? = {
             AcpmuxEnvironment.resolve(build: build, bundledBinDirectory: bin, environment: environment,
                                       launchEnvironment: launch.terminalEnvironment).map { own in
-                var resolved = attach.map { own.attached(to: $0) } ?? own
+                var resolved = attach.map { own.attached(to: $0) } ?? (secondCopy ? own.forSecondCopy(build: build) : own)
                 if let chiefMuxHome { resolved.childEnvironment[AcpmuxEnvironment.chiefMuxHomeKey] = chiefMuxHome }
                 return resolved
             }

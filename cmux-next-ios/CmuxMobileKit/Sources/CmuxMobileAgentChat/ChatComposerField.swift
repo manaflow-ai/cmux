@@ -19,9 +19,6 @@ struct ChatComposerField: UIViewRepresentable {
     /// A copied image or file pasted into the field (edit menu Paste or
     /// Command-V): the composer attaches it.
     var onPasteAttachments: (() -> Void)?
-    /// The draft gained or lost a line (typed, or set from outside): the bottom stack's next
-    /// height change moves on `ComposerLineMotion`, not the stack's slower spring.
-    var onLineChange: (() -> Void)?
 
     static let maxLines = ComposerFieldHeight.defaultMaxLines
     static let accessibilityIdentifier = "chat.composer.field"
@@ -67,7 +64,6 @@ struct ChatComposerField: UIViewRepresentable {
         }
         if view.text != text {
             view.text = text
-            if view.lineCountChangePending { onLineChange?() }
             view.invalidateIntrinsicContentSize()
         }
         if view.placeholder != placeholder { view.placeholder = placeholder }
@@ -96,8 +92,13 @@ struct ChatComposerField: UIViewRepresentable {
     }
 
     /// A field torn down while focused (the permission bar replaced it) leaves no focus behind.
+    /// The focus is cleared after the teardown: SwiftUI dismantles the field while it tears down
+    /// the view that owns the focus state (New Task closing), and writing that state then aborts
+    /// the app on iOS 26.
     static func dismantleUIView(_ view: ChatComposerTextView, coordinator: Coordinator) {
-        if coordinator.parent.isFocused { coordinator.parent.isFocused = false }
+        guard coordinator.parent.isFocused else { return }
+        let focus = coordinator.parent.$isFocused
+        Task { @MainActor in if focus.wrappedValue { focus.wrappedValue = false } }
     }
 
     /// Grows a line at a time up to `maxLines`, then scrolls inside
@@ -120,14 +121,7 @@ struct ChatComposerField: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) {
-            if (textView as? ComposerReturnTextView)?.lineCountChangePending == true {
-                // A line came or went: the field grows (or shrinks) on the same short spring the
-                // stack and the transcript above it take, one motion (`ComposerLineMotion`).
-                parent.onLineChange?()
-                withAnimation(ComposerLineMotion.animation.unlessReduceMotion) { parent.text = textView.text }
-            } else {
-                parent.text = textView.text
-            }
+            parent.text = textView.text
             (textView as? ComposerReturnTextView)?.updatePlaceholder()
             textView.invalidateIntrinsicContentSize()
             (textView as? ComposerReturnTextView)?.followCaret()
@@ -143,6 +137,9 @@ extension EnvironmentValues {
     /// The chat is built but not shown: a terminal tab's chat face parked at zero opacity
     /// behind its terminal (`TerminalChatPair`).
     @Entry public var chatFaceHidden = false
+    /// The chat's page is built but not the one the person looks at: a tab page beside the active
+    /// one, or the active one while the tab grid, a swipe or a menu is over it.
+    @Entry public var chatPageAway = false
 }
 
 final class ChatComposerTextView: ComposerReturnTextView {

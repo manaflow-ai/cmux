@@ -75,6 +75,14 @@ class TreeAuditTests(unittest.TestCase):
         self.assertEqual(attributes["Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxPaneMethods+Params.swift"],
                          "cmux-insertions-v1")
 
+    def test_daemon_abi_baseline_preserves_comparison_evidence(self):
+        path = "cmux-tui/spec/api-compat.surface.json"
+        self.assertEqual(generated_merge.Catalog(ROOT).family(path), path)
+        self.assertEqual(generated_merge.merge_attributes(ROOT, [path])[path], "unspecified")
+        commands, notes = generated_merge.plan([path])
+        self.assertEqual(commands, [])
+        self.assertTrue(any("refuses uncovered breaks" in note for note in notes))
+
     def test_every_here_command_names_a_tracked_script(self):
         tracked = set(generated_merge.tracked(ROOT))
         for family, entry in generated_merge.REGENERATE.items():
@@ -260,6 +268,29 @@ class MergeRegeneratesTests(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-q", "-m", f"add {name}")
 
+    def test_conflicting_daemon_baselines_keep_both_sides_visible(self):
+        path = "cmux-tui/spec/api-compat.surface.json"
+        baseline = self.repo / path
+        baseline.parent.mkdir(parents=True)
+        baseline.write_text('{"operation": "original"}\n')
+        with (self.repo / ".gitattributes").open("a") as attrs:
+            attrs.write(f"{path} !merge\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "baseline")
+        self.git("checkout", "-q", "-b", "lane")
+        baseline.write_text('{"operation": "lane"}\n')
+        self.git("commit", "-qam", "lane baseline")
+        self.git("checkout", "-q", "main")
+        baseline.write_text('{"operation": "newer-base"}\n')
+        self.git("commit", "-qam", "newer baseline")
+        self.git("checkout", "-q", "lane")
+        merged = self.git("merge", "--no-edit", "main", check=False)
+        self.assertEqual(merged.returncode, 1, merged.stdout + merged.stderr)
+        self.assertIn(path, self.git("diff", "--name-only", "--diff-filter=U").stdout)
+        self.assertIn('"lane"', baseline.read_text())
+        self.assertIn('"newer-base"', baseline.read_text())
+        self.assertEqual(generated_merge.plan([path])[0], [])
+
     def test_a_generated_only_conflict_merges_and_regenerates_with_no_person(self):
         self.git("checkout", "-q", "-b", "lane")
         self.add_input("lane")
@@ -304,9 +335,11 @@ out = pathlib.Path({SETTINGS_SWIFT!r})
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text('let settingKeys = [\\n' + ''.join(f'    "{{k}}",\\n' for k in keys) + ']\\n')
 """
-# Stands for regenerate-settings-exports.sh, which only a Mac runs: in this fixture each side's commit ran it,
-# the merge never does.
-MAC_EXPORTER = """import json, pathlib
+# Stands for export-settings-linux.sh (python3, any host): each side's commit ran it, and regenerate --merge reruns
+# it on the merged sources. A file `undecided` stands for its exit 2 (a Swift shape it cannot read): nothing written.
+EXPORTER = """import json, pathlib, sys
+if pathlib.Path('undecided').exists():
+    sys.exit(2)
 keys = sorted(p.stem for p in pathlib.Path('settings-sources').glob('*.key'))
 def write(path, text):
     pathlib.Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -331,8 +364,9 @@ class SettingsKeysFromBothSidesTests(unittest.TestCase):
     never runs when a merge stops on a hand-written conflict and is finished with `git commit`.
 
     The detector: a merge of two sides that each add a different settings key keeps both keys in every output,
-    after `regenerate --merge` and with no regenerate at all, and an old `driver = true` clone fails regenerate
-    naming the file that lost base's rows."""
+    after `regenerate --merge` and with no regenerate at all; regenerate rebuilds every settings export on any host
+    (export-settings-linux.sh since 2026-12-08), so even an old `driver = true` clone ends with every key, and an
+    export that cannot decide (exit 2) fails regenerate naming each file that lost base's rows."""
 
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="generated-merge-keys-"))
@@ -351,7 +385,7 @@ class SettingsKeysFromBothSidesTests(unittest.TestCase):
                 {"id": "settings-sources", "generator": "gen_swift.py", "outputs": [SETTINGS_SWIFT],
                  "status": "committed"}]}))
         (self.repo / "gen_swift.py").write_text(SWIFT_GENERATOR)
-        (self.repo / "mac_export.py").write_text(MAC_EXPORTER)
+        (self.repo / "settings_export.py").write_text(EXPORTER)
         (self.repo / "notes.txt").write_text("base\n")
         self.git("init", "-q", "-b", "main")
         self.add_keys("aaa.first", "zzz.last")
@@ -359,7 +393,8 @@ class SettingsKeysFromBothSidesTests(unittest.TestCase):
         self.addCleanup(lambda: (generated_merge.REGENERATE.clear(), generated_merge.REGENERATE.update(saved)))
         generated_merge.REGENERATE.clear()
         generated_merge.REGENERATE["settings-sources"] = generated_merge.here((sys.executable, "gen_swift.py"))
-        generated_merge.REGENERATE["docs/mdm/com.manaflow.cmux.json"] = generated_merge.autofix("mac_export.py")
+        generated_merge.REGENERATE["docs/mdm/com.manaflow.cmux.json"] = generated_merge.here(
+            (sys.executable, "settings_export.py"))
 
     def drivers(self, *, old: bool):
         """The drivers scripts/install-git-hooks.sh registers, or (OLD) the `true` every clone had before."""
@@ -378,7 +413,7 @@ class SettingsKeysFromBothSidesTests(unittest.TestCase):
             (self.repo / "settings-sources" / f"{key}.key").write_text(key + "\n")
         if notes is not None:
             (self.repo / "notes.txt").write_text(notes)
-        for script in ("gen_swift.py", "mac_export.py"):  # a Mac commit: every output rebuilt
+        for script in ("gen_swift.py", "settings_export.py"):  # every output rebuilt
             subprocess.run([sys.executable, script], cwd=self.repo, check=True)
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "add " + " ".join(keys))
@@ -429,18 +464,33 @@ class SettingsKeysFromBothSidesTests(unittest.TestCase):
         code, err = self.regenerate()
         self.assertEqual(code, 0, err)
 
-    def test_an_old_keep_ours_clone_fails_regenerate_naming_the_file(self):
+    def test_an_old_keep_ours_clone_gets_every_key_back_from_the_rebuild(self):
+        """The settings exports are rebuilt on any host now, so even a clone whose drivers keep one side ends
+        the merge with base's keys: regenerate --merge reruns the export on the merged sources."""
         self.drivers(old=True)
         self.branches(conflict=False)
         merged = self.git("merge", "--no-edit", "main", check=False)
         self.assertEqual(merged.returncode, 0, merged.stdout + merged.stderr)
         self.assertNotIn("appearance.twoTone", (self.repo / "schemas/settings/settings-schema.json").read_text())
         code, err = self.regenerate()
+        self.assertEqual(code, 0, err)
+        self.assert_both_keys("after regenerate --merge")
+
+    def test_an_export_that_cannot_decide_fails_regenerate_naming_the_dropped_rows(self):
+        """export-settings-linux.sh's exit 2 leaves the merge's copy: regenerate --merge must not count the family
+        rebuilt, so a copy that kept one side is named instead of passed (the catch-up then pushes nothing)."""
+        self.drivers(old=True)
+        self.branches(conflict=False)
+        merged = self.git("merge", "--no-edit", "main", check=False)
+        self.assertEqual(merged.returncode, 0, merged.stdout + merged.stderr)
+        (self.repo / "undecided").write_text("")
+        code, err = self.regenerate()
         self.assertEqual(code, 1)
+        self.assertIn("settings_export.py` exited 2", err)
         for path in SETTINGS_EXPORTS:
             self.assertIn(f"{path}: the merge dropped", err)
         self.assertIn("appearance.twoTone", err)
-        self.assertNotIn(SETTINGS_SWIFT, err)  # regenerate rebuilt that one from the merged sources
+        self.assertNotIn(SETTINGS_SWIFT, err)  # its own rebuild succeeded
         self.assertIn("appearance.twoTone", (self.repo / SETTINGS_SWIFT).read_text())
 
 
@@ -483,6 +533,148 @@ class InsertionsOnTheHandWrittenRegistriesTests(unittest.TestCase):
         merged = git("merge", "--no-edit", "main", check=False)
         self.assertEqual(merged.returncode, 0, merged.stdout + merged.stderr)
         self.assertEqual(json.loads(path.read_text())["requests"], ["a", "lane", "base", "z"])
+
+
+class AMergeThatDoesNotParseIsMarkedTests(unittest.TestCase):
+    """cmux#50003, 2026-11-25: feat-cmux-next held `cmux-deadline` twice in cmux-tui/crates/acpmux/Cargo.toml
+    (cmux#55199 and cmux#54487 each added it, at two places, and the line merge of the two was clean). A lane
+    that only added its own dependency merged that base and got the file as a conflict with no markers and no
+    reason, and cargo could not load the workspace. The three files are that merge's blobs, trimmed."""
+
+    BASE = (
+        "[dependencies]\n"
+        "cmux-agent-wire.workspace = true\n"
+        "cmux-netwatch.workspace = true\n"
+        "cmux-build-space.workspace = true\n"
+        "cmux-stats-live.workspace = true\n"
+        "serde.workspace = true\n"
+    )
+    LANE = BASE.replace(
+        "cmux-build-space.workspace = true\n",
+        "cmux-build-space.workspace = true\n"
+        "# The team's hosted forum (`hub/forum_hosted.rs`): cmux-forum's post, reply and search.\n"
+        'cmux-forum-hosted = { path = "../cmux-forum-hosted", features = ["http"] }\n',
+    )
+    TWICE = BASE.replace(
+        "cmux-netwatch.workspace = true\n",
+        "# Deadlines on silence since the last progress, not a wall clock (peer frame writes, mesh reads).\n"
+        'cmux-deadline = { workspace = true, features = ["tokio"] }\n'
+        "cmux-netwatch.workspace = true\n",
+    ).replace(
+        "serde.workspace = true\n",
+        "# One deadline per wait (daemon/watchdog.rs: a hello waits until systemd's own limit).\n"
+        "cmux-deadline.workspace = true\n"
+        "serde.workspace = true\n",
+    )
+    ONCE = TWICE.replace(
+        "# One deadline per wait (daemon/watchdog.rs: a hello waits until systemd's own limit).\n"
+        "cmux-deadline.workspace = true\n", "")
+    PATH = "cmux-tui/crates/acpmux/Cargo.toml"
+
+    def drive(self, base, ours, theirs, path=PATH):
+        tmp = Path(tempfile.mkdtemp(prefix="generated-merge-unparsed-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        for name, text in (("base", base), ("ours", ours), ("theirs", theirs)):
+            (tmp / name).write_text(text)
+        run = subprocess.run(
+            [sys.executable, "-I", str(ROOT / "scripts/merge-insertions.py"),
+             str(tmp / "base"), str(tmp / "ours"), str(tmp / "theirs"), path, "7"],
+            capture_output=True, text=True, cwd=tmp)
+        return run, (tmp / "ours").read_text()
+
+    @unittest.skipIf(sys.version_info < (3, 11), "the driver checks TOML with tomllib")
+    def test_a_base_that_names_a_key_twice_is_a_marked_conflict_that_says_why(self):
+        run, merged = self.drive(self.BASE, self.LANE, self.TWICE)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn(
+            "<<<<<<< ours\n=======\ncmux-deadline.workspace = true\n>>>>>>> theirs\n", merged)
+        self.assertEqual(merged.count("<<<<<<<"), 1)
+        self.assertIn("cmux-forum-hosted", merged)  # the rest is still the merge of both sides
+        self.assertIn(self.PATH, run.stderr)
+        self.assertIn("the copy being merged in already did not parse", run.stderr)
+        self.assertNotIn("this branch's copy", run.stderr)
+
+    @unittest.skipIf(sys.version_info < (3, 11), "the driver checks TOML with tomllib")
+    def test_a_line_one_side_deleted_stays_deleted(self):
+        # The lane branched while the base held the key twice; the base then dropped the second.
+        lane = self.TWICE.replace("cmux-build-space.workspace = true\n",
+                                  'cmux-build-space.workspace = true\ncmux-forum-hosted = { path = "x" }\n')
+        run, merged = self.drive(self.TWICE, lane, self.ONCE)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(merged.count("cmux-deadline"), 1)
+        self.assertIn("cmux-forum-hosted", merged)
+        self.assertNotIn("<<<<<<<", merged)
+
+    def test_a_key_each_side_added_at_its_own_place_is_marked_with_both_copies(self):
+        base = '{\n  "a": 1,\n  "b": 2,\n  "c": 3,\n  "d": 4,\n  "e": 5,\n  "f": 6,\n  "g": 7\n}\n'
+        ours = base.replace('  "a": 1,\n', '  "a": 1,\n  "new": 1,\n')
+        theirs = base.replace('  "f": 6,\n', '  "f": 6,\n  "new": 2,\n')
+        run, merged = self.drive(base, ours, theirs, "config/thing.json")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertEqual(merged, f"<<<<<<< ours\n{ours}=======\n{theirs}>>>>>>> theirs\n")
+        self.assertIn("config/thing.json: the merged file does not parse (duplicate key)", run.stderr)
+
+
+
+class RustModListsMergeSortedTests(unittest.TestCase):
+    """cmux#56459: acpmux `hub/mod.rs` keeps its `mod` list sorted by name. A branch made before the sort
+    adds one `mod` among the old order; merged with the sorted base, every line around it moved, and the line
+    merge stops although only the one line is new. The driver merges the three again with each list sorted."""
+
+    BASE = ("//! hub\n\nmod zeta;\n// Alpha's note.\nmod alpha;\n#[cfg(test)]\nmod mid_tests;\nmod beta;\n"
+            "pub use alpha::A;\n\nfn f() {}\nmod gamma;\n")
+    SORTED = ("//! hub\n\n// Alpha's note.\nmod alpha;\nmod beta;\nmod gamma;\n#[cfg(test)]\nmod mid_tests;\n"
+              "mod zeta;\npub use alpha::A;\n\nfn f() {}\n")
+    PATH = "cmux-tui/crates/acpmux/src/hub/mod.rs"
+
+    def drive(self, base, ours, theirs, path=PATH):
+        tmp = Path(tempfile.mkdtemp(prefix="rust-mods-merge-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        for name, text in (("base", base), ("ours", ours), ("theirs", theirs)):
+            (tmp / name).write_text(text)
+        run = subprocess.run(
+            [sys.executable, "-I", str(ROOT / "scripts/merge-insertions.py"),
+             str(tmp / "base"), str(tmp / "ours"), str(tmp / "theirs"), path, "7"],
+            capture_output=True, text=True, cwd=tmp)
+        return run, (tmp / "ours").read_text()
+
+    def test_a_branch_from_before_the_sort_merges_its_new_mod_into_place(self):
+        lane = self.BASE.replace("mod zeta;\n", "mod zeta;\n// Delta's note.\nmod delta;\n")
+        run, merged = self.drive(self.BASE, lane, self.SORTED)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(merged, self.SORTED.replace("mod gamma;\n", "// Delta's note.\nmod delta;\nmod gamma;\n"
+                                                     ).replace("mod beta;\n// Delta", "mod beta;\n// Delta"))
+        self.assertLess(merged.index("mod beta;"), merged.index("mod delta;"))
+        self.assertLess(merged.index("mod delta;"), merged.index("mod gamma;"))
+
+    def test_the_sorted_base_merged_into_the_old_branch_the_other_way_round(self):
+        lane = self.BASE.replace("mod beta;\n", "mod beta;\nmod epsilon;\n")
+        run, merged = self.drive(self.BASE, self.SORTED, lane)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("mod beta;\nmod epsilon;\nmod gamma;\n", merged)
+
+    def test_a_real_conflict_stays_a_conflict(self):
+        lane = self.BASE.replace("fn f() {}", "fn f() { 1 }")
+        sorted_edit = self.SORTED.replace("fn f() {}", "fn f() { 2 }")
+        run, merged = self.drive(self.BASE, lane, sorted_edit)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("<<<<<<<", merged)
+
+    def test_a_file_with_macros_is_never_reordered(self):
+        base = "macro_rules! m { () => {} }\n" + self.BASE
+        lane = base.replace("mod zeta;\n", "mod zeta;\nmod delta;\n")
+        theirs = "macro_rules! m { () => {} }\n" + self.SORTED
+        run, merged = self.drive(base, lane, theirs)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("<<<<<<<", merged)
+
+    def test_two_unsorted_sides_are_left_in_their_order(self):
+        ours = self.BASE.replace("mod beta;\n", "mod beta;\nmod omega;\n")
+        theirs = self.BASE.replace("mod beta;\n", "mod beta;\nmod kappa;\n")
+        run, merged = self.drive(self.BASE, ours, theirs)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("mod zeta;\n// Alpha's note.\nmod alpha;", merged)
+        self.assertIn("mod beta;\nmod omega;\nmod kappa;\n", merged)
 
 
 if __name__ == "__main__":

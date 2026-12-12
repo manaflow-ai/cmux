@@ -23,9 +23,9 @@ test("the choice row and the card show on Agents; showing reads and changes noth
   expect(page.container.querySelector('[data-row-key="agents.cmuxMcp"]')).not.toBeNull();
   const element = card(page.container);
   expect(element.textContent).toContain("Agents on This Mac");
-  expect(element.textContent).toContain("Agents you start in cmux get cmux’s tools.");
+  expect(element.textContent).toContain("Agents started inside cmux receive cmux tools automatically.");
   expect(states(element)).toEqual(["claude:terminals", "codex:terminals"]);
-  expect(element.textContent).toContain("Gets cmux’s tools in cmux");
+  expect(element.textContent).toContain("Active in cmux");
   expect(button(element, "turnOn")).toBeNull();
   expect(page.provider.agentToolsRuns).toEqual([]);
   expect(ops(page.provider, "cmux.settings.agentTools.run")).toEqual([{ action: "refresh" }]);
@@ -51,23 +51,26 @@ test("turned off: the agents say so; Turn On sets it on, then they get cmux's to
   await settle();
   expect(page.provider.agentToolsRuns).toEqual([{ action: "turnOn" }]);
   expect(states(element)).toEqual(["claude:terminals", "codex:terminals"]);
-  expect(element.textContent).toContain("Gets cmux’s tools in cmux");
+  expect(element.textContent).toContain("Active in cmux");
   expect(button(element, "turnOn")).toBeNull();
   page.unmount();
 });
 
-test("the manual lines are labelled manual, and Copy copies one; nothing runs them", async () => {
+test("the manual lines are labelled by agent, and Copy copies one with feedback; nothing runs them", async () => {
   const page = await renderPage({ path: "/settings/agents" });
   await settle();
   const element = card(page.container);
   const manual = element.querySelector<HTMLElement>("[data-agent-tools-manual]")!;
-  expect(manual.textContent).toContain("Use cmux Tools Outside cmux (Manual)");
-  expect(manual.textContent).toContain("run an agent’s line yourself");
+  expect(manual.textContent).toContain("Use cmux Tools Outside cmux");
+  expect(manual.textContent).toContain("Claude Code");
+  expect(manual.textContent).toContain("Codex");
   const lines = [...manual.querySelectorAll("[data-agent-tools-manual-line]")].map((line) => line.textContent);
   expect(lines).toEqual(page.provider.agentTools.manual!);
-  await act(async () => manual.querySelectorAll<HTMLButtonElement>('[data-agent-tools-action="copy"]')[1]!.click());
+  const copyBtns = manual.querySelectorAll<HTMLButtonElement>('[data-agent-tools-action="copy"]');
+  await act(async () => copyBtns[1]!.click());
   await settle();
   expect(page.provider.clipboard).toBe(page.provider.agentTools.manual![1]!);
+  expect(copyBtns[1]!.textContent).toBe("Copied");
   expect(page.provider.agentToolsRuns).toEqual([]);
   page.unmount();
 });

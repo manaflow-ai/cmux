@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
+import CmuxMobileMarkdown
 import SwiftUI
 import UIKit
 
@@ -56,6 +57,18 @@ public struct AgentChatPreview: View {
         SentAttachmentThumbnails.shared.drawing(hold.thumbnails, draw)
     }
 
+    /// Whether a still of these turns can draw every row the preview shows of them. Math is drawn
+    /// by a web view (`WebMarkdownView`), whose page is drawn out of process: a still cannot draw
+    /// it (`ImageRenderer` drew a yellow box with a prohibited sign, a layer's drawing leaves it
+    /// empty), so a card that shows math stays live.
+    @MainActor
+    public static func drawsAsStill(store: AgentChatStore, turns: [AgentTurn]) -> Bool {
+        !AgentChatPreviewModel().tail(of: store, turns: turns).contains { row in
+            guard case .block(_, let block) = row.kind else { return false }
+            return MarkdownDocument(blocks: [block]).needsWebRenderer
+        }
+    }
+
     public var body: some View {
         // Laid out as the live page at rest (`ChatTranscriptController`), so a card opens into
         // its page without a jump: the rows bottom aligned on the composer's gap
@@ -83,9 +96,6 @@ public struct AgentChatPreview: View {
             .modifier(ChatTextSize(display: display))
             .clipped()
             .allowsHitTesting(false)
-            // Its rows draw their UIKit controls' stand-ins (`chatStill`): a tab card's picture
-            // is an `ImageRenderer` still of this view.
-            .environment(\.chatStill, true)
     }
 
     private var isEmpty: Bool { turns.map(\.isEmpty) ?? !store.hasTurns }
@@ -201,16 +211,6 @@ struct PreviewRowProbe: ViewModifier {
     }
 }
 
-extension EnvironmentValues {
-    /// The rows are drawn as a still (a tab card's picture, `AgentCardRasterizer`, or the live
-    /// preview that stands in until it is drawn). `ImageRenderer` draws only SwiftUI's own views:
-    /// a control UIKit draws (`Menu`, `ShareLink`, a text field) comes out as its yellow "can't
-    /// render" placeholder (Leo, 2026-11-17: "Weird placeholder for retries esp in preview", the
-    /// error card's Retry with another model). A row reads this and draws that control's label
-    /// as plain SwiftUI instead, at the same size, so the still looks like the live chat.
-    @Entry var chatStill = false
-}
-
 /// The card's rows: the transcript's rows (memoized per turn, an answer parsed by its
 /// tail), cut to what a bottom-aligned card can show. The card stays alive beside the
 /// live page, so drawing the whole chat laid out every streamed answer in full (its
@@ -243,7 +243,8 @@ final class AgentChatPreviewModel {
             let shown = Array(turns.suffix(count))
             let built = builder.build(turns: shown, pendingPermission: store.pendingPermission,
                                       askOpen: store.pendingPermission != nil || store.pendingQuestion != nil, permissionBarHidden: false,
-                                      earlierHistory: count >= turns.count && store.hasEarlierHistory)
+                                      earlierHistory: count >= turns.count && store.hasEarlierHistory,
+                                      startLabels: store.startLabels)
             var out: [ChatRow] = []
             var height: CGFloat = 0
             var filled = false

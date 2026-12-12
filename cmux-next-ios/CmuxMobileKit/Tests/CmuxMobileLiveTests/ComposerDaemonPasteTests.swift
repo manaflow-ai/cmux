@@ -21,10 +21,8 @@ import Testing
         daemon.afterAttach = nil
         daemon.pasteSubmit = pasteSubmit
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession(surface: 7) {
-            let channel = try await link.openChannel(service: "daemon", args: [:])
-            channels.append(channel)
-            return DaemonClient(channel: channel)
+        let session = DaemonTerminalSession.patient(surface: 7) {
+            DaemonClient(channel: try await channels.open(on: link))
         }
         if let clock { session.now = clock }
         session.start { _ in }
@@ -44,9 +42,8 @@ import Testing
         model.composerText = Self.draft
         model.send()
         try await waitUntil { !sends(daemon).isEmpty }
-        // Past the mirror's Enter delay (several times over): no separate Return follows. A second request ends
-        // the wait at once, so a stray Enter fails here and a quiet daemon is not waited on past the window.
-        try await waitWhile(for: ComposerSubmit.enterDelay * 5) { sends(daemon).count == 1 }
+        // Past the mirror's 60 ms Enter delay: no separate Return follows.
+        try await Task.sleep(for: .milliseconds(300)) // test: a window for a request that must not come; load only shortens it
         let sent = sends(daemon)
         #expect(sent.count == 1, "one request, no separate Enter: \(sent)")
         let request = try #require(sent.first)
@@ -82,10 +79,7 @@ import Testing
         model.composerText = Self.draft
         // No page here: the mirror path has no surface, so nothing reaches the daemon.
         model.send()
-        // The daemon records requests in the order the session wrote them: once a key sent after the Send is
-        // recorded, anything the Send had put on the wire is too.
-        session.send(Data("z".utf8))
-        try await waitUntil { sends(daemon).contains { $0["bytes"] != nil } }
+        try await Task.sleep(for: .milliseconds(300)) // test: a window for a request that must not come; load only shortens it
         #expect(!sends(daemon).contains { $0["submit"] != nil || $0["text"] != nil })
     }
 
@@ -114,7 +108,7 @@ import Testing
         model.send()
         try await waitUntil { sends(daemon).count == 1 }
         #expect(model.composerText.isEmpty)
-        await channels.last?.close(code: "link_closed", reason: "link dropped")
+        try await linkDrops(channels, under: session, reason: "link dropped")
         try await waitUntil { model.composerNotice != nil }
         #expect(model.composerNotice == TerminalConnectionState.composerSendNotSentNotice)
         #expect(model.composerText == Self.draft)
@@ -127,12 +121,12 @@ import Testing
         var clock: TimeInterval = 1000
         let (daemon, session, model) = try await rig(pasteSubmit: true, channels: channels, clock: { clock })
         defer { session.stop() }
-        await channels.last?.close(code: "link_closed", reason: "blip")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "blip")
         model.composerText = Self.draft
         model.send()
         #expect(model.composerText.isEmpty)
         clock += DaemonTerminalSession.inputHoldLimit + 0.5
+        channels.restoreLink()
         session.reconnect()
         try await waitUntil { session.isAttached }
         try await waitUntil { model.composerNotice != nil }
@@ -146,8 +140,7 @@ import Testing
         let channels = ChannelLog()
         let (_, session, model) = try await rig(pasteSubmit: true, channels: channels, clock: { 1000 })
         defer { session.stop() }
-        await channels.last?.close(code: "link_closed", reason: "blip")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "blip")
         let big = String(repeating: "x", count: DaemonTerminalSession.inputHoldBytes + 1) + "\nend"
         model.composerText = big
         model.send()
@@ -160,29 +153,13 @@ import Testing
         let channels = ChannelLog()
         let (_, session, model) = try await rig(pasteSubmit: true, channels: channels, clock: { 1000 })
         defer { session.stop() }
-        await channels.last?.close(code: "link_closed", reason: "blip")
-        try await waitUntil { !session.isAttached }
+        try await linkDrops(channels, under: session, reason: "blip")
         // Fills the hold: dropped, and input is refused until the next attach.
         session.send(Data(repeating: UInt8(ascii: "y"), count: DaemonTerminalSession.inputHoldBytes + 1))
         model.composerText = Self.draft
         model.send()
         #expect(model.composerText == Self.draft)
         #expect(model.composerNotice == TerminalConnectionState.composerSendNotSentNotice)
-    }
-
-    /// Holds while `condition` stays true, for at most `window`: returns early when it turns false.
-    private func waitWhile(for window: Duration, _ condition: @MainActor () -> Bool) async throws {
-        let deadline = ContinuousClock.now + window
-        while condition(), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-    }
-
-    private func waitUntil(attempts: Int = 300, _ condition: @MainActor () -> Bool) async throws {
-        for _ in 0..<attempts where !condition() {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(condition())
     }
 }
 #endif

@@ -30,6 +30,10 @@ public nonisolated struct BrowserTabConfiguration: Hashable, Sendable {
     public var machineStore: BrowserMachineStore?
     /// Main-frame navigations this tab's store may hold.
     public var navigationGuard: BrowserNavigationGuard
+    /// Starts browser creation and page loading immediately in the background
+    /// without showing the tab or taking focus (e.g. Cmd-Return, Cmd-click).
+    /// Restored and hibernated tabs leave this false and stay lazy until shown.
+    public var startsInBackground: Bool
 
     public init(
         id: BrowserTabID = .random(),
@@ -38,7 +42,8 @@ public nonisolated struct BrowserTabConfiguration: Hashable, Sendable {
         zoom: Double = 1,
         pane: BrowserPaneID? = nil,
         machineStore: BrowserMachineStore? = nil,
-        navigationGuard: BrowserNavigationGuard = .none
+        navigationGuard: BrowserNavigationGuard = .none,
+        startsInBackground: Bool = false
     ) {
         self.id = id
         self.profile = profile
@@ -47,6 +52,7 @@ public nonisolated struct BrowserTabConfiguration: Hashable, Sendable {
         self.pane = pane
         self.machineStore = machineStore
         self.navigationGuard = navigationGuard
+        self.startsInBackground = startsInBackground
     }
 }
 

@@ -269,7 +269,8 @@ pub const TURN_DENIED_TOOLS: [&str; 24] = [
 /// EXCLUDED). Every other cmux MCP tool is denied in the turn's settings
 /// and stays reachable through the `cmux` CLI on its own host. Names:
 /// `agents_*` and `render` (cmux mcp agent tools). `agents_chat_send`,
-/// `agents_chat_read` and `agents_chat_state` reach the agent chats the user
+/// `agents_chat_read`, `agents_chat_state` and the live chat setting controls
+/// reach the agent chats the user
 /// started in the app (#25571): a send is the Chief's agent message, under
 /// the daemon's agent message policy, and starts a turn in that chat, a
 /// restored chat no tab has shown yet included.
@@ -287,7 +288,13 @@ pub const TURN_DENIED_TOOLS: [&str; 24] = [
 /// workspace versus groups, you don't need to make a workspace for that"):
 /// the Chief lists, renames, moves and groups the person's workspaces in its
 /// own turn instead of spawning a helper.
-pub const CHIEF_CMUX_TOOLS: [&str; 36] = [
+///
+/// `video_info` and `video_frames` read a video file's length and frames
+/// through the app's decoder, the tools an agent chat has: a video sent to
+/// the Chief reaches its turn as the first frame and the saved file
+/// (`brain::images`, `brain::files`), and these show the rest (Aziz,
+/// 2026-12-06, videos in the iPhone's Chief). They only read.
+pub const CHIEF_CMUX_TOOLS: [&str; 45] = [
     "agents_snapshot",
     "agents_workspace_create",
     "agents_workspace_select",
@@ -304,6 +311,10 @@ pub const CHIEF_CMUX_TOOLS: [&str; 36] = [
     "agents_chat_send",
     "agents_chat_read",
     "agents_chat_state",
+    "agents_chat_set_model",
+    "agents_chat_set_mode",
+    "agents_chat_set_effort",
+    "agents_chat_set_config",
     "acpmux_send",
     "acpmux_send_status",
     "acpmux_ls",
@@ -311,6 +322,9 @@ pub const CHIEF_CMUX_TOOLS: [&str; 36] = [
     "acpmux_info",
     "acpmux_inbox_read",
     "acpmux_inbox_reply",
+    "acpmux_watch_add",
+    "acpmux_watch_ls",
+    "acpmux_watch_rm",
     "cloud_machines",
     "cloud_chat_start",
     "cloud_chat_send",
@@ -324,6 +338,8 @@ pub const CHIEF_CMUX_TOOLS: [&str; 36] = [
     "workspace_group_list",
     "workspace_group_create",
     "workspace_group_update",
+    "video_info",
+    "video_frames",
 ];
 
 /// The turn presets' env that keeps `cmux` and its folded `acpmux` server
@@ -658,14 +674,16 @@ pub fn isolation_env(_paths: &Paths) -> BTreeMap<String, String> {
 
 /// Writes the directory; a file is rewritten only when its bytes differ.
 /// The instructions go to CLAUDE.md for a Claude Code harness (the old
-/// layout; the cached layout puts them in the turn preset's system prompt
-/// and removes the file, `set_claude_md`), to AGENTS.md for any other.
+/// layout; the cached layout puts them in the turn preset's system prompt),
+/// and to AGENTS.md for any other harness. The cached layout keeps the short
+/// Claude-owned pointer so acpmux does not copy AGENTS.md into the preset's
+/// first message.
 pub fn write(paths: &Paths, setup: &SessionSetup) -> io::Result<()> {
     std::fs::create_dir_all(paths.session.join(".claude"))?;
     std::fs::create_dir_all(&paths.bin)?;
     // AGENTS.md always (a turn may swap to codex or another harness between
-    // turns, engine.rs); Claude Code reads only CLAUDE.md, which only the
-    // old layout of a Claude harness keeps.
+    // turns, engine.rs); Claude Code reads its own short pointer while the
+    // preset carries the full instructions in the cached layout.
     let chief = paths.bin.join("chief").display().to_string();
     let agents = chief_system_text(
         setup.instructions.as_deref(),
@@ -885,15 +903,22 @@ pub fn write_subagent_agents_md(paths: &Paths, text: &str) -> io::Result<()> {
 /// tell there (section 9: subagents get zoom and date, not spawn).
 pub const SUBAGENT_ENV: &str = "OPTCHAT_SUBAGENT";
 
-/// Writes the session directory's CLAUDE.md (Some) or removes it (None).
+/// Writes the session directory's CLAUDE.md with the full instructions (Some),
+/// or, when the turn's preset carries them as its system prompt (None),
+/// removes it and writes the one-line `.claude/CLAUDE.md` pointer instead, so
+/// acpmux's cross-harness fallback sends no second copy of AGENTS.md.
 pub fn set_claude_md(session: &Path, text: Option<&str>) -> io::Result<()> {
     let path = session.join("CLAUDE.md");
     match text {
         Some(text) => {
+            own_claude_md(session, false)?;
             std::fs::create_dir_all(session)?;
             write_if_changed(&path, text.as_bytes())
         }
-        None => remove_if_present(&path),
+        None => {
+            own_claude_md(session, true)?;
+            remove_if_present(&path)
+        }
     }
 }
 

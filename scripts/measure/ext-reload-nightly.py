@@ -63,25 +63,8 @@ def wait_until(what: str, deadline: float, probe):
 
 
 def control_socket(app_pid: int, named: str | None = None) -> str | None:
-    """The copy's control socket: the one whose system.identify names the copy's pid (as hot-apply-nightly.py).
-    `named` (what `side-instance.sh socket NAME` prints: NAME/control.sock, or its short-path fallback) is
-    asked first; the usual places are searched only when it does not answer."""
-    import glob
-    if named:
-        reply = bench.rpc_at(named, "system.identify", timeout=5)
-        if isinstance(reply, dict) and reply.get("pid") == app_pid:
-            return named
-    socks = set(glob.glob("/tmp/cmux-*.sock"))
-    for home in dict.fromkeys([bench.account_home(), os.path.expanduser("~")]):
-        socks.update(glob.glob(os.path.join(home, ".local/state/cmux/*.sock")))
-    tmp = os.environ.get("TMPDIR")
-    if tmp:
-        socks.update(glob.glob(os.path.join(tmp, "cmux-side-*.sock")))
-    for sock in sorted(socks):
-        reply = bench.rpc_at(sock, "system.identify", timeout=5)
-        if isinstance(reply, dict) and reply.get("pid") == app_pid:
-            return sock
-    return None
+    """Find the side copy's socket and validate its app PID."""
+    return bench.control_socket_for_pid(app_pid, named)
 
 
 def cli_json(cli: Path, globals_: list[str], args: list[str], timeout: float = 300) -> dict:
@@ -315,7 +298,7 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
     cli = (app / hot.BIN / "cmux").resolve()
     app_pid = int(Path(args.pid_file).read_text().strip())
-    receipt: dict = {"host": os.uname().nodename, "app": str(app), "app_commit": hot.app_commit(app),
+    receipt: dict = {"host": os.uname().nodename, "app": str(app), **hot.app_commit_receipt(app),
                      "version": subprocess.run([str(cli), "--version"], capture_output=True, text=True).stdout.strip()}
     control = wait_until("the copy's control socket", time.monotonic() + 120,
                          lambda: control_socket(app_pid, args.control_socket))
@@ -326,7 +309,7 @@ def main() -> int:
     daemon = wait_until("the copy's daemon", time.monotonic() + 180, lambda: hot.find_socket(app, cli))
     receipt["daemon_socket"] = daemon
     globals_ = ["--socket", daemon, "--app-socket", control]
-    receipt["readback"] = readback(cli, globals_, out)
+    receipt["readback"] = readback(cli, globals_, out, daemon, control)
     print(f"EXT_RELOAD_NIGHTLY readback {json.dumps(receipt['readback'])[:4000]}", flush=True)
     repaint_json = out / "edit-repaint.json"
     run = subprocess.run([sys.executable, str(ROOT / "scripts/cmux-next/edit-repaint.py"),

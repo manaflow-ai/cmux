@@ -15,6 +15,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::mem::ManuallyDrop;
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -59,8 +60,6 @@ impl Default for Limits {
     }
 }
 
-/// Calls and docs searches in one script.
-const MAX_CALLS: usize = 2_000;
 /// Calls a result lists one by one; the rest are only counted.
 const MAX_CALL_RECORDS: usize = 200;
 /// The longest tool name a script may call (the longest real one is under 60).
@@ -108,6 +107,8 @@ pub(super) fn descriptors(tools: &[Value], computer_use_only: bool) -> Vec<Value
     // agent only through `cmux.docs`, and a Codex chat has no hook to steer its shell.
     let bg = if tools.iter().any(|t| t["name"] == BG_START) { BG_STEER } else { "" };
     let github = if tools.iter().any(|t| t["name"] == GITHUB_STATUS) { GITHUB_STEER } else { "" };
+    let settings =
+        if tools.iter().any(|t| t["name"] == SETTINGS_ASK) { SETTINGS_STEER } else { "" };
     let wrap_up = if tools.iter().any(|t| t.get("name").and_then(Value::as_str) == Some(WRAP_UP)) {
         WRAP_UP_STEER
     } else {
@@ -189,6 +190,10 @@ pub(super) fn descriptors(tools: &[Value], computer_use_only: bool) -> Vec<Value
              {{workspace}}. Several opens with where: right share one column. To make an \
              existing column sticky: column_update {{screen, column, dock: true, edge}} \
              (column: its column_id in screen_layout_export).\n\
+             - render {{html, title?, id?}}: show a self-contained HTML page live as a card above \
+             your answer (inline styles/scripts, --cmux-* theme vars; add action buttons with \
+             <button data-cmux-run='...'> or <button data-cmux-open='...'> — cmux always confirms \
+             natively before running).\n\
              - workspace_status_set {{workspace, key, text}} (a sidebar status pill); \
              workspace_status_clear {{workspace, key}} removes it (an empty text leaves an empty \
              pill); \
@@ -201,7 +206,7 @@ pub(super) fn descriptors(tools: &[Value], computer_use_only: bool) -> Vec<Value
              inputSchema}}], more: [names]}}; a tool's exact name finds it first. \
              app_* tools are the app's menu actions. A failed call throws an Error whose `cmux` \
              field has the error, its state and its idempotency key; its message names the fix. \
-             A failed script reports the calls that already ran. Families: {families}.{bg}{github}{wrap_up}{offers}{send}"
+             A failed script reports the calls that already ran. Families: {families}.{bg}{github}{settings}{wrap_up}{offers}{send}"
         ),
         "inputSchema": {
             "type": "object",
@@ -243,6 +248,17 @@ const GITHUB_STEER: &str = " When the person asks about their GitHub (can you se
     they are connected through cmux; an organization account is the one their cmux team \
     connected, not the person.";
 
+/// acpmux's `settings_ask` behind this server (acpmux `acpmux_mcp_settings_ask.rs`): a card or
+/// link that opens one setting or GitHub connection. Its steer was only in acpmux's server
+/// instructions, which a code-mode chat sees only after a `cmux.docs` search, so a NIGHTLY chat
+/// asked "Do you have a settings_ask tool (acpmux_settings_ask)?" said no (cmux ask
+/// c-073fa3e7ff, 2026-11-27).
+const SETTINGS_ASK: &str = "acpmux_settings_ask";
+const SETTINGS_STEER: &str = " To get a GitHub connection or any setting from the person, call \
+    `cmux.acpmux_settings_ask({target, why})` (target connection:github[:ORG[/REPO]], \
+    setting:SECTION[/KEY] or a cmux://settings/... link): it opens that one control as a card or \
+    link, instead of telling them to open Settings.";
+
 /// acpmux's `wrap_up` behind this server (acpmux `acpmux_mcp_wrap_up.rs`): the next-step box the
 /// person sees under the answer. Its `call_log` record carries what it showed (`shown`), which
 /// the agent pane reads to draw the box (webviews `conversation/wrapUp.ts`). The steer goes in
@@ -250,32 +266,31 @@ const GITHUB_STEER: &str = " When the person asks about their GitHub (can you se
 /// asked for "your next-step box" reached for AskUserQuestion instead (2026-11-04), and the
 /// server's instructions carried a second copy until `cmux_exec` stopped being deferred.
 pub(super) const WRAP_UP: &str = "acpmux_wrap_up";
-pub(super) const WRAP_UP_STEER: &str = " When you end a turn that did work, call \
-    `cmux.acpmux_wrap_up({recap, ask, actions})` from cmux_exec as its last step: it draws the \
-    next-step box under your answer. recap says in two or three plain sentences what changed and \
-    where things stand, including what is not done or not verified. Add ask (one short question) \
-    and actions (one or two answers, your pick first) only when a decision waits on the person, \
-    in place of AskUserQuestion or a question in prose; their click comes back as their next \
-    message. When the person corrected you this turn, or a command failed and a later one \
-    worked, add learned: at most three one-line facts about this project for its instructions \
-    file (\"Use pnpm, not npm.\"); leave it out otherwise. Then end the turn without repeating the \
-    recap.";
+pub(super) const WRAP_UP_STEER: &str = " When you end a turn that did work, end your answer \
+    with two or three plain sentences on what changed and where things stand, including what is \
+    not done or not verified. When a decision waits on the person at the end of a turn, call \
+    `cmux.acpmux_wrap_up({recap, ask, actions})` from cmux_exec as the last step, in place of a \
+    question in prose: it draws the question box under your answer and does not block, so end the \
+    turn right after and their click comes back as their next message (for a question that must \
+    wait for an answer before you continue, use your blocking question tool instead). recap is one \
+    line and is not shown; ask is one short question, actions one or two answers, your pick first. \
+    When the person corrected you this turn, or a command failed and a later one worked, call it \
+    with learned: at most three one-line facts about this project for its instructions file \
+    (\"Use pnpm, not npm.\"). Then end the turn.";
 
-/// acpmux's `offer_session` behind this server (acpmux `offer_mcp.rs`, its upstream `cmux-sessions`
-/// folds as `sessions`): a new chat the agent suggests, which the agent pane draws as a card with
-/// Options, Do it here and Start (webviews `offer/SuggestedTasks.tsx`). Its server's instructions
-/// reach a code-mode chat only through `cmux.docs`, so a default chat never offered one; the steer
-/// goes in `cmux_exec`'s description, as the wrap-up's does. Leo,
-/// 2026-11-05, on Claude Desktop's suggested-session card: "I want to be able to, like, recommend
-/// Claude to be able to do that as well. in our cmux-next app. and have it be rendered."
+/// acpmux's `offer_session` (`offer_mcp.rs`, folded under `sessions`): a new chat the agent
+/// suggests, drawn with Options, Do it here and Start (`offer/SuggestedTasks.tsx`). Code mode only
+/// exposes server instructions via `cmux.docs`, so the steer lives in `cmux_exec`'s description.
+/// Leo, 2026-11-05, on Claude Desktop's suggested-session card: "I want to be able to, like,
+/// recommend Claude to be able to do that as well. in our cmux-next app. and have it be rendered."
 pub(super) const OFFER: &str = "sessions_offer_session";
 pub(super) const OFFER_STEER: &str = " When you notice work outside the task at hand that the \
     person would likely want (a bug, a follow-up, a cleanup), do not do it inline and do not only \
-    mention it: call `cmux.sessions_offer_session({title, prompt, worktree?})` from cmux_exec. It \
+    mention it: call `cmux.sessions_offer_session({title, prompt, cwd?, worktree?})` from cmux_exec. It \
     draws a card in this chat; the person starts it as a new chat (or has you do it here) with your \
     prompt, which must carry the whole task and its context, since the new chat has none of this \
     one's history. It returns at once: go on with your task. For a few follow-ups at the end of a \
-    turn, `cmux.sessions_suggest_tasks({tasks: [{title, prompt}]})`.";
+    turn, `cmux.sessions_suggest_tasks({tasks: [{title, prompt, cwd?}]})`.";
 
 /// acpmux's `send` behind this server (acpmux `acpmux_mcp_send.rs`). Its own description says to
 /// use it instead of `acpmux send` in a shell, but code mode shows that description only after a
@@ -466,6 +481,11 @@ fn search(tools: &[Value], query: &str, limit: usize) -> Value {
     if !guides.is_empty() {
         answer.set("guides", json!(guides));
     }
+    // The cmux NEXT guide pages that answer it, read in a terminal with `cmux docs guide SLUG`.
+    let pages = super::super::docs::guide_pages(query);
+    if !pages.is_empty() {
+        answer.set("pages", json!(pages));
+    }
     answer
 }
 
@@ -622,6 +642,20 @@ fn exec_mode(
     for message in &from_script {
         match message {
             ToServer::Request(request, reply) => {
+                // The wrap-up's box, for the agent pane to draw from the transcript: built from
+                // the call's own input, because its answer no longer echoes it back to the agent
+                // (`acpmux_mcp_wrap_up.rs`, RFD 0087).
+                let drawn = match &request {
+                    Request::Call { name, arguments } if name.as_str() == WRAP_UP => {
+                        acpmux::acpmux_mcp::wrap_up_box(&Value::Object(arguments.clone()))
+                    }
+                    Request::Call { name, arguments }
+                        if name.as_str() == super::render_tool::NAME =>
+                    {
+                        super::render_tool::shown(arguments)
+                    }
+                    _ => None,
+                };
                 let name = match &request {
                     Request::Call { name, .. } => Some(name.clone()),
                     Request::ActivityStart { kind, .. } => Some(kind.clone()),
@@ -642,13 +676,8 @@ fn exec_mode(
                         if let Some(key) = answered["error"]["idempotency_key"].as_str() {
                             record.set("idempotency_key", json!(key));
                         }
-                        // The wrap-up's box, for the agent pane to draw from the transcript.
-                        if ok
-                            && name == WRAP_UP
-                            && let Some(shown) =
-                                answered.get("value").filter(|value| value.is_object())
-                        {
-                            record.set("shown", shown.clone());
+                        if ok && let Some(shown) = drawn {
+                            record.set("shown", shown);
                         }
                         records.push(record);
                     }
@@ -945,6 +974,31 @@ fn block_end(text: &str, open: usize) -> Option<usize> {
     None
 }
 
+/// One script's engine. It is freed on drop unless its interrupt fired: QuickJS's error paths
+/// are not all sound when an interrupt lands inside a builtin (an interrupted
+/// `Array.prototype.find` frees an element twice, fixed upstream after the release rquickjs
+/// ships), and freeing such a runtime aborts the whole process in `JS_RunGC`
+/// (cmuxterm-hq#15405). A leaked engine costs at most its memory limit.
+struct Engine {
+    context: ManuallyDrop<Context>,
+    runtime: ManuallyDrop<Runtime>,
+    stopped: Arc<Mutex<bool>>,
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        if self.stopped.lock().map(|stopped| *stopped).unwrap_or(true) {
+            return;
+        }
+        // SAFETY: each field is dropped once, here, the context before its runtime, and the
+        // engine is not used afterwards.
+        unsafe {
+            ManuallyDrop::drop(&mut self.context);
+            ManuallyDrop::drop(&mut self.runtime);
+        }
+    }
+}
+
 /// Runs one script on this (the engine) thread.
 fn run_script(
     script: &str,
@@ -985,26 +1039,22 @@ fn run_script(
         Ok(context) => context,
         Err(error) => return failed(format!("engine: {error}")),
     };
-    let calls = Rc::new(RefCell::new(0usize));
+    let engine = Engine {
+        context: ManuallyDrop::new(context),
+        runtime: ManuallyDrop::new(runtime),
+        stopped: stopped.clone(),
+    };
+    let (runtime, context) = (&*engine.runtime, &*engine.context);
     let mut workflow_poll: Option<Persistent<Function<'static>>> = None;
     let evaluated = context.with(|ctx| -> Result<(), String> {
         let native = Object::new(ctx.clone()).map_err(|e| e.to_string())?;
-        let count = calls.clone();
         let request = {
             let to_server = to_server.clone();
             let progress = progress.clone();
             move |request: Request| -> String {
-                let mut used = count.borrow_mut();
-                // The workflow journal counts fresh activities after replay
-                // lookup. Its budget resets per resume; only internal waits are free.
-                if !workflow_mode && *used >= MAX_CALLS {
-                    return failure(
-                        "script.too_many_calls",
-                        &format!("a script makes at most {MAX_CALLS} calls and docs searches"),
-                    );
-                }
-                *used += 1;
-                drop(used);
+                // No count limit: a call waits for its answer before the next, so the
+                // script's time and memory limits bound it, and past MAX_CALL_RECORDS a
+                // call is only counted.
                 if !workflow_mode && started.elapsed() > limits.total {
                     return failure(
                         "script.timeout",

@@ -1951,18 +1951,27 @@ final class MacMessageContainerView: MacFlippedView {
 }
 
 final class MacClosureMenuItem: NSMenuItem {
-    private let handler: () -> Void
+    private var handler: (() -> Void)?
 
-    init(title: String, handler: @escaping () -> Void) {
+    /// Convenience, so the item keeps NSMenuItem's designated initializers: AppKit's copy of the item (or of its
+    /// menu) sends -init to this class, and with an own designated init that traps (manaflow-ai/cmux#72444).
+    convenience init(title: String, handler: @escaping () -> Void) {
+        self.init(title: title, action: #selector(MacClosureMenuItem.fire), keyEquivalent: "")
         self.handler = handler
-        super.init(title: title, action: #selector(fire), keyEquivalent: "")
         target = self
     }
 
-    @available(*, unavailable)
-    required init(coder: NSCoder) { fatalError() }
+    /// A copy runs the same handler, targeting itself.
+    override func copy(with zone: NSZone? = nil) -> Any {
+        let copy = super.copy(with: zone)
+        if let item = copy as? MacClosureMenuItem {
+            item.handler = handler
+            if target === self { item.target = item }
+        }
+        return copy
+    }
 
-    @objc private func fire() { handler() }
+    @objc private func fire() { handler?() }
 }
 
 /// The glass tapback bar shown on double-click or from the menu.

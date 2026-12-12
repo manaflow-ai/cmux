@@ -7,6 +7,7 @@ import Testing
 
 /// Workspaces marked Done (Mark as Done, `SidebarTaskStatus.done`) fold into one "Done (N)" row at the end of their
 /// group or list, in their manual order; the row opens them again below it (Leo's sidebar organization, slice S4).
+/// The app keeps it off (`SidebarModel.foldsDone`): a Done workspace keeps its place. These tests turn it on.
 @MainActor @Suite(.serialized, .closesItsWindows) struct SidebarDoneFoldTests {
     static let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
 
@@ -101,9 +102,26 @@ import Testing
     /// Marking a workspace Done moves its row: the list lays out again instead of patching the row in place.
     @Test func markingDoneMovesTheRow() {
         let model = SidebarModel(sections: Self.sections())
+        model.foldsDone = true
         TunableStore.shared.activate(file: nil)
         TunableStore.shared.register(SidebarTunables.all)
         #expect(!model.patchWorkspaces([Self.ws("a", done: true)]))
+    }
+
+    /// The app's model folds nothing: a Done workspace draws in its place, no "Done (N)" row draws, and marking a
+    /// workspace Done patches its row in place.
+    @Test func theAppKeepsDoneWorkspacesInPlace() {
+        TunableStore.shared.activate(file: nil)
+        TunableStore.shared.register(SidebarTunables.all)
+        let model = SidebarModel(sections: Self.sections())
+        let o = model.rowOptions()
+        #expect(!o.foldsDone)
+        let keys = Self.keys(o)
+        #expect(!keys.contains { if case .doneFold = $0 { true } else { false } }, "\(keys)")
+        #expect(keys.prefix(4) == [Self.w("a"), Self.w("b"), Self.w("c"), Self.w("d")], "\(keys)")
+        #expect(model.patchWorkspaces([Self.ws("a", done: true)]))
+        #expect(model.workspace(WorkspaceID("a"))?.taskStatus == .done, "the patch skipped the row")
+        #expect(Self.keys(model.rowOptions(), model.sections).prefix(4) == [Self.w("a"), Self.w("b"), Self.w("c"), Self.w("d")])
     }
 
     @Test func theRowSaysHowManyAreDone() {
@@ -116,6 +134,7 @@ import Testing
         TunableStore.shared.activate(file: nil)
         TunableStore.shared.register(SidebarTunables.all)
         let model = SidebarModel(sections: Self.sections(), activeWorkspaceID: WorkspaceID("a"))
+        model.foldsDone = true
         let sidebar = SidebarView(model: model, design: DesignSettings())
         sidebar.frame = NSRect(x: 0, y: 0, width: 240, height: 600)
         let window = NSWindow(contentRect: sidebar.frame, styleMask: [.titled], backing: .buffered, defer: false)

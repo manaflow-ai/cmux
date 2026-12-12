@@ -14,8 +14,15 @@ import Testing
         defaults.set(true, forKey: DeveloperOptions.relayOnlyKey)
         defaults.set("scroll,tui", forKey: DeveloperOptions.terminalDemoPhasesKey)
         defaults.set(true, forKey: "cmuxMobile.setupComplete")
+        defaults.set("today", forKey: "devswitch.tabs.history")
+        defaults.set("b", forKey: "devswitch.some.lane")
+        defaults.set("today", forKey: "tabs-history-style")
 
         DeveloperOptions.removeStoredValues(from: defaults)
+
+        // Every developer switch goes too, catalog or not: feature code reads them in any build.
+        #expect(DevSwitches.storedKeys(in: defaults).isEmpty)
+        #expect(defaults.object(forKey: "tabs-history-style") == nil)
 
         for key in DeveloperOptions.storedKeys {
             #expect(defaults.object(forKey: key) == nil, "\(key) survived")
@@ -24,39 +31,34 @@ import Testing
         #expect(defaults.bool(forKey: "cmuxMobile.setupComplete"))
     }
 
-    /// A launch argument starts setup and setup can still finish it: before
-    /// seeding, the argument domain hides the app's own write (the App Review
-    /// gate's onboarding walk stayed on "Choose a space").
-    @Test func launchArgumentSeedsSetupCompleteInsteadOfPinningIt() throws {
-        let suite = "cmuxMobile.tests.developer-options.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        let key = "cmuxMobile.setupComplete"
-        let original = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
-        defer {
-            defaults.setVolatileDomain(original, forName: UserDefaults.argumentDomain)
-            defaults.removePersistentDomain(forName: suite)
+    /// Settings > Internal is cmux INTERNAL's alone: no other shipping bundle id has it, and what
+    /// it stores counts only where it is offered.
+    @Test func internalSettingsAreTheInternalBuildsAlone() throws {
+        #expect(InternalSettings.isOffered(bundleIdentifier: "dev.cmux.app.internal", environment: [:]))
+        for other in ["com.cmux.app", "com.cmux.app.beta", "dev.cmux.mobile", "dev.cmux.mobile.prod", nil] {
+            #expect(!InternalSettings.isOffered(bundleIdentifier: other, environment: [:]), "\(other ?? "nil") has the section")
         }
-        var arguments = original
-        arguments[key] = "NO"
-        arguments["cmuxMobile.tests.other"] = "YES"
-        defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
-        // The bug: the argument hides setup's write.
-        defaults.set(true, forKey: key)
-        #expect(!defaults.bool(forKey: key))
+        // A DEBUG build can show it for a simulator check.
+        #expect(InternalSettings.isOffered(bundleIdentifier: "dev.cmux.mobile", environment: [InternalSettings.environmentKey: "1"]))
 
-        DeveloperOptions.seedLaunchArguments(into: defaults)
-
-        #expect(!defaults.bool(forKey: key), "the launch value is the starting value")
-        defaults.set(true, forKey: key)
-        #expect(defaults.bool(forKey: key), "setup's write takes effect")
-        let after = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
-        #expect(after[key] == nil)
-        #expect(after["cmuxMobile.tests.other"] as? String == "YES", "other launch arguments stay")
+        let suite = "cmuxMobile.tests.internal-settings.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(InternalSettings.workspacesIndicator(in: defaults, available: true) == nil)
+        defaults.set("length", forKey: InternalSettings.workspacesIndicatorKey)
+        #expect(InternalSettings.workspacesIndicator(in: defaults, available: true) == "length")
+        #expect(InternalSettings.workspacesIndicator(in: defaults, available: false) == nil)
+        // A value the section does not offer is no choice.
+        defaults.set("proxy", forKey: InternalSettings.workspacesIndicatorKey)
+        #expect(InternalSettings.workspacesIndicator(in: defaults, available: true) == nil)
+        #expect(InternalSettings.workspacesIndicators.map(\.value).contains(InternalSettings.workspacesIndicatorDefault))
     }
 
     @Test func storedKeysCoverTheDeveloperPage() {
         let keys = Set(DeveloperOptions.storedKeys)
-        #expect(keys.isSuperset(of: [DeveloperOptions.mockDataKey, DeveloperOptions.launchDemoKey, DeveloperOptions.relayOnlyKey]))
+        #expect(keys.isSuperset(of: [DeveloperOptions.mockDataKey, DeveloperOptions.launchDemoKey, DeveloperOptions.relayOnlyKey,
+                                     DeveloperOptions.blockUDPKey, DeveloperOptions.forceRelayKey,
+                                     DeveloperOptions.proxyOnlyKey, DeveloperOptions.dropWireGuardKey]))
     }
 
     #if DEBUG

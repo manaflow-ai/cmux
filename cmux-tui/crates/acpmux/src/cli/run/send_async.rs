@@ -40,33 +40,46 @@ pub(super) async fn queue(
         {
             Ok(()) => Ok(()),
             Err(error) if super::super::output::daemon_closed_error(&error) => {
-                let replacement = before_deadline(deadline, session, async {
-                    super::super::output::reconnect_after_update().await.map_err(|e| {
-                        prompt_id.closed(
-                            client,
-                            session,
-                            &format!("reconnecting after daemon update: {e}"),
-                        )
-                    })
-                })
-                .await?;
+                // Again on every daemon that goes away under it (an update can land the reconnect
+                // on the old daemon still draining), the same prompt id with `resend: true`, until
+                // the update's reconnect budget runs out: the outbox runs an id once.
+                let budget_end = super::super::output::update_reconnect_deadline();
                 let mut retry = prompt_id.clone();
                 retry.resend = true;
-                before_deadline(
-                    deadline,
-                    session,
-                    queue_once(
-                        &replacement,
+                drop(error);
+                loop {
+                    let replacement = before_deadline(deadline, session, async {
+                        super::super::output::reconnect_after_update().await.map_err(|e| {
+                            prompt_id.closed(
+                                client,
+                                session,
+                                &format!("reconnecting after daemon update: {e}"),
+                            )
+                        })
+                    })
+                    .await?;
+                    match before_deadline(
+                        deadline,
                         session,
-                        text,
-                        steer,
-                        &retry,
-                        superseding,
-                        json_out,
-                        &mut delivery_id,
-                    ),
-                )
-                .await
+                        queue_once(
+                            &replacement,
+                            session,
+                            text,
+                            steer,
+                            &retry,
+                            superseding,
+                            json_out,
+                            &mut delivery_id,
+                        ),
+                    )
+                    .await
+                    {
+                        Err(again)
+                            if super::super::output::daemon_closed_error(&again)
+                                && tokio::time::Instant::now() < budget_end => {}
+                        done => break done,
+                    }
+                }
             }
             Err(error) => Err(error),
         }
@@ -76,7 +89,7 @@ pub(super) async fn queue(
         let Some(app) = error.downcast_ref::<errors::AppError>() else { return error };
         if app.code != errors::Code::Timeout { return error; }
         let recovery = match &delivery_id {
-            Some(delivery) => format!("Delivery {delivery} is recorded; check it with {} send --status {delivery}, or resend with --prompt-id {} to reuse the same delivery.", crate::cli::entry::program(), prompt_id.id),
+            Some(delivery) => format!("Delivery {delivery} is recorded; check it with {} send --status {delivery}, or resend with --prompt-id {} to reuse the same delivery.", crate::program_name::program(), prompt_id.id),
             None => format!("The prompt may have been accepted; resend with --prompt-id {} to recover its outcome without running it twice.", prompt_id.id),
         };
         let mut data = json!({"resend": true, "recovery": recovery});
@@ -124,7 +137,7 @@ async fn queue_once(
     if json_out {
         print_json(&handoff_json(&handoff, &key, &id, &prompt_id.id, &status, superseding));
     } else {
-        warn_host_pressure(&status["accepted"]);
+        warn_host_pressure(&status["accepted"], crate::cli::host_budget::Done::Queued);
         for line in handoff_lines(&handoff, &key, &id, &status, superseding) {
             println!("{line}");
         }
@@ -211,24 +224,6 @@ pub(crate) fn handed_off(key: &str, queued: &Value, status: &Value) -> Result<Ha
             .with_session(key)
             .into());
     }
-    // Queued because the target is a registered chat its daemon cannot reach now (its app is not
-    // running it, or Claude Code restarted and the new process has not registered): not
-    // delivered, so this send fails loudly with the daemon's why (the live process, the
-    // transcript, the step that ends it), instead of a plain `queued` read as sent. The delivery
-    // stays queued and is tried again, so the caller must not send it again.
-    if let Some(why) = unreached_chat(state, &status) {
-        let program = crate::cli::entry::program();
-        let message = format!(
-            "{key}: NOT delivered: {why}. It stays queued as {id} and goes in once the chat is reachable; do not send it again (`{program} send --status {id}`)"
-        );
-        return Err(errors::AppError::new(errors::Code::Runtime, "not_delivered", message)
-            .with_session(&key)
-            .with_data(json!({
-                "reason": "not_delivered", "deliveryId": id, "status": state,
-                "error": why, "queued": true,
-            }))
-            .into());
-    }
     // Queued because the target's machine is down: said, so a sender knows it waits for it.
     let unreachable = queued.get("hostUnreachable") == Some(&json!(true))
         || (state == "queued"
@@ -253,7 +248,7 @@ pub(crate) fn handoff_lines(
     superseding: bool,
 ) -> Vec<String> {
     let mut lines = vec![sent_line(handoff.state, id, key)];
-    let program = crate::cli::entry::program();
+    let program = crate::program_name::program();
     if handoff.status == "delivered" {
         let accepted = status.get("accepted").cloned().unwrap_or(Value::Null);
         let mut said = sent_lines_to(&accepted, superseding, key);
@@ -303,20 +298,6 @@ pub(crate) fn handoff_json(
             accepted.get("replacedPromptIds").cloned().unwrap_or(Value::Null);
     }
     out
-}
-
-/// The refusals of a registered chat its daemon cannot reach (`hub/bridge.rs`).
-const UNREACHED_REASONS: [&str; 3] =
-    ["bridge.not_running", "bridge.registration_stale", "bridge.registration_contested"];
-
-/// The daemon's why, when a queued delivery's first attempt found a registered chat it cannot
-/// reach ([`UNREACHED_REASONS`]); None for any other state or error.
-pub(crate) fn unreached_chat(state: &str, status: &Value) -> Option<String> {
-    if state != "queued" {
-        return None;
-    }
-    let error = status.get("error").and_then(Value::as_str)?;
-    UNREACHED_REASONS.iter().any(|r| error.contains(r)).then(|| error.trim().to_owned())
 }
 
 /// The daemon answered that it has no such method: it is older than this CLI.
@@ -406,6 +387,12 @@ pub(crate) fn status_line(v: &Value) -> String {
     {
         line.push_str(&format!("  ({})", super::super::output::HELD_LINE));
     }
+    if let Some(due) = v.pointer("/accepted/dueAt").and_then(Value::as_u64) {
+        line.push_str(&format!(
+            "  {}",
+            super::super::output::due_words(due, crate::store::now_ms())
+        ));
+    }
     if let Some(error) = v.get("error").and_then(Value::as_str) {
         line.push_str(&format!("  last error: {error}"));
     }
@@ -482,150 +469,6 @@ pub(crate) fn list_lines(v: &Value, now: u64) -> Vec<String> {
     lines
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The process's exit status for a send's outcome, as `errors::exit_with` gives it.
-    fn exit_of(r: &Result<Handoff>) -> i32 {
-        match r {
-            Ok(_) => 0,
-            Err(e) => errors::classify(e).exit_status(),
-        }
-    }
-
-    fn delivered(accepted: Value) -> Value {
-        json!({"status": "delivered", "accepted": accepted})
-    }
-
-    /// Every hand-off exits 0 and opens with `sent STATE id=ID to=TARGET`, in text and as
-    /// `--json`'s `ok`, `state` and `id`: queued in the outbox (the target busy or its machine
-    /// down), held in an idle receiver's inbox, delivered, or steered into a running turn.
-    #[test]
-    fn each_hand_off_exits_0_and_opens_with_its_state() {
-        let queued = json!({"deliveryId": "d1"});
-        let cases = [
-            (queued.clone(), json!({"status": "queued"}), "queued"),
-            (queued.clone(), json!({"status": "delivering"}), "queued"),
-            (
-                json!({"deliveryId": "d1", "hostUnreachable": true}),
-                json!({"status": "queued"}),
-                "queued",
-            ),
-            (queued.clone(), json!({"status": "queued", "error": "peer_unreachable"}), "queued"),
-            (queued.clone(), delivered(json!({"heldInInbox": true})), "held"),
-            (queued.clone(), delivered(json!({"heldInInbox": true, "steer": true})), "held"),
-            (queued.clone(), delivered(json!({"steer": true})), "steered"),
-            (queued.clone(), delivered(json!({"steer": false})), "delivered"),
-            (queued.clone(), delivered(Value::Null), "delivered"),
-        ];
-        for (queued, status, want) in cases {
-            let r = handed_off("gcp-agent-lane-1/lane", &queued, &status);
-            assert_eq!(exit_of(&r), 0, "{status}");
-            let handoff = r.unwrap();
-            assert_eq!(handoff.state.name(), want, "{status}");
-            let lines = handoff_lines(&handoff, "gcp-agent-lane-1/lane", "d1", &status, false);
-            assert_eq!(lines[0], format!("sent {want} id=d1 to=gcp-agent-lane-1/lane"), "{status}");
-            assert!(lines.len() >= 2, "the human line follows: {lines:?}");
-            let out = handoff_json(&handoff, "gcp-agent-lane-1/lane", "d1", "p1", &status, false);
-            assert_eq!(
-                (&out["ok"], &out["state"], &out["id"]),
-                (&json!(true), &json!(want), &json!("d1")),
-                "{out}"
-            );
-        }
-    }
-
-    /// The human wording stays after the stable line: what each state means for a person.
-    #[test]
-    fn the_human_line_follows_the_stable_one() {
-        let held = delivered(json!({"heldInInbox": true}));
-        let h = handed_off("lane", &json!({}), &held).unwrap();
-        let lines = handoff_lines(&h, "lane", "d2", &held, false);
-        assert_eq!(lines[1], format!("{} (delivery d2)", super::super::super::output::HELD_LINE));
-        let down = json!({"status": "queued"});
-        let h = handed_off("lane", &json!({"hostUnreachable": true}), &down).unwrap();
-        assert!(
-            handoff_lines(&h, "lane", "d3", &down, false)[1]
-                .starts_with("queued; host unreachable, will retry (delivery d3;")
-        );
-        let steered = delivered(json!({"steer": true, "replaced": 2}));
-        let h = handed_off("lane", &json!({}), &steered).unwrap();
-        assert_eq!(
-            handoff_lines(&h, "lane", "d4", &steered, true),
-            ["sent steered id=d4 to=lane", "steered (delivery d4)", "replaced 2 queued"]
-        );
-    }
-
-    /// A refusal the target gave at once exits nonzero and prints no `sent` line: 4 for no such
-    /// session, 7 for any other (a paused or full pair is the outbox's `held`, not an inbox's).
-    #[test]
-    fn a_refusal_exits_4_or_7() {
-        let no_session = json!({"status": "failed", "reason": "no_session",
-            "error": "no_session: no session proc-title on host; did you mean: feed-lane"});
-        assert_eq!(exit_of(&handed_off("host/proc-title", &json!({}), &no_session)), 4);
-        let refused = json!({"status": "failed", "error": "folder is not trusted"});
-        let r = handed_off("lane", &json!({}), &refused);
-        assert_eq!(exit_of(&r), 7);
-        let app = errors::classify(r.as_ref().unwrap_err());
-        assert_eq!((app.code.name(), app.message.as_str()), ("refused", "folder is not trusted"));
-        let paused =
-            json!({"status": "held", "reason": "pair_paused", "error": "the pair is paused"});
-        let r = handed_off("lane", &json!({}), &paused);
-        assert_eq!(exit_of(&r), 7);
-        assert_eq!(errors::classify(r.as_ref().unwrap_err()).detail, "pair_paused");
-        assert_eq!(exit_of(&handed_off("lane", &json!({}), &json!({"status": "failed"}))), 7);
-    }
-
-    #[test]
-    fn a_delivery_with_no_such_session_reads_failed_no_session() {
-        let v = json!({"pending": 0, "deliveries": [
-            {"deliveryId": "d3", "target": "host/proc-title", "status": "failed", "attempts": 1,
-             "createdAt": 10_000, "reason": "no_session",
-             "error": "no_session: no session proc-title on host; did you mean: feed-lane"},
-        ]});
-        assert_eq!(
-            list_lines(&v, 70_000)[1],
-            "failed: no_session  host/proc-title  60s ago  attempt 1  d3  last error: no_session: no session proc-title on host; did you mean: feed-lane"
-        );
-        assert_eq!(state_label(&json!({"status": "queued", "reason": null})), "queued");
-    }
-
-    /// Repro (2026-11-22): `acpmux send --no-wait desktop-leo` printed `queued` while
-    /// the chat's registration was stale, and the sender took it as sent. A first attempt that
-    /// found a registered chat unreachable is that send's error now; any other queued one is not.
-    #[test]
-    fn a_queued_send_to_an_unreachable_registered_chat_is_not_delivered() {
-        let stale = json!({"status": "queued", "error": "bridge.registration_stale: desktop-leo is unreachable, registration stale: Claude Code restarted (now process 35713) (transcript /x.jsonl); the message waits and is tried again"});
-        let why = unreached_chat("queued", &stale).expect("not delivered");
-        assert!(why.contains("now process 35713") && why.contains("/x.jsonl"), "{why}");
-        let closed = json!({"status": "queued", "error": "bridge.not_running: interim-coord's app is not running it now"});
-        assert!(unreached_chat("queued", &closed).is_some());
-        let down = json!({"status": "queued", "error": "peer_unreachable"});
-        assert_eq!(unreached_chat("queued", &down), None, "a machine that is down still queues");
-        assert_eq!(unreached_chat("queued", &json!({"status": "queued"})), None);
-        assert_eq!(unreached_chat("delivered", &stale), None);
-    }
-
-    #[test]
-    fn list_lines_show_state_target_age_and_the_waiting_ones_error() {
-        assert_eq!(
-            list_lines(&json!({"deliveries": []}), 0),
-            ["no messages queued or sent in the last day"]
-        );
-        let v = json!({"pending": 1, "deliveries": [
-            {"deliveryId": "d2", "target": "gcp-agent-lane-1/lane", "status": "queued", "attempts": 3,
-             "createdAt": 10_000, "error": "peer_unreachable"},
-            {"deliveryId": "d1", "target": "lane", "status": "delivered", "attempts": 1,
-             "createdAt": 1_000, "error": null},
-        ]});
-        assert_eq!(
-            list_lines(&v, 70_000),
-            [
-                "1 waiting, 2 in all",
-                "queued      gcp-agent-lane-1/lane  60s ago  attempt 3  d2  last error: peer_unreachable",
-                "delivered   lane  69s ago  attempt 1  d1",
-            ]
-        );
-    }
-}
+#[cfg(all(test, acpmux_tests_cli))]
+#[path = "send_async_tests.rs"]
+mod tests;

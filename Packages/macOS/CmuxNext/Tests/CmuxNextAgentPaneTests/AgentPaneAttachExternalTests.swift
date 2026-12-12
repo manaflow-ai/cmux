@@ -17,6 +17,7 @@ struct AgentPaneAttachExternalTests {
 
     private static func model() -> AgentPaneModel {
         let model = AgentPaneModel(host: NoHost())
+        model.hasHandshake = true
         model.onLocalPaths = { true }
         return model
     }
@@ -101,6 +102,16 @@ struct AgentPaneAttachExternalTests {
             "attachments": .array([.object(["name": .string("Screenshot.png"), "mimeType": .string("image/png"),
                                             "bytes": .number(1234), "source": .string("Screenshot")])]),
             "text": .string("what is this"),
+            "start_refused": .null,
+        ]))
+        // A refused start's reason passes through from the page (externalAttach.ts `start_refused`).
+        let refused: JSONValue = .object([
+            "text": .string("Customize cmux: x"), "attachments": .array([]),
+            "start_refused": .object(["error": .string("trust_required: not trusted"), "at": .number(1000)]),
+        ])
+        #expect(AgentPaneModel.composerJSON(session: nil, page: refused, kept: []) == .object([
+            "session": .null, "attachments": .array([]), "text": .string("Customize cmux: x"),
+            "start_refused": .object(["error": .string("trust_required: not trusted"), "at": .number(1000)]),
         ]))
         let kept = [AgentPaneWakeState.Attachment(id: "1", kind: "image", name: "a.png", mimeType: "image/png", size: 10,
                                                   source: AttachmentSource(name: "Preview"))]
@@ -109,6 +120,7 @@ struct AgentPaneAttachExternalTests {
             "attachments": .array([.object(["name": .string("a.png"), "mimeType": .string("image/png"),
                                             "bytes": .number(10), "source": .string("Preview")])]),
             "text": .string(""),
+            "start_refused": .null,
         ]))
     }
 
@@ -152,17 +164,28 @@ struct AgentPaneAttachExternalTests {
         #expect(try Data(contentsOf: saved) == Data([3]))
     }
 
-    /// A push that waits for the page's client runs once, when the page says its client is ready, and
-    /// not when it says it is not.
-    @Test func aPushForAPageStillLoadingWaitsForItsClient() async {
+    /// The push for held files waits for the page's client, and goes again each time the client is
+    /// ready while the files are still held: a command sent to a page whose connection then restarts
+    /// is lost, and the opened image waited for the next file sent (screenshot-into-chat probe, open
+    /// door). Once the page takes them, a later reconnect sends nothing.
+    @Test func heldFilesAreSentAgainOnEachReadyClientUntilTaken() async {
         let model = Self.model()
         var ran = 0
-        model.whenClientReady = { ran += 1 }
+        model.sendHeldExternal = { ran += 1 }
+        _ = await Self.ask(model, "pane.clientReady", ["ready": true])
+        #expect(ran == 0)
+        model.droppedPaths.hold(external: [URL(fileURLWithPath: "/tmp/a.png")], claimed: nil)
         _ = await Self.ask(model, "pane.clientReady", ["ready": false])
         #expect(ran == 0)
         _ = await Self.ask(model, "pane.clientReady", ["ready": true])
+        #expect(ran == 1)
+        _ = await Self.ask(model, "pane.clientReady", ["ready": false])
         _ = await Self.ask(model, "pane.clientReady", ["ready": true])
-        #expect(ran == 1 && model.whenClientReady == nil)
+        #expect(ran == 2)
+        _ = await Self.ask(model, "chat.attach.external")
+        #expect(!model.droppedPaths.holdsExternal)
+        _ = await Self.ask(model, "pane.clientReady", ["ready": true])
+        #expect(ran == 2)
     }
 
     /// Whether this process reaches a pasteboard server: a fleet test step often does not, and there
@@ -216,6 +239,19 @@ struct AgentPaneAttachExternalTests {
         #expect(!refused.waitsForChat)
     }
 
+    @Test func aCaptureHasNoStaleSessionButComposerHistoryRemains() throws {
+        let old = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "old-session"),
+                                             source: .bundled(URL(filePath: "/dev/null"))))
+        let route = AgentPaneExternalAttach()
+        route.attach([URL(fileURLWithPath: "/tmp/old.png")], claimed: nil, target: old, openChat: { _ in false }, show: { _ in })
+
+        let newFile = URL(fileURLWithPath: "/tmp/new.png")
+        route.attach([newFile], claimed: nil, target: nil, openChat: { _ in false }, show: { _ in })
+        #expect(route.waitingFiles == [newFile])
+        #expect(route.session(for: newFile) == nil)
+        #expect(route.session(for: URL(fileURLWithPath: "/tmp/old.png")) == "old-session")
+    }
+
     /// Files whose chat never came, or was not made, are not lost: they go with the next files (the
     /// open door's image after a cold launch, then the service's). A chat opened for files that have
     /// since gone with a later one takes none.
@@ -244,4 +280,66 @@ struct AgentPaneAttachExternalTests {
         refused.attach([a], claimed: nil, target: nil, openChat: { _ in false }, show: { _ in })
         #expect(!refused.waitsForChat && refused.waitingFiles == [a])
     }
+    /// Files whose new chat was not made go again on their own (``AgentPaneExternalAttach/retry``),
+    /// not only with the next door's file: the open door's image on a cold launch was "late" on two of
+    /// three runners (held: 1 stranded). After ``AgentPaneExternalAttach/retryLimit`` retries they wait for the next.
+    @Test func strandedFilesGoAgainOnTheirOwnUntilTheRetriesEnd() async {
+        let route = AgentPaneExternalAttach(now: { .now }, clock: InstantClock())
+        var sent: [[URL]] = []
+        route.retry = { urls, claimed in
+            sent.append(urls)
+            route.attach(urls, claimed: claimed, target: nil, openChat: { made in made(nil); return true }, show: { _ in })
+        }
+        let a = URL(fileURLWithPath: "/tmp/shot-open.png")
+        route.attach([a], claimed: nil, target: nil, openChat: { made in made(nil); return true }, show: { _ in })
+        for _ in 0..<50 where sent.count < AgentPaneExternalAttach.retryLimit { await Task.yield() }
+        for _ in 0..<20 { await Task.yield() }
+        #expect(sent == Array(repeating: [a], count: AgentPaneExternalAttach.retryLimit))
+        #expect(route.waitingFiles == [a] && !route.waitsForChat)
+
+        // A chat made on the retry takes them.
+        let made = AgentPaneExternalAttach(now: { .now }, clock: InstantClock())
+        var tries = 0
+        made.retry = { urls, claimed in
+            made.attach(urls, claimed: claimed, target: nil, openChat: { _ in tries += 1; return true }, show: { _ in })
+        }
+        made.attach([a], claimed: nil, target: nil, openChat: { _ in false }, show: { _ in })
+        for _ in 0..<50 where tries == 0 { await Task.yield() }
+        #expect(tries == 1 && made.waitsForChat && made.waitingFiles == [a])
+    }
+
+    /// A file that has not reached a composer reads back where it waits: parked in the App before
+    /// this route (and why), in a new chat whose tab has not answered (and for how long), or stranded.
+    @Test func theReadbackSaysWhereAFileWaits() async {
+        var clock = ContinuousClock.now
+        let route = AgentPaneExternalAttach(now: { clock })
+        let idle = await route.composerState(focused: nil)
+        #expect(idle.objectValue?["waiting"] == .object(["parked": .number(0), "parked_why": .null, "opening": .number(0),
+                                                         "opening_ms": .null, "stranded": .number(0)]))
+        route.parked(files: 1, why: "home shown")
+        route.parked(files: 0, why: "no pane")
+        route.attach([URL(fileURLWithPath: "/tmp/shot-open.png")], claimed: nil, target: nil, openChat: { _ in true }, show: { _ in })
+        clock += .milliseconds(2500)
+        let waiting = await route.composerState(focused: nil).objectValue?["waiting"]?.objectValue
+        #expect(waiting?["parked"] == .number(1) && waiting?["parked_why"] == .string("home shown"))
+        #expect(waiting?["opening"] == .number(1) && waiting?["opening_ms"] == .number(2500))
+        #expect(AgentPaneExternalAttach.with(.null, waiting: .object([:])) == .null)
+        route.parked(files: nil)
+        #expect(route.waiting.objectValue?["parked"] == .number(0) && route.waiting.objectValue?["parked_why"] == .null)
+    }
+}
+
+/// A clock whose sleeps end at once (still cancellable), for retries that should not wait in a test.
+nonisolated private struct InstantClock: Clock {
+    nonisolated struct Instant: InstantProtocol {
+        var offset: Duration
+        func advanced(by duration: Duration) -> Instant { Instant(offset: offset + duration) }
+        func duration(to other: Instant) -> Duration { other.offset - offset }
+        static func < (lhs: Instant, rhs: Instant) -> Bool { lhs.offset < rhs.offset }
+    }
+
+    var now: Instant { Instant(offset: .zero) }
+    var minimumResolution: Duration { .nanoseconds(1) }
+
+    func sleep(until deadline: Instant, tolerance: Duration?) async throws { try Task.checkCancellation() }
 }

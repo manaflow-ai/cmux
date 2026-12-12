@@ -342,7 +342,7 @@ def nightly_runner_reason(label: str) -> str | None:
 
     nightly.yml's app build asks for this label together with
     CI_SEED_TRUSTED_POOL (`["<trusted pool>", "<this>"]`), so it lands only on
-    the one trusted runner both name (cmux15-glaeda): a runner's own
+    the one trusted runner both name (the signer Mac's first runner): a runner's own
     glaeda-runner-<name> label. A pull request runner's name label can match
     no runner here, since those runners never carry the trusted pool label.
     The shape also keeps the value safe inside the JSON runs-on array. Empty
@@ -385,7 +385,7 @@ def forbidden_reason(label: str) -> str | None:
 NO_HOSTED_MAC_VARIABLES = frozenset({
     "CI_CONTROL_RUNNER", "CI_IOS_INTERNAL_RUNNER", "CI_NIGHTLY_NEXT_BUILD_RUNNER", "CI_SIDE_LANE_RUNNER",
     "LINUX_RUNNER", "CI_NIGHTLY_ONLY_RUNNER", "CI_NIGHTLY_ONLY_BUILDER_RUNNER", "CI_NIGHTLY_SIGN_RUNNER",
-    "CI_NIGHTLY_MINI", "CI_NIGHTLY_MINI_BUILDER", "CI_FORK_LINUX_RUNNER",
+    "CI_NIGHTLY_MINI", "CI_NIGHTLY_MINI_BUILDER",
     "RUNNER_POOLS",
     "MACOS_RUNNER_15", "MACOS_RUNNER_26", "NIGHTLY_NEXT_TRAIN_RUNNER",
 })

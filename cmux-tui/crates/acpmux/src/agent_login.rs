@@ -8,7 +8,8 @@
 //!   --device-auth` in a private temp folder, reads its output for at most
 //!   [`URL_WAIT`] and [`OUTPUT_CAP`] bytes, and answers the link to open (only
 //!   an https link on a host of `parse::ALLOWED_HOSTS`) and Codex's one-time
-//!   code. One sign-in per agent: a new start stops the previous one. A
+//!   code. A pending Claude sign-in owns its account store until it ends.
+//!   For other agents, a new start can stop the previous one. A
 //!   sign-in is stopped after [`EXPIRY`], on `cancel`, and with this daemon
 //!   (its own process group, killed on drop).
 //!   Claude also gets a `BROWSER` of its own: a shim in the sign-in's private
@@ -89,19 +90,31 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 use zeroize::Zeroizing;
 
+#[path = "agent_login/antigravity.rs"]
+mod antigravity;
+mod cursor_keychain;
+mod device_flow;
+pub(crate) use device_flow::pending;
+use device_flow::{device_stop_error, output_text};
 pub mod github;
+pub(crate) mod google_account;
 mod hot;
+use antigravity::antigravity_token_paths;
+pub mod machine_sign_out;
 pub mod parse;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests;
 
 /// Listed in `initialize`'s `_meta.acpmux.features`: this daemon answers
 /// `_acpmux/agent_login/*`.
 pub const FEATURE: &str = "agent_login";
 /// How long `start` reads the CLI's output for its link.
+/// Past it `start` answers "did not show a sign-in link" and the person starts again.
+// timeout: the CLI prints its link at once; past it the person is told and starts again.
 pub const URL_WAIT: Duration = Duration::from_secs(20);
 /// How long `start` waits, after Claude printed its link, for the page Claude
 /// asked its `BROWSER` to open (it asks right after printing).
+// timeout: an extra only: past it `start` answers with the printed link alone, which signs in too.
 pub const AUTO_URL_WAIT: Duration = Duration::from_secs(2);
 /// The file, in a sign-in's private folder, the `BROWSER` shim saves to.
 const AUTO_URL_FILE: &str = "auto-url";
@@ -120,6 +133,9 @@ pub const GITHUB_LOGIN_ARGS: [&str; 7] =
     ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web"];
 /// How much of the CLI's output is kept.
 pub const OUTPUT_CAP: usize = 64 * 1024;
+/// How long `finish` waits, after the CLI exited, for its stdout and stderr to be read to their
+/// end (a child it left behind may hold them open).
+pub const OUTPUT_DRAIN_WAIT: Duration = Duration::from_secs(2);
 /// How long a sign-in lives (Codex's device code expires in 15 minutes).
 pub const EXPIRY: Duration = Duration::from_secs(15 * 60);
 /// How long Claude has to exit after it got the code.
@@ -154,32 +170,9 @@ pub const MODEL_PLANE_ENV: &[&str] = &[
 /// The account-home variables pinned on the CLI's command (`Cli::command`), so it
 /// signs in where [`Cli::store`] looks.
 pub const HOME_ENV: &[&str] =
-    &["HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_CLI_HOME", "GROK_HOME"];
+    &["HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_CLI_HOME", "GEMINI_HOME", "GROK_HOME"];
 
-/// `error.data.reason` values.
-pub mod reason {
-    pub const UNSUPPORTED_AGENT: &str = "unsupported_agent";
-    /// A known agent that does not sign in this way here (Gemini's `start`,
-    /// Grok's `api_key`).
-    pub const UNSUPPORTED: &str = "unsupported";
-    pub const SHARED_MACHINE: &str = "shared_machine";
-    pub const BUSY: &str = "busy";
-    pub const CLI_MISSING: &str = "cli_missing";
-    pub const NO_URL: &str = "no_url";
-    pub const BAD_CODE: &str = "bad_code";
-    pub const EXPIRED: &str = "expired";
-    pub const FAILED: &str = "failed";
-    pub const UNKNOWN_LOGIN: &str = "unknown_login";
-    /// GitHub's `gh` is not on this machine (the agents' own CLIs answer [`CLI_MISSING`]).
-    pub const NOT_INSTALLED: &str = "not_installed";
-    /// `_acpmux/account/*` named an account this machine does not list.
-    pub const UNKNOWN_ACCOUNT: &str = "unknown_account";
-    /// A `sessionId` that names no chat here or on a peer.
-    pub const UNKNOWN_SESSION: &str = "unknown_session";
-    /// `start {agent: "<agent>@gateway"}` on a machine whose team cmux's gateway does not
-    /// serve for that agent ([`Machine::gateway_access`]).
-    pub const NO_GATEWAY: &str = "no_gateway";
-}
+pub mod reason;
 
 /// `start {agent: "claude@gateway"}` (or `codex@gateway`): the chat's agent uses cmux's
 /// gateway (SR2: the team's CodeRouter account, through the machine's edge) instead of a sign-in
@@ -238,8 +231,10 @@ cmux_agent_team_access "$agent"
 pub enum Agent {
     Claude,
     Codex,
-    /// Gemini CLI: an API key only.
+    /// Gemini CLI: Google OAuth (`NO_BROWSER=true`) or an API key.
     Gemini,
+    /// Antigravity CLI (`agy acp --login`): Google OAuth or a Gemini API key.
+    Antigravity,
     /// The Grok CLI: its device flow only.
     Grok,
     /// `cursor-agent`: its browser sign-in only.
@@ -253,8 +248,15 @@ pub enum Agent {
 }
 
 impl Agent {
-    pub const ALL: [Agent; 6] =
-        [Agent::Claude, Agent::Codex, Agent::Gemini, Agent::Grok, Agent::Cursor, Agent::OpenCode];
+    pub const ALL: [Agent; 7] = [
+        Agent::Claude,
+        Agent::Codex,
+        Agent::Gemini,
+        Agent::Antigravity,
+        Agent::Grok,
+        Agent::Cursor,
+        Agent::OpenCode,
+    ];
 
     pub fn parse(name: &str) -> Option<Agent> {
         Agent::ALL.into_iter().find(|a| a.name() == name)
@@ -265,6 +267,7 @@ impl Agent {
             Agent::Claude => "claude",
             Agent::Codex => "codex",
             Agent::Gemini => "gemini",
+            Agent::Antigravity => "antigravity",
             Agent::Grok => "grok",
             Agent::Cursor => "cursor",
             Agent::OpenCode => "opencode",
@@ -274,7 +277,7 @@ impl Agent {
 
     /// `start` runs the CLI's own browser or device sign-in.
     pub fn signs_in_by_link(self) -> bool {
-        !matches!(self, Agent::Gemini | Agent::OpenCode)
+        !matches!(self, Agent::OpenCode)
     }
 
     /// `api_key` saves a key for it.
@@ -283,8 +286,8 @@ impl Agent {
     }
 
     /// The variable that moves its store to another folder, for [`start_in`]'s account home:
-    /// `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`, `GH_CONFIG_DIR`. Gemini, Cursor and OpenCode have
-    /// none that names the store itself.
+    /// `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`, `GH_CONFIG_DIR`. Gemini, Antigravity,
+    /// Cursor and OpenCode have none that names the store itself.
     pub fn home_var(self) -> Option<&'static str> {
         match self {
             Agent::Claude => Some("CLAUDE_CONFIG_DIR"),
@@ -292,7 +295,7 @@ impl Agent {
             Agent::Grok => Some("GROK_HOME"),
             Agent::Github => Some("GH_CONFIG_DIR"),
             // OpenCode's store follows XDG_DATA_HOME, which names its parent, not the store.
-            Agent::Gemini | Agent::Cursor | Agent::OpenCode => None,
+            Agent::Gemini | Agent::Antigravity | Agent::Cursor | Agent::OpenCode => None,
         }
     }
 
@@ -302,7 +305,7 @@ impl Agent {
         match self {
             Agent::Claude => ".claude",
             Agent::Codex => ".codex",
-            Agent::Gemini => ".gemini",
+            Agent::Gemini | Agent::Antigravity => ".gemini",
             Agent::Grok => ".grok",
             Agent::Cursor => ".config/cursor",
             Agent::OpenCode => ".local/share/opencode",
@@ -313,6 +316,7 @@ impl Agent {
     /// The program on the login PATH when no harness profile names one.
     pub fn program(self) -> &'static str {
         match self {
+            Agent::Antigravity => "agy",
             Agent::Cursor => "cursor-agent",
             Agent::Github => "gh",
             agent => agent.name(),
@@ -346,7 +350,7 @@ pub struct Cli {
 
 impl Cli {
     /// A variable as the CLI sees it: the profile's, else this daemon's.
-    fn var(&self, key: &str) -> Option<String> {
+    pub(crate) fn var(&self, key: &str) -> Option<String> {
         self.env
             .get(key)
             .cloned()
@@ -369,6 +373,7 @@ impl Cli {
             Agent::Claude => own("CLAUDE_CONFIG_DIR"),
             Agent::Codex => own("CODEX_HOME"),
             Agent::Gemini => own("GEMINI_CLI_HOME").map(|h| h.join(".gemini")),
+            Agent::Antigravity => own("GEMINI_HOME"),
             Agent::Grok => own("GROK_HOME"),
             // `cursor-agent` keeps `auth.json` here on Linux (`harness_health/agent_files.rs`).
             Agent::Cursor => Some(
@@ -392,6 +397,31 @@ impl Cli {
             }),
         }
         .unwrap_or_else(|| self.home().join(agent.home_dir_name()))
+    }
+
+    /// Reads just the presence of the CLI's own sign-in.
+    pub(crate) fn has_stored_sign_in(&self, agent: Agent) -> bool {
+        stored_sign_in(agent, &self.store(agent), &self.home(), false)
+    }
+
+    /// The Google account the CLI's own sign-in is for, from what it wrote: Antigravity's token
+    /// (`id_token_email`), Gemini CLI's `google_accounts.json` (`active`). None for other agents.
+    pub(crate) fn stored_sign_in_email(&self, agent: Agent) -> Option<String> {
+        let store = self.store(agent);
+        let read = |path: PathBuf, key: &str| -> Option<String> {
+            // The token file holds secrets: its text is wiped once the email is read.
+            let text = Zeroizing::new(std::fs::read_to_string(path).ok()?);
+            let value: Value = serde_json::from_str(&text).ok()?;
+            let email = value.get(key)?.as_str()?.trim();
+            email.contains('@').then(|| email.to_owned())
+        };
+        match agent {
+            Agent::Antigravity => antigravity_token_paths(self, &store)
+                .into_iter()
+                .find_map(|path| read(path, "id_token_email")),
+            Agent::Gemini => read(store.join("google_accounts.json"), "active"),
+            _ => None,
+        }
     }
 
     /// The command, its env shaped as the module docs say, in `cwd`; no
@@ -435,6 +465,7 @@ impl Cli {
             .env("CMUX_CLAUDE_AUTH", "own")
             .env("CMUX_CODEX_AUTH", "own")
             .env("CMUX_GEMINI_AUTH", "own")
+            .env("CMUX_ANTIGRAVITY_AUTH", "own")
             .env("CMUX_GROK_AUTH", "own");
         // A Cursor key in this daemon's environment (a Cloud secret) would outrank the sign-in.
         for key in ["CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"] {
@@ -500,7 +531,7 @@ impl Machine {
         let dir = self.home.join(".config/cmux/agent-auth");
         private_dir(&dir)?;
         write_private(&dir.join(agent.name()), b"team\n")?;
-        match std::fs::remove_file(self.home.join(".cache/cmux/agent-access")) {
+        match crate::home_fs::remove_file(self.home.join(".cache/cmux/agent-access")) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
             _ => Ok(true),
         }
@@ -535,7 +566,7 @@ impl Machine {
         }
     }
 
-    fn refuse_shared(&self) -> Result<(), LoginError> {
+    pub(crate) fn refuse_shared(&self) -> Result<(), LoginError> {
         if self.shared() {
             return Err(LoginError::new(
                 reason::SHARED_MACHINE,
@@ -641,7 +672,7 @@ fn dotenv_key(line: &str) -> Option<&str> {
 }
 
 /// The value of `key` in the dotenv text, unquoted.
-fn dotenv_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+pub(crate) fn dotenv_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     text.lines().rev().find(|l| dotenv_key(l) == Some(key)).and_then(|l| {
         let value = l.split_once('=')?.1.trim();
         let value = value
@@ -741,7 +772,7 @@ pub fn merge_opencode_api_key(store: &Path, key: &str) -> Result<(), String> {
 /// reads it (`cmux_agent_has_own_login`), never the values: Claude's
 /// `.credentials.json` with `claudeAiOauth`; Codex's `auth.json` with tokens
 /// or an API key; Gemini's `oauth_creds.json`, or a `.env` with a non-empty
-/// `GEMINI_API_KEY`; Grok's non-empty `auth.json`.
+/// `GEMINI_API_KEY`; Grok's OAuth entry with a refresh token.
 pub fn signed_in_at(agent: Agent, store: &Path) -> bool {
     let read = |name: &str| {
         std::fs::read(store.join(name)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
@@ -761,14 +792,35 @@ pub fn signed_in_at(agent: Agent, store: &Path) -> bool {
                     dotenv_value(&text, "GEMINI_API_KEY").is_some_and(|v| !v.is_empty())
                 })
         }
-        Agent::Grok => std::fs::read(store.join("auth.json"))
-            .is_ok_and(|b| !Zeroizing::new(b).iter().all(u8::is_ascii_whitespace)),
-        // Cursor's `auth.json`: a non-empty object with a non-empty string in it (its token
-        // fields have moved between releases, so no one name is required).
-        Agent::Cursor => read("auth.json").is_some_and(|v| {
-            v.as_object()
-                .is_some_and(|o| o.values().any(|f| f.as_str().is_some_and(|s| !s.is_empty())))
-        }),
+        Agent::Antigravity => {
+            store.join("antigravity-acp/acp_token.json").is_file()
+                || store.join("antigravity-cli/antigravity-oauth-token").is_file()
+                || std::fs::read(store.join(".env")).ok().is_some_and(|b| {
+                    let text = Zeroizing::new(String::from_utf8_lossy(&b).into_owned());
+                    dotenv_value(&text, "GEMINI_API_KEY").is_some_and(|v| !v.is_empty())
+                })
+        }
+        Agent::Grok | Agent::Cursor => {
+            use serde_json::value::RawValue;
+            type Fields<'a> = BTreeMap<String, &'a RawValue>;
+            let Ok(bytes) = std::fs::read(store.join("auth.json")) else { return false };
+            let bytes = Zeroizing::new(bytes);
+            let Ok(fields) = serde_json::from_slice::<Fields<'_>>(&bytes) else { return false };
+            // Inspect the JSON shape without decoding or copying any token.
+            let nonempty_string =
+                |value: &&RawValue| value.get().starts_with('"') && value.get() != "\"\"";
+            match agent {
+                Agent::Grok => fields.iter().any(|(name, entry)| {
+                    name.strip_prefix("https://auth.x.ai::").is_some_and(|id| !id.is_empty())
+                        && serde_json::from_str::<Fields<'_>>(entry.get()).is_ok_and(|fields| {
+                            fields.get("refresh_token").is_some_and(nonempty_string)
+                        })
+                }),
+                // Cursor's token field names have moved between releases.
+                _ => fields.values().any(nonempty_string),
+            }
+        }
+
         // OpenCode's `auth.json`: a non-empty object, as `agent-auth.sh` reads it.
         Agent::OpenCode => {
             read("auth.json").is_some_and(|v| v.as_object().is_some_and(|o| !o.is_empty()))
@@ -777,6 +829,15 @@ pub fn signed_in_at(agent: Agent, store: &Path) -> bool {
         // `github::accounts` asks gh which accounts it has.
         Agent::Github => false,
     }
+}
+
+fn stored_sign_in(agent: Agent, store: &Path, home: &Path, refresh: bool) -> bool {
+    signed_in_at(agent, store)
+        || (agent == Agent::Cursor
+            && cfg!(target_os = "macos")
+            && (signed_in_at(agent, &home.join(".cursor"))
+                || (dirs::home_dir().as_deref() == Some(home)
+                    && cursor_keychain::cursor_login_keychain_item_exists(refresh))))
 }
 
 /// A code or key fit for a CLI's stdin: one line of printable ASCII.
@@ -796,6 +857,9 @@ pub struct Started {
     pub user_code: Option<String>,
     pub needs_code: bool,
     pub expires_at_ms: u64,
+    /// The CLI opened its page in this machine's browser already (Codex's browser flow on a
+    /// Mac): the caller opens no second one.
+    pub opens_itself: bool,
 }
 
 /// How `finish` ended: signed in or not, and which agent (for the caller's
@@ -806,6 +870,7 @@ pub struct Finished {
     pub signed_in: bool,
     /// The account whose login actually finished, retained from start rather than the caller.
     pub store: PathBuf,
+    pub(crate) recovery_session: Option<String>,
     /// The first finish to see the CLI end (a paste that raced a wait for
     /// the approve sees the same end): only it takes the after-sign-in steps.
     pub fresh: bool,
@@ -887,6 +952,8 @@ struct Entry {
     group: Option<u32>,
     expires: Instant,
     store: PathBuf,
+    recovery_session: Option<String>,
+    home: PathBuf,
     /// `start` answered an automatic link: a finish with no code waits for
     /// the CLI to end on its own.
     auto: bool,
@@ -897,6 +964,13 @@ struct Entry {
     code_sent: Arc<std::sync::atomic::AtomicBool>,
     /// Held by `finish` while it waits on the CLI.
     running: Arc<tokio::sync::Mutex<Running>>,
+    /// What the CLI printed (at most [`OUTPUT_CAP`]): a device flow's failure names why
+    /// ([`parse::device_stop`]).
+    output: Arc<StdMutex<Vec<u8>>>,
+    /// The CLI's pipes read to their end, and the wake for each ([`pump`]): a CLI's exit can be
+    /// seen before its last words are read, so `finish` waits for these before it reads `output`.
+    pipes_ended: Arc<AtomicUsize>,
+    pipes_notify: Arc<Notify>,
 }
 
 /// A sign-in's place in the table: the agent and the store it signs in to.
@@ -972,9 +1046,171 @@ pub fn running(login_id: &str) -> bool {
     lock_table().values().any(|e| e.id == login_id)
 }
 
+/// Serialize Claude's CLI account changes, including the time before a login ID is published.
+static CLAUDE_ACCOUNT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn refuse_pending_claude(store: &Path) -> Result<(), LoginError> {
+    if lock_table().contains_key(&(Agent::Claude, store.to_path_buf())) {
+        return Err(LoginError::new(reason::BUSY, "Claude Code is signing in"));
+    }
+    Ok(())
+}
+
+/// Reusing an already signed-in account also needs to respect a pending approval.
+pub(crate) async fn check_claude_login_available(cli: &Cli) -> Result<(), LoginError> {
+    let _guard = CLAUDE_ACCOUNT.lock().await;
+    refuse_pending_claude(&cli.store(Agent::Claude))
+}
+
+/// Cancel a pending Claude sign-in for `store` only when no code has been submitted yet,
+/// returning the superseded login ID if one was ended.
+pub(crate) async fn cancel_unsubmitted_claude(store: &Path) -> Option<String> {
+    let _guard = CLAUDE_ACCOUNT.lock().await;
+    let slot: Slot = (Agent::Claude, store.to_path_buf());
+    let candidate = {
+        let table = lock_table();
+        table.get(&slot).map(|e| (e.id.clone(), e.running.clone(), e.code_sent.clone()))
+    };
+    let (id, running, code_sent) = candidate?;
+    match running.try_lock() {
+        Ok(_held) if !code_sent.load(Ordering::SeqCst) => {
+            end(&id);
+            Some(id)
+        }
+        Err(_) if !code_sent.load(Ordering::SeqCst) => {
+            end(&id);
+            Some(id)
+        }
+        _ => None,
+    }
+}
+
+pub(crate) async fn claude_status(machine: &Machine, cli: &Cli) -> Result<Value, LoginError> {
+    machine.refuse_shared()?;
+    let output = claude_auth_command(cli, &["auth", "status", "--json"]).await?;
+    let status: Value = match serde_json::from_slice(&output.stdout) {
+        Ok(status) => status,
+        Err(_) => return Err(claude_cli_refused(cli, &output).await),
+    };
+    let store = cli.store(Agent::Claude);
+    let api_key = cli.var("ANTHROPIC_API_KEY").is_some()
+        || std::fs::read(store.join("settings.json")).ok().is_some_and(|bytes| {
+            serde_json::from_slice::<Value>(&bytes).is_ok_and(|settings| {
+                ["/env/ANTHROPIC_API_KEY", "/apiKeyHelper"].iter().any(|key| {
+                    settings
+                        .pointer(key)
+                        .and_then(Value::as_str)
+                        .is_some_and(|value| !value.is_empty())
+                })
+            })
+        });
+    Ok(serde_json::json!({
+        "signedIn": status["loggedIn"] == true && status["authMethod"] == "claude.ai",
+        "apiKey": api_key
+    }))
+}
+
+/// The first Claude Code with `claude auth login|status|logout` (2.1.41 changelog): below it,
+/// the sign-in commands do not exist and the dialog offers an update.
+pub(crate) const CLAUDE_AUTH_MIN_VERSION: &str = "2.1.41";
+
+/// What `claude --version` says about the sign-in commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClaudeVersion {
+    /// At or above [`CLAUDE_AUTH_MIN_VERSION`].
+    Current,
+    /// Below it: the one case that asks for an update.
+    BelowMinimum,
+    /// No version (no answer, a wrapper's text, a dev build): never called old.
+    Unknown,
+}
+
+/// `claude --version` run as the sign-in runs it (the same program, env and homes), compared with
+/// [`CLAUDE_AUTH_MIN_VERSION`] by the harness health's own version reader.
+pub(crate) async fn claude_version_state(cli: &Cli) -> ClaudeVersion {
+    let Ok(output) = claude_auth_command(cli, &["--version"]).await else {
+        return ClaudeVersion::Unknown;
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    let Some(version) = crate::harness_health::probe::parse_version(&text) else {
+        return ClaudeVersion::Unknown;
+    };
+    match crate::harness_health::probe::compare_versions(&version, CLAUDE_AUTH_MIN_VERSION) {
+        Some(std::cmp::Ordering::Less) => ClaudeVersion::BelowMinimum,
+        Some(_) => ClaudeVersion::Current,
+        None => ClaudeVersion::Unknown,
+    }
+}
+
+/// A `claude auth` answer that is not Claude Code's JSON: an update only when the version is
+/// really below the minimum, else a plain failure carrying the CLI's own first line.
+async fn claude_cli_refused(cli: &Cli, output: &std::process::Output) -> LoginError {
+    if claude_version_state(cli).await == ClaudeVersion::BelowMinimum {
+        return LoginError::new(reason::UPDATE_CLAUDE, "update Claude Code to sign in");
+    }
+    let text = [output.stdout.as_slice(), output.stderr.as_slice()].concat();
+    let first = String::from_utf8_lossy(&text)
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("no answer")
+        .chars()
+        .take(200)
+        .collect::<String>();
+    LoginError::new(reason::FAILED, format!("Claude Code did not report its sign-in: {first}"))
+}
+
+async fn claude_auth_command(cli: &Cli, args: &[&str]) -> Result<std::process::Output, LoginError> {
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        cli.command(args, &std::env::temp_dir()).stdin(Stdio::null()).kill_on_drop(true).output(),
+    )
+    .await
+    .map_err(|_| LoginError::new(reason::FAILED, "Claude Code did not answer"))?
+    .map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            LoginError::new(reason::CLI_MISSING, "Claude Code is not installed")
+        } else {
+            LoginError::new(reason::FAILED, "Claude Code could not start")
+        }
+    })
+}
+
+/// Google OAuth sign-in status for Gemini CLI or Antigravity on this machine.
+pub(crate) fn google_oauth_status(
+    machine: &Machine,
+    cli: &Cli,
+    agent: Agent,
+) -> Result<Value, LoginError> {
+    machine.refuse_shared()?;
+    let store = cli.store(agent);
+    let signed_in = match agent {
+        Agent::Antigravity | Agent::Gemini => google_account::signed_in(cli, agent, &store),
+        _ => return Err(LoginError::new(reason::UNSUPPORTED, "unsupported machine login")),
+    };
+    let api_key = cli.var("GEMINI_API_KEY").is_some()
+        || std::fs::read(store.join(".env")).ok().is_some_and(|b| {
+            let text = Zeroizing::new(String::from_utf8_lossy(&b).into_owned());
+            dotenv_value(&text, "GEMINI_API_KEY").is_some_and(|v| !v.is_empty())
+        });
+    // Which Google account it runs as, and the others this machine remembers (never a token).
+    let account = google_account::read(cli, agent, &store);
+    Ok(serde_json::json!({
+        "signedIn": signed_in,
+        "apiKey": api_key,
+        "email": if signed_in { account.email } else { None },
+        "otherAccounts": account.others,
+    }))
+}
+
 /// Starts `agent`'s own sign-in with `cli` on `machine` (module docs).
-pub async fn start(machine: &Machine, cli: &Cli, agent: Agent) -> Result<Started, LoginError> {
-    start_in(machine, cli, agent, None).await
+pub async fn start(
+    machine: &Machine,
+    cli: &Cli,
+    agent: Agent,
+    recovery_session: Option<String>,
+) -> Result<Started, LoginError> {
+    start_in(machine, cli, agent, None, recovery_session).await
 }
 
 /// [`start`] in the account home `home` when given: the CLI gets `agent`'s
@@ -986,7 +1222,34 @@ pub async fn start_in(
     cli: &Cli,
     agent: Agent,
     home: Option<&Path>,
+    recovery_session: Option<String>,
 ) -> Result<Started, LoginError> {
+    start_in_flow(machine, cli, agent, home, recovery_session, Flow::Default).await
+}
+
+/// How a sign-in reaches the provider's page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Flow {
+    /// The agent's usual flow here: Codex's device code (`codex login --device-auth`).
+    #[default]
+    Default,
+    /// Codex's own "Sign in with ChatGPT": `codex login` with its localhost listener
+    /// (`http://127.0.0.1:1455/auth/callback`, PKCE); the answer carries the page as
+    /// `autoUrl` + `callbackPort`, and the approve signs Codex in with no code typed. Other
+    /// agents take their default.
+    Browser,
+}
+
+/// [`start_in`] with the [`Flow`] the caller asked for.
+pub async fn start_in_flow(
+    machine: &Machine,
+    cli: &Cli,
+    agent: Agent,
+    home: Option<&Path>,
+    recovery_session: Option<String>,
+    flow: Flow,
+) -> Result<Started, LoginError> {
+    let browser = flow == Flow::Browser && agent == Agent::Codex;
     let homed;
     let cli = match home {
         None => cli,
@@ -1010,9 +1273,13 @@ pub async fn start_in(
         ));
     }
     machine.refuse_shared()?;
-    // One sign-in per agent: the previous one stops, unless its finish is
-    // running (it may be writing the sign-in now).
+    let _claude_guard =
+        if agent == Agent::Claude { Some(CLAUDE_ACCOUNT.lock().await) } else { None };
     let store = cli.store(agent);
+    if agent == Agent::Claude {
+        // The account guard covers lookup through publication of the login ID.
+        refuse_pending_claude(&store)?;
+    }
     let slot: Slot = (agent, store.clone());
     let previous = {
         let table = lock_table();
@@ -1047,11 +1314,14 @@ pub async fn start_in(
         .map_err(|e| LoginError::new(reason::FAILED, format!("make a temp folder: {e}")))?;
     let args: &[&str] = match agent {
         Agent::Claude => &["auth", "login", "--claudeai"],
+        Agent::Codex if browser => &["login"],
         Agent::Codex | Agent::Grok => &["login", "--device-auth"],
+        Agent::Antigravity => &["acp", "--login"],
+        Agent::Gemini => &["-p", "ok"],
         Agent::Cursor => &["login"],
         Agent::Github => &GITHUB_LOGIN_ARGS,
         // Refused above (`signs_in_by_link`).
-        Agent::Gemini | Agent::OpenCode => &[],
+        Agent::OpenCode => &[],
     };
     let mut cmd = cli.command(args, &folder.0);
     if agent == Agent::Claude {
@@ -1059,6 +1329,9 @@ pub async fn start_in(
             LoginError::new(reason::FAILED, format!("make the sign-in's browser: {e}"))
         })?;
         cmd.env("BROWSER", shim);
+    }
+    if agent == Agent::Gemini {
+        cmd.env("NO_BROWSER", "true").env("GEMINI_CLI_AUTH_OVERRIDE", "oauth-personal");
     }
     if agent == Agent::Github {
         github::shape(&mut cmd);
@@ -1096,7 +1369,8 @@ pub async fn start_in(
             let buf = output.lock().unwrap_or_else(|e| e.into_inner());
             String::from_utf8_lossy(&buf).into_owned()
         };
-        if let Some(offer) = hot::offer(agent, &text) {
+        let found = if browser { parse::browser_offer(&text) } else { hot::offer(agent, &text) };
+        if let Some(offer) = found {
             break Some(offer);
         }
         if ended.load(Ordering::SeqCst) >= 2 {
@@ -1107,8 +1381,23 @@ pub async fn start_in(
         }
     };
     let Some(offer) = offer else {
+        let text = output_text(&output);
+        // Only a Claude Code below the minimum is told to update: a wrapper or launcher that
+        // answers with its own text (a launcher that refuses outside a terminal) is not an old CLI.
+        let update_claude = agent == Agent::Claude && {
+            let lower = text.to_ascii_lowercase();
+            (lower.contains("unknown option") || lower.contains("unknown command"))
+                && claude_version_state(cli).await == ClaudeVersion::BelowMinimum
+        };
+        let stop = device_flow::device_stop(agent, &text);
         kill_group(group);
         let _ = child.kill().await;
+        if update_claude {
+            return Err(LoginError::new(reason::UPDATE_CLAUDE, "update Claude Code to sign in"));
+        }
+        if let Some(stop) = stop {
+            return Err(device_stop_error(agent, stop));
+        }
         return Err(LoginError::new(
             reason::NO_URL,
             format!("{} did not show a sign-in link", agent.name()),
@@ -1129,8 +1418,11 @@ pub async fn start_in(
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         }
+        // Codex printed its page with the listener's redirect in it.
+        Agent::Codex if browser => parse::auto_url(&offer.url),
         Agent::Codex
         | Agent::Gemini
+        | Agent::Antigravity
         | Agent::Grok
         | Agent::Cursor
         | Agent::Github
@@ -1145,6 +1437,8 @@ pub async fn start_in(
         group,
         expires: Instant::now() + EXPIRY,
         store,
+        home: cli.home(),
+        recovery_session,
         auto: auto.is_some(),
         stdin: Arc::new(tokio::sync::Mutex::new(stdin)),
         code_sent: Default::default(),
@@ -1153,6 +1447,9 @@ pub async fn start_in(
             settled: false,
             _folder: folder,
         })),
+        output,
+        pipes_ended: ended,
+        pipes_notify: notify,
     };
     if let Some(old) = lock_table().insert(slot, entry) {
         // A start that raced this one: the later one wins.
@@ -1169,9 +1466,12 @@ pub async fn start_in(
         url: offer.url,
         auto_url,
         callback_port,
-        needs_code: agent == Agent::Claude,
+        needs_code: matches!(agent, Agent::Claude | Agent::Gemini | Agent::Antigravity),
         user_code: offer.user_code,
         expires_at_ms,
+        // `codex login` on macOS opens the default browser itself (its `webbrowser` ignores
+        // `BROWSER` there); elsewhere `BROWSER=true` keeps it shut and the caller opens the page.
+        opens_itself: browser && cfg!(target_os = "macos"),
     })
 }
 
@@ -1181,7 +1481,11 @@ fn boxed<R: AsyncRead + Unpin + Send + 'static>(r: R) -> Box<dyn AsyncRead + Unp
 
 /// Finishes sign-in `login_id` (module docs). Claude needs `code`, unless
 /// its start answered an automatic link.
-pub async fn finish(login_id: &str, code: Option<&str>) -> Result<Finished, LoginError> {
+pub async fn finish(
+    login_id: &str,
+    code: Option<&str>,
+    requested_recovery: Option<&str>,
+) -> Result<Finished, LoginError> {
     let found = {
         let table = lock_table();
         table.values().find(|e| e.id == login_id).map(|e| {
@@ -1189,25 +1493,48 @@ pub async fn finish(login_id: &str, code: Option<&str>) -> Result<Finished, Logi
                 e.agent,
                 e.expires,
                 e.store.clone(),
+                e.home.clone(),
+                e.recovery_session.clone(),
                 e.auto,
                 e.stdin.clone(),
                 e.code_sent.clone(),
                 e.running.clone(),
+                e.output.clone(),
+                (e.pipes_ended.clone(), e.pipes_notify.clone()),
             )
         })
     };
-    let Some((agent, expires, store, auto, stdin, code_sent, running)) = found else {
+    let Some((
+        agent,
+        expires,
+        store,
+        home,
+        recovery_session,
+        auto,
+        stdin,
+        code_sent,
+        running,
+        output,
+        (pipes_ended, pipes_notify),
+    )) = found
+    else {
         return Err(LoginError::new(
             reason::UNKNOWN_LOGIN,
             "no sign-in with that id is running here: start again",
         ));
     };
+    if requested_recovery.is_some() && requested_recovery != recovery_session.as_deref() {
+        return Err(LoginError::new(
+            reason::RECOVERY_MISMATCH,
+            "recoverySession differs from sign-in start",
+        ));
+    }
     if Instant::now() >= expires {
         end(login_id);
         return Err(LoginError::new(reason::EXPIRED, "the sign-in expired: start again"));
     }
     let code = match agent {
-        Agent::Claude => match code.map(str::trim) {
+        Agent::Claude | Agent::Gemini | Agent::Antigravity => match code.map(str::trim) {
             Some(c) if one_line(c, 4096) => Some(Zeroizing::new(format!("{c}\n"))),
             // No code after an automatic link: wait for the approve.
             None if auto => None,
@@ -1219,12 +1546,7 @@ pub async fn finish(login_id: &str, code: Option<&str>) -> Result<Finished, Logi
             }
         },
         // Device flows finish by themselves.
-        Agent::Codex
-        | Agent::Gemini
-        | Agent::Grok
-        | Agent::Cursor
-        | Agent::Github
-        | Agent::OpenCode => None,
+        Agent::Codex | Agent::Grok | Agent::Cursor | Agent::Github | Agent::OpenCode => None,
     };
     if let Some(line) = &code {
         let Ok(mut slot) = stdin.try_lock() else {
@@ -1243,7 +1565,7 @@ pub async fn finish(login_id: &str, code: Option<&str>) -> Result<Finished, Logi
         }
     }
     let wait = match code {
-        Some(_) => Instant::now() + CLAUDE_FINISH_WAIT,
+        Some(_) => expires.min(Instant::now() + CLAUDE_FINISH_WAIT),
         None => expires,
     };
     // A code pasted while a finish waits for the approve: that finish holds
@@ -1286,18 +1608,33 @@ pub async fn finish(login_id: &str, code: Option<&str>) -> Result<Finished, Logi
         Ok(Ok(status)) => status,
     };
     if !status.success() {
+        // A device flow says why it stopped: off for the account, declined, lapsed. Its exit can
+        // be seen before its last line is read: read the pipes to their end first.
+        let drained = Instant::now() + OUTPUT_DRAIN_WAIT;
+        while pipes_ended.load(Ordering::SeqCst) < 2 {
+            if tokio::time::timeout_at(drained, pipes_notify.notified()).await.is_err() {
+                break;
+            }
+        }
+        if let Some(stop) = device_flow::device_stop(agent, &output_text(&output)) {
+            return Err(device_stop_error(agent, stop));
+        }
         // The expiry stopped it while this waited.
         if Instant::now() >= expires {
             return Err(LoginError::new(reason::EXPIRED, "the sign-in expired: start again"));
         }
         return Err(match (agent, code_sent.load(Ordering::SeqCst)) {
-            (Agent::Claude, true) => LoginError::new(
+            (Agent::Claude | Agent::Gemini | Agent::Antigravity, true) => LoginError::new(
                 reason::BAD_CODE,
-                "claude did not accept the code: start again and paste the new code",
+                format!(
+                    "{} did not accept the code: start again and paste the new code",
+                    agent.name()
+                ),
             ),
-            (Agent::Claude, false) => {
-                LoginError::new(reason::FAILED, "claude did not finish signing in: start again")
-            }
+            (Agent::Claude | Agent::Gemini | Agent::Antigravity, false) => LoginError::new(
+                reason::FAILED,
+                format!("{} did not finish signing in: start again", agent.name()),
+            ),
             (Agent::Cursor, _) => {
                 LoginError::new(reason::FAILED, "cursor-agent did not finish signing in")
             }
@@ -1309,11 +1646,17 @@ pub async fn finish(login_id: &str, code: Option<&str>) -> Result<Finished, Logi
     }
     // macOS: Claude Code keeps its sign-in in the login keychain, which acpmux
     // never reads (`claude_auth.rs`); its exit says it.
-    // gh: its exit 0 is the sign-in (its store holds tokens, never read here).
-    let signed_in = agent == Agent::Github
-        || signed_in_at(agent, &store)
-        || (cfg!(target_os = "macos") && agent == Agent::Claude);
-    Ok(Finished { agent, signed_in, store, fresh })
+    let signed_in = if agent == Agent::Github {
+        true
+    } else if cfg!(target_os = "macos") && agent == Agent::Cursor {
+        let store = store.clone();
+        tokio::task::spawn_blocking(move || stored_sign_in(agent, &store, &home, true))
+            .await
+            .unwrap_or(false)
+    } else {
+        signed_in_at(agent, &store) || (cfg!(target_os = "macos") && agent == Agent::Claude)
+    };
+    Ok(Finished { agent, signed_in, store, recovery_session, fresh })
 }
 
 /// Stops sign-in `login_id`; nothing when none runs.
@@ -1396,12 +1739,14 @@ pub async fn save_api_key(
         ));
     }
     machine.refuse_shared()?;
-    let key = key.trim();
+    // A paste's line breaks, spaces and zero-width spaces are never part of a key.
+    let key = Zeroizing::new(crate::key_check::without_whitespace(key));
+    let key = key.as_str();
     if !one_line(key, 512) {
         return Err(LoginError::new(reason::BAD_CODE, "that is not an API key"));
     }
     match agent {
-        Agent::Gemini => {
+        Agent::Gemini | Agent::Antigravity => {
             if !gemini_key_shape(key) {
                 return Err(LoginError::new(reason::BAD_CODE, "that is not a Gemini API key"));
             }

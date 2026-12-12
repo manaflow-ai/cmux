@@ -761,13 +761,24 @@ pub fn command(tool: &str, args: &[&str]) -> Result<Command, String> {
             "reply",
             &serde_json::json!({"id": id, "text": text.join(" ")}),
         ),
-        ("send", ["--reply-to", id, text @ ..]) if !text.is_empty() => Call::parse(
-            "send",
-            &serde_json::json!({"reply_to": id, "text": text.join(" ")}),
-        ),
-        ("send", text) if !text.is_empty() && text[0] != "--reply-to" => {
-            Call::parse("send", &serde_json::json!({"text": text.join(" ")}))
-        }
+        ("send", ["--reply-to", id, text @ ..]) if !text.is_empty() => match send_payload(text) {
+            Some(Ok(mut v)) => {
+                if v.get("reply_to").is_none_or(Value::is_null) {
+                    v["reply_to"] = serde_json::json!(id);
+                }
+                Call::parse("send", &v)
+            }
+            Some(Err(())) => return Ok(Command::Usage(usage(tool))),
+            None => Call::parse(
+                "send",
+                &serde_json::json!({"reply_to": id, "text": text.join(" ")}),
+            ),
+        },
+        ("send", text) if !text.is_empty() && text[0] != "--reply-to" => match send_payload(text) {
+            Some(Ok(v)) => Call::parse("send", &v),
+            Some(Err(())) => return Ok(Command::Usage(usage(tool))),
+            None => Call::parse("send", &serde_json::json!({"text": text.join(" ")})),
+        },
         ("cloud-workspace" | "cloud_workspace", words) if !words.is_empty() => {
             // `[--size S] [--machine M] TITLE...`, the flags in any place.
             let mut v = serde_json::json!({});
@@ -904,6 +915,25 @@ pub fn command(tool: &str, args: &[&str]) -> Result<Command, String> {
     call.map(Command::Call)
 }
 
+/// `chief send '{"text": ..., "reply_to": ..., "attachments": [...]}'`: the
+/// `send(text, attachments, reply_to)` call as one JSON object, the form the
+/// JSON commands (`memory_write`, `automation`) take. `None`: the words are the
+/// message. `Err`: one word that is a JSON object (or looks like one) but no
+/// `send` call; it is refused, never posted as the message
+/// (https://github.com/manaflow-ai/cmux/issues/77096).
+fn send_payload(words: &[&str]) -> Option<Result<Value, ()>> {
+    let [word] = words else { return None };
+    let word = word.trim();
+    if !(word.starts_with('{') && word.ends_with('}')) {
+        return None;
+    }
+    // Only an object answers `get`: an array or a number is no call.
+    Some(match serde_json::from_str::<Value>(word) {
+        Ok(v) if ["text", "attachments"].iter().any(|k| v.get(k).is_some()) => Ok(v),
+        _ => Err(()),
+    })
+}
+
 /// `usage: optchat-chief TOOL ARGS`.
 pub fn usage(tool: &str) -> String {
     format!(
@@ -913,7 +943,8 @@ pub fn usage(tool: &str) -> String {
             "date" => "ID",
             "react" => "ID like|love|laugh|emphasize|question|dislike|ack",
             "reply" => "ID \"text\"",
-            "send" => "[--reply-to ID] \"text\"",
+            "send" =>
+                "[--reply-to ID] \"text\" | '{\"text\": \"...\", \"reply_to\": ID, \"attachments\": [\"/abs/path.png\"]}'",
             "stop" => "",
             "transcript" => "[N] [--before SEQ]",
             "sleep" => "SECONDS [\"note\"]",
@@ -944,7 +975,7 @@ pub fn usage(tool: &str) -> String {
             "chiefs" =>
                 "['{\"action\": \"create\", \"display_name\": \"...\", \"role\": \"...\"}']",
             "control" =>
-                "status [ID] | sessions [OFFSET] | interrupt ID [\"message\"] | answer ID OPTION|deny | pause ID | resume ID [\"message\"] | cancel ID | restart ID [\"message\"] | priority ID | tasks ID [{content, status}...] | cap N | cloud [PEER[,PEER...]|off]",
+                "status [ID] | sessions [OFFSET] | interrupt ID [\"message\"] | answer ID OPTION|deny | pause ID | resume ID [\"message\"] | cancel ID | restart ID [\"message\"] | priority ID | cap N | cloud [PEER[,PEER...]|off]",
             "tell" => "[--queue] ID \"message\"",
             _ => "ID \"message\"",
         }
@@ -966,8 +997,6 @@ pub struct ControlCall {
     pub n: Option<u64>,
     /// `cloud`: the acpmux peer cloud subagents run on, or `off`.
     pub peer: Option<String>,
-    /// `tasks`: the subagent chat's task list, `[{content, status}]` (`[]` clears it).
-    pub items: Option<Value>,
 }
 
 impl ControlCall {
@@ -1001,7 +1030,6 @@ impl ControlCall {
             option: text("option"),
             n,
             peer: text("peer"),
-            items: args.get("items").filter(|v| !v.is_null()).cloned(),
         };
         let needs_id = !matches!(call.action.as_str(), "status" | "cap" | "cloud");
         if needs_id && call.id.is_none() {
@@ -1009,12 +1037,6 @@ impl ControlCall {
         }
         if call.action == "answer" && call.option.is_none() {
             return Err("control answer: `option` is required (an option id, or `deny`)".into());
-        }
-        if call.action == "tasks" && !call.items.as_ref().is_some_and(Value::is_array) {
-            return Err(
-                "control tasks: `items` is required, a list of {content, status} ([] clears it)"
-                    .into(),
-            );
         }
         if call.action == "cap" && call.n.is_none() {
             return Err("control cap: `n` is required (0: no cap)".into());
@@ -1038,9 +1060,6 @@ impl ControlCall {
         }
         if let Some(p) = &self.peer {
             v["peer"] = json!(p);
-        }
-        if let Some(items) = &self.items {
-            v["items"] = items.clone();
         }
         v
     }

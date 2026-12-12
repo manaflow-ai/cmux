@@ -152,7 +152,9 @@ def descendants(pid):
 for TAG_STATE in (os.path.expanduser(f"~/Library/Application Support/cmux-next/tags/{TAG}"),
                   os.path.expanduser(f"~/Library/Application Support/cmux/tags/{TAG}")):
     if os.environ.get("HQNT_KEEP_STATE") != "1" and os.path.isdir(TAG_STATE) and not os.path.islink(TAG_STATE):
-        os.rename(TAG_STATE, TAG_STATE + ".old-" + str(int(time.time())))
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cmux-next"))  # noqa: E402
+        import aside_state  # noqa: E402
+        aside_state.move_aside(TAG_STATE)  # keeps the newest 2 `.old-*` copies
 if os.path.exists(SOCKET):
     os.unlink(SOCKET)
 os.makedirs(HOME_ACP, exist_ok=True)
@@ -590,7 +592,7 @@ print("typed", text.count, "front:", NSWorkspace.shared.frontmostApplication?.pr
         children = [p for p in panes_now if p not in before]
         for child in children:
             cs = pane("chat_state", pane=child)
-            say("SP child", child, "subagentOf:", (cs or {}).get("subagentOf"), "card:", json.dumps((cs or {}).get("summaryCard"))[:300])
+            say("SP child", child, "subagentCorner:", (cs or {}).get("subagentCorner"), "card:", json.dumps((cs or {}).get("summaryCard"))[:300])
         live = wait(lambda: (lambda c: c if c and len(c.get("agents", [])) >= 2 else None)(card()), 60, 1)
         say("SP card lists:", json.dumps(live))
         shot("spawned")
@@ -629,7 +631,7 @@ print("typed", text.count, "front:", NSWorkspace.shared.frontmostApplication?.pr
         say("SP second row", json.dumps(r2)[:200], "focus:", focus_row2, "first:", focus_row, "distinct:", focus_row2 != focus_row and focus_row2 in children)
         report["rows_focus_distinct"] = focus_row2 != focus_row and focus_row2 in children
         if focused_child:
-            say("SP focused child shows:", (pane("chat_state", pane=focused_child) or {}).get("subagentOf"))
+            say("SP focused child shows:", (pane("chat_state", pane=focused_child) or {}).get("subagentCorner"))
         say("SP focused child after row click:", focused_child)
         shot("row-click")
         done = wait(lambda: (lambda c: c if c and c.get("agents") and all(a.get("status") == "done" for a in c["agents"]) else None)(card()), 240, 2)

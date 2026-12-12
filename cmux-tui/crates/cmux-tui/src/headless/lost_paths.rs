@@ -49,6 +49,7 @@
 //! owner's loopback WebSocket token is minted into a file beside the socket,
 //! so that listener is found through the folder too. macOS and Linux only.
 
+use cmux_tui_core::server::orphan_shutdown::MuxOrphanShutdownExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

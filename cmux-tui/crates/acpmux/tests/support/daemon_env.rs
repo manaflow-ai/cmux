@@ -408,6 +408,82 @@ pub fn ready_line(stdout: impl std::io::Read) -> String {
     }
 }
 
+/// A daemon `daemon run --ready-fd 1` started on `scratch` (its home and socket), with the time
+/// from `spawn()` to its readiness line. Dropping it stops the daemon (SIGTERM, then a kill
+/// after 30 s); [`ReadyDaemon::stop`] says whether the kill was needed.
+pub struct ReadyDaemon {
+    pub child: std::process::Child,
+    pub socket: PathBuf,
+    pub startup: std::time::Duration,
+}
+
+impl ReadyDaemon {
+    pub fn start(scratch: &Path, env: &[(&str, &str)]) -> Self {
+        use std::time::{Duration, Instant};
+        let socket = scratch.join("acpmux.sock");
+        let mut command = acpmux(scratch);
+        command
+            .args(["daemon", "run", "--ready-fd", "1", "--log", "warn"])
+            .env("ACPMUX_HOME", scratch)
+            .env("ACPMUX_SOCKET", &socket)
+            .env("ACPMUX_CATALOG_FETCH", "0")
+            .envs(env.iter().copied())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped());
+        let started = Instant::now();
+        let mut child = command.spawn().expect("start daemon");
+        let stdout = child.stdout.take().expect("daemon stdout");
+        let (send, ready) = std::sync::mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            let _ = send.send(
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ready_line(stdout)))
+                    .is_ok(),
+            );
+        });
+        let ready = ready.recv_timeout(Duration::from_secs(30));
+        let startup = started.elapsed();
+        let daemon = Self { child, socket, startup };
+        assert_eq!(ready, Ok(true), "the daemon was not ready within 30 s");
+        daemon
+    }
+
+    /// SIGTERM, then a kill after 30 s; true when the kill was needed.
+    pub fn stop(mut self) -> bool {
+        self.stop_child()
+    }
+
+    fn stop_child(&mut self) -> bool {
+        if !matches!(self.child.try_wait(), Ok(None)) {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            // SAFETY: the pid of the child this test spawned and has not reaped.
+            unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = self.child.kill();
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while std::time::Instant::now() < deadline {
+            if !matches!(self.child.try_wait(), Ok(None)) {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        true
+    }
+}
+
+impl Drop for ReadyDaemon {
+    fn drop(&mut self) {
+        self.stop_child();
+    }
+}
+
 /// The binary under test. Only for values (a path a daemon passes on, an
 /// agent host launcher); start a process with [`acpmux`] or [`command`].
 pub fn bin() -> &'static Path {
@@ -510,6 +586,9 @@ pub fn vars(scratch: &Path, agents: Agents, tools: &[&str]) -> Vec<(String, Stri
     // No spare per harness used (`hub/pool/spare.rs`): a test counts the agents it started.
     // `tests/session_pool.rs` turns it on for the spare's own tests.
     env.push(("ACPMUX_SPARE_HARNESS".into(), "0".into()));
+    // Saved peers dial at start, as before they waited to be used (`peer_demand.rs`): a test
+    // that writes a peer into config.json reads it linked.
+    env.push((acpmux::peer::DIAL_AT_START_ENV.into(), "1".into()));
     env
 }
 

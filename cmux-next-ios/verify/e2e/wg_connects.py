@@ -74,8 +74,8 @@ def onboard(sim, log):
     if sim.find(contains="Connect your Mac"):
         deadline = time.time() + 90
         while time.time() < deadline:
-            s = sim.find(ident="connect-mac.status")
-            if s and "online" in (s[0].label or "").lower():
+            # The rig Mac's "is ready" row: it allowed the phone, so Continue shows.
+            if sim.find(ident="connect-mac.mac.allowed"):
                 break
             time.sleep(0.5)
         for _ in range(3):

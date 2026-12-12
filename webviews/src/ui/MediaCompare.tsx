@@ -6,6 +6,7 @@
 // under a highlight (pages/changelog) and the agent chat under a turn's edited files.
 import { useState, type CSSProperties } from "react";
 import "./mediaCompare.css";
+import { rangeDrag } from "./rangeRelease";
 
 export type CompareMode = "slider" | "side" | "toggle";
 
@@ -58,6 +59,8 @@ export function MediaCompare({
           </span>
           <input
             type="range"
+            // Ends a drag whose release the page never hears (rangeRelease.ts).
+            {...rangeDrag()}
             className="ui-compare-range"
             min={0}
             max={100}

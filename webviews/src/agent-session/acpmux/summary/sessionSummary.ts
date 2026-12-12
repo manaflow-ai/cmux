@@ -6,6 +6,7 @@ import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { isSubagentGroup } from "../subagents/subagentRows";
 import { mcpCall, mcpIsObservational, mcpPlainName } from "../conversation/mcpCalls";
 import { editedPaths } from "../toolPaths";
+import { cmuxLinkTarget } from "../conversation/cmuxLinks";
 import { PrefixFilter, PrefixFlatCache, type PrefixFlat } from "../conversation/prefixFlatMap";
 import {
   pullRequestSourceCommand,
@@ -218,12 +219,18 @@ type SourceFind =
 /// A row's finds and their place in it: a call's index / 1000 in its activity row, else 0.
 type SourcePart = { at: number; finds: readonly SourceFind[] };
 
-/// The links in `text`, in order.
+/// The web and cmux app links in `text`, in order.
 /// Appends to `finds` rather than returning a list to spread: one tool output can hold more links than
 /// a call takes arguments (`push(...list)` throws RangeError past the engine's argument limit).
 function linkFinds(text: string, finds: SourceFind[] = []): SourceFind[] {
-  for (const match of text.matchAll(/https?:\/\/[^\s"'<>)]+/g)) {
+  for (const match of text.matchAll(/(?<![\w.+-])(?:https?|cmux(?:-[a-z0-9-]+)?):\/\/[^\s"'<>)]+/g)) {
     const url = match[0]!.replace(/[.,;:!?]+$/, "");
+    // A cmux app link (a workspace, a chat, an agent's session) lists as itself and opens in the app
+    // (session-info/sessionInfoLinks.ts); another `cmux…://` text is not one.
+    if (!/^https?:/.test(url)) {
+      if (cmuxLinkTarget(url)) finds.push({ source: { url, label: url, kind: "url" } });
+      continue;
+    }
     const normalizedUrl = url.split(/[?#]/, 1)[0]!;
     const reference = GITHUB_REFERENCE_URL.exec(normalizedUrl);
     const label = url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
@@ -238,7 +245,7 @@ function linkFinds(text: string, finds: SourceFind[] = []): SourceFind[] {
 /// What a finished call gives Sources: the links in its title, command, input and output, a fetch
 /// without one by its title, the files it read and its MCP tool. Read once per call: Session Info
 /// made the summary again on every call's start and end, and read every finished call's whole
-/// output for links each time (Leo, a chat of 28,408 background shells: "dam this is slow as shit on
+/// output for links each time (Leo, a chat of 28,408 background shells: "dam this is really slow on
 /// the sesion info"). A call is never edited in place (direct.ts `mergeToolItem` makes a new one).
 function toolSourceFinds(item: Tool): readonly SourceFind[] {
   if (item.status !== "completed" || (item.exitCode ?? 0) !== 0) return NONE;
@@ -459,7 +466,7 @@ function background(rows: readonly AcpmuxRow[]): BackgroundFound {
 
 type BackgroundFound = { tasks: SummaryBackgroundTask[]; wakeups: SummaryWakeup[] };
 
-type TranscriptBackground = { tasks: SummaryBackgroundTask[]; scheduled: number };
+export type TranscriptBackground = { tasks: SummaryBackgroundTask[]; scheduled: number };
 
 /// What one row gives `transcriptBackground`, in its order: its background shells, its scheduling
 /// and CronDelete calls, and how a background shell ended.
@@ -520,6 +527,3 @@ export function sessionSummary(rows: readonly AcpmuxRow[], repository?: string |
   }
   return result;
 }
-
-export const isEmptySummary = (summary: SessionSummary) =>
-  Object.values(summary).every((value) => !Array.isArray(value) || value.length === 0);

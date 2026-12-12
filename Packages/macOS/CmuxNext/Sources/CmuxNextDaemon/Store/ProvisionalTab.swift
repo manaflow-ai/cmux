@@ -42,11 +42,17 @@ public struct ProvisionalTab: Sendable, Hashable {
     }
 
     /// The stand-in of a new browser tab on `url` in a split (`new-frontend-browser-tab {split}`,
-    /// `frontend-browser-tab-split-v1`): the strip names it at once, and it has no page (not
-    /// frontend-owned), so no page loads under the provisional id; the daemon's tab in the daemon's
-    /// pane replaces it and makes the one page.
-    public func browser(_ url: String) -> TabSnapshot {
-        TabSnapshot(surface: surface, tabResourceID: ResourceID(rawValue: id), kind: .browser, title: url, url: url)
+    /// `frontend-browser-tab-split-v1`): the strip names it at once. With an `engine` (this Mac's
+    /// daemon) it is app-rendered, as a new tab's stand-in (``browser(url:engine:profile:)``): its page
+    /// starts in the click's turn and moves to the daemon's tab when that tab first asks for one
+    /// (`DaemonCreations.standIn(replacedBy:)`), so the split never draws empty and one page loads
+    /// (Leo 2026-11-03: "we should be able to optimistically just have a "thing" open"). Without one
+    /// it has no page; the daemon's tab makes it.
+    public func browser(_ url: String, engine: String? = nil, profile: String? = nil) -> TabSnapshot {
+        var snapshot = TabSnapshot(surface: surface, tabResourceID: ResourceID(rawValue: id), kind: .browser, title: url, url: url,
+                                   browserRenderer: engine == nil ? nil : "frontend", browserEngine: engine)
+        snapshot.browserProfileID = engine == nil ? nil : profile
+        return snapshot
     }
 
     /// The stand-in of a new terminal tab (`new-tab`, Ctrl-`) whose terminal host id the client
@@ -90,10 +96,11 @@ public struct ProvisionalTab: Sendable, Hashable {
         store.intentLog.noteCreatedToReport(id, page: provisional.conversation?.page != nil, tab: tab)
     }
 
-    /// The provisional tab a create intent shows: a created tab's, or a new workspace's first tab.
+    /// The provisional tab a create intent shows: a created tab's, a split's, or a new workspace's first tab.
     private static func createdTab(of intent: Intent) -> TabSnapshot? {
         switch intent {
         case .createTab(_, let provisional): provisional
+        case .splitPane(_, _, _, let provisional): provisional.tab
         case .createWorkspace(let provisional, _): provisional.tab
         default: nil
         }
@@ -129,6 +136,11 @@ public struct ProvisionalTab: Sendable, Hashable {
     /// (tab-spam-race).
     @MainActor static func matched(_ event: DaemonEvent, in store: DaemonStore) {
         guard case .tabAdded(let delta) = event, delta.clientTransactionID == nil else { return }
+        // A reopened tab comes back under its own id: the stand-in a reopen shows for that tab gives way in this apply (``ClosedTabLook``).
+        if let id = delta.entity.tabResourceID, let reopen = store.closedLooks.reopening.first(where: { $0.look.tab == id }) {
+            store.intentLog.noteCreated(reopen.transaction, surface: delta.surface)
+            return store.carry(reopen.look, to: delta.surface)
+        }
         if delta.entity.kind == .pty, let terminal = delta.entity.terminalID {
             return claimTerminal(delta.surface, terminal: terminal, in: store)
         }

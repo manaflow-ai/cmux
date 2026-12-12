@@ -63,7 +63,7 @@ fn set_aside_copied_pending(current: Option<&str>) -> Result<bool> {
         // The node key beside it is the original box's too: recorded before anything here
         // could join with it or replace the record that would show the copy (the key in place
         // now: the caller holds the join lock, under which alone it is replaced).
-        crate::cli::mesh_node_key::record_copied_key(&state_dir()).map_err(store_error_from)?;
+        crate::mesh_node_key::record_copied_key(&state_dir()).map_err(store_error_from)?;
         crate::home_fs::rename(state_dir().join(FILE), state_dir().join(COPIED))
             .map_err(store_error_from)?;
         sync_ancestors(&state_dir()).map_err(store_error_from)?;
@@ -153,7 +153,7 @@ fn read() -> Result<Option<Pending>> {
         Ok(_) => {}
     }
     let p: Pending = crate::config::private_state_file(&path)
-        .and_then(|f| Ok(serde_json::from_reader(f)?))
+        .and_then(|f| Ok(serde_json::from_reader(std::io::BufReader::new(f))?))
         .map_err(store_error_from)?;
     let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(p.credential.strip_prefix("cmm_").unwrap_or_default());
@@ -305,11 +305,12 @@ fn sync_ancestors_with(dir: &Path, mut sync: impl FnMut(&Path) -> Result<()>) ->
 }
 
 fn error(exit: i32, message: &str) -> anyhow::Error {
-    crate::cli::errors::AppError::new(crate::cli::errors::Code::Runtime, "join.incomplete", message)
+    crate::errors::AppError::new(crate::errors::Code::Runtime, "join.incomplete", message)
         .with_exit(exit)
         .into()
 }
 fn hub_error() -> anyhow::Error {
+    // retry-prompt-ok: join resumes a side-effecting enrollment; the person chooses when.
     error(4, "join incomplete; hub unavailable or returned an invalid response; rerun join")
 }
 
@@ -440,7 +441,7 @@ fn complete(p: &Pending, record: &MachineCredential, report: Report) -> Result<(
         Report::Quiet => {}
         Report::Json => {
             warn_existing_helpers();
-            crate::cli::output::print_json(
+            crate::output::print_json(
                 &json!({"joined":true,"alreadyJoined":false,"machineId":record.machine_id,"teamId":record.team_id,"name":record.name,"hubOrigin":record.hub_origin}),
             );
         }
@@ -500,7 +501,7 @@ fn new_pending(
     // A node key recorded as copied from another machine is never proposed: it is replaced
     // first, as the daemon's start does, under the same join lock the caller holds (a pending
     // join set aside, or a leave, may have left it with no record to settle).
-    crate::cli::mesh_node_key::replace_copied_at(&state_dir()).map_err(store_error_from)?;
+    crate::mesh_node_key::replace_copied_at(&state_dir()).map_err(store_error_from)?;
     let p = Pending {
         version: 1,
         credential: format!(
@@ -535,7 +536,7 @@ pub(super) async fn join(
     began: Option<Began<'_>>,
 ) -> Result<()> {
     // Every join (a pasted line, a sign-in's) checks its home before it can redeem.
-    crate::cli::join_input::refuse_symlinked_home()?;
+    crate::join_input::refuse_symlinked_home()?;
     if set_aside_copied_pending(host_fingerprint::current().as_deref())? && report != Report::Quiet
     {
         eprintln!(
@@ -629,6 +630,7 @@ pub(super) async fn join(
     let refused = || {
         error(
             3,
+            // retry-prompt-ok: a choice of the person's: the original token or a fresh one.
             "join incomplete; enrollment refused; rerun with the original token or obtain fresh enrollment",
         )
     };
@@ -646,6 +648,7 @@ pub(super) async fn join(
             Some(400 | 401 | 404 | 409 | 410) => refused(),
             _ => error(
                 4,
+                // retry-prompt-ok: a choice of the person's: the original token or a fresh one.
                 "join incomplete; enrollment refused; rerun with the original token or obtain fresh enrollment",
             ),
         });
@@ -657,7 +660,7 @@ pub(super) async fn join(
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_cli, unix))]
 mod tests {
     use super::*;
     use std::os::unix::fs::{PermissionsExt, symlink};

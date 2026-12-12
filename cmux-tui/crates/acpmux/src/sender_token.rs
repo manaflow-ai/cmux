@@ -81,7 +81,7 @@ impl Presented {
 ///
 /// The home's own file comes last and always: a sender never has to remember to present it.
 /// Leo, 2026-11-20, on agent messages that came in unverified: "sometimes you guys litearlly
-/// dont announce your permissions apparently which fucks it up". Only tools that went through
+/// dont announce your permissions apparently which messes it up". Only tools that went through
 /// leo-workspace's `acpmux_sender.env` (a list of first-party names) presented it, so every
 /// other named send (a `reach` hop's `ACPMUX_FROM`, a timer, a desktop chat naming its harness,
 /// a tool missing from that list) drew as "Unverified sender". Reading the file proves no more
@@ -287,6 +287,6 @@ pub fn verified_by_token(provenance: &Value) -> bool {
         && provenance.get(VERIFIED_BY_KEY).and_then(Value::as_str) == Some(VERIFIED_BY)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "sender_token_tests.rs"]
 mod tests;

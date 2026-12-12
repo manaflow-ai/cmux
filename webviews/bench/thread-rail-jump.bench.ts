@@ -13,6 +13,7 @@ import type { Page, CDPSession } from "playwright";
 import { PAPERCUT_CHAT, papercutEvents } from "../test/support/papercutChat";
 import { installPaintedFrames } from "../test/support/paintedFrames";
 import { perfRow, TARGET_MS } from "./perfRow";
+import { sharedPaneDir } from "./support/sharedBuilds";
 
 const pct = (values: number[], p: number) => [...values].sort((a, b) => a - b)[Math.ceil(values.length * p) - 1]!;
 const distribution = (values: number[]) => ({ p50: pct(values, 0.5), p95: pct(values, 0.95) });
@@ -312,6 +313,9 @@ export async function measureTickJumps(
   };
 }
 
+/// How far an unloaded tick's prompt may move once drawn (sub-pixel layout and a late image settle well under it).
+const UNLOADED_MOVED_PX = 4;
+
 /// A click on a tick whose prompt is not held yet (a pending tick of a paged chat, far back), in a fresh
 /// pane each sample so every target is cold. It times the click to the prompt's first painted frame and
 /// to its settled frame, and adds up how far the prompt's bubble moved after it first showed: the
@@ -368,6 +372,8 @@ export async function measureUnloadedTickJumps(
             let stable = 0;
             let frames = 0;
             let settledAt: number | undefined;
+            // Each frame the prompt's top changed in (ms, px; null off screen), to read how it moved.
+            const path: [number, number | null, number][] = [];
             window.cmuxAfterPaint(() => {
               frames++;
               const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
@@ -386,6 +392,11 @@ export async function measureUnloadedTickJumps(
                 stable = top !== undefined && lastTop !== undefined && Math.abs(top - lastTop) < 0.5 ? stable + 1 : 0;
                 if (stable === 0) settledAt = elapsed;
               }
+              if (firstPaint !== undefined) {
+                const top = visible ? Math.round(box!.top) : null;
+                if (path.length < 40 && path.at(-1)?.[1] !== top)
+                  path.push([Math.round(elapsed), top, Math.round(scroller.scrollTop)]);
+              }
               if (firstPaint !== undefined) lastTop = visible ? box!.top : undefined;
               if (stable >= 10 || elapsed > 10_000) {
                 probe.railJump = {
@@ -395,6 +406,7 @@ export async function measureUnloadedTickJumps(
                   movedPx: moved,
                   frames,
                   timeout: stable < 10,
+                  path,
                 };
                 return false;
               }
@@ -414,7 +426,9 @@ export async function measureUnloadedTickJumps(
             }
           ).railJump,
       );
-      if (result.timeout || result.firstPaintMs === undefined)
+      // A jump that lands and then moves (the window swapped for the chat's newest page, the view at the chat's end
+      // and back) fails too: the prompt drawn once and kept is the jump (Leo: "load without like unnecessary movement").
+      if (result.timeout || result.firstPaintMs === undefined || result.movedPx > UNLOADED_MOVED_PX)
         throw new Error(`Unloaded jump failed: ${JSON.stringify(result)}`);
       all.push({ pendingCount, ...result });
     } finally {
@@ -584,28 +598,48 @@ export async function measureFirstFrame(page: Page, url: string, turns: number, 
       const whole = [...document.querySelectorAll<HTMLElement>(".cv-user__bubble")].some(
         (bubble) => bubble.textContent?.trim() === "Question 1",
       );
-      return node ? { scroll: node.scrollHeight, view: node.clientHeight, whole } : { scroll: 0, view: 0, whole };
+      // The oldest row drawn and the room held above the loaded rows: what an error says the page showed.
+      const first = document.querySelector<HTMLElement>(".acpmux-row")?.dataset.rowId ?? "";
+      const room = document.querySelector("[data-older-room]")?.getAttribute("data-older-room") ?? "0";
+      const top = node ? Math.round(node.scrollTop) : 0;
+      return node
+        ? { scroll: node.scrollHeight, view: node.clientHeight, whole, first, room, top }
+        : { scroll: 0, view: 0, whole, first, room, top };
     });
-  let landedPages = 0;
-  for (; landedPages < 2; landedPages += 1) {
-    const reads = eventReads();
-    const before = await view();
-    await page.evaluate(() => {
+  const toTop = () =>
+    page.evaluate(() => {
       const node = document.querySelector<HTMLElement>(".acpmux-scroll");
       if (!node) return;
       node.scrollTop = 0;
       node.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -1 }));
     });
+  let landedPages = 0;
+  for (; landedPages < 2; landedPages += 1) {
+    const reads = eventReads();
+    const before = await view();
+    await toTop();
     const landed = async () => eventReads() > reads || (await view()).scroll > before.scroll + before.view;
     // Nothing left to read: the pages before (and what they read ahead) hold the whole chat.
     const whole = async () => landedPages > 0 && (await view()).whole;
     const deadline = Date.now() + 15_000;
-    while (!(await landed()) && !(await whole()) && Date.now() < deadline) await page.waitForTimeout(50);
+    // The reader stays at the top while it waits. A page answered from the pages read ahead is no new read, and a
+    // long chat holds a window of its rows (#47373), so its height does not grow either: the page lands above the
+    // view, which keeps its row and so sits a page below the top, where nothing asks again and the first prompt is
+    // never drawn. One scroll to the top then read as "no older page landed" whenever the pages read ahead beat
+    // the second scroll (every perf cron measurement from 2026-11-24 to 2026-11-28; on the Linux pool 2 of 4 runs:
+    // reads 7 -> 7, room 60709 -> 0, the view left at 59498 px).
+    while (!(await landed()) && !(await whole()) && Date.now() < deadline) {
+      await page.waitForTimeout(50);
+      await toTop();
+    }
     if (!(await landed())) {
       await idle(page);
+      await toTop();
+      await idle(page);
       if (await whole()) break;
+      const after = await view();
       throw new Error(
-        `No older page landed (page ${landedPages + 1}, ${eventReads()} events reads, height ${before.scroll})`,
+        `No older page landed (page ${landedPages + 1}, events reads ${reads} -> ${eventReads()}, before ${JSON.stringify(before)}, after ${JSON.stringify(after)})`,
       );
     }
     await idle(page);
@@ -646,8 +680,11 @@ async function main() {
   const out = process.env.RAIL_BENCH_OUT;
   if (out) fs.mkdirSync(out, { recursive: true });
   const traceOut = out ?? fs.mkdtempSync(path.join(os.tmpdir(), "rail-traces-"));
-  const temporary = !process.env.PROD_DIR;
-  const prod = process.env.PROD_DIR ?? fs.mkdtempSync(path.join(os.tmpdir(), "rail-jump-"));
+  // PROD_DIR=dir takes a pane build already there; under bench/web-ui-suite.ts, the suite's one pane build of the run
+  // (bench/support/sharedBuilds.ts).
+  const given = process.env.PROD_DIR ?? sharedPaneDir({ variant: false }); // its build has no variant
+  const temporary = !given;
+  const prod = given ?? fs.mkdtempSync(path.join(os.tmpdir(), "rail-jump-"));
   const { events, session } = papercutEvents({ turns, running: false });
   const paged = process.env.RAIL_BENCH_PAGED === "1";
   const pagedRun = paged;
@@ -748,7 +785,7 @@ async function main() {
       const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
       page.on("pageerror", (error) => console.error(error));
       await installPaintedFrames(page);
-      const url = `http://127.0.0.1:${server.port}/#endpoint=${encodeURIComponent(`ws://127.0.0.1:${daemon.port}/`)}&token=t&session=${PAPERCUT_CHAT}`;
+      const url = `http://127.0.0.1:${server.port}/#endpoint=${encodeURIComponent(`ws://127.0.0.1:${daemon.port}/`)}&token=t&scheme=cmux&session=${PAPERCUT_CHAT}`;
       await page.goto(url);
       await page.getByText(`Answer ${turns}:`, { exact: false }).waitFor({ timeout: 120_000 });
       await idle(page);
@@ -787,11 +824,26 @@ async function main() {
             "RAIL_RESTYLE removed",
             await page.evaluate((needle) => {
               const removed: string[] = [];
+              // `#A-B,C-D`: the A-th to B-th (and C-th to D-th) :has() rules met, to bisect without a name.
+              const range = /^#[\d,-]+$/.test(needle)
+                ? needle
+                    .slice(1)
+                    .split(",")
+                    .map((span) => span.split("-").map(Number) as [number, number])
+                : undefined;
+              let seen = 0;
               const walk = (list: CSSRuleList) => {
                 for (let i = list.length - 1; i >= 0; i--) {
                   const rule = list[i] as CSSStyleRule & { cssRules?: CSSRuleList };
-                  if (rule.selectorText?.includes(needle) && rule.selectorText.includes(":has(")) {
-                    removed.push(rule.selectorText.slice(0, 120));
+                  const has = !!rule.selectorText?.includes(":has(");
+                  const ordinal = has ? seen++ : -1;
+                  if (
+                    has &&
+                    (range
+                      ? range.some(([from, to]) => ordinal >= from && ordinal < to)
+                      : rule.selectorText.includes(needle))
+                  ) {
+                    removed.push(range ? `${ordinal} ${rule.selectorText}` : rule.selectorText.slice(0, 120));
                     if (rule.parentRule && "deleteRule" in rule.parentRule)
                       (rule.parentRule as CSSGroupingRule).deleteRule(i);
                     else rule.parentStyleSheet?.deleteRule(i);
@@ -799,7 +851,7 @@ async function main() {
                 }
               };
               for (const sheet of document.styleSheets) walk(sheet.cssRules);
-              return removed;
+              return JSON.stringify(removed);
             }, restyle),
           );
         for (const phase of ["hover", "click"]) {
@@ -961,7 +1013,7 @@ async function main() {
       page.on("pageerror", (error) => console.error(error));
       await installPaintedFrames(page);
       const endpoint = `ws://127.0.0.1:${daemon.port}/?paged=1&indexDelayMs=150`;
-      const url = `http://127.0.0.1:${server.port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&session=${PAPERCUT_CHAT}`;
+      const url = `http://127.0.0.1:${server.port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&scheme=cmux&session=${PAPERCUT_CHAT}`;
       const first = await measureFirstFrame(
         page,
         url,
@@ -979,7 +1031,7 @@ async function main() {
     // index answering 150 ms after it asks (a real Mac link's round trip, not loopback's).
     if (process.env.RAIL_BENCH_UNLOADED !== "0") {
       const endpoint = `ws://127.0.0.1:${daemon.port}/?paged=1&indexDelayMs=150`;
-      const url = `http://127.0.0.1:${server.port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&session=${PAPERCUT_CHAT}`;
+      const url = `http://127.0.0.1:${server.port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&scheme=cmux&session=${PAPERCUT_CHAT}`;
       const aimMs = Number(process.env.RAIL_BENCH_AIM_MS ?? 0);
       const aim = aimMs > 0 ? `_aim${aimMs}` : "";
       const unloaded = await measureUnloadedTickJumps(

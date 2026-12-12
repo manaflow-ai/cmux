@@ -74,9 +74,9 @@ import Testing
 
     // MARK: the setting
 
-    /// The looks are opt-in: the default is still the plain folder, and every choice is a value of the setting.
-    @Test func theLooksAreOptInAndTheDefaultStaysTheFolder() {
-        #expect(SidebarSectionsPreferences().groupHeaderBackground == .folder)
+    /// The alternative group looks are opt-in.
+    @Test func theLooksAreOptInAndAutomaticIsTheDefault() {
+        #expect(SidebarSectionsPreferences().groupHeaderBackground == .auto)
         for raw in ["chip", "tree", "card"] { #expect(SidebarGroupBackgroundStyle(rawValue: raw) != nil, "\(raw) is no value") }
         #expect(SidebarGroupBackgroundStyle.allCases.count == 8)
     }
@@ -130,7 +130,7 @@ import Testing
     }
 
     /// Chromium's model: no indent. The members keep the loose rows' x and each open group, colored or not, runs a
-    /// rail beside them in its color; there is no block.
+    /// rail inside their edge, over their fills, in its color; there is no block.
     @Test(arguments: [GroupTint.none, GroupTint.palette(.blue)])
     func chipMembersKeepTheLooseRowsXAndRunARail(tint: GroupTint) throws {
         let (sidebar, window) = Self.sidebar(.chip, tint: tint)
@@ -141,7 +141,7 @@ import Testing
         #expect(member.frame.minX == loose.frame.minX, "a chip's member sits at \(member.frame.minX), loose rows at \(loose.frame.minX)")
         let line = try #require(list.groupLineViews.lines.first { $0.group == Self.group }, "an open chip group has no line")
         #expect(!line.isBlock, "a chip group drew a block")
-        #expect(line.frame.maxX <= member.frame.minX, "the rail \(line.frame) runs under the members' fills")
+        #expect(line.frame.minX == member.frame.minX + SidebarStyle.groupRailOffset(), "the rail \(line.frame) sits off the members' edge")
         #expect(line.color == tint, "the rail is \(line.color), the group's color is \(tint)")
     }
 
@@ -247,10 +247,15 @@ import Testing
 
     /// The three choices carry a title in every language the catalog has.
     @Test func theChoicesAreLocalizedEverywhere() throws {
-        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/CmuxNextSettings/Localizable.xcstrings")
-        let catalog = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-        let strings = try #require(catalog["strings"] as? [String: [String: Any]])
+        // The table is one file per key (Localizable.xcstrings.d/<key>.xcstrings, scripts/cmux-next/string_catalogs.py).
+        let directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/CmuxNextSettings/Localizable.xcstrings.d")
+        var strings: [String: [String: Any]] = [:]
+        for name in ["Folder", "Chip", "Tree", "Card"] {
+            let url = directory.appendingPathComponent("settings.choice.groupBackground\(name).xcstrings")
+            let catalog = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+            for (key, entry) in try #require(catalog["strings"] as? [String: [String: Any]]) { strings[key] = entry }
+        }
         let folder = try #require((strings["settings.choice.groupBackgroundFolder"]?["localizations"] as? [String: Any])?.keys)
         for key in ["Chip", "Tree", "Card"] {
             let locales = try #require((strings["settings.choice.groupBackground\(key)"]?["localizations"] as? [String: Any])?.keys, "\(key) has no strings")

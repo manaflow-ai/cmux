@@ -297,7 +297,8 @@ export function wallpaperTintOpacity(tokens: ThemeTokens): number {
   const window = tokens.windowBackground;
   const headroom = clamp((contrast(tokens.textPrimary, window) - MINIMUM_TEXT_CONTRAST) / 8);
   const bias = Math.min(Math.max((luminance(window) - 0.18) * 0.12, -0.03), 0.08);
-  const floor = tokens.isDark ? 0.62 : 0.56;
+  // A light theme lays a denser veil (ThemeTokens.lightWallpaperTintFloor, 0.56 before 2026-12-11).
+  const floor = tokens.isDark ? 0.62 : 0.68;
   return Math.min(Math.max(floor + (1 - headroom) * 0.1 + bias, 0.52), 0.76);
 }
 
@@ -340,6 +341,27 @@ export function litGlyph(tokens: ThemeTokens): ThemeRGB {
     else low = mid;
   }
   return mixed(lit, primary, high);
+}
+
+/**
+ * ThemeTokens.toolRowInkFloor: the least share of the primary text at which a tool row's ink (the
+ * text color at a share, over the opaque window) reads at text contrast; 1 when even the text falls short.
+ */
+/** A little over the text line: the page mixes the ink in 8-bit channels and antialiases it (ThemeTokens.toolRowInkContrast). */
+export const TOOL_ROW_INK_CONTRAST = 4.6;
+
+export function toolRowInkFloor(tokens: ThemeTokens): number {
+  const surface = withAlpha(tokens.windowBackground, 1);
+  const primary = composited(tokens.textPrimary, surface);
+  if (contrast(primary, surface) < TOOL_ROW_INK_CONTRAST) return 1;
+  let low = 0;
+  let high = 1;
+  for (let step = 0; step < 12; step += 1) {
+    const mid = (low + high) / 2;
+    if (contrast(mixed(surface, primary, mid), surface) >= TOOL_ROW_INK_CONTRAST) high = mid;
+    else low = mid;
+  }
+  return high;
 }
 
 /** `rgba(r, g, b, a)` with 0-255 channels, as WebTheme.css and AgentPaneTheme.css write it. */

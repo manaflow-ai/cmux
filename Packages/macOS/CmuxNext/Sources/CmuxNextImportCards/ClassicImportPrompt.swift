@@ -1,34 +1,51 @@
 public import AppKit
 public import CmuxNextDaemon
 public import CmuxNextDesign
+public import CmuxNextOnboarding
 import CmuxNextImportSuggestions
 import Foundation
 
-/// The prompt every classic import shows before anything is restored: what this exact snapshot brings, in
+/// The prompt every classic import shows before anything is restored: what the person is authorizing, in
 /// sentences (``ClassicImportPreviewStrings``), on the app's own dialog card.
 extension ClassicImportPreview {
     public static let importButton = "import"
     public static let dialogIdentifier = "cmux.dialog.classicImport"
 
-    /// The prompt; `atLaunch`, the launch's own ask: it says where the import waits and its Cancel reads Not Now.
-    public func dialogSpec(atLaunch: Bool) -> CmuxDialogSpec {
-        CmuxDialogSpec(usesTransientMaterial: true,
-            title: ClassicImportPreviewStrings.title,
-            lines: promptLines(atLaunch: atLaunch),
+    /// The one prompt for every entry point (the launch after onboarding, Settings › Import, the palette): the same
+    /// title, sentences and buttons. Not Now, not Cancel: the import waits, and the toast after it offers Import….
+    public func dialogSpec() -> CmuxDialogSpec {
+        CmuxDialogSpec(usesTransientMaterial: false,
+            // Once the daemon has read the save, put the concrete scope in the title. This gives the prompt a
+            // clear visual anchor while the sentences below explain what opening the workspaces will do. Keep the
+            // consent title generic because no classic data has been read at that point.
+            title: counts.map { ClassicImportPreviewStrings.countTitle($0.workspaces) } ?? ClassicImportPreviewStrings.consentTitle,
+            lines: promptLines(),
             buttons: [
-                atLaunch ? .cancel(ClassicImportPreviewStrings.notNow) : .cancel(),
+                .cancel(ClassicImportPreviewStrings.notNow),
                 CmuxDialogButton(id: Self.importButton, title: ClassicImportPreviewStrings.importButton, role: .default),
             ],
-            identifier: Self.dialogIdentifier
+            leadsWithIcon: false,
+            identifier: Self.dialogIdentifier,
+            usesNeutralSheetStyle: true
         )
     }
 
-    public func promptLines(atLaunch: Bool) -> [String] {
-        ClassicImportPreviewStrings(workspaces: counts.workspaces, browserTabs: counts.browserTabs, filePages: counts.localFilePages,
+    /// The Set Up cmux card's cmux Classic row for this preview: what the dialog says, as the row's facts. Nil
+    /// before the person consents to the read (no `counts`): the consent dialog asks, not the row.
+    public var setupOffer: FirstRunSetup.ClassicOffer? {
+        guard let counts else { return nil }
+        return FirstRunSetup.ClassicOffer(workspaces: counts.workspaces, app: ClassicImportPreviewStrings.appName(bundleID), savedAt: savedAt,
+                                   running: classicRunning, browserTabs: counts.browserTabs, sshWorkspaces: counts.sshWorkspaces,
+                                   agentChats: counts.agentChats)
+    }
+
+    public func promptLines() -> [String] {
+        guard let counts else { return [ClassicImportPreviewStrings.consentData, ClassicImportPreviewStrings.consentEffects] }
+        return ClassicImportPreviewStrings(workspaces: counts.workspaces, browserTabs: counts.browserTabs, filePages: counts.localFilePages,
                                     sshWorkspaces: counts.sshWorkspaces, agentChats: counts.agentChats,
                                     skippedCloudVMs: counts.skippedCloudVMs, cleanup: counts.cleanupWorkspaces)
             .lines(app: ClassicImportPreviewStrings.appName(bundleID), savedAt: Date(timeIntervalSince1970: savedAt),
-                   classicRunning: classicRunning, atLaunch: atLaunch)
+                   classicRunning: classicRunning)
     }
 }
 
@@ -71,13 +88,13 @@ extension ClassicImportPreview {
 extension CmuxDialogSpec {
     public static var classicImportGallery: [String: CmuxDialogSpec] {
         let leo = ClassicImportPreview.leoGallery, identifier = ClassicImportPreview.dialogIdentifier
+        let consent = ClassicImportPreview(counts: nil, bundleID: leo.bundleID, savedAt: 0, classicRunning: false)
         let importButton = CmuxDialogButton(id: ClassicImportPreview.importButton, title: "Import", role: .default)
         let saved = Date(timeIntervalSince1970: leo.savedAt).formatted(date: .abbreviated, time: .shortened)
         return [
-            // Landed: sentences, zero counts hidden, cautions only when they apply.
-            "classicImport": leo.dialogSpec(atLaunch: true),
-            "classicImportManual": leo.dialogSpec(atLaunch: false),
-            "classicImportCautions": ClassicImportPreview.cautionsGallery.dialogSpec(atLaunch: true),
+            // The shipping prompts can be shown before opening any Classic file.
+            "classicImport": consent.dialogSpec(),
+            "classicImportCautions": ClassicImportPreview.cautionsGallery.dialogSpec(),
             // What Leo saw on 2026-11-15.
             "classicImportBefore": CmuxDialogSpec(
                 title: "Import these classic workspaces?",

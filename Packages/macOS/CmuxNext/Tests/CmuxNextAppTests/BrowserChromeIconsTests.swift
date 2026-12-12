@@ -132,9 +132,9 @@ import Testing
         #expect(alpha(12, 12) == (rule == .evenodd ? 0 : 255))
     }
 
-    /// Chrome's Downloads icon is one of the even-odd ones; the pack keeps its rule.
-    @Test func downloadsKeepsChromesEvenOddFill() throws {
-        let drawing = try #require(IconPack.bundled.drawing(for: .browserToolbarDownloads))
+    /// Chrome's Page Info tune icon is one of the even-odd ones; the pack keeps its rule.
+    @Test func pageInfoKeepsChromesEvenOddFill() throws {
+        let drawing = try #require(IconPack.bundled.drawing(for: .browserOmniboxPageinfo))
         #expect(drawing.line.allSatisfy { $0.rule == .evenodd })
         #expect(IconPack.bundled.drawing(for: .browserToolbarBack)?.line.allSatisfy { $0.rule == .nonzero } == true)
     }

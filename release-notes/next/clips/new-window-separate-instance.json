@@ -1,0 +1,36 @@
+{
+  "caption": "Open a new window: it starts fresh, with its own space and workspace, and none of the first window's.",
+  "frameInterval": 0.25,
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 2
+    },
+    {
+      "title": "A second space",
+      "cmux": ["space", "new", "Design"],
+      "shot": false
+    },
+    {
+      "title": "A workspace in it",
+      "cmux": ["workspace", "new", "--name", "Landing page"],
+      "wait": 1.5
+    },
+    {
+      "title": "New Window",
+      "cmux": ["app", "new-window"],
+      "wait": 2,
+      "clip": true
+    },
+    {
+      "title": "End",
+      "wait": 0.3
+    }
+  ],
+  "crop": [0.0, 0.0, 0.32, 1.0],
+  "settings": {
+    "sidebar": {
+      "showSpaces": true
+    }
+  }
+}

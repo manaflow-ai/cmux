@@ -7,7 +7,7 @@
 // models each runs is `_acpmux/models`, so the check is per agent only.
 import { useEffect, useRef, useState } from "react";
 import type { AcpmuxSnapshot } from "./model";
-import { isModelRouterKind } from "./routerKinds";
+import { isPickerHarness } from "./routerKinds";
 
 /// The agents a machine can start a chat with, and the one it starts by default.
 export type MachineHarnesses = {
@@ -29,7 +29,7 @@ export function readMachineHarnesses(reply: unknown): MachineHarnesses | undefin
   for (const [id, row] of rows) {
     if (!id || !row || typeof row !== "object") continue;
     const harness = row as { kind?: unknown; pickerHidden?: unknown; unavailable?: unknown };
-    if (harness.kind === "terminal" || isModelRouterKind(harness.kind) || harness.pickerHidden === true) continue;
+    if (!isPickerHarness(harness)) continue;
     if (typeof harness.unavailable === "string" && harness.unavailable) continue;
     ids.add(id);
   }

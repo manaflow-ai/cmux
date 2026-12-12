@@ -29,5 +29,3 @@ export const threadMinimapReplies = defineExperiment({
   },
   defaultArm: "lens",
 });
-
-export type RepliesLook = keyof typeof threadMinimapReplies.arms;

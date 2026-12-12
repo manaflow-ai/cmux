@@ -295,7 +295,7 @@ const ALT_IN_BOX_ROW = `
 }
 .acpmux-composer[data-composer-look="codex"] > .acpmux-chrome-area > .acpmux-composer-foot .acpmux-access { margin-inline-start: 0; }`;
 
-/// The send control's designs (Leo 2026-10-31: "THE F***ING TWO SEND BUTTONS", then "THIS IS THE
+/// The send control's designs (Leo 2026-10-31: "The two send buttons", then "This is the
 /// BUTTON FOR CLAUDE BUT / WE CAN THINK ABOUT WHAT'S BEST"). The pick, one control in both looks: a
 /// slot that is Stop while a turn runs and the prompt is empty, and Send (steer or queue, as Return
 /// does) from the first letter. Claude's look draws it before the mic with Claude desktop's ↵ (the
@@ -308,7 +308,7 @@ const runningChat = () => {
 };
 const DRAFT = { draft: "Also cover the 503 path" };
 const ALT_AFTER_MIC = `
-.acpmux-composer-actions > :is(.acpmux-send, .acpmux-cancel) { order: 1; }`;
+.acpmux-composer-actions > .acpmux-send-slot { order: 1; }`;
 /// Codex's Send (composerLook.css, the pick: the accent disc after the mic). The alternates: ChatGPT's
 /// disc in the text colour, and the plain ↑ glyph Codex's look drew before (#23763's no-disc rule).
 const ALT_TEXT_DISC = `

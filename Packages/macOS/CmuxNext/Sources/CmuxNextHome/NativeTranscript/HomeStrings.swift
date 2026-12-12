@@ -75,6 +75,7 @@ enum HomeStrings {
             String(localized: "home.send.refused.notAuthorized", defaultValue: "You can’t send messages in this conversation.",
                    bundle: .localizedModule)
         case .rateLimited:
+            // retry-prompt-ok: re-sending a message is a paid model turn
             String(localized: "home.send.refused.rateLimited", defaultValue: "Too many messages. Try again in a moment.", bundle: .localizedModule)
         case .ownerUnreachable, .indeterminate, .invalid:
             String(localized: "home.send.refused.generic", defaultValue: "A message couldn’t be sent.", bundle: .localizedModule)
@@ -132,14 +133,6 @@ enum HomeStrings {
         case .welcome: firstRunIntro
         case .askFocus: chiefIntroFocus
         }
-    }
-    /// The first-run row that shows the floating Chief pet (`home.toggleChiefPet`).
-    static var firstRunShowPet: String {
-        String(localized: "home.firstRun.showPet", defaultValue: "Show Chief Pet", bundle: .localizedModule)
-    }
-    /// The same row while the pet shows.
-    static var firstRunHidePet: String {
-        String(localized: "home.firstRun.hidePet", defaultValue: "Hide Chief Pet", bundle: .localizedModule)
     }
     /// The heading of the first-run "Switching" card (`HomeFirstRunSwitchCard`).
     static var switchKeysHeader: String {

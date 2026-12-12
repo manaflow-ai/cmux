@@ -75,7 +75,7 @@ export const AGENTS = Object.freeze({
     },
   },
   opencode: {
-    // The default Kimi key is expired (2026-10-19); GLM goes through the subrouter.
+    // The default Kimi key is expired (2026-10-19); GLM goes through the account gateway.
     surfaces: ["cli", "mcp"],
     command: ({ dir, surface }) =>
       [

@@ -1,4 +1,5 @@
 import CmuxNextPages
+import CmuxNextRemoteFetch
 import Foundation
 
 /// The markdown page's generated resources: local images of the open file's folder, the diagram

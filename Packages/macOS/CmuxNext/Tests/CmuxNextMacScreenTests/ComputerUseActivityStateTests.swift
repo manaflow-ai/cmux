@@ -100,4 +100,17 @@ import Testing
         state.mark("missing", stopped: false)
         #expect(state.sessions.count == 1)
     }
+
+    /// #66870: Focus Calling Terminal found no terminal for any session (the live session never named one): a terminal
+    /// agent's key names its terminal; an agent chat's key (its session) names none, and the app finds its chat tab.
+    @Test func aTerminalAgentsKeyNamesItsCallingTerminal() {
+        let at = Date(timeIntervalSince1970: 1)
+        #expect(CmuxRemoteComputerUseSession(id: "terminal:term_ab12:4242", lastAction: at).live.terminalID == "term_ab12")
+        #expect(CmuxRemoteComputerUseSession(id: "terminal:a:b:99", lastAction: at).live.terminalID == "a:b")
+        #expect(CmuxRemoteComputerUseSession(id: "terminal::99", lastAction: at).live.terminalID == nil)
+        #expect(CmuxRemoteComputerUseSession(id: "terminal:", lastAction: at).live.terminalID == nil)
+        #expect(CmuxRemoteComputerUseSession(id: "terminal:nopid", lastAction: at).live.terminalID == nil)
+        #expect(CmuxRemoteComputerUseSession(id: "019a-chat-session", lastAction: at).live.terminalID == nil)
+        #expect(CmuxRemoteComputerUseSession(id: "019a-chat-session", lastAction: at).live.id == "019a-chat-session")
+    }
 }

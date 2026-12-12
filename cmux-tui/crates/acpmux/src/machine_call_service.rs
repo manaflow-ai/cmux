@@ -27,7 +27,10 @@
 //!
 //! The wire: each request is one line `{"id":N,"method":M,"params":{..}}`, each answer one line
 //! `{"id":N,"result":..}` or `{"id":N,"error":{code,message,data}}`. Methods are a fixed list
-//! ([`METHODS`]); nothing here spawns a process, reads or writes a path, or takes a command.
+//! ([`METHODS`]). The Computer Use methods spawn no process and take no path or command;
+//! [`FILES_CALL`] reads and writes files and runs one command, under the hand's policy for a
+//! person's machine (`machine_files.rs` says what it may do). [`PORTS_LIST`] reads the
+//! listening port numbers and nothing else.
 //! Requests on one circuit run one at a time, in order; a caller that wants two at once opens two
 //! streams (each is one frame on the machine's kept circuit).
 
@@ -39,7 +42,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 
-use crate::cli::cloud_join::{CONSENT_REQUIRED, SIGNED_IN_MACHINES};
+use crate::cloud_join::{CONSENT_REQUIRED, SIGNED_IN_MACHINES};
 use crate::hub::Hub;
 use crate::hub_carrier::{CircuitService, HubStream, MachineCallGate, ServiceRefusal};
 use crate::rpc::RpcError;
@@ -49,11 +52,22 @@ use crate::session_service::{CONSENT_DECLINED, Decision};
 pub const COMPUTER_USE_CALL: &str = "computer_use_call";
 /// Whether Computer Use is on here.
 pub const COMPUTER_USE_STATE: &str = "computer_use_state";
+/// One file or command action here (`machine_files.rs`).
+pub const FILES_CALL: &str = "files_call";
+/// The TCP ports listening here, numbers only (`listening_ports.rs`); reads, never changes.
+pub const PORTS_LIST: &str = "ports_list";
+/// One send for a session here, carried directly while the team hub is down
+/// (`server/mesh_direct.rs`): answered only with `meshRelay.directSend` on here.
+pub const MESH_SEND: &str = crate::server::mesh_direct::METHOD;
+/// One read of a session here (`server/mesh_read.rs` `run_from`): a hub read's page, info or
+/// history on the person's own circuit, granted as a hub read is, never a change.
+pub const MESH_READ: &str = crate::server::mesh_relay::read::MESH_READ;
 /// Every method the service answers.
-pub const METHODS: &[&str] = &[COMPUTER_USE_CALL, COMPUTER_USE_STATE];
+pub const METHODS: &[&str] =
+    &[COMPUTER_USE_CALL, COMPUTER_USE_STATE, FILES_CALL, MESH_READ, MESH_SEND, PORTS_LIST];
 
-/// The longest request line: a tool's name and arguments, never a file.
-const MAX_REQUEST_BYTES: usize = 1 << 20;
+/// The longest request line: a tool's name and arguments, or one file's new text.
+const MAX_REQUEST_BYTES: usize = 16 << 20;
 /// The longest answer line a dialer reads: a screenshot is a few MiB of base64.
 const MAX_ANSWER_BYTES: usize = 64 << 20;
 /// The circuit's in-process buffer, each way.
@@ -210,16 +224,27 @@ pub async fn request(
     })
 }
 
+/// Whether the person here grants calls from their other machines now, recording no ask.
+async fn control_granted() -> Result<(), ServiceRefusal> {
+    tokio::task::spawn_blocking(|| {
+        let consent = crate::cloud_join::consent_status_for(&json!({}));
+        let account = crate::cloud_join::machine_user_id();
+        decide(&consent, account.as_deref()).map_err(|(refusal, _)| refusal)
+    })
+    .await
+    .unwrap_or_else(|_| Err(ServiceRefusal::new(CONSENT_REQUIRED, "consent unreadable")))
+}
+
 /// Whether the person here grants calls from their other machines now, read from this machine's
 /// consent record; a first refusal records the machine's one ask, naming `asking`.
 async fn granted(asking: String) -> Result<(), ServiceRefusal> {
     tokio::task::spawn_blocking(move || {
-        let consent = crate::cli::cloud_join::consent_status_for(&json!({}));
-        let account = crate::cli::cloud_join::machine_user_id();
+        let consent = crate::cloud_join::consent_status_for(&json!({}));
+        let account = crate::cloud_join::machine_user_id();
         decide(&consent, account.as_deref()).map_err(|(refusal, ask)| {
             if ask {
                 // The app on this machine shows its one ask (`lastRefusal`).
-                let _ = crate::cli::cloud_join::record_consent_refusal_from(
+                let _ = crate::cloud_join::record_consent_refusal_from(
                     SIGNED_IN_MACHINES,
                     Some(asking.as_str()),
                 );
@@ -248,19 +273,53 @@ impl MachineCallGate for ConfiguredGate {
         let hub =
             self.hub.upgrade().ok_or_else(|| ServiceRefusal::new("service.off", "stopping"))?;
         // Defense in depth beside the carrier's handshake, as for a workspace circuit.
-        let Some(host) = hub.mesh_book_machine(from) else {
+        let Some(host) = hub.mesh_book_machine_settled(from).await else {
             return Err(ServiceRefusal::new(
                 "machine.unlisted",
                 "this machine's hub book does not list the asking machine for its account yet; \
                  try again in a moment",
             ));
         };
-        granted(host.clone()).await?;
+        // With direct sends on here, a circuit opens without the control grant: its one
+        // request that needs none is a direct send (`MESH_SEND`), which checks the switch and
+        // the book again itself. Every other request still needs the grant, read below.
+        // A circuit from any machine the book lists opens without the control grant too: its
+        // reads are checked per request below (a read grant, or the grant), and a read neither
+        // covers asks the person here for that folder (the app's card) instead of the machine's
+        // control ask. Every other request still needs the grant, read per request.
         let (near, far) = tokio::io::duplex(PIPE_BYTES);
+        let weak = self.hub.clone();
+        let from = from.to_owned();
         // Ends when the circuit does: the carrier drops `near`, and the read sees the end.
         let serving = serve(far, move |method, params| {
             let machine = host.clone();
+            let weak = weak.clone();
+            let from = from.clone();
             async move {
+                if method == MESH_SEND {
+                    let hub = weak.upgrade().ok_or_else(|| refused("service.off", "stopping"))?;
+                    return crate::server::mesh_direct::run_from(&hub, &from, &params).await;
+                }
+                // A read is granted as a hub read is (`controlFrom`), never by the control grant.
+                if method == MESH_READ {
+                    let hub = weak.upgrade().ok_or_else(|| refused("service.off", "stopping"))?;
+                    return crate::server::mesh_relay::read::run_from(&hub, &from, &params).await;
+                }
+                let asker = crate::machine_files::Asker {
+                    machine: from.clone(),
+                    name: Some(machine.clone()),
+                };
+                // A read a read grant covers runs under that grant alone (`machine_read_grant.rs`).
+                if method == FILES_CALL && crate::machine_files::read_grant_covers(&from, &params) {
+                    return crate::machine_files::run_read_granted(asker, &params).await;
+                }
+                // A read without the control grant asks for its folder, not for control.
+                if method == FILES_CALL
+                    && crate::machine_files::is_read(&params)
+                    && control_granted().await.is_err()
+                {
+                    return Err(crate::machine_files::ask_read(asker, &params).await);
+                }
                 // The grant is read again for every request, so one taken back stops a circuit
                 // that was opened while it held.
                 granted(machine.clone())
@@ -270,6 +329,8 @@ impl MachineCallGate for ConfiguredGate {
                     COMPUTER_USE_CALL => {
                         crate::server::computer_use_relay::run_from(&machine, &params).await
                     }
+                    FILES_CALL => crate::machine_files::run_from(asker, &params).await,
+                    PORTS_LIST => crate::listening_ports::run_here().await,
                     _ => Ok(crate::server::computer_use_relay::state_here().await),
                 }
             }
@@ -279,6 +340,6 @@ impl MachineCallGate for ConfiguredGate {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "machine_call_service_tests.rs"]
 mod tests;

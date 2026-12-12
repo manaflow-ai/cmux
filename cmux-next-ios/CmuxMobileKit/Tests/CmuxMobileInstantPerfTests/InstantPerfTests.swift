@@ -51,24 +51,26 @@ struct InstantPerfTests {
 
     @Test("home_list_first_screen")
     func homeListFirstScreen() async throws {
-        func firstScreen(_ size: InstantPerfSize) throws -> Duration {
+        func firstScreen(_ size: InstantPerfSize) async throws -> [Double] {
             let wire = HomeInboxFixture.firstWindowWire(size)
-            var list: MacHomeList?
-            var reply: MacHomeReply?
-            let elapsed = try ContinuousClock().measure {
-                let read = try MacHomeReply(line: wire)
-                reply = read
-                list = MacHomeList(read.rows)
+            return try await InstantPerfReport.sample {
+                var list: MacHomeList?
+                var reply: MacHomeReply?
+                let elapsed = try ContinuousClock().measure {
+                    let read = try MacHomeReply(line: wire)
+                    reply = read
+                    list = MacHomeList(read.rows)
+                }
+                let shown = (list?.pinned.count ?? 0) + (list?.rows.count ?? 0)
+                let count = HomeInboxFixture.rowCount(size)
+                #expect(shown == min(count, MacHomeRows.firstWindow), "the first screen lost rows: \(shown)")
+                if case .window(_, _, let total) = reply {
+                    #expect(total == count, "the window does not know the list's size")
+                } else {
+                    Issue.record("not a window: \(String(describing: reply))")
+                }
+                return elapsed
             }
-            let shown = (list?.pinned.count ?? 0) + (list?.rows.count ?? 0)
-            let count = HomeInboxFixture.rowCount(size)
-            #expect(shown == min(count, MacHomeRows.firstWindow), "the first screen lost rows: \(shown)")
-            if case .window(_, _, let total) = reply {
-                #expect(total == count, "the window does not know the list's size")
-            } else {
-                Issue.record("not a window: \(String(describing: reply))")
-            }
-            return elapsed
         }
         /// The whole list behind the first screen (one read, off the main actor in the app): reported, not timed against the target.
         func wholeList(_ size: InstantPerfSize) async throws -> Double {
@@ -77,16 +79,8 @@ struct InstantPerfTests {
                 try ContinuousClock().measure { _ = MacHomeList(try MacHomeReply(line: wire).rows) }
             })
         }
-        // Their runs in turn (one warm-up each), so a busy spell on a shared host slows both sides
-        // of the ratio, not only the one timed second (docs: timing on a busy host).
-        _ = try firstScreen(.small)
-        _ = try firstScreen(.god)
-        var small: [Double] = []
-        var god: [Double] = []
-        for _ in 0..<max(InstantPerfReport.defaultRuns, 1) {
-            small.append(InstantPerfReport.ms(try firstScreen(.small)))
-            god.append(InstantPerfReport.ms(try firstScreen(.god)))
-        }
+        let small = try await firstScreen(.small)
+        let god = try await firstScreen(.god)
         let godWhole = try await wholeList(.god)
         InstantPerfReport.record(
             "home_list_first_screen", target: 16, small: small, god: god,
@@ -280,8 +274,9 @@ struct InstantPerfTests {
                 return elapsed
             }
         }
-        // The ~40-record chat opens whole; the small case is a short chat just over one open page.
-        let small = try await older(AgentChatFixture.smallPaged)
+        // The small case is a short chat with a whole older page behind the open page (900 records), so
+        // its older page holds as many records as god's (400): the ratio is then the chat's length, not the page's.
+        let small = try await older(AgentChatFixture.smallTwoPages)
         let god = try await older(AgentChatFixture.god)
         InstantPerfReport.record(
             "chat_older_page", target: 50, small: small, god: god,
@@ -289,7 +284,7 @@ struct InstantPerfTests {
             // OlderPageToolOutputTests): god's first older page carried a 2 MB log whole, about
             // 6 ms more on the wire and in the parse. Scrolling never waits for this read
             // (`chat_scroll_fill`: it runs four screens ahead).
-            note: "small: \(AgentChatFixture.smallPaged.count)-record chat (one page over the open); god: \(AgentChatFixture.god.count) records")
+            note: "small: \(AgentChatFixture.smallTwoPages.count)-record chat (a whole page over the open); god: \(AgentChatFixture.god.count) records")
     }
 
     // MARK: Scrolling up (chat_scroll_fill)
