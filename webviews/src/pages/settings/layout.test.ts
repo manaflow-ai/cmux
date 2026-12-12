@@ -165,11 +165,24 @@ test("a key and value list sits under its title and its fields shrink to fit", (
   expect(computed(".string-map-item > [data-map-new-value]", "min-width", 380)).toBe("0");
 });
 
-// The narrow refined look gives every row label a 10rem flex basis (a readable label column beside a wide editor).
-// In a key and value row the label sits over its fields, so that basis is a height: 160 px of empty space between
-// "Saved Prompts" and its fields in the VM after-shot (Nov 28). The refined narrow block puts it back to auto there.
-test("a key and value list's title keeps its own height in a narrow refined pane", () => {
-  const label = '.settings .rows .row[data-kind="string_map"] > .row-main > .row-label';
-  expect(refined(".settings .rows .row-label", "flex-basis", 380)).toBe("10rem");
-  expect(refined(label, "flex-basis", 380)).toBe("auto");
+// User, 2026-12-07 (Appearance > Density's five segments over "Row height and breathing room…"): the
+// row's control column was capped at 60% and could not shrink, and only a pane under 600-640 px let
+// the line wrap, so a wider control overflowed back over its label. At every width the row wraps, the
+// label keeps a readable column, and the control keeps its natural width up to the whole row
+// (test/settings-row-overlap-browser.test.ts measures it on every page and locale).
+test("every row wraps its control under its label when both do not fit, at any width", () => {
+  for (const width of [380, 760, 1400]) {
+    expect(computed(".row-main", "flex-wrap", width)).toBe("wrap");
+    expect(computed(".row-main", "--row-label-min", width)).toBe("max(12rem, 40%)");
+    expect(computed(".row-label", "flex", width)).toBe("1 1 0");
+    expect(computed(".row-label", "min-width", width)).toBe("min(100%, var(--row-label-min))");
+    expect(computed(".row-label", "overflow-wrap", width)).toBe("break-word");
+    expect(computed(".row-control", "max-width", width)).toBe("100%");
+    expect(computed(".row-control", "justify-content", width)).toBe("safe flex-end");
+    // The refined look neither restates a basis nor a narrow-only wrap that would undo it.
+    expect(refined(".settings .rows .row-label", "flex-basis", width)).toBeUndefined();
+    expect(refined(".settings .row-main", "flex-wrap", width)).toBeUndefined();
+  }
+  // A key and value row stacks its title over its fields: the title keeps its own height.
+  expect(computed('.row[data-kind="string_map"] > .row-main > .row-label', "flex", 380)).toBe("none");
 });

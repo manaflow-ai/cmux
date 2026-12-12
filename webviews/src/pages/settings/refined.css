@@ -295,7 +295,7 @@
    stays on its Copy button's center line. */
 :root[data-settings-look="refined"] .settings .row-main > .row-label.row-help { margin-top: 0; }
 
-:root[data-settings-look="refined"] .settings .row-control { margin-left: auto; justify-content: flex-end; }
+:root[data-settings-look="refined"] .settings .row-control { margin-left: auto; justify-content: safe flex-end; }
 :root[data-settings-look="refined"] .settings :is(.field, .button, .theme-button):not(.ui-input, .ui-btn) { min-height: var(--ds-control-row); border-radius: var(--ds-radius-control); }
 :root[data-settings-look="refined"] .settings .search-input:not(.ui-input) { min-height: var(--ds-control-primary); border-radius: var(--ds-radius-lg); }
 /* Pills: popups and buttons sit on a soft fill with no outline, the chevron at the end. */
@@ -362,12 +362,6 @@
   :root[data-settings-look="refined"] .settings { --settings-row-inset: var(--ds-space-3); }
   :root[data-settings-look="refined"] .settings .row { padding: var(--ds-space-3); }
   :root[data-settings-look="refined"] .settings { --row-main-gap: var(--ds-space-2); }
-  :root[data-settings-look="refined"] .settings .row-main { flex-wrap: wrap; }
-  /* Leave a readable label column before wrapping a wide editor below it. A zero flex basis
-     squeezed labels narrower than their words when Interface Size enlarged the controls. */
-  :root[data-settings-look="refined"] .settings .rows .row-label { flex-basis: 10rem; max-width: none; }
-  /* A key and value row stacks its title over its fields (styles.css), so that basis would be a 160 px height. */
-  :root[data-settings-look="refined"] .settings .rows .row[data-kind="string_map"] > .row-main > .row-label { flex-basis: auto; }
 }
 
 /* Icon-only and text buttons (play a sound, reset, reveal): the base hover fills with the field

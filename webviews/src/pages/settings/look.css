@@ -894,8 +894,6 @@
 
 :root[data-settings-look="refined"] .settings .rows .row-label {
   max-width: none;
-  flex: 1 1 auto;
-  min-width: 0;
 }
 
 :root[data-settings-look="refined"] .settings .row-title {
@@ -1943,6 +1941,10 @@
 
 :root[data-settings-look="refined"] .settings .crafted-seg {
   display: inline-flex;
+  /* On its own line in a row narrower than its segments, they wrap inside the pill instead of
+     running past the card. Beside a label it keeps one line: the row wraps it below first. */
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   padding: var(--grid-half-step);
   gap: var(--grid-half-step);
@@ -5019,10 +5021,6 @@
 
   :root[data-settings-look="refined"] .settings .rows .row {
     padding: 12px;
-  }
-
-  :root[data-settings-look="refined"] .settings .rows .row-label {
-    flex-basis: 10rem;
   }
 
   :root[data-settings-look="refined"] .settings .bg-shelf-grid,

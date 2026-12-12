@@ -401,8 +401,16 @@ mark {
   background: var(--accent-soft);
 }
 
+/* A row is a label and its control on one line when both fit, and the control on its own line under
+   the label when they do not (at any width, in any language, at any Interface Size). The label keeps
+   a readable column (--row-label-min); the control keeps its natural width and never shrinks under
+   it. Before: the control column was capped at 60% and could not shrink, the line could not wrap
+   above 600 px, and the control's end alignment pushed whatever overflowed leftward over the label
+   (Appearance > Density's five segments over "Row height and breathing room…"). */
 .row-main {
+  --row-label-min: max(12rem, 40%);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--ds-space-4);
@@ -429,9 +437,12 @@ mark {
   font-size: var(--text-caption);
 }
 
+/* A long unbroken word (a key's `gh-secret:org/repo:NAME`, a path) breaks inside the label's column
+   instead of running under the control. */
 .row-label {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 0;
+  min-width: min(100%, var(--row-label-min));
+  overflow-wrap: break-word;
 }
 
 .row-title {
@@ -469,14 +480,16 @@ mark {
   font-size: var(--text-detail);
 }
 
+/* `safe`: a control wider than its row (alone on its line) overflows at its end, never back over
+   the label. */
 .row-control {
   display: flex;
-  flex-shrink: 0;
+  flex: 0 1 auto;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: safe flex-end;
   gap: var(--ds-space-2);
-  max-width: 60%;
+  max-width: 100%;
 }
 
 /* The row menu's host around the control (SettingRow): the control's own flex items stay in place. */
@@ -995,13 +1008,6 @@ mark {
     max-height: 40vh;
   }
 
-  .row-main {
-    flex-wrap: wrap;
-  }
-
-  .row-control {
-    max-width: 100%;
-  }
 }
 
 /* The popup surfaces keep their fades (pages/shared/desktop.css). */
@@ -1922,11 +1928,8 @@ mark {
   word-break: normal;
 }
 
-/* A narrow page (about 1000 pt) keeps every device line: the label wraps and the controls go below it. */
-.devices-device .row-main {
-  flex-wrap: wrap;
-}
-
+/* A narrow page (about 1000 pt) keeps every device line: the label wraps and the controls go below it
+   (the shared row rule wraps; a device's label keeps a wider column). */
 .devices-device .row-label {
   min-width: min(100%, 16em);
 }
@@ -1935,10 +1938,6 @@ mark {
   white-space: normal;
   overflow: visible;
   overflow-wrap: anywhere;
-}
-
-.devices-device .row-control {
-  max-width: 100%;
 }
 
 .devices-copy {
