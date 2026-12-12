@@ -323,6 +323,9 @@ class OneJobNoticesInBackgroundTests(unittest.TestCase):
         self.assertEqual(step(ONE_JOB, NOTICES_START)["env"].get("CMUX_NOTICES_ALLOW_CARGO"), "1")
         self.assertIn("app-third-party-notices.sh start", step(ONE_JOB, NOTICES_START)["run"])
         self.assertIn("background_build.py join", step(ONE_JOB, NOTICES_FINISH)["run"])
+        # When taking a prebuilt app from nightly-next-build, notices are already bundled in the app; skip regenerating them.
+        self.assertIn("steps.nightly-product.outputs.hit != 'true'", step(ONE_JOB, NOTICES_START)["if"])
+        self.assertIn("steps.nightly-product.outputs.hit != 'true'", step(ONE_JOB, NOTICES_FINISH)["if"])
         # A job that fails before the join leaves nothing running.
         self.assertIn("Stop the helper builds still running", [s.get("name") for s in steps(ONE_JOB)])
 

@@ -114,7 +114,10 @@ fi
 # Compile only: the Rust helper phases and the zig build are the nightly's own steps (deferred, as there). No web
 # bundles are built here, so the "Verify web bundles" phase is told so (CMUX_WEB_BUNDLES_OPTIONAL=1, the project's
 # knob for compile-only builds); without it run 47474858747 compiled for 51 min, then failed on that phase alone.
+# shellcheck source=scripts/ci/lib/compile-output-cache.sh
+source scripts/ci/lib/compile-output-cache.sh
 set +e
+cmux_compile_cache_run root-golden "$PWD" "$derived/Build/Products/Release" cmux.app -- \
 env CMUX_NEXT_TUI_MODE=deferred CMUX_SKIP_ZIG_BUILD=1 CMUX_WEB_BUNDLES_OPTIONAL=1 \
   ./scripts/ci/run-xcodebuild-with-diagnostics.sh -- \
   xcodebuild -skipPackagePluginValidation -scheme cmux -configuration Release -derivedDataPath "$derived" \

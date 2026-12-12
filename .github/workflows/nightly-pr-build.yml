@@ -131,6 +131,9 @@ jobs:
       matrix:
         arch: ${{ fromJSON(needs.route.outputs.archs) }}
     env:
+      CMUX_COMPILE_CACHE_HELPER: ${{ vars.CMUX_COMPILE_CACHE_HELPER }}
+      CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST }}
+      CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST: ${{ vars.CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST }}
       KEY: ${{ fromJSON(needs.route.outputs.keys)[matrix.arch] }}
       # The longest this job holds its gateway runner while the step waits in the fleet queue. Before
       # 2026-11-27 it was 3600 s: in 05:30-11:36Z that day 36 of the 102 jobs held a Mac mini gateway token
@@ -245,7 +248,14 @@ jobs:
             # Name the runner and client so the stale installs can be counted and updated.
             echo "::warning title=nightly app compile::cmux-ci on runner $RUNNER_NAME has no --detach ($("$client" --version 2>&1 | head -1)); this job waits on the fleet"
           fi
+          compile_cache_env=()
+          for cache_env_name in CMUX_COMPILE_CACHE_HELPER CMUX_COMPILE_CACHE_TOOLCHAIN_MANIFEST CMUX_COMPILE_CACHE_ENVIRONMENT_MANIFEST; do
+            if [[ -n "${!cache_env_name}" ]]; then
+              compile_cache_env+=(--env "$cache_env_name=${!cache_env_name}")
+            fi
+          done
           "$client" run --class isolated --script scripts/cmux-next/check-release-compile.sh --ref "$SHA" \
+            ${compile_cache_env[@]+"${compile_cache_env[@]}"} \
             --repo "$GITHUB_REPOSITORY" --arg=--archs --arg="$ARCH" --arg=--nightly \
             --reason "nightly pr build $PR $ARCH" --timeout 3600 --queue-timeout "$QUEUE_WAIT_S" ${detach[@]+"${detach[@]}"} 2>&1 \
             | tee "$log" || status=${PIPESTATUS[0]}
@@ -330,8 +340,15 @@ jobs:
             /.github/actions/setup-cmux-tui-rust/
             /Native/DiffSidecar/
             /Native/OptChat/
+            /Resources/sidebar-looks/
+            /Resources/theme-files/
             /cmux-next-ios/rust/
             /cmux-tui/
+            /plans/cmux-next/spec-proposals/visuals/design-tokens.json
+            /schemas/chief-profile/
+            /schemas/settings/
+            /schemas/theme/
+            /schemas/transcript-look/
             /scripts/
             /.gitmodules
           submodules: false
