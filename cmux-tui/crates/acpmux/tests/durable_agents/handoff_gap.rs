@@ -230,11 +230,27 @@ struct Seen {
 }
 
 /// Notes an `_acpmux/event` of `session` in `seqs`.
+fn t0() -> Instant {
+    static T0: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    *T0.get_or_init(Instant::now)
+}
+fn tms() -> u128 {
+    t0().elapsed().as_millis()
+}
+
 fn note_event(v: &Value, session: &str, seqs: &mut Vec<u64>) {
     if v["method"] == "_acpmux/event"
         && v["params"]["sessionId"] == session
         && let Some(seq) = v["params"]["seq"].as_u64()
     {
+        if seqs.contains(&seq) {
+            eprintln!(
+                "HGDBG t={} dup live seq={seq} max={:?} prev={}",
+                tms(),
+                seqs.iter().max(),
+                v["params"]["prev"]
+            );
+        }
         seqs.push(seq);
     }
 }
@@ -251,18 +267,44 @@ async fn ask(
     conn.next += 1;
     let id = conn.next;
     let line = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-    conn.wr.write_all(format!("{line}\n").as_bytes()).await.ok()?;
+    let started = tms();
+    if let Err(e) = conn.wr.write_all(format!("{line}\n").as_bytes()).await {
+        eprintln!("HGDBG t={} fail {method} write: {e}", tms());
+        return None;
+    }
     let read = async {
         loop {
-            let text = conn.lines.next_line().await.ok()??;
-            let v: Value = serde_json::from_str(&text).ok()?;
+            let text = match conn.lines.next_line().await {
+                Ok(Some(t)) => t,
+                Ok(None) => return Err("eof".to_owned()),
+                Err(e) => return Err(format!("read: {e}")),
+            };
+            let Ok(v) = serde_json::from_str::<Value>(&text) else {
+                return Err(format!("parse: {text}"));
+            };
             if v.get("id") == Some(&json!(id)) {
-                return v.get("result").cloned();
+                return match v.get("result") {
+                    Some(r) => Ok(r.clone()),
+                    None => Err(format!("error answer: {text}")),
+                };
+            }
+            if v.get("id").is_none() && v["method"] != "_acpmux/event" {
+                eprintln!("HGDBG t={} note {}", tms(), text.chars().take(300).collect::<String>());
             }
             note_event(&v, session, seqs);
         }
     };
-    tokio::time::timeout(READ_BOUND, read).await.ok()?
+    match tokio::time::timeout(READ_BOUND, read).await {
+        Ok(Ok(r)) => Some(r),
+        Ok(Err(why)) => {
+            eprintln!("HGDBG t={} fail {method} (sent t={started}): {why}", tms());
+            None
+        }
+        Err(_) => {
+            eprintln!("HGDBG t={} fail {method} (sent t={started}): timeout", tms());
+            None
+        }
+    }
 }
 
 /// Dials, says `initialize` and attaches `session` with its event stream: after the last record
@@ -276,9 +318,13 @@ async fn dial_initialized(socket: &Path, session: &str, seen: &mut Seen) -> Opti
         Some(last) => params["afterSeq"] = json!(last),
         None => params["limit"] = json!(20),
     }
+    eprintln!("HGDBG t={} attach {params}", tms());
     let page = ask(&mut conn, "_acpmux/attach", params, session, &mut seen.seqs).await?;
     for e in page["events"].as_array().into_iter().flatten() {
         if let Some(seq) = e["seq"].as_u64() {
+            if seen.seqs.contains(&seq) {
+                eprintln!("HGDBG t={} dup page seq={seq}", tms());
+            }
             seen.seqs.push(seq);
         }
     }
@@ -382,8 +428,10 @@ async fn handoff_gap_initialized_across_take_overs_under_load() {
 
     let mut unreached = 0;
     for n in 0..TAKE_OVERS {
+        eprintln!("HGDBG t={} take-over {n} start", tms());
         tokio::task::block_in_place(|| daemon.take_over());
         let pid = daemon.child.as_ref().unwrap().id() as u64;
+        eprintln!("HGDBG t={} take-over {n} new pid {pid} ready, old exited", tms());
         pids.push(pid);
         // Each gap its own: the client reaches the new daemon before the next take-over.
         if !reached(&heard, pid).await {
