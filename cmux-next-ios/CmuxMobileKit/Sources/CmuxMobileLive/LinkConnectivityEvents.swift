@@ -93,7 +93,7 @@ struct LinkConnectivityEvents: Sendable {
             }
             return isWord ? error.code : "other"
         }
-        return error is LiveAPI.Failure ? "service_refused" : "other"
+        return error is any LinkServiceFailure ? "service_refused" : "other"
     }
 
     /// How long one dial took end to end (the token excluded), and how it ended. A dial a newer
@@ -123,7 +123,7 @@ struct LinkConnectivityEvents: Sendable {
             fields["error_code"] = .safeCode(error.code)
             if !error.message.isEmpty { fields["error_message"] = .text(error.message) }
         } else {
-            fields["error_code"] = .code(error is LiveAPI.Failure ? "service_refused" : "other")
+            fields["error_code"] = .code(error is any LinkServiceFailure ? "service_refused" : "other")
             fields["error_type"] = .code(Self.word(String(describing: type(of: error))))
         }
         telemetry.record(.link, "dial_failed", outcome: .failure, fields: fields, detail: String(describing: error))

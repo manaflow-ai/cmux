@@ -1,7 +1,9 @@
 import CmuxSurfaceLatency
 import CmuxTelemetryUplink
 import Foundation
+#if canImport(os)
 import os
+#endif
 
 /// A recorder the code under test reports to, with what it sent. Reading ``samples`` or
 /// ``summaryList`` closes the window first, so a test sees the `latency_window` records as the

@@ -325,7 +325,7 @@ public struct TerminalSizingPresentation: Equatable, Sendable {
     public var reasonText: String? {
         guard let state else { return nil }
         let owners = state.participants.filter { state.owners.contains($0.id) }.map(title(of:))
-        let named = owners.isEmpty ? nil : ListFormatter.localizedString(byJoining: owners)
+        let named = owners.isEmpty ? nil : Self.joinedList(owners)
         switch state.reason {
         case "smallest": return "Fits the smallest viewer" + (named.map { ": \($0)" } ?? "")
         case "largest": return "Fits the largest viewer" + (named.map { ": \($0)" } ?? "")
@@ -335,6 +335,18 @@ public struct TerminalSizingPresentation: Equatable, Sendable {
         case "priority": return named.map { "Set by \($0), first in order" } ?? "Set by the first device in order"
         default: return named.map { "Set by \($0)" } ?? "Set by the device active last"
         }
+    }
+
+    static func joinedList(_ items: [String]) -> String {
+        #if canImport(Darwin)
+        return ListFormatter.localizedString(byJoining: items)
+        #else
+        switch items.count {
+        case 0, 1: return items.joined()
+        case 2: return "\(items[0]) and \(items[1])"
+        default: return items.dropLast().joined(separator: ", ") + ", and " + items[items.count - 1]
+        }
+        #endif
     }
 
     /// The token of a viewer in the priority order.
