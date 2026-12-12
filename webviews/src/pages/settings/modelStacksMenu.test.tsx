@@ -1062,8 +1062,10 @@ test("Kimi region selector, Google sign-in hidden label, Grok API-key-only, Copi
   await act(async () => page!.provider.setModels(signedOutModels));
   expect(getAccountEmails()["kimi-plan"]).toBeUndefined();
 
-  // Copilot adds another GitHub account with its device code; Cursor has no addable inline method.
-  expect(stack(page, "copilot").querySelector('[data-stack-add="copilot"]')).not.toBeNull();
+  // Copilot and Cursor have no addable inline method: the daemon starts no Copilot sign-in, so a
+  // Copilot plan connected before keeps its row and its menu, with no add link under it.
+  expect(stack(page, "copilot").querySelector('[data-models-connection="copilot-plan"], [data-menu]')).not.toBeNull();
+  expect(stack(page, "copilot").querySelector('[data-stack-add="copilot"]')).toBeNull();
   expect(stack(page, "provider:cursor").querySelector("[data-stack-add]")).toBeNull();
 
   // Grok offers the SuperGrok device code first, then an xAI API key.

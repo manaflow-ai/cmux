@@ -245,6 +245,8 @@ export const providerCatalog: readonly CatalogProvider[] = [
   },
   {
     id: "copilot",
+    // The daemon starts no Copilot sign-in (modelStacks.ts STARTABLE_DEVICE_SIGN_INS): Connect leaves it out.
+    disabledReason: "settingsWindow.models.catalog.disabled",
     dialog: dialog("copilot", "GitHub Copilot", "device"),
     name: "GitHub Copilot",
     group: "subscriptions",

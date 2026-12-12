@@ -402,10 +402,7 @@ test("Google sign-in in the Antigravity stack with agy here signs in in place", 
   expect(rendered.provider.harnessRuns.filter((run) => run.action === "signIn")).toEqual([]);
 });
 
-test.each([
-  ["grok", "SuperGrok"],
-  ["copilot", "Copilot"],
-])("Add %s opens its stack on Device code, its subscription sign-in", async (id) => {
+test.each([["grok", "SuperGrok"]])("Add %s opens its stack on Device code, its subscription sign-in", async (id) => {
   const rendered = await open();
   const drawer = await stackDrawer(rendered, id, id);
   const pressed = drawer.querySelector<HTMLElement>('.models-method-card[aria-pressed="true"]');
