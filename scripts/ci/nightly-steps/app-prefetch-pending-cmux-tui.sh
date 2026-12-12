@@ -13,6 +13,8 @@
 #   fallback  (the background command) the newest published tree within 24 h, the two looks resolve-tree-pending.sh
 #             ran in the build's gate (104 s ahead of the build in run 47451759537), now beside the compile; its
 #             answer goes to cmux-tui-prefetch/fallback.out only on success, and app-bundle-cmux-tui-client.sh reads it
+#   in-run  (the background command) build-cmux-tui-client.sh for the tip; the path of its cmux-tui goes to
+#           cmux-tui-prefetch/in-run.out, and app-bundle-cmux-tui-client.sh installs it when the tree is unpublished
 set -euo pipefail
 # nightly-next compiles arm64 only (NIGHTLY_COMPILE_ARCHS); thin-app-bundle.sh drops any x86_64 slice
 # before signing, so fetch only the slices the variants ship. Run 42675465011 failed on an x86_64 slice
@@ -34,6 +36,36 @@ case "${1:-}" in
       python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" cmux-tui-fallback -- \
       bash "$0" fallback \
       || echo "::warning title=cmux-tui prefetch::could not start the fallback search; Bundle the cmux-tui client searches itself"
+    # The in-run tree (RFD 0021): build the tip's own client set beside the compile, so the bundle step never
+    # takes an older commit or tree when the tip's tree is still publishing. Leo, 2026-12-10: "ok in these
+    # cases i hope you're just building off the latest". arm64 only: the host builds its own arch.
+    if [[ "$client_arch" == arm64 && "${CMUX_TUI_TREE_IN_RUN:-on}" != off ]]; then
+      python3 scripts/ci/background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" cmux-tui-in-run -- \
+        bash "$0" in-run \
+        || echo "::warning title=cmux-tui prefetch::could not start the in-run client build; Bundle the cmux-tui client builds it itself"
+    fi
+    ;;
+  in-run)
+    # Lower priority than the app compile it runs beside.
+    out="${scratch%/*}/in-run.out"
+    # Warm, by the tree hash first: build-cmux-tui-client.sh keys its output by the tip's cmux-tui tree key
+    # (cmux_tui_tree_key.py: the crate dirs, Cargo.lock, the toolchain) in cmux-tui/target/client-local/<key>,
+    # which the warm builder keeps (warm-checkout.sh), so a tree built once compiles nothing again. A changed
+    # tree rebuilds in the persistent cmux-tui/target/client-app with the in-run profile: LTO off, 256 codegen
+    # units on the giant crates, incremental on (no sccache, which turns incremental off),
+    # the same every run so no crate refingerprints.
+    # Leo, 2026-12-10: "this should just incrementally rebuild and be able to have a warm thing". One idle
+    # Linux host (96 cores, load 20-37), ba2183c843d9 then e79216fb3834 (26 of 920 crates changed):
+    # thin LTO, 16 units, wrapper on: cold 616 s, changed 580 s (the cmux-tui link 113 s); this profile: cold
+    # 547 s, changed 393 s (the link under 7 s); unchanged 0-1 s either way. lld gained nothing (448 s), and
+    # acpmux (one crate, 1M lines) is now 363 s of the changed build (cargo build --timings).
+    # rustc-parallel-acpmux.sh compiles acpmux alone with rustc's parallel frontend (-Zthreads=8, non-incremental)
+    # and passes every other crate through. One 30-core Mac, the same pair, 24 jobs, load 12-15: changed 326 s -> 239 s
+    # (acpmux 298 s -> 196 s). CMUX_TUI_ACPMUX_THREADS=0 turns it off.
+    CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CMUX_TUI_IN_RUN_CODEGEN_UNITS:-256}" CARGO_PROFILE_RELEASE_LTO=off \
+      CARGO_PROFILE_RELEASE_INCREMENTAL=true CARGO_INCREMENTAL=1 RUSTC_WRAPPER="$PWD/scripts/ci/nightly-steps/rustc-parallel-acpmux.sh" CARGO_BUILD_RUSTC_WRAPPER="$PWD/scripts/ci/nightly-steps/rustc-parallel-acpmux.sh" \
+      nice -n 10 bash scripts/cmux-next/build-cmux-tui-client.sh --print-path >"$out.part"
+    mv "$out.part" "$out"
     ;;
   fallback)
     out="${scratch%/*}/fallback.out"
@@ -60,5 +92,5 @@ case "${1:-}" in
     printf '%s %s\n' "$CMUX_TUI_CLIENT_KEY" "$commit" >"${scratch%/*}/exact.out.part"
     mv "${scratch%/*}/exact.out.part" "${scratch%/*}/exact.out"
     ;;
-  *) echo "usage: $0 start | run | fallback" >&2; exit 2 ;;
+  *) echo "usage: $0 start | run | fallback | in-run" >&2; exit 2 ;;
 esac

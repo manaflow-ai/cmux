@@ -22,7 +22,8 @@
 //!   way `restoring.rs` replays what it read while restoring;
 //! - when the old owner has released the session lease it says so
 //!   (`b"free"`), and the new owner opens the session at once instead of
-//!   waiting for the old process to be reaped.
+//!   waiting for the old process to be reaped. If the side channel closes
+//!   early, the new owner waits for the old process to exit.
 //!
 //! An older owner ignores `hand_listener_to` and exits as before; the new
 //! owner sees it go and binds the socket itself, so old and new interoperate.
@@ -33,7 +34,7 @@
 //! the new owner also checks the sender is the pid it fenced.
 
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::io::{BufRead as _, BufReader, Read as _, Write};
 use std::os::fd::{AsRawFd as _, OwnedFd, RawFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -44,7 +45,12 @@ use std::time::{Duration, Instant};
 use cmux_unix_socket::descriptor;
 
 use crate::mux::Mux;
+
+mod in_flight;
+mod reserve;
+pub(super) mod trace;
 use crate::platform::transport;
+pub(super) use reserve::reserve;
 
 const LISTENER_TAG: &[u8] = b"unix";
 const CONNECTION_TAG: &[u8] = b"conn";
@@ -64,6 +70,10 @@ const FIRST_LINE_WITHIN: Duration = Duration::from_secs(5);
 
 /// How long the handed shutdown waits for the first requests this owner is
 /// answering before it tells their connections.
+/// How long the handed shutdown waits for connections the accept loop took
+/// while serving and that have not yet registered (a refused one never does).
+const ARRIVING_WITHIN: Duration = Duration::from_millis(100);
+
 const ASKED_WITHIN: Duration = Duration::from_secs(1);
 
 /// How long an owner that handed its listener stays, at its exit, for the
@@ -115,6 +125,12 @@ pub(super) struct ListenerHandover {
     /// shutdown tells them only after that answer ([`wait_answered`]).
     asking: Mutex<HashSet<u64>>,
     answered: Condvar,
+    /// Accepted while serving, not yet registered as `fresh`: by descriptor,
+    /// with the accept time (a refused one is never removed, so only the
+    /// young ones count).
+    arriving: Mutex<HashMap<RawFd, Instant>>,
+    /// This owner's copies of what it sent the new owner (`in_flight.rs`).
+    in_flight: in_flight::InFlight,
 }
 
 enum Phase {
@@ -123,8 +139,9 @@ enum Phase {
     /// `shutdown-daemon` asked to hand the listener to `target`: what the
     /// accept loop takes waits here, unread, for the outcome.
     Pending { target: PathBuf, waiting: Vec<Box<dyn transport::Stream>> },
-    /// Handed: every connection goes to the new owner over `side`.
-    Handed { side: UnixStream },
+    /// The new owner has the listener. `side` is closed after a failed write
+    /// so the receiver can discard the incomplete frame.
+    Handed { side: Option<UnixStream> },
 }
 
 /// Keyed by socket path: tests run several servers in one process.
@@ -133,6 +150,16 @@ static HANDOVERS: LazyLock<Mutex<HashMap<PathBuf, Arc<ListenerHandover>>>> =
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl ListenerHandover {
+    /// Whether a connection accepted while serving is not yet registered
+    /// (those older than `ARRIVING_WITHIN` never will be, and are dropped).
+    fn arriving(&self) -> bool {
+        let mut arriving = lock(&self.arriving);
+        arriving.retain(|_, since| since.elapsed() < ARRIVING_WITHIN);
+        !arriving.is_empty()
+    }
 }
 
 fn entry(path: &Path) -> Option<Arc<ListenerHandover>> {
@@ -156,6 +183,8 @@ pub(super) fn register(
         fresh: Mutex::new(HashSet::new()),
         asking: Mutex::new(HashSet::new()),
         answered: Condvar::new(),
+        arriving: Mutex::new(HashMap::new()),
+        in_flight: in_flight::InFlight::default(),
     });
     lock(&HANDOVERS).insert(path.to_owned(), handover.clone());
     Some(handover)
@@ -176,8 +205,12 @@ pub(super) fn release(path: &Path) -> bool {
         lock(&HANDOVERS).remove(path);
         return false;
     }
-    if let Phase::Handed { side } = &*lock(&handover.phase) {
-        let _ = descriptor::send(side, RELEASED_TAG, handover.listener.as_raw_fd());
+    trace::mark("release");
+    if let Phase::Handed { side } = &mut *lock(&handover.phase)
+        && let Some(channel) = side.as_ref()
+        && descriptor::send(channel, RELEASED_TAG, handover.listener.as_raw_fd()).is_err()
+    {
+        *side = None;
     }
     // A fresh connection's descriptor closes with this process: wait
     // (bounded) for each to send its first request, which goes to the new
@@ -186,22 +219,9 @@ pub(super) fn release(path: &Path) -> bool {
     while !lock(&handover.fresh).is_empty() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(2));
     }
+    handover.in_flight.settle();
+    trace::mark("fresh-settled");
     true
-}
-
-/// Record where `shutdown-daemon` asked to hand the listener (or that it did
-/// not), under the handoff reservation. From here until the hand-over or a
-/// cancel ([`cancelled`]) the accept loop holds what it takes.
-pub(super) fn set_target(mux: &Mux, target: Option<PathBuf>) {
-    let Some(path) = mux.bound_socket_path.get() else { return };
-    let Some(handover) = entry(path) else { return };
-    let Some(target) = target.filter(|target| target.parent() == path.parent()) else {
-        return;
-    };
-    let mut phase = lock(&handover.phase);
-    if matches!(*phase, Phase::Serving) {
-        *phase = Phase::Pending { target, waiting: Vec::new() };
-    }
 }
 
 /// The handoff reservation was released without a commit: serve here what
@@ -232,9 +252,9 @@ fn serve_here(handover: &ListenerHandover, streams: Vec<Box<dyn transport::Strea
 }
 
 /// After the handoff committed: send the listener to the requested side
-/// socket, then every connection that waited for it. On any failure the old
-/// owner serves those and shuts down as before (the new owner then binds the
-/// socket itself).
+/// socket, then every connection that waited for it. If the listener cannot
+/// be sent, the new owner binds its own socket. Unsent connections are served
+/// locally in either case.
 pub(super) fn hand_listener(mux: &Mux) -> bool {
     let Some(path) = mux.bound_socket_path.get() else { return false };
     let Some(handover) = entry(path) else { return false };
@@ -250,8 +270,12 @@ pub(super) fn hand_listener(mux: &Mux) -> bool {
     };
     match send_listener(&handover, &target) {
         Ok(side) => {
-            let unsent: Vec<_> =
-                waiting.into_iter().filter_map(|stream| send_connection(&side, stream)).collect();
+            handover.in_flight.watch(&side);
+            let mut side = Some(side);
+            let unsent = waiting
+                .into_iter()
+                .filter_map(|stream| send_connection(&handover, &mut side, stream))
+                .collect();
             *phase = Phase::Handed { side };
             handover.handed.store(true, Ordering::Release);
             drop(phase);
@@ -280,14 +304,21 @@ fn send_listener(handover: &ListenerHandover, target: &Path) -> std::io::Result<
 /// Send one accepted connection to the new owner; gives it back when that
 /// failed, so this owner answers it instead of dropping it unanswered.
 fn send_connection(
-    side: &UnixStream,
+    handover: &ListenerHandover,
+    side: &mut Option<UnixStream>,
     stream: Box<dyn transport::Stream>,
 ) -> Option<Box<dyn transport::Stream>> {
-    let Some(fd) = stream.raw_fd() else { return Some(stream) };
-    match descriptor::send(side, CONNECTION_TAG, fd) {
-        Ok(()) => None,
+    let (Some(channel), Some(fd)) = (side.as_ref(), stream.raw_fd()) else {
+        return Some(stream);
+    };
+    match descriptor::send(channel, CONNECTION_TAG, fd) {
+        Ok(()) => {
+            handover.in_flight.keep(stream);
+            None
+        }
         Err(error) => {
             eprintln!("cmux-tui: takeover: a connection not handed over: {error}");
+            *side = None;
             Some(stream)
         }
     }
@@ -295,10 +326,13 @@ fn send_connection(
 
 /// A local connection was registered: until its first request it may go to
 /// a new owner. False when no takeover can take this listener.
-pub(super) fn fresh(mux: &Mux, client: u64) -> bool {
+pub(super) fn fresh(mux: &Mux, client: u64, fd: Option<RawFd>) -> bool {
     let Some(path) = mux.bound_socket_path.get() else { return false };
     let Some(handover) = entry(path) else { return false };
     lock(&handover.fresh).insert(client);
+    if let Some(fd) = fd {
+        lock(&handover.arriving).remove(&fd);
+    }
     true
 }
 
@@ -360,17 +394,17 @@ pub(super) fn keeps(mux: &Mux, client: u64) -> bool {
 /// The first request of the fresh connection `client` (descriptor `fd`,
 /// `read` the bytes read from it so far): while a takeover is pending it
 /// waits for the outcome (bounded); once the listener is handed the
-/// connection and `read` go to the new owner, after `releasing` (this owner
-/// must then never shut the socket down). True when it was handed: this
-/// owner closes its descriptors and answers nothing. False: it is served
-/// here.
+/// connection and `read` go to the new owner. Once the complete frame has
+/// been sent, `releasing` stops local cleanup from shutting down the socket.
+/// Returns true when the new owner will serve it.
 pub(super) fn first_line(
     mux: &Mux,
     client: u64,
-    fd: RawFd,
+    stream: &dyn transport::Stream,
     read: &[u8],
     releasing: impl FnOnce(),
 ) -> bool {
+    let Some(fd) = stream.raw_fd() else { return false };
     let Some(path) = mux.bound_socket_path.get() else { return false };
     let Some(handover) = entry(path) else { return false };
     let deadline = Instant::now() + FIRST_LINE_WITHIN;
@@ -386,30 +420,41 @@ pub(super) fn first_line(
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .0;
     }
-    let handed = match &*phase {
-        Phase::Handed { side } if read.len() <= MAX_HANDED_READ => {
-            releasing();
-            match send_read_connection(side, fd, read) {
-                Ok(()) => true,
-                Err(error) => {
-                    eprintln!("cmux-tui: takeover: a request not handed over: {error}");
-                    false
+    if let Phase::Handed { side } = &mut *phase
+        && let Some(channel) = side.as_ref()
+        && read.len() <= MAX_HANDED_READ
+    {
+        // This owner's copy stays open until the new owner has it.
+        let copy = stream.try_clone_box();
+        match send_read_connection(channel, fd, read) {
+            Ok(()) => {
+                releasing();
+                if let Ok(copy) = copy {
+                    handover.in_flight.keep(copy);
                 }
+                return true;
+            }
+            Err(error) => {
+                eprintln!("cmux-tui: takeover: a request not handed over: {error}");
+                // The receiver discards the partial frame at EOF. The listener
+                // was already handed over, so its socket path must stay.
+                *side = None;
             }
         }
-        _ => false,
-    };
-    if !handed {
-        lock(&handover.fresh).remove(&client);
-        lock(&handover.asking).insert(client);
     }
-    handed
+    lock(&handover.fresh).remove(&client);
+    lock(&handover.asking).insert(client);
+    false
 }
 
 fn send_read_connection(side: &UnixStream, fd: RawFd, read: &[u8]) -> std::io::Result<()> {
     descriptor::send(side, READ_CONNECTION_TAG, fd)?;
-    let len = u32::try_from(read.len()).map_err(std::io::Error::other)?;
     let mut writer = side;
+    send_read_payload(&mut writer, read)
+}
+
+fn send_read_payload(writer: &mut impl Write, read: &[u8]) -> std::io::Result<()> {
+    let len = u32::try_from(read.len()).map_err(std::io::Error::other)?;
     writer.write_all(&len.to_be_bytes())?;
     writer.write_all(read)
 }
@@ -436,44 +481,63 @@ pub(super) fn forward(
 ) -> Option<Box<dyn transport::Stream>> {
     let Some(handover) = handover else { return Some(stream) };
     match &mut *lock(&handover.phase) {
-        Phase::Serving => Some(stream),
+        Phase::Serving => {
+            if let Some(fd) = stream.raw_fd() {
+                lock(&handover.arriving).insert(fd, Instant::now());
+            }
+            Some(stream)
+        }
         Phase::Pending { waiting, .. } => {
             waiting.push(stream);
             None
         }
-        Phase::Handed { side } => send_connection(side, stream),
+        Phase::Handed { side } => send_connection(handover, side, stream),
     }
 }
 
 /// The new owner's half: the side stream from the old owner and whether the
 /// old owner released the session.
 pub(super) struct Received {
-    released: Mutex<bool>,
+    pid: u32,
+    release: Mutex<Release>,
     changed: Condvar,
 }
 
+#[derive(Clone, Copy)]
+enum Release {
+    Pending,
+    Confirmed,
+    Disconnected,
+}
+
 impl Received {
-    fn mark_released(&self) {
-        *lock(&self.released) = true;
+    fn mark_release(&self, outcome: Release) {
+        let mut release = lock(&self.release);
+        if !matches!(*release, Release::Confirmed) {
+            *release = outcome;
+        }
         self.changed.notify_all();
     }
 
     /// Wait until the old owner released the session lease (or exited).
     pub(super) fn wait_released(&self, within: Duration) -> bool {
         let deadline = Instant::now() + within;
-        let mut released = lock(&self.released);
-        while !*released {
+        let mut release = lock(&self.release);
+        while matches!(*release, Release::Pending) {
             let now = Instant::now();
             if now >= deadline {
                 return false;
             }
-            released = self
+            release = self
                 .changed
-                .wait_timeout(released, deadline - now)
+                .wait_timeout(release, deadline - now)
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .0;
         }
-        true
+        let outcome = *release;
+        drop(release);
+        matches!(outcome, Release::Confirmed)
+            || wait_gone(self.pid, deadline.saturating_duration_since(Instant::now()))
     }
 }
 
@@ -481,15 +545,19 @@ impl Received {
 /// each connection as if this owner had accepted it.
 pub(super) fn spawn_side_loop(
     side: UnixStream,
+    pid: u32,
     slot: Arc<super::restoring::SessionSlot>,
 ) -> std::io::Result<Arc<Received>> {
-    let received = Arc::new(Received { released: Mutex::new(false), changed: Condvar::new() });
+    let received =
+        Arc::new(Received { pid, release: Mutex::new(Release::Pending), changed: Condvar::new() });
     let state = received.clone();
     let _ = side.set_read_timeout(None);
+    let _ = side.set_write_timeout(Some(SIDE_WITHIN));
     std::thread::Builder::new().name("mux-takeover".into()).spawn(move || {
         loop {
             match descriptor::receive(&side, TAG_LEN) {
                 Ok((tag, Some(fd))) if tag == CONNECTION_TAG => {
+                    in_flight::acknowledge(&side);
                     if let Ok(stream) = transport::stream_from_fd(fd)
                         && let Some((session, stream)) = slot.route(stream)
                     {
@@ -497,6 +565,7 @@ pub(super) fn spawn_side_loop(
                     }
                 }
                 Ok((tag, Some(fd))) if tag == READ_CONNECTION_TAG => {
+                    in_flight::acknowledge(&side);
                     let Ok(read) = receive_read(&side) else { break };
                     if let Ok(stream) = transport::stream_from_fd(fd)
                         && let Some((session, stream)) =
@@ -505,13 +574,12 @@ pub(super) fn spawn_side_loop(
                         session.serve(stream);
                     }
                 }
-                Ok((tag, _)) if tag == RELEASED_TAG => state.mark_released(),
+                Ok((tag, _)) if tag == RELEASED_TAG => state.mark_release(Release::Confirmed),
                 Ok(_) => {}
-                // The old owner exited: its lease is gone with it.
                 Err(_) => break,
             }
         }
-        state.mark_released();
+        state.mark_release(Release::Disconnected);
     })?;
     Ok(received)
 }
@@ -610,6 +678,7 @@ impl Drop for RemoveOnDrop {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io;
 
     #[test]
     fn take_over_parses_pid_and_generation() {
@@ -618,5 +687,38 @@ mod tests {
         assert!("42".parse::<TakeOver>().is_err());
         assert!("x:g".parse::<TakeOver>().is_err());
         assert!("42:".parse::<TakeOver>().is_err());
+    }
+
+    #[test]
+    fn handoff_gap_path4_read_transfer_reports_descriptor_send_failure() {
+        let (side, _peer) = UnixStream::pair().unwrap();
+        let error = send_read_connection(&side, -1, b"request").unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::EBADF));
+    }
+
+    #[test]
+    fn handoff_gap_path4_reports_payload_write_failure_after_length() {
+        struct FailsAfterLength {
+            remaining: usize,
+        }
+
+        impl Write for FailsAfterLength {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if self.remaining == 0 {
+                    return Err(io::Error::new(io::ErrorKind::BrokenPipe, "payload closed"));
+                }
+                let count = bytes.len().min(self.remaining);
+                self.remaining -= count;
+                Ok(count)
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let mut writer = FailsAfterLength { remaining: size_of::<u32>() };
+        let error = send_read_payload(&mut writer, b"request").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
     }
 }
