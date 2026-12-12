@@ -273,7 +273,15 @@ public final class CloudAuth {
                                       includesDevAuth: signIn.devAuth, replaceStoredSessionWithAutoLogin: login?.replaceSession ?? false,
                                       // A signed build signs in only from the file's resolved credentials, never raw launch keys.
                                       allowsEnvironmentAutoLogin: login?.allowsEnvironmentAutoLogin ?? signIn.devAuth),
-            isOnline: { !useCaptureFixture }
+            isOnline: { !useCaptureFixture },
+            // Every local sign-out leaves a line in this build's own folder (`sign-outs.jsonl`), with the build and
+            // its token store names, so a sign-out after an update can be traced past the os_log's retention.
+            signOutRecorder: (useCaptureFixture || signIn.memoryOnly) ? nil
+                : AuthSignOutLog(directory: configuration.credentialsDirectory, context: [
+                    "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "-",
+                    "keychainService": configuration.keychainService,
+                    "sharedAccessGroup": configuration.sharedSession?.accessGroup ?? "-",
+                ]).append
         )
         activeTeam = ActiveTeam(source: coordinator)
         callbackRouter = AuthCallbackRouter(extraAllowedScheme: configuration.callbackScheme)
