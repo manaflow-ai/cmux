@@ -3628,8 +3628,8 @@ jobs:
         if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next'
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
+        uses: &release-attestation-token-action actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with: &release-attestation-token-inputs
           app-id: ${{ secrets.CMUX_RELEASE_APP_ID }}
           private-key: ${{ secrets.CMUX_RELEASE_APP_KEY }}
           owner: ${{ github.repository_owner }}
@@ -4574,7 +4574,7 @@ jobs:
       (needs.tree-preflight.outputs.owns_key != 'true' && needs.tree-owner-wait.outputs.takeover != 'true')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-xl' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # About 25 s to read the tree's 1.1 GB (29 binaries for tree 77865e8e) and
-    # the same to upload it, plus one attestation back-off.
+    # the same to upload it, followed by a best-effort attestation API write.
     timeout-minutes: 30
     permissions:
       contents: read
@@ -4803,11 +4803,21 @@ jobs:
           echo "Published: https://files.cmux.com/$manifest_key (from tree $KEY)"
       # The attestations API copy is a convenience (`gh attestation verify`
       # without --bundle): one try after the manifest, no budget wait, never red.
+      - name: Mint the release App's attestation token
+        id: attest-token
+        if: >-
+          steps.sign_adopted.outcome == 'success' && github.repository == 'manaflow-ai/cmux' &&
+          contains(fromJSON('["refs/heads/feat-cmux-next","refs/heads/nightly-next","refs/heads/release-next"]'), github.ref)
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: *release-attestation-token-action
+        with: *release-attestation-token-inputs
+
       - name: Store the attestation (one try, no budget wait)
         if: steps.sign_adopted.outcome == 'success'
         continue-on-error: true
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.attest-token.outputs.token || github.token }}
         run: bash scripts/ci/nightly-steps/attest-store.sh "$RUNNER_TEMP/cmux-tui-adopted.sigstore.json"
       - *drop-mirror-store-step
 
