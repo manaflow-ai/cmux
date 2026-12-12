@@ -5394,6 +5394,8 @@ jobs:
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}
         env:
           ACTIONS: ${{ steps.actions.outcome }}
+          # Swift 6.4 builds individual test products. Discover only the suite that writes these files.
+          CMUX_ACTION_EXPORTS_REGEN_PRODUCT: ${{ env.CMUX_CI_REQUIRED_MACOS_SDK_MAJOR == '27' && 'CmuxNextActionsTests' || '' }}
         run: bash scripts/ci/cmux-next-steps/generated-files-linux.sh regenerate
 
       - name: Upload the regenerated files
