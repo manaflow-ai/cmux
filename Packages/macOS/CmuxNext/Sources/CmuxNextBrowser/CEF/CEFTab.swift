@@ -642,7 +642,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
             host.returnHome(self)
         }
         // A pane's web tabs share its Chromium window: the ones it does not show are Chromium background tabs.
-        if !parked, let shownPane { host.regroup(self, into: shownPane) }
+        if !parked, let shownPane { CEFMovedPageFrames.watch(self, shownIn: shownPane) { host.regroup(self, into: shownPane) } }
         // A tab that could not move out went home: presenting it there would take the pane's page window.
         if parked, host.visibleTab != nil, host.visibleTab !== self, !host.holdsOwnTab { return }
         host.present(self, in: view)

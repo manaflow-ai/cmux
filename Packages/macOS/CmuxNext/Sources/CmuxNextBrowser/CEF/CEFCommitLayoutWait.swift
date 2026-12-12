@@ -18,6 +18,10 @@ struct CEFCommitLayoutWait {
 
     let laidOut: LaidOut
     let frames: Frames
+    /// The pages the app moved into this host's Chromium window, each waiting for its first frame there on `frames`.
+    let movedPages = CEFMovedPageFrames()
+    /// The web tabs of this host whose document does not own its page area yet, each waited for on `frames`.
+    let pageAreas = CEFPageAreaFrames()
 
     /// - Parameters:
     ///   - laidOut: the page's answer; by default a script in the page's world (``pageLaidOut(_:_:)``).

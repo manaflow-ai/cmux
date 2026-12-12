@@ -1,6 +1,6 @@
 import AppKit
 public import CmuxNextAgentPane
-import CmuxNextBrowser
+public import CmuxNextBrowser
 public import CmuxNextDesign
 import CmuxNextLayout
 import CmuxNextTerminal
@@ -15,7 +15,7 @@ import CmuxNextTerminal
 @MainActor
 protocol PaneParkableContent: NSView {}
 
-extension BrowserChromeView: PaneParkableContent, PaneCommitMotionPicture {} // a page's picture: its pane rides a move, its host holds it
+extension BrowserChromeView: PaneParkableContent, PaneCommitMotionPicture, BrowserMovedPageWaiting, PaneFirstPaintGated { public var neverPainted: Bool { awaitsMovedPage } } // a page's picture: its pane rides a move, its host holds it; a page with nothing to show yet (it changed Chromium window, or its document is on its way): its pane keeps what it showed until it has; a workspace's first frame waits only for one that changed window
 extension TerminalHostView: PaneParkableContent {}
 /// An agent page (a chat or New Tab page) too: putting a WKWebView back into a window waits
 /// synchronously for its web process (170-215 ms on Cmd-W back to a New Tab page, #20516).
@@ -171,7 +171,7 @@ func paneTargetHostBounds(for view: NSView, in pane: PaneContentView) -> NSRect 
     return NSRect(origin: .zero, size: PaneTargetGeometry.contentHostRect(in: pane.bounds, chrome: .terminal(hidesStrip: pane.hidesStrip, barOnBottom: pane.barPosition == .bottom, verticalTabWidth: pane.reservedVerticalTabWidth, stripHeightOverride: pane.stripHeight), chromeMetrics: .current, scale: pane.targetBackingScale).size)
 }
 private func paneFillsPaneForReveal(_ pane: PaneContentView) -> Bool {
-    if pane.isBandActive { return true }
+    if pane.isBandActive || pane.rowField.liesUnderRow { return true } // a view whose field sits in the tab row lies under the row, over the whole pane (`layout`)
     let room = pane.bounds.width - pane.toolbarWidth(shown: pane.shownStripHeight, sharing: true), row = pane.content.map { pane.contentHost.keepsOutOfTabRowInHold($0) } ?? false ? nil : pane.tabRowSharer
     return (row?.fitsTabRow(room: room) == true ? row?.tabRowWidth(room: room) ?? 0 : 0) > 0
 }
