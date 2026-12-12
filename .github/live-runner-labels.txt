@@ -56,6 +56,9 @@ cmux-mem-16g
 # runners serve both: the cloud-overflow probe ran on nsc-runner-* for each on 2026-12-11.
 nscloud-ubuntu-24.04-amd64-2x4
 nscloud-ubuntu-24.04-amd64-4x16
+# Namespace 32x64: machine-vault-e2e.yml machine_join (root and secrets on a fresh VM). GitHub jobs API, 2026-12-11:
+# a cmux-tui-linux-bench job ran on nsc-runner-* with this label.
+nscloud-ubuntu-24.04-amd64-32x64
 macos-15
 macos-26
 ubuntu-24.04
