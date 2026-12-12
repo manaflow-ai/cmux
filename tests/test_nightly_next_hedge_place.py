@@ -206,5 +206,15 @@ class Wiring(unittest.TestCase):
         self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'", one)
 
 
+
+class PoolWiring(unittest.TestCase):
+    """The placer polls on the CI pool tokens first (cmux-infra nightly_next_hedge_place.py read_tokens)."""
+
+    def test_workflow_passes_the_pool(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        step = text[text.index("place-nightly-next-hedge:"):text.index("nightly_next_hedge_place.py")]
+        self.assertIn("POOL_TOKENS: *pool-tokens", step)
+
+
 if __name__ == "__main__":
     unittest.main()
