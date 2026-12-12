@@ -297,6 +297,12 @@ final class PaletteContentView: NSView {
         needsLayout = true
         searchBar.needsLayout = true
         layoutSubtreeIfNeeded()
+        // Reparenting the scroll view bypasses the window-backed layout pass that normally
+        // tiles its clip and document views. Force that pass before bitmap capture so the
+        // table gets a non-zero frame and asks for its visible cells.
+        list.tile()
+        list.layoutSubtreeIfNeeded()
+        list.documentView?.layoutSubtreeIfNeeded()
     }
     #endif
 
