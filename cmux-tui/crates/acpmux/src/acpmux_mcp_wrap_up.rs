@@ -42,7 +42,7 @@ pub(crate) use crate::memory_inbox::{
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": "Ask the person one decision under your answer. An answer button sends the person's next message; a {label, run} answer runs cmux customize try, keep, revert or go.",
+        "description": "Ask the person one decision under your answer. An answer button sends the person's next message; a {label, run} answer runs cmux customize try, keep, revert, undo or go.",
         "inputSchema": {
             "type": "object",
             "properties": {
