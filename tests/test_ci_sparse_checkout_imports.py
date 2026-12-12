@@ -47,6 +47,7 @@ import functools
 import os
 import posixpath
 import re
+import shlex
 import subprocess
 import tempfile
 import textwrap
@@ -972,6 +973,181 @@ class SparseCheckoutReadTests(unittest.TestCase):
         }
         self.assertEqual(self._misses(files), [])
         self.assertEqual(len(self._misses(files, tests_only=False)), 1)
+
+
+COPY_CMDS = {"cp", "install"}
+
+
+def _logical_lines(text: str) -> list[str]:
+    """Shell lines with backslash continuations joined and comments dropped."""
+    out, buf = [], ""
+    for raw in text.splitlines():
+        line = raw.rstrip()
+        if line.endswith("\\"):
+            buf += line[:-1] + " "
+            continue
+        buf += line
+        if not buf.lstrip().startswith("#"):
+            out.append(buf)
+        buf = ""
+    if buf:
+        out.append(buf)
+    return out
+
+
+def copy_out_commands(text: str) -> list[tuple[list[str], str]]:
+    """(scripts/**.py sources, destination directory) of each `cp`/`install` that copies a script out of
+    the tree: a fixture tree (a destination under scripts/) keeps the repo layout and is not counted."""
+    out = []
+    for line in _logical_lines(text):
+        for command in re.split(r"&&|\|\||;|\|", line):
+            try:
+                words = shlex.split(command, comments=True)
+            except ValueError:
+                continue
+            if not words or posixpath.basename(words[0]) not in COPY_CMDS:
+                continue
+            args, skip = [], False
+            for word in words[1:]:
+                if skip:
+                    skip = False
+                    continue
+                if word in {"-m", "--mode", "-t", "-o", "-g"}:
+                    skip = True
+                    continue
+                if word.startswith("-") or word.startswith("2>") or word.startswith(">"):
+                    continue
+                args.append(word)
+            if len(args) < 2:
+                continue
+            *sources, dest = args
+            scripts = []
+            for source in sources:
+                rel = re.sub(r"^(\$\{?[A-Za-z_]+\}?/|(\.\./)+|\./)", "", source)
+                if rel.startswith(SCRIPTS_DIR + "/") and rel.endswith(".py"):
+                    scripts.append(rel)
+            if not scripts or "scripts/" in dest:
+                continue
+            if dest.endswith("/") or not dest.endswith(".py"):
+                directory = dest.rstrip("/") if (dest.endswith("/") or len(sources) > 1 or "." not in posixpath.basename(dest)) else posixpath.dirname(dest)
+            else:
+                directory = posixpath.dirname(dest)
+            out.append((scripts, directory.strip('"')))
+    return out
+
+
+def copy_out_groups(root: Path):
+    """(where, destination directory, the scripts copied there) per workflow step and per shell script."""
+    groups: dict[tuple[str, str], set[str]] = {}
+    for path in sorted((root / ".github" / "workflows").glob("*.y*ml")):
+        doc = _load_workflow(path)
+        jobs = doc.get("jobs") if isinstance(doc, dict) else None
+        for job_id, job in (jobs or {}).items():
+            for index, step in enumerate((job or {}).get("steps") or []):
+                if not isinstance(step, dict) or not isinstance(step.get("run"), str):
+                    continue
+                where = f"{path.name} {job_id} {step.get('name') or f'step {index}'}"
+                for scripts, directory in copy_out_commands(step["run"]):
+                    groups.setdefault((where, directory), set()).update(scripts)
+    for path in sorted((root / SCRIPTS_DIR).rglob("*.sh")):
+        rel = path.relative_to(root).as_posix()
+        if "/tests/" in rel:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for scripts, directory in copy_out_commands(text):
+            groups.setdefault((rel, directory), set()).update(scripts)
+    return groups
+
+
+class _DropFunctionBodies(ast.NodeTransformer):
+    def _drop(self, node):
+        node.body = [ast.Pass()]
+        return node
+
+    visit_FunctionDef = visit_AsyncFunctionDef = _drop
+
+
+def load_closure(script: str, root: Path) -> dict[str, str]:
+    """The scripts/ci modules `script` imports while it loads (module level, transitively) -> the importer.
+
+    A copied script must load: a module-level import of a sibling left behind is a ModuleNotFoundError on
+    every run. An import inside a function is the author's choice to need it on one path only
+    (validate_test_execution_registry.py's pr_test_lanes: "the pre-commit hook copy never loads it")."""
+    found: dict[str, str] = {}
+    todo, seen = [script], {script}
+    while todo:
+        current = todo.pop()
+        try:
+            tree = _DropFunctionBodies().visit(ast.parse((root / current).read_text(encoding="utf-8")))
+            names = imported_names(ast.unparse(tree))
+        except (OSError, SyntaxError, UnicodeDecodeError):
+            continue
+        for level, name in sorted(names):
+            for dep in resolve(name, current, root, level):
+                if dep not in seen:
+                    seen.add(dep)
+                    found[dep] = current
+                    todo.append(dep)
+    return found
+
+
+def find_copy_misses(root: Path) -> list[str]:
+    """One line per script copied out of the tree without a scripts/ci module it imports beside it.
+
+    A copied script runs from its new folder, so `import x` finds only what was copied with it: the
+    ci-infra overlay's compile_preflight.py imports ci_process_tree, and ci-web.yml copied it alone to
+    $RUNNER_TEMP for the base replay, which then died with ModuleNotFoundError (#81543, 2026-12-12)."""
+    misses = []
+    for (where, directory), scripts in sorted(copy_out_groups(root).items()):
+        names = {posixpath.basename(s) for s in scripts}
+        for script in sorted(scripts):
+            if not (root / script).is_file():
+                continue
+            for dep, importer in sorted(load_closure(script, root).items()):
+                if posixpath.basename(dep) not in names:
+                    misses.append(f"{where}: copies {script} to {directory} without {dep} ({importer} imports it)")
+    return misses
+
+
+class CopiedScriptImportTests(unittest.TestCase):
+    def test_scripts_copied_out_of_the_tree_carry_their_imports(self) -> None:
+        misses = find_copy_misses(ROOT)
+        self.assertEqual(misses, [], "\n" + "\n".join(misses))
+
+    def test_fixture_reports_the_copied_script_without_its_sibling(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "scripts/ci").mkdir(parents=True)
+            (root / "scripts/ci/tool.py").write_text(
+                "from helper import run\n\ndef later():\n    import lazy\n", encoding="utf-8")
+            (root / "scripts/ci/lazy.py").write_text("", encoding="utf-8")
+            (root / "scripts/ci/helper.py").write_text("def run():\n    pass\n", encoding="utf-8")
+            (root / ".github/workflows").mkdir(parents=True)
+            step = 'cp scripts/ci/tool.py "$RUNNER_TEMP/"\n'
+            (root / ".github/workflows/w.yml").write_text(
+                yaml.safe_dump({"jobs": {"j": {"steps": [{"name": "s", "run": step}]}}}), encoding="utf-8")
+            _load_workflow.cache_clear()
+            misses = find_copy_misses(root)
+            self.assertEqual(len(misses), 1, misses)
+            self.assertIn("without scripts/ci/helper.py", misses[0])
+            (root / ".github/workflows/w.yml").write_text(yaml.safe_dump({"jobs": {"j": {"steps": [
+                {"name": "s", "run": 'cp scripts/ci/tool.py scripts/ci/helper.py "$RUNNER_TEMP/"\n'}]}}}),
+                encoding="utf-8")
+            _load_workflow.cache_clear()
+            self.assertEqual(find_copy_misses(root), [])
+            _load_workflow.cache_clear()
+
+    def test_install_lines_to_one_folder_count_together(self) -> None:
+        text = ('install -m 0644 scripts/ci/a.py "$DIR/a.py"\n'
+                'install -m 0644 scripts/ci/b.py "$DIR/b.py"\n'
+                'cp ../scripts/ci/c.py scripts/ci/d.py \\\n  "$out/"\n'
+                'cp "$ROOT/scripts/ci/e.py" "$src/scripts/ci/"\n')
+        self.assertEqual(copy_out_commands(text), [
+            (["scripts/ci/a.py"], "$DIR"), (["scripts/ci/b.py"], "$DIR"),
+            (["scripts/ci/c.py", "scripts/ci/d.py"], "$out")])
 
 
 if __name__ == "__main__":

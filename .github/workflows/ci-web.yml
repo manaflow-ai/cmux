@@ -2385,7 +2385,8 @@ jobs:
           mkdir -p "$runner"
           cp scripts/ci/run-webviews-tests.sh scripts/ci/timeout.sh scripts/ci/webviews_test_results.py scripts/ci/webviews_test_shards.py \
             scripts/ci/guards_new_reds.py scripts/ci/webviews_test_history.py scripts/ci/test_reds.py "$runner/"
-          cp scripts/ci/pin-browser-test-font.sh scripts/ci/apt-no-service-restarts.sh scripts/ci/playwright-install.sh scripts/ci/compile_preflight.py "$RUNNER_TEMP/"
+          cp scripts/ci/pin-browser-test-font.sh scripts/ci/apt-no-service-restarts.sh scripts/ci/playwright-install.sh scripts/ci/compile_preflight.py \
+            scripts/ci/ci_process_tree.py "$RUNNER_TEMP/"
           # The head's Node pin: the base checked out next may predate .node-version.
           echo "node_version=$(tr -d '[:space:]' < .node-version)" >> "$GITHUB_OUTPUT"
           # The head shards run only the change's affected files (empty: every file), so only those can be red there.
@@ -2663,7 +2664,8 @@ jobs:
           date +%s > "$RUNNER_TEMP/job-started"
           # The head's font pin, kept for the base's engines: a base from before it has no such script, and the
           # comparison has to draw the same face as the head did (pin-browser-test-font.sh needs no checkout).
-          cp scripts/ci/pin-browser-test-font.sh scripts/ci/apt-no-service-restarts.sh scripts/ci/playwright-install.sh scripts/ci/compile_preflight.py "$RUNNER_TEMP/"
+          cp scripts/ci/pin-browser-test-font.sh scripts/ci/apt-no-service-restarts.sh scripts/ci/playwright-install.sh scripts/ci/compile_preflight.py \
+            scripts/ci/ci_process_tree.py "$RUNNER_TEMP/"
           # The head's Node pin: the base checked out next may predate .node-version.
           echo "node_version=$(tr -d '[:space:]' < .node-version)" >> "$GITHUB_OUTPUT"
           git checkout -q --detach HEAD^1
