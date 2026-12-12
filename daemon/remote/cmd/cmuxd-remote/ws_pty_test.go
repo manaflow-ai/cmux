@@ -2633,9 +2633,12 @@ func TestWebSocketPTYInputBackpressureDoesNotBlockHub(t *testing.T) {
 		}
 	}()
 
+	// hang guard: a writeInputByID that blocks behind the full PTY writer never
+	// returns, so this bound only turns that hang into a failure; 2 s read a
+	// starved shared runner as a hang (run 46692551258).
 	select {
 	case <-writesDone:
-	case <-time.After(2 * time.Second):
+	case <-time.After(wsPTYHangGuard(2 * time.Second)):
 		t.Fatal("writeInputByID blocked behind a full PTY writer")
 	}
 
@@ -2648,7 +2651,7 @@ func TestWebSocketPTYInputBackpressureDoesNotBlockHub(t *testing.T) {
 		if !ok {
 			t.Fatal("closeSessionByID returned false")
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(wsPTYHangGuard(2 * time.Second)):
 		t.Fatal("closeSessionByID blocked behind a full PTY writer")
 	}
 }
@@ -3220,9 +3223,26 @@ func waitForNormalCloseWithOutput(t *testing.T, ctx context.Context, conn *webso
 	t.Fatalf("timed out waiting for normal close output=%q", output)
 }
 
+// wsPTYHangGuardFloor is the least time a poll on hub state or a "never blocks"
+// check waits before failing. These waits return as soon as the state holds, so
+// a healthy run never pays it; only a real leak or hang waits it out. Callers'
+// 2-5 s budgets read a CPU-starved shared runner as a leak: main's run
+// 46692551258 (the step before took 390 s for one test) failed three
+// tests at once with goroutine count 31 > 14, a 2 s input-backpressure bound
+// and a hub session count of 1, none of which reproduces on an idle host
+// (handbook timing-on-a-busy-host.md: a bound is a hang guard, not a speed test).
+const wsPTYHangGuardFloor = 30 * time.Second
+
+func wsPTYHangGuard(timeout time.Duration) time.Duration {
+	if timeout < wsPTYHangGuardFloor {
+		return wsPTYHangGuardFloor
+	}
+	return timeout
+}
+
 func waitForHubSessionCount(t *testing.T, hub *wsPTYHub, want int, timeout time.Duration) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
+	deadline := time.Now().Add(wsPTYHangGuard(timeout))
 	for time.Now().Before(deadline) {
 		if got := hub.activeSessionCount(); got == want {
 			return
@@ -3234,7 +3254,7 @@ func waitForHubSessionCount(t *testing.T, hub *wsPTYHub, want int, timeout time.
 
 func waitForHubSessionSize(t *testing.T, hub *wsPTYHub, sessionID string, wantAttachments int, wantCols int, wantRows int, timeout time.Duration) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
+	deadline := time.Now().Add(wsPTYHangGuard(timeout))
 	for time.Now().Before(deadline) {
 		attachments, cols, rows, ok := hub.sessionDebugSnapshot(sessionID)
 		if ok && attachments == wantAttachments && cols == wantCols && rows == wantRows {
@@ -3258,7 +3278,7 @@ func waitForHubSessionSize(t *testing.T, hub *wsPTYHub, sessionID string, wantAt
 
 func waitForHubPTYSize(t *testing.T, hub *wsPTYHub, sessionID string, wantCols int, wantRows int, timeout time.Duration) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
+	deadline := time.Now().Add(wsPTYHangGuard(timeout))
 	for time.Now().Before(deadline) {
 		cols, rows, ok, err := hub.sessionPTYSize(sessionID)
 		if err != nil {
@@ -3275,7 +3295,7 @@ func waitForHubPTYSize(t *testing.T, hub *wsPTYHub, sessionID string, wantCols i
 
 func waitForGoroutineCeiling(t *testing.T, ceiling int, timeout time.Duration) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
+	deadline := time.Now().Add(wsPTYHangGuard(timeout))
 	for time.Now().Before(deadline) {
 		runtime.GC()
 		if got := runtime.NumGoroutine(); got <= ceiling {
