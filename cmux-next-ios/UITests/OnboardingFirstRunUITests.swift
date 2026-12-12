@@ -110,7 +110,8 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         app.buttons["setup.intro.dot.browser"].tap()
         XCTAssertTrue(waitForSelected(app.buttons["setup.intro.dot.browser"]), "a dot moves to its page")
         XCTAssertNil(stripShows(app, page: "browser"))
-        XCTAssertTrue(app.buttons["setup.intro.skip"].waitForNonExistence(timeout: 5), "Skip hides on the last page")
+        // Skip stays in the bar on the last page, hidden and disabled, so the bar keeps its height.
+        XCTAssertTrue(waitForDisabled(app.buttons["setup.intro.skip"]), "Skip hides on the last page")
         // Skip leaving the bar moves nothing: the strip keeps its top and height (it jumped up and
         // grew when the empty bar collapsed, Aziz 2026-12-02).
         if let moved = frameMoves(tour, from: firstFrame, within: 1.5) {
@@ -247,6 +248,16 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
 
     /// The element (an intro dot) is the selected one within `timeout`.
     @MainActor
+    /// Gone, or still in the tree but disabled (a hidden toolbar item keeps its place).
+    private func waitForDisabled(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if !element.exists || !element.isEnabled { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        } while Date() < deadline
+        return !element.exists || !element.isEnabled
+    }
+
     private func waitForSelected(_ element: XCUIElement, timeout: TimeInterval = 6) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
