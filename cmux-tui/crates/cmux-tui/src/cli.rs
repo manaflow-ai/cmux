@@ -62,6 +62,8 @@ mod beside;
 #[cfg(unix)]
 mod billing;
 #[cfg(unix)]
+mod burst;
+#[cfg(unix)]
 mod breakglass;
 #[cfg(unix)]
 mod caller_browser;
@@ -1166,6 +1168,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| cloud_provider::run_if_requested(args))
         .or_else(|| key_broker::run_if_requested(args))
         .or_else(|| cloud_start_chat::run_if_requested(args))
+        .or_else(|| burst::run_if_requested(args))
         .or_else(|| cloud_preview::run_if_requested(args))
         .or_else(|| chat_start::hybrid_start::run_if_requested(args))
         .or_else(|| cloud_agent::run_if_requested(args))
