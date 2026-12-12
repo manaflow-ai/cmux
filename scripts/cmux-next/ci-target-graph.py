@@ -25,9 +25,15 @@ autofix at 22c399fcf71e (0355502c4020, 2026-12-06) wrote a graph from such a dum
 CmuxNextFeedbackTests, CmuxNextTerminalSharing and both wire-types plugins left the graph while the
 manifest kept them, and swift_test_coverage.py found CmuxNextFeedbackTests run by no check.
 
-Usage: scripts/cmux-next/ci-target-graph.py [--check | --reach] [--dump FILE]
+Usage: scripts/cmux-next/ci-target-graph.py [--check | --reach | --matrix | --partition PLAN] [--dump FILE]
   --dump FILE  read dump-package JSON from FILE instead of running swift
   --reach     report potential reverse dependency reach as JSON, without writing the graph
+  --matrix    simulate every local target edit, including affected test targets, without compiling
+  --partition PLAN  compare hypothetical target changes and source moves using weighted edit sets
+  --history BASE..TIP  derive the partition's edit sets from first-parent Git history
+
+The read-only reports include local build-tool plugin edges. Graph generation and
+--check retain the existing routing schema until the separate regeneration change lands.
 """
 
 from __future__ import annotations
@@ -39,6 +45,7 @@ import os
 import re
 import subprocess
 import sys
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -230,7 +237,22 @@ def literal_reads(source_dir: Path) -> list[str]:
     )
 
 
-def build_graph(manifest: dict) -> dict:
+def plugin_dependencies(target: dict, names: set[str], packages: dict[str, str]) -> tuple[set[str], set[str]]:
+    """SwiftPM reports build-tool plugin uses outside the dependencies array."""
+    local_targets = set()
+    used_packages = set()
+    for usage in target.get("pluginUsages") or []:
+        name, package = usage["plugin"]
+        if package is None:
+            if name not in names:
+                raise SystemExit(f"{target['name']}: plugin {name} is not a local target")
+            local_targets.add(name)
+        elif package in packages:
+            used_packages.add(package)
+    return local_targets, used_packages
+
+
+def build_graph(manifest: dict, *, include_plugins: bool = False) -> dict:
     packages = local_packages(manifest)
     names = {target["name"] for target in manifest["targets"]}
     package_root = repo_relative(PACKAGE)
@@ -253,6 +275,10 @@ def build_graph(manifest: dict) -> dict:
                 continue
             else:
                 raise SystemExit(f"{target['name']}: dependency {name} is neither a target nor a local package")
+        if include_plugins:
+            plugin_targets, plugin_packages = plugin_dependencies(target, names, packages)
+            local_targets.update(plugin_targets)
+            used_packages.update(plugin_packages)
         entry: dict = {
             "kind": kind,
             "path": f"{package_root}/{path}" if path else None,
@@ -280,42 +306,67 @@ def render(graph: dict) -> str:
     return json.dumps(graph, indent=2, sort_keys=False) + "\n"
 
 
-def source_reach(graph: dict, tracked_paths: list[str]) -> dict:
-    """Potential local target invalidation, not actual compiler work.
-
-    Count unique tracked Swift files under declared production target directories,
-    excluding test/plugin/binary targets. This is a source inventory: it does not
-    evaluate individual file exclusions, generated files or external packages.
-    """
+def reverse_dependencies(graph: dict) -> dict[str, set[str]]:
+    """The local dependency graph, including the generator/tool edges."""
     targets = graph["targets"]
-    production = {name for name, entry in targets.items() if entry["kind"] in ("regular", "executable")}
-    reverse: dict[str, set[str]] = {name: set() for name in production}
-    for name in production:
-        for dependency in targets[name]["targets"]:
-            if dependency in production:
-                reverse[dependency].add(name)
+    reverse: dict[str, set[str]] = {name: set() for name in targets}
+    for name, entry in targets.items():
+        for dependency in entry["targets"]:
+            if dependency not in reverse:
+                raise ValueError(f"{name}: missing dependency {dependency}")
+            reverse[dependency].add(name)
+    try:
+        tuple(TopologicalSorter({name: entry["targets"] for name, entry in targets.items()}).static_order())
+    except CycleError as error:
+        raise ValueError("target dependency cycle: " + " -> ".join(error.args[1])) from error
+    return reverse
+
+
+def reverse_reach(reverse: dict[str, set[str]], changed: str) -> set[str]:
+    reached = {changed}
+    pending = [changed]
+    while pending:
+        new = reverse[pending.pop()] - reached
+        reached.update(new)
+        pending.extend(new)
+    return reached
+
+
+def source_inventory(graph: dict, tracked_paths: list[str]) -> dict[str, set[str]]:
+    """Count tracked Swift sources in buildable target directories, once per path."""
     swift = {path for path in tracked_paths if path.endswith(".swift")}
     inventory = {}
-    for name in production:
-        directory = targets[name]["path"]
+    for name, entry in graph["targets"].items():
+        if entry["kind"] not in ("regular", "executable"):
+            continue
+        directory = entry["path"]
         if not directory:
             inventory[name] = set()
             continue
         prefix = directory.rstrip("/") + "/"
         inventory[name] = {path for path in swift if path.startswith(prefix)}
+    return inventory
+
+
+def source_reach(graph: dict, tracked_paths: list[str]) -> dict:
+    """Potential local target invalidation, not actual compiler work.
+
+    Count unique tracked Swift files under declared production target directories,
+    excluding test/plugin/binary target sources. Traverse all local dependencies,
+    including plugins that connect an executable generator to its consumers.
+    This inventory does not evaluate file exclusions, generated files or external packages.
+    """
+    reverse = reverse_dependencies(graph)
+    inventory = source_inventory(graph, tracked_paths)
+    production = set(inventory)
     rows = []
     for name in sorted(production):
-        reached = {name}
-        pending = [name]
-        while pending:
-            new = reverse[pending.pop()] - reached
-            reached.update(new)
-            pending.extend(new)
+        reached = reverse_reach(reverse, name) & production
         files = set().union(*(inventory[target] for target in reached))
         rows.append({
             "target": name,
             "own_swift_files": len(inventory[name]),
-            "direct_dependents": sorted(reverse[name]),
+            "direct_dependents": sorted(reverse[name] & production),
             "reachable_targets": sorted(reached),
             "reachable_swift_files": len(files),
         })
@@ -325,6 +376,199 @@ def source_reach(graph: dict, tracked_paths: list[str]) -> dict:
         "total_unique_swift_files": len(set().union(*inventory.values())),
         "targets": rows,
     }
+
+
+def change_matrix(graph: dict, tracked_paths: list[str]) -> dict:
+    """Model every single local-target edit using the same edges as CI routing."""
+    targets = graph["targets"]
+    reverse = reverse_dependencies(graph)
+    inventory = source_inventory(graph, tracked_paths)
+    buildable = set(inventory)
+    tests = {name for name, entry in targets.items() if entry["kind"] == "test"}
+    rows = []
+    for changed in sorted(targets):
+        reached = reverse_reach(reverse, changed)
+        affected = reached & buildable
+        files = set().union(*(inventory[name] for name in affected))
+        rows.append({
+            "changed_target": changed,
+            "affected_targets": sorted(reached),
+            "affected_buildable_targets": sorted(affected),
+            "affected_test_targets": sorted(reached & tests),
+            "affected_swift_files": len(files),
+        })
+    return {
+        "scope": "potential local target reach; tracked regular/executable Swift source inventory only; not actual compiler work or full CI job routing",
+        "cases": rows,
+    }
+
+
+def partition_report(graph: dict, tracked_paths: list[str], plan: dict) -> dict:
+    """Compare a hypothetical target graph and Swift moves over weighted edit sets.
+
+    Plan keys: targets (new or updated target entries), moves (exact paths or
+    directory prefixes ending in '/'), edits (original paths and positive weights).
+    Ownership is a directory inventory, not a Swift compiler declaration analysis.
+    """
+    original = graph["targets"]
+    proposed = {name: dict(entry) for name, entry in original.items()}
+    for name, update in plan.get("targets", {}).items():
+        entry = {**proposed.get(name, {}), **update}
+        if not {"kind", "path", "targets"} <= entry.keys():
+            raise ValueError(f"{name}: incomplete proposed target")
+        proposed[name] = entry
+    candidate = {"targets": proposed}
+    before_reverse = reverse_dependencies(graph)
+    after_reverse = reverse_dependencies(candidate)
+
+    def owners(targets, paths):
+        roots = [(name, entry["path"].rstrip("/") + "/") for name, entry in targets.items() if entry["path"]]
+        result = {}
+        for path in paths:
+            matches = [name for name, root in roots if path.startswith(root)]
+            if len(matches) > 1:
+                raise ValueError(f"ambiguous source ownership: {path}: {', '.join(sorted(matches))}")
+            if matches:
+                result[path] = matches[0]
+        return result
+
+    def safe_path(path):
+        return isinstance(path, str) and not any(part in ("", ".", "..") for part in path.rstrip("/").split("/"))
+
+    paths = {path for path in tracked_paths if path.endswith(".swift")}
+    before_owners = owners(original, paths)
+    moves = plan.get("moves", {})
+    for old, new in moves.items():
+        if not safe_path(old) or not safe_path(new) or old.endswith("/") != new.endswith("/"):
+            raise ValueError(f"invalid move: {old} -> {new}")
+        if not old.endswith("/") and not (old.endswith(".swift") and new.endswith(".swift")):
+            raise ValueError(f"move must preserve Swift source: {old} -> {new}")
+    relocated = {}
+    used = set()
+    for path in sorted(paths):
+        matches = [old for old in moves if path == old or (old.endswith("/") and path.startswith(old))]
+        if len(matches) > 1:
+            raise ValueError(f"overlapping moves: {path}")
+        if matches:
+            if path not in before_owners:
+                raise ValueError(f"move has no original target: {path}")
+            old = matches[0]
+            used.add(old)
+            relocated[path] = moves[old] + path[len(old):]
+        else:
+            relocated[path] = path
+    if moves.keys() - used:
+        raise ValueError("move matches no tracked Swift source: " + ", ".join(sorted(moves.keys() - used)))
+    if len(set(relocated.values())) != len(relocated):
+        raise ValueError("proposed moves collide at a destination")
+    after_owners = owners(proposed, relocated.values())
+    for path, new_path in relocated.items():
+        before = before_owners.get(path)
+        after = after_owners.get(new_path)
+        if (before is None) != (after is None):
+            raise ValueError(f"source ownership changed to/from unowned: {path} -> {new_path}")
+        if before is not None and original[before]["kind"] != proposed[after]["kind"]:
+            raise ValueError(f"source target kind changed: {path} -> {new_path}")
+
+    def costs(targets, reverse, ownership):
+        counts = {name: 0 for name in targets}
+        for name in ownership.values():
+            counts[name] += 1
+        reach = {name: reverse_reach(reverse, name) for name in set(ownership.values())}
+
+        def cost(edited):
+            affected = set().union(*(reach[ownership[path]] for path in edited))
+            buildable = sorted(name for name in affected if targets[name]["kind"] in ("regular", "executable"))
+            tests = sorted(name for name in affected if targets[name]["kind"] == "test")
+            return {"buildable_targets": buildable, "test_targets": tests,
+                    "swift_files": sum(counts[name] for name in buildable)}
+
+        return cost
+
+    before_cost = costs(original, before_reverse, before_owners)
+    after_cost = costs(proposed, after_reverse, after_owners)
+    rows = []
+    total_weight = before_total = after_total = 0
+    for edit in plan["edits"]:
+        edited = set(edit["paths"])
+        weight = edit.get("weight", 1)
+        if not edited or type(weight) is not int or weight <= 0:
+            raise ValueError("each edit needs paths and a positive integer weight")
+        if edited - before_owners.keys():
+            raise ValueError("edit names an unowned source: " + ", ".join(sorted(edited - before_owners.keys())))
+        before = before_cost(edited)
+        after = after_cost({relocated[path] for path in edited})
+        total_weight += weight
+        before_total += weight * before["swift_files"]
+        after_total += weight * after["swift_files"]
+        rows.append({"paths": sorted(edited), "weight": weight, "before": before, "after": after})
+    if not total_weight:
+        raise ValueError("at least one edit scenario is required")
+    return {"scope": "hypothetical target reach and tracked Swift source counts; not compiler work or measured time",
+            "total_weight": total_weight, "weighted_swift_files_before": before_total,
+            "weighted_swift_files_after": after_total, "weighted_swift_files_saved": before_total - after_total,
+            "cases": rows}
+
+
+def history_edit_sets(graph: dict, tracked_paths: list[str], revision_range: str,
+                      root: Path, package_path: str) -> tuple[list[dict], dict]:
+    """Replay first-parent commit edit sets projected onto today's owned Swift files.
+
+    Git emits NUL-separated paths, preserving spaces and other filename characters.
+    Renames are reported as old/new paths; old paths absent today are counted as
+    omissions, never silently treated as current source. Non-Swift changes are
+    outside this model, so mixed commits are reported separately.
+    """
+    ends = revision_range.split("..")
+    if len(ends) != 2 or not all(ends) or "..." in revision_range:
+        raise ValueError("history requires an explicit BASE..TIP revision range")
+    roots = tuple(entry["path"].rstrip("/") + "/" for entry in graph["targets"].values() if entry["path"])
+    eligible = {path for path in tracked_paths if path.endswith(".swift") and path.startswith(roots)}
+    output = subprocess.run(
+        ["git", "log", "--first-parent", "--diff-merges=first-parent", "--no-renames", "--no-color",
+         "--no-notes", "--no-show-signature", "--format=format:%x00%H%x00", "--name-only", "-z",
+         "--end-of-options", revision_range, "--", package_path],
+        cwd=root, capture_output=True, check=True, timeout=120,
+    ).stdout
+    groups: dict[tuple[str, ...], int] = {}
+    scanned = retained = partial = omitted_swift = omitted_other = 0
+    paths: set[str] = set()
+
+    def finish():
+        nonlocal scanned, retained, partial, omitted_swift, omitted_other
+        scanned += 1
+        included = tuple(sorted(paths & eligible))
+        omitted = paths - eligible
+        omitted_swift += sum(path.endswith(".swift") for path in omitted)
+        omitted_other += sum(not path.endswith(".swift") for path in omitted)
+        if included:
+            groups[included] = groups.get(included, 0) + 1
+            retained += 1
+            partial += bool(omitted)
+
+    seen_commit = False
+    for field in output.split(b"\0"):
+        if not field:
+            continue
+        if re.fullmatch(rb"(?:[0-9a-f]{40}|[0-9a-f]{64})", field):
+            if seen_commit:
+                finish()
+            paths.clear()
+            seen_commit = True
+            continue
+        # The separator before the first filename is a newline; the package
+        # prefix itself cannot start with one.
+        path = os.fsdecode(field.removeprefix(b"\n"))
+        if not seen_commit or not path.startswith(package_path.rstrip("/") + "/"):
+            raise ValueError("unexpected git history record")
+        paths.add(path)
+    if seen_commit:
+        finish()
+    edits = [{"paths": list(paths), "weight": weight} for paths, weight in sorted(groups.items())]
+    return edits, {"range": revision_range, "package_commits": scanned, "retained_commits": retained,
+                   "partially_projected_commits": partial, "omitted_swift_path_occurrences": omitted_swift,
+                   "omitted_non_swift_path_occurrences": omitted_other,
+                   "scope": "first-parent package commits projected onto current owned Swift paths; other build inputs excluded"}
 
 
 def tracked_swift_inventory() -> list[str]:
@@ -340,10 +584,16 @@ def main(argv: list[str]) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="fail when the committed graph is stale")
     mode.add_argument("--reach", action="store_true", help="report potential local target invalidation without writing the graph")
+    mode.add_argument("--matrix", action="store_true", help="simulate every local target edit without compiling or writing the graph")
+    mode.add_argument("--partition", type=Path, metavar="PLAN", help="compare a hypothetical extraction against weighted edit sets in PLAN JSON")
+    parser.add_argument("--history", metavar="BASE..TIP", help="derive partition edit weights from first-parent Git history")
     parser.add_argument("--dump", type=Path, help="dump-package JSON to read instead of running swift")
     args = parser.parse_args(argv)
+    if args.history and not args.partition:
+        parser.error("--history requires --partition")
 
-    graph = build_graph(dump_package(args.dump))
+    reporting = bool(args.matrix or args.reach or args.partition)
+    graph = build_graph(dump_package(args.dump), include_plugins=reporting)
     missing = missing_declared(graph, (PACKAGE / "Package.swift").read_text(encoding="utf-8"))
     if missing:
         print(
@@ -353,8 +603,29 @@ def main(argv: list[str]) -> int:
             file=sys.stderr,
         )
         return REFUSED
-    if args.reach:
-        print(json.dumps(source_reach(graph, tracked_swift_inventory()), indent=2))
+    if reporting:
+        try:
+            paths = tracked_swift_inventory()
+            if args.partition:
+                plan = json.loads(args.partition.read_text(encoding="utf-8"))
+                history_stats = None
+                if args.history:
+                    if "edits" in plan:
+                        raise ValueError("--history supplies edits; remove the explicit edits from the plan")
+                    plan["edits"], history_stats = history_edit_sets(
+                        graph, paths, args.history, ROOT, str(PACKAGE.relative_to(ROOT)))
+                    if not plan["edits"]:
+                        raise ValueError("history contains no current owned Swift edits")
+                report = partition_report(graph, paths, plan)
+                if history_stats is not None:
+                    report["history"] = history_stats
+            else:
+                report_fn = change_matrix if args.matrix else source_reach
+                report = report_fn(graph, paths)
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError) as error:
+            print(f"refused: {error}", file=sys.stderr)
+            return REFUSED
+        print(json.dumps(report, indent=2))
         return 0
     text = render(graph)
     if args.check:

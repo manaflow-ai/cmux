@@ -72,6 +72,69 @@ if not (0 <= rust.find("toolchain-r2.sh") < rust.find("Ensure rustup is availabl
 if "toolchain-r2.sh seed all" not in (ROOT / ".github/workflows/cmux-next-fast-tier-seed.yml").read_text():
     errors.append("nothing seeds the toolchains")
 
+# The Unix package legs must use exactly the seeded target-aware bundle, not one
+# compiler archive per target. Test the actual restore shell with an offline
+# transport shim (including old overlays, native requests and unseeded targets).
+restore_step = next(
+    step for step in yaml.safe_load(rust)["runs"]["steps"]
+    if step["name"] == "Restore the pinned Rust toolchain from the CI cache bucket"
+)
+seed_job = yaml.safe_load((ROOT / ".github/workflows/cmux-next-fast-tier-seed.yml").read_text())["jobs"]["toolchains"]
+seed_step = next(step for step in seed_job["steps"] if step.get("name") == "Save the complete Unix cross-target Rust bundle")
+bundle = restore_step["env"]["UNIX_RUST_BUNDLE_TARGETS"]
+assert seed_step["env"]["TOOLCHAIN_R2_RUST_TARGETS"] == bundle
+assert set(bundle.split()) == {
+    "wasm32-unknown-unknown", "aarch64-apple-darwin", "x86_64-apple-darwin",
+    "aarch64-unknown-linux-musl", "x86_64-unknown-linux-musl",
+}
+assert restore_step["env"]["REQUESTED_RUST_TARGETS"] == "${{ inputs.targets }}"
+assert "next-cache-writer" in seed_job["environment"]
+assert "refs/heads/feat-cmux-next" in seed_job["if"]
+assert seed_job["permissions"] == {"contents": "read"}
+
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    action_path = root / ".github/actions/setup-cmux-tui-rust"
+    action_path.mkdir(parents=True)
+    helper = root / "scripts/ci/toolchain-r2.sh"
+    helper.parent.mkdir(parents=True)
+    helper.write_text(
+        '#!/bin/bash\n'
+        'printf "%s|%s\\n" "$1" "${TOOLCHAIN_R2_RUST_TARGETS:-}" >> "$CALL_LOG"\n'
+        'if [[ "$1" == key ]]; then\n'
+        '  [[ "$OLD_OVERLAY" != true ]] || exit 2\n'
+        '  echo Linux-X64/toolchain-rust-targets-test-v2\n'
+        'fi\n'
+    )
+    bin_dir = root / "bin"
+    bin_dir.mkdir()
+    uname = bin_dir / "uname"
+    uname.write_text('#!/bin/sh\necho "$MOCK_OS"\n')
+    uname.chmod(0o755)
+    log = root / "calls"
+    native = ["restore|"]
+    targeted = [f"key|{bundle}", f"restore|{bundle}", "restore|"]
+    for request, os_name, old, expected in (
+        ("", "Linux", False, native),
+        ("wasm32-unknown-unknown x86_64-apple-darwin", "Linux", False, targeted),
+        ("aarch64-apple-darwin wasm32-unknown-unknown", "Linux", False, targeted),
+        ("wasm32-unknown-unknown x86_64-unknown-linux-musl", "Linux", False, targeted),
+        ("aarch64-unknown-linux-musl wasm32-unknown-unknown", "Linux", False, targeted),
+        ("x86_64-apple-darwin", "Darwin", False, native),
+        ("aarch64-apple-ios", "Linux", False, native),
+        ("wasm32-unknown-unknown x86_64-apple-darwin", "Linux", True, [f"key|{bundle}", "restore|"]),
+    ):
+        log.write_text("")
+        result = subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", restore_step["run"]],
+            env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                 "GITHUB_ACTION_PATH": str(action_path), "CALL_LOG": str(log),
+                 "MOCK_OS": os_name, "OLD_OVERLAY": str(old).lower(),
+                 "REQUESTED_RUST_TARGETS": request, "UNIX_RUST_BUNDLE_TARGETS": bundle},
+            text=True, capture_output=True, check=True,
+        )
+        assert log.read_text().splitlines() == expected, (request, os_name, old, result.stdout, log.read_text())
+
 # Run the action's installer against the Intel parity job's split-volume layout without mounting a volume.
 WASM = "wasm32-unknown-unknown"
 INTEL = "x86_64-apple-darwin"
@@ -153,7 +216,8 @@ if not any(
     for step in steps[:pane_index]
 ):
     errors.append("the package job must install Wasm and its matrix target before building the pane")
-if errors:
-    print("\n".join(errors), file=sys.stderr)
-    sys.exit(1)
-print(f"{sum(restored.values())} restore steps wired")
+if __name__ == "__main__":  # checks run when run, never at import (tests/test_script_module_loads.py)
+    if errors:
+        print("\n".join(errors), file=sys.stderr)
+        sys.exit(1)
+    print(f"{sum(restored.values())} restore steps wired")
