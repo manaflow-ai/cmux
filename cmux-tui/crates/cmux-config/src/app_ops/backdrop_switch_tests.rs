@@ -99,24 +99,9 @@ fn favorites_port_the_swift_tests() {
     assert_eq!(rotated(two("Dracula", "daily"), "2026-10-20", Some("2026-10-20")), Value::Null);
     assert_eq!(rotated(two("Dracula", "daily"), "2026-10-21", Some("2026-10-20")), "Nord");
     assert_eq!(rotated(two("Dracula", "daily"), "2026-10-21", None), "Nord");
-    // A light and a dark scheme: each slot turns through the starred schemes of its own side
-    // (Nord and Dracula are dark, so the light slot keeps its scheme).
-    for (spec, want) in [
-        ("light:Rose Pine Dawn,dark:Rose Pine", json!("light:Rose Pine Dawn,dark:Nord")),
-        ("light:Nord,dark:Nord", json!("light:Nord,dark:Dracula")),
-        ("dark:Nord", json!("light:Nord,dark:Dracula")),
-        ("light:Catppuccin Latte,dark:Dracula", json!("light:Catppuccin Latte,dark:Nord")),
-    ] {
-        assert_eq!(rotated(two(spec, "launch"), "2026-10-20", None), want, "{spec}");
+    for spec in ["light:Rose Pine Dawn,dark:Rose Pine", "light:Nord,dark:Nord", "dark:Nord"] {
+        assert_eq!(rotated(two(spec, "launch"), "2026-10-20", None), Value::Null, "{spec}");
     }
-    let mixed = json!({"appearance": {
-        "favoriteThemes": ["Nord", "Catppuccin Latte", "Dracula", "Rose Pine Dawn"],
-        "theme": "light:Catppuccin Latte,dark:Nord", "rotateFavoriteThemes": "launch"}});
-    assert_eq!(rotated(mixed, "2026-10-20", None), "light:Rose Pine Dawn,dark:Dracula");
-    let one_each = json!({"appearance": {
-        "favoriteThemes": ["Nord", "Catppuccin Latte"],
-        "theme": "light:Catppuccin Latte,dark:Nord", "rotateFavoriteThemes": "launch"}});
-    assert_eq!(rotated(one_each, "2026-10-20", None), Value::Null);
     assert_eq!(run("theme.day", json!({"now": 1_792_454_400.0}))["day"], "2026-10-20");
 }
 

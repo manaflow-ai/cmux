@@ -140,7 +140,7 @@ fn edits_for(file: &Value, entry: &crate::schema::Retired) -> Vec<Edit> {
 /// Every table entry this owner has yet to process. Retain existing rename
 /// IDs so an upgrade respects what earlier versions recorded.
 pub fn pending(file: &Value, ledger: &Ledger) -> Vec<Pending> {
-    let mut pending: Vec<Pending> = retired_entries()
+    retired_entries()
         .iter()
         .filter(|entry| !entry.migrated_by_app)
         .filter_map(|entry| {
@@ -148,28 +148,5 @@ pub fn pending(file: &Value, ledger: &Ledger) -> Vec<Pending> {
             let id = format!("{kind}:{}", entry.key);
             (!ledger.has(&id)).then(|| Pending { id, edits: edits_for(file, entry) })
         })
-        .collect();
-    if !ledger.has(THEME_SLOTS_ID) {
-        pending.push(Pending { id: THEME_SLOTS_ID.to_string(), edits: theme_slot_edits(file) });
-    }
-    pending
-}
-
-/// The ledger id of the one-time split of a single `appearance.theme` into its light and dark slots.
-pub const THEME_SLOTS_ID: &str = "theme-slots:appearance.theme";
-
-/// A single built-in scheme name in `appearance.theme` becomes `light:<L>,dark:<D>`: the name in
-/// the slot its luminance says, the other slot the default (`crate::theme_sides`). Nobody's look in
-/// the appearance their scheme was made for changes.
-fn theme_slot_edits(file: &Value) -> Vec<Edit> {
-    use crate::theme_sides::{THEME_KEY, builtin_side, migrated, stored};
-    stored(file)
-        .and_then(|current| migrated(current, builtin_side))
-        .map(|pair| {
-            vec![Edit {
-                target: Target::Key(THEME_KEY.to_string()),
-                kind: EditKind::SetExact(Value::String(pair)),
-            }]
-        })
-        .unwrap_or_default()
+        .collect()
 }

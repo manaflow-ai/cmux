@@ -53,8 +53,7 @@ Name a light and a dark terminal theme in `appearance.theme`, then give `colors`
 ```
 
 A half takes the same colors as `colors` (`background`, `foreground`, `cursor`, `selection`, `accent`,
-`0` to `15`, `palette`). With one theme for both appearances (`"appearance.theme": "Nord"` in a theme
-file; in your own settings a single name goes into its light or dark slot) there are
+`0` to `15`, `palette`). With one theme for both appearances (`"appearance.theme": "Nord"`) there are
 no sides, so cmux drops the halves, names them, and applies the plain colors. A cmux from before
 this change drops `colors.light` and `colors.dark` the same way, naming each, and shows the plain
 colors on both sides, so keep the colors the two sides share outside the halves.
