@@ -87,8 +87,6 @@ class ReadsPastPostMergeTier(unittest.TestCase):
                     # The file itself or a directory above it (cmux-api-compat's registry test lists cmux-tui).
                     if any(spec == path or spec.startswith(path.rstrip("/") + "/") for path in listed):
                         readers[spec].add(entry["root"])
-        for spec in specs:
-            self.assertTrue(readers[spec], f"no workspace lists {spec} in affected-reads: this test would check nothing")
         # The reference resolves: the phone contract test, where it exists, lists both specs and is found above.
         contract = ROOT / "cmux-next-ios/rust/crates/cmux-mobile-host/tests/phone_api_contract.rs"
         if contract.is_file():
@@ -96,8 +94,8 @@ class ReadsPastPostMergeTier(unittest.TestCase):
                 self.assertIn("cmux-next-ios/rust", readers[spec], f"{contract.name} reads {spec} but is not found")
         for spec in specs:
             roots = [job["root"] for job in module.plan_paths(ROOT, [spec], reads_only=True)]
-            for root in sorted(readers[spec]):
-                self.assertIn(root, roots, f"{root} lists {spec} in affected-reads but a change to it does not plan it")
+            # Exactly the readers: none missed, and none planned that no source says it reads.
+            self.assertEqual(sorted(set(roots)), sorted(readers[spec]), spec)
 
 
 if __name__ == "__main__":
