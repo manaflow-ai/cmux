@@ -8,7 +8,7 @@ import Testing
 @testable import cmux
 #endif
 
-@Suite("Session content width settings file", .serialized)
+@Suite("Session content width settings file", .serialized, .exclusiveAppContext)
 struct SessionContentWidthSettingsFileStoreTests {
     private let settingsFileBackupsDefaultsKey = "cmux.settingsFile.backups.v1"
     private let importedManagedDefaultsKey = "cmux.settingsFile.importedManagedDefaults.v1"
