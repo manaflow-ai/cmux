@@ -63,7 +63,7 @@ jobs:
     with:
       name: cmux-next-web-pieces
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   switch:
     if: ${{ github.ref == 'refs/heads/feat-cmux-next' }}
@@ -71,7 +71,7 @@ jobs:
     environment:
       name: artifacts
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: holds the R2 keys and the web OTA signing key; keeps the ephemeral_only linux_4 pool
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: holds the R2 keys and the web OTA signing key; keeps the ephemeral_only linux_4 pool
     timeout-minutes: 10
     needs: ci-infra-overlay
     steps:

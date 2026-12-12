@@ -10,7 +10,7 @@ fn scope() -> cmux_scope::Scope {
 
 fn changed(session: &str, kind: &str, seq: u64) -> Item {
     let notice = PeerNotice::SessionChanged {
-        session: json!({"sessionId": session}),
+        session: std::sync::Arc::new(json!({"sessionId": session})),
         kind: kind.into(),
         seq,
     };

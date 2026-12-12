@@ -290,7 +290,7 @@ export function CloudSectionCards({ focus, reveal }: { focus: string | null; rev
     <>
       <CloudModelsCard focus={focus} reveal={reveal} />
       <GitHubAccountsCard signIn={signIn} hideCli footer={<ShareGitHubLoginRow />} />
-      <CloudFleetAndBilling accountKey={accountKey} />
+      {accounts && !explicitlySignedOut && <CloudFleetAndBilling accountKey={accountKey} />}
     </>
   );
 }

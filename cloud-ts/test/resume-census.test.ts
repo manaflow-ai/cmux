@@ -52,7 +52,7 @@ function fakeLink(c: Control, machineId: string, turnMs = 0) {
  * A plane on a fake provider whose resume answers 20 ms after the ask. `pausesIdle`: a provider that pauses idle
  * machines by itself and says when the VM runs again (the `started` hook), as the production one does.
  */
-async function plane(onResume: () => void, o: { pausesIdle?: boolean; onStarted?: () => void; resumeMs?: number; failAfter?: boolean } = {}) {
+async function plane(onResume: () => void, o: { pausesIdle?: boolean; onStarted?: () => void; resumeMs?: number; failAfter?: boolean; startedMs?: number } = {}) {
   const dataDir = tempDir("resume-census");
   const driver = (): MachineDriver => ({
     name: "resumes",
@@ -63,8 +63,8 @@ async function plane(onResume: () => void, o: { pausesIdle?: boolean; onStarted?
     async pause() {},
     async resume(_providerId, _boot, _owner, hooks) {
       if (o.pausesIdle) {
-        await Bun.sleep(2);
-        hooks?.started?.(2);
+        await Bun.sleep(o.startedMs ?? 2);
+        hooks?.started?.(o.startedMs ?? 2);
         o.onStarted?.();
       }
       await Bun.sleep(o.resumeMs ?? 20);
@@ -77,6 +77,7 @@ async function plane(onResume: () => void, o: { pausesIdle?: boolean; onStarted?
     async destroy() {},
   });
   const seen: ResumeSample[] = [];
+  const marked: ResumeSample[] = [];
   const app = await start({
     port: 0,
     dataDir,
@@ -84,13 +85,14 @@ async function plane(onResume: () => void, o: { pausesIdle?: boolean; onStarted?
     warmAgents: "",
     idlePauseMs: 0,
     development: false,
-    features: [{ name: "resume-probe", onResume: (s) => void seen.push(s) }],
+    features: [{ name: "resume-probe", onResume: (s) => void seen.push({ ...s, marks: { ...s.marks } }), onResumeMarked: (s) => void marked.push({ ...s, marks: { ...s.marks } }) }],
     driver,
     env: { ...process.env, CLOUD_TS_LINK_PROBE_MS: "300" },
   });
   return {
     app,
     seen,
+    marked,
     stop: () => {
       for (const h of timers) clearTimeout(h);
       timers.clear();
@@ -334,6 +336,35 @@ test("a provider call that fails after the agent linked leaves the machine ready
     await c.resumeMachine(machineId);
     await Bun.sleep(300);
     expect(c.getMachine(machineId)!.state).toBe("ready");
+  } finally {
+    stop();
+  }
+}, 30_000);
+
+// Production's agent dials in as soon as its VM runs, before the provider's call says so: the wake ends at the hello
+// (cmux#78975), and the sample was written with neither vm_started nor provider_resumed. Every production resume after
+// that read resume_s and link_s null in the census. Both marks now land on the written sample, and the features hear.
+
+test("an agent that links before the provider says its VM runs still leaves vm_started on the sample, and the features hear", async () => {
+  const { app, seen, marked, stop } = await plane(() => {}, { pausesIdle: true, startedMs: 200, resumeMs: 100 });
+  try {
+    const c = app.control;
+    const { machineId, first } = await chatOn(c);
+    await c.pauseMachine(machineId);
+    first.alive = false;
+    later(() => fakeLink(c, machineId), 5);
+    await c.resumeMachine(machineId);
+    const s = await until(() => c.resumeSamples().find((r) => r.marks.provider_resumed !== undefined));
+    expect(c.resumeSamples().length).toBe(1);
+    expect(seen[0]!.marks.vm_started).toBeUndefined();
+    expect(s.marks.linked).toBeLessThan(s.marks.vm_started!);
+    expect(s.marks.vm_started).toBeGreaterThanOrEqual(190);
+    expect(s.marks.provider_resumed).toBeGreaterThanOrEqual(s.marks.vm_started!);
+    expect(marked.map((m) => Object.keys(m.marks).filter((k) => k === "vm_started" || k === "provider_resumed").sort())).toEqual([
+      ["vm_started"],
+      ["provider_resumed", "vm_started"],
+    ]);
+    expect(marked[1]!.ready_ms).toBe(s.ready_ms);
   } finally {
     stop();
   }

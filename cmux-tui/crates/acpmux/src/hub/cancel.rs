@@ -66,7 +66,7 @@ use super::*;
 
 /// An Antigravity chat's Stop stops only its main agent (`antigravity_stop.rs`).
 #[path = "antigravity_stop.rs"]
-mod antigravity_stop;
+pub(in crate::hub) mod antigravity_stop;
 use cmux_json::JsonSet as _;
 use std::sync::atomic::AtomicU64;
 
@@ -279,7 +279,7 @@ impl Hub {
         let mut main_only = false;
         if let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) {
             main_only =
-                tokio::time::timeout_at(deadline, self.cancel_main_only(&session, &child, &sid))
+                tokio::time::timeout_at(deadline, Self::cancel_main_only(&session, &child, &sid))
                     .await
                     .unwrap_or(false);
             if !main_only {
@@ -673,7 +673,7 @@ impl Hub {
         });
         let sent = if unwritten {
             Ok(())
-        } else if !compacting && self.cancel_main_only(session, &child, &sid).await {
+        } else if !compacting && Self::cancel_main_only(session, &child, &sid).await {
             // Antigravity: its main agent stops, its subagents run on (`antigravity_stop.rs`).
             Ok(())
         } else {

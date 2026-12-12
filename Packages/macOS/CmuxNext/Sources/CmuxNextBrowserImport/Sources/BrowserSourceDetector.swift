@@ -11,11 +11,12 @@ public struct BrowserSourceDetector: Sendable {
         self.environment = environment
     }
 
-    /// Every browser detection probes: the registry's, then the ones
-    /// ``BrowserSourceDiscovery`` finds from their folders.
+    /// Every browser detection probes: the registry's offered ones (not the automation Chrome,
+    /// ``ImportBrowser/isOffered``), then the ones ``BrowserSourceDiscovery`` finds from their
+    /// folders. Discovery knows every registry row, so a skipped row's folder is not found again.
     public func candidates() -> [ImportBrowser] {
         let registry = ImportBrowser.allCases
-        return registry + BrowserSourceDiscovery(environment: environment).browsers(known: registry)
+        return ImportBrowser.offered + BrowserSourceDiscovery(environment: environment).browsers(known: registry)
     }
 
     /// Each found browser once; a profile folder that two rows share
