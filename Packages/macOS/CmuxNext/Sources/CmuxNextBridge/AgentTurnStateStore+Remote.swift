@@ -36,7 +36,8 @@ extension AgentTurnStateStore {
     nonisolated static let remoteIndicators: Set<String> = ["input", "working", "failed", "lost", "done"]
 
     /// The summary fields a remote chat's names are read from; any other is dropped.
-    static let remoteFields = ["sessionId", "title", "titleSource", "lastPrompt", "name", "harness", "family", "displayName"]
+    static let remoteFields = ["sessionId", "title", "titleSource", "lastPrompt", "name", "harness", "family", "displayName",
+                               "cwd", "gitBranch"]
     /// The most characters a field is read at, before parsing, and a kept name at.
     nonisolated static let remoteFieldLimit = 4096, remoteNameLimit = 200
     /// The most former names kept (acpmux keeps a few; the newest are the ones a workspace name matches).
@@ -180,6 +181,10 @@ extension AgentTurnStateStore {
         if record.title != title { record.title = title }
         if record.generatedTitle != generatedTitle { record.generatedTitle = generatedTitle }
         if record.sessionName != sessionName { record.sessionName = sessionName }
+        // Where it runs, as plain text like its names: its row's Folder and Git branch elements.
+        let folder = Self.plainName(summary["cwd"] as? String), branch = Self.plainName(summary["gitBranch"] as? String)
+        if record.remoteFolder != folder { record.remoteFolder = folder }
+        if record.remoteBranch != branch { record.remoteBranch = branch }
         if record.identity != identity {
             record.identity = identity
             record.iconArt = nil
@@ -204,6 +209,8 @@ extension AgentTurnStateStore {
             record?.generatedTitle = nil
             record?.sessionName = nil
             record?.identity = nil
+            record?.remoteFolder = nil
+            record?.remoteBranch = nil
             record?.state = nil
             record?.remoteWires = []
         }

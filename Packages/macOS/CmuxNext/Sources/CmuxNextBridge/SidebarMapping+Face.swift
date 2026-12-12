@@ -174,6 +174,9 @@ extension SidebarMapping {
             ?? Self.sidebarTitle(workspace, page: page)
         let agentTab = at(facts.agent)
         let rowAgent = Self.agentMark(agentTab, harnessIcons: harnessIcons)
+        // The row's agent chat, whose session's folder, branch and state its Folder, Git branch and Agent status elements
+        // read (``SidebarChatRowFacts``). A New Tab page is no chat yet: it has no session to report, so it names none.
+        let chatRef = at(facts.chat).flatMap { newTabPages.contains($0.id) ? nil : $0.agentSession }
         // The user's icon or color, before the shown tab's marks (`iconFromShownTab`).
         let ownIcon = Self.icon(color: workspace.color, icon: workspace.icon, asset: options.iconAsset)
         var row = SidebarWorkspace(
@@ -181,8 +184,8 @@ extension SidebarMapping {
             machineID: machine,
             // An older Chief's subagent workspaces show their task title, never the subagent id.
             title: machine.isLocalChief ? title.chiefTaskTitle ?? title : title,
-            directory: facts.directory,
-            branch: folder?.gitBranch.flatMap { $0.isEmpty ? nil : $0 },
+            directory: SidebarChatRowFacts.directory(facts.directory, chat: chatRef, local: machine == .local, mapping: self),
+            branch: SidebarChatRowFacts.branch(folder: folder, chat: chatRef),
             process: facts.process,
             status: facts.statusLine,
             ports: entry(facts.ports),
@@ -238,7 +241,7 @@ extension SidebarMapping {
             isClosable: !workspace.isAnyHome,
             folder: facts.bucket
         )
-        row.focusedTab = focused.map { TabID($0.id) }
+        (row.focusedTab, row.chatStatus) = (focused.map { TabID($0.id) }, SidebarChatRowFacts.statusTitle(of: chatRef))
         // The row's agent chat's acpmux session, whose dot glyph `appearance.agentSignature` draws.
         row.agentSessionID = agentTab?.agentSession?.session.flatMap { $0.isEmpty ? nil : $0 }
         // Who the row's agent is (acpmux `displayName`, `formerNames`): its hover card's agent line.

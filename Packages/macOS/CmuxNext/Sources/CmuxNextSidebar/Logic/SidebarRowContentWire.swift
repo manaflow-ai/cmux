@@ -56,10 +56,12 @@ nonisolated struct RowFactsWire: Encodable {
     var activity: RowStateWire
     var progress_value, progress_error, has_progress, placeholder: Bool
 
-    /// `lastActivity`: the formatted last activity, sent only when a shown element reads it.
-    init(_ ws: SidebarWorkspace, lastActivity: String? = nil) {
+    /// `lastActivity`: the formatted last activity, sent only when a shown element reads it. `chatStatus`: the Agent
+    /// status element reads the agent chat's state when no hook reported a status (``SidebarWorkspace/chatStatus``).
+    init(_ ws: SidebarWorkspace, lastActivity: String? = nil, chatStatus: Bool = false) {
         title = ws.title
-        (directory, branch, process, status, ports) = (ws.directory, ws.branch, ws.process, ws.status, ws.ports)
+        (directory, branch, process, ports) = (ws.directory, ws.branch, ws.process, ws.ports)
+        status = ws.status ?? (chatStatus ? ws.chatStatus : nil)
         (notification_text, pull_request, stage) = (ws.notificationText, ws.pullRequest, ws.stage)
         (last_message, description, last_activity) = (ws.lastMessage, ws.workspaceDescription, lastActivity)
         tab_count = ws.tabs.count

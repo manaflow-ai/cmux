@@ -25,4 +25,8 @@ public nonisolated enum SidebarStatusSection: String, CaseIterable, Hashable, Se
 
     /// Needs you always shows its rows: what waits on the person never hides.
     public var collapses: Bool { self != .needsYou }
+
+    /// The state in the Priority view's words (Group by Status's headers): what a row's Agent status element says of an
+    /// agent chat (`sidebar.workspaceRow.agentStatus`).
+    @MainActor public var title: String { Strings.statusSection(self) }
 }
