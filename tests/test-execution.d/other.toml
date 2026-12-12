@@ -812,6 +812,11 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_mac_screen_replay_movie.py"
 
 [[test]]
+path = "tests/test_mac_screen_replay_pair.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_mac_screen_replay_pair.py"
+
+[[test]]
 path = "tests/test_mac_tiers.py"
 lane = "linux-guard"
 
