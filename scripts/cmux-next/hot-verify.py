@@ -3140,6 +3140,9 @@ def state_flow(path: str, steps: list, kit) -> dict | None:
     if not isinstance(data, dict) or data.get("compare") is not True:
         return None
     kept = [step for step in steps if not (isinstance(step, dict) and "recording" in step)]
+    if not kept:
+        raise Usage(f"--state {path}: \"compare\": true runs the steps before and after the change, and every step "
+                    "is a recording step (each pass records the window itself): add the steps to compare")
     cleanup = data.get("cleanup")
     return {"name": "state", "steps": kept, **({"cleanup": cleanup} if isinstance(cleanup, list) and cleanup else {})}
 
