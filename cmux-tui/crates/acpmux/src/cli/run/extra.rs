@@ -799,7 +799,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             let client = connect(true).await?;
             let id = resolve_id(&client, &session).await?;
             let Some(place) = crate::chat_place::Place::parse(&on) else {
-                anyhow::bail!("--on takes local or cloud, not {on}");
+                anyhow::bail!("--on takes local, cloud or auto, not {on}");
             };
             // The move answers once the chat has landed, so `--wait` is what it always does.
             let v = crate::chat_place::move_now(&id, place).await;
