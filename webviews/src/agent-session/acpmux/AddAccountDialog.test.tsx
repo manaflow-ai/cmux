@@ -236,7 +236,7 @@ test("a refused token shows the host's reason and leaves the dialog open", async
   expect(dialog.querySelector<HTMLButtonElement>('footer button[type="submit"]')!.disabled).toBe(false);
 });
 
-test("OpenRouter opens local key setup without adding a subscription", async () => {
+test("OpenRouter opens local browser approval without adding a subscription", async () => {
   const added: NewChatAccount[] = [];
   const commands: (string | undefined)[] = [];
   const dialog = await render("openrouter", added, [], undefined, {
@@ -248,7 +248,7 @@ test("OpenRouter opens local key setup without adding a subscription", async () 
   });
   expect(dialog.textContent).toContain("Sign in with OpenRouter");
   await submit(dialog);
-  expect(commands).toEqual(["cmux vm connect api-key --provider openrouter --local-only"]);
+  expect(commands).toEqual(["cmux openrouter login"]);
   expect(added).toEqual([]);
 });
 

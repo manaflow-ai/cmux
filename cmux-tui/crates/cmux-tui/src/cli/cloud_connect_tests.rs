@@ -62,6 +62,10 @@ impl Daemon for FakeDaemon {
                 connections.remove(index);
                 Ok(state(&connections))
             }
+            method::MUX_CONNECTIONS_SUBSCRIPTION_BEGIN => Ok(json!({
+                "attempt": "or1", "verification_url": "https://openrouter.ai/auth?code_challenge=x"
+            })),
+            method::MUX_CONNECTIONS_SUBSCRIPTION_CANCEL => Ok(json!({"status": "cancelled"})),
             method::MUX_CONNECTIONS_CHATGPT_BEGIN => {
                 Ok(json!({"attempt": "a1", "url": "https://auth.openai.com/oauth/authorize?x=1"}))
             }
@@ -122,7 +126,7 @@ fn parses_every_verb() {
     );
     assert_eq!(
         parse("connect", &strings(&["api-key", "--provider=openai"])).unwrap(),
-        Command::ApiKey { local_only: false, provider: "openai".into(), label: None }
+        Command::ApiKey { provider: "openai".into(), label: None }
     );
     assert_eq!(
         parse("connect", &strings(&["chatgpt", "--no-wait"])).unwrap(),
@@ -202,7 +206,7 @@ fn claude_stores_the_token_and_adds_only_its_reference() {
 fn a_refused_add_removes_the_keychain_item() {
     for command in [
         Command::Claude { label: None, token_stdin: false },
-        Command::ApiKey { local_only: false, provider: "anthropic".into(), label: None },
+        Command::ApiKey { provider: "anthropic".into(), label: None },
     ] {
         let daemon = FakeDaemon { refuse_add: true, ..FakeDaemon::default() };
         let keychain = FakeKeychain::default();
@@ -233,28 +237,10 @@ fn claude_refuses_what_is_not_a_setup_token() {
 }
 
 #[test]
-fn openrouter_picker_stores_a_reference_without_cloud_access() {
-    let daemon = FakeDaemon::default();
-    let keychain = FakeKeychain::default();
-    let args = strings(&["api-key", "--provider", "openrouter", "--local-only"]);
-    let command = parse("connect", &args).unwrap();
-    let value = run(&command, &io(&daemon, &keychain), &mut |_| {}).unwrap();
-    let account = value["keychain"]["account"].as_str().unwrap();
-    assert!(account.starts_with("openrouter-"));
-    let calls = daemon.calls.borrow();
-    let (_, params) = calls.iter().find(|(m, _)| m == method::MUX_CONNECTIONS_KEY_ADD).unwrap();
-    assert_eq!(
-        params,
-        &json!({"provider": "openrouter", "secret": format!("keychain:cmux-model-key/{account}"), "servesCloud": false})
-    );
-}
-
-#[test]
 fn api_key_stores_under_the_provider_and_calls_key_add() {
     let daemon = FakeDaemon::default();
     let keychain = FakeKeychain::default();
-    let command =
-        Command::ApiKey { local_only: false, provider: "anthropic".into(), label: None };
+    let command = Command::ApiKey { provider: "anthropic".into(), label: None };
     let value = run(&command, &io(&daemon, &keychain), &mut |_| {}).unwrap();
     let (account, label, secret) = keychain.stored.borrow()[0].clone();
     assert!(account.starts_with("anthropic-"), "{account}");
@@ -267,6 +253,31 @@ fn api_key_stores_under_the_provider_and_calls_key_add() {
         &json!({"provider": "anthropic", "secret": format!("keychain:cmux-model-key/{account}"), "servesCloud": true})
     );
     assert_eq!(value["connection"]["id"], json!("anthropic-key"));
+}
+
+#[test]
+fn openrouter_picker_uses_local_browser_approval_and_cancels_on_interrupt() {
+    for interrupted in [false, true] {
+        let daemon = FakeDaemon::default();
+        daemon.waits.borrow_mut().extend([
+            Some(json!({"status": "pending"})),
+            (!interrupted).then(|| json!({"status": "done", "connection_id": "openrouter-key"})),
+        ]);
+        let mut notices = Vec::new();
+        let result = super::openrouter_login(&daemon, &mut |v| notices.push(v.clone()));
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0]["url"], "https://openrouter.ai/auth?code_challenge=x");
+        let calls = daemon.calls.borrow();
+        assert_eq!(calls[0].1, json!({"provider": "openrouter", "servesCloud": false}));
+        assert_eq!(calls[1].0, method::MUX_CONNECTIONS_SUBSCRIPTION_WAIT);
+        assert_eq!(calls[1].1, json!({"attempt": "or1"}));
+        if interrupted {
+            assert!(result.is_err());
+            assert_eq!(calls[3].0, method::MUX_CONNECTIONS_SUBSCRIPTION_CANCEL);
+        } else {
+            assert_eq!(result.unwrap()["connection_id"], "openrouter-key");
+        }
+    }
 }
 
 #[test]

@@ -123,7 +123,7 @@ export function loginFor(
     if (login) return login;
   }
   // OpenRouter uses a provider key, not a harness login. Keep Cloud access opt-in.
-  if (key === "openrouter") return "cmux vm connect api-key --provider openrouter --local-only";
+  if (key === "openrouter") return "cmux openrouter login";
   // The picker can open before the first health snapshot arrives.
   if (key === "copilot" || key === "github-copilot-cli") return `cmux harness login ${key}`;
   return undefined;
