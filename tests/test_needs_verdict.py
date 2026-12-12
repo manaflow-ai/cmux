@@ -113,7 +113,6 @@ NOT_MERGE_GATES = {
     ("cmux-next.yml", "release-compile"): "a Mac fallback: the fleet result only says why it runs; its verdict is its own",
     ("cmux-next.yml", "cmux-scheme-compile"): "a Mac fallback: the fleet result picks the fleet's app or a Mac build; "
                                               "its verdict is its own",
-    ("cmux-tui-artifacts.yml", "darwin-fallback-plan"): "a fallback plan for failed macOS legs, not a summary",
     ("cmux-tui-artifacts.yml", "sign-nightly-linux-release"): "a nightly publish, not a merge gate",
     ("cmux-tui-artifacts.yml", "point-machine-channel"): "a channel publish, not a merge gate",
     ("ios-fast-verdict-dispatch.yml", "ios-fast-status"): "a status poster: a skipped or unfinished pipeline posts error "
