@@ -120,6 +120,36 @@ pub(crate) fn host_signal_line(session: &str, sender: Option<i32>, ignored: bool
     }
 }
 
+/// `ppid command` of `pid`. Linux reads `/proc` (no process spawned on the stop path: two `ps`
+/// runs took hundreds of ms on a one-CPU machine under load); elsewhere `ps`.
+#[cfg(target_os = "linux")]
+fn ps_row(pid: i32) -> Option<(i32, String)> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    proc_row(&stat, &cmdline)
+}
+
+/// `ppid command` from `/proc/PID/stat` and `/proc/PID/cmdline` (NUL-separated arguments; a
+/// kernel thread has none, so its `comm` stands in).
+#[cfg_attr(not(any(target_os = "linux", test)), allow(dead_code))]
+fn proc_row(stat: &str, cmdline: &[u8]) -> Option<(i32, String)> {
+    // `pid (comm) state ppid ...`: comm may hold spaces and parentheses, so split at the last ')'.
+    let open = stat.find('(')?;
+    let close = stat.rfind(')')?;
+    let comm = stat.get(open + 1..close)?;
+    let mut rest = stat.get(close + 1..)?.split_whitespace();
+    let _state = rest.next()?;
+    let ppid: i32 = rest.next()?.parse().ok()?;
+    let args: Vec<String> = cmdline
+        .split(|b| *b == 0)
+        .filter(|a| !a.is_empty())
+        .map(|a| String::from_utf8_lossy(a).into_owned())
+        .collect();
+    let command = if args.is_empty() { format!("[{comm}]") } else { args.join(" ") };
+    parse_row(&format!("{ppid} {command}"))
+}
+
+#[cfg(not(target_os = "linux"))]
 fn ps_row(pid: i32) -> Option<(i32, String)> {
     let out = std::process::Command::new("/bin/ps")
         .args(["-o", "ppid=,command=", "-p", &pid.to_string()])
