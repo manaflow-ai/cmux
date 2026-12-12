@@ -400,8 +400,9 @@ def test_tree_request_keys_each_revision_in_its_blobless_sparse_checkout() -> No
         (source / "scripts" / "ci").mkdir(parents=True)
         (source / "scripts" / "cmux-next").mkdir(parents=True)
         (source / "cmux-tui").mkdir()
-        (source / "scripts" / "ci" / "cmux_tui_tree_key.py").write_text(
-            (ROOT / "scripts" / "ci" / "cmux_tui_tree_key.py").read_text())
+        for script in ("cmux_tui_tree_key.py", "ci_process_tree.py"):
+            path = Path("scripts/ci") / script
+            (source / path).write_bytes((ROOT / path).read_bytes())
         (source / "scripts" / "cmux-next" / "build-layout-reducer-ffi.sh").write_text("#!/bin/sh\n")
         (source / "cmux-tui" / "Cargo.toml").write_text("[workspace]\n")
         inputs = source / "scripts" / "cmux-next" / "cmux-tui-tree-inputs.txt"
@@ -1260,7 +1261,8 @@ def test_package_workflow_uses_no_shared_build_cache() -> None:
             assert action != "actions/cache" and not action.startswith("actions/cache/"), name
 
     # The reviewed MinGW sysroot is shared only through the secret-backed R2
-    # store. PRs may read it anonymously; only successful branch pushes may save.
+    # store. PRs may read it anonymously. Only successful branch pushes that
+    # built the sysroot may save it.
     windows = jobs["cross-build-windows"]
     assert windows["env"]["CI_CACHE_R2_BUCKET"] == "cmux-ci-cache-next"
     assert windows["environment"] == (
@@ -1280,7 +1282,8 @@ def test_package_workflow_uses_no_shared_build_cache() -> None:
     assert "AWS_ACCESS_KEY_ID" not in restore.get("env", {})
     assert "AWS_SECRET_ACCESS_KEY" not in restore.get("env", {})
     assert save.get("if") == (
-        "${{ success() && github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' }}"
+        "${{ steps.stored.outputs.hit != 'true' && "
+        "(success() && github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push') }}"
     )
     assert save["env"]["AWS_ACCESS_KEY_ID"] == "${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}"
     assert save["env"]["AWS_SECRET_ACCESS_KEY"] == "${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}"
@@ -1510,9 +1513,10 @@ def test_npm_builder_accepts_relay_release_candidate_versions() -> None:
 def _evaluate_concurrency_group(template: str, context: dict[str, object]) -> str:
     """Renders a group string with `${{ ... }}` expressions (cmux-tui-artifacts.yml).
 
-    Supports what that expression uses: dotted github.* lookups, string
-    literals, ==, &&, || and format(). GitHub's && and || return operands like
-    Python's and/or, and a missing property is null (falsy).
+    Supports what that expression uses: dotted github.* and inputs.* lookups,
+    string literals, ==, &&, ||, startsWith() and format(). GitHub's && and ||
+    return operands like Python's and/or, and a missing property is null
+    (falsy).
     """
     def lookup(match: re.Match[str]) -> str:
         value: object = context
@@ -1520,11 +1524,16 @@ def _evaluate_concurrency_group(template: str, context: dict[str, object]) -> st
             value = value.get(part) if isinstance(value, dict) else None
         return repr(value)
 
+    def starts_with(value: object, prefix: object) -> bool:
+        return str(value).startswith(str(prefix))
+
     def evaluate(match: re.Match[str]) -> str:
-        python = re.sub(r"\bgithub(?:\.[A-Za-z_]+)+", lookup, match.group(1))
+        python = re.sub(r"\b(?:github|inputs)(?:\.[A-Za-z_]+)+", lookup, match.group(1))
         python = python.replace("&&", " and ").replace("||", " or ")
+        python = python.replace("startsWith(", "_starts_with(")
         python = re.sub(r"format\('([^']*)',", r"_format('\1',", python)
-        return str(eval(python, {"_format": lambda text, *args: text.format(*args)}))  # noqa: S307 - test-only, fixed input
+        return str(eval(python, {"_format": lambda text, *args: text.format(*args),
+                                 "_starts_with": starts_with}))  # noqa: S307 - test-only, fixed input
 
     return gh_expressions.EXPRESSION.sub(evaluate, template)
 
@@ -1548,7 +1557,7 @@ def _evaluate_branch_expression(template: str, context: dict[str, object]) -> st
     def evaluate(match: re.Match[str]) -> str:
         python = match.group(1).replace("needs.tree-preflight.outputs.key", "github.key")
         python = python.replace("needs.tree-owner-wait.outputs.takeover", "github.takeover")
-        python = re.sub(r"\bgithub(?:\.(?:[A-Za-z_]+|\*))+", lookup, python)
+        python = re.sub(r"\b(?:github|inputs)(?:\.(?:[A-Za-z_]+|\*))+", lookup, python)
         python = python.replace("&&", " and ").replace("||", " or ")
         python = re.sub(r"!(?!=)", " not ", python)
         python = python.replace("startsWith(", "_starts(").replace("contains(", "_contains(")
@@ -1899,8 +1908,13 @@ def test_adopted_manifest_check_requires_what_publish_requires():
 
     def artifact_args(text: str, step: str) -> list[str]:
         body = text.split(f"- name: {step}", 1)[1].split("\n      - ", 1)[0]
-        call = body.split("--manifest-file assets/cmux-tui/manifest.json", 1)[1].split("--artifact-directory", 1)[0]
-        return re.findall(r"--(?:require|forbid)-artifact [\w.-]+", call)
+        calls = body.replace("\\\n", " ").split("verify_published_manifest.py")[1:]
+        local_checks = [
+            line for line in (call.splitlines()[0] for call in calls)
+            if re.search(r"--artifact-directory assets/cmux-tui(?:\s|$)", line)
+        ]
+        assert len(local_checks) == 1, f"{step} must verify one local cmux-tui manifest"
+        return re.findall(r"--(?:require|forbid)-artifact [\w.-]+", local_checks[0])
 
     published = artifact_args(workflow_job(artifacts, "publish"), "Verify Unix manifests before upload")
     adopted = artifact_args(workflow_job(artifacts, "adopt-commit-manifest"), "Verify the prepared manifest")
