@@ -63,7 +63,10 @@ fn main() {
     let line = match io::stdin().lock().lines().next() {
         Some(Ok(line)) => line,
         Some(Err(error)) => {
-            write_error(String::new(), format!("cannot read adapter request: {error}"));
+            write_error(
+                String::new(),
+                format!("cannot read adapter request: {error}"),
+            );
             return;
         }
         None => {
@@ -80,9 +83,13 @@ fn main() {
     };
     let id = request.id.clone();
     match dispatch(request) {
-        Ok(value) => {
-            write(Response { contract_version: 2, id, ok: true, value: Some(value), error: None })
-        }
+        Ok(value) => write(Response {
+            contract_version: 2,
+            id,
+            ok: true,
+            value: Some(value),
+            error: None,
+        }),
         Err(error) => write_error(id, error.to_string()),
     }
 }
@@ -93,7 +100,10 @@ fn write_error(id: String, message: String) {
         id,
         ok: false,
         value: None,
-        error: Some(AdapterError { kind: "adapter", message }),
+        error: Some(AdapterError {
+            kind: "adapter",
+            message,
+        }),
     });
 }
 
@@ -111,7 +121,10 @@ fn dispatch(request: Request) -> Result<Value, Box<dyn std::error::Error>> {
     if request.op == "redaction" {
         return redaction();
     }
-    let socket_path = request.socket_path.as_deref().ok_or("socket_path is required")?;
+    let socket_path = request
+        .socket_path
+        .as_deref()
+        .ok_or("socket_path is required")?;
     let config = Config::from_socket_path(socket_path).with_timeout(Duration::from_secs(15));
     let client = Client::connect(config)?;
     let session = session(&client, &request.constants)?;
@@ -135,12 +148,17 @@ fn dispatch(request: Request) -> Result<Value, Box<dyn std::error::Error>> {
         }
         "mutation-error" => {
             let error = workspace
-                .rename_with(request.constants.name.clone(), rename_options(&request.constants)?)
+                .rename_with(
+                    request.constants.name.clone(),
+                    rename_options(&request.constants)?,
+                )
                 .expect_err("mutation unexpectedly succeeded");
             protocol_error(error)?
         }
         "creation-resolve" => creation_resolution_value(
-            &session.creation().resolve(request.constants.correlation_key.clone())?,
+            &session
+                .creation()
+                .resolve(request.constants.correlation_key.clone())?,
         ),
         "creation-conflict" => {
             let result = session.create_workspace_with(
@@ -159,7 +177,10 @@ fn dispatch(request: Request) -> Result<Value, Box<dyn std::error::Error>> {
         }
         "terminal-wait-exit" => {
             let timeout_ms = parse_decimal(
-                request.timeout_ms.as_deref().ok_or("timeout_ms is required")?,
+                request
+                    .timeout_ms
+                    .as_deref()
+                    .ok_or("timeout_ms is required")?,
                 "timeout_ms",
             )?;
             let terminal_id = TerminalId::parse(request.constants.terminal.clone())?;
@@ -169,17 +190,31 @@ fn dispatch(request: Request) -> Result<Value, Box<dyn std::error::Error>> {
         "stream-cancel" => stream_cancel(session.events(EventStreamOptions::default())?)?,
         "stream-overflow" => stream_overflow(&session)?,
         "live-setup" => {
-            let name = request.workspace_name.as_deref().ok_or("workspace_name is required")?;
-            let key_prefix = request.key_prefix.as_deref().ok_or("key_prefix is required")?;
+            let name = request
+                .workspace_name
+                .as_deref()
+                .ok_or("workspace_name is required")?;
+            let key_prefix = request
+                .key_prefix
+                .as_deref()
+                .ok_or("key_prefix is required")?;
             live_setup(&client, name, key_prefix)?
         }
         "live-creation-exit" => live_creation_exit(&client, &request)?,
         "live-exit-restart" => live_exit_restart(&client, &request)?,
         "live-restart" => {
-            let name = request.workspace_name.as_deref().ok_or("workspace_name is required")?;
-            let key_prefix = request.key_prefix.as_deref().ok_or("key_prefix is required")?;
-            let stable_id =
-                request.expected_stable_id.as_deref().ok_or("expected_stable_id is required")?;
+            let name = request
+                .workspace_name
+                .as_deref()
+                .ok_or("workspace_name is required")?;
+            let key_prefix = request
+                .key_prefix
+                .as_deref()
+                .ok_or("key_prefix is required")?;
+            let stable_id = request
+                .expected_stable_id
+                .as_deref()
+                .ok_or("expected_stable_id is required")?;
             let duplicate_ids = request
                 .expected_duplicate_ids
                 .as_deref()
@@ -237,7 +272,12 @@ fn cursor_value(cursor: Option<&Cursor>) -> Value {
 
 fn protocol_error(error: Error) -> Result<Value, Box<dyn std::error::Error>> {
     match error {
-        Error::Protocol { code, message, details, retryable } => Ok(json!({
+        Error::Protocol {
+            code,
+            message,
+            details,
+            retryable,
+        } => Ok(json!({
             "code": code,
             "message": message,
             "details": details,
@@ -248,7 +288,9 @@ fn protocol_error(error: Error) -> Result<Value, Box<dyn std::error::Error>> {
 }
 
 fn parse_decimal(value: &str, label: &str) -> Result<u64, Box<dyn std::error::Error>> {
-    value.parse::<u64>().map_err(|error| format!("{label} is not a u64 decimal: {error}").into())
+    value
+        .parse::<u64>()
+        .map_err(|error| format!("{label} is not a u64 decimal: {error}").into())
 }
 
 fn created_path_value(path: &CreatedPath) -> Value {
@@ -257,7 +299,13 @@ fn created_path_value(path: &CreatedPath) -> Value {
             "kind": "workspace",
             "workspace_id": workspace_id.as_str(),
         }),
-        CreatedPath::Terminal { workspace_id, screen_id, pane_id, tab_id, terminal_id } => json!({
+        CreatedPath::Terminal {
+            workspace_id,
+            screen_id,
+            pane_id,
+            tab_id,
+            terminal_id,
+        } => json!({
             "kind": "terminal",
             "workspace_id": workspace_id.as_str(),
             "screen_id": screen_id.as_str(),
@@ -265,7 +313,13 @@ fn created_path_value(path: &CreatedPath) -> Value {
             "tab_id": tab_id.as_str(),
             "terminal_id": terminal_id.as_str(),
         }),
-        CreatedPath::Browser { workspace_id, screen_id, pane_id, tab_id, browser_id } => json!({
+        CreatedPath::Browser {
+            workspace_id,
+            screen_id,
+            pane_id,
+            tab_id,
+            browser_id,
+        } => json!({
             "kind": "browser",
             "workspace_id": workspace_id.as_str(),
             "screen_id": screen_id.as_str(),
@@ -297,9 +351,18 @@ fn creation_recovery_name(recovery: CreationRecovery) -> &'static str {
 
 fn creation_resolution_value(resolution: &CreationResolution) -> Value {
     let mut value = serde_json::Map::new();
-    value.insert("correlation_key".to_string(), json!(resolution.correlation_key));
-    value.insert("state".to_string(), json!(creation_state_name(resolution.state)));
-    value.insert("recovery".to_string(), json!(creation_recovery_name(resolution.recovery)));
+    value.insert(
+        "correlation_key".to_string(),
+        json!(resolution.correlation_key),
+    );
+    value.insert(
+        "state".to_string(),
+        json!(creation_state_name(resolution.state)),
+    );
+    value.insert(
+        "recovery".to_string(),
+        json!(creation_recovery_name(resolution.recovery)),
+    );
     if let Some(operation) = &resolution.operation {
         value.insert("operation".to_string(), json!(operation));
     }
@@ -331,7 +394,10 @@ fn exit_outcome_value(outcome: &TerminalExitOutcome) -> Value {
             "kind": "exit",
             "code": code,
         }),
-        TerminalExitOutcome::Signal { signal, core_dumped } => json!({
+        TerminalExitOutcome::Signal {
+            signal,
+            core_dumped,
+        } => json!({
             "kind": "signal",
             "signal": signal,
             "core_dumped": core_dumped,
@@ -368,13 +434,17 @@ fn terminal_wait_exit_value(result: TerminalWaitExitResult) -> Value {
 }
 
 fn stream_unknown(mut stream: SessionEventStream) -> Result<Value, Box<dyn std::error::Error>> {
-    let item = stream.recv()?.ok_or("session event stream ended before its item")?;
+    let item = stream
+        .recv()?
+        .ok_or("session event stream ended before its item")?;
     let (kind, raw) = match item.value {
         SessionEvent::Unknown { kind, raw } => (kind, document_value(&raw)?),
         _ => return Err("session event was not the public Unknown variant".into()),
     };
     while stream.recv()?.is_some() {}
-    let end = stream.end().ok_or("session event stream omitted terminal metadata")?;
+    let end = stream
+        .end()
+        .ok_or("session event stream omitted terminal metadata")?;
     Ok(json!({
         "sequence": item.sequence.to_string(),
         "cursor": cursor_value(item.cursor.as_ref()),
@@ -391,7 +461,9 @@ fn stream_cancel(mut stream: SessionEventStream) -> Result<Value, Box<dyn std::e
     while stream.recv()?.is_some() {
         items_after_cancel += 1;
     }
-    let end = stream.end().ok_or("canceled stream omitted terminal metadata")?;
+    let end = stream
+        .end()
+        .ok_or("canceled stream omitted terminal metadata")?;
     Ok(json!({
         "end": end_reason(end.reason),
         "items_after_cancel": items_after_cancel,
@@ -402,7 +474,9 @@ fn stream_cancel(mut stream: SessionEventStream) -> Result<Value, Box<dyn std::e
 fn stream_overflow(session: &Session) -> Result<Value, Box<dyn std::error::Error>> {
     let first = drain_end(session.events(EventStreamOptions::default())?)?;
     let mut second = session.events(EventStreamOptions::default())?;
-    let item = second.recv()?.ok_or("second stream ended before its item")?;
+    let item = second
+        .recv()?
+        .ok_or("second stream ended before its item")?;
     let second_kind = match item.value {
         SessionEvent::Unknown { kind, .. } => kind,
         _ => return Err("second stream item was not the public Unknown variant".into()),
@@ -505,7 +579,10 @@ fn live_setup(
     let session = client.current_session();
     let pinged = session.ping()?.alive;
     let stable = create_empty_workspace(&session, name, format!("{key_prefix}-stable-create"))?;
-    let stable_id = stable.id().ok_or("created stable workspace lacks an exact ID")?.clone();
+    let stable_id = stable
+        .id()
+        .ok_or("created stable workspace lacks an exact ID")?
+        .clone();
     let stable_renamed_name = format!("{name}-renamed");
     let renamed = stable.rename_with(
         stable_renamed_name.clone(),
@@ -520,38 +597,46 @@ fn live_setup(
             &duplicate_name,
             format!("{key_prefix}-duplicate-{suffix}"),
         )?;
-        duplicate_ids
-            .push(workspace.id().ok_or("created duplicate workspace lacks an exact ID")?.clone());
+        duplicate_ids.push(
+            workspace
+                .id()
+                .ok_or("created duplicate workspace lacks an exact ID")?
+                .clone(),
+        );
     }
 
-    let (ambiguity_code, ambiguity_candidates) =
-        match session.workspace(Selector::name(duplicate_name.clone())).rename_with(
+    let (ambiguity_code, ambiguity_candidates) = match session
+        .workspace(Selector::name(duplicate_name.clone()))
+        .rename_with(
             format!("{name}-must-not-apply"),
             MutationOptions::new(format!("{key_prefix}-ambiguous-rename"))?,
         ) {
-            Err(Error::Protocol { code, details, .. }) => {
-                let candidates = details
-                    .get("candidates")
-                    .and_then(Value::as_array)
-                    .ok_or("selector ambiguity omitted candidates")?
-                    .iter()
-                    .map(|candidate| {
-                        candidate
-                            .as_str()
-                            .map(str::to_string)
-                            .ok_or("selector ambiguity candidate is not a string")
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                (code, candidates)
-            }
-            Err(error) => return Err(error.into()),
-            Ok(_) => return Err("duplicate workspace selector unexpectedly mutated".into()),
-        };
+        Err(Error::Protocol { code, details, .. }) => {
+            let candidates = details
+                .get("candidates")
+                .and_then(Value::as_array)
+                .ok_or("selector ambiguity omitted candidates")?
+                .iter()
+                .map(|candidate| {
+                    candidate
+                        .as_str()
+                        .map(str::to_string)
+                        .ok_or("selector ambiguity candidate is not a string")
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            (code, candidates)
+        }
+        Err(error) => return Err(error.into()),
+        Ok(_) => return Err("duplicate workspace selector unexpectedly mutated".into()),
+    };
     let expected_candidates = duplicate_ids
         .iter()
         .map(|identifier| identifier.as_str().to_string())
         .collect::<BTreeSet<_>>();
-    let observed_candidates = ambiguity_candidates.iter().cloned().collect::<BTreeSet<_>>();
+    let observed_candidates = ambiguity_candidates
+        .iter()
+        .cloned()
+        .collect::<BTreeSet<_>>();
     let preserved_candidates = ambiguity_candidates.len() == duplicate_ids.len()
         && observed_candidates == expected_candidates;
 
@@ -559,7 +644,9 @@ fn live_setup(
     let no_mutation = duplicate_ids
         .iter()
         .all(|identifier| rows.get(identifier.as_str()) == Some(&duplicate_name))
-        && !rows.values().any(|value| value == &format!("{name}-must-not-apply"));
+        && !rows
+            .values()
+            .any(|value| value == &format!("{name}-must-not-apply"));
     Ok(json!({
         "pinged": pinged,
         "stable_id": stable_id.as_str(),
@@ -577,38 +664,61 @@ fn live_creation_exit(
 ) -> Result<Value, Box<dyn std::error::Error>> {
     let session = client.current_session();
     let stable_id = WorkspaceId::parse(
-        request.expected_stable_id.as_deref().ok_or("expected_stable_id is required")?.to_string(),
+        request
+            .expected_stable_id
+            .as_deref()
+            .ok_or("expected_stable_id is required")?
+            .to_string(),
     )?;
-    let key_prefix = request.key_prefix.as_deref().ok_or("key_prefix is required")?;
-    let exit_shell = request.exit_shell.as_deref().ok_or("exit_shell is required")?;
+    let key_prefix = request
+        .key_prefix
+        .as_deref()
+        .ok_or("key_prefix is required")?;
+    let exit_shell = request
+        .exit_shell
+        .as_deref()
+        .ok_or("exit_shell is required")?;
     let workspace = session.workspace(stable_id);
 
     let screen_created = workspace.create_screen_with(
         CreateScreenOptions::default(),
         MutationOptions::new(format!("{key_prefix}-runtime-screen"))?,
     )?;
-    let screen_id =
-        screen_created.value.screen_id().cloned().ok_or("screen.create omitted screen_id")?;
-    let pane_id = screen_created.value.pane_id().cloned().ok_or("screen.create omitted pane_id")?;
+    let screen_id = screen_created
+        .value
+        .screen_id()
+        .cloned()
+        .ok_or("screen.create omitted screen_id")?;
+    let pane_id = screen_created
+        .value
+        .pane_id()
+        .cloned()
+        .ok_or("screen.create omitted pane_id")?;
     let pane = workspace.screen(screen_id).pane(pane_id);
 
     let correlation_key = format!("{key_prefix}-terminal-correlation");
     let run_options = RunOptions::command(RunCommand::shell(exit_shell)?)
         .correlation_key(correlation_key.clone())?;
-    let run_result =
-        pane.run_with(run_options, MutationOptions::new(format!("{key_prefix}-terminal-run"))?)?;
+    let run_result = pane.run_with(
+        run_options,
+        MutationOptions::new(format!("{key_prefix}-terminal-run"))?,
+    )?;
     let created_path = run_result.value.clone();
     let terminal = run_result.resource;
 
     let pending_timeout = parse_decimal(
-        request.pending_timeout_ms.as_deref().ok_or("pending_timeout_ms is required")?,
+        request
+            .pending_timeout_ms
+            .as_deref()
+            .ok_or("pending_timeout_ms is required")?,
         "pending_timeout_ms",
     )?;
     let (pending_terminal_id, pending_lifecycle) =
         match terminal.wait_exit(Some(pending_timeout))? {
-            TerminalWaitExitResult::Pending(value) => {
-                (value.terminal_id.as_str().to_string(), pending_lifecycle_name(value.lifecycle))
-            }
+            TerminalWaitExitResult::Pending(value) => (
+                value.terminal_id.as_str().to_string(),
+                pending_lifecycle_name(value.lifecycle),
+            ),
             TerminalWaitExitResult::Exited(_) => {
                 return Err("terminal exited before the pending observation".into());
             }
@@ -618,13 +728,20 @@ fn live_creation_exit(
     if resolution.created_path.as_ref() != Some(&created_path) {
         return Err("creation resolution returned a different terminal path".into());
     }
-    let creation_generation =
-        resolution.generation.as_deref().ok_or("created resolution omitted generation")?;
-    let creation_revision =
-        resolution.revision.ok_or("created resolution omitted revision")?.to_string();
+    let creation_generation = resolution
+        .generation
+        .as_deref()
+        .ok_or("created resolution omitted generation")?;
+    let creation_revision = resolution
+        .revision
+        .ok_or("created resolution omitted revision")?
+        .to_string();
 
     let exit_timeout = parse_decimal(
-        request.exit_timeout_ms.as_deref().ok_or("exit_timeout_ms is required")?,
+        request
+            .exit_timeout_ms
+            .as_deref()
+            .ok_or("exit_timeout_ms is required")?,
         "exit_timeout_ms",
     )?;
     let exited = match terminal.wait_exit(Some(exit_timeout))? {
@@ -673,11 +790,15 @@ fn live_exit_restart(
         .as_deref()
         .ok_or("expected_correlation_key is required")?;
     let resolution = session.creation().resolve(correlation_key.to_string())?;
-    let created_path =
-        resolution.created_path.as_ref().ok_or("created resolution omitted created_path")?;
+    let created_path = resolution
+        .created_path
+        .as_ref()
+        .ok_or("created resolution omitted created_path")?;
     let normalized_path = created_path_value(created_path);
-    let expected_path =
-        request.expected_created_path.as_ref().ok_or("expected_created_path is required")?;
+    let expected_path = request
+        .expected_created_path
+        .as_ref()
+        .ok_or("expected_created_path is required")?;
     if &normalized_path != expected_path {
         return Err("durable creation path differs from the first process".into());
     }
@@ -686,7 +807,10 @@ fn live_exit_restart(
         .and_then(Value::as_str)
         .ok_or("expected_created_path.terminal_id must be a string")?;
     let timeout_ms = parse_decimal(
-        request.exit_timeout_ms.as_deref().ok_or("exit_timeout_ms is required")?,
+        request
+            .exit_timeout_ms
+            .as_deref()
+            .ok_or("exit_timeout_ms is required")?,
         "exit_timeout_ms",
     )?;
     let exited = match session
@@ -707,9 +831,13 @@ fn live_exit_restart(
             return Err("durable terminal outcome was not an exit code".into());
         }
     };
-    let generation =
-        resolution.generation.as_deref().ok_or("created resolution omitted generation")?;
-    let revision = resolution.revision.ok_or("created resolution omitted revision")?;
+    let generation = resolution
+        .generation
+        .as_deref()
+        .ok_or("created resolution omitted generation")?;
+    let revision = resolution
+        .revision
+        .ok_or("created resolution omitted revision")?;
 
     Ok(json!({
         "correlation_key": resolution.correlation_key,
@@ -746,8 +874,12 @@ fn live_restart(
         .collect::<cmux_sdk::Result<Vec<_>>>()?;
     let session = client.current_session();
     let rows = workspace_rows(&session)?;
-    let expected_ids = std::iter::once(&stable_id).chain(duplicate_ids.iter()).collect::<Vec<_>>();
-    let same_ids = expected_ids.iter().all(|identifier| rows.contains_key(identifier.as_str()));
+    let expected_ids = std::iter::once(&stable_id)
+        .chain(duplicate_ids.iter())
+        .collect::<Vec<_>>();
+    let same_ids = expected_ids
+        .iter()
+        .all(|identifier| rows.contains_key(identifier.as_str()));
     let stable_name_preserved = rows.get(stable_id.as_str()) == Some(&format!("{name}-renamed"));
     let duplicate_name = format!("{name}-duplicate");
     let duplicates_preserved = duplicate_ids
@@ -760,11 +892,14 @@ fn live_restart(
     for (suffix, identifier) in ["a", "b"].iter().zip(duplicate_ids.iter()) {
         session
             .workspace(identifier.clone())
-            .close_with(MutationOptions::new(format!("{key_prefix}-close-{suffix}"))?)?;
+            .close_with(MutationOptions::new(format!(
+                "{key_prefix}-close-{suffix}"
+            ))?)?;
     }
     let remaining = workspace_rows(&session)?;
-    let disappeared =
-        expected_ids.iter().all(|identifier| !remaining.contains_key(identifier.as_str()));
+    let disappeared = expected_ids
+        .iter()
+        .all(|identifier| !remaining.contains_key(identifier.as_str()));
     Ok(json!({
         "same_ids": same_ids,
         "stable_name_preserved": stable_name_preserved,
