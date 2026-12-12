@@ -376,5 +376,80 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(self.range_verdict([(VIEW, before, after)])["verdict"], "rebuild")
 
 
+class PartialCloneTests(unittest.TestCase):
+    """The hot-verify plan job checks out with --filter=blob:none. classify_range's caller grep must not read
+    every Swift blob with a lazy fetch each: cmux#77485's plan ran out its 600 s that way (run 48878995249)."""
+
+    def partial_clone(self, root, swift_files=30):
+        src, dst = Path(root, "src"), Path(root, "dst")
+        src.mkdir()
+
+        def git(cwd, *args):
+            return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True).stdout
+        git(src, "init", "-q")
+        git(src, "config", "user.email", "t@example.com")
+        git(src, "config", "user.name", "t")
+        git(src, "config", "uploadpack.allowFilter", "true")
+        git(src, "config", "uploadpack.allowAnySHA1InWant", "true")
+        for i in range(swift_files):
+            Path(src, f"Sources/F{i}.swift").parent.mkdir(parents=True, exist_ok=True)
+            Path(src, f"Sources/F{i}.swift").write_text(f"struct F{i} {{ var n: Int {{ Rules.row({i}) }} }}\n")
+        Path(src, "README.md").write_text("not swift\n")
+        git(src, "add", "-A")
+        git(src, "commit", "-qm", "base")
+        subprocess.run(["git", "clone", "-q", "--filter=blob:none", "--no-checkout", src.as_uri(), str(dst)],
+                       check=True, capture_output=True)
+        return dst
+
+    def missing(self, repo):
+        out = subprocess.run(["git", "-C", str(repo), "rev-list", "--objects", "--no-walk", "--missing=print", "HEAD"],
+                             check=True, capture_output=True, text=True).stdout
+        return {line[1:] for line in out.splitlines() if line.startswith("?")}
+
+    def test_one_fetch_hydrates_every_swift_blob_the_grep_reads(self):
+        with tempfile.TemporaryDirectory() as root:
+            repo = self.partial_clone(root)
+            self.assertEqual(len(self.missing(repo)), 31)
+            with mock.patch.object(live_apply.subprocess, "run", wraps=subprocess.run) as run:
+                self.assertEqual(live_apply.prefetch_swift_blobs(str(repo), "HEAD"), 30)
+            fetches = [c.args[0] for c in run.call_args_list if "fetch" in c.args[0]]
+            self.assertEqual(len(fetches), 1)
+            self.assertEqual(len(self.missing(repo)), 1)  # README.md: only what the grep reads
+            # The grep now completes with lazy fetching turned off: no blob is fetched one at a time.
+            grep = subprocess.run(["git", "-C", str(repo), "grep", "-z", "-o", "-w", "-F", "-e", "Rules", "HEAD",
+                                   "--", "*.swift"], capture_output=True, text=True,
+                                  env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})
+            self.assertEqual(grep.returncode, 0, grep.stderr)
+            self.assertEqual(len(grep.stdout.splitlines()), 30)
+
+    def test_a_full_clone_fetches_nothing(self):
+        with tempfile.TemporaryDirectory() as root:
+            src = self.partial_clone(root).parent / "src"
+            with mock.patch.object(live_apply.subprocess, "run", wraps=subprocess.run) as run:
+                self.assertEqual(live_apply.prefetch_swift_blobs(str(src), "HEAD"), 0)
+            self.assertFalse(any("fetch" in c.args[0] for c in run.call_args_list))
+
+    def test_classify_range_prefetches_before_its_caller_grep(self):
+        with tempfile.TemporaryDirectory() as root:
+            repo = self.partial_clone(root)
+            src = repo.parent / "src"
+            before = "enum Rules {\n    static func row(_ a: Int) -> Int { a }\n}\n"
+            after = "enum Rules {\n    static func row(_ a: Int, b: Int = 0) -> Int { a + b }\n}\n"
+            Path(src, VIEW).parent.mkdir(parents=True, exist_ok=True)
+            Path(src, VIEW).write_text(before)
+            subprocess.run(["git", "-C", str(src), "add", "-A"], check=True)
+            subprocess.run(["git", "-C", str(src), "commit", "-qm", "rules"], check=True)
+            Path(src, VIEW).write_text(after)
+            subprocess.run(["git", "-C", str(src), "commit", "-qam", "change"], check=True)
+            subprocess.run(["git", "-C", str(repo), "fetch", "-q", "origin"], check=True, capture_output=True)
+            with mock.patch.object(live_apply.subprocess, "run", wraps=subprocess.run) as run:
+                result = live_apply.classify_range(str(repo), "origin/HEAD~1", "origin/HEAD")
+            calls = [c.args[0] for c in run.call_args_list]
+            fetch = next(i for i, c in enumerate(calls) if "fetch" in c)
+            grep = next(i for i, c in enumerate(calls) if "grep" in c)
+            self.assertLess(fetch, grep)
+            self.assertEqual(result["verdict"], "rebuild")  # 30 unchanged callers still call the old symbol
+
+
 if __name__ == "__main__":
     unittest.main()
