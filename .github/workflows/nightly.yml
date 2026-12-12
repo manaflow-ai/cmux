@@ -6415,6 +6415,7 @@ jobs:
             scripts/ci/nightly-steps/publish-lease.sh
             scripts/ci/nightly-next-guard.py
             scripts/ci/r2_cas.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/upload-r2-object.py
             scripts/ci/signing-runner-claim.sh
             scripts/ci/lib/signing-runtime-guard.sh
@@ -6534,6 +6535,7 @@ jobs:
             scripts/ci/publish-release-assets.py
             scripts/ci/gh_budget_wait.sh
             scripts/ci/publish-nightly-next-r2.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/nightly_next_delta_check.py
             scripts/ci/deadline_http.py
             scripts/ci/upload-r2-object.py
@@ -8920,6 +8922,7 @@ jobs:
             scripts/ci/nightly-steps/publish-lease.sh
             scripts/ci/nightly-next-guard.py
             scripts/ci/r2_cas.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/upload-r2-object.py
             scripts/ci/signing-runner-claim.sh
             scripts/ci/download-run-artifact.py
@@ -8940,6 +8943,7 @@ jobs:
             scripts/ci/nightly-steps/publish-lease.sh
             scripts/ci/nightly-next-guard.py
             scripts/ci/r2_cas.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/upload-r2-object.py
             scripts/ci/signing-runner-claim.sh
             scripts/ci/download-run-artifact.py

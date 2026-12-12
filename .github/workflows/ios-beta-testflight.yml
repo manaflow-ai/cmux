@@ -120,6 +120,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
             /.gitmodules
@@ -295,6 +296,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
             /.gitmodules
@@ -622,6 +624,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
             /.gitmodules
@@ -789,6 +792,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
             /.gitmodules
@@ -1085,6 +1089,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/ci_process_tree.py
             /scripts/ci/gh_http.py
             /scripts/ci/deadline_http.py
             /.gitmodules
