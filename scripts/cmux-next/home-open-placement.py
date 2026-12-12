@@ -112,7 +112,11 @@ def messages(conversation, count):
 def rows(reply, message_ids):
     """The drawn bubble rows: {message id: bottom edge of its last bubble, window points from the bottom}."""
     out = {}
+    bottom = max(0, reply["hostY"])
+    top = reply["windowHeight"]
     for row in reply.get("rows") or []:
+        if row["y"] >= top or row["y"] + row["height"] <= bottom:
+            continue
         prefix, separator, _ = row.get("key", "").rpartition(":")
         if separator and prefix.startswith("part:"):
             message = prefix[len("part:"):]
@@ -216,8 +220,9 @@ try:
         print("automation socket has no windows", flush=True)
         sys.exit(2)
     run("home.show")
-    ready = poll(lambda: dock().get("mode") == "messages" and dock().get("messages_visible"), 60)
-    require("the docked Home Messages view is visible", ready, dock() if not ready else {})
+    ready = poll(lambda: (state := dock()).get("mode") == "messages" and
+                 state.get("messages_visible") and state.get("channels_enabled"), 60)
+    require("the docked Home Messages view is visible and Channels is enabled", ready, dock() if not ready else {})
     owner_ready = poll(lambda: "conversations" in api(call="inbox"), 180)
     require("the local owner answers inbox", owner_ready, api(call="inbox") if not owner_ready else {})
     stamp = str(int(time.time()))
