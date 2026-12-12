@@ -745,9 +745,30 @@ class DownloadStallRetryTests(unittest.TestCase):
                     self.assertIsInstance(first.get("timeout-minutes"), int)
                     self.assertIs(first.get("continue-on-error"), True)
                     self.assertIsNotNone(retry, "no try 2")
-                    gate = f"steps.{first['id']}.outcome == 'failure'"
-                    # A step skipped for the darwin-only variant (RFD 0275) gates its retry the same way.
-                    self.assertEqual(retry["if"], f"{first['if']} && {gate}" if first.get("if") else gate)
+                    # The Unix RC reuse pass has already verified these binaries.
+                    # Keep both attempts on the same eligibility condition, and
+                    # require the explicit reuse guard wherever the workflow
+                    # declares the RC build-mode output.
+                    eligibility = (
+                        "env.CMUX_TUI_PUBLISH_PASS != 'unix' || "
+                        "needs.tree-preflight.outputs.rc_build_mode != 'reuse-universal'"
+                        if job == "publish" and "rc_build_mode" in
+                        jobs.get("tree-preflight", {}).get("outputs", {})
+                        else None
+                    )
+                    # A Linux download is skipped for the darwin-only variant (RFD 0275): its retry gates the same way.
+                    darwin_only = ("needs.tree-preflight.outputs.variant != 'darwin-only'"
+                                   if job == "publish-tree" and "Linux" in name else None)
+                    self.assertEqual(first.get("if"), eligibility or darwin_only)
+                    failure = f"steps.{first['id']}.outcome == 'failure'"
+                    if eligibility:
+                        expected_retry = f"({eligibility}) && {failure}"
+                    elif darwin_only:
+                        expected_retry = f"{darwin_only} && {failure}"
+                    else:
+                        expected_retry = failure
+                    self.assertEqual(retry["if"], expected_retry)
+                    self.assertEqual(retry["uses"], first["uses"])
                     self.assertEqual(retry["with"], first["with"])
                     self.assertIsInstance(retry.get("timeout-minutes"), int)
                     self.assertNotIn("continue-on-error", retry, "a second stall fails the job")
