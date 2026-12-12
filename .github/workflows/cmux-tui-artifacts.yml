@@ -2880,10 +2880,16 @@ jobs:
         if: steps.current.outputs.stale != 'true' && steps.marked.outputs.marked != 'true'
         continue-on-error: true
         timeout-minutes: 4
+        # The need is declared to the host's disk guard (scripts/ci/pool-disk-need.sh writes ~/.cmux-job-disk-need),
+        # not only cleaned for: a bare 24 GiB hook call left the guard charging this job 17 GiB, so it kept admitting
+        # jobs on the sibling runners of a shared host while this build grew. Run 48350586001 (job 148470070119,
+        # a shared pool host, 2026-12-08) passed its floor at 60 GiB free and died "No space left on device" in rustc;
+        # the acpmux channel then had no daemon-tests marker for a day. Declared, the guard drains sibling runners
+        # (disk-hold, cmux-drain.sh) before the disk runs out. Detector: tests/test_ci_daemon_tests_disk_need.py.
+        env:
+          CMUX_DISK_PATH: ${{ github.workspace }}
         run: |
-          if [ -x /opt/cmux-disk-floor.sh ]; then
-            CMUX_DISK_JOB_BYTES=$((24 << 30)) /opt/cmux-disk-floor.sh started || true
-          fi
+          bash scripts/ci/pool-disk-need.sh 45
           df -h "$GITHUB_WORKSPACE" || true
 
       # A disk floor before any cache lands: a reused pool workspace ran out of disk 14 min into
