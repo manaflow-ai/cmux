@@ -825,6 +825,7 @@ jobs:
         run: |
           bash tests/test_ci_fleet_compilation_cache.sh
           python3 tests/test_ci_fleet_compilation_cache.py
+          python3 tests/test_ci_compile_output_cache.py
 
       - name: Validate the VM runner guest Bun cache marker check
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -3423,6 +3424,10 @@ jobs:
       - name: Validate no nightly job can be routed to Blacksmith
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_nightly_never_blacksmith.py
+
+      - name: Validate light nightly gates stay off cmux-need-xl
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_nightly_light_jobs_not_xl.py
 
       # .github/nightly-step-coverage.json: every step only the nightly runs
       # names its pull-request dry run here or elsewhere, or a reviewed reason.
