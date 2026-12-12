@@ -53,7 +53,7 @@ import {
   writePersistedDraft,
 } from "../composerDraft";
 import { paneContext } from "../paneContext";
-import { followHarnessChanges, type HarnessCatalogSource, type useHarnessCatalog } from "../catalog";
+import { followHarnessChanges, rereadHarnesses, type HarnessCatalogSource, type useHarnessCatalog } from "../catalog";
 import { reloadModelCatalog } from "../modelCatalogHost";
 import { type HarnessSwitch, lastOfferedModel, type SwitchPort, type SwitchView } from "../harnessSwitch";
 import { harnessAccess } from "../harnessAccess";
@@ -62,6 +62,7 @@ import { modeBucket } from "./modeBucket";
 import type { NewChatPrewarm } from "../newChatPrewarm";
 import { harnessProfiles } from "../harnessProfiles";
 import { setStartModeSource } from "../startMode";
+import { openCodePolicy } from "../openCodePolicy";
 import { setAttachmentView } from "../composerSettings";
 import { setStartRecoveryPreview } from "../startRecoveryPreview";
 import { setPromptSurfaces } from "../surfaces/promptSurface";
@@ -185,7 +186,8 @@ import {
   pageClientLink,
   paneSends,
 } from "../sendWhenReady";
-import { paneReveal } from "../subagents/subagentPanes";
+import { pinAgentTone } from "../subagents/agentTones";
+import { paneReveal, revealedSubagent } from "../subagents/subagentPanes";
 import { newChatFolder } from "../startFolderModel";
 import { dismissPlanScopeDrift, keepPlanScopeArea } from "../planScopeDriftStore";
 import { setPaneNotices } from "../paneNoticeStore";
@@ -869,7 +871,9 @@ export function paneSnapshotEffect({
     applyLinkPlacesChanged(places) {
       updateLinkPlaces(places);
     },
-    revealTurn(turnId) {
+    revealTurn(turnId, subagentTone) {
+      const agent = revealedSubagent(turnId);
+      if (agent !== undefined && typeof subagentTone === "number") pinAgentTone(agent, subagentTone);
       revealRef.current(turnId);
     },
     togglePlace() {
@@ -1281,6 +1285,8 @@ export function paneSnapshotEffect({
         revealTurn?: unknown;
         /// The subagent this tab's last page showed (AgentPaneShownSubagent.swift), for a fresh page.
         subagentPane?: unknown;
+        /// The parent chat's identity tone for the opened subagent (`agentTones.ts`), pinned before render.
+        subagentTone?: unknown;
         wake?: unknown;
         /// Where the reader left the chat in this tab (AgentPaneHandshake `place`): read with no
         /// host round trip (scrollAnchorHost.ts `openingAnchor`).
@@ -1333,7 +1339,11 @@ export function paneSnapshotEffect({
             }
           : undefined,
       );
-      if (subagentReveal !== undefined) revealRef.current(subagentReveal);
+      if (subagentReveal !== undefined) {
+        const agent = revealedSubagent(subagentReveal);
+        if (agent !== undefined && typeof host.subagentTone === "number") pinAgentTone(agent, host.subagentTone);
+        revealRef.current(subagentReveal);
+      }
       acpmuxPerf.markAgent("handshakeReady");
       acpmuxPerf.markLaunch("handshakeReady");
       if (typeof host.autoCloudStartKey === "string") setAutoCloudStartKey(host.autoCloudStartKey);
@@ -2273,6 +2283,13 @@ export function paneSnapshotEffect({
           if (!configurationSessionMatches(expectedSessionId, sessionId))
             // l10n-allow: refusal for the host action's caller, which drops a stale pick; never shown.
             throw new Error("the agent chat session changed");
+          // Chat permissions never follow a pending model switch or a future chat.
+          if (openCodePolicy(String(modeId))) {
+            if (!sessionId || expectedSessionId !== sessionId || !snapshotRef.current?.summary?.openCodeAccess)
+              // l10n-allow: discarded stale composer gesture, as above.
+              throw new Error("the agent chat session changed");
+            return setMode(String(modeId));
+          }
           if (harnessSwitch.pickMode(String(modeId))) return;
           // A Cloud or other remote chat starts with its first send: an earlier pick is held, its
           // gesture taken now, and the send's new session takes it first.
@@ -2532,9 +2549,7 @@ export function paneSnapshotEffect({
             await client.refreshModels();
           } finally {
             // A refused or failed probe still re-reads what acpmux has.
-            await queryClient.invalidateQueries({
-              queryKey: ["acpmux", "harnesses"],
-            });
+            await rereadHarnesses(queryClient);
           }
         },
         // Enables a folder profile, then starts the chat on it. The request goes out before any
@@ -2545,9 +2560,7 @@ export function paneSnapshotEffect({
           client.harnessEnable(String(folder), String(id)).then(
             async (result) => {
               setBlockedHarness(undefined);
-              await queryClient.invalidateQueries({
-                queryKey: ["acpmux", "harnesses"],
-              });
+              await rereadHarnesses(queryClient);
               void harnessSwitch.switchTo(String(id));
               return result;
             },
@@ -3301,9 +3314,7 @@ export function paneSnapshotEffect({
         opened: (sessionId) => {
           void persistSession(sessionId);
           // The harness has started and probed its models: refresh the picker's catalog.
-          void queryClient.invalidateQueries({
-            queryKey: ["acpmux", "harnesses"],
-          });
+          void rereadHarnesses(queryClient);
         },
         notice: (text) => client.notice(text),
         // A held pick spends its gesture now (pane-native transport); the ticket goes with the pick's

@@ -72,7 +72,8 @@ DEPENDENCY_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 # A source's include of a file by a literal path: include_str!/include_bytes! relative to the source, or
 # concat!(env!("CARGO_MANIFEST_DIR"), "/...") relative to the crate.
 INCLUDE = re.compile(r'include_(?:str|bytes)!\(\s*"([^"]+)"')
-MANIFEST_DIR = re.compile(r'CARGO_MANIFEST_DIR"\)\s*,\s*"([^"]+)"')
+# or crate::manifest_path("/...") (acpmux, cmux#78789): the same path, no checkout baked into the binary.
+MANIFEST_DIR = re.compile(r'(?:CARGO_MANIFEST_DIR"\)\s*,\s*|\bmanifest_path\(\s*)"([^"]+)"')
 
 
 def _path_deps(manifest: dict, base: str) -> list[str]:
