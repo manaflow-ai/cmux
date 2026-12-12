@@ -496,6 +496,10 @@
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
     },
+    "ios-streamed-validate.yml#validate": {
+      "class": "apple-ios",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
     "iroh-release-gate.yml#tailscale-version-skew": {
       "class": "macos-runtime-tests",
       "picker_followup": "CI v2 R2 (#75163): asks for cmux-mac and the controller's GrantMac picks the Mac; the e2e_runner_pool.py picker is deleted."

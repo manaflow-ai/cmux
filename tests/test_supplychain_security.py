@@ -54,6 +54,12 @@ def test_secret_dispatch_jobs_use_branch_restricted_environments_and_ephemeral_r
             "ghostty-release",
             "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_15 }}",
         ),
+        (
+            "ios-streamed-validate.yml",
+            "validate",
+            "ios-streamed-validation",
+            "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}",
+        ),
     )
     for name, job_name, environment, runner in cases:
         job = workflow(name)["jobs"][job_name]
