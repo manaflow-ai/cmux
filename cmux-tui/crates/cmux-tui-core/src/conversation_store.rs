@@ -25,6 +25,8 @@ use sha2::{Digest, Sha256};
 
 #[path = "conversation_home_window.rs"]
 pub(crate) mod home_window;
+#[path = "conversation_image_size.rs"]
+pub(crate) mod image_size;
 #[path = "conversation_import.rs"]
 mod import;
 #[path = "conversation_inbox.rs"]
@@ -462,6 +464,9 @@ impl ConversationStore {
         // A person's send past the text limit goes as a file (conversation_spill).
         let spilled = self.spill_oversized_send(conversation, actor, op)?;
         let op = spilled.as_ref().unwrap_or(op);
+        // An image part that names no size gets the image's own (conversation_image_size).
+        let sized = self.sized_image_parts(op);
+        let op = sized.as_ref().unwrap_or(op);
         let transaction =
             self.connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let outcome = apply_op_in(&transaction, conversation, idempotency_key, actor, op)?;
@@ -1032,3 +1037,7 @@ pub(crate) struct ConversationHost {
 #[cfg(test)]
 #[path = "conversation_spill_tests.rs"]
 mod spill_tests;
+
+#[cfg(test)]
+#[path = "conversation_image_size_tests.rs"]
+mod image_size_tests;
