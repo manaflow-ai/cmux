@@ -2345,7 +2345,7 @@ function foldedRunSteps(
         const edits = group.type === "group" && group.kind === "edits";
         const open =
           key !== undefined &&
-          disclosureOpen(sessionId, key, !edits && !start.groupsClosed, {
+          disclosureOpen(sessionId, key, group.type === "sendGroup" ? false : !edits && !start.groupsClosed, {
             inherits: edits ? undefined : [runKey],
             closedBy: edits ? undefined : [runKey],
             members: callDisclosureKeys("items" in group ? group.items : [group.item]),
@@ -2525,9 +2525,20 @@ function foldedGroupHeight(
       messageRowHeight(group.send.state !== "failed" && Boolean(group.send.text?.trim() || group.send.file)) +
       openSendBody(group.item.tool!, width, sessionId, [group.send])
     );
-  // A group of sends starts closed: a message row naming the recipients
-  // (SentMessageLine.tsx `SentMessageGroup`, MessageGroupHead.tsx).
-  if (group.type === "sendGroup") return messageRowHeight(true);
+  // A group of sends starts with its summary row (SentMessageLine.tsx `SentMessageGroup`) and
+  // opens to the same individual message rows that its children render.
+  if (group.type === "sendGroup") {
+    let height = messageRowHeight(true);
+    if (closed) return height;
+    for (const entry of group.entries) {
+      height +=
+        entry.type === "send"
+          ? messageRowHeight(entry.send.state !== "failed" && Boolean(entry.send.text?.trim() || entry.send.file)) +
+            openSendBody(entry.item.tool!, width, sessionId, [entry.send])
+          : activityStepHeight(entry.item, width, { sessionId });
+    }
+    return height;
+  }
   if (group.type === "group") return toolRowHeight();
   // `.cv-tool-group` lists its calls flush too.
   const items = "items" in group ? group.items : [group.item];

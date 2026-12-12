@@ -2,7 +2,8 @@
 // under one line ("Ran 3 commands", "Read 4 files", "Edited App.tsx +12 -3"), messages to
 // other agents (an `acpmux send` among them) and calls to the cmux-subsessions tools as cards,
 // and everything else as its own row.
-import { pathKey, type AcpmuxActivity, type AcpmuxRow } from "../model";
+import type { AcpmuxActivity, AcpmuxRow } from "../model";
+import { pathKey } from "../toolPaths";
 import type { Translate } from "../i18n";
 import { editedPaths, isBareShellName } from "../toolPaths";
 import { toolKind } from "../toolNames";
