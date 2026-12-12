@@ -744,9 +744,11 @@ impl Engine {
                 let apps = self.desktop.list_apps().map_err(|e| ToolOutput::desktop(&e))?;
                 let apps: Vec<Value> = apps
                     .into_iter()
-                    .filter(|a| ctx.scope.as_ref().is_none_or(|scope| {
-                        a.id.eq_ignore_ascii_case(&scope.app_id)
-                    }))
+                    .filter(|a| {
+                        ctx.scope
+                            .as_ref()
+                            .is_none_or(|scope| a.id.eq_ignore_ascii_case(&scope.app_id))
+                    })
                     .map(|a| {
                         let t = TargetApp { id: a.id.clone(), name: a.name.clone() };
                         let mut v = serde_json::to_value(&a).unwrap_or(Value::Null);
@@ -1046,12 +1048,7 @@ impl Engine {
         }))
     }
 
-    fn enforce_scope(
-        &self,
-        ctx: &CallContext,
-        name: &str,
-        args: &Value,
-    ) -> Result<(), ToolOutput> {
+    fn enforce_scope(&self, ctx: &CallContext, name: &str, args: &Value) -> Result<(), ToolOutput> {
         let Some(scope) = ctx.scope.as_ref() else { return Ok(()) };
         let window = self
             .desktop
@@ -1066,15 +1063,13 @@ impl Engine {
         if !window.app_id.eq_ignore_ascii_case(&scope.app_id) {
             return Err(ToolOutput::error(
                 "target_not_found",
-                format!(
-                    "scoped window {:?} now belongs to another app",
-                    scope.window_id
-                ),
+                format!("scoped window {:?} now belongs to another app", scope.window_id),
             ));
         }
         if matches!(name, "status" | "list_apps" | "list_windows" | "list_machines" | "batch") {
             if name == "list_windows"
-                && args_str(args, "app_id").is_some_and(|app| !app.eq_ignore_ascii_case(&scope.app_id))
+                && args_str(args, "app_id")
+                    .is_some_and(|app| !app.eq_ignore_ascii_case(&scope.app_id))
             {
                 return Err(ToolOutput::error(
                     "target_not_found",

@@ -475,9 +475,9 @@ pub fn context(request: &Value) -> Result<CallContext, String> {
         origin,
         tag: text("tag").map(str::to_string),
         scope: match request.get("scope") {
-            Some(scope) if !scope.is_null() => Some(
-                serde_json::from_value(scope.clone()).map_err(|e| format!("bad scope: {e}"))?,
-            ),
+            Some(scope) if !scope.is_null() => {
+                Some(serde_json::from_value(scope.clone()).map_err(|e| format!("bad scope: {e}"))?)
+            }
             _ => None,
         },
     })

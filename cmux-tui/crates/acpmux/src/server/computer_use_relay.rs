@@ -168,12 +168,10 @@ pub(super) fn parse(params: &Value) -> Result<CallParams, RpcError> {
             let field = |key: &str| {
                 map.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
             };
-            let app_id = field("app_id").ok_or_else(|| {
-                refused("invalid_arguments", "scope.app_id is required")
-            })?;
-            let window_id = field("window_id").ok_or_else(|| {
-                refused("invalid_arguments", "scope.window_id is required")
-            })?;
+            let app_id = field("app_id")
+                .ok_or_else(|| refused("invalid_arguments", "scope.app_id is required"))?;
+            let window_id = field("window_id")
+                .ok_or_else(|| refused("invalid_arguments", "scope.window_id is required"))?;
             if app_id.len() > 256
                 || window_id.len() > 256
                 || app_id.chars().any(char::is_control)

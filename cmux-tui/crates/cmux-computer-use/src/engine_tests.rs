@@ -81,10 +81,7 @@ fn a_scoped_call_cannot_discover_or_drive_outside_its_window() {
     let d = Arc::new(FakeDesktop::standard());
     let e = engine(d.clone(), PolicyConfig::default());
     let scoped = CallContext {
-        scope: Some(TargetScope {
-            app_id: "com.apple.Safari".into(),
-            window_id: "1".into(),
-        }),
+        scope: Some(TargetScope { app_id: "com.apple.Safari".into(), window_id: "1".into() }),
         ..ctx(None)
     };
 

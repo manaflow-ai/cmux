@@ -757,7 +757,7 @@ impl<D: Daemon> Caller<D> {
                     return Outcome::Failed {
                         code: "invalid_arguments".into(),
                         message: "scope must contain app_id and window_id".into(),
-                    }
+                    };
                 }
             },
         };
