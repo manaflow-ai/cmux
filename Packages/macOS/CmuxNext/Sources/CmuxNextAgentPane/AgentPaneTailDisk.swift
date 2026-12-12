@@ -90,55 +90,51 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
     /// there is none, or the file is over the bound or is no tail.
     public func read(_ sessionId: String) async -> JSONValue? {
         let file = url(for: sessionId)
-        let limit = limitBytes
-        let accepts = accepts
         writer.flushNow()
-        return await withCheckedContinuation { (done: CheckedContinuation<JSONValue?, Never>) in
+        return await loadOnQueue(file, onQueued: readQueued)?.tail
+    }
+
+    private func loadOnQueue(_ file: URL, onQueued: (@Sendable () -> Void)? = nil) async -> (tail: JSONValue, bytes: Int)? {
+        let limit = limitBytes, accepts = accepts
+        return await withCheckedContinuation { done in
             queue.async {
                 done.resume(returning: Self.load(file, limit: limit, accepts: accepts))
             }
-            readQueued()
+            onQueued?()
         }
     }
 
-    /// Loads up to `limit` newest valid tails from disk (bounded by `maxTotalBytes` combined) off
-    /// the main thread, oldest first so the caller can insert them in recency order.
+    /// Loads up to `limit` newest valid tails from disk (bounded by `maxTotalBytes` combined), oldest
+    /// first. Only one warmup file is queued at a time, so a chat opening can read between files.
     public func readRecent(limit: Int, maxTotalBytes: Int = 6 * 1024 * 1024) async -> [(sessionId: String, tail: JSONValue)] {
         guard limit > 0, maxTotalBytes > 0 else { return [] }
         let directory = directory
-        let limitBytes = limitBytes
-        let accepts = accepts
-        return await withCheckedContinuation { (done: CheckedContinuation<[(sessionId: String, tail: JSONValue)], Never>) in
+        let dated: [(file: URL, date: Date, size: Int)] = await withCheckedContinuation { done in
             queue.async {
                 let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
-                guard let files = try? FileManager.checked.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))
-                else {
-                    done.resume(returning: [])
-                    return
-                }
-                let dated = files
-                    .filter { $0.pathExtension == "json" }
-                    .map { file -> (URL, Date, Int) in
-                        let values = try? file.blockingResourceValues(forKeys: keys)
-                        return (file, values?.contentModificationDate ?? .distantPast, values?.fileSize ?? 0)
-                    }
-                    .sorted(by: { $0.1 > $1.1 })
-                var loaded: [(sessionId: String, tail: JSONValue)] = []
-                var total = 0
-                for (file, _, size) in dated {
-                    guard loaded.count < limit else { break }
-                    if size <= 0 || size > limitBytes || (total + size > maxTotalBytes && !loaded.isEmpty) { continue }
-                    guard let tail = Self.load(file, limit: limitBytes, accepts: accepts),
-                          let sessionId = Self.sessionId(of: tail),
-                          !sessionId.isEmpty,
-                          Self.filename(for: sessionId) == file.lastPathComponent
-                    else { continue }
-                    loaded.append((sessionId, tail))
-                    total += size
-                }
-                done.resume(returning: loaded.reversed())
+                let files = (try? FileManager.checked.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))) ?? []
+                let dated = files.filter { $0.pathExtension == "json" }.map { file in
+                    let values = try? file.blockingResourceValues(forKeys: keys)
+                    return (file, values?.contentModificationDate ?? .distantPast, values?.fileSize ?? 0)
+                }.sorted(by: { $0.1 > $1.1 })
+                done.resume(returning: dated)
             }
         }
+        var loaded: [(sessionId: String, tail: JSONValue)] = []
+        var total = 0
+        for (file, _, size) in dated {
+            guard loaded.count < limit else { break }
+            if size <= 0 || size > limitBytes || (total + size > maxTotalBytes && !loaded.isEmpty) { continue }
+            guard let result = await loadOnQueue(file),
+                  total + result.bytes <= maxTotalBytes || loaded.isEmpty,
+                  let sessionId = Self.sessionId(of: result.tail),
+                  !sessionId.isEmpty,
+                  Self.filename(for: sessionId) == file.lastPathComponent
+            else { continue }
+            loaded.append((sessionId, result.tail))
+            total += result.bytes
+        }
+        return loaded.reversed()
     }
 
     private static func filename(for sessionId: String) -> String {
@@ -171,16 +167,16 @@ public nonisolated final class AgentPaneTailDisk: Sendable {
         queue.async(execute: work)
     }
 
-    private static func load(_ file: URL, limit: Int, accepts: (JSONValue) -> Bool) -> JSONValue? {
+    private static func load(_ file: URL, limit: Int, accepts: (JSONValue) -> Bool) -> (tail: JSONValue, bytes: Int)? {
         let size = (try? file.blockingResourceValues(forKeys: [.fileSizeKey]))?.fileSize
         guard let size else { return nil }
-        guard size <= limit, let data = try? Data(blockingContentsOf: file),
+        guard size <= limit, let data = try? Data(blockingContentsOf: file), data.count <= limit,
               let tail = try? JSONDecoder().decode(JSONValue.self, from: data), accepts(tail)
         else {
             try? FileManager.checked.removeItem(at: file)
             return nil
         }
-        return tail
+        return (tail, data.count)
     }
 
     /// Walks the files newest first, keeping each while under ``limitFiles`` and it fits in ``limitTotal``;

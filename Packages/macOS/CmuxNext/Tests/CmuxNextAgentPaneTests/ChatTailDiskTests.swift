@@ -1,5 +1,6 @@
 import CmuxNextSettings
 import Foundation
+import os
 import Testing
 @testable import CmuxNextAgentPane
 
@@ -211,6 +212,37 @@ struct ChatTailDiskTests {
             #expect(AgentPaneTailCache.shared.tail(for: "s-1") == nil, "a forgotten tail was put back in memory")
             #expect(await disk.read("s-1") == nil)
         }
+    }
+
+    @Test func openingATailDoesNotWaitForTheRestOfTheLaunchWarmup() async throws {
+        let directory = Self.folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (began, firstRead) = AsyncStream<Void>.makeStream()
+        let queued = DispatchSemaphore(value: 0)
+        let reads = OSAllocatedUnfairLock(initialState: [String]())
+        let disk = AgentPaneTailDisk(directory: directory, accepts: { tail in
+            guard let session = tail["summary"]?["sessionId"]?.stringValue else { return false }
+            reads.withLock { $0.append(session) }
+            if session == "recent-2" {
+                firstRead.yield()
+                _ = queued.wait(timeout: .now() + 5)
+            }
+            return true
+        }, readQueued: { queued.signal() })
+        for (index, session) in ["opened", "recent-1", "recent-2"].enumerated() {
+            let tail: JSONValue = ["summary": ["sessionId": .string(session)]]
+            disk.write(tail, for: session)
+            await disk.settled()
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(1000 + index))],
+                                                  ofItemAtPath: disk.url(for: session).path)
+        }
+
+        async let warmed = disk.readRecent(limit: 2)
+        for await _ in began { break }
+        #expect(await disk.read("opened") != nil)
+        let recent = await warmed
+        #expect(recent.map(\.sessionId) == ["recent-1", "recent-2"])
+        #expect(reads.withLock { $0 } == ["recent-2", "opened", "recent-1"])
     }
 
     /// #36492 review F3: the quit awaits the app's state files (`AppServices.stateFilesDrained`), and
