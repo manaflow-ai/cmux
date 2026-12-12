@@ -259,6 +259,11 @@ pub struct SessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(default)]
     pub residency: Option<Value>,
+    /// One state plus what holds it (`hub/wait_channel.rs`, RFD 0177): `state`, `on`, and
+    /// `until`, `since` or `count` when known. Only with `ACPMUX_WAIT_CHANNEL=1`; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(default)]
+    pub wait_channel: Option<Value>,
     /// A turn failed: the prompts behind it wait for a client to resume them.
     pub queue_paused: bool,
     /// A daemon start holds what this chat queued until a person opens it: its folder is guarded

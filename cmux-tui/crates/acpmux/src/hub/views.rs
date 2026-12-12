@@ -920,6 +920,8 @@ impl Hub {
             // Background work no turn shows: an idle app update waits for it too.
             working_below: self.holds_work_below_read(session),
             residency: serde_json::to_value(self.residency_of(session, m.status)).ok(),
+            // What holds it, off by default (`wait_channel.rs`, `ACPMUX_WAIT_CHANNEL=1`).
+            wait_channel: self.wait_channel_row(session, &m),
             // A turn failed: the prompts that waited behind it wait for a client to resume them.
             queue_paused: session.queue_paused(),
             // A daemon start holds its queue until a person opens it (`protected_hold.rs`).

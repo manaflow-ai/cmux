@@ -1156,6 +1156,15 @@ impl Hub {
         }
     }
 
+    /// When `session`'s continuation is due (Unix ms), while one waits with a set time
+    /// (`wait_channel.rs`).
+    pub(super) fn continuation_due_at(&self, session: &Session) -> Option<u64> {
+        match session.auto_resume.lock().as_ref() {
+            Some(Mark::Waiting { retry: Some(r), .. }) if r.next_at != u64::MAX => Some(r.next_at),
+            _ => None,
+        }
+    }
+
     /// Whether no continuation is pending but one whose wait is the chat's rate-limit hold
     /// (`rate_hold.rs` `wait_rate_hold`): a chat held past its idle period may then hibernate
     /// (`sleeps_through_hold`). One deciding, firing or waiting for any other reason keeps it.
