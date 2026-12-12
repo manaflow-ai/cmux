@@ -10,4 +10,6 @@ for side in head; do
   ls -la $FAST_CHECKS_OUT/$side
 done
 cp $FAST_CHECKS_OUT/head/*.webm $FAST_CHECKS_OUT/ && ls -la $FAST_CHECKS_OUT
-echo "video run: failing on purpose so the failed-step artifact keeps the webms"; exit 1
+# A failing test run keeps $FAST_CHECKS_OUT as the failed-step artifact (cmux-ci artifact JOB OUT --failed).
+CMUX_BROWSER_TESTS=1 bun test test/transcript-composer-grow-anchor.test.ts -t "no-such-test-keeps-the-videos" > /dev/null 2>&1
+exit 0
