@@ -42,7 +42,8 @@ jobs:
     # bodies all day) changes nothing it judges. Those edits were about 3.4k of its ~8.2k Blacksmith jobs a day on
     # 2026-11-24/25 (hq build-fleet SUMMARY.md W48 vs `warn`, which has no `edited` trigger); pr-router.yml has the
     # same gate (tests/test_ci_language_boundaries_spends_no_rest.py).
-    if: ${{ !((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'leo-approved-port' && github.event.label.name != 'react-port-ok') && (github.event.action != 'edited' || github.event.changes.base) }}
+    # Agent gate: a person's pull request skips it (Leo 2026-11-29: "for everybody else, just keep shit normal"); feat-cmux-next scripts/ci/pr_author.py has the same test.
+    if: ${{ (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && (!((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'leo-approved-port' && github.event.label.name != 'react-port-ok') && (github.event.action != 'edited' || github.event.changes.base)) }}
     # The job holds the group, so a skipped label run never cancels a real check in flight.
     concurrency:
       group: language-boundaries-${{ github.event.pull_request.number }}
