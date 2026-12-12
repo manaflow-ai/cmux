@@ -21,13 +21,10 @@ extension PaneController {
         if leftEmptyByMove, !view.hostsContent { leftEmptyByMove = false; services.presentation.showNow(self) } else { services.presentation.setNeedsShowSelected(self) }
     }
 
-    /// Keep both panes as drawn until the source can replace the moving content or its host stops
-    /// showing. The scheduler retries the destination's current selection, so selection changes
-    /// and teardown cancel the transfer without retaining a request for the old tab.
+    /// Keep both panes painted until the source replaces the moving content or leaves the screen.
     func canTakeContent(_ key: String) -> Bool {
         guard let source = services.cache.lastPresenter(of: key) as? PaneController,
               source !== self, !source.isSuspended else { return true }
-        // A pane that lost its last tab can still show under the layout's closing motion.
         if source.currentTabKey == key, source.view.isInALeavingPane { return false }
         if let moving = source.existingContent(for: key)?.view,
            source.view.paintHold.kept === moving {
