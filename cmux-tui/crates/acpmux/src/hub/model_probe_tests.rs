@@ -1181,16 +1181,16 @@ async fn a_confirmed_auth_error_stays_unavailable_through_a_probe_timeout() {
         [hour; 2],
     )
     .await;
-    assert!(changes.try_recv().is_err(), "nothing changed for open pickers");
+    assert!(changes.try_recv().is_ok(), "the newer reason reaches open pickers, as on the base");
     let row = acme_row(&hub).await;
-    assert_eq!(row["probeError"], json!("Authentication required"));
+    assert_eq!(row["probeError"], json!("the model probe timed out after 60 s"));
     assert_eq!(row["probeErrorConfirmed"], json!(true));
     assert!(row.get("probeChecking").is_none(), "{row}");
-    // Past every retry, the sign-in reason still stands, not the probe's timeout.
+    // Never checking: it stays unavailable with the newest reason, as the base shows it.
     for _ in 0..=super::super::probe_retry::PROBE_RETRY_DELAYS.len() {
         hub.probe_failed_after("acme", "timed out".into(), ProbeKind::Acp, [hour; 2]).await;
         let row = acme_row(&hub).await;
-        assert_eq!(row["probeError"], json!("Authentication required"));
+        assert_eq!(row["probeError"], json!("timed out"));
         assert_eq!(row["probeErrorConfirmed"], json!(true));
         assert!(row.get("probeChecking").is_none(), "{row}");
     }
@@ -1436,7 +1436,7 @@ async fn a_sign_in_refusal_takes_no_retry_path() {
         }
         assert!(!hub.probe_checking(harness), "{harness}: past its tries, or refused");
     }
-    assert_eq!(hub.probe_view("opencode"), (Some("Authentication required".into()), true, false));
+    assert_eq!(hub.probe_view("opencode"), (Some("timed out".into()), true, false));
     let due = hub.stale_acp_probes(t0 + FAILED_REPROBE_AGE).await;
     assert_eq!(
         due,
