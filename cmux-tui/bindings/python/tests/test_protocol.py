@@ -198,12 +198,12 @@ class GeneratedProtocolTests(unittest.TestCase):
         digest = "e538a84493067947f7376110a6f695dd3db062b67eee939c3660c07f3f47dce2"
         with patch.dict(
             os.environ,
-            {"XDG_RUNTIME_DIR": "/r", "TMPDIR": ""},
+            {"XDG_RUNTIME_DIR": "/run/user/501", "TMPDIR": ""},
             clear=True,
         ):
             self.assertEqual(
                 default_socket_path(session),
-                f"/r/cmux-tui-hashed-{os.getuid()}/{digest}.sock",
+                f"/run/user/501/cmux-tui-hashed-{os.getuid()}/{digest}.sock",
             )
 
         with patch.dict(
@@ -219,10 +219,10 @@ class GeneratedProtocolTests(unittest.TestCase):
     def test_non_ascii_long_session_hash_uses_utf8_bytes(self) -> None:
         session = "名前" * 100
         digest = "0d3fd777d54547652e50e049becfce29b81513bc248da9d22bbd37593f0d52e3"
-        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": "/r"}, clear=True):
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": "/run/user/501"}, clear=True):
             self.assertEqual(
                 default_socket_path(session),
-                f"/r/cmux-tui-hashed-{os.getuid()}/{digest}.sock",
+                f"/run/user/501/cmux-tui-hashed-{os.getuid()}/{digest}.sock",
             )
 
     def test_invalid_session_default_path_is_isolated_but_validation_is_strict(self) -> None:
