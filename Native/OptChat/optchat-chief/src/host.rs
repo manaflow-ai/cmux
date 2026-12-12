@@ -785,6 +785,19 @@ fn place_moved_subagents(
     Some(port)
 }
 
+fn ask_brain<T>(
+    tx: &std::sync::mpsc::Sender<Input>,
+    wait: Duration,
+    input: impl FnOnce(std::sync::mpsc::Sender<T>) -> Input,
+) -> Result<T, String> {
+    let (reply, answer) = channel();
+    tx.send(input(reply))
+        .map_err(|_| "the host is stopping".to_owned())?;
+    answer
+        .recv_timeout(wait)
+        .map_err(|_| "the host did not answer".to_owned())
+}
+
 fn start(
     paths: &Paths,
     home: &std::path::Path,
@@ -1838,130 +1851,59 @@ fn start(
     let control: crate::tools::Control = Arc::new(move |request: crate::tools::ControlRequest| {
         use crate::tools::ControlRequest;
         let tx = settings_tx.lock().expect("settings tx").clone();
-        let stopping = |_| "the host is stopping".to_owned();
         let wait = Duration::from_secs(30);
-        let late = |_| "the host did not answer".to_owned();
         match request {
             ControlRequest::Set(key, value) => {
-                let (reply, answer) = channel();
-                tx.send(Input::Setting { key, value, reply })
-                    .map_err(stopping)?;
-                answer.recv_timeout(wait).map_err(late)?
+                ask_brain(&tx, wait, |reply| Input::Setting { key, value, reply })?
             }
-            ControlRequest::Show => {
-                let (reply, answer) = channel();
-                tx.send(Input::Settings { reply }).map_err(stopping)?;
-                answer
-                    .recv_timeout(wait)
-                    .map(|v| format!("{v:#}"))
-                    .map_err(late)
-            }
+            ControlRequest::Show => ask_brain(&tx, wait, |reply| Input::Settings { reply })
+                .map(|value| format!("{value:#}")),
             ControlRequest::RightsHook { phase, payload } => {
-                let (reply, answer) = channel();
-                tx.send(Input::RightsHook {
+                ask_brain(&tx, Duration::from_secs(10), |reply| Input::RightsHook {
                     phase,
                     payload,
                     reply,
                 })
-                .map_err(stopping)?;
-                answer
-                    .recv_timeout(Duration::from_secs(10))
-                    .map(|v| v.to_string())
-                    .map_err(late)
+                .map(|value| value.to_string())
             }
             ControlRequest::SpawnPolicy => {
-                let (reply, answer) = channel();
-                tx.send(Input::SpawnPolicy { reply }).map_err(stopping)?;
-                answer
-                    .recv_timeout(wait)
+                ask_brain(&tx, wait, |reply| Input::SpawnPolicy { reply })
                     .map(Option::unwrap_or_default)
-                    .map_err(late)
             }
             ControlRequest::Engine(request) => {
-                let (reply, answer) = channel();
-                tx.send(Input::Engine { request, reply })
-                    .map_err(stopping)?;
-                answer
-                    .recv_timeout(wait)
-                    .map(|v| v.to_string())
-                    .map_err(late)
+                ask_brain(&tx, wait, |reply| Input::Engine { request, reply })
+                    .map(|value| value.to_string())
             }
             ControlRequest::StartSubagent(name) => {
-                let (reply, answer) = channel();
-                tx.send(Input::StartSubagent { name, reply })
-                    .map_err(stopping)?;
-                answer
-                    .recv_timeout(wait)
-                    .map(|v| v.to_string())
-                    .map_err(late)
+                ask_brain(&tx, wait, |reply| Input::StartSubagent { name, reply })
+                    .map(|value| value.to_string())
             }
             ControlRequest::StopSubagent(name) => {
-                let (reply, answer) = channel();
-                tx.send(Input::StopSubagent { name, reply })
-                    .map_err(stopping)?;
-                answer
-                    .recv_timeout(wait)
-                    .map(|v| v.to_string())
-                    .map_err(late)
+                ask_brain(&tx, wait, |reply| Input::StopSubagent { name, reply })
+                    .map(|value| value.to_string())
             }
             ControlRequest::Stop => {
-                let (reply, answer) = channel();
-                tx.send(Input::Stop { reply }).map_err(stopping)?;
-                answer
-                    .recv_timeout(wait)
-                    .map(|v| v.to_string())
-                    .map_err(late)
+                ask_brain(&tx, wait, |reply| Input::Stop { reply }).map(|value| value.to_string())
             }
-            ControlRequest::Continue => {
-                let (reply, answer) = channel();
-                tx.send(Input::Continue { reply }).map_err(stopping)?;
-                answer
-                    .recv_timeout(wait)
-                    .map(|v| v.to_string())
-                    .map_err(late)
-            }
+            ControlRequest::Continue => ask_brain(&tx, wait, |reply| Input::Continue { reply })
+                .map(|value| value.to_string()),
             ControlRequest::Retry(message) => {
-                let (reply, answer) = channel();
-                tx.send(Input::Retry { message, reply }).map_err(stopping)?;
-                answer
-                    .recv_timeout(wait)
-                    .map(|v| v.to_string())
-                    .map_err(late)
+                ask_brain(&tx, wait, |reply| Input::Retry { message, reply })
+                    .map(|value| value.to_string())
             }
             ControlRequest::Redescribe(notes) => {
-                let (reply, answer) = channel();
-                tx.send(Input::Redescribe { notes, reply })
-                    .map_err(stopping)?;
-                answer
-                    .recv_timeout(wait)
-                    .map(|v| v.to_string())
-                    .map_err(late)
+                ask_brain(&tx, wait, |reply| Input::Redescribe { notes, reply })
+                    .map(|value| value.to_string())
             }
-            ControlRequest::StopAll => {
-                let (reply, answer) = channel();
-                tx.send(Input::StopAll { reply }).map_err(stopping)?;
-                answer
-                    .recv_timeout(wait)
-                    .map(|v| v.to_string())
-                    .map_err(late)
-            }
+            ControlRequest::StopAll => ask_brain(&tx, wait, |reply| Input::StopAll { reply })
+                .map(|value| value.to_string()),
             ControlRequest::Automations(request) => {
-                let (reply, answer) = channel();
-                tx.send(Input::Automations { request, reply })
-                    .map_err(stopping)?;
-                answer
-                    .recv_timeout(wait)
-                    .map(|v| v.to_string())
-                    .map_err(late)
+                ask_brain(&tx, wait, |reply| Input::Automations { request, reply })
+                    .map(|value| value.to_string())
             }
             ControlRequest::Restart(names) => {
-                let (reply, answer) = channel();
-                tx.send(Input::RestartSubagents { names, reply })
-                    .map_err(stopping)?;
-                answer
-                    .recv_timeout(wait)
-                    .map(|v| v.to_string())
-                    .map_err(late)
+                ask_brain(&tx, wait, |reply| Input::RestartSubagents { names, reply })
+                    .map(|value| value.to_string())
             }
         }
     });
