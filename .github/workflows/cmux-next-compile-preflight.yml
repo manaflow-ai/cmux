@@ -120,7 +120,10 @@ jobs:
       id-token: write
     # The router's answer (pr_router.py preflight_web); a push or a dispatch has no input and builds.
     if: ${{ inputs.web != 'false' || inputs.force_web }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # While the overflow switch is on, the m class pool (4 cores, 16 GiB), never the bare overflow variable: the build
+    # is measured at 7.29 GiB p95 with 11 OOM kills in 135 runs, and was killed (exit 137, run 48825063892) on the
+    # 8 GiB shape the bare variable named (tests/test_ci_compile_ts_runner_fits.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_m || 'cmux-linux' }}
     # Budget: a cache hit or an unchanged web source is under 30 s; a cold build on a warm runner about 2 min
     # (bun install from the runner's own package cache, then the four bundles). On a shared owned host it is more:
     # cmux#75859 run 47697346686 job 146255478816 (a shared runner host, beside a cargo clippy) spent 248 s making the root
