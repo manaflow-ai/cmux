@@ -4254,7 +4254,12 @@ function steeredLiveTurn(
   // ends: `resumes` rises by one each pass, to rows.length at most.
   while (resumes < rows.length && rows[resumes]!.kind === "compaction") resumes += 1;
   const sentAt = sentTime(steer, clockOffset);
-  const before = rows.slice(0, at);
+  // A compaction still running at the send is the live line, under the message (transcript-steer-and-fold-order:
+  // "While it runs it is the live line"; Leo, 2026-11-09: "im still seeing compacting not be at the bottom"):
+  // it goes with the stretch after the message, never into the closed Worked for above it.
+  const compacting = liveCompaction(rows.slice(0, at));
+  const before = rows.slice(0, at).filter((row) => row !== compacting);
+  const resumed = compacting ? [compacting, ...rows.slice(resumes)] : rows.slice(resumes);
   // The ended turn's answer (`foldSegments`): its card goes under it, keyed by its stretch.
   const takeaway = foldSegments(user, rows, true).find((segment) => segment.takeaway);
   let ended: AcpmuxRow[] = [];
@@ -4301,7 +4306,7 @@ function steeredLiveTurn(
   const going = [
     ...shapedLiveTurn(
       steer,
-      rows.slice(resumes),
+      resumed,
       [clockOffset, trayAgents, sentAt, false, expanded.has(turnHeaderId(steer.id))],
       drawnTurn(expanded, true),
     ),
