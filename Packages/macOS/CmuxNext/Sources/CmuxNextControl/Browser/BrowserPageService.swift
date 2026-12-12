@@ -1,4 +1,5 @@
 public import CmuxNextSettings
+public import CmuxNextCompat
 public import Foundation
 
 /// `browser.page.*`: page commands for the browser tabs the app hosts,
@@ -60,10 +61,11 @@ public struct BrowserPageService: Sendable {
 
     /// `<Application Support>/<bundle id>/browser-login-guards.json`.
     public static func loginGuardsFile(bundleIdentifier: String?) -> URL {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(filePath: NSTemporaryDirectory())
-        let bundle = bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 } ?? "com.cmuxterm.app.next"
-        return support.appending(path: bundle).appending(path: "browser-login-guards.json")
+        let paths = BuildStatePaths.current
+        let root = paths.ownRoot
+            ?? NextSupport(applicationSupport: paths.applicationSupport)
+                .bundleFolder(bundleID: bundleIdentifier.flatMap { $0.isEmpty ? nil : $0 } ?? paths.build.bundleID)
+        return root.appending(path: "browser-login-guards.json")
     }
 
     init(engine: any BrowserPageEngine, leases: BrowserTabLeases, passkeys: BrowserPasskeyRequests? = nil,

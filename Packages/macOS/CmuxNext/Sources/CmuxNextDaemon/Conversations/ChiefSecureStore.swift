@@ -1,5 +1,6 @@
 import Foundation
 public import Security
+import CmuxNextCompat
 
 /// The Chief Secure Store (cmux issue 25830, the `sign_in` card): sign-ins a person adds from a
 /// Chief's "Secure Store" card, kept in this Mac's login keychain as internet-password items
@@ -12,20 +13,23 @@ public struct ChiefSecureStore: Sendable {
     private let updateItem: @Sendable ([String: Any], [String: Any]) -> OSStatus
     private let addItem: @Sendable ([String: Any]) -> OSStatus
     private let deleteItem: @Sendable ([String: Any]) -> OSStatus
+    private let keychain: LoginKeychain
 
     public init() {
-        self.init(updateItem: { SecItemUpdate($0 as CFDictionary, $1 as CFDictionary) },
-                  addItem: { SecItemAdd($0 as CFDictionary, nil) },
-                  deleteItem: { SecItemDelete($0 as CFDictionary) })
+        self.init(updateItem: { LoginKeychain().withoutUI { SecItemUpdate($0 as CFDictionary, $1 as CFDictionary) } },
+                  addItem: { LoginKeychain().withoutUI { SecItemAdd($0 as CFDictionary, nil) } },
+                  deleteItem: { LoginKeychain().withoutUI { SecItemDelete($0 as CFDictionary) } }, keychain: LoginKeychain())
     }
 
     /// Mutation boundary for deterministic Keychain failure tests; production uses Security.
     init(updateItem: @escaping @Sendable ([String: Any], [String: Any]) -> OSStatus,
          addItem: @escaping @Sendable ([String: Any]) -> OSStatus,
-         deleteItem: @escaping @Sendable ([String: Any]) -> OSStatus) {
+         deleteItem: @escaping @Sendable ([String: Any]) -> OSStatus,
+         keychain: LoginKeychain = LoginKeychain()) {
         self.updateItem = updateItem
         self.addItem = addItem
         self.deleteItem = deleteItem
+        self.keychain = keychain
     }
 
     public static let label = "cmux Secure Store"
@@ -45,11 +49,11 @@ public struct ChiefSecureStore: Sendable {
         // Update in place: a rejected replacement must leave the previous credential intact.
         let attributes: [String: Any] = [kSecAttrAccount as String: username, kSecValueData as String: Data(password.utf8),
                                           kSecAttrDescription as String: Self.label]
-        let updated = updateItem(Self.query(site: site), attributes)
+        let updated = keychain.withoutUI { updateItem(Self.query(site: site), attributes) }
         if updated == errSecSuccess { return }
         guard updated == errSecItemNotFound else { throw Failure.keychain(updated) }
         let add = Self.query(site: site, adding: attributes)
-        let status = addItem(add)
+        let status = keychain.withoutUI { addItem(add) }
         guard status == errSecSuccess else { throw Failure.keychain(status) }
     }
 
@@ -58,7 +62,8 @@ public struct ChiefSecureStore: Sendable {
         guard let site = Self.normalized(site) else { return false }
         let find = Self.query(site: site, adding: [kSecMatchLimit as String: kSecMatchLimitOne, kSecReturnAttributes as String: true])
         var result: CFTypeRef?
-        guard SecItemCopyMatching(find as CFDictionary, &result) == errSecSuccess,
+        let status = keychain.withoutUI { SecItemCopyMatching(find as CFDictionary, &result) }
+        guard status == errSecSuccess,
               let attributes = result as? [String: Any] else { return false }
         return Self.isOurs(attributes)
     }
@@ -71,7 +76,8 @@ public struct ChiefSecureStore: Sendable {
         let find = Self.query(site: site, adding: [kSecMatchLimit as String: kSecMatchLimitOne, kSecReturnAttributes as String: true,
                                                    kSecReturnData as String: true])
         var result: CFTypeRef?
-        guard SecItemCopyMatching(find as CFDictionary, &result) == errSecSuccess,
+        let status = keychain.withoutUI { SecItemCopyMatching(find as CFDictionary, &result) }
+        guard status == errSecSuccess,
               let attributes = result as? [String: Any], Self.isOurs(attributes),
               let username: String = Self.value(attributes, kSecAttrAccount),
               let data: Data = Self.value(attributes, kSecValueData),
@@ -82,7 +88,7 @@ public struct ChiefSecureStore: Sendable {
     /// Removes the sign-in for `site` (no error when there is none).
     public func remove(site: String) throws {
         guard let site = Self.normalized(site) else { throw Failure.invalidSite }
-        let status = deleteItem(Self.query(site: site))
+        let status = keychain.withoutUI { deleteItem(Self.query(site: site)) }
         guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure.keychain(status) }
     }
 
@@ -133,7 +139,8 @@ public struct ChiefSecureStore: Sendable {
                                    kSecAttrComment as String: Self.comment, kSecMatchLimit as String: kSecMatchLimitAll,
                                    kSecReturnAttributes as String: true]
         var result: CFTypeRef?
-        guard SecItemCopyMatching(find as CFDictionary, &result) == errSecSuccess,
+        let status = keychain.withoutUI { SecItemCopyMatching(find as CFDictionary, &result) }
+        guard status == errSecSuccess,
               let items = result as? [[String: Any]] else { return [] }
         return items.filter(Self.isOurs).compactMap { Self.value($0, kSecAttrServer) }
     }
