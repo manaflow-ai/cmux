@@ -1062,6 +1062,38 @@ def copy_out_groups(root: Path):
     return groups
 
 
+class _DropFunctionBodies(ast.NodeTransformer):
+    def _drop(self, node):
+        node.body = [ast.Pass()]
+        return node
+
+    visit_FunctionDef = visit_AsyncFunctionDef = _drop
+
+
+def load_closure(script: str, root: Path) -> dict[str, str]:
+    """The scripts/ci modules `script` imports while it loads (module level, transitively) -> the importer.
+
+    A copied script must load: a module-level import of a sibling left behind is a ModuleNotFoundError on
+    every run. An import inside a function is the author's choice to need it on one path only
+    (validate_test_execution_registry.py's pr_test_lanes: "the pre-commit hook copy never loads it")."""
+    found: dict[str, str] = {}
+    todo, seen = [script], {script}
+    while todo:
+        current = todo.pop()
+        try:
+            tree = _DropFunctionBodies().visit(ast.parse((root / current).read_text(encoding="utf-8")))
+            names = imported_names(ast.unparse(tree))
+        except (OSError, SyntaxError, UnicodeDecodeError):
+            continue
+        for level, name in sorted(names):
+            for dep in resolve(name, current, root, level):
+                if dep not in seen:
+                    seen.add(dep)
+                    found[dep] = current
+                    todo.append(dep)
+    return found
+
+
 def find_copy_misses(root: Path) -> list[str]:
     """One line per script copied out of the tree without a scripts/ci module it imports beside it.
 
@@ -1074,7 +1106,7 @@ def find_copy_misses(root: Path) -> list[str]:
         for script in sorted(scripts):
             if not (root / script).is_file():
                 continue
-            for dep, importer in sorted(import_closure(script, root).items()):
+            for dep, importer in sorted(load_closure(script, root).items()):
                 if posixpath.basename(dep) not in names:
                     misses.append(f"{where}: copies {script} to {directory} without {dep} ({importer} imports it)")
     return misses
@@ -1089,7 +1121,9 @@ class CopiedScriptImportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "scripts/ci").mkdir(parents=True)
-            (root / "scripts/ci/tool.py").write_text("from helper import run\n", encoding="utf-8")
+            (root / "scripts/ci/tool.py").write_text(
+                "from helper import run\n\ndef later():\n    import lazy\n", encoding="utf-8")
+            (root / "scripts/ci/lazy.py").write_text("", encoding="utf-8")
             (root / "scripts/ci/helper.py").write_text("def run():\n    pass\n", encoding="utf-8")
             (root / ".github/workflows").mkdir(parents=True)
             step = 'cp scripts/ci/tool.py "$RUNNER_TEMP/"\n'
