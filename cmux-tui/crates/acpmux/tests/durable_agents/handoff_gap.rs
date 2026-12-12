@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 const RUNNING: usize = 2;
 const IDLE: usize = 8;
-const TAKE_OVERS: usize = 20;
+const TAKE_OVERS: usize = 100;
 const PROBE_EVERY: Duration = Duration::from_millis(10);
 /// A read the daemon does not answer in this long counts as failed and the client dials again.
 const READ_BOUND: Duration = Duration::from_secs(2);
@@ -251,18 +251,44 @@ async fn ask(
     conn.next += 1;
     let id = conn.next;
     let line = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-    conn.wr.write_all(format!("{line}\n").as_bytes()).await.ok()?;
+    let began = Instant::now();
+    if let Err(e) = conn.wr.write_all(format!("{line}\n").as_bytes()).await {
+        eprintln!("TRACE-B client {method}: write failed: {e}");
+        return None;
+    }
     let read = async {
         loop {
-            let text = conn.lines.next_line().await.ok()??;
+            let text = match conn.lines.next_line().await {
+                Ok(Some(text)) => text,
+                Ok(None) => {
+                    eprintln!("TRACE-B client {method}: end of file after {:?}", began.elapsed());
+                    return None;
+                }
+                Err(e) => {
+                    eprintln!(
+                        "TRACE-B client {method}: read error {e} after {:?}",
+                        began.elapsed()
+                    );
+                    return None;
+                }
+            };
             let v: Value = serde_json::from_str(&text).ok()?;
             if v.get("id") == Some(&json!(id)) {
+                if v.get("result").is_none() {
+                    eprintln!("TRACE-B client {method}: answer {v} after {:?}", began.elapsed());
+                }
                 return v.get("result").cloned();
             }
             note_event(&v, session, seqs);
         }
     };
-    tokio::time::timeout(READ_BOUND, read).await.ok()?
+    match tokio::time::timeout(READ_BOUND, read).await {
+        Ok(v) => v,
+        Err(_) => {
+            eprintln!("TRACE-B client {method}: no answer within {READ_BOUND:?}");
+            None
+        }
+    }
 }
 
 /// Dials, says `initialize` and attaches `session` with its event stream: after the last record

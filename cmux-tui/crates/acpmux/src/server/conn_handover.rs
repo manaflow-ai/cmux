@@ -327,6 +327,16 @@ pub(crate) async fn hand(
         tokio::time::sleep(LOOK).await;
     }
     let mut sent = 0;
+    for m in parked.0.iter().filter(|m| !m.movable()) {
+        tracing::warn!(
+            "TRACE-B: a parked connection not handed: state {} settled {} forwarded {} written {} plain {}",
+            m.state.load(Ordering::SeqCst),
+            m.settled(),
+            m.forwarded.load(Ordering::SeqCst),
+            m.written.load(Ordering::SeqCst),
+            m.plain.load(Ordering::SeqCst)
+        );
+    }
     for movable in parked.0.iter().filter(|m| m.movable()) {
         // Before the send: from here this daemon neither writes to the socket nor shuts it down.
         movable.moved.store(true, Ordering::SeqCst);
