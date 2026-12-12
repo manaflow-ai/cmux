@@ -630,7 +630,9 @@ def session_label_problems(text: str) -> list[str]:
 # (build 4086860262501 published 12:18Z, smoked from 13:14Z). The grant is read only on attempt 1 (a re-run of
 # failed jobs leaves the owned pool instead of queueing on it again, main's cmux#27704), it comes before the side
 # label, and the route ends in a label or pool reference.
-CONTROLLER_GRANT = "fromJSON('[\"cmux-mac\",\"cmux-gui-ready\"]')"
+# #81072 (8fcce191, 2026-12-11): the grant's cmux-mac,cmux-gui-ready set had no carrier for 375+ min, so the
+# controller-placed GUI jobs ask RFD 0185's mac-gui, which live GUI-session runners carry.
+CONTROLLER_GRANT = "'mac-gui'"
 CONTROLLER_PLACED = {("nightly-next-launch-smoke.yml", "smoke")}
 
 
