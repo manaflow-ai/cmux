@@ -83,6 +83,7 @@ import { paintSoftEdges } from "../transcript/softEdges";
 import { drawTranscriptShell, type TranscriptShellDeps } from "../transcript/transcriptShell";
 import { useHiddenRelease } from "../transcript/useHiddenRelease";
 import { useLiveRows } from "../transcript/useLiveRows";
+import { TRANSCRIPT_ROW } from "../transcriptSelectors";
 import { useRestingDock } from "../useRestingDock";
 import type { VirtualTranscriptProps } from "../VirtualTranscript";
 import { installWheelGlide } from "../wheelGlide";
@@ -171,16 +172,6 @@ const runThen = (fn: () => void, after: () => void) => {
     after();
   }
 };
-
-class SizeHolder {
-  readonly setSize: { current: string };
-  constructor(initial: string) {
-    this.setSize = { current: initial };
-  }
-  set(value: string) {
-    this.setSize.current = value;
-  }
-}
 
 /// Tracks a monotonic structural key version for `useChatVirtualizer` in O(changed suffix) via
 /// `keptPrefix`, so tail-only streamed tokens keep `getItemKey` stable while any mid-list ID swap,
@@ -694,11 +685,22 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   // Live refs read by imperative callbacks / ResizeObserver (written in layout effect, never render).
   const estimateGaps = estimate.gaps ?? EMPTY_GAPS;
   const rowsRef = useRef(rows);
-  const [setSizeBox] = useState(() => new SizeHolder(String(canLoadOlder ? -1 : rows.length)));
   useLayoutEffect(() => {
     rowsRef.current = rows;
-    setSizeBox.set(String(canLoadOlder ? -1 : rows.length));
   });
+
+  const setSize = String(canLoadOlder ? -1 : rows.length);
+  const setSizeRef = useRef(setSize);
+  // Rows read the previous count on mount. Update mounted rows after a count change, including
+  // the first history load. Streaming updates with the same count leave the mounted window alone.
+  useLayoutEffect(() => {
+    setSizeRef.current = setSize;
+    const threadNode = thread.current;
+    if (!threadNode) return;
+    for (const node of threadNode.querySelectorAll(`:scope > ${TRANSCRIPT_ROW}`)) {
+      if (node.getAttribute("aria-setsize") !== setSize) node.setAttribute("aria-setsize", setSize);
+    }
+  }, [setSize]);
 
   const firstGap = rows.length > 0 && estimateGaps.length > 0 ? estimateGaps[0]! : 0;
   const contentStart = topInset + THREAD_TOP;
@@ -2785,7 +2787,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
         shelfAbove: -Infinity,
         frameKey: arrivals.frameKey,
         registry,
-        setSizeRef: setSizeBox.setSize,
+        setSizeRef,
         rowWidth,
         expanded,
         observer: undefined,
