@@ -1,9 +1,11 @@
+import { runInDurableObject } from "cloudflare:test"
 import { env } from "cloudflare:workers"
 import { describe, expect, it } from "vitest"
 import vectors from "../../../cmux-tui/crates/cmux-transport/tests/vectors/relay-hub-frames.json"
 import { checkFrame, hubHeader, RELAY_FRAME_HEADER_LEN } from "../src/relay-frame.ts"
-import { uuidToBytes } from "../src/team-hub.ts"
-import { connect, register, sockOf, token, worker, type Sock } from "./helpers.ts"
+import type { HubRelay } from "../src/hub-relay.ts"
+import { userHubName, uuidToBytes, type TeamHub } from "../src/team-hub.ts"
+import { call, connect, register, sockOf, token, worker, type Sock } from "./helpers.ts"
 
 // RFD 0142 R6, PROTOCOL.md "Three-way hub": the Mac and the VM upload a session's events to one room; each viewer
 // gets the newest (epoch, seq) once. Real HTTP/1.1 WebSocket upgrades on the Worker's own host.
@@ -96,6 +98,15 @@ describe("hub frames: the golden vectors cmux-transport checks too", () => {
 })
 
 describe("hub: who may join", () => {
+  it("admits a store-owned device when the user hub has not cached its registration", async () => {
+    const tok = await token("alice")
+    const phone = await register(tok, "phone", "team-a")
+    const hubs = (env as unknown as { TEAM_HUB: DurableObjectNamespace<TeamHub> }).TEAM_HUB
+    const hub = hubs.get(hubs.idFromName(userHubName("alice")))
+    await runInDurableObject(hub, (_h, state) => state.storage.sql.exec(`DELETE FROM devices WHERE device_id = ?`, phone))
+    const viewer = await joined(tok, crypto.randomUUID(), phone, "viewer")
+    viewer.ws.close()
+  })
   it("admits the owner's devices only, sources only from Mac-kind devices, and validates the request", async () => {
     const tok = await token("alice")
     const mac = await register(tok, "mac", "team-a")
@@ -137,6 +148,59 @@ describe("hub: who may join", () => {
 })
 
 describe("hub: the newest copy, once", () => {
+  it("closes an already connected viewer when its device is removed", async () => {
+    const { tok, phone, sessionId, viewer, m, v } = await room()
+    const hubs = (env as unknown as { TEAM_HUB: DurableObjectNamespace<TeamHub> }).TEAM_HUB
+    const hub = hubs.get(hubs.idFromName(userHubName("alice")))
+    const { roomName, oldEpoch } = await runInDurableObject(hub, (_h, state) => ({
+      roomName: state.storage.sql.exec<{ room_name: string }>(`SELECT room_name FROM hub_rooms WHERE room_name LIKE ?`, `%:${sessionId}`).toArray()[0]!.room_name,
+      oldEpoch: state.storage.sql.exec<{ value: number }>(`SELECT value FROM hub_auth_epoch WHERE id = 1`).toArray()[0]!.value
+    }))
+    const otherPhone = await register(tok, "phone", "team-a")
+    const otherViewer = await joined(tok, sessionId, otherPhone, "viewer")
+    m.ws.send(hubFrame(sessionId, 1, 1, "mac"))
+    await viewer.until((x) => x.binary.length === 1)
+    await otherViewer.until((x) => x.binary.length === 1)
+    expect((await call("DELETE", `/v1/devices/${phone}`, tok)).status).toBe(200)
+    await viewer.until((x) => x.closed)
+    expect(viewer.closeCode).toBe(4002)
+    m.ws.send(hubFrame(sessionId, 1, 2, "mac"))
+    await otherViewer.until((x) => x.binary.length === 2)
+    expect(viewer.binary.map(seqOf)).toEqual([1])
+    expect((await join(tok, sessionId, phone, "viewer")).status).toBe(403)
+    expect((await call("POST", "/v1/devices", tok, { deviceId: phone, kind: "phone", name: "rejoined phone", teamId: "team-a" })).status).toBe(200)
+    const relays = (env as unknown as { HUB_RELAY: DurableObjectNamespace<HubRelay> }).HUB_RELAY
+    const stale = await relays.get(relays.idFromName(roomName)).fetch("https://hub-relay/join", { headers: {
+      upgrade: "websocket", "x-cmux-hub-device": phone, "x-cmux-hub-role": "viewer",
+      "x-cmux-hub-session": sessionId, "x-cmux-hub-epoch": String(oldEpoch)
+    } })
+    expect(stale.status).toBe(403)
+    const rejoined = await joined(tok, sessionId, phone, "viewer")
+    m.ws.send(hubFrame(sessionId, 1, 3, "mac"))
+    await rejoined.until((x) => x.binary.length === 1)
+    expect(rejoined.binary.map(seqOf)).toEqual([3])
+    expect(viewer.binary.map(seqOf)).toEqual([1])
+    for (const s of [rejoined, otherViewer, m, v]) s.ws.close()
+  })
+
+  it("closes every connected room socket when its account is deleted", async () => {
+    const { tok, sessionId, phone, mac, viewer, m, v } = await room()
+    m.ws.send(hubFrame(sessionId, 1, 1, "mac"))
+    await viewer.until((x) => x.binary.length === 1)
+    expect((await call("DELETE", "/v1/me", tok)).status).toBe(200)
+    await Promise.all([viewer, m, v].map((s) => s.until((x) => x.closed)))
+    for (const s of [viewer, m, v]) expect(s.closeCode).toBe(4002)
+    expect((await call("POST", "/v1/devices", tok, { deviceId: phone, kind: "phone", name: "new phone", teamId: "team-a" })).status).toBe(200)
+    expect((await call("POST", "/v1/devices", tok, { deviceId: mac, kind: "mac", name: "new Mac", teamId: "team-a" })).status).toBe(200)
+    const newViewer = await joined(tok, sessionId, phone, "viewer")
+    const newSource = await joined(tok, sessionId, mac, "mac")
+    newSource.ws.send(hubFrame(sessionId, 1, 2, "mac"))
+    await newViewer.until((x) => x.binary.length === 1)
+    expect(newViewer.binary.map(seqOf)).toEqual([2])
+    newViewer.ws.close()
+    newSource.ws.close()
+  })
+
   it("forwards each position once from whichever source is ahead and drops the other copy", async () => {
     const { sessionId, viewer, m, v, mac, vm } = await room()
     // Both sources stream seq 1..4; the Mac is ahead for 1 and 2, the VM for 3 and 4.
