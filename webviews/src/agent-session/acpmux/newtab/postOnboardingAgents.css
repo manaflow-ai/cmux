@@ -61,6 +61,16 @@
   border-top: var(--cmux-hairline, 0.5px) solid var(--acpmux-composer-edge);
 }
 
+.nt-post-agents-list[data-expanded] {
+  max-height: calc(5 * var(--nt-post-row-height));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.nt-post-agents-more {
+  align-self: flex-start;
+}
+
 .nt-post-agents-row {
   min-height: var(--nt-post-row-height);
   padding: var(--nt-post-row-pad-y) var(--ds-space-1, 4px);

@@ -180,6 +180,7 @@ test("the page shows each harness's state on this Mac", async () => {
     "Gemini CLI": "notInstalled",
     OpenCode: "notInstalled",
     Pi: "notInstalled",
+    "Muse Code": "notInstalled",
     "Vercel AI Gateway": "notInstalled",
     // Every harness acpmux runs is in the catalog, listed before it is installed (#31499).
     "Prime Intellect": "notInstalled",
@@ -390,17 +391,60 @@ test("a pending Start Chat cannot duplicate a launch or close the page early", a
   expect(closed).toEqual(["closed"]);
 });
 
-test("Install… opens the setup page of a harness with no install command in a browser tab", async () => {
+test("Vercel AI Gateway opens Models settings instead of installing a CLI", async () => {
   const calls: Call[] = [];
   const container = await renderPage(calls);
-  await act(async () => row(container, "Pi")!.querySelector<HTMLButtonElement>("button")!.click());
-  expect(calls.filter((call) => call.method === "tab.open")).toEqual([
-    {
-      method: "tab.open",
-      params: { kind: "browser", text: "https://github.com/earendil-works/pi", keep: true },
-    },
-  ]);
+  const button = row(container, "Vercel AI Gateway")!.querySelector<HTMLButtonElement>("button")!;
+  const links: string[] = [];
+  document.addEventListener("click", function opened(event) {
+    const link = (event.target as Element).closest("a");
+    if (!link) return;
+    event.preventDefault();
+    links.push(link.href);
+    document.removeEventListener("click", opened);
+  });
+  await act(async () => button.click());
+  expect(links[0]).toMatch(/:\/\/settings\/models$/);
+  expect(calls.some((call) => call.method === "shell.run")).toBe(false);
 });
+
+for (const [name, id, expected] of [
+  ["Pi", "pi", ["@earendil-works/pi-coding-agent", "pi-acp"]],
+  ["DeepSeek", "deepseek", ["@deepseek-ai/dsh"]],
+  ["Kiro", "kiro", ["https://cli.kiro.dev/install"]],
+  ["Muse Code", "muse", ["https://dev.meta.ai/install.sh"]],
+  ["OpenClaw", "openclaw", ["openclaw", "--no-onboard", "--no-prompt"]],
+] as const) {
+  test(`Install ${name} runs in place and checks that same harness before sign-in`, async () => {
+    const calls: Call[] = [];
+    const refreshed: string[] = [];
+    const container = await renderPage(calls, [], {
+      refreshed,
+      shell: { output: [], code: 0 },
+      healthReply: async (target) => ({
+        health: { id: target, verdict: "installed-signed-out", auth: "signedOut" },
+      }),
+    });
+    const agent = row(container, name)!;
+    const install = agent.querySelector<HTMLButtonElement>("button")!;
+    expect(install.textContent).toContain("Install");
+    await act(async () => install.click());
+    await until(() => refreshed.length > 0, "the post-install rescan");
+    const runs = calls.filter((call) => call.method === "shell.run");
+    expect(runs).toHaveLength(1);
+    for (const part of expected) expect(runs[0]!.params.command).toContain(part);
+    expect(calls.some((call) => call.method === "harness.health" && call.params.rescan && call.params.id === id)).toBe(true);
+    expect(calls.some((call) => call.method === "tab.open")).toBe(false);
+    const signIn = agent.querySelector<HTMLButtonElement>("button")!;
+    expect(signIn.textContent).toBe("Sign In");
+    await act(async () => signIn.click());
+    expect(calls.find((call) => call.method === "tab.open")?.params).toMatchObject({
+      kind: "terminal",
+      run: true,
+      keep: true,
+    });
+  });
+}
 
 test("Install runs the install command in place, shows its progress, then checks the harness again", async () => {
   const calls: Call[] = [];

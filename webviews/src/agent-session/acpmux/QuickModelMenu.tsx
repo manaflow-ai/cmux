@@ -822,7 +822,7 @@ export function QuickModelMenu({
       )}
       {!query && shown?.note && shown.setUp && (
         <MenuItem className="acpmux-quick-item" onSelect={() => shown.setUp?.()}>
-          <span className="acpmux-menu-label">{t("harnesses.install")}</span>
+          <span className="acpmux-menu-label">{shown.setUpLabel ?? t("harnesses.install")}</span>
         </MenuItem>
       )}
       <MenuRadioGroup

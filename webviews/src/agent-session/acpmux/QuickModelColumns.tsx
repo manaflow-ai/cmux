@@ -2761,7 +2761,7 @@ function Columns({
                           shown.setUp?.();
                         }}
                       >
-                        <span className="acpmux-cols-name">{t("harnesses.install")}</span>
+                        <span className="acpmux-cols-name">{shown.setUpLabel ?? t("harnesses.install")}</span>
                       </DrivenRow>
                     )}
                     <ModelRowWindow

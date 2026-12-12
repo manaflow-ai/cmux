@@ -321,6 +321,25 @@ test("Copilot uses its product name and opens the terminal without adding an emp
   expect(events).toEqual(["login", "close"]);
 });
 
+test("Muse Code opens terminal login before health loads, without adding an account route", async () => {
+  const { loginFor } = await import("./localAccountSignIn");
+  const added: NewChatAccount[] = [];
+  const terminals: string[] = [];
+  const dialog = await render("muse-code", added, [], undefined, {
+    harnessName: "Muse Code (code)",
+    logIn: async () => {
+      const command = loginFor([], [], "muse-code");
+      if (!command) return "none";
+      terminals.push(command);
+      return "opened";
+    },
+  });
+  expect(dialog.textContent).toContain("Opens Muse Code sign-in in a terminal tab");
+  await submit(dialog);
+  expect(terminals).toEqual(["muse login"]);
+  expect(added).toEqual([]);
+});
+
 test("a sign-in with no login command or no terminal says so in the sheet", async () => {
   const none = await render("gemini", [], [], undefined, { harnessName: "Gemini CLI", logIn: async () => "none" });
   await submit(none);

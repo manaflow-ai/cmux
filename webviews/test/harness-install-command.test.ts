@@ -74,9 +74,10 @@ test("without npm, Install runs each vendor's own installer", () => {
     code: 0,
     log: ["brew install gemini-cli"],
   });
-  // Muse uses its existing setup/docs action; it has no second install command
-  // that could duplicate the provider's official setup flow.
-  expect(INSTALL_COMMANDS.muse).toBeUndefined();
+  expect(run(INSTALL_COMMANDS.muse!, false)).toEqual({
+    code: 0,
+    log: ["curl -fsSL https://dev.meta.ai/install.sh", "bash <echo installer>"],
+  });
 });
 
 // The script reader succeeds with an empty input; a failed curl must still fail Install.
@@ -94,12 +95,12 @@ test("with npm, Install keeps npm, and never also runs a vendor installer", () =
   expect(run(INSTALL_COMMANDS.claude!, true)).toEqual({ code: 0, log: ["npm install -g @anthropic-ai/claude-code"] });
   expect(run(INSTALL_COMMANDS.codex!, true)).toEqual({ code: 0, log: ["npm install -g @openai/codex"] });
   expect(run(INSTALL_COMMANDS.opencode!, true)).toEqual({ code: 0, log: ["npm install -g opencode-ai"] });
-  // Gemini keeps npm when it is available; Muse uses its setup/docs action.
+  // Gemini keeps npm when it is available.
   expect(run(INSTALL_COMMANDS.gemini!, true)).toEqual({
     code: 0,
     log: ["npm install -g @google/gemini-cli"],
   });
-  expect(INSTALL_COMMANDS.muse).toBeUndefined();
+  expect(run(INSTALL_COMMANDS.muse!, true).log[0]).toBe("curl -fsSL https://dev.meta.ai/install.sh");
 });
 
 // First-run finding 6: the network dropped for 20 s during the Claude Code install and it stayed
@@ -113,5 +114,28 @@ test("without npm, a download the network dropped waits for the network, then in
     // It checked the network until it answered, then ran the installer it downloaded.
     expect(result.log.filter((line) => line === "probe").length).toBeGreaterThanOrEqual(3);
     expect(result.log.at(-1)).toMatch(/^(bash|sh) <echo installer>/);
+  }
+});
+
+test("Pi installs both the RPC CLI and adapter; DeepSeek installs the ACP-capable dsh", () => {
+  for (const [id, packages] of [
+    ["pi", "@earendil-works/pi-coding-agent pi-acp"],
+    ["deepseek", "@deepseek-ai/dsh"],
+  ] as const) {
+    expect(run(INSTALL_COMMANDS[id]!, true)).toEqual({
+      code: 0,
+      log: [`npm install -g --engine-strict ${packages}`],
+    });
+    expect(run(INSTALL_COMMANDS[id]!, false).log[0]).toBe("brew install node");
+  }
+});
+
+test("native installers download the selected CLI and propagate download failures", () => {
+  for (const id of ["prime", "omp", "cursor", "hermes", "openclaw", "kiro", "grok", "antigravity"]) {
+    const command = INSTALL_COMMANDS[id]!;
+    const result = run(command, false);
+    expect(result.code).toBe(0);
+    expect(result.log.at(-1)).toMatch(/^(bash|sh) <echo installer>/);
+    expect(run(command, false, 22).code).toBe(22);
   }
 });
