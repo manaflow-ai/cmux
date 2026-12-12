@@ -173,6 +173,31 @@ struct NewTabInstantBootAndMicroShiftTests {
         #expect(view.superview == nil)
     }
 
+    /// Leo: "on loading agent chats, the center new tab page composer is there for a while until the transcript
+    /// properly loads". A New Tab page whose boot painted and that then became a chat must not let that boot
+    /// frame end the chat's loading cover: the cover waits for the chat's own paint.
+    @Test func bootPaintStopsCountingOnceThePageBecomesAChat() async {
+        let model = AgentPaneModel(host: NoHost(), newTab: AgentPaneNewTab(kind: .agent))
+        var earlyReveals = 0
+        model.whenBootOrPainted { earlyReveals += 1 }
+        _ = await model.respond(to: AgentPaneRequest(body: [
+            "method": "pane.painted",
+            "params": ["newTabDrawn": true, "boot": true],
+        ]))
+        #expect(model.hasBootPainted)
+        #expect(earlyReveals == 1)
+
+        model.adoptSession("chat-1")
+        #expect(!model.hasBootPainted, "a chat's page has no New Tab boot frame to reveal")
+        var chatReveals = 0
+        model.whenBootOrPainted { chatReveals += 1 }
+        #expect(chatReveals == 0, "the chat's loading cover waits for the chat's own paint")
+
+        _ = await model.respond(to: AgentPaneRequest(body: ["method": "pane.painted", "params": [:] as [String: Any]]))
+        #expect(model.hasPainted)
+        #expect(chatReveals == 1)
+    }
+
     @Test func strayBootPaintOnChatOrParkedSpareNeverMarksPaintedOrBootPainted() async {
         // Chat tab (`newTab == nil`): stray `pane.painted { boot: true }` must return early without marking painted.
         let chatModel = AgentPaneModel(host: NoHost())
