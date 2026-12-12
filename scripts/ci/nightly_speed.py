@@ -102,6 +102,8 @@ import time
 import zlib
 from urllib.parse import urlencode
 from typing import Any, Callable, Dict, List, Optional, Tuple
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 SCHEMA = 2
 REPO = "manaflow-ai/cmux"
@@ -446,9 +448,9 @@ def signed_head(build: str, fetch: Optional[Callable[[str], bytes]] = None,
                                               bytes.fromhex("302a300506032b6570032100") + base64.b64decode(key))):
                 with open(path, "wb") as f:
                     f.write(data)
-            subprocess.run(["openssl", "pkey", "-pubin", "-inform", "DER", "-in", paths[2], "-out", paths[3]],
+            run_bounded(["openssl", "pkey", "-pubin", "-inform", "DER", "-in", paths[2], "-out", paths[3]],
                            check=True, capture_output=True, timeout=NOTES_TIMEOUT_S)
-            if subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-inkey", paths[3], "-rawin", "-in",
+            if run_bounded(["openssl", "pkeyutl", "-verify", "-pubin", "-inkey", paths[3], "-rawin", "-in",
                                paths[0], "-sigfile", paths[1]], capture_output=True,
                               timeout=NOTES_TIMEOUT_S).returncode != 0:
                 return None

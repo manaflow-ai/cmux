@@ -12,6 +12,9 @@ import time
 from datetime import datetime, timedelta
 from urllib.parse import quote
 from xml.dom import minidom
+import os  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 MARKER = re.compile(r"<!--\s*cmux-published-sha:\s*([0-9a-f]{40})\s*-->", re.I)
 SPARKLE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
@@ -50,7 +53,7 @@ class GitHub:
     def request(args: list[str]) -> dict:
         for attempt in range(3):
             try:
-                result = subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=90)
+                result = run_bounded(["gh", "api", *args], capture_output=True, text=True, timeout=90)
             except subprocess.TimeoutExpired:
                 result = None
             if result is not None and not result.returncode:

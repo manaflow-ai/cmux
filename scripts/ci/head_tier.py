@@ -216,6 +216,8 @@ import urllib.parse
 import urllib.request
 import sys
 import time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 FULL_CI = "full-ci"
 # The start of the red-head base merge rule's reason (head_tier docstring, cut b).
@@ -426,14 +428,14 @@ def local_compare(base: str, sha: str) -> dict | None:
     shallow = _git("rev-parse", "--is-shallow-repository").strip() == "true"
 
     def have(rev: str) -> bool:
-        return subprocess.run(["git", "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True,
+        return run_bounded(["git", "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True,
                               timeout=30).returncode == 0
 
     def fetch(rev: str, depth: int) -> None:
         if (rev, depth) in FETCHED:
             return
         FETCHED.add((rev, depth))
-        _git("fetch", "--no-tags", "--quiet", *([f"--depth={depth}"] if shallow else []), "--filter=blob:none",
+        _git("fetch", "--no-recurse-submodules", "--no-tags", "--quiet", *([f"--depth={depth}"] if shallow else []), "--filter=blob:none",
              "origin", rev)
 
     if not have(sha):
@@ -452,8 +454,8 @@ def local_compare(base: str, sha: str) -> dict | None:
         if deepen and not shallow:
             break
         if deepen:
-            _git("fetch", "--no-tags", "--quiet", f"--deepen={deepen}", "--filter=blob:none", "origin", head, sha)
-        found = subprocess.run(["git", "merge-base", head, sha], capture_output=True, text=True, timeout=30)
+            _git("fetch", "--no-recurse-submodules", "--no-tags", "--quiet", f"--deepen={deepen}", "--filter=blob:none", "origin", head, sha)
+        found = run_bounded(["git", "merge-base", head, sha], capture_output=True, text=True, timeout=30)
         if found.returncode == 0 and found.stdout.strip():
             merge_base = found.stdout.strip()
             break
@@ -656,19 +658,24 @@ def _epoch(stamp: object) -> float | None:
         return None
 
 
-def head_green_before(checks: list | None, statuses: list | None, cutoff: float | None) -> bool:
-    """Whether a head passed everything that ran on it before CUTOFF (epoch seconds): STATUSES (the combined status's
-    `statuses`, each context's newest) hold `cmux/land-tier` success and nothing but success, and of CHECKS (check
-    runs) started before CUTOFF, each name's newest run that was not skipped completed `success` or `neutral`. A check
-    run with no start time, any unread input, or no check run at all is not green."""
-    if cutoff is None or not isinstance(checks, list) or not isinstance(statuses, list):
+def _land_statuses_green(statuses: list | None) -> bool:
+    """The combined status must prove the land tier and every other context green."""
+    if not isinstance(statuses, list):
         return False
     states: dict[str, str] = {}
     for item in statuses:
         if not isinstance(item, dict):
             return False
         states.setdefault(str(item.get("context") or ""), str(item.get("state") or ""))
-    if states.get(LAND_STATUS) != "success" or any(state != "success" for state in states.values()):
+    return states.get(LAND_STATUS) == "success" and all(state == "success" for state in states.values())
+
+
+def head_green_before(checks: list | None, statuses: list | None, cutoff: float | None) -> bool:
+    """Whether a head passed everything that ran on it before CUTOFF (epoch seconds): STATUSES (the combined status's
+    `statuses`, each context's newest) hold `cmux/land-tier` success and nothing but success, and of CHECKS (check
+    runs) started before CUTOFF, each name's newest run that was not skipped completed `success` or `neutral`. A check
+    run with no start time, any unread input, or no check run at all is not green."""
+    if cutoff is None or not isinstance(checks, list) or not _land_statuses_green(statuses):
         return False
     newest: dict[str, tuple[float, int, dict]] = {}
     for run in checks:
@@ -802,8 +809,14 @@ def same_head_facts(event: dict) -> dict:
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
     cutoff = _epoch(pr.get("updated_at"))
-    statuses = statuses_at(repo, sha, token) if cutoff is not None else None
-    checks = checks_at(repo, sha, token) if statuses is not None else None
+    if cutoff is None:
+        return {"same_head_landed": False}
+    statuses = statuses_at(repo, sha, token)
+    # A red, pending or unread status already rules out reuse. Avoid up to
+    # CHECK_PAGES additional REST reads whose result cannot change that verdict.
+    if not _land_statuses_green(statuses):
+        return {"same_head_landed": False}
+    checks = checks_at(repo, sha, token)
     return {"same_head_landed": head_green_before(checks, statuses, cutoff)}
 
 
@@ -1016,7 +1029,7 @@ def tier(event_name: str, event: dict, switch: str = "1", facts: dict | None = N
 
 
 def _git(*args: str) -> str:
-    return subprocess.run(["git", *args], check=True, capture_output=True, text=True, timeout=60).stdout
+    return run_bounded(["git", *args], check=True, capture_output=True, text=True, timeout=60).stdout
 
 
 def head_facts(event: dict, depth: int = 30, actions: tuple[str, ...] = ("synchronize",)) -> dict | None:
@@ -1042,7 +1055,7 @@ def head_facts(event: dict, depth: int = 30, actions: tuple[str, ...] = ("synchr
             return parents, int(stamp.split()[-2]), message.strip()
 
         def have(rev: str) -> bool:
-            return subprocess.run(["git", "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True,
+            return run_bounded(["git", "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True,
                                   timeout=30).returncode == 0
 
         # A depth only bounds the download in a checkout that is already shallow (CI's); in a full clone it would
@@ -1050,7 +1063,7 @@ def head_facts(event: dict, depth: int = 30, actions: tuple[str, ...] = ("synchr
         shallow = _git("rev-parse", "--is-shallow-repository").strip() == "true"
 
         def fetch(rev: str, depth_wanted: int) -> None:
-            _git("fetch", "--no-tags", "--quiet", *([f"--depth={depth_wanted}"] if shallow else []),
+            _git("fetch", "--no-recurse-submodules", "--no-tags", "--quiet", *([f"--depth={depth_wanted}"] if shallow else []),
                  "--filter=tree:0", "origin", rev)
 
         if not have(sha):
@@ -1132,9 +1145,9 @@ def pushed_on_top(before: str, sha: str, depth: int = 30) -> bool:
         shallow = _git("rev-parse", "--is-shallow-repository").strip() == "true"
 
         def commit(rev: str) -> tuple[str, list[str]]:
-            if subprocess.run(["git", "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True,
+            if run_bounded(["git", "cat-file", "-e", f"{rev}^{{commit}}"], capture_output=True,
                               timeout=30).returncode != 0:
-                _git("fetch", "--no-tags", "--quiet", *([f"--depth={depth + 1}"] if shallow else []),
+                _git("fetch", "--no-recurse-submodules", "--no-tags", "--quiet", *([f"--depth={depth + 1}"] if shallow else []),
                      "--filter=tree:0", "origin", sha)
             header = _git("cat-file", "commit", rev).partition("\n\n")[0].splitlines()
             tree = next(line.split()[1] for line in header if line.startswith("tree "))
@@ -1202,7 +1215,7 @@ def _load_at_head(root: str, rel: str) -> dict:
     if data:
         return data
     try:
-        out = subprocess.run(["git", "-C", root, "show", f"HEAD:{rel}"], capture_output=True, text=True,
+        out = run_bounded(["git", "-C", root, "show", f"HEAD:{rel}"], capture_output=True, text=True,
                              timeout=20, check=False)
         parsed = json.loads(out.stdout) if out.returncode == 0 else {}
     except (OSError, ValueError, subprocess.SubprocessError):

@@ -670,9 +670,12 @@ def test_reds():
     """scripts/ci/test_reds.py, the one per-test classifier, loaded by path (as base_red_excuse.py loads it)."""
     global _TEST_REDS
     if _TEST_REDS is None:
-        spec = importlib.util.spec_from_file_location("test_reds", Path(__file__).with_name("test_reds.py"))
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = sys.modules.get("test_reds")  # one module object per file, whichever loads it first (tests/test_script_module_loads.py)
+        if module is None:
+            spec = importlib.util.spec_from_file_location("test_reds", Path(__file__).with_name("test_reds.py"))
+            module = importlib.util.module_from_spec(spec)
+            sys.modules["test_reds"] = module
+            spec.loader.exec_module(module)
         _TEST_REDS = module
     return _TEST_REDS
 

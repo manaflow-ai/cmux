@@ -73,7 +73,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_execution_registry import (  # noqa: E402
-    FRAGMENTS, LEGACY, Fragments, layout_findings, load_tree, load_tree_at, registry_sources,
+    FRAGMENTS, LEGACY, Fragments, entry_name, grown_fragment_entries, layout_findings, load_tree, load_tree_at,
+    registry_sources,
 )
 import workload_entrypoints  # noqa: E402
 
@@ -278,7 +279,7 @@ def registration_hint(path: str, workflows: Path = WORKFLOWS, live_lanes: set[st
         )
     return (
         "\n      Run python3 scripts/ci/validate_test_execution_registry.py --write, or paste into\n"
-        f"      {registry_file_hint(path, workflows.parents[1])} (entries sorted by path):\n\n"
+        f"      {registry_file_hint(path, workflows.parents[1])}:\n\n"
         "          [[test]]\n"
         f'          path = "{path}"\n'
         f'          lane = "{lane}"\n\n'
@@ -287,13 +288,10 @@ def registration_hint(path: str, workflows: Path = WORKFLOWS, live_lanes: set[st
 
 
 def registry_file_hint(path: str, root: Path = ROOT) -> str:
-    """The registry file a test's entry goes in: its area's fragment, or the old single file."""
+    """The registry file a test's entry goes in: a file of its own, or the old single file."""
     if not (root / FRAGMENTS).is_dir():
         return LEGACY
-    from test_execution_registry import fragment_for  # noqa: PLC0415
-
-    areas = {fragment.name.removesuffix(".toml") for fragment in (root / FRAGMENTS).glob("*.toml")}
-    return f"{FRAGMENTS}/{fragment_for(path, areas)}"
+    return f"{FRAGMENTS}/{entry_name(path)}"
 
 
 def merge_base(base_sha: str, root: Path = ROOT) -> str | None:
@@ -334,7 +332,7 @@ def register_derivable(root: Path = ROOT, only: set[str] | None = None) -> list[
     added = [path for path in discovered
              if path not in registered and (only is None or path in only) and workflow_running(path, workflows)]
     if added and (root / FRAGMENTS).is_dir():
-        # Each entry goes in its area's fragment, at its sorted place.
+        # Each new entry goes in a file of its own (RFD 0212), never an area fragment.
         fragments = Fragments(root)
         for path in added:
             fragments.put(path, f'[[test]]\npath = "{path}"\nlane = "{DIRECT_RUN_LANE}"')
@@ -518,6 +516,18 @@ def validate(
 
         paths.append(path)
         by_path[path] = entry
+
+    if base_sha and (root / FRAGMENTS).is_dir():
+        try:
+            grown = grown_fragment_entries(root, comparison_point(base_sha, root))
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            warnings.append(f"could not read the base registry at {base_sha}: {error}")
+            grown = set()
+        for path in sorted(grown):
+            errors.append(
+                f"{path}: added to an area fragment of {FRAGMENTS}/; a new entry goes in its own file, "
+                f"{FRAGMENTS}/{entry_name(path)}, so two pull requests never append to one file (RFD 0212). "
+                f"Fix: python3 scripts/ci/test_execution_registry.py fix --base {base_sha}")
 
     if base_duplicates is None and base_sha:
         try:

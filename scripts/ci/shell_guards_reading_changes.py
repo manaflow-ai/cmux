@@ -27,6 +27,8 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ".github/workflows/ci-guards.yml"
@@ -192,7 +194,7 @@ def main(argv: list[str]) -> int:
             code = code or subprocess.run(["bash", "scripts/ci/init-submodule.sh", sub], cwd=ROOT).returncode
         try:
             if not code:
-                code = subprocess.run(["bash", guard], cwd=ROOT, timeout=GUARD_TIMEOUT).returncode
+                code = run_bounded(["bash", guard], cwd=ROOT, timeout=GUARD_TIMEOUT).returncode
         except subprocess.TimeoutExpired:
             print(f"{guard} ran past {GUARD_TIMEOUT}s", flush=True)
             code = 124

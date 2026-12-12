@@ -14,8 +14,10 @@ settled_ms, prior_chat_front_ms, prior_chat_live_ms, warm_switch_ms; t0 = the pr
                  cmuxNext.launchSnapshotPath.* key) and `launch_snapshot_applied` whether the launch marked it: the
                  row fails when the domain held any key or the mark is there. A new HOME is not enough: cfprefsd
                  keeps the bundle's defaults in the account's real preferences, so an earlier run's leak in.
-                 The first-launch "downloaded from the Internet" prompt is answered Open (cua-driver, else System
-                 Events) and the time it waited for a person is kept apart (prompt_wait_ms). Also from the `open`:
+                 The first-launch "downloaded from the Internet" prompt is answered Open through cua-driver; a host
+                 whose cua-driver cannot answer it skips the round (`skipped`) rather than raise a prompt nobody
+                 answers, and one never got past is put off with Cancel before the round ends. The time it waited
+                 for a person is kept apart (prompt_wait_ms). Also from the `open`:
                  open_to_spawn_ms, open_to_first_window_ms, open_to_settled_ms; Home or the first-run page in a
                  visible window (home_ms); and from the unified log, syspolicyd's and XProtect's first and last event
                  after the `open` (gate.syspolicyd_span_ms, gate.xprotect_span_ms) with the lines naming an
@@ -43,6 +45,9 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
+from ci_process_tree import terminate as terminate_tree  # noqa: E402
 
 QUARANTINE_FLAGS = 0x0083  # what Safari writes: downloaded, by a browser, quarantined
 GATE_LOG = ('process == "syspolicyd" OR process BEGINSWITH[c] "xprotect" OR process == "amfid" '
@@ -75,7 +80,7 @@ def _readable(fds, timeout=None):
 
 def run_text(args: list[str], timeout: float = 120) -> tuple[int, str]:
     try:
-        done = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        done = run_bounded(args, capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.SubprocessError) as error:
         return -1, f"error: {error}"
     return done.returncode, (done.stdout + done.stderr).strip()
@@ -183,7 +188,7 @@ class CuaSession:
     def __init__(self, argv: list[str], timeout: float = 60.0):
         self.timeout, self.n = timeout, 0
         self.p = subprocess.Popen(argv + ["mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.DEVNULL, text=True, bufsize=1)
+                                  stderr=subprocess.DEVNULL, text=True, bufsize=1, start_new_session=True)
         self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
                                 "clientInfo": {"name": "startup_paths", "version": "1"}})
         self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
@@ -236,7 +241,7 @@ class CuaSession:
             self.p.stdin.close()
             self.p.wait(timeout=5)
         except (OSError, subprocess.SubprocessError):
-            self.p.kill()
+            terminate_tree(self.p)
 
 
 _SESSION: CuaSession | None = None
@@ -385,10 +390,30 @@ def press_element(pid: int, window_id: int, element: dict) -> dict:
     return {"error": " | ".join(tried)[-400:] or "no way to press it", "element": element.get("line") or element.get("role")}
 
 
-def answer_prompt() -> dict | None:
-    """When the first-launch prompt is on screen, press its Open button; None while there is none. cua-driver holds
-    the Accessibility grant a measure step lacks; System Events only without it (a first System Events call may ask
-    for the Automation grant in a dialog of its own)."""
+def cannot_answer_prompt() -> str | None:
+    """Why this host could not answer the first-launch prompt, or None when cua-driver can (or may).
+
+    A fresh install raises Gatekeeper's "downloaded from the Internet" prompt, and nothing ends it but a press.
+    On a fleet Mac whose cua-driver is missing or lacks Accessibility, the prompt stayed on the screen after the
+    round, one per round (five on a fleet Mac on 2026-11-17, over every later capture, until a person came). So
+    the quarantined launch runs only where cua-driver is installed and does not report Accessibility missing.
+    System Events is no way: its first call from a step's shell asks for an Automation grant, a prompt of its own
+    (and with no grant each look hung 20 s, CUA_PATHS above)."""
+    if not cua_argv():
+        return f"no CuaDriver at {', '.join(str(p) for p in CUA_PATHS)}"
+    granted = cua("check_permissions", {})
+    if granted.get("error"):
+        return None  # a driver without the tool, or a refusal: the round runs, and an unpressed prompt is cancelled
+    if walk(granted, lambda o: isinstance(o, dict) and o.get("accessibility") is False) or re.search(
+            r"accessibility\W{0,4}(?:not granted|false|denied|missing)", str(granted.get("markdown", "")), re.I):
+        return "cua-driver holds no Accessibility grant"
+    return None
+
+
+def answer_prompt(button: str = "Open") -> dict | None:
+    """When the first-launch prompt is on screen, press BUTTON (Open) on it; None while there is none. cua-driver holds
+    the Accessibility grant a measure step lacks (cannot_answer_prompt checks it before a round installs); System
+    Events only without it (a first System Events call may ask for the Automation grant in a dialog of its own)."""
     code, out = run_text(["pgrep", "-x", "-U", str(os.getuid()), "CoreServicesUIAgent"], timeout=10)
     agents = [int(p) for p in out.split() if p.isdigit()] if code == 0 else []
     if not agents:
@@ -401,7 +426,7 @@ def answer_prompt() -> dict | None:
         for win in wins:
             state = cua("get_window_state", {"pid": agents[0], "window_id": win["window_id"], "include_screenshot": False,
                                              "include_accessibility_tree": True, "max_depth": 30, "max_elements": 400})
-            hit, labels = open_button(state)
+            hit, labels = open_button(state, button)
             seen += labels
             if hit is not None:
                 click = press_element(agents[0], win["window_id"], hit)
@@ -411,11 +436,11 @@ def answer_prompt() -> dict | None:
                 seen.append(f"error: {str(state['error'])[-160:]}")
             elif not labels:
                 seen.append(tree_shape(state))
-        # On screen with no Open found: name what the window held, so the round says why it never pressed.
+        # On screen with no BUTTON found: name what the window held, so the round says why it never pressed.
         return {"by": "cua-driver", "click": None, "windows": len(wins), "seen": seen[:12]} if wins else None
     script = ('tell application "System Events" to tell process "CoreServicesUIAgent"\n'
               'if (count of windows) is 0 then return "none"\n'
-              'click button "Open" of window 1\nreturn "clicked"\nend tell')
+              'click button "' + button + '" of window 1\nreturn "clicked"\nend tell')
     if _SYSTEM_EVENTS_DEAD is not None:  # it hung or refused once: every later look would block the round 20 s
         return {"by": "system-events", "shown": False, "error": _SYSTEM_EVENTS_DEAD}
     code, out = run_text(["osascript", "-e", script], timeout=SYSTEM_EVENTS_S)
@@ -476,13 +501,13 @@ def install(smoke, dmg: Path, root: Path) -> tuple[Path, dict]:
     image = root / dmg.name
     shutil.copyfile(dmg, image)
     value = quarantine_value()
-    subprocess.run(["xattr", "-w", "com.apple.quarantine", value, str(image)], check=True, timeout=30)
+    run_bounded(["xattr", "-w", "com.apple.quarantine", value, str(image)], check=True, timeout=30)
     info: dict = {"dmg_quarantine": xattr_quarantine(image)}
     mount = root / "mnt"
     mount.mkdir()
     try:
         started = time.monotonic()
-        subprocess.run(["hdiutil", "attach", str(image), "-nobrowse", "-readonly", "-noautofsck", "-mountpoint", str(mount)],
+        run_bounded(["hdiutil", "attach", str(image), "-nobrowse", "-readonly", "-noautofsck", "-mountpoint", str(mount)],
                        check=True, stdout=subprocess.DEVNULL, timeout=600)
         info["mount_ms"] = round((time.monotonic() - started) * 1000)
         apps = sorted(mount.glob("*.app"))
@@ -492,7 +517,7 @@ def install(smoke, dmg: Path, root: Path) -> tuple[Path, dict]:
         dest = root / "Applications" / apps[0].name
         dest.parent.mkdir()
         started = time.monotonic()
-        subprocess.run(["ditto", str(apps[0]), str(dest)], check=True, timeout=900)
+        run_bounded(["ditto", str(apps[0]), str(dest)], check=True, timeout=900)
         info["copy_ms"] = round((time.monotonic() - started) * 1000)
     finally:
         smoke.detach(mount)
@@ -500,7 +525,7 @@ def install(smoke, dmg: Path, root: Path) -> tuple[Path, dict]:
     info["app_quarantine"] = xattr_quarantine(dest)
     if info["app_quarantine"] is None:
         # The image did not hand its quarantine to the copy: put it on the bundle, as a browser download's copy has.
-        subprocess.run(["xattr", "-w", "com.apple.quarantine", value, str(dest)], check=True, timeout=30)
+        run_bounded(["xattr", "-w", "com.apple.quarantine", value, str(dest)], check=True, timeout=30)
         info["app_quarantine"], info["quarantine_set_by_harness"] = xattr_quarantine(dest), True
     return dest, info
 
@@ -510,6 +535,13 @@ def fresh_install_round(smoke, dmg: Path, index: int, prepare_env=None, seconds:
     root = Path(tempfile.mkdtemp(prefix="cmux-gfi-", dir="/tmp"))
     row: dict = {"path": "fresh-install", "state": "first-run", "fresh_round": index, "failures": [],
                  "prior_chat_front_ms": None, "prior_chat_live_ms": None, "warm_switch_ms": None}
+    reason = cannot_answer_prompt()
+    if reason:
+        # Never raise a prompt nobody can answer: the round is a failure that says why, and no quarantined copy runs.
+        shutil.rmtree(root, ignore_errors=True)
+        row["skipped"] = reason
+        row["failures"].append(f"skipped: Gatekeeper's first-launch prompt could not be answered here ({reason})")
+        return row
     try:
         app, row["install"] = install(smoke, dmg, root)
         bundle_id, executable = smoke.bundle_info(app)
@@ -581,7 +613,7 @@ def open_launch(smoke, root: Path, app: Path, executable: str, bundle_id: str, s
     looks = {"asked": 0, "answered": 0}  # snapshot.get calls while Home was awaited, and how many answered
     next_look = 0.5
     opened_wall, opened = time.time(), time.monotonic()
-    opener = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    opener = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
     try:
         while True:
             elapsed = time.monotonic() - opened
@@ -627,6 +659,9 @@ def open_launch(smoke, root: Path, app: Path, executable: str, bundle_id: str, s
             time.sleep(0.05 if "first_window_frame_committed" not in marks else 0.25)
     finally:
         until_wall = time.time()
+        if prompt.get("shown_ms") is not None and not prompt.get("clicked_ms"):
+            # A prompt this round raised and never got past is put off before the round ends, never left behind.
+            prompt["cancel"] = answer_prompt("Cancel")
         pids = set(smoke.own_pids(root))
         if found is not None:
             bundle = found[1].split("/Contents/MacOS/")[0]
@@ -637,7 +672,7 @@ def open_launch(smoke, root: Path, app: Path, executable: str, bundle_id: str, s
         try:
             opener.wait(timeout=10)
         except subprocess.TimeoutExpired:
-            opener.kill()
+            terminate_tree(opener)
     record = root / "h" / "Library" / "Application Support" / bundle_id / "launch-times.jsonl"
     try:
         launch_times = json.loads(record.read_text().splitlines()[-1])
@@ -855,6 +890,20 @@ def self_test() -> int:
         os.rmdir(d)
     shape = tree_shape({"window": {"role": "AXWindow"}, "markdown": "x" * 50})
     assert "1 elements {'AXWindow': 1}" in shape and "text 50 chars" in shape, shape
+    # No way to answer Gatekeeper's prompt: the round never installs or opens a quarantined copy.
+    global _CUA
+    saved_cua = _CUA
+    try:
+        _CUA = []
+        assert cannot_answer_prompt().startswith("no CuaDriver at "), cannot_answer_prompt()
+
+        class NoInstall:
+            def __getattr__(self, name):
+                raise AssertionError(f"a skipped round used smoke.{name}")
+        row = fresh_install_round(NoInstall(), Path("/nonexistent.dmg"), 0)
+        assert row["skipped"] and row["failures"][0].startswith("skipped: Gatekeeper"), row
+    finally:
+        _CUA = saved_cua
     print("startup_paths self-test: ok")
     return 0
 

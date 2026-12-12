@@ -159,7 +159,21 @@ source "$script_dir/swift-test-debug-info.sh" || exit 2
 # shellcheck source=scripts/ci/swiftpm-binary-module-guard.sh
 source "$script_dir/swiftpm-binary-module-guard.sh" || exit 2
 debug_info_args=(${swift_test_debug_info_args[@]+"${swift_test_debug_info_args[@]}"})
-evidence_dir="$(mktemp -d)"
+# The run's evidence (the test list, the filters, each suite's log and status)
+# lives in the package's own checkout, not in the temp dir. On macOS a bare
+# `mktemp -d` ignores TMPDIR and always uses the account's per-user temp dir
+# (/var/folders/.../T), so a fleet step's own TMPDIR never applied, and a host
+# disk cleaner sweeps that dir by idle time. Under disk pressure it removed a
+# folder nothing had written for an hour; a 63-minute cold build writes nothing
+# here between the list starting and finishing, so the step built and then ran
+# no tests ("filters.txt: No such file or directory"). tmp-*/ is git-ignored,
+# the EXIT trap removes it, and a warm slot's `git clean -x` removes a killed
+# run's. A package folder that cannot take it (read-only) falls back to mktemp.
+evidence_dir=""
+if evidence_parent="$(cd "$package_path" 2>/dev/null && pwd -P)"; then
+  evidence_dir="$(mktemp -d "$evidence_parent/tmp-swift-suites.XXXXXX" 2>/dev/null)" || evidence_dir=""
+fi
+[ -n "$evidence_dir" ] || evidence_dir="$(mktemp -d)"
 trap 'rm -rf "$evidence_dir"' EXIT
 # Fleet ci-steps check the ref out with every submodule deinitialized: populate
 # the ones this package reaches through local dependencies (vendor/bonsplit),

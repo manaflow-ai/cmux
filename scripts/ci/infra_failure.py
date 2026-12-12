@@ -174,7 +174,7 @@ def shell(script: str, pause: float = RETRY_PAUSE_S, out=sys.stdout) -> int:
 
 def _run(script: str, out) -> tuple[int, str]:
     proc = subprocess.Popen(["bash", "--noprofile", "--norc", "-eo", "pipefail", script],
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True)
     kept: list[str] = []
     assert proc.stdout is not None
     for line in proc.stdout:

@@ -211,11 +211,13 @@ def python_imports(text: str) -> set[str]:
 PY_MODULE_DIRS = ("scripts/", "tests/")  # where tests import modules from (scripts/ci, tests/ helpers)
 
 
-def python_modules(root: Path) -> dict[str, list[str]]:
+def python_modules(root: Path, *, inventory: list[str] | None = None) -> dict[str, list[str]]:
     """Module stem -> the tracked scripts/ and tests/ .py paths of that stem, from git's listing alone (no file read):
     what test_reads() needs to find a test's helpers, so a sparse checkout without scripts/ derives the same reads."""
     modules: dict[str, list[str]] = {}
-    for path in tracked(root, "scripts") + tracked(root, "tests"):
+    paths = (tracked(root, "scripts") + tracked(root, "tests") if inventory is None
+             else (path for path in inventory if path.startswith(PY_MODULE_DIRS)))
+    for path in paths:
         if path.endswith(".py") and "/node_modules/" not in path:
             modules.setdefault(Path(path).stem, []).append(path)
     return modules
@@ -539,15 +541,17 @@ def declared_reads(text: str, index: _Index | None = None) -> set[str]:
     return found
 
 
-def _spelled(tree: ast.AST, nodes) -> set[str]:
-    """Every path NODES spell out (string constants, Path-division chains), read or not: asserted_only() compares
-    what an assertion spells with what the rest of the source spells."""
-    found: set[str] = set()
+def _spellings(nodes):
+    """Yield each path spelling without constructing a set for unrelated nodes."""
     for node in nodes:
         value = _chain(node) if isinstance(node, (ast.Constant, ast.BinOp)) else None
         if value and len(value) < 200 and "\n" not in value and " " not in value:
-            found.add(value.strip("/").removeprefix("./"))
-    return found
+            yield value.strip("/").removeprefix("./")
+
+
+def _spelled(tree: ast.AST, nodes) -> set[str]:
+    """Every path NODES spell out (string constants, Path-division chains), read or not."""
+    return set(_spellings(nodes))
 
 
 def asserted_only(text: str, index: _Index | None = None) -> set[str]:
@@ -560,9 +564,17 @@ def asserted_only(text: str, index: _Index | None = None) -> set[str]:
     tree = index.tree
     expected = [arg for node in index.nodes if _is_assertion(node) for arg in _call_arguments(node)
                 if isinstance(arg, ast.Constant)]
+    remaining = _spelled(tree, expected)
+    if not remaining:
+        return remaining
     held = {id(arg) for arg in expected}
-    elsewhere = _spelled(tree, (node for node in index.nodes if id(node) not in held))
-    return _spelled(tree, expected) - elsewhere
+    # Only assertion candidates can survive the difference. Stop once every
+    # candidate also occurs elsewhere; unrelated spellings need no set entries.
+    for value in _spellings(node for node in index.nodes if id(node) not in held):
+        remaining.discard(value)
+        if not remaining:
+            break
+    return remaining
 
 
 ENUMERATES = re.compile(r"\.(?:glob|rglob|iterdir)\(|os\.(?:walk|listdir|scandir)\(|\bglob\.glob\(")
@@ -596,7 +608,31 @@ def _raw_reads_of(texts: list[str]) -> dict[str, tuple[set[str], set[str], bool]
     return {text: _raw_reads(text) for text in texts}
 
 
-def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]]) -> dict[str, set[str]]:
+def tracked_folder_counts(files: set[str]) -> dict[str, int]:
+    """Count tracked descendants once per distinct immediate parent.
+
+    Preserve pathlib's ancestor spelling and exclude the checkout root, just
+    as the original folder-membership and descendant-count scans did.
+    """
+    from collections import Counter
+
+    counts: dict[str, int] = {}
+    # Use the spelling as the key, even on a case-insensitive pathlib flavour.
+    for folder, count in Counter(str(Path(f).parent) for f in files).items():
+        for name in (folder, *(str(parent) for parent in Path(folder).parents)):
+            if name != ".":
+                counts[name] = counts.get(name, 0) + count
+    return counts
+
+
+def tracked_inventory(root: Path) -> list[str] | None:
+    """One full Git index listing; distinguish an empty index from an unreadable one."""
+    listing = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True)
+    return [p for p in listing.stdout.split("\0") if p] if listing.returncode == 0 else None
+
+
+def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]], *,
+               inventory: list[str] | None = None) -> dict[str, set[str]]:
     """Per test: the tracked files, and the directories it enumerates (a glob, rglob, iterdir, walk or listdir in
     its source), that it spells with two or more segments outside scripts/ and tests/ (the import graph covers
     those), itself and through the tests/ helper modules it imports. A directory a source only names to open one
@@ -609,26 +645,20 @@ def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]]
     # local tool wrote) differs between a CI checkout, a lane's worktree and a laptop, so the derived read map
     # (python_tests_reading_changes.derived_inputs) drifted by the machine (cmux-next checks, Companion workflows,
     # 2026-12-01). No git: what is on disk.
-    listing = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True)
-    files = {p for p in listing.stdout.split("\0") if p} if listing.returncode == 0 else None
-    folders = {str(parent) for f in files or () for parent in Path(f).parents if str(parent) != "."}
+    if inventory is None:
+        inventory = tracked_inventory(root)
+    files = set(inventory) if inventory is not None else None
+    under = tracked_folder_counts(files or set())
 
     def on_disk(r: str) -> bool:
-        return (root / r).exists() if files is None else r in files or r in folders
+        return (root / r).exists() if files is None else r in files or r in under
 
     def is_file(r: str) -> bool:
         return (root / r).is_file() if files is None else r in files
 
-    under: dict[str, int] = {}  # tracked files per folder, counted from the listing once (not one git call a folder)
-
     def files_under(r: str) -> int:
         if files is None:
             return len(tracked(root, r))
-        if not under:
-            for f in files:
-                for parent in Path(f).parents:
-                    if str(parent) != ".":
-                        under[str(parent)] = under.get(str(parent), 0) + 1
         return under.get(r.rstrip("/"), 0)
 
     raw = _raw_reads_of(list(dict.fromkeys(corpus.values())))
@@ -666,6 +696,32 @@ def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]]
             for test, text in corpus.items()}
 
 
+def index_readers(reads: dict[str, set[str]]) -> dict[str, list[str]]:
+    """Invert the declared reads once, without changing their selection semantics."""
+    indexed: dict[str, list[str]] = {}
+    for test, found in reads.items():
+        for ref in found:
+            indexed.setdefault(ref, []).append(test)
+    return indexed
+
+
+def matching_readers(indexed: dict[str, list[str]], path: str) -> dict[str, str]:
+    """Tests reading PATH or an ancestor, with the same first sorted match as the scan.
+
+    All matching references are prefixes of PATH, so shortest first is also
+    lexicographically first. Preserve literal slash-boundary matching.
+    """
+    matched: dict[str, str] = {}
+    for end, char in enumerate(path):
+        if char == "/":
+            ref = path[:end]
+            for test in indexed.get(ref, ()):
+                matched.setdefault(test, ref)
+    for test in indexed.get(path, ()):
+        matched.setdefault(test, path)
+    return matched
+
+
 def distinctive(path: str) -> str | None:
     name = Path(path).name
     if not path.startswith(BASENAME_DIRS) or name in COMMON or "." not in name or len(name) < 8:
@@ -688,7 +744,7 @@ def plan(root: Path, files: list[str], names_data: bool = True) -> dict:
     native: dict[str, str] = {}
     docs: list[str] = []
     unmapped = []
-    reads = None  # test_reads(), read on the first path
+    reads = None  # indexed test_reads(), read on the first path
     corpus_web = None  # WebTests, read on the first webviews change
     py_imports = PythonImports(root) if any(f.startswith(PY_MODULE_DIRS) and f.endswith(".py") for f in files) else None
     test_imports = {test: python_imports(text) for test, text in corpus.items()} if py_imports else {}
@@ -751,9 +807,11 @@ def plan(root: Path, files: list[str], names_data: bool = True) -> dict:
                 cargo.append(path)
                 hit = True
         if reads is None:
-            reads = test_reads(root, corpus, (py_imports or PythonImports(root)).modules)
-        for test, found in reads.items():
-            via = next((r for r in sorted(found) if path == r or path.startswith(r + "/")), None)
+            # Data-only changes need the module inventory for helper reads, not
+            # the reverse import graph (which reads every Python source).
+            modules = py_imports.modules if py_imports is not None else python_modules(root)
+            reads = index_readers(test_reads(root, corpus, modules))
+        for test, via in matching_readers(reads, path).items():
             if test != path and via:
                 python.setdefault(test, f"reads {via} (reaches {path})")
                 hit = True

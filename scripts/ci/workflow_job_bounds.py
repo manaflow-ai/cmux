@@ -78,6 +78,27 @@ def jobs(text: str) -> list[tuple[str, dict[str, str]]]:
                 continue
         if ind > key_indent and last_key is not None and last_key in ("if", "timeout-minutes", "uses"):
             current[last_key] = (current[last_key] + " " + line.strip()).strip()
+    return _resolve_aliases(lines, out)
+
+
+_ANCHOR = re.compile(r"^\s*(?:-\s+)?['\"]?[A-Za-z0-9_.-]+['\"]?\s*:\s*&([A-Za-z0-9_.-]+)\s+(.*)$")
+_ALIAS = re.compile(r"^\*([A-Za-z0-9_.-]+)$")
+
+
+def _resolve_aliases(lines: list[str], out: list[tuple[str, dict[str, str]]]) -> list[tuple[str, dict[str, str]]]:
+    """A YAML alias value (`if: *same-if-7`, nightly.yml's deduplicated conditions) reads as the anchored value: the
+    job-level value where a job defines it (continuation lines joined), else the anchor line's own value."""
+    anchors = {m.group(1): m.group(2).split(" #")[0].strip() for m in map(_ANCHOR.match, lines) if m}
+    for _, keys in out:
+        for value in keys.values():
+            m = re.match(r"^&([A-Za-z0-9_.-]+)\s+(.*)$", value)
+            if m:
+                anchors[m.group(1)] = m.group(2)
+    for _, keys in out:
+        for key, value in keys.items():
+            m = _ALIAS.match(value)
+            if m and m.group(1) in anchors:
+                keys[key] = anchors[m.group(1)]
     return out
 
 

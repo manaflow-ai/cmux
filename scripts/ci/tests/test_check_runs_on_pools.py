@@ -6,6 +6,8 @@ import textwrap
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+REPOSITORY_ROOT = pathlib.Path(__file__).resolve().parents[4]
+WORKFLOW_DIR = REPOSITORY_ROOT / ".github" / "workflows"
 # Imported by name, never loaded by path: one module object per file (the script module load check).
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -119,8 +121,9 @@ class WorkflowTests(unittest.TestCase):
             """, name="language-boundaries.yml")
         self.assertEqual(found, [])
 
+    @unittest.skipUnless(WORKFLOW_DIR.is_dir(), "cmux-infra's .github/workflows: not above cmux's copy")
     def test_repository_workflows_have_no_hits(self):
-        self.assertEqual(module.hits(module.workflow_files([])), [])
+        self.assertEqual(module.hits(module.workflow_files([str(WORKFLOW_DIR)])), [])
 
 
 class HostedLabelTests(unittest.TestCase):
@@ -148,8 +151,9 @@ class HostedLabelTests(unittest.TestCase):
                      "blacksmith-6vcpu-macos-26 # macos-26 named in a comment"):
             self.assertEqual(hosted.hosted_labels(text), [], text)
 
+    @unittest.skipUnless(WORKFLOW_DIR.is_dir(), "cmux-infra's .github/workflows: not above cmux's copy")
     def test_repository_workflows_reach_no_hosted_label(self):
-        self.assertEqual(hosted.hits(module.workflow_files([])), [])
+        self.assertEqual(hosted.hits(module.workflow_files([str(WORKFLOW_DIR)])), [])
 
 
 if __name__ == "__main__":

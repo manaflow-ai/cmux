@@ -212,6 +212,7 @@ def item_end(code: str, start: int) -> int:
     level = 0
     angle = 0
     track_angle = True
+    turbo = 0  # open `::<` generic brackets
     where = False  # in a `where` clause, whose commas list bounds, not items
     # A turbofish's angles, tracked after `=` too: the `,` of `collect::<Result<Vec<_>, _>>()` in
     # `#[cfg(unix)] if let Ok(a) = x.collect::<Result<Vec<_>, _>>() { .. }` does not end the
@@ -219,6 +220,13 @@ def item_end(code: str, start: int) -> int:
     turbo = 0
     for m in TOKEN_RE.finditer(code, start):
         t = m.group()
+        if t.startswith("::"):
+            turbo += 1
+            continue
+        if turbo and t in ("<", "<<", ">", ">>"):
+            turbo += {"<": 1, "<<": 2, ">": -1, ">>": -2}[t]
+            turbo = max(turbo, 0)
+            continue
         if t == "where":
             where = level == 0 or where
             continue
@@ -252,11 +260,21 @@ def item_end(code: str, start: int) -> int:
             continue
         if t == ";":
             return m.end()
+        # A turbofish (`collect::<Result<Vec<_>, _>>()`) is generic arguments wherever it sits, so
+        # its commas end nothing, even past the `=` that stops reading `<` as a bracket.
+        if not track_angle and t in ("<", "<<") and code[:m.start()].rstrip().endswith("::"):
+            turbo += 1 if t == "<" else 2
+            continue
+        if turbo and t in (">", ">>"):
+            turbo = max(0, turbo - (1 if t == ">" else 2))
+            continue
         if t == ",":
-            if angle <= 0 and not where:
+            if angle <= 0 and turbo <= 0 and not where and not turbo:
                 return m.end()
             continue
         if not track_angle:
+            if turbo and t in ("<", "<<"):
+                turbo += 1 if t == "<" else 2
             continue
         if t in ("=>", "="):
             track_angle = False
@@ -334,7 +352,7 @@ class Tree:
             self.batch = subprocess.Popen(
                 ["git", "-C", root, "cat-file", "--batch"],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            )
+             start_new_session=True)
 
     def exists(self, path: str) -> bool:
         path = os.path.normpath(path)

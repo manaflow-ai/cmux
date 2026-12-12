@@ -35,6 +35,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 KEY_SCRIPT = "scripts/cmux-next/web-bundle-key.py"
 BUILD_SCRIPT = "scripts/cmux-next/build-web-bundles.sh"
@@ -143,7 +145,7 @@ ROUTER_GIT_TIMEOUT_S = 90
 
 
 def _git(root: Path, *args: str) -> str:
-    return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True,
+    return run_bounded(["git", "-C", str(root), *args], check=True, capture_output=True, text=True,
                           timeout=ROUTER_GIT_TIMEOUT_S).stdout
 
 
@@ -294,7 +296,7 @@ def git_run(root: Path, *args: str, check: bool = True) -> subprocess.CompletedP
     # A busy runner gets one retry at twice the limit before the step fails (tests/test_ci_timeout_handlers.py).
     for deadline in (FETCH_DEADLINE_S, 2 * FETCH_DEADLINE_S):
         try:
-            return subprocess.run(cmd + list(args), check=check, capture_output=True, text=True, timeout=deadline)
+            return run_bounded(cmd + list(args), check=check, capture_output=True, text=True, timeout=deadline)
         except subprocess.TimeoutExpired:
             print(f"::warning::git fetch ran past its {deadline} s deadline: {' '.join(args)}", file=sys.stderr)
     print(f"::error::git fetch ran past {FETCH_DEADLINE_S} s and then {2 * FETCH_DEADLINE_S} s: {' '.join(args)}",
@@ -368,7 +370,7 @@ def cmd_web_build(root: Path, out: str) -> int:
     started = time.monotonic()
     usage = resource.getrusage(resource.RUSAGE_CHILDREN)
     proc = subprocess.Popen(["bash", str(root / BUILD_SCRIPT), "--out-root", out], cwd=root,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True)
     log = []
     for line in proc.stdout:
         sys.stdout.write(line)

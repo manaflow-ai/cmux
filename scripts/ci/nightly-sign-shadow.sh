@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# RFD 0265 (GitHub Zero) step 2: a NIGHTLY signed and notarized through the signer, shadow only.
+# RFD 0265 (GitHub Zero) step 2 and the signer design's step 3 (parity in shadow): a NIGHTLY signed and notarized
+# through the signer, shadow only.
 #
-# A fleet ci-step (build-fleet's validateNightlySignClaim) on the one sign worker, ultra1-sign: its one
-# input is a NIGHTLY's prepared app (nightly.yml's cmux-prepared-app.tar.gz, by sha256), restored
-# digest-checked as $CMUX_CI_PREPARED_APP. It signs that app through the signer daemon on loopback
-# (signer_client.py, installed by build-fleet/signer/install.py; no key here, the token is the sign
-# worker's own), notarizes a zip of it, checks the result with codesign and spctl, and prints a receipt.
-# It publishes nothing and uploads nothing: nightly.yml still signs and publishes every NIGHTLY until
-# the RFD moves it ("it signs nothing that ships until the RFD says so").
+# A fleet ci-step (build-fleet's validateNightlySignClaim) on a sign worker. Its one input is a NIGHTLY's prepared app
+# (nightly.yml's cmux-prepared-app.tar.gz, by sha256), restored digest-checked as $CMUX_CI_PREPARED_APP. It signs
+# that app with the live scripts/sign-cmux-bundle.sh, with CMUX_CODESIGN_TOOL pointed at the signer's
+# codesign-via-signer: every codesign --sign call (one per helper, framework and app, with the same per-helper
+# entitlements) is made by the signer daemon on loopback (no key here; the token is the sign worker's own). It then
+# notarizes a zip, staples, checks the result with codesign and spctl, and prints a receipt and a per-Mach-O manifest
+# line (scripts/signed-app-manifest.py). nightly.yml's compare step reads that line and compares it with the app
+# its live step signed. It publishes nothing and uploads nothing: nightly.yml still signs and publishes every
+# NIGHTLY until the RFD moves it ("it signs nothing that ships until the RFD says so").
 set -euo pipefail
 
 : "${CMUX_CI_PREPARED_APP:?no prepared app input (run as a nightly-sign-shadow ci-step)}"
@@ -20,15 +23,30 @@ home="$(dscl . -read "/Users/$user" NFSHomeDirectory | awk '{print $2}')"
 # Pinned, not read from the environment: loopback to this Mac's signer, and this user's own token.
 export CMUX_SIGNER_URL="http://127.0.0.1:8790"
 export CMUX_SIGNER_TOKEN_FILE="$home/.config/cmux-signer/token"
-entitlements="$PWD/cmux.nightly.entitlements"
+export CMUX_JOB_ID
+entitlements="cmux.nightly.entitlements"
+identity="Developer ID Application: Manaflow, Inc. (7WLXT3NR37)"
 
 [ -f "$client" ] || { echo "nightly-sign-shadow: no $client (build-fleet/signer/install.py apply)" >&2; exit 2; }
 [ -r "$CMUX_SIGNER_TOKEN_FILE" ] || { echo "nightly-sign-shadow: $user has no signer token; only the sign worker does" >&2; exit 2; }
 [ -f "$entitlements" ] || { echo "nightly-sign-shadow: no $entitlements in this checkout" >&2; exit 2; }
+[ -x scripts/sign-cmux-bundle.sh ] || { echo "nightly-sign-shadow: no scripts/sign-cmux-bundle.sh in this checkout" >&2; exit 2; }
+[ -f scripts/signed-app-manifest.py ] || { echo "nightly-sign-shadow: no scripts/signed-app-manifest.py in this checkout" >&2; exit 2; }
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/nightly-sign-shadow.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/in" "$work/signed"
+mkdir -p "$work/in"
+
+# The installed codesign-via-signer, or the same one line (build-fleet/signer/codesign-via-signer) beside the
+# installed client when this Mac's install predates it.
+shim="$base/codesign-via-signer"
+if [ ! -x "$shim" ]; then
+  shim="$work/codesign-via-signer"
+  printf '#!/bin/sh\nexec /usr/bin/python3 -I %q codesign "$@"\n' "$client" > "$shim"
+  chmod +x "$shim"
+fi
+python3 -I "$client" codesign --help >/dev/null 2>&1 \
+  || { echo "nightly-sign-shadow: $client has no codesign command (/v1/codesign); build-fleet/signer/install.py apply" >&2; exit 2; }
 
 input_sha="$(shasum -a 256 "$CMUX_CI_PREPARED_APP" | awk '{print $1}')"
 tar -C "$work/in" -xzf "$CMUX_CI_PREPARED_APP"
@@ -36,23 +54,26 @@ app="$work/in/cmux.app"
 [ -d "$app" ] || { echo "nightly-sign-shadow: the prepared app tarball holds no cmux.app" >&2; exit 2; }
 
 python3 -I "$client" health
-sign_json="$(python3 -I "$client" sign --app "$app" --entitlements "$entitlements" --out "$work/signed.tar.gz" --unpack "$work/signed")"
-echo "$sign_json"
-signed="$work/signed/cmux.app"
-codesign --verify --deep --strict --verbose=2 "$signed"
+# No keychain here: the signer holds it, so the keychain step is a no-op. The bundle's own code still runs only
+# after signing, as on the live path.
+started=$(date +%s)
+CMUX_CODESIGN_TOOL="$shim" CMUX_SIGNING_KEYCHAIN_TOOL=/usr/bin/true CMUX_SIGN_MODE=all \
+  ./scripts/sign-cmux-bundle.sh "$app" "$entitlements" "$identity"
+echo "nightly-sign-shadow: signed by /v1/codesign in $(( $(date +%s) - started )) s"
+codesign --verify --deep --strict --verbose=2 "$app"
 
-/usr/bin/ditto -c -k --keepParent "$signed" "$work/cmux.zip"
+/usr/bin/ditto -c -k --keepParent "$app" "$work/cmux.zip"
 python3 -I "$client" notarize --file "$work/cmux.zip" --kind zip
-xcrun stapler staple "$signed"
-spctl --assess --type execute --verbose=4 "$signed"
+xcrun stapler staple "$app"
+spctl --assess --type execute --verbose=4 "$app"
 
-python3 -I - "$input_sha" "$sign_json" "$CMUX_JOB_ID" <<'PY'
+signed_sha="$(cd "$work/in" && tar -cf - cmux.app | shasum -a 256 | awk '{print $1}')"
+python3 -I - "$input_sha" "$signed_sha" "$CMUX_JOB_ID" "$identity" <<'PY'
 import json, sys
-signed = json.loads(sys.argv[2])
 print("nightly-sign-shadow receipt:", json.dumps({
-    "job": sys.argv[3], "prepared_app_sha256": sys.argv[1],
-    "signed_sha256": signed.get("sha256"), "identity": signed.get("identity"),
-    "codesign": "verified", "notarized": True, "stapled": True, "spctl": "accepted",
-    "published": False,
+    "job": sys.argv[3], "prepared_app_sha256": sys.argv[1], "signed_tar_sha256": sys.argv[2],
+    "identity": sys.argv[4], "signed_by": "/v1/codesign via scripts/sign-cmux-bundle.sh",
+    "codesign": "verified", "notarized": True, "stapled": True, "spctl": "accepted", "published": False,
 }, sort_keys=True))
 PY
+python3 -I scripts/signed-app-manifest.py manifest "$app" --encode

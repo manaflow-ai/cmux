@@ -33,6 +33,8 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from typing import Any, List, Optional
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 BASE = "feat-cmux-next"
 
@@ -105,7 +107,7 @@ class GitHub:
         self.repo = repo
 
     def _gh(self, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["gh", "api", *args], capture_output=True, text=True, timeout=60)
+        return run_bounded(["gh", "api", *args], capture_output=True, text=True, timeout=60)
 
     def issue(self, number: int) -> Optional[dict]:
         done = self._gh(f"repos/{self.repo}/issues/{number}")
@@ -152,7 +154,7 @@ def plans_from_log(log: str, repo: str) -> List[Plan]:
 
 
 def read_log(ref: str, since: str) -> str:
-    done = subprocess.run(
+    done = run_bounded(
         ["git", "log", "--first-parent", f"--since={since}", "--format=%H%x00%B%x1e", ref],
         capture_output=True, text=True, timeout=300,
     )

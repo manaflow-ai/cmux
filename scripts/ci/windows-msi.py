@@ -44,6 +44,8 @@ import sys
 import tempfile
 import uuid
 from xml.sax.saxutils import quoteattr
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 TARGET = "x86_64-pc-windows-gnu"
 # (artifact base name, installed file name). cmux-tui installs as cmux.exe, as install-static.ps1 does.
@@ -321,7 +323,7 @@ def wine_roundtrip(msi, older=None):
     env = dict(os.environ, WINEPREFIX=prefix, WINEDEBUG="-all", WINEDLLOVERRIDES="mscoree,mshtml=")
 
     def wine(*argv, timeout=180):
-        p = subprocess.run(["wine", *argv], env=env, capture_output=True, text=True, timeout=timeout,
+        p = run_bounded(["wine", *argv], env=env, capture_output=True, text=True, timeout=timeout,
                            stdin=subprocess.DEVNULL)
         return p.returncode, (p.stdout + p.stderr).replace("\r", "")
 
@@ -340,7 +342,7 @@ def wine_roundtrip(msi, older=None):
 
     try:
         if not os.path.isfile(os.path.join(prefix, "system.reg")):
-            subprocess.run(["wineboot", "-i"], env=env, capture_output=True, timeout=300, stdin=subprocess.DEVNULL)
+            run_bounded(["wineboot", "-i"], env=env, capture_output=True, timeout=300, stdin=subprocess.DEVNULL)
         user = os.environ.get("USER") or os.environ.get("LOGNAME") or "root"
         bindir = os.path.join(prefix, "drive_c", "users", user, "AppData", "Local", "Programs", "cmux", "bin")
         want = sorted(name for _, name in FILES)

@@ -48,6 +48,8 @@ import sys
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 LIST = ROOT / "scripts/ci/swift-linux-packages.txt"
@@ -324,7 +326,7 @@ def read_list() -> set[tuple[str, str]]:
 
 def dump_targets(pkg: str, env: dict[str, str], swift: str) -> set[str]:
     """The targets of PKG's manifest as Linux reads it (`swift package dump-package`)."""
-    res = subprocess.run(
+    res = run_bounded(
         [swift, "package", "--package-path", str(ROOT / pkg), "dump-package"],
         env=os.environ | env,
         capture_output=True,

@@ -20,6 +20,10 @@ import re
 import subprocess
 import time
 import urllib.parse
+import sys  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
+from ci_process_tree import terminate as terminate_tree  # noqa: E402
 
 PROMPT = "Reply with the single word ready."
 SENT = re.compile(r"first message: starting the chat on the Mac")
@@ -101,12 +105,12 @@ def start_on_send_leg(*, simctl, udid, bundle_id, phone_env, phone_log, rpc, out
 
     video = os.path.join(out, "start-on-send.mp4")
     rec = subprocess.Popen(simctl + ["io", udid, "recordVideo", "--codec", "h264", "--force", video],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     time.sleep(1)  # the recorder's first frame; it has no ready signal
     ok = False
     try:
         subprocess.run(simctl + ["ui", udid, "appearance", "light"], capture_output=True)
-        subprocess.run(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
+        run_bounded(simctl + ["terminate", udid, bundle_id], capture_output=True, timeout=60)
         time.sleep(2)
         since = time.monotonic()
         # The app opens the send link itself, SEND_AFTER_S after launch: `simctl openurl` of a custom scheme on a
@@ -114,7 +118,7 @@ def start_on_send_leg(*, simctl, udid, bundle_id, phone_env, phone_log, rpc, out
         url = "cmux-dev://chat-send?text=" + urllib.parse.quote(PROMPT, safe="")
         env = dict(phone_env, SIMCTL_CHILD_CMUX_MOBILE_OPEN_URL=f"cmux://tab/{link_id}",
                    SIMCTL_CHILD_CMUX_MOBILE_THEN_OPEN_URL=url, SIMCTL_CHILD_CMUX_MOBILE_THEN_AFTER_S=str(SEND_AFTER_S))
-        subprocess.run(simctl + ["launch", udid, bundle_id] + SETUP_DONE, env=env, capture_output=True, timeout=60)
+        run_bounded(simctl + ["launch", udid, bundle_id] + SETUP_DONE, env=env, capture_output=True, timeout=60)
         live = phone_log.wait_at(LIVE, SEND_AFTER_S - 6, since=since)
         time.sleep(4)  # the chat opens on the Mac's tree: an unbound tab's first-message source
         note(f"- start-on-send: phone {'live' if live else f'NOT live in {SEND_AFTER_S - 6} s'}, the tab's chat open "
@@ -154,6 +158,6 @@ def start_on_send_leg(*, simctl, udid, bundle_id, phone_env, phone_log, rpc, out
         try:
             rec.wait(30)
         except subprocess.TimeoutExpired:
-            rec.kill()
+            terminate_tree(rec)
     note(f"- start-on-send: {'PASS' if ok else 'FAIL'}; video start-on-send.mp4")
     return ok

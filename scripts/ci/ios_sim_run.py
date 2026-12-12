@@ -126,7 +126,7 @@ def slot_run(view: dict, lease_min: int, environ=os.environ) -> int | None:
     env = dict(environ)
     env.setdefault("IOS_LIVE_OWNER", f"ios-sim-run/{os.uname().nodename}/{os.getpid()}")
     try:
-        take = subprocess.run([str(IOS_LIVE), "lease", "take", str(max(1, min(lease_min, 120)))], cwd=REPO_ROOT,
+        take = run_bounded([str(IOS_LIVE), "lease", "take", str(max(1, min(lease_min, 120)))], cwd=REPO_ROOT,
                               env=env, capture_output=True, text=True, timeout=600)
     except (OSError, subprocess.TimeoutExpired) as e:
         say(f"no ios-live slot ({e})")

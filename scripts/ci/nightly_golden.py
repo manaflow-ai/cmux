@@ -39,6 +39,8 @@ import re
 import subprocess
 import sys
 import time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:  # JOB_END_EPOCH: a rate-limit wait never sleeps past the job's deadline
@@ -122,7 +124,7 @@ def gh_run(args: list[str], stdin: str | None = None, timeout: int = 60) -> subp
         if attempt:
             time.sleep(TRANSIENT_WAITS[attempt - 1])
         try:
-            out = subprocess.run(["gh", "api", *args], input=stdin, capture_output=True, text=True, timeout=timeout)
+            out = run_bounded(["gh", "api", *args], input=stdin, capture_output=True, text=True, timeout=timeout)
         except subprocess.TimeoutExpired:
             out = subprocess.CompletedProcess(["gh", "api", *args], 124, "", f"gh api {args[0]} timed out after {timeout}s")
         if out.returncode == 0 or not transient(out.stderr) or attempt == len(TRANSIENT_WAITS):
@@ -320,7 +322,7 @@ PUSH_TIMEOUT_S = 90
 def _git(args: list[str], env: dict[str, str]) -> subprocess.CompletedProcess | None:
     """`git ARGS` in this checkout within PUSH_TIMEOUT_S; None when git could not run or outran it."""
     try:
-        return subprocess.run(["git", *args], capture_output=True, text=True, timeout=PUSH_TIMEOUT_S, env=env,
+        return run_bounded(["git", *args], capture_output=True, text=True, timeout=PUSH_TIMEOUT_S, env=env,
                               cwd=os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
     except (OSError, subprocess.TimeoutExpired) as exc:
         print(f"nightly_golden: git {args[0]} failed: {exc}", file=sys.stderr)
@@ -363,7 +365,7 @@ def push_ref(repo: str, sha: str, expect: str) -> bool:
            "GIT_CONFIG_VALUE_0": f"AUTHORIZATION: basic {basic}"}
     url = f"https://github.com/{repo}.git"
     depth = ["--depth=1"] if _is_shallow() else []
-    got = _git(["fetch", "--no-tags", *depth, url, expect], env)
+    got = _git(["fetch", "--no-recurse-submodules", "--no-tags", *depth, url, expect], env)
     if got is None or got.returncode != 0:
         if got is not None:
             print(f"nightly_golden: git fetch {expect[:12]} failed: {got.stderr.strip()[-300:]}", file=sys.stderr)

@@ -43,6 +43,8 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 VERSION = 1
 SYSCALLS = "%file,getdents64,connect"
@@ -356,7 +358,7 @@ def strace_usable() -> bool:
     if not shutil.which("strace"):
         return False
     try:
-        return subprocess.run(["strace", "-f", "-qq", "-e", "trace=none", "true"], capture_output=True,
+        return run_bounded(["strace", "-f", "-qq", "-e", "trace=none", "true"], capture_output=True,
                               timeout=30).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False

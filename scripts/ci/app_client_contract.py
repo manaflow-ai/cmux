@@ -37,6 +37,9 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+import os  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 SPEC = "cmux-tui/spec/app-client-contract.json"
 SOURCES = "Packages/macOS/CmuxNext/Sources"
@@ -144,7 +147,7 @@ def serves(repo: Path, binary: Path) -> int:
         return 2
     wanted = sorted(set(spec["commands"]) | set(spec["commands_built"]))
     try:
-        result = subprocess.run([str(binary), "--contract"], capture_output=True, text=True, timeout=30,
+        result = run_bounded([str(binary), "--contract"], capture_output=True, text=True, timeout=30,
                                 stdin=subprocess.DEVNULL)
         lines = [line for line in result.stdout.splitlines() if line.startswith("{")]
         answer = json.loads(lines[-1]) if result.returncode == 0 and lines else None

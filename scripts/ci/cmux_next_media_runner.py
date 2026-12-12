@@ -50,17 +50,24 @@ office minis were dark all day, every base autofix Mac export queued on the gui
 label until the rescue cancelled it without a re-run (feat-cmux-next had moved),
 and feat-cmux-next's settings export stayed stale from 14:21Z.
 
-Writes `runs_on` (a label, or "") and `reason` to $GITHUB_OUTPUT, and prints them.
+Without --idle-now the CI controller places the tour (CI v2 step 9, hq#49042): `runs_on` is the JSON label
+array `["cmux-mac","cmux-gui-ready","xcode-<version>"]` (grant_runs_on()), which the controller grants only on
+a console carrier with a granted CuaDriver, one display job per GUI user session, never a whole Mac. pick() still
+says whether an owned pool has session or gui runners for an Xcode, which tour_xcode_app() reads.
+
+Writes `runs_on` (a label or a JSON label array, or "") and `reason` to $GITHUB_OUTPUT, and prints them.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import mac_grants  # noqa: E402
 import pr_runner_pool  # noqa: E402
 
 MEDIA = Path(__file__).resolve().parents[1] / "cmux-next" / "media"
@@ -125,6 +132,25 @@ def pick(*, same_repo: bool, owned: str | None, owned_slots: str | None,
         if gui and slots.get(gui, 0) > 0:
             return gui, f"{slots[gui]} gui runner(s) on {pool} {source}"
     return "", f"no owned pool has session or gui runners {source}"
+
+
+# The labels the CI controller grants a display job on: a Mac (mac_grants.MAC_LABEL) whose console session has a
+# granted CuaDriver (hq build-fleet sched.GUINeed), one job per GUI user session.
+GUI_GRANT = (mac_grants.MAC_LABEL, "cmux-gui-ready")
+
+
+def grant_runs_on(*, same_repo: bool, owned: str | None, pr_xcode_app: str | None) -> tuple[str, str]:
+    """(runs_on, reason) for the tour on the CI controller's grant: a JSON label array, "" when it should not
+    run. The controller, not a runner census, decides which Mac and session (CI v2 step 9)."""
+    if not same_repo:
+        return "", "a fork head never runs on an owned Mac"
+    if (owned or "").strip() != "1":
+        return "", "owned Macs are off (CI_PR_POOL_OWNED is not 1)"
+    labels = [*GUI_GRANT]
+    xcode = mac_grants.xcode_label([pr_xcode_app])
+    if xcode:
+        labels.append(xcode)
+    return json.dumps(labels, separators=(",", ":")), f"the CI controller grants a GUI session ({', '.join(labels)})"
 
 
 # The operator command that gives an Xcode's labels gui and session runners on the minis (the fleet repo).
@@ -285,15 +311,8 @@ def main(argv: list[str] | None = None) -> int:
     elif skip:
         label, reason = "", skip
     else:
-        label, reason = pick(
-            same_repo=args.same_repo == "true",
-            owned=os.environ.get("POOL_OWNED"),
-            owned_slots=os.environ.get("OWNED_SLOTS"),
-            pr_xcode_app=pr_xcode_app,
-            runners=runners,
-        )
-        if not label and note and SET_OWNED_SLOTS in note:
-            reason = note
+        label, reason = grant_runs_on(same_repo=args.same_repo == "true", owned=os.environ.get("POOL_OWNED"),
+                                      pr_xcode_app=pr_xcode_app)
     return write_output([f"runs_on={label}", f"reason={reason}", f"xcode_app={pr_xcode_app}"])
 
 

@@ -71,6 +71,7 @@ from typing import Callable
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cmux_next_tree_notify import Api  # noqa: E402
 from github_quota_client import REQUEST_TIMEOUT_S, Deadline, QuotaExhausted, QuotaGitHub  # noqa: E402
+from ci_process_tree import run_bounded  # noqa: E402
 
 REPO = "manaflow-ai/cmux"
 BRANCH = "feat-cmux-next"
@@ -550,9 +551,8 @@ def remote_tip(repo: str) -> str | None:
     """The branch's tip read over git's smart HTTP (git ls-remote, anonymous: the repository is public),
     which spends no REST quota; None when git gives no sha within LS_REMOTE_S."""
     try:
-        out = subprocess.run(["git", "ls-remote", f"https://github.com/{repo}.git", f"refs/heads/{BRANCH}"],
-                             capture_output=True, text=True, timeout=LS_REMOTE_S, check=False,
-                             env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}).stdout
+        out = run_bounded(["git", "ls-remote", f"https://github.com/{repo}.git", f"refs/heads/{BRANCH}"], text=True,
+                          capture_output=True, timeout=LS_REMOTE_S, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}).stdout
     except (OSError, subprocess.TimeoutExpired):
         return None
     sha = out.split()[0] if out.split() else ""

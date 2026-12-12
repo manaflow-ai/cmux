@@ -1,0 +1,9 @@
+# The LLVM that scripts/ci/macos-cross.sh builds the macOS binaries with on Linux (scripts/ci/llvm-r2.sh).
+# Ubuntu 24.04's clang 19.1.1 keeps 10 aws-lc functions (_aws_lc_0_47_0_SHA1_Init, _MD5_Init, ...) exported
+# in cmux-tui-acpmux that Apple clang 21 inlines at -Oz and dead-strips, so the exported_symbols parity failed
+# (macos-cross-parity run 48705444087, job 149741647929). LLVM 21 and 22 inline them as Apple's does.
+# version: the upstream release; upstream_sha256: LLVM-<version>-Linux-X64.tar.xz as GitHub's release lists it;
+# tree_sha256: llvm-r2.sh's tree_digest of the slim tree it unpacks from that tarball (bin tools + clang headers).
+version 21.1.8
+upstream_sha256 b3b7f2801d15d50736acea3c73982994d025b01c2f035b91ae3b49d1b575732b
+tree_sha256 d89b8c543ac1801cafeaf3a330cf0c9a87804225c5d540cb14f27478d35bd48a

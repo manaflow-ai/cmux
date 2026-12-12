@@ -47,6 +47,8 @@ import sys
 from pathlib import Path
 
 import pr_status
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 MARKER = "<!-- cmux-next-push-attribution:{run_id} -->"
 # Jobs that report rather than check.
@@ -157,7 +159,7 @@ def first_parent_chain(base: str, head: str) -> list[tuple[str, str]] | None:
     if not SHA.fullmatch(base or "") or not SHA.fullmatch(head or "") or base == head:
         return None
     try:
-        lines = subprocess.run(["git", "log", "--first-parent", f"--max-count={MAX_GIT_RANGE + 1}",
+        lines = run_bounded(["git", "log", "--first-parent", f"--max-count={MAX_GIT_RANGE + 1}",
                                 "--format=%H %s", head, "--"], check=True, capture_output=True,
                                text=True, timeout=60).stdout.splitlines()
     except (OSError, subprocess.SubprocessError):
@@ -367,7 +369,7 @@ def pull_requests_for_commit(repo: str, sha: str, branch: str) -> list[int]:
     subject = ""
     if SHA.fullmatch(sha or ""):
         try:
-            subject = subprocess.run(["git", "log", "-1", "--format=%s", sha, "--"], check=True,
+            subject = run_bounded(["git", "log", "-1", "--format=%s", sha, "--"], check=True,
                                      capture_output=True, text=True, timeout=20).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             subject = ""

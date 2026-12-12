@@ -9,7 +9,10 @@ if [[ "$EVENT_NAME" == pull_request ]]; then
   git diff --no-renames --name-only HEAD^1 HEAD > "$changed"
   # Live labels on every attempt (docs/ci/cmux-next-workflow-notes.md#note-97): a late synchronize event carries
   # the labels from before full-ci was added and, sharing the concurrency group, cancels the labeled run.
-  labels="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq '[.[].name] | join(",")' 2>/dev/null)" || {
+  # On the cmux-bot App's hour (LABELS_TOKEN) first; the job token every workflow shares only when it is missing or
+  # refused.
+  labels="$( { [[ -n "${LABELS_TOKEN:-}" ]] && GH_TOKEN="$LABELS_TOKEN" gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq '[.[].name] | join(",")'; } 2>/dev/null ||
+    gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq '[.[].name] | join(",")' 2>/dev/null)" || {
     echo "::warning::could not read the pull request labels; routing on the event's labels (${EVENT_LABELS:-none})"
     labels="$EVENT_LABELS"
   }

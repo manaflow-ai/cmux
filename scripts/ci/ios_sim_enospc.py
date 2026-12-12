@@ -41,6 +41,8 @@ import signal
 import subprocess
 import sys
 import time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from ci_process_tree import run_bounded  # noqa: E402
 
 # A full disk as the step's tools say it: strerror(ENOSPC) (git, cp, rustc "(os error 28)", Python "[Errno 28]",
 # xcodebuild's own writes, Foundation's description; the build-fleet controller's disk_full signature), Node's
@@ -146,7 +148,7 @@ def children(pid: int) -> list[int]:
     out = None
     for attempt in range(3):
         try:
-            r = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=60)
+            r = run_bounded(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, timeout=60)
             if r.returncode == 0:
                 out = r.stdout
                 break
