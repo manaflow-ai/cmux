@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import tempfile
+import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
@@ -25,6 +26,11 @@ def load():
         sys.modules["hot_verify"] = hv
         spec.loader.exec_module(hv)
     return hv
+
+
+class PersonMacFetch(unittest.TestCase):
+    def test_a_person_mac_fetch_is_light_and_warns_once_elsewhere_unchanged(self) -> None:
+        main()
 
 
 def main() -> int:
@@ -65,9 +71,8 @@ def main() -> int:
                 warned = err.getvalue().count("person's Mac")
                 assert warned == (1 if light else 0), err.getvalue()
     hv._PERSON_MAC.clear()
-    print("ok")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    unittest.main()
