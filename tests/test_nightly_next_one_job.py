@@ -2,17 +2,18 @@
 """nightly-next can build, sign, notarize and publish in one job on one Mac (nightly-next-one).
 
 Leo, 2026-11-12: "Why isn't it just like the single machine does the thing end to end? I thought we were
-already doing that, and then we stopped doing that." With the repository variable NIGHTLY_NEXT_ONE_JOB set
-to `on`, a nightly-next push (or the loop's retry) runs decide and resolve, then one job on cmux15
-(cmux15's signer label, glaeda-trusted-next-signing) that compiles warm, prepares, signs,
+already doing that, and then we stopped doing that." Unless the repository variable NIGHTLY_NEXT_ONE_JOB is
+explicitly set to `off`, a nightly-next push (or the loop's retry) runs decide and resolve, then one job on the
+trusted signing runner that compiles warm, prepares, signs,
 notarizes, verifies and writes the feed in one workspace: no artifact hop of the app. The split
-build/sign pipeline jobs skip in that mode, and with the variable unset they run exactly as before.
+build/sign pipeline jobs skip in that mode. Setting the variable to `off` keeps the split path available.
 """
 from __future__ import annotations
 
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -99,7 +100,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
         decide = self.jobs["decide"]
         self.assertEqual(one_line(decide["outputs"].get("one_job")), "${{ steps.decide.outputs.one_job }}")
         step = next(s for s in decide["steps"] if s.get("id") == "decide")
-        self.assertEqual(step["env"].get("NIGHTLY_NEXT_ONE_JOB"), "${{ vars.NIGHTLY_NEXT_ONE_JOB || '' }}")
+        self.assertEqual(step["env"].get("NIGHTLY_NEXT_ONE_JOB"), "${{ vars.NIGHTLY_NEXT_ONE_JOB || 'on' }}")
         script = step["with"]["script"]
         # Only the variable's exact value `on`, only on nightly-next's push or the loop's retry, only a build
         # that publishes.
@@ -128,6 +129,112 @@ class NightlyNextOneJobTests(unittest.TestCase):
         )
         self.assertEqual(self.job.get("environment"), "${{ needs.decide.outputs.environment }}")
 
+    def test_rc_and_nightly_share_the_verified_iphone_host_cache(self) -> None:
+        resolver = self.jobs["resolve-nightly-cmux-tui-client"]
+        self.assertEqual(resolver["outputs"]["mobile_host_source_key"], "${{ steps.mobile-host-source.outputs.key }}")
+        source = next(step for step in resolver["steps"] if step.get("id") == "mobile-host-source")
+        for track in ("rc", "nightly-next"):
+            self.assertIn(f"needs.decide.outputs.track == '{track}'", source["if"])
+
+        for name in (
+            "build-nightly-app", JOB, "nightly-next-build", "nightly-next-prebuild", "nightly-next-hedge",
+        ):
+            with self.subTest(job=name):
+                steps = self.jobs[name]["steps"]
+                by_id = {step["id"]: step for step in steps if "id" in step}
+                key, restore, build = (by_id[step_id] for step_id in
+                                       ("mobile-host-key", "mobile-host-cache", "mobile-host-build"))
+                self.assertLess(steps.index(key), steps.index(restore))
+                self.assertLess(steps.index(restore), steps.index(build))
+                self.assertEqual(key["env"]["SOURCE_KEY"],
+                                 "${{ needs.resolve-nightly-cmux-tui-client.outputs.mobile_host_source_key }}")
+                self.assertEqual(build["env"]["REUSE_KEY"], "${{ steps.mobile-host-key.outputs.key }}")
+                self.assertEqual(build["env"]["TOOLCHAIN_KEY"], "${{ steps.mobile-host-key.outputs.toolchain }}")
+                if name != "nightly-next-hedge":
+                    save = next(step for step in steps if step.get("name") == "Publish the iPhone host for unchanged inputs")
+                    self.assertLess(steps.index(by_id["chief-bundle"]), steps.index(save))
+                    self.assertEqual(restore["with"], save["with"])
+                    for term in ("refs/heads/nightly-next", "refs/heads/rc/", "github.event_name == 'push'"):
+                        self.assertIn(term, save["if"])
+
+        release = yaml.safe_load((WORKFLOW.parent / "release.yml").read_text(encoding="utf-8"))
+        steps = release["jobs"]["build-sign-notarize"]["steps"]
+        key = next(step for step in steps if step.get("id") == "mobile-host-key")
+        restore = next(step for step in steps if step.get("id") == "mobile-host-cache")
+        build = next(step for step in steps if "bash scripts/ci/nightly-steps/app-build-mobile-host.sh" in step.get("run", ""))
+        self.assertIn("refs/heads/rc/", key["if"])
+        self.assertIn('--revision "$GITHUB_SHA"', key["run"])
+        self.assertLess(steps.index(key), steps.index(restore))
+        self.assertLess(steps.index(restore), steps.index(build))
+        self.assertEqual(build["env"]["REUSE_KEY"], "${{ steps.mobile-host-key.outputs.key }}")
+        self.assertEqual(build["env"]["TOOLCHAIN_KEY"], "${{ steps.mobile-host-key.outputs.toolchain }}")
+
+    def test_background_wrapper_builds_on_miss_and_skips_build_on_hit(self):
+        temp = tempfile.TemporaryDirectory(prefix="nightly-mobile-host-build-test-")
+        self.addCleanup(temp.cleanup)
+        tmp = Path(temp.name)
+        root = tmp / "repo"
+        scripts = ROOT / "scripts/ci"
+        (root / "scripts/ci").mkdir(parents=True)
+        (root / "scripts/cmux-next").mkdir()
+
+        def write(path, contents):
+            fixture = root / path
+            fixture.write_text(contents)
+            fixture.chmod(0o755)
+            return fixture
+
+        for name in ("nightly_mobile_host_reuse.py", "background_build.py"):
+            shutil.copyfile(scripts / name, root / "scripts/ci" / name)
+        write("scripts/cmux-next/build-mobile-host.sh", """#!/bin/sh
+set -eu
+echo built >> builds
+if [ -n "${CMUX_NEXT_MOBILE_HOST_CACHE:-}" ]; then
+    mkdir -p "$CMUX_NEXT_MOBILE_HOST_CACHE"
+fi
+mkdir -p "$(dirname "$2")"
+echo host > "$2"
+echo provenance > "$2.ref"
+""")
+        write("scripts/cmux-next/build-screen-sharing-helper.sh", "#!/bin/sh\nexit 0\n")
+        wrapper = scripts / "nightly-steps/app-build-mobile-host.sh"
+        builds = root / "builds"
+        runner_home = tmp / "home"
+        helper_cache = runner_home / "Library/Caches/cmux-nightly-next/host-caches"
+
+        def run_wrapper(name, keys):
+            runner = tmp / name
+            runner.mkdir()
+            state = runner / "nightly-helper-builds"
+            env = dict(os.environ, RUNNER_TEMP=str(runner), GITHUB_ENV=str(runner / "env"),
+                       GITHUB_WORKSPACE=str(root), NIGHTLY_COMPILE_ARCHS="arm64", RUNNER_NAME="test-glaeda-1",
+                       HOME=str(runner_home), **keys)
+            env.pop("CMUX_NEXT_MOBILE_HOST_CACHE", None)
+            env.pop("CMUX_NEXT_SCREEN_HELPER_CACHE", None)
+            subprocess.run(["bash", str(wrapper)], cwd=root, env=env, check=True, capture_output=True)
+            for helper in ("mobile-host", "screen-sharing-helper"):
+                log = subprocess.check_output([sys.executable, "scripts/ci/background_build.py", "join",
+                                               "--state", str(state), helper, "--timeout", "5"],
+                                              cwd=root, text=True)
+                if helper == "mobile-host":
+                    host_log = log
+            output = runner / "cmux-next-mobile-host/cmux-mobile-host"
+            recorded_env = (runner / "env").read_text().splitlines()
+            self.assertIn(f"CMUX_NEXT_MOBILE_HOST_PENDING_BIN={output}", recorded_env)
+            self.assertIn(f"CMUX_NEXT_MOBILE_HOST_CACHE={helper_cache / 'cmux-mobile-host'}", recorded_env)
+            self.assertIn(f"CMUX_NEXT_SCREEN_HELPER_CACHE={helper_cache / 'screen-sharing-helper'}", recorded_env)
+            self.assertEqual(output.read_text(), "host\n")
+            self.assertEqual(output.with_name(output.name + ".ref").read_text(), "provenance\n")
+            return host_log
+
+        keys = {"REUSE_KEY": "a" * 64, "TOOLCHAIN_KEY": "b" * 64}
+        self.assertNotIn("Reusing the published iPhone host", run_wrapper("cold", keys))
+        self.assertIn("Reusing the published iPhone host", run_wrapper("warm", keys))
+        self.assertEqual(builds.read_text().splitlines(), ["built"])
+        self.assertNotIn("Reusing the published iPhone host",
+                         run_wrapper("legacy", {"REUSE_KEY": "", "TOOLCHAIN_KEY": ""}))
+        self.assertEqual(builds.read_text().splitlines(), ["built", "built"])
+
     def test_no_artifact_carries_the_app_into_or_out_of_it(self) -> None:
         for step in self.job.get("steps") or []:
             if "signer shadow" in str(step.get("name") or "").lower():
@@ -143,6 +250,25 @@ class NightlyNextOneJobTests(unittest.TestCase):
                 self.assertNotRegex(name, APP_ARTIFACT, f"{step.get('name')} uploads the app")
                 self.assertNotRegex(path, r"\.app\b|cmux-nightly-unsigned|prepared-app|signed-app",
                                     f"{step.get('name')} uploads the app")
+
+    def test_it_publishes_the_source_pack_before_the_long_build(self) -> None:
+        steps = self.job.get("steps") or []
+        names = [str(step.get("name") or "") for step in steps]
+        pack = names.index("Pack the one-job build source for the shelf")
+        upload = names.index("Upload the one-job build source for the shelf")
+        release = names.index("Build nightly app (Release)")
+        self.assertLess(pack, release)
+        self.assertLess(upload, release)
+        self.assertEqual(steps[pack].get("id"), "one-source-pack")
+        self.assertEqual(steps[upload].get("id"), "one-source-upload")
+        self.assertIn("nightly-source.sh pack", steps[pack].get("run", ""))
+        self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.build_sha", steps[pack].get("run", ""))
+        self.assertEqual(
+            (steps[upload].get("with") or {}).get("name"),
+            "nightly-source-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}",
+        )
+        self.assertEqual((steps[upload].get("with") or {}).get("compression-level"), 0)
+        self.assertIsNone(steps[pack].get("continue-on-error"))
 
     def test_signer_shadow_handoff_is_explicitly_default_off_and_before_secrets(self) -> None:
         steps = self.job.get("steps") or []
@@ -166,6 +292,21 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertEqual(steps[upload].get("continue-on-error"), True)
         self.assertEqual((steps[upload].get("with") or {}).get("retention-days"), 1)
         self.assertEqual((steps[retry].get("with") or {}).get("overwrite"), True)
+        shadow_start = names.index("Sign a copy on the fleet's sign workers (shadow)")
+        shadow_join = names.index("Finish signer shadow upload before secrets")
+        stray_first = names.index("Refuse stray processes before secrets")
+        self.assertLess(digest, shadow_start)
+        self.assertLess(shadow_start, upload)
+        self.assertLess(retry, shadow_join)
+        self.assertLess(shadow_join, stray_first)
+        self.assertLess(stray_first, first_secret)
+        self.assertEqual((steps[shadow_start].get("with") or {}).get("mode"), "start")
+        self.assertEqual((steps[shadow_join].get("with") or {}).get("mode"), "join")
+        for index in (shadow_start, shadow_join):
+            self.assertEqual(steps[index].get("continue-on-error"), True)
+            condition = one_line(steps[index].get("if"))
+            self.assertIn("vars.NIGHTLY_SIGNER_SHADOW == 'on'", condition)
+            self.assertIn("!env.LEFT_SLOT", condition)
 
     def test_it_holds_its_own_concurrency_group_and_never_cancels_a_started_run(self) -> None:
         # The push slot (docs/ci/nightly-workflow-notes.md#note-19): a loop run's nightly-next-one takes
@@ -173,8 +314,8 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertEqual(self.job.get("concurrency"), {
             # One slot per signer Mac: docs/ci/nightly-workflow-notes.md#note-33. No picked host: the run's own slot,
             # never a shared 'cmux15' one, so no run queues behind one Mac.
-            "group": "${{ github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || "
-                     "inputs.nightly_next_loop_retry != '') && ((vars.NIGHTLY_NEXT_SLOTS == '2' || "
+            "group": "${{ github.ref == 'refs/heads/nightly-next' && needs.decide.outputs.push_like == 'true' && "
+                     "((vars.NIGHTLY_NEXT_SLOTS == '2' || "
                      "vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && true && "
                      "format('nightly-next-one-push-{0}', "
                      "needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && "
@@ -297,6 +438,12 @@ class NightlyNextOneJobTests(unittest.TestCase):
             job = self.jobs[name]
             self.assertIn(JOB, job["needs"], f"{name} does not need {JOB}")
             self.assertIn(f"needs.{JOB}.", one_line(job.get("if")), f"{name} if does not read {JOB}")
+        attest_if = one_line(self.jobs["attest-nightly-remote-daemon"].get("if"))
+        self.assertIn(
+            "needs.nightly-next-one.result == 'success' && needs.nightly-next-one.outputs.feed_written == 'true' && "
+            "needs.nightly-next-one.outputs.left != 'true'",
+            attest_if,
+        )
         retry = one_line(self.jobs["retry-nightly-next"]["if"])
         self.assertIn(f"needs.{JOB}.result != 'success'", retry)
         # The one job publishes the outputs publish-nightly and build-nightly-app give the record.
@@ -380,10 +527,10 @@ class NightlyNextOneJobTests(unittest.TestCase):
             self.assertRegex(blobs[index], self.SPARKLE_SECRET, names[index])
             self.assertIsNone(re.search(r"secrets\.(APPLE_|ASC_API_)", blobs[index]), names[index])
         self.assertGreater(sparkle, max(runners), "the Sparkle check comes after the last step that runs the bundle")
-        # The deltas launcher itself stays keyless. The interval after it intentionally overlaps
-        # notarization, whose signing credentials are required by the one-round ticket flow.
-        start = names.index("Start the nearest deltas and the notes fetch (no key, no token)")
-        self.assertIsNone(re.search(r"secrets\.|steps\.[a-z-]*token", blobs[start]), names[start])
+        # The bases/notes fetch overlaps notarization. Delta construction needs the final immutable DMG.
+        for name in ("Start the nearest bases and the notes fetch (no key, no token)",
+                     "Start the nearest deltas and the notes fetch (no key, no token)"):
+            self.assertIsNone(re.search(r"secrets\.|steps\.[a-z-]*token", blobs[names.index(name)]), name)
         for index in runners:
             # Nothing from the bundle runs while the signing secrets are in the job, and the publication check
             # comes after the last of them, so nothing such a step left behind meets the publication secrets.
@@ -403,6 +550,13 @@ class NightlyNextOneJobTests(unittest.TestCase):
         one_steps = jobs["nightly-next-one"].get("steps") or []
         hand = next(step for step in one_steps if step.get("name") == "Hand the deltas job its inputs")
         self.assertEqual(hand.get("id"), "deltas-inputs")
+        self.assertEqual(
+            hand.get("run"),
+            "bash scripts/ci/nightly-steps/inline-27-hand-the-deltas-job-its-inputs.sh",
+        )
+        hand_script = (ROOT / "scripts/ci/nightly-steps/inline-27-hand-the-deltas-job-its-inputs.sh").read_text(
+            encoding="utf-8"
+        )
         for name in ("build", "dmg", "dmg_release", "appcast", "min_system"):
             self.assertIn(f'echo "{name}=', run_body(hand))
         job = jobs["nightly-next-deltas"]
@@ -439,15 +593,15 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertLess(sdk, stray)
         self.assertIn("refuse_stray_processes.py", run_body(steps[stray]))
         secrets = [i for i, b in enumerate(blobs) if "secrets." in b]
-        # The pinned CI-infra bootstrap runs once, after the job's last checkout (cmux-infra
-        # cmux/live_ref_steps.py), and reads no secret (tests/test_nightly_overlay_tokenless.py).
-        bootstrap_matches = [
-            i for i, name in enumerate(names) if name.startswith("Run cmux-infra's CI scripts")
-        ]
-        self.assertEqual(len(bootstrap_matches), 1)
-        bootstrap = bootstrap_matches[0]
+        # Load publication tooling from the workflow commit before any secret-backed step.
+        tooling = names.index("Checkout publication tooling at the workflow commit")
+        self.assertTrue(steps[tooling]["uses"].startswith("actions/checkout@"))
+        self.assertEqual(steps[tooling]["with"]["ref"], "${{ github.sha }}")
+        self.assertEqual(steps[tooling]["with"]["path"], ".nightly-next-deltas/.publish-tooling")
+        self.assertIs(steps[tooling]["with"]["persist-credentials"], False)
+        self.assertLess(0, tooling)
+        self.assertLess(tooling, select)
         self.assertEqual(secrets, [read_r2, build, upload])
-        self.assertLess(0, bootstrap)
         self.assertEqual(
             set(re.findall(r"secrets\.([A-Za-z0-9_]+)", blobs[read_r2])),
             {"NIGHTLY_NEXT_R2_ACCESS_KEY_ID", "NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY", "NIGHTLY_NEXT_R2_ACCOUNT_ID"},
@@ -532,11 +686,19 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertIs(steps[hand].get("continue-on-error"), True)
         self.assertIn("feed_written == 'true'", one_line(steps[hand].get("if")))
         self.assertIn("newer-push-waiting.sh", steps[hand]["run"])
-        for name in ("Bundle size budget", "Hand the deltas job its inputs"):
+        for name in ("Bundle size budget", "Refuse stray processes before the notary key",
+                     "Hand the deltas job its inputs"):
             self.assertGreater(names.index(name), hand, name)
             self.assertIn("!env.NEWER_PUSH_WAITING", one_line(steps[names.index(name)].get("if")), name)
-        # What later jobs and Sentry need still runs.
-        for name in ("Upload nightly variant artifacts", "Upload tested DMG digests"):
+        pkg = names.index("Build, sign, notarize and upload the pre-warming .pkg")
+        self.assertGreater(pkg, names.index("Refuse stray processes before the notary key"))
+        self.assertIn("steps.one-pkg-fence.outcome == 'success'", one_line(steps[pkg].get("if")))
+        # Read the live ref after uploads that are still needed when a new push arrives mid-upload.
+        for name in ("Upload nightly variant artifacts", "Upload nightly variant artifacts (retry)",
+                     "Upload tested DMG digests", "Upload tested DMG digests (retry)",
+                     "Upload SSH daemon assets", "Upload SSH daemon assets (retry)",
+                     "Keep the nightly-next dSYMs for publication", "Keep the cmux-tui client dSYMs for Sentry"):
+            self.assertLess(names.index(name), hand, name)
             self.assertNotIn("NEWER_PUSH_WAITING", one_line(steps[names.index(name)].get("if")), name)
 
     def test_newer_push_waiting_reads_the_moved_ref(self) -> None:
@@ -545,18 +707,31 @@ class NightlyNextOneJobTests(unittest.TestCase):
             remote = Path(tmp) / "remote.git"
             git_fixture_env.init_repo(remote, "--bare")
             work = Path(tmp) / "work"
-            subprocess.run(["git", "init", "-q", str(work)], check=True)
+            git_fixture_env.init_repo(work)
             git = ["git", "-C", str(work), "-c", "user.name=t", "-c", "user.email=t@t"]
+            ref = "refs/heads/nightly-next"
             subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "a"], check=True)
-            subprocess.run(git + ["push", "-q", str(remote), "HEAD:refs/heads/nightly-next"], check=True)
-            sha = subprocess.run(git + ["rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
-            for tip, want in ((sha, ""), ("0" * 40, "NEWER_PUSH_WAITING=1\n")):
-                env_file = Path(tmp) / "env"
+            subprocess.run(git + ["push", "-q", str(remote), f"HEAD:{ref}"], check=True)
+            tip = subprocess.check_output(git + ["rev-parse", "HEAD"], text=True).strip()
+            env_file = Path(tmp) / "env"
+
+            def probe(url: Path) -> str:
                 env_file.write_text("")
-                env = dict(os.environ, TIP_SHA=tip, REPOSITORY="x/y", NIGHTLY_NEXT_REMOTE=str(remote),
-                           GITHUB_ENV=str(env_file))
-                subprocess.run(["bash", str(script)], check=True, env=env, capture_output=True)
-                self.assertEqual(env_file.read_text(), want, tip)
+                env = {**os.environ, "TIP_SHA": tip, "REPOSITORY": "x/y",
+                       "NIGHTLY_NEXT_REMOTE": str(url), "GITHUB_ENV": str(env_file), "GIT_TRACE_PACKET": "1"}
+                result = subprocess.run(["bash", str(script)], check=True, env=env, capture_output=True, text=True)
+                if url == remote:
+                    self.assertRegex(result.stderr, r"ls-remote> ref-prefix refs/heads/")
+                return env_file.read_text()
+
+            self.assertEqual(probe(remote), "")
+            subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "new push"], check=True)
+            # The glob passed to ls-remote also matches this suffix on a different branch.
+            subprocess.run(git + ["push", "-q", str(remote), f"HEAD:refs/heads/example/{ref}"], check=True)
+            self.assertEqual(probe(remote), "")
+            subprocess.run(git + ["push", "-q", str(remote), f"HEAD:{ref}"], check=True)
+            self.assertEqual(probe(remote), "NEWER_PUSH_WAITING=1\n")
+            self.assertEqual(probe(Path(tmp) / "missing.git"), "")
 
     def test_the_feed_waits_on_no_delta_when_the_deltas_follow_it(self) -> None:
         # The item is written full-only then, so the wait before the Sparkle key stops an unfinished prebuild
@@ -606,12 +781,22 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertNotIn("continue-on-error", steps[join])
         self.assertEqual(steps[start].get("if"), steps[join].get("if"))
 
-    def test_keyless_deltas_start_before_the_notary_wait(self) -> None:
+    def test_keyless_bases_overlap_notary_then_deltas_use_finished_dmg(self) -> None:
         steps = self.job.get("steps") or []
         names = [str(step.get("name") or "") for step in steps]
+        bases = names.index("Start the nearest bases and the notes fetch (no key, no token)")
         start = names.index("Start the nearest deltas and the notes fetch (no key, no token)")
         notarize = names.index("Notarize app ticket through final DMG")
-        self.assertLess(start, notarize)
+        keychain = names.index("Delete signing keychain after the DMG signature")
+        verify = names.index("Verify final DMG artifact")
+        join = names.index("Wait for the nearest deltas and the notes fetch")
+        self.assertLess(bases, notarize)
+        self.assertLess(notarize, keychain)
+        self.assertLess(keychain, start)
+        self.assertLess(start, verify)
+        self.assertLess(verify, join)
+        self.assertIn("bases-start", run_body(steps[bases]))
+        self.assertEqual(steps[bases].get("if"), steps[start].get("if"))
         step = steps[start]
         self.assertIn("deltas-start", run_body(step))
         self.assertNotIn("steps.notarize-nightly.outputs", step.get("if", ""))
@@ -640,14 +825,17 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertEqual(
             one_line(steps[mark].get("if")),
             "success() && inputs.nightly_next_unsigned_run == '' && "
-            "(needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true') && "
-            "!env.LEFT_SLOT",
+            "((needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && "
+            "needs.decide.outputs.fast_build != 'true') && !env.LEFT_SLOT",
         )
         key = "zig-packages-${{ hashFiles('ghostty/build.zig.zon', 'ghostty/build.zig.zon.json') }}"
         self.assertEqual(steps[restore]["with"]["key"], key)
         self.assertEqual(steps[probe]["env"]["KEY"], key)
         self.assertEqual(steps[mark]["env"]["KEY"], key)
         split = workflow()["jobs"]["build-nightly-ghostty-cli-helper"]["steps"]
+        zig_install_script = (ROOT / "scripts/ci/nightly-steps/inline-03-install-zig.sh").read_text(encoding="utf-8")
+        cache = 'export ZIG_TARBALL_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/cmux/zig-tarballs"'
+        self.assertLess(zig_install_script.index(cache), zig_install_script.index("./scripts/install-zig-ci.sh"))
         for install_steps in (steps, split):
             install = run_body(next(s for s in install_steps if s.get("name") == "Install Zig"))
             cache = 'export ZIG_TARBALL_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/cmux/zig-tarballs"'

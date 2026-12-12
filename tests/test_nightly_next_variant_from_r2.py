@@ -80,6 +80,7 @@ def test_github_publisher_checks_the_tested_digest_on_both_download_paths() -> N
         assert "published-build" in job["needs"]
         assert "Download the immutable DMG from R2" not in names
         return
+    assert "published-build" in job["needs"]
     assert "nightly-next-variant-from-r2" not in job["needs"]
     assert "needs.nightly-next-one.outputs.feed_written == 'true'" in job["env"]["R2_DMG"]
     assert "needs.published-build.outputs.publish_source == 'own'" in job["env"]["R2_DMG"]
