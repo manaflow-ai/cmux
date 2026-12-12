@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sourced: measure_linux_build_env ROOT puts what building cmux-tui's daemons needs in place on a fleet Linux job
 # (infinite-items-linux.sh before it builds; memory_bisect.py before its first probe). Leo, 2026-11-22
-# (ask-5b56389121): "i also want us to keep pursuing the ability to have infinite f***ing tabs and workspaces and
+# (ask-5b56389121): "i also want us to keep pursuing the ability to have infinite tabs and workspaces and
 # s*** without getting starved of cpu/ram".
 measure_linux_build_env() {
   local root="$1"

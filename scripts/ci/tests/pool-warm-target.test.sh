@@ -35,9 +35,10 @@ echo 'pub fn side() -> u32 { 7 }' > "$repo/ws/side/src/lib.rs"
 echo 'fn main() { println!("{}", core::value()); }' > "$repo/ws/app/src/main.rs"
 git_fixture_init "$repo" && git -C "$repo" add -A && git -C "$repo" -c user.name=t -c user.email=t@t commit -qm init
 
+# Each case names its runner: the host runner's own job-done hook would make any name a pool runner.
 pool() {
   : > "$TMP/env"
-  env -u CARGO_TARGET_DIR RUNNER_NAME="${RUNNER:-cmux-runner-pool-test-1}" HOME="$TMP/home" GITHUB_ENV="$TMP/env" \
+  env -u CARGO_TARGET_DIR -u ACTIONS_RUNNER_HOOK_JOB_COMPLETED RUNNER_NAME="${RUNNER:-cmux-runner-pool-test-1}" HOME="$TMP/home" GITHUB_ENV="$TMP/env" \
     GITHUB_OUTPUT="$TMP/out" CMUX_POOL_WARM_TARGET_MIN_FREE_GIB=0 CMUX_POOL_WARM_TARGET_WORKSPACE=ws ${TARGET:+CARGO_TARGET_DIR="$TARGET"} \
     ${DISK:+CMUX_POOL_WARM_TARGET_TEST_MOUNTED="${MOUNTED-$DISK}"} \
     bash "$repo/scripts/ci/pool-warm-target.sh" "$@" fast-tier-cargo ${DISK:+"$DISK"}
@@ -100,11 +101,14 @@ rm -f "$slot/.cmux-testbox-source-mtimes.tsv"; checkout_again; restore
 grep -q "has no recorded build" "$TMP/restore.log" && [[ ! -e "$slot" ]] || fail "a tree without a manifest is moved out"
 rm -rf "$repo/ws/target"
 
-# An empty pool tree with the R2 fallback on: not linked, so the R2 cargo restore runs.
-rm -rf "$TMP/home/.cache"; : > "$TMP/out"; TARGET=""
+# An empty pool tree (a VM nothing is kept for yet): not linked, so the R2 cargo restore runs, and
+# record keeps this job's tree. (restore_pool prints the miss; the pool runner never takes the
+# sticky-disk branch that once printed "R2 cargo build restores instead".)
+rm -rf "$TMP/home/.cache"; : > "$TMP/out"; : > "$TMP/env"; TARGET=""
 CMUX_POOL_WARM_TARGET_MISS_R2=1 pool restore > "$TMP/restore.log"
-grep -q "R2 cargo build restores instead" "$TMP/restore.log" || fail "an empty pool tree defers to R2"
-[[ ! -s "$TMP/env" && ! -s "$TMP/out" ]] || fail "a deferred miss links nothing"
+grep -q "nothing kept for this VM yet); R2 restore" "$TMP/restore.log" || fail "an empty pool tree defers to R2"
+! grep -q 'linked=true' "$TMP/out" && [[ ! -s "$TMP/env" ]] || fail "a deferred miss links nothing"
+grep -qx "keep=true" "$TMP/out" || fail "a deferred miss still keeps this job's tree"
 
 # Anywhere else: nothing linked, nothing recorded.
 : > "$TMP/out"

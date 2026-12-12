@@ -2,8 +2,40 @@
 # nightly.yml build-nightly-ghostty-cli-helper: "Build Ghostty CLI helper". Moved out of the workflow to keep nightly.yml under
 # its size budget (tests/test_workflow_file_size.py); the step's env: still sets every input.
 set -euo pipefail
-echo "Ghostty CLI helper cache: ${HELPER_CACHE_HIT:-false}" | tee -a "$GITHUB_STEP_SUMMARY"
 mkdir -p nightly-helper
+if [[ "$NIGHTLY_COMPILE_ARCHS" == "arm64" ]]; then
+  target=(--target aarch64-macos)
+  archs=(arm64)
+else
+  target=(--universal)
+  archs=(arm64 x86_64)
+fi
+
+build_helper() {
+  local output="$1"
+  shift
+  ./scripts/build-ghostty-cli-helper.sh "${target[@]}" --output "$output" "$@" || return
+  # One arch per -verify_arch call: on the cv2 VM images lipo is llvm-lipo, which reads a second arch as an
+  # input file, so the cmux Release job's two-arch call failed a good universal helper (cmux runs
+  # 48169577968, 48193442812). Apple lipo takes the same form (tests/test_ci_lipo_verify_arch_one_per_call.py).
+  local arch
+  for arch in "${archs[@]}"; do lipo "$output" -verify_arch "$arch" || return; done
+}
+
+if [[ "${1:-}" == "--cache-only" ]]; then
+  cached_helper="$(mktemp nightly-helper/.ghostty.XXXXXX)"
+  trap 'rm -f "$cached_helper"' EXIT
+  if ! build_helper "$cached_helper" --cache-only || ! strip -S -x "$cached_helper"; then
+    echo "No usable local Ghostty CLI helper cache"
+    exit 0
+  fi
+  mv -f "$cached_helper" nightly-helper/ghostty
+  echo "NIGHTLY_LOCAL_HELPER_HIT=true" >> "$GITHUB_ENV"
+  echo "ghostty-cli-helper-build=$(git rev-parse HEAD)"
+  exit 0
+fi
+
+echo "Ghostty CLI helper cache: ${HELPER_CACHE_HIT:-false}" | tee -a "$GITHUB_STEP_SUMMARY"
 # A helper build that misses every cache has Zig fetch Ghostty's packages itself, and Zig's own HTTPS client
 # failed on the macOS 27 nightly Mac ("unable to connect to server: TlsInitializationFailed" for glslang,
 # nightly-next run 45594076083, 2026-11-25) when its Zig package cache had missed too. Seed the cache from our
@@ -20,12 +52,6 @@ if [[ "${HELPER_CACHE_HIT:-false}" != true && "${CMUX_ZIG_SEED:-1}" != 0 ]]; the
     bash scripts/ci/seed-zig-package-archives.sh "$zig_cache" ghostty || echo "::warning title=Ghostty CLI helper::seeding Zig's package cache from the mirror failed; Zig fetches what is missing"
   fi
 fi
-if [[ "$NIGHTLY_COMPILE_ARCHS" == "arm64" ]]; then
-  ./scripts/build-ghostty-cli-helper.sh --target aarch64-macos --output nightly-helper/ghostty
-  lipo nightly-helper/ghostty -verify_arch arm64
-else
-  ./scripts/build-ghostty-cli-helper.sh --universal --output nightly-helper/ghostty
-  lipo nightly-helper/ghostty -verify_arch arm64 x86_64
-fi
+build_helper nightly-helper/ghostty
 # The provenance line resolve-nightly-ghostty-cli-helper reads later.
 echo "ghostty-cli-helper-build=$(git rev-parse HEAD)"

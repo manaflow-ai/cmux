@@ -52,11 +52,11 @@ unfollow_log() {
 # <<< follow-log
 # The build and the bench stream to the step log as they go: the controller stops a measurement whose log is silent
 # for 45 min (CMUX_CI_MEASURE_SILENT_MAX), and a cold Debug build on a light mini takes about that long. reload.sh
-# prints its pre-build steps but keeps xcodebuild's output in /tmp/cmux-reload-<tag>.log, so that log is followed too,
+# prints its pre-build steps but keeps xcodebuild's output in its own log (scripts/lib/reload-log-path.sh), so that log is followed too,
 # as split-spring.sh does. 2026-11-04: two relaunch-shift steps on a light mini were stopped as "hung" right after the
 # MACHINE line while reload.sh was still compiling (one build log ended 43 s before the stop). The EXIT trap ends the
 # follower when a signal ends the script while reload.sh runs.
-follow_log "/tmp/cmux-reload-$tag.log"
+follow_log "$(./scripts/lib/reload-log-path.sh "$tag")"
 trap 'unfollow_log' EXIT
 CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" ${reload_config[@]+"${reload_config[@]}"} 2>&1 | tee "$out/reload.log" || { unfollow_log; tail -n 80 "$out/reload.log"; exit 1; }
 unfollow_log

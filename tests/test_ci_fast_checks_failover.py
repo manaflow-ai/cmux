@@ -82,7 +82,7 @@ class FastChecksFailoverTests(unittest.TestCase):
                 cwd=WORKFLOW.parents[2],
                 env=env,
                 capture_output=True,
-                text=True,
+                text=True, stdin=subprocess.DEVNULL
             )
             receipt_path = Path(temp) / "fast-checks.json"
             receipt = json.loads(receipt_path.read_text()) if receipt_path.exists() else None
@@ -122,7 +122,7 @@ class FastChecksFailoverTests(unittest.TestCase):
 
     def test_a_broker_redispatch_may_name_only_a_listed_owned_linux_label(self) -> None:
         # HQ's lane-gh broker dispatches a run again with `runner` when the first waited on a label that started
-        # nothing (Leo, 2026-10-28: "just pin the set of the shit that isn't hilariously slow").
+        # nothing (Leo, 2026-10-28: "just pin the set of the stuff that isn't hilariously slow").
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertRegex(text, r"\n      runner:\n(?:        .*\n)*?        default: ''\n")
         line = next(line for line in runs_on_lines() if "inputs.runner" in line)

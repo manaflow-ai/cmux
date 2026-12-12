@@ -98,7 +98,7 @@ while IFS= read -r setting; do
     *) continue ;;
   esac
   plugin_settings+="$setting"$'\n'
-done <<< "$helper_output"
+done < <(printf '%s\n' "$helper_output")
 plugin_settings="${plugin_settings%$'\n'}"
 use_cache=1
 if ! (( plugin_ok && remote_ok )); then

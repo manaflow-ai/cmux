@@ -52,6 +52,11 @@ match = re.fullmatch(r"cmux DEV (.+)\.app", os.path.basename(bundle))
 if not match:
     sys.exit(f"crash-ends-app-gate: expected a `cmux DEV <tag>.app` bundle, got {bundle}")
 tag = match.group(1)
+# The gate names the socket and hands it to the app (CMUX_NEXT_SOCKET_PATH, LaunchIdentity.socketOverrideKey); it never
+# guesses it from the copy's name. The app derives its own socket from its bundle id and shipped tag
+# (BuildIdentity.KeptNames), and the build fleet's app is `com.cmuxterm.app.debug.ci.scheme.<hash>`: its copy named
+# `cmux DEV ci-crash-<run>.app` listened on another path, so every launch of a fleet app read "first frame never drew"
+# while its window was up (run 47231268137, ultra2-glaeda-8; the cmux13s pass compiled locally, an untagged bundle).
 sock = f"/tmp/cmux-debug-{tag}.sock"
 os.makedirs(opts.out, exist_ok=True)
 
@@ -85,8 +90,19 @@ def wait(check, seconds, step=0.5):
 
 
 def sample(pid, path, seconds=1):
-    subprocess.run(["/usr/bin/sample", str(pid), str(seconds), "-mayDie", "-file", path],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+    """The `sample` report of `pid`, or None when `sample` itself hung past its bound twice: a stuck diagnostic
+    tool says nothing about the app, so it is not a crash-gate red (run 48652172796: `sample <pid> 1` hung 60 s
+    and its uncaught TimeoutExpired ended the gate before any crash ran)."""
+    for attempt in (1, 2):
+        try:
+            subprocess.run(["/usr/bin/sample", str(pid), str(seconds), "-mayDie", "-file", path],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+            break
+        except subprocess.TimeoutExpired:
+            safe_print(f"crash-ends-app-gate: /usr/bin/sample {pid} {seconds} hung past 60 s (attempt {attempt} of 2)",
+                       flush=True)
+    else:
+        return None
     try:
         with open(path, errors="replace") as file:
             return file.read()
@@ -149,7 +165,7 @@ def run(kind):
            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_NEXT_SOCKET_MODE": "automation",
            "CMUX_NEXT_CONFIG_FILE": config, "CMUX_NEXT_GHOSTTY_CONFIG": ghostty,
            "CMUX_NEXT_CHIEF_ISOLATED": "1", "CMUX_NEXT_CHIEF_HOME": os.path.join(scratch, "chief"),
-           "CMUX_NEXT_DEV_SENTRY": "1"}
+           "CMUX_NEXT_DEV_SENTRY": "1", "CMUX_NEXT_SOCKET_PATH": sock}
     teardown = TagTeardown(bundle)
     teardown.install()
     log = open(os.path.join(opts.out, f"app-{kind}.log"), "a")
@@ -181,11 +197,14 @@ def run(kind):
             # Where the app is instead of serving its socket: its main thread, saved whole beside the logs.
             stack = ""
             if process.poll() is None:
-                stack = main_thread(sample(pid, os.path.join(opts.out, f"no-socket-{kind}.txt"), seconds=2))
+                stack = main_thread(sample(pid, os.path.join(opts.out, f"no-socket-{kind}.txt"), seconds=2) or "")
             return no_socket_message(kind, sock, state, moved, moved_state, process.poll() is None, last.get("reply"),
                                      stack, os.environ.get("RUNNER_NAME", ""))
         before = sample(pid, os.path.join(opts.out, f"before-{kind}.txt"))
-        if PRIMARY not in before:
+        if before is None:
+            safe_print(f"crash-ends-app-gate: {kind}: Sentry's exception thread not checked before the crash: "
+                       "/usr/bin/sample did not answer", flush=True)
+        elif PRIMARY not in before:
             return f"{kind}: Sentry's primary Mach exception thread does not run before the crash (CMUX_NEXT_DEV_SENTRY=1 or -sendAnonymousTelemetry not honored?)"
         limit = {"exception": opts.exception_seconds, "frozen": opts.frozen_seconds}.get(kind, opts.suspended_seconds)
         started = time.time()
@@ -205,7 +224,7 @@ def run(kind):
             pass
         elapsed = time.time() - started
         if process.poll() is None:
-            text = sample(pid, os.path.join(opts.out, f"frozen-{kind}.txt"), seconds=2)
+            text = sample(pid, os.path.join(opts.out, f"frozen-{kind}.txt"), seconds=2) or ""
             main = text.split("com.apple.main-thread", 1)[-1][:1600] if text else ""
             safe_print(f"crash-ends-app-gate: {kind}: the app still runs {elapsed:.0f} s after the crash; "
                        f"main thread:\n{main}", flush=True)

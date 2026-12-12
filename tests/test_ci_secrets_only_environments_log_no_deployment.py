@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A job in an environment that only holds secrets logs no deployment on the PR.
 
-Leo (2026-11-07), on a PR timeline: "holy shit there's so many of these 'temporarily deployed to...'". Every job
+Leo (2026-11-07), on a PR timeline: "wow there's so many of these 'temporarily deployed to...'". Every job
 that names an environment makes GitHub record a deployment, and the PR shows each one, though these environments
 deploy nothing: they scope an App key or a test account. `deployment: false` keeps the secrets and drops the event.
 The environments below have no protection rules (`deployment: false` cannot be used with custom deployment

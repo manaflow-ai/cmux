@@ -6,7 +6,7 @@ name: git mirror bundle
 # or broken, so no mini ever clones the whole repository from GitHub; after the
 # seed, the mirror's own minute-by-minute fetch brings the commits since. A
 # build's checkout then fetches its commit from that mirror (Leo, 2026-10-25:
-# "just use the fucking r2 or the ssds"; cmux run 40466772597's GitHub fetch hung
+# "just use the r2 or the ssds"; cmux run 40466772597's GitHub fetch hung
 # 62 min and killed the nightly).
 #
 # Layout (scripts/ci/r2-cache.sh, namespace `any`): v1/any/objects/<key>.tar.zst
@@ -50,12 +50,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: git-mirror-bundle
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   probe:
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Is a git mirror bundle due
     # Every push gets a cheap HEAD check; only the rare due=true run may take
     # the shared 32-vCPU Linux build pool. Keep fork-safe hosted routing.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 3
     permissions: {}
     outputs:
@@ -85,10 +92,10 @@ jobs:
           echo "next_blobs=$next_blobs" >> "$GITHUB_OUTPUT"
 
   bundle:
-    needs: probe
+    needs: [ci-infra-overlay, probe]
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.probe.outputs.due == 'true' }}
     name: Publish the git mirror bundle
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 30
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:
@@ -156,6 +163,12 @@ jobs:
           path: ${{ runner.temp }}/bundle
           key: ${{ steps.fetch.outputs.key }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Raw bundles a VM guest's `git clone --bundle-uri=URL` reads directly, at fixed keys
       # overwritten each publish (r2_cache_prune.py never touches keys outside objects/, and
       # overwriting keeps one copy of each):
@@ -221,7 +234,7 @@ jobs:
     needs: probe
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.probe.outputs.next_blobs == 'true' }}
     name: Republish feat-cmux-next's tip blob pack
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 15
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:

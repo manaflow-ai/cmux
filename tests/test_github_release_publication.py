@@ -19,6 +19,7 @@ import urllib.error
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("publisher", ROOT / "scripts/ci/publish-release-assets.py")
@@ -584,7 +585,7 @@ class TransportTests(unittest.TestCase):
         out = subprocess.run([sys.executable, "-c", f"import runpy; m = runpy.run_path({str(script)!r}, run_name='x'); "
                               "print(m['RATE_LIMIT_BUDGET_SECONDS'])"],
                              env={**os.environ, "CMUX_RELEASE_RATE_LIMIT_SECONDS": "1800"},
-                             capture_output=True, text=True, check=True)
+                             capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
         self.assertEqual(out.stdout.strip(), "1800")
 
     def test_rate_limit_403_named_only_in_the_body_is_retried(self):

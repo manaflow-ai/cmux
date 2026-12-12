@@ -60,16 +60,16 @@ class VerifyAppcastItem(unittest.TestCase):
         (app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleVersion": "77", "CFBundleShortVersionString": "1.0.0-nightly.77",
                                                          "SUPublicEDKey": self.public, "CFBundleName": "cmux NEXT"}))
         subprocess.run([sys.executable, "-I", "-m", "zipfile", "-c", str(self.tmp / "plist.zip"), "cmux NEXT.app"],
-                       cwd=self.tmp / "plist", check=True)
+                       cwd=self.tmp / "plist", check=True, stdin=subprocess.DEVNULL)
         self.appcast = self.tmp / "appcast-arm64.xml"
         subprocess.run([sys.executable, "-I", str(TIP_APPCAST), "KEY", str(self.dmg), str(self.tmp / "plist.zip"), "cmux NEXT",
                         "https://github.com/manaflow-ai/cmux/releases/download/nightly-next/",
                         "https://github.com/manaflow-ai/cmux/releases/tag/nightly-next", "77", str(self.appcast)],
-                       env=dict(os.environ, KEY=base64.b64encode(self.seed).decode()), check=True, capture_output=True)
+                       env=dict(os.environ, KEY=base64.b64encode(self.seed).decode()), check=True, capture_output=True, stdin=subprocess.DEVNULL)
 
     def verify(self, *, appcast=None, dmg=None, key=None, build="77"):
         return subprocess.run([sys.executable, "-I", str(VERIFY), str(appcast or self.appcast), str(dmg or self.dmg),
-                               key or self.public, build], capture_output=True, text=True)
+                               key or self.public, build], capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_accepts_the_item_signed_by_the_pinned_key(self):
         result = self.verify()
@@ -153,7 +153,7 @@ class SignerVerifySigned(unittest.TestCase):
 
     def run_step(self, *args, **env):
         return subprocess.run(["bash", str(self.SCRIPT), *args], cwd=self.work, env=dict(self.env, **env),
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def calls(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
@@ -198,7 +198,7 @@ class SignerVerifySigned(unittest.TestCase):
         env = dict(self.env)
         del env["NIGHTLY_BUILD"]
         done = subprocess.run(["bash", str(self.SCRIPT), "start", str(self.app)], cwd=self.work, env=env,
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertNotEqual(done.returncode, 0)
 
 
@@ -226,8 +226,8 @@ class SignerStapleApp(unittest.TestCase):
     def run_script(self, ready_at, max_wait="30", **env):
         return subprocess.run(["bash", str(self.SCRIPT), str(self.app)], capture_output=True, text=True,
                               env=dict(os.environ, XCRUN_TOOL=str(self.xcrun), CALLS=str(self.calls), READY_AT=str(ready_at),
-                                       STAPLE_RETRY_SECONDS="1", STAPLE_MAX_WAIT_SECONDS=max_wait,
-                                       GITHUB_STEP_SUMMARY=str(self.tmp / "summary"), **env))
+                                       STAPLE_RETRY_SECONDS="1", STAPLE_MAX_WAIT_SECONDS=max_wait,  # short knob: 30 or 2 s: the staple retry window against a fake xcrun that answers at once
+                                       GITHUB_STEP_SUMMARY=str(self.tmp / "summary"), **env), stdin=subprocess.DEVNULL)
 
     def test_retries_until_apple_has_the_ticket_then_validates(self):
         done = self.run_script(3)
@@ -248,7 +248,7 @@ class SignerStapleApp(unittest.TestCase):
 
     def test_refuses_a_missing_app(self):
         done = subprocess.run(["bash", str(self.SCRIPT), str(self.tmp / "none.app")], capture_output=True, text=True,
-                              env=dict(os.environ, XCRUN_TOOL=str(self.xcrun)))
+                              env=dict(os.environ, XCRUN_TOOL=str(self.xcrun)), stdin=subprocess.DEVNULL)
         self.assertNotEqual(done.returncode, 0)
 
 

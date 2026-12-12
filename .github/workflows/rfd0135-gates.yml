@@ -10,6 +10,7 @@ name: RFD 0135 gates (nightly)
 #
 # A gate that is NO is a number, not a red job: the jobs fail only when a gate could not run. The verdicts are the
 # summary job's step summary and the rfd0135-gates artifact.
+# The schedule runs main's copy of this file (cmux#54576); cmux#78926 brings the PR-path route there.
 
 on:
   schedule:
@@ -57,32 +58,79 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: rfd0135-gates
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   unit:
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
+    outputs:
+      gates: ${{ steps.route.outputs.gates }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           # A schedule (and a dispatch from main) runs main's copy of this file; the gates are feat-cmux-next's code.
           ref: ${{ (github.event_name == 'schedule' || github.ref_name == 'main') && 'feat-cmux-next' || '' }}
           persist-credentials: false
+          # The pull request's merge commit and its first parent (the base tip): the route step diffs the two.
+          fetch-depth: 2
           sparse-checkout: |
             .github/workflows
             scripts/cmux-next
             scripts/ci
             tests
+      # A pull request runs the three high-memory gates only when it changes what they test (the gate runner and its
+      # tests, the gate tests in cmux-tui, the phone crate, phone_chat.rs). A change to only this file or
+      # scripts/ci/job_deadline.py runs the runner's unit tests here; the gates run nightly (09:17Z) on feat-cmux-next.
+      # Why: about half of this workflow's pull request runs went to CI-wide sweeps that edited only its runs-on label
+      # or job_deadline.py, each running all three high-memory gates, while the gate code itself rarely changes.
+      # Leo, 2026-12-08: "there should be parts of the codebase that we can
+      # relatively easily just say 'ok well this doesnt need to be here + nobody is really examining this part right
+      # now anyways'". A full-ci label, or `gh workflow run rfd0135-gates.yml --ref BRANCH`, runs them before landing.
+      - name: Route the gates
+        id: route
+        env:
+          EVENT: ${{ github.event_name }}
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" != pull_request || "$FULL_CI" == true ]]; then
+            echo "gates=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # No base to diff against: run them, as before.
+          if ! changed="$(git diff --name-only --no-renames HEAD^1 HEAD)"; then
+            echo "gates=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          printf '%s\n' "$changed"
+          subject='^(scripts/cmux-next/rfd0135_gates\.py|tests/test_rfd0135_gates\.py|cmux-tui/crates/cmux-tui/tests/(lid_close_gate|move_times|phone_direct_gate)\.rs|cmux-tui/crates/cmux-cloud-phone-acp/|cmux-tui/crates/cmux-tui/src/link/phone_chat\.rs)'
+          if grep -qE "$subject" <<<"$changed"; then gates=true; else gates=false; fi
+          echo "gates=$gates" | tee -a "$GITHUB_OUTPUT"
       - name: Gate runner tests
         run: python3 tests/test_rfd0135_gates.py
 
   gates:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}  # frozen-label: RUNNER_POOLS.linux_8 (#54437)
+    needs: [ci-infra-overlay, unit]
+    if: ${{ !cancelled() && needs.unit.outputs.gates == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    # owned-pool-unfit: one acpmux lib rustc outgrows a shared Linux slot even at CARGO_BUILD_JOBS=1 (job
+    # 144687725017, gates (lid-close), 2026-12-03, after #73838 capped cargo's jobs): no -j cap fits it, so each gate
+    # takes a one-job owned build JIT VM (cmux-need-build-l, the machine channel's x86_64 retry label). It holds a secret
+    # (CI_INFRA_DEPLOY_KEY), so it stays on an owned label. cmux-need-build-highmem had no runner
+    # (tests/test_ci_runs_on_live_set.py), and cmux-owned-build-x64 had none online either (2026-12-11: 0 of 23 online,
+    # 5 jobs queued 70 min).
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-build-l' }} # owned-pool-unfit: one acpmux rustc outgrows a shared slot
     # A pull request runs one short lid (60 s) and no matrix; the nightly, 10 lids of 30 min at once and the matrix.
     timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
-        gate: [lid-close, move, phone]
+        # A pull request (or a dispatch without the matrix) skips the move gate: leave the leg out rather than start
+        # it to skip, or its job key's disk rows read a skip (1.6-4.7 GiB) and the nightly's build gets a slot image
+        # sized for one: ENOSPC on nightlies 48159884662, 48270611310, 48514494397 (tests/test_rfd0135_gates_workflow.py).
+        gate: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.move_matrix)) && '["lid-close", "phone"]' || '["lid-close", "move", "phone"]') }}
     steps:
       # JOB_END_EPOCH (scripts/ci/job_deadline.py): the job's timeout-minutes from its start, before a slow
       # checkout, so the gate stops its tests and reports instead of being cancelled with no verdict.
@@ -123,6 +171,22 @@ jobs:
           use-cache: false
       - name: Restore the Zig global cache (feat-cmux-next pushes save it)
         uses: ./.github/actions/zig-global-cache
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      # The gates build cmux-tui with a bare cargo, which takes a job per visible core, more than the runner's memory
+      # holds: the kernel SIGKILLed the acpmux rustc (nightly 47076421035, gates (lid-close), 2026-12-03). One job per
+      # 6 GiB of the runner's memory (scripts/ci/cargo-mem-jobs.sh).
+      - name: Cap cargo jobs at this runner's memory
+        shell: bash
+        run: |
+          s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
+          [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || exit 0
+          jobs="$(bash "$s" 2>/dev/null || true)"
+          [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
       - name: Gate ${{ matrix.gate }}
         if: matrix.gate != 'move' || github.event_name == 'schedule' || inputs.move_matrix
         env:
@@ -132,6 +196,8 @@ jobs:
           LID_SECS: ${{ github.event_name == 'pull_request' && '60' || inputs.lid_secs || '1800' }}
           CARGO_NET_RETRY: "10"
           CARGO_HTTP_TIMEOUT: "120"
+          # A one-shot build never reuses the incremental folder; it only takes slot disk.
+          CARGO_INCREMENTAL: "0"
           GHOSTTY_ZIG_SOURCE: ghostty-next
           CMUX_GHOSTTY_SRC: ""
         run: |
@@ -151,8 +217,8 @@ jobs:
 
   summary:
     needs: gates
-    if: ${{ !cancelled() }}
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    if: ${{ !cancelled() && needs.gates.result != 'skipped' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

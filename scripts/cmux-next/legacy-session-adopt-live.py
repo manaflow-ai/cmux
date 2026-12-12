@@ -110,6 +110,7 @@ class Stage:
         with open(info, "rb") as handle:
             plist = plistlib.load(handle)
         plist["CFBundleIdentifier"] = BUNDLE_ID
+        plist["CrProductDirName"] = f"{BUNDLE_ID}/Chromium"
         plist.get("LSEnvironment", {}).pop("CMUX_TAG", None)
         with open(info, "wb") as handle:
             plistlib.dump(plist, handle)

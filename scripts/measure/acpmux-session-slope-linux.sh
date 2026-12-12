@@ -73,7 +73,7 @@ cpu_of() { # utime+stime ticks of PID
   awk '{print $14+$15}' "/proc/$1/stat" 2>/dev/null || echo ""
 }
 
-IFS=, read -r -a nlist <<<"$ns"
+IFS=, read -r -a nlist < <(printf '%s\n' "$ns")
 for n in "${nlist[@]}"; do
   run="$out/n$n"
   mkdir -p "$run/chats"

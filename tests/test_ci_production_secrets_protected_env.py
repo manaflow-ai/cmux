@@ -19,6 +19,7 @@ import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import workflow_jobs  # noqa: E402
+from nightly_workflow_text import nightly_text  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
@@ -43,8 +44,16 @@ ARTIFACT_SECRETS = {
 # mark-tree-commits also signs the Linux release files of commits that share a published tree
 # (scripts/ci/cmux-linux-release-aliases.sh, one step): it runs feat-cmux-next's own code only, as the
 # point-*-channel jobs that hold the same key do.
+# point-feat-channel and publish-tree-tested's feat-cmux-next channel-pointing step sign the acpmux
+# channel envelope (cmux-tui/channels/feat-cmux-next.signed.json) with the same Ed25519 + ML-DSA-87 pair;
+# every signing step (or its enclosing job) is gated to manaflow-ai/cmux feat-cmux-next/nightly-next.
 ARTIFACT_JOB_EXTRA_SECRETS = {
-    ("cmux-tui-artifacts.yml", "mark-tree-commits"): {"CMUX_WEB_OTA_SIGNING_KEY"},
+    ("cmux-tui-artifacts.yml", "mark-tree-commits"): {"CMUX_WEB_OTA_SIGNING_KEY", "CMUX_WEB_OTA_PQ_SIGNING_KEY"},
+    ("cmux-tui-artifacts.yml", "point-feat-channel"): {"CMUX_WEB_OTA_SIGNING_KEY", "CMUX_WEB_OTA_PQ_SIGNING_KEY"},
+    ("cmux-tui-artifacts.yml", "publish-tree-tested"): {"CMUX_WEB_OTA_SIGNING_KEY", "CMUX_WEB_OTA_PQ_SIGNING_KEY"},
+    # The attestation's write takes the release App's own API budget, minted in one step gated to feat-cmux-next.
+    ("cmux-tui-artifacts.yml", "publish"): {"CMUX_RELEASE_APP_ID", "CMUX_RELEASE_APP_KEY"},
+    ("cmux-tui-artifacts.yml", "publish-windows"): {"CMUX_RELEASE_APP_ID", "CMUX_RELEASE_APP_KEY"},
 }
 
 NIGHTLY_TRACK_ENVIRONMENT = "${{ needs.decide.outputs.environment }}"
@@ -86,9 +95,10 @@ def main():
             environment = (workflow_jobs.environment_spec(definition) or {}).get("name")
             if name == "nightly.yml" and environment == NIGHTLY_TRACK_ENVIRONMENT:
                 # nightly.yml picks the environment per track in `decide`:
-                # release-next only for branch nightly-next, release otherwise.
-                text = open(os.path.join(WORKFLOWS, name), encoding="utf-8").read()
-                _check(NIGHTLY_TRACK_ENVIRONMENT_RULE in text,
+                # release-next only for branch nightly-next, release otherwise. decide's
+                # github-script lives in scripts/ci/nightly-steps/decide.cjs (#73996), so read
+                # the workflow with its moved steps put back inline.
+                _check(NIGHTLY_TRACK_ENVIRONMENT_RULE in nightly_text(),
                        f"{name} {job} environment is release except release-next for nightly-next")
                 continue
             if name == "nightly.yml" and environment == NIGHTLY_REF_ENVIRONMENT:
@@ -111,8 +121,26 @@ def main():
                    f"{name} {job} runs in the artifacts environment")
             # Every form GitHub accepts; `secrets: inherit` or a computed index reads ALL_SECRETS, never a subset.
             used = workflow_jobs.secret_names(definition)
-            allowed = ARTIFACT_SECRETS | ARTIFACT_JOB_EXTRA_SECRETS.get((name, job), set())
+            extra = ARTIFACT_JOB_EXTRA_SECRETS.get((name, job), set())
+            allowed = ARTIFACT_SECRETS | extra
             _check(used <= allowed, f"{name} {job} uses only R2 upload secrets (found {sorted(used)})")
+            if extra:
+                job_if = str(definition.get("if") or "")
+                job_gated = ("github.repository == 'manaflow-ai/cmux'" in job_if
+                             and "refs/heads/feat-cmux-next" in job_if
+                             and "pull_request" not in job_if)
+                for step in definition.get("steps") or []:
+                    if not isinstance(step, dict):
+                        continue
+                    step_extra = workflow_jobs.secret_names(step) & extra
+                    if not step_extra:
+                        continue
+                    step_if = str(step.get("if") or "")
+                    step_gated = ("github.repository == 'manaflow-ai/cmux'" in step_if
+                                  and "refs/heads/feat-cmux-next" in step_if
+                                  and "pull_request" not in step_if)
+                    _check(job_gated or step_gated,
+                           f"{name} {job} step {step.get('name')!r} reading {sorted(step_extra)} is gated to feat-cmux-next")
     if FAILURES:
         print(f"\n{len(FAILURES)} failure(s)")
         sys.exit(1)

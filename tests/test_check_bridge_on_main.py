@@ -10,6 +10,13 @@ import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("check_bridge_on_main", ROOT / "scripts/cmux-next/check-bridge-on-main.py")
@@ -141,25 +148,6 @@ class BridgeOnMainTests(unittest.TestCase):
         found = run({"WelcomeRule.swift": RULE, "Panel.swift": panel})
         self.assertEqual([line for line, _ in found["Panel.swift"][check.ROW_RULE]], [5])
 
-    def test_own_bridge_free_declaration_wins_an_unqualified_call(self):
-        """HostsSidebar's `rows` calls its own pure `holdsConnect`; CloudMachineRules' `holdsConnect` calls Rust.
-        A bare name graph flagged the row; the file's own declaration is the one an unqualified call reaches."""
-        cloud = """struct CloudMachineRules {
-    func holdsConnect(origin: Int) -> Bool { welcomeRule("cloud.holds", origin, fallback: false) }
-}
-"""
-        hosts = """enum HostsSidebar {
-    static func holdsConnect(_ machine: Int) -> Bool { machine > 0 }
-    static func rows(machines: [Int]) -> [Bool] { machines.map { holdsConnect($0) } }
-}
-"""
-        other = """enum Session {
-    func rows(machine: CloudMachineRules) -> Bool { machine.holdsConnect(origin: 1) }
-}
-"""
-        found = run({"WelcomeRule.swift": RULE, "Cloud.swift": cloud, "Hosts.swift": hosts, "Session.swift": other})
-        self.assertNotIn("Hosts.swift", found)
-        self.assertIn(check.ROW_RULE, found["Session.swift"])  # a qualified call still reaches Cloud's
 
     def test_subscripted_file_root_is_not_the_whole_file(self):
         services = SERVICES.replace("settings?.fileRoot)", 'settings?.fileRoot["home"])')

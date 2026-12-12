@@ -89,7 +89,7 @@ span_complete() {
   shallow="$(git rev-parse --git-path shallow)"
   [[ -s "$shallow" ]] || return 0
   span="$(git rev-list "$since..$head")"  # whole, before grep: an early grep -q exit would SIGPIPE it under pipefail
-  ! grep -qxFf "$shallow" <<< "$span"
+  ! grep -qxFf "$shallow" < <(printf '%s\n' "$span")
 }
 for ((i = 0; i < rounds; i++)); do
   span_complete && exit 0

@@ -27,7 +27,8 @@ import time
 import xml.etree.ElementTree as ET
 
 # Imported by name (tests/test_script_module_loads.py): the live read-back's feed parser and fetch.
-from nightly_next_live_feed_check import fetch, items
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from nightly_next_live_feed_check import fetch, items  # noqa: E402
 
 
 def verdict(build: str, newest: dict[str, int | None]) -> list[str]:

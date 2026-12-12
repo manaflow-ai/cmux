@@ -191,6 +191,15 @@ class DropRun(unittest.TestCase):
         self.assertTrue(summary["capped"])
         self.assertEqual(summary["deleted"], 0)
 
+    def test_a_spent_hour_on_the_list_stops_the_drop_cleanly(self):
+        # Run 48435802953: the cmux-bot App's hour was spent (12500 of 12500), and the first list call's 403 ended
+        # the job red. A spent hour leaves the artifacts to their retention, as on a delete.
+        api = RunAPI([art(1, "cmux-tui-aarch64-apple-darwin", 0, run=9, size=3)])
+        api.run_artifacts = mock.Mock(side_effect=prune.SlowDown("GET /actions/runs/9/artifacts: HTTP 403"))
+        summary = prune.drop_run(api, 9, delete=True)
+        self.assertTrue(summary["capped"])
+        self.assertEqual((summary["deleted"], api.deleted), (0, []))
+
     def test_the_dropped_names_are_what_the_build_package_uploads(self):
         text = (ROOT / ".github/workflows/cmux-tui-build-package.yml").read_text()
         for name in ("}}cmux-tui-dsyms-${{ matrix.target }}", "}}cmux-tui-${{ matrix.target }}",
@@ -296,7 +305,10 @@ class Workflow(unittest.TestCase):
             "r2-census-ci-cache": ("41 6 * * 1", "r2-census"),
             "pr-media": ("41 6 * * 1", "pr-media"),
         }
-        self.assertEqual(set(workflow["jobs"]), set(routes))
+        # RFD 0284's overlay caller lays cmux-infra's scripts/ci for the routes; it is no task of its own, and its shape
+        # is tests/test_ci_infra_overlay_steps.py's.
+        self.assertEqual(set(workflow["jobs"]), set(routes) | {"ci-infra-overlay"})
+        self.assertEqual(workflow["jobs"]["ci-infra-overlay"]["uses"], "./.github/workflows/ci-infra-overlay.yml")
         for name, (cron, task) in routes.items():
             with self.subTest(job=name):
                 job = workflow["jobs"][name]

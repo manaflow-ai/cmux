@@ -84,12 +84,12 @@ live_code_xcodebuild_args() { # CONFIG [LIST]
   # EXCLUDED_SOURCE_FILE_NAMES: Package.swift links CmuxNextApp statically into the app here (one
   # image to repoint), so the build makes no CmuxNextApp framework, and the app target's Embed
   # Frameworks phase (cmux.xcodeproj, CE7A00000000000000000047) stopped the build copying it
-  # (cmux#48325). Excluding the name skips that copy; the regular build embeds it as before. Xcode
+  # (cmux#48325). Excluding the name skips that copy (Xcode 27.2 names it CmuxNextApp-product); the regular build embeds it as before. Xcode
   # then copies none of the package resource bundles into the app either: after the build, the
   # caller runs live_code_copy_resource_bundles.
   printf '%s\n' \
     EMIT_FRONTEND_COMMAND_LINES=YES \
-    'EXCLUDED_SOURCE_FILE_NAMES=$(inherited) CmuxNextApp' \
+    'EXCLUDED_SOURCE_FILE_NAMES=$(inherited) CmuxNextApp CmuxNextApp-product' \
     'SWIFT_OPTIMIZATION_LEVEL=$(CMUX_LIVE_CODE_OPT_$(TARGET_NAME):default=-O)' \
     'ENABLE_TESTABILITY=$(CMUX_LIVE_CODE_TESTABLE_$(TARGET_NAME):default=NO)' \
     "SWIFT_COMPILATION_MODE=\$(CMUX_LIVE_CODE_MODE_\$(TARGET_NAME):default=$mode)" \

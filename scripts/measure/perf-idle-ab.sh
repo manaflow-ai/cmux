@@ -310,7 +310,7 @@ else
 fi
 disk built
 
-IFS=, read -r -a chat_counts <<< "$chats"
+IFS=, read -r -a chat_counts < <(printf '%s\n' "$chats")
 agent_counts=""
 terminal=false
 for n in "${chat_counts[@]}"; do
@@ -320,7 +320,7 @@ done
 cell_list=()
 if [ -n "$cells" ]; then
   # cells= is in the place of chats=: each launch is one cell.
-  IFS=, read -r -a cell_list <<< "$cells"
+  IFS=, read -r -a cell_list < <(printf '%s\n' "$cells")
   terminal=false agent_counts=""
 fi
 attribute=(--attribute --attribute-kinds "$kinds" --attribute-trace "$trace")
@@ -359,7 +359,7 @@ run_arm() {  # run_arm ARM ROUND
   local cell k=0 n size motion extra
   for cell in ${cell_list[@]+"${cell_list[@]}"}; do
     k=$((k + 1))
-    IFS=: read -r n size motion <<< "$cell"
+    IFS=: read -r n size motion < <(printf '%s\n' "$cell")
     extra=(--child-time --diff-unfocused-measure "$unfocused")
     [ "$size" != none ] && extra+=(--diff-tab "$size")
     [ "$motion" = scroll ] && extra+=(--diff-scroll)

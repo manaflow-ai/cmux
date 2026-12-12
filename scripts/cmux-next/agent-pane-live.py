@@ -152,7 +152,9 @@ def descendants(pid):
 for TAG_STATE in (os.path.expanduser(f"~/Library/Application Support/cmux-next/tags/{TAG}"),
                   os.path.expanduser(f"~/Library/Application Support/cmux/tags/{TAG}")):
     if os.environ.get("HQNT_KEEP_STATE") != "1" and os.path.isdir(TAG_STATE) and not os.path.islink(TAG_STATE):
-        os.rename(TAG_STATE, TAG_STATE + ".old-" + str(int(time.time())))
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cmux-next"))  # noqa: E402
+        import aside_state  # noqa: E402
+        aside_state.move_aside(TAG_STATE)  # keeps the newest 2 `.old-*` copies
 if os.path.exists(SOCKET):
     os.unlink(SOCKET)
 os.makedirs(HOME_ACP, exist_ok=True)

@@ -8,3 +8,4 @@ _meta.acpmux#ownerCloud a reply key: RemoteAcpmuxWire answers initialize as the 
 _meta.acpmux#operations a reply key: RemoteAcpmuxWire answers initialize as the remote daemon and lists acp.session.fork there (Fork from here, #70486); acpmux's own initialize reply carries it too (initialize.rs)
 _acpmux/side_chat a remote chat's page method that RemoteAcpmuxWire serves itself through the machine's daemon (agent-session-side); no acpmux serves it, and this Mac's acpmux answers it Method not found
 _acpmux/host_overload a retired page method kept for one-version-back relay compatibility; this acpmux answers it Method not found while older pages drain the overload poll
+_acpmux/prompt_coach a retired page method kept for one-version-back relay compatibility; this acpmux answers it Method not found while older pages drain their prompt coach offers (cmux#74913)

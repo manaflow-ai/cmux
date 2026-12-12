@@ -65,6 +65,7 @@ def updated_info(installed, original, new):
         if original and new.get("CFBundleIdentifier") != original.get("CFBundleIdentifier"):
             notes.append(f"bundle id {new.get('CFBundleIdentifier')} -> {installed['CFBundleIdentifier']} (the installed copy's; A shipped {original.get('CFBundleIdentifier')})")
         info["CFBundleIdentifier"] = installed["CFBundleIdentifier"]
+        info["CrProductDirName"] = f"{installed['CFBundleIdentifier']}/Chromium"
     env = dict(new.get("LSEnvironment") or {})
     shipped = dict(original.get("LSEnvironment") or {})
     for key, value in (installed.get("LSEnvironment") or {}).items():

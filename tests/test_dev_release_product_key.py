@@ -118,7 +118,7 @@ class ProductKey(unittest.TestCase):
         for name in ("Packages/macOS/CmuxNext/Sources/App/App.swift", "Packages/Shared/Core/Sources/Core/Core.swift",
                      "Packages/macOS/CmuxNext/Package.swift", "cmux.xcodeproj/project.pbxproj",
                      "scripts/cmux-next/check-cmux-scheme-compile.sh", "cmux-tui/src/main.rs", "webviews/src/app.ts",
-                     ".github/workflows/cmux-next.yml", ".github/actions/setup/action.yml", "README.md",
+                     ".github/workflows/cmux-next.yml", ".github/actions/setup/action.yml",
                      "THIRD_PARTY_LICENSES.md", "plans/cmux-next/daemon-capabilities.json",
                      # Kept inside excluded directories: named by another input list.
                      "docs/mdm/profile.mobileconfig",
@@ -133,7 +133,7 @@ class ProductKey(unittest.TestCase):
         for name in ("Packages/macOS/CmuxNext/Tests/AppTests/AppTests.swift",
                      "Packages/Shared/Core/Tests/CoreTests/CoreTests.swift", "scripts/cmux-next/tests/compile.test.sh",
                      "docs/guide.md", "plans/cmux-next/shell.md", "tests/test_something.py",
-                     ".github/workflows/other.yml", "ios/App.swift"):
+                     ".github/workflows/other.yml", "ios/App.swift", "README.md"):
             with self.subTest(name=name):
                 self.assertFalse(self.changes(name), f"{name} must not change the key")
 

@@ -1,0 +1,24 @@
+{
+ "description": "A loop retry of a commit the feed already has (another run published it): it builds nothing and says so.",
+ "state": {
+  "published_sha": "2222222222222222222222222222222222222222"
+ },
+ "runs": [
+  {
+   "id": "retry",
+   "event": "workflow_dispatch",
+   "sha": "2222222222222222222222222222222222222222",
+   "at": 0,
+   "inputs": {
+    "nightly_next_loop_retry": "1"
+   }
+  }
+ ],
+ "expect": {
+  "runs": {
+   "retry": {
+    "published": false
+   }
+  }
+ }
+}

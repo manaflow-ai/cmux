@@ -27,10 +27,15 @@ and releases there. A trial leg must land the cursor (`where`) and move the side
 UCD-FAIL: a run whose cursor never moves records a video of nothing being dragged (the `cua-driver call` CLI finds no
 daemon under a fleet step's HOME; titlebar step e6593cccbd30b9f99bce2a04 went flat that way). `--socket-width`
 drives `debug.update_surfaces {action: sidebar-width}` in 4 pt steps at about 60 Hz instead, no cursor at all.
+Lag behind the divider (Leo 2026-12-08: "resize and move faster and be more responsive when i move the dividers"):
+while the legs run a sampler thread reads `debug.update_surfaces state` back to back; UCD-DRAG prints the reads' round
+trip p50/p95/max (the socket is served on the main thread, so a slow read is a main thread busy mid-drag) and how many
+reads saw the card's height not yet at the height it settles at for that leg. Each UCD-STEP carries `late_ms`: how
+long after the edge stopped the card's height last changed (0 when it was already final).
 The mode prints as UCD-MODE. The display is recorded through CuaDriver (tab_switch_capture.CuaSession) into DIR when
 it can; UCD-VIDEO names it. Quits the app with its own quit; signals only the PID it started.
 """
-import argparse, json, os, plistlib, socket, subprocess, sys, tempfile, time
+import argparse, json, os, plistlib, socket, subprocess, sys, tempfile, threading, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -178,7 +183,9 @@ try:
         wait(lambda: (width() or 0) > 0, 10)
     rpc("debug.update_surfaces", {"action": "sidebar-width", "width": 300})
     time.sleep(1.0)
-    targets = [300, 420, 180, 420, 260]
+    # Inside the sidebar's clamp (about 220-360 here): a leg past it leaves the cursor off the divider, and every leg after
+    # it then misses (the 2026-12-08 runs read 211 from there on in both arms).
+    targets = [300, 360, 220, 360, 260]
     print(f"UCD-START {o.arm} width={width()} card={card()}", flush=True)
 
     rpc("debug.onboarding", {"action": "close"})
@@ -279,8 +286,24 @@ try:
                 session = None
                 raise SystemExit(f"UCD-FAIL {o.arm} the CuaDriver session closed ({error})")
     time.sleep(0.8)
+    samples, sampling = [], threading.Event()
+
+    def sample():
+        """Back-to-back state reads while the legs run (bounded by `sampling`): (leg, round trip ms, card height)."""
+        while sampling.is_set():
+            t0 = time.monotonic()
+            try:
+                h = float((rpc("debug.update_surfaces", {"action": "state"}, timeout=5) or {}).get("updatedHeight") or 0)
+            except (OSError, ValueError):
+                continue
+            samples.append((len(rows), (time.monotonic() - t0) * 1000, h))
+            time.sleep(0.004)
+
     misses = []
     rows, at = [], 300.0
+    sampling.set()
+    sampler = threading.Thread(target=sample, daemon=True)
+    sampler.start()
     for target in targets[1:]:
         while abs(target - at) > 0.5:
             to = at + max(-20.0, min(20.0, target - at))
@@ -301,22 +324,38 @@ try:
                 if not ok:
                     misses.append(at)
                     print(f"UCD-FAIL {o.arm} leg to {at}: cursor at {cursor}", flush=True)
+            stopped = time.monotonic()
             shown, frame, height = card()
-            heights, end = [], time.monotonic() + 0.6
+            heights, changes, last, end = [], [], height, stopped + 0.6
             while time.monotonic() < end:  # bounded: 0.6 s of the page frame at about 60 Hz
-                f = card()[1]
+                _, f, h = card()
                 if f:
                     heights.append(f[3])
+                if h != last:
+                    changes.append(time.monotonic() - stopped)
+                    last = h
                 time.sleep(1 / 60)
             _, settled_frame, settled_height = card()
             swing = round(max((abs(v - settled_frame[3]) for v in heights), default=0), 1) if settled_frame else None
             row = {"arm": o.arm, "target": target, "edge": round(at, 1), "sidebar_width": width(), "card": shown,
                    "frame": frame, "height": height, "settled_frame": settled_frame, "settle_dh": round(settled_height - height, 1),
-                   "swing": swing, "cursor_ok": ok, **glass_stats(f"w{int(at)}-{len(rows)}")}
+                   "swing": swing, "late_ms": round(changes[-1] * 1000) if changes else 0, "cursor_ok": ok, **glass_stats(f"w{int(at)}-{len(rows)}")}
             rows.append(row)
             print("UCD-STEP " + " ".join(f"{k}={v}" for k, v in row.items()), flush=True)
+    sampling.clear()
+    sampler.join(10)
+    rtt = sorted(ms for _, ms, _ in samples)
+    pct = lambda q: round(rtt[min(len(rtt) - 1, int(q * len(rtt)))], 1) if rtt else None  # noqa: E731
+    settled = {i: r["settled_frame"] and float(r["height"] + r["settle_dh"]) for i, r in enumerate(rows)}
+    stale = sum(1 for leg, _, h in samples if leg in settled and settled[leg] and abs(h - settled[leg]) > 0.5)
+    drag = {"arm": o.arm, "reads": len(samples), "rtt_p50_ms": pct(0.5), "rtt_p95_ms": pct(0.95),
+            "rtt_max_ms": round(rtt[-1], 1) if rtt else None, "stale_reads": stale,
+            "stale_pct": round(100 * stale / len(samples), 1) if samples else None,
+            "late_ms_max": max((r["late_ms"] for r in rows), default=0),
+            "late_legs": sum(1 for r in rows if r["late_ms"] > 0), "legs": len(rows)}
+    print("UCD-DRAG " + " ".join(f"{k}={v}" for k, v in drag.items()), flush=True)
     with open(os.path.join(o.out, "steps.json"), "w") as f:
-        json.dump(rows, f, indent=1)
+        json.dump({"steps": rows, "drag": drag}, f, indent=1)
     if session is not None:
         try:
             print(f"UCD-VIDEO {o.arm} {session.stop(o.out)}", flush=True)

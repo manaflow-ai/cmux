@@ -82,8 +82,8 @@ class Expressions(unittest.TestCase):
         self.assertEqual(self.bad("a && (needs.p.outputs.ok && vars.CI_IOS_INTERNAL_RUNNER || 'x')"), [])
 
     def test_single_host_values(self) -> None:
-        for value in ("glaeda-runner-cmux15-glaeda", "GLAEDA-RUNNER-cmux7s-mac-mini-nightly-next", "cmux22",
-                      "cmuxs-mac-mini-6", " glaeda-runner-x "):
+        for value in ("glaeda-runner-cmux75-glaeda", "GLAEDA-RUNNER-cmux67s-nightly-next", "cmux82",
+                      "cmux56s", " glaeda-runner-x "):
             self.assertTrue(check.single_host(value), value)
         for value in ("", "glaeda-trusted-next-nightly", "glaeda-std-xcode-26.6", "blacksmith-6vcpu-macos-26",
                       "1", '{"probe": ""}', "glaeda-ios-internal-next-pool"):
@@ -120,12 +120,12 @@ def runner(name: str, *labels: str) -> dict:
     return {"name": name, "status": "online", "labels": [{"name": label} for label in labels]}
 
 
-POOL, PAIR_RUNNER = "glaeda-trusted-std-xcode-26.6", "glaeda-runner-cmux15-glaeda"
+POOL, PAIR_RUNNER = "glaeda-trusted-std-xcode-26.6", "glaeda-runner-cmux75-glaeda"
 PAIR = ("needs.pick-nightly-app-runner.outputs.trusted != 'false' && "
         "fromJSON(format('[\"{0}\", \"{1}\"]', vars.CI_SEED_TRUSTED_POOL, vars.CI_NIGHTLY_TRUSTED_RUNNER)) || "
         "needs.pick-nightly-app-runner.outputs.cloud || 'blacksmith-12vcpu-macos-26'")
 TRUSTED = {"CI_SEED_TRUSTED_POOL": POOL, "CI_NIGHTLY_TRUSTED_RUNNER": PAIR_RUNNER}
-ONE_HOST = [runner("cmux15-glaeda", POOL, PAIR_RUNNER), runner("cmux15-glaeda-1", POOL, "glaeda-runner-cmux15-glaeda-1"),
+ONE_HOST = [runner("cmux75-glaeda", POOL, PAIR_RUNNER), runner("cmux75-glaeda-1", POOL, "glaeda-runner-cmux75-glaeda-1"),
             runner("cmux3-glaeda", "glaeda-std-xcode-26.6")]
 
 
@@ -139,21 +139,21 @@ class Hosts(unittest.TestCase):
     """The live half counts the hosts that serve each variable-derived label set."""
 
     def test_runner_hosts(self) -> None:
-        for name, host in (("cmux15-glaeda", "cmux15"), ("cmux15-glaeda-1", "cmux15"),
-                           ("cmux7s-mac-mini-glaeda-nightly-next", "cmux7s-mac-mini"),
-                           ("cmuxs-mac-mini-6-glaeda-2", "cmuxs-mac-mini-6"),
-                           ("cmux7s-mac-mini-nightly-ops-1", "cmux7s-mac-mini"), ("CMUX15-Glaeda", "cmux15"),
+        for name, host in (("cmux75-glaeda", "cmux75"), ("cmux75-glaeda-1", "cmux75"),
+                           ("cmux67s-glaeda-nightly-next", "cmux67s"),
+                           ("cmux56s-glaeda-2", "cmux56s"),
+                           ("cmux67s-nightly-ops-1", "cmux67s"), ("CMUX75-Glaeda", "cmux75"),
                            ("some-runner", "some-runner")):
             self.assertEqual(check.runner_host(name), host, name)
 
     def test_a_pool_one_host_serves_fails_and_two_hosts_pass(self) -> None:
         found = counted("vars.CI_SEED_TRUSTED_POOL || 'blacksmith-6vcpu-macos-26'", ONE_HOST)
         self.assertEqual(len(found), 1, found)
-        self.assertIn("vars.CI_SEED_TRUSTED_POOL asks for ['glaeda-trusted-std-xcode-26.6'], which only host cmux15",
+        self.assertIn("vars.CI_SEED_TRUSTED_POOL asks for ['glaeda-trusted-std-xcode-26.6'], which only host cmux75",
                       found[0])
-        self.assertIn("cmux15-glaeda, cmux15-glaeda-1", found[0])
+        self.assertIn("cmux75-glaeda, cmux75-glaeda-1", found[0])
         self.assertIn("b:w.yml build", found[0])
-        two = ONE_HOST + [runner("cmux7s-mac-mini-glaeda", POOL)]
+        two = ONE_HOST + [runner("cmux67s-glaeda", POOL)]
         self.assertEqual(counted("vars.CI_SEED_TRUSTED_POOL || 'blacksmith-6vcpu-macos-26'", two), [])
 
     def test_the_pair_needs_both_labels_on_one_runner(self) -> None:
@@ -161,12 +161,12 @@ class Hosts(unittest.TestCase):
         found = counted(PAIR, ONE_HOST)
         self.assertEqual(len(found), 1, found)
         self.assertIn("vars.CI_SEED_TRUSTED_POOL + vars.CI_NIGHTLY_TRUSTED_RUNNER asks for "
-                      "['glaeda-runner-cmux15-glaeda', 'glaeda-trusted-std-xcode-26.6'], which only host cmux15", found[0])
+                      "['glaeda-runner-cmux75-glaeda', 'glaeda-trusted-std-xcode-26.6'], which only host cmux75", found[0])
         # A second host with only the pool label (or only the runner label) does not serve the pair.
-        split = ONE_HOST + [runner("cmux7s-mac-mini-glaeda", POOL), runner("cmux9-glaeda", PAIR_RUNNER)]
+        split = ONE_HOST + [runner("cmux67s-glaeda", POOL), runner("cmux9-glaeda", PAIR_RUNNER)]
         self.assertEqual(len(counted(PAIR, split)), 1)
         # The second mini's runner given both labels (labels match case-insensitively): two hosts.
-        both = ONE_HOST + [runner("cmux7s-mac-mini-glaeda-nightly-next", POOL.upper(), PAIR_RUNNER)]
+        both = ONE_HOST + [runner("cmux67s-glaeda-nightly-next", POOL.upper(), PAIR_RUNNER)]
         self.assertEqual(counted(PAIR, both), [])
 
     def test_sets_no_self_hosted_runner_serves_and_unset_variables_are_not_counted(self) -> None:
@@ -213,8 +213,8 @@ class LiveMain(unittest.TestCase):
     def test_one_host_fails_and_two_hosts_pass(self) -> None:
         code, out = self.run_main(self.counting(ONE_HOST))
         self.assertEqual(code, 1, out)
-        self.assertIn("which only host cmux15 serves", out)
-        both = ONE_HOST + [runner("cmux7s-mac-mini-glaeda-nightly-next", POOL, PAIR_RUNNER)]
+        self.assertIn("which only host cmux75 serves", out)
+        both = ONE_HOST + [runner("cmux67s-glaeda-nightly-next", POOL, PAIR_RUNNER)]
         self.assertEqual(self.run_main(self.counting(both)), (0, "runs-on values: ok (1 branch(es))\n"))
 
     def test_an_unreadable_list_fails_closed(self) -> None:
@@ -251,7 +251,7 @@ class LiveMain(unittest.TestCase):
         self.assertEqual((code, seen), (0, [("t", "o/r")]))
         self.assertTrue(out.startswith("list=") and out.count("\n") == 1, out)
         listed = json.loads(out[len("list="):])
-        self.assertEqual(listed, [{"name": "cmux15-glaeda", "labels": [{"name": POOL}, {"name": PAIR_RUNNER}]}])
+        self.assertEqual(listed, [{"name": "cmux75-glaeda", "labels": [{"name": POOL}, {"name": PAIR_RUNNER}]}])
         # What it prints is what the check reads.
         self.assertEqual(check.runner_list(self.counting(out[len("list="):].strip())), (listed, ""))
 

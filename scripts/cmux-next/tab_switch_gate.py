@@ -53,6 +53,7 @@ SCOPE: tuple[str, ...] = (
     "scripts/cmux-next/bench_tab_switch.py",
     "scripts/cmux-next/bench-tab-switch.sh",
     "scripts/cmux-next/tab-switch-stages.py",
+    "scripts/cmux-next/bench_debug_rpc.py",
     # Swift: the tab strip and tabs.
     "Packages/macOS/CmuxNext/Sources/CmuxNextTabs/**",
     "Packages/macOS/CmuxNext/Sources/CmuxNextBrowserTabs/**",

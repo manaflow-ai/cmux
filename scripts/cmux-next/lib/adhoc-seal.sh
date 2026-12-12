@@ -82,6 +82,6 @@ cmux_adhoc_team() {
     if [[ "$line" == TeamIdentifier=* && "$line" != "TeamIdentifier=not set" ]]; then
       echo "${line#TeamIdentifier=}"; return 0
     fi
-  done <<<"$info"
+  done < <(printf '%s\n' "$info")
   echo "not set"
 }

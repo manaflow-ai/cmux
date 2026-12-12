@@ -863,11 +863,16 @@ def make_gif(mp4: Path, gif: Path, width: int, ctx: Context) -> None:
     """pr-media.py's gif: palettegen from the clip, stepping narrower then slower until under its inline limit."""
     module = pr_media()
     rate = None if ctx.dry_run else module.source_fps(mp4, ctx.run, tool_env())
-    for fps, attempt_width in module.gif_attempts(module.gif_widths(width), None, rate):
-        argv = module.gif_argv(mp4, gif, fps, attempt_width)
-        ctx.ffmpeg(argv)
-        if ctx.dry_run or (gif.is_file() and gif.stat().st_size <= module.INLINE_MAX_BYTES):
-            return
+    palette = gif.with_name(f".{gif.name}.palette.png")
+    try:
+        for fps, attempt_width in module.gif_attempts(module.gif_widths(width), None, rate):
+            # Two passes, the palette into a file first: memory stays flat however long the clip.
+            for argv in module.gif_passes(mp4, palette, gif, fps, attempt_width):
+                ctx.ffmpeg(argv)
+            if ctx.dry_run or (gif.is_file() and gif.stat().st_size <= module.INLINE_MAX_BYTES):
+                return
+    finally:
+        palette.unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------------------------------------------------

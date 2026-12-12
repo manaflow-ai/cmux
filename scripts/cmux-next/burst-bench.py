@@ -628,14 +628,27 @@ def main():
     stress = load("perf_stress_session", "perf-stress-session.py")
     actions = load("action_signposts_bench", "action-signposts-bench.py")
     App = load("activation_perf", "activation-perf.py").App
+    in_tree_mode = load("in_tree_mode", "in_tree_mode.py")
     report = {"host": actions.host_facts(), "gap_ms": opts.gap_ms, "repeat_delay_ms": opts.repeat_delay_ms,
               "repeat_ms": opts.repeat_ms, "focus": FOCUS_NOTE, "phases": {}, "failures": []}
+    # The Chromium rows key the selected page's own window (debug.key key_window page), which exists only with in-tree
+    # pages off, and they are on by default: a run with one launches off and refuses another mode.
+    page_rows = any(is_chromium(name) for name in opts.scenarios.split(","))
     for phase in (["light"] if opts.no_stress else ["light", "stress"]):
         # A new app per phase: nothing the light phase made is in STRESS, which then has exactly its 60 workspaces.
         app = App(os.path.abspath(opts.app), os.path.join(opts.out, phase), 50)
         os.makedirs(app.out, exist_ok=True)
+        if page_rows:
+            in_tree_mode.apply("off", app.extra_env)
         app.launch()
         try:
+            if page_rows:
+                status = in_tree_mode.read(app.rpc)
+                report.setdefault("in_tree", {})[phase] = in_tree_mode.record("off", status)
+                problem = in_tree_mode.mismatch("off", status)
+                if problem:
+                    report["failures"].append(f"{phase}: {problem}; not measured")
+                    continue
             run_phase(opts, phase, app, signposts, stress, report)
         except stress.StressShapeError as error:
             report["failures"].append(f"{phase}: {error}")

@@ -37,10 +37,15 @@ def test_non_main_dispatch_remote_daemon_uses_picked_owned_side_runner() -> None
     assert evaluate(route, context) == "glaeda-side-std-xcode-26.6"
 
 
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
+    import unittest
+    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
 if __name__ == "__main__":
-    suite = unittest.TestSuite()
-    for name, function in sorted(globals().items()):
-        if name.startswith("test_"):
-            suite.addTest(unittest.FunctionTestCase(function))
-    if not unittest.TextTestRunner().run(suite).wasSuccessful():
-        raise SystemExit(1)
+    import unittest
+
+    unittest.main()

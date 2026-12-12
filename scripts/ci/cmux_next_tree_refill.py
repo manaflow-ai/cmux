@@ -35,8 +35,10 @@ from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cmux_next_tree_notify as notify  # noqa: E402
+import job_deadline  # noqa: E402  - JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
 
-# The job's timeout-minutes is 65: an installation's spent hour resets at most an hour later.
+# The job's timeout-minutes is 65: an installation's spent hour resets at most an hour later. The job's deadline
+# (JOB_END_EPOCH, scripts/ci/job_deadline.py room()) bounds it too, so a late start never sleeps into the kill.
 WAIT_BUDGET_S = 3600
 # Waits after a refusal that names no reset (a secondary limit), in order; the last repeats.
 BACKOFF_S = (30, 60, 120, 300)
@@ -100,8 +102,13 @@ def run(api: notify.Api, args: argparse.Namespace, *, log: Callable[[str], None]
         except (RuntimeError, OSError, ValueError) as error:
             wait = wait_for(api, error, backoffs, now())
             left = WAIT_BUDGET_S - (now() - started)
+            # Only a real sleep can run into the runner's kill (job_deadline.sleep's rule): a test's stub keeps the
+            # budget alone, wherever the test runs.
+            if sleep is time.sleep and (room := job_deadline.room(now=now)) is not None:
+                left = min(left, room)
             if wait is None or wait > left:
-                why = "not a rate limit" if wait is None else f"its reset is {int(wait)} s away, past this job's budget"
+                why = ("not a rate limit" if wait is None else f"its reset is {int(wait)} s away, past this job's "
+                       f"budget or its deadline (JOB_END_EPOCH)")
                 log(f"::error title=same-tree refill::tree {args.key}: GitHub refused the check ({error}; {why}). "
                     f"Re-run this job once the limit resets: it starts the tree jobs, re-runs the publisher or "
                     f"reports the tiers red")

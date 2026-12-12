@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { floorOnce, floorRoute, mintSendTrace, modelFloor, readSendTrace, sendTraceRows, sendTraceTable, p50, snappyParts, snappyReport, snappyRun, SNAPPY_PARTS, stepParts } from "./cloud-start-trace.ts";
+import { clientSpans, floorOnce, floorRoute, mintSendTrace, modelFloor, readSendTrace, sendTraceRows, sendTraceTable, p50, snappyParts, snappyReport, snappyRun, SNAPPY_PARTS, stepParts } from "./cloud-start-trace.ts";
 
 const marks = { create: 0, created: 2658, running: 2701, login: 3082, login_ready: 3082, session_start: 6320, session_ready: 10089, send: 10092, sent: 10558, first_text: 14000 };
 
@@ -110,5 +110,16 @@ describe("send trace (one journey send as one W3C trace)", () => {
     let route = "";
     expect(await readSendTrace(async (_m: string, r: string) => ((route = r), { status: 200, body: [] }), "ab".repeat(16))).toEqual({ body: [] });
     expect(route).toBe(`/v1/cloud/start-traces/${"ab".repeat(16)}/chrome`);
+  });
+});
+
+describe("clientSpans", () => {
+  test("agent_auth leaves out the journey's probes between login_ready and session_start", () => {
+    const spans = clientSpans({ login: 1000, login_ready: 7000, session_start: 19000, session_ready: 23000, send: 23100, first_text: 30000 }, 100);
+    expect(spans.filter((s) => s.hop === "agent_auth").map((s) => s.end_ms - s.start_ms)).toEqual([6000, 4000]);
+    expect(spans.find((s) => s.hop === "first_token")).toMatchObject({ start_ms: 23200, end_ms: 30100 });
+  });
+  test("a run without the middle marks keeps one login-to-ready span", () => {
+    expect(clientSpans({ login: 1000, session_ready: 23000 }, 0)).toEqual([{ hop: "agent_auth", start_ms: 1000, end_ms: 23000, source: "cli" }]);
   });
 });

@@ -20,7 +20,7 @@
 # A pinned Xcode this runner does not have is the machine's fault, not the
 # code's: the error carries MACHINE_MARKER, which scripts/ci/classify_failures.py
 # and scripts/ci/machine_failure.py read as a machine failure, and the step is
-# named "Select Xcode", which scripts/ci/owned_pool_rescue.py treats as a
+# named "Select Xcode", which cmux main's owned-pool rescue treats as a
 # refusal on an owned Mac (re-run as github-actions[bot], so off the fleet).
 # scripts/ci/xcode_pin_audit.py finds such a Mac before a job does.
 #
@@ -238,6 +238,17 @@ if [ -n "$PINNED_DEVELOPER_DIR" ]; then
     POOL_VERSION="$(pool_pin_for "$POOL_MAJOR")"
     PINNED_VERSION="$(xcode_version_of "$PINNED_DEVELOPER_DIR")"
     if [ -n "$POOL_VERSION" ] && [ "$PINNED_VERSION" != "$POOL_VERSION" ]; then
+      # An Xcode OLDER than the pool's pin is an error, not a warning (2026-12-04): cmux#74123 passed its PR checks and
+      # broke the NIGHTLY Release compile, and #74055's package test failed on a concurrency error in a file untouched
+      # since 12-02, with fleet Macs defaulting to different Xcodes. This script is every compile step's one entry
+      # (tests/test_ci_macos_xcode_selection.py keeps every macOS job on it), so one check here covers them. A newer
+      # Xcode stays a warning: the fleet moves to a new Xcode host by host. A job that needs an older Xcode on purpose
+      # sets CMUX_CI_ALLOW_OFF_POOL_PIN=1 in its own env.
+      OLDER="$(printf '%s\n%s\n' "$PINNED_VERSION" "$POOL_VERSION" | sort -V | head -n 1)"
+      if [ "$OLDER" = "$PINNED_VERSION" ] && [ "${CMUX_CI_ALLOW_OFF_POOL_PIN:-0}" != "1" ]; then
+        echo "::error::This job selected Xcode $PINNED_VERSION ($PINNED_DEVELOPER_DIR) on runner $(this_runner), older than the Xcode $POOL_VERSION that scripts/ci/xcode-pins.txt pins for macOS $POOL_MAJOR. An older Xcode compiles with a different Swift and fails or passes where the NIGHTLY does not. Select Xcode_$POOL_VERSION.app (CMUX_CI_XCODE_APP), or set CMUX_CI_ALLOW_OFF_POOL_PIN=1 in a job that needs the older Xcode on purpose." >&2
+        exit 1
+      fi
       echo "::warning::This job pins Xcode $PINNED_VERSION, but scripts/ci/xcode-pins.txt pins Xcode $POOL_VERSION for macOS $POOL_MAJOR runners. Jobs on one pool with different Xcodes cannot share compilation caches or products."
     fi
   fi

@@ -7,7 +7,10 @@ each filled a bench Mac's disk. The rule, checked statically on every script (so
 forget it):
 
   1. A script with `mktemp -d` registers an EXIT trap (or git_fixture_trap_exit) in the same file.
-  2. After the `mktemp -d`, no bare `exec CMD`: exec replaces the shell and drops the trap.
+  2. After the `mktemp -d`, no bare `exec CMD`: exec replaces the shell and drops the trap. A here-document's body
+     is text the script hands to another program, not a line this shell runs: cloud-api-idle-spawns.sh writes a
+     wrapper whose `exec` hands its own process to the real cmux on purpose. Only a body whose terminator line comes
+     is skipped, so a `<<` that starts no here-document (a shift in `$(( ))`) hides no line after it.
 
 Each registration block that also traps TERM and INT (its `mktemp -d` line down to its trap lines) is also run in bash
 with an injected failure (a failing command under set -e, exit 3, TERM, INT): the folder must be gone and
@@ -31,13 +34,41 @@ ROOT = Path(__file__).resolve().parents[3]
 MEASURE = ROOT / "scripts" / "measure"
 
 TRAP = re.compile(r"(^|[;&{(]|then|do)\s*trap\s+\S.*\bEXIT\b|\bgit_fixture_trap_exit\b")
+# A folder that is the run's output, handed back to the caller to read, is not scratch: it must outlive the script.
+# Only a shared helper whose whole job is to make that folder is listed, with why; a script's own scratch never is.
+KEEPS = {
+    "scripts/measure/out-dir.sh": "measure_out_dir makes the OUT folder a bench writes its numbers to and prints it",
+}
 EXEC = re.compile(r"^\s*(\w+=\S+\s+)*exec\s+[^\s<>&0-9-]")
+
+
+# `<<WORD`, `<<-WORD`, `<<'WORD'`, `<<"WORD"`; not a `<<<` here-string.
+HEREDOC = re.compile(r"(?<!<)<<(?!<)(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 
 
 def code_lines(text):
     for number, line in enumerate(text.splitlines(), 1):
         if not line.lstrip().startswith("#"):
             yield number, line
+
+
+def heredoc_body_lines(text):
+    """The line numbers of every here-document body and its terminator line. A `<<` whose terminator line never
+    comes is not taken for a here-document, so it hides nothing."""
+    lines = text.splitlines()
+    body, index = set(), 0
+    while index < len(lines):
+        start, index = index, index + 1
+        if lines[start].lstrip().startswith("#"):
+            continue
+        for match in HEREDOC.finditer(lines[start]):
+            strip_tabs, word = match.group(1) == "-", match.group(3)
+            end = next((i for i in range(index, len(lines))
+                        if (lines[i].lstrip("\t") if strip_tabs else lines[i]) == word), None)
+            if end is not None:
+                body.update(range(index + 1, end + 2))
+                index = end + 1
+    return body
 
 
 def violations(name, text):
@@ -48,8 +79,9 @@ def violations(name, text):
     found = []
     if not any(TRAP.search(line) for _, line in lines):
         found.append(f"{name}:{made[0]}: mktemp -d without an EXIT trap in the same file")
+    data = heredoc_body_lines(text)
     for n, line in lines:
-        if n > made[0] and EXEC.match(line):
+        if n > made[0] and n not in data and EXEC.match(line):
             found.append(f"{name}:{n}: exec after mktemp -d drops the EXIT trap")
     return found
 
@@ -59,6 +91,13 @@ FIXTURES = {
     "exec-drops-trap": ('out="$(mktemp -d)"\ntrap \'rm -rf "$out"\' EXIT\nexec python3 x.py\n', 1),
     "env-exec-drops-trap": ('out="$(mktemp -d)"\ntrap \'rm -rf "$out"\' EXIT\nFOO=1 exec python3 x.py\n', 1),
     "ok": ('out="$(mktemp -d)"\ntrap \'rm -rf "$out"\' EXIT INT TERM\npython3 x.py\n', 0),
+    # A wrapper written through a here-document execs in its own process; an exec after the body is this shell's.
+    "ok-exec-in-heredoc": ('out="$(mktemp -d)"\ntrap \'rm -rf "$out"\' EXIT\ncat >"$out/w" <<W\n#!/bin/bash\n'
+                           'exec real "\\$@"\nW\ncat >"$out/v" <<-\'V\'\n\texec real "$@"\n\tV\npython3 x.py\n', 0),
+    "exec-after-heredoc": ('out="$(mktemp -d)"\ntrap \'rm -rf "$out"\' EXIT\ncat >"$out/w" <<W\nexec real\nW\n'
+                           'exec python3 x.py\n', 1),
+    "exec-after-unclosed-heredoc": ('out="$(mktemp -d)"\ntrap \'rm -rf "$out"\' EXIT\necho $((1 <<n))\n'
+                                    'exec python3 x.py\n', 1),
     "ok-no-mktemp": ("echo hi\nexec python3 x.py\n", 0),
     "ok-comment": ("# mktemp -d is described here\necho hi\n", 0),
 }
@@ -76,8 +115,10 @@ def registration_blocks(text):
         if line.lstrip().startswith("#") or not re.search(r"\bmktemp\s+-d\b", line):
             continue
         last = max((i for i in range(index + 1, min(index + 16, len(lines))) if TRAP_LINE.match(lines[i])), default=None)
-        block = "\n".join(lines[index:last + 1]) if last is not None else ""
-        if "TERM" in block and "INT" in block:
+        # A kill-trap block by its trap lines alone: a TERM or INT elsewhere in it (a timeout helper's perl signal
+        # list, persona-walk.sh's to()) traps nothing.
+        traps = "\n".join(l for l in lines[index:last + 1] if TRAP_LINE.match(l)) if last is not None else ""
+        if "TERM" in traps and "INT" in traps:
             yield index + 1, "\n".join(lines[index:last + 1])
 
 
@@ -137,6 +178,11 @@ RUNTIME_FIXTURE_OK = 'out="$(mktemp -d)"\ntrap \'rm -rf -- "$out"\' EXIT\ntrap \
 HELPER_BLOCK = 'out="$(mktemp -d)"\ntrap \'measure_remove_scratch "$out"\' EXIT\ntrap \'exit 130\' INT\ntrap \'exit 143\' TERM\n'
 RUNTIME_FIXTURE_HELPER_OK = ". scripts/measure/app-at-commit.sh\n" + HELPER_BLOCK
 RUNTIME_FIXTURE_HELPER_UNSOURCED = HELPER_BLOCK
+# Only an EXIT trap, so no kill-trap block to run: the INT and TERM words are in a timeout helper's perl signal
+# list between the mktemp -d and the trap (persona-walk.sh's to()), not in a trap. A block is a kill-trap block by
+# its trap lines alone.
+EXIT_ONLY_WITH_SIGNAL_WORDS = ('out="$(mktemp -d)"\nto() { perl -e \'$SIG{$_}=sub{exit 142} for qw(INT TERM)\' "$@"; }\n'
+                               'trap \'rm -rf -- "$out"\' EXIT\n')
 
 
 def main():
@@ -153,6 +199,8 @@ def main():
         failed.append("runtime fixture that cleans up through a sourced helper failed: " + problem)
     if not runtime_failures("fixture-helper-unsourced", RUNTIME_FIXTURE_HELPER_UNSOURCED):
         failed.append("runtime fixture whose trap calls a helper it never sources did not fail")
+    if list(registration_blocks(EXIT_ONLY_WITH_SIGNAL_WORDS)):
+        failed.append("a block that traps only EXIT was run as a kill-trap block: INT and TERM outside its trap lines")
     scripts = sorted(p for p in MEASURE.rglob("*.sh") if "/tests/" not in p.as_posix())
     scripts += sorted(p for p in MEASURE.rglob("*.py") if "/tests/" not in p.as_posix())
     checked = 0
@@ -162,8 +210,13 @@ def main():
             continue
         checked += 1
         rel = path.relative_to(ROOT).as_posix()
+        if rel in KEEPS:
+            continue
         failed.extend(violations(rel, text))
         failed.extend(runtime_failures(rel, text))
+    for rel in KEEPS:
+        if not (ROOT / rel).is_file():
+            failed.append(f"KEEPS lists {rel}, which is gone: drop it")
     if checked < 10:
         failed.append(f"only {checked} scripts with mktemp seen: the scan lost its way")
     if failed:

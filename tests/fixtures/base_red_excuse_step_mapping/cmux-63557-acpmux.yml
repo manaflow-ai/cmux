@@ -1563,7 +1563,7 @@ jobs:
   # workspace when another workspace table, the clippy config or toolchain pin changes,
   # or there is no base; a post-merge call passes its plan's base). Only compile
   # errors fail it: lints run under --cap-lints warn and become ::warning annotations and a
-  # step-summary list, fixed forward (Leo, 2026-11-20: "WHY IS LINT EVEN STOPPING SHIT
+  # step-summary list, fixed forward (Leo, 2026-11-20: "Why is lint even stopping stuff
   # INSTEAD OF JUST BEING OOPS"). The panic ratchet step below still fails on a new panic
   # site. A dispatch with `commit` replays a past head with this run's script.
   clippy:

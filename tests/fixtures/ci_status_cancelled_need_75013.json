@@ -1,0 +1,4089 @@
+{
+ "run": 48195676614,
+ "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+ "jobs": [
+  {
+   "id": 147934708134,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "CI fast guards",
+   "status": "completed",
+   "conclusion": "cancelled",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T00:47:58Z",
+   "completed_at": "2026-12-09T01:02:11Z",
+   "steps": [
+    {
+     "name": "Set up job",
+     "number": 1,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Set up runner",
+     "number": 2,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Checkout",
+     "number": 3,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Flag deleted or weakened tests",
+     "number": 4,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Run the fast guard tests",
+     "number": 5,
+     "status": "completed",
+     "conclusion": "cancelled"
+    },
+    {
+     "name": "Post Checkout",
+     "number": 9,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete runner",
+     "number": 10,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete job",
+     "number": 11,
+     "status": "completed",
+     "conclusion": "success"
+    }
+   ]
+  },
+  {
+   "id": 147934708502,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "changes",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T00:24:09Z",
+   "completed_at": "2026-12-09T00:24:35Z",
+   "steps": [
+    {
+     "name": "Set up job",
+     "number": 1,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Set up runner",
+     "number": 2,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Publish the owned head repository allowlist",
+     "number": 3,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Bring the mirror-checkout action from the host's git mirror",
+     "number": 4,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Checkout (host git mirror)",
+     "number": 5,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Checkout",
+     "number": 6,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Reject superseded manual dispatch before routing",
+     "number": 7,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Record GitHub-selected source identity",
+     "number": 8,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Diff from the last green head when this push only merged main",
+     "number": 9,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Detect CI change areas",
+     "number": 10,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Route standalone project workflows",
+     "number": 11,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Choose the macOS suite for this run",
+     "number": 12,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Record coverage fingerprint",
+     "number": 13,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Mark full-suite coverage",
+     "number": 14,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Mint the cmux-bot read token",
+     "number": 15,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Mint the owned-pool routing token",
+     "number": 16,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Mint the cmux-bot read token",
+     "number": 17,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Mint the routing token without the org permission",
+     "number": 18,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Log the glaeda-route App budget before",
+     "number": 19,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Choose the pull request macOS pool",
+     "number": 20,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Log the glaeda-route App budget after",
+     "number": 21,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Mark a run on a persistent macOS pool",
+     "number": 22,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Upload the persistent pool marker",
+     "number": 23,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Upload the owned-pool watch marker",
+     "number": 24,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Route Linux guard suites",
+     "number": 25,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Fingerprint the build inputs",
+     "number": 26,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Skip compile when build inputs are unchanged",
+     "number": 27,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Publish the build-input fingerprint",
+     "number": 28,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Mint the cmux-bot read token",
+     "number": 29,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Mint the glaeda read token",
+     "number": 30,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Log the glaeda-route App budget before",
+     "number": 31,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Look for an earlier run that compiled these inputs",
+     "number": 32,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Log the glaeda-route App budget after",
+     "number": 33,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Route reverse test impact report",
+     "number": 34,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Drop the mirror-borrowing git store",
+     "number": 35,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Post Mint the owned-pool routing token",
+     "number": 67,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post Mint the cmux-bot read token",
+     "number": 68,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post Checkout",
+     "number": 69,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete runner",
+     "number": 70,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete job",
+     "number": 71,
+     "status": "completed",
+     "conclusion": "success"
+    }
+   ]
+  },
+  {
+   "id": 147934708558,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "Fast static checks",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T00:49:40Z",
+   "completed_at": "2026-12-09T00:50:49Z",
+   "steps": [
+    {
+     "name": "Set up job",
+     "number": 1,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Set up runner",
+     "number": 2,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Checkout",
+     "number": 3,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Run the contributor static preflight",
+     "number": 4,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Check agent hook docs against the catalog",
+     "number": 5,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post Checkout",
+     "number": 9,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete runner",
+     "number": 10,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete job",
+     "number": 11,
+     "status": "completed",
+     "conclusion": "success"
+    }
+   ]
+  },
+  {
+   "id": 147934956418,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "guards / workflow-guard-submodule-forward-only",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T00:48:58Z",
+   "completed_at": "2026-12-09T00:49:31Z",
+   "steps": [
+    {
+     "name": "Set up job",
+     "number": 1,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Set up runner",
+     "number": 2,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Checkout parent repository",
+     "number": 3,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Bind submodule guard to synthetic merge parent",
+     "number": 4,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Validate submodule gitlinks move forward only",
+     "number": 5,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Test submodule forward-only guard",
+     "number": 6,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post Checkout parent repository",
+     "number": 12,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete job",
+     "number": 13,
+     "status": "completed",
+     "conclusion": "success"
+    }
+   ]
+  },
+  {
+   "id": 147934956485,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "web / web-subarea-scope",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T00:49:43Z",
+   "completed_at": "2026-12-09T00:51:11Z",
+   "steps": [
+    {
+     "name": "Set up job",
+     "number": 1,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Set up runner",
+     "number": 2,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Checkout",
+     "number": 3,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Classify web subareas",
+     "number": 4,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post Checkout",
+     "number": 7,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete runner",
+     "number": 8,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete job",
+     "number": 9,
+     "status": "completed",
+     "conclusion": "success"
+    }
+   ]
+  },
+  {
+   "id": 147934956586,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "guards / workflow-guard-tests / quality-determinism",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T00:50:26Z",
+   "completed_at": "2026-12-09T00:53:33Z",
+   "steps": [
+    {
+     "name": "Set up job",
+     "number": 1,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Set up runner",
+     "number": 2,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Checkout",
+     "number": 3,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "A red runner guard check cannot skip or excuse another",
+     "number": 4,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate macOS runner guards",
+     "number": 5,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Swift incremental diagnostics tooling",
+     "number": 6,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate build graph health tooling",
+     "number": 7,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Stopping the fuzz app ends the shells it left in its sandbox",
+     "number": 8,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate CMUX workload profile contract",
+     "number": 9,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate repository variable defaults",
+     "number": 10,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the nightly promote gate names and the promote script syntax",
+     "number": 11,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate scripts keep full clones full",
+     "number": 12,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate each shared-HOME runner gets its own CARGO_HOME",
+     "number": 13,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate verify-cmux-tui-hosted.sh leaves its hosted run alone when the wait ends",
+     "number": 14,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate every self-hosted rust-cache step cleans only its runner's CARGO_HOME",
+     "number": 15,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate fleet rule lints",
+     "number": 16,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate resource lifetime lint",
+     "number": 17,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the local and fast guard runner",
+     "number": 18,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the deleted-test guard",
+     "number": 19,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate fix-cause labels start no jobs",
+     "number": 20,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate machine-failure detection for focused reruns",
+     "number": 21,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the CI timing readout",
+     "number": 22,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate risk tier skips base history only on zero deletions",
+     "number": 23,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the risk check is red only for an unowned takeback",
+     "number": 24,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate a refused merge freeze status post warns instead of failing",
+     "number": 25,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate no risk evidence step can turn the check red",
+     "number": 26,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Refuse polling loops in scripts and workflows",
+     "number": 27,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Refuse tunnel URLs in published plugin and MCP configs",
+     "number": 28,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Refuse language-model calls in CI/CD",
+     "number": 29,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the repository variable check",
+     "number": 30,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate no runs-on waits on one machine through a variable's value",
+     "number": 31,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate no workflow repeats a key in one mapping",
+     "number": 32,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate every compile job declares its warm source",
+     "number": 33,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the cloud overflow switch",
+     "number": 34,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the CI overflow switch routes",
+     "number": 35,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the runner pools and their reconciler",
+     "number": 36,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the App spend lines and budget floor of minting jobs",
+     "number": 37,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate every recurring github.token spender stops at a floor",
+     "number": 38,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate fast checks take their size from the linux runner pool",
+     "number": 39,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Test fleet submission from a plain checkout",
+     "number": 40,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate no job names its runner only as literal labels",
+     "number": 41,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate no Linux runs-on starts reading a variable",
+     "number": 42,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the runner vocabulary and its derived overflow pools",
+     "number": 43,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate every artifact download fails a stalled download",
+     "number": 44,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the production Cloud journey calls no real model and reads no model secret",
+     "number": 45,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the production Cloud journey keeps its environment and signs in by OIDC",
+     "number": 46,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate a failed cmux-tui build makes the production Cloud journey run a published one or report not run",
+     "number": 47,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate each Cloud journey cron starts only its own rows",
+     "number": 48,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate every production Cloud journey cmux-tui build pins its build commit",
+     "number": 49,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate fast checks name the commit they test",
+     "number": 50,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate fast checks lower an exported CARGO_BUILD_JOBS to the slot's memory",
+     "number": 51,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate fast checks free the cargo target dir's disk before a build",
+     "number": 52,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate fast checks install every locked Bun workspace",
+     "number": 53,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate every setup-bun step runs with a private HOME",
+     "number": 54,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate fast checks pin and launch their Playwright browsers",
+     "number": 55,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate fast checks prefetch SwiftPM binary artifacts",
+     "number": 56,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate fast checks refuse cargo -p of a crate outside its workspace",
+     "number": 57,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate fast checks restore no source mtime onto a target built since the record",
+     "number": 58,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate guard failure attribution",
+     "number": 59,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate a 20-minute dispatch tick skips, not fails, on a rate limit",
+     "number": 60,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate a long Linux part's own run does not stop the perf cron tick",
+     "number": 61,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate main-fix merge evidence (installed helper)",
+     "number": 62,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate main-fix merge evidence (merged-head checks)",
+     "number": 63,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate main-fix merge evidence",
+     "number": 64,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the gh-merge-green fast gate",
+     "number": 65,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the gh-merge-green review receipt",
+     "number": 66,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the gh-merge-green check-path gate",
+     "number": 67,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the bug-fix proof-section warning",
+     "number": 68,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the classic API auto-deploy guard",
+     "number": 69,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the classic deploy guard",
+     "number": 70,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate gh-merge-green --revert",
+     "number": 71,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate base-red excusal for gh-merge-green",
+     "number": 72,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the per-test base-red classifier (a crash is never a base red)",
+     "number": 73,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the pinned gh-merge-green install",
+     "number": 74,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate base-red evidence with a gh that has no --slurp",
+     "number": 75,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate merge freezes as issues",
+     "number": 76,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate main compile attribution",
+     "number": 77,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate CI failure attribution",
+     "number": 78,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the vendored ci-oops classifier",
+     "number": 79,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the workflow_run handlers' API budget",
+     "number": 80,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the glaeda-route App budget cuts",
+     "number": 81,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the report-only reverse test impact selector",
+     "number": 82,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Require the R2 public URL wherever the R2 cache actions run",
+     "number": 83,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Route pull request warnings-as-errors flags through scripts/ci/warnings_policy.py",
+     "number": 84,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate macOS jobs select a pinned Xcode",
+     "number": 85,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Xcode pin audit",
+     "number": 86,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate v0.64.25 rpath repair workflow contract",
+     "number": 87,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Xcode build metrics receipt",
+     "number": 88,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate fleet compiler-cache wiring",
+     "number": 89,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate feature flag linter scope",
+     "number": 90,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate feature flag review lead-time report",
+     "number": 91,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate feature flag review drift issue",
+     "number": 92,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate canonical compile cache build root",
+     "number": 93,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate seeded macOS checkout",
+     "number": 94,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the CLI lane runs in compile admission",
+     "number": 95,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Run canonical CMUX CI guard profile",
+     "number": 96,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate tagged reload works without the shared dev backend",
+     "number": 97,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate per-run iOS E2E backend script contracts",
+     "number": 98,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate release SDK build lane",
+     "number": 99,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate build-only reload keeps the tagged app bundle",
+     "number": 100,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate reload resolves the cmux-tui client before building",
+     "number": 101,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate reload --release builds the Release configuration",
+     "number": 102,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate docs deployment authentication guard",
+     "number": 103,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate web complexity scan scoping",
+     "number": 104,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate iOS package conventions for this change",
+     "number": 105,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate reload shared DerivedData default",
+     "number": 106,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate reload emits the app module on Xcode versions that fail the module merge",
+     "number": 107,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate sidebar extension point generation",
+     "number": 108,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Test btop agent sidebar example bounds",
+     "number": 109,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate settings rows advertise supported cmux.json paths",
+     "number": 110,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate cmux.json schema covers supported settings and shortcut actions",
+     "number": 111,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Localizable.xcstrings catalog structure",
+     "number": 112,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Resources property lists have unique keys",
+     "number": 113,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the release-media scenes and changelog patcher",
+     "number": 114,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate .xcstrings merge driver",
+     "number": 115,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate project.pbxproj merge driver",
+     "number": 116,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Swift Testing #require is not nested",
+     "number": 117,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate pairing tests name their URL scheme",
+     "number": 118,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Python test harness syntax",
+     "number": 119,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Test private R2 URL presigner",
+     "number": 120,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate CI process-tree cancellation cleanup",
+     "number": 121,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Test Computer Use drag regression harness",
+     "number": 122,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Test the Computer Use helper publish check",
+     "number": 123,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Python test execution registry",
+     "number": 124,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Python test execution registry blast radius",
+     "number": 125,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate dev-fleet warm-slot lifecycle",
+     "number": 126,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Test review fabric contracts",
+     "number": 127,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Test macOS localization catalog tooling",
+     "number": 128,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Test fake-socket CLI test helpers",
+     "number": 129,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Test the /release changelog line classifier",
+     "number": 130,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Test the PR media uploader",
+     "number": 131,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate cmux-cloud-vm skill covers the vm CLI",
+     "number": 132,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Test the production probe team plan grant",
+     "number": 133,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Test XCStrings catalog lint",
+     "number": 134,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate TUI npm package artifact transfer",
+     "number": 135,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate TUI package artifact contract",
+     "number": 136,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Claude launch environment policy generation",
+     "number": 137,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate embedded cmux.json schema generation",
+     "number": 138,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate embedded cmux.json schema round trip",
+     "number": 139,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Set up Bun for guard tests",
+     "number": 140,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Type-check agent-chat",
+     "number": 141,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Run agent-chat unit tests",
+     "number": 142,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate control-plane generated types",
+     "number": 143,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate web complexity source enumeration",
+     "number": 144,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Set up Python 3.9 for nightly prune compatibility",
+     "number": 145,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Prepare workflow guard Python dependencies",
+     "number": 146,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Blacksmith Testbox broker trust boundary",
+     "number": 147,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Testbox cleanup receipt ownership",
+     "number": 148,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Testbox keepalive counts a command in the checkout as use",
+     "number": 149,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Testbox keepalive ends a long hold and names its holder",
+     "number": 150,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Testbox source mtimes restore only unchanged files",
+     "number": 151,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Testbox target prune keeps the warm disk bounded",
+     "number": 152,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "The retired Testbox approve helper approves nothing",
+     "number": 153,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "The Testbox demo stops its box and cancels its run on every failure",
+     "number": 154,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Lint the Testbox lane helpers",
+     "number": 155,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Test the actionlint downloader without a network outage",
+     "number": 156,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Check that every workflow is linted",
+     "number": 157,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Check that push and pull_request path filters agree",
+     "number": 158,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Lint every workflow",
+     "number": 159,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the workflow concurrency lint",
+     "number": 160,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Check cron workflows keep one queued run and delivery builds are never deduped",
+     "number": 161,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Check namespace autofix waits out a refused file listing once",
+     "number": 162,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Warn about workflows that can flood the queue",
+     "number": 163,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate contributor verification receipts and selection",
+     "number": 164,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate local hook trust boundary",
+     "number": 165,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the UI test GUI activation preflight",
+     "number": 166,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate hook installation leaves existing hooks alone",
+     "number": 167,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate required-check drift reconciliation",
+     "number": 168,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate main's scheduled readers read as cmux-bot and name GitHub's refusal",
+     "number": 169,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate package test selection",
+     "number": 170,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Swift package result reuse",
+     "number": 171,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the package test lane's GhosttyKit revision on a fleet worktree",
+     "number": 172,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate workflow_run triggers name workflows that exist",
+     "number": 173,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the CLA quota re-run janitor",
+     "number": 174,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the CLA guard admits exactly the lander-bot successor pin",
+     "number": 175,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate shallow complexity comparison fetching",
+     "number": 176,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate red-autofix triage, verify and land",
+     "number": 177,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the red-to-green fix miner",
+     "number": 178,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the classic NIGHTLY release compile on the PR path",
+     "number": 179,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Ghostty helper cache failure handling",
+     "number": 180,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Ghostty Zig workflow pinning",
+     "number": 181,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Ghostty builds fetch their Zig packages first (cached, retried)",
+     "number": 182,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Release helper architecture handoff",
+     "number": 183,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Classic Release compile script with isolated stubs",
+     "number": 184,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate stale run cleanup eligibility",
+     "number": 185,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the GITHUB_TOKEN budget sampler",
+     "number": 186,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate stale agent PR verdicts",
+     "number": 187,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate published-in PR comments",
+     "number": 188,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the scheduled main full-suite run",
+     "number": 189,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate main full-suite failure attribution",
+     "number": 190,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate merge receipts",
+     "number": 191,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the pull request status comment",
+     "number": 192,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the feat-cmux-next PR merge-tree publisher",
+     "number": 193,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate merge-main's green base and guard failure labels",
+     "number": 194,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate main full-suite failure reruns and bisects",
+     "number": 195,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the GITHUB_TOKEN budget warning",
+     "number": 196,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate scheduled workflows dispatch on the cmux bot App token",
+     "number": 197,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate sparse checkouts hold the sibling modules their scripts import",
+     "number": 198,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the Debug and Labs keys dispatch skips a ref without the report",
+     "number": 199,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the nightly-next tick waits through GitHub API rate limits",
+     "number": 200,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate no rate-limit wait sleeps past the job's deadline (JOB_END_EPOCH)",
+     "number": 201,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate one pace for every GITHUB_TOKEN spender",
+     "number": 202,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate scheduled workflows wait through GitHub API rate limits and 5xx",
+     "number": 203,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the nightly-next tick re-runs a cancelled tip",
+     "number": 204,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the nightly-next tick cancels a run stuck without a runner",
+     "number": 205,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the hosted test deadline watchdog",
+     "number": 206,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate CI queue janitor policy",
+     "number": 207,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the queue janitor's stale-ref routing pass (base merge, shed, leave alone)",
+     "number": 208,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate when a nightly run may be cancelled (attempts, pickers, latest-wins, known-bad)",
+     "number": 209,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the starved fleet runner label alert",
+     "number": 210,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate pull request macOS pool choice",
+     "number": 211,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate iOS simulator selection and per-slot devices",
+     "number": 212,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate simple live macOS pool choice",
+     "number": 213,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the Mac pull request grant switch",
+     "number": 214,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate agent pane frame pacing summary",
+     "number": 215,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate agent pane frame pacing dispatch",
+     "number": 216,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate manual dispatch routing guard",
+     "number": 217,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate manual dispatch guard decisions",
+     "number": 218,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate delta CI from the last green head",
+     "number": 219,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the package interface fingerprint",
+     "number": 220,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate late placement onto idle root runners",
+     "number": 221,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Python test lane shards",
+     "number": 222,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate spread-first compile admission placement",
+     "number": 223,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate that roll-up gates never read an absent signal as green",
+     "number": 224,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the Linux tests dispatch lane",
+     "number": 225,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate owned Mac build state",
+     "number": 226,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate canonical root ownership boundary",
+     "number": 227,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate warm-state distance recording and routing",
+     "number": 228,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate owned SwiftPM build directories",
+     "number": 229,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the owned idle catch-up build",
+     "number": 230,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the persistent-pool rescue",
+     "number": 231,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate tailscale steps skip fleet hosts",
+     "number": 232,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate hosted light-job rescue",
+     "number": 233,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the shed sweep cancels runs on a retired route",
+     "number": 234,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate no gate main requires can skip into a raw-expression name",
+     "number": 235,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate main's shed sweep keeps base autofix runs",
+     "number": 236,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the shed sweep survives the token rate limit",
+     "number": 237,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate that the persistent-pool rescue watches every owned-pool workflow",
+     "number": 238,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate that no same-repository macOS job is pinned to a paid queue",
+     "number": 239,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate that every script a workflow runs by path is executable in git",
+     "number": 240,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the backend migrations plan",
+     "number": 241,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the owned Mac warm state",
+     "number": 242,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate CI health report",
+     "number": 243,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the CI health report's Actions cache section",
+     "number": 244,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate runner label policy",
+     "number": 245,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate side-lane runs-on reads the capability label array",
+     "number": 246,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate that no job runs on a GitHub-hosted Mac",
+     "number": 247,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate that no workflow names a Blacksmith Linux, ARM or Windows label",
+     "number": 248,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the trusted web complexity workflow",
+     "number": 249,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the API call log names its blind spots and leaves scripts' PATH alone",
+     "number": 250,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the API call log loads in a sparse checkout and switches off cleanly",
+     "number": 251,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the nightly artifact wait stops at its deadline",
+     "number": 252,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate every workflow guard is wired",
+     "number": 253,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate apt package installation helper",
+     "number": 254,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate CLA metadata routing",
+     "number": 255,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the CLA guard reads each revision by git at its own sha",
+     "number": 256,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate who may approve a CLA guard change",
+     "number": 257,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate required checks are bounded",
+     "number": 258,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate superseded pull request runs are cancelled",
+     "number": 259,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate required checks have no paths filters",
+     "number": 260,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the CI quota hold gate stays on optional workflows only",
+     "number": 261,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate workflow write permissions are job-scoped",
+     "number": 262,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate triage radar scoring",
+     "number": 263,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate triage severity and area rules",
+     "number": 264,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate cmux-tui focused filter routing",
+     "number": 265,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the tui publish dispatch budget",
+     "number": 266,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate pull request caches are read-only",
+     "number": 267,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate signing secrets are read only in protected environments",
+     "number": 268,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the nightly-next train runs only feat-cmux-next code with the release App",
+     "number": 269,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the fast-checks warm checkout stays a repository",
+     "number": 270,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the signing keychain is deleted before bundle code runs",
+     "number": 271,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate owned-Mac signing claims",
+     "number": 272,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Release check architectures",
+     "number": 273,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate exact Release product reuse",
+     "number": 274,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the R2 cache store script",
+     "number": 275,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the R2 cache census",
+     "number": 276,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the R2 storage census",
+     "number": 277,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the web test failure census",
+     "number": 278,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the web test import-graph check",
+     "number": 279,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the web test verdict",
+     "number": 280,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the R2 cache pruner",
+     "number": 281,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the R2 binaries pruner",
+     "number": 282,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the Actions artifact pruner",
+     "number": 283,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate every upload-artifact step sets retention-days",
+     "number": 284,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the DEV daily deletes its signed handoff only after its readers",
+     "number": 285,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the PR media pruner",
+     "number": 286,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the media publishing gate with real OCR",
+     "number": 287,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the PR media privacy gate",
+     "number": 288,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the warn-only PR media lint",
+     "number": 289,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate nightly prune Python compatibility",
+     "number": 290,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate activation benchmark scrollback sizing",
+     "number": 291,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate browser engine bench logic",
+     "number": 292,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate create-dmg version pinning",
+     "number": 293,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate release DMG LZMA encoding",
+     "number": 294,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate per-architecture stable release",
+     "number": 295,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Homebrew cask macOS dependency syntax",
+     "number": 296,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate app bundle license compliance",
+     "number": 297,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate unit-test SwiftPM retry guard",
+     "number": 298,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate checkout failure network diagnostics",
+     "number": 299,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the nightly-next tick bounds and retries its checkouts",
+     "number": 300,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the nightly-next tick bounds its promotion request",
+     "number": 301,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate production drift issue updates are sticky",
+     "number": 302,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Swift Testing suite timeout guard",
+     "number": 303,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate hung test watchdog",
+     "number": 304,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Swift package execution evidence",
+     "number": 305,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate xcodebuild noninteractive crash prompt guard",
+     "number": 306,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate xcodebuild failure diagnostics",
+     "number": 307,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate pipe-safe CI capture",
+     "number": 308,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate focused test launcher",
+     "number": 309,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate manual macOS package cache recovery",
+     "number": 310,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate test-only app-host rerun planning",
+     "number": 311,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate app-host xcodebuild retry guard",
+     "number": 312,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate app-host socket listener evidence",
+     "number": 313,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the test host gets Xcode's injection library",
+     "number": 314,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate app-host xcodebuild attempt budget",
+     "number": 315,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate console-session environment forwarding",
+     "number": 316,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate console-session sudo probe",
+     "number": 317,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate notification semantics gates",
+     "number": 318,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate package test bisect",
+     "number": 319,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate app-host test failure classification",
+     "number": 320,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate app-host failure census",
+     "number": 321,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate app-host verdict replay",
+     "number": 322,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate app-host result ratchet",
+     "number": 323,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate app-host user configuration isolation",
+     "number": 324,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate app-host identity and cleanup confirmation",
+     "number": 325,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate app-host process receipts",
+     "number": 326,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate isolated app-host home cleanup",
+     "number": 327,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Xcode SourcePackages cache sanitizer",
+     "number": 328,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate reload-build cache keys",
+     "number": 329,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate local build cache preflight",
+     "number": 330,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Xcode compilation cache pruning",
+     "number": 331,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate app-host cache measurement orchestration",
+     "number": 332,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate TestFlight notes generator",
+     "number": 333,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate external TestFlight group assignment helper",
+     "number": 334,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate iOS App Store lane identity",
+     "number": 335,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate public iOS VPN signing",
+     "number": 336,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate App Store privacy manifest and public metadata",
+     "number": 337,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the App Store Connect ops script (ios-asc-ops.yml)",
+     "number": 338,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the cmux CLASSIC upload marker follows the receipt",
+     "number": 339,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate TestFlight upload argument expansion",
+     "number": 340,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate iOS screenshot capture fail-fast",
+     "number": 341,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate iOS upload lean checkout",
+     "number": 342,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate iOS upload batching",
+     "number": 343,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate failed gh api reads never become workflow values",
+     "number": 344,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate tagged iOS device entitlement fallback",
+     "number": 345,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate cached iOS release-gate launch contract",
+     "number": 346,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate iPhone dogfood readiness modes",
+     "number": 347,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate manual iOS workflow ref resolution",
+     "number": 348,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate iOS simulator build-once contract",
+     "number": 349,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate cmux scheme test configuration",
+     "number": 350,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate iOS video recording failures",
+     "number": 351,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate selected iOS test execution guard",
+     "number": 352,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate cmuxTests sharding",
+     "number": 353,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate GhosttyKit checksum verification",
+     "number": 354,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate stalled GhosttyKit downloads resume",
+     "number": 355,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the owned-Mac GhosttyKit archive cache",
+     "number": 356,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate GhosttyKit release check behavior",
+     "number": 357,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Zig install without sudo",
+     "number": 358,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Zig download resume and mirror isolation",
+     "number": 359,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate retried Ghostty Zig package fetches",
+     "number": 360,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate curl-seeded Ghostty Zig package archives",
+     "number": 361,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Initialize Ghostty for Zig version guard",
+     "number": 362,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Ghostty Zig version synchronization",
+     "number": 363,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate GhosttyKit source-build Zig requirement",
+     "number": 364,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate bundled-resource incremental outputs",
+     "number": 365,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate virtual display lock",
+     "number": 366,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate nightly API tag finalization",
+     "number": 367,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the nightly-next canary runs the installed app",
+     "number": 368,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the cmux NEXT DEV publisher cancels only superseded runs",
+     "number": 369,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the cmux NEXT DEV daily dispatcher",
+     "number": 370,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the cmux NEXT DEV tip feed",
+     "number": 371,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate nightly and DEV delivery never cancel or replace a waiting run",
+     "number": 372,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the classic publication guards read the live feed",
+     "number": 373,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the classic failure incident under parallel runs",
+     "number": 374,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the Cloud chat proof dispatcher outwaits a slow proof and retries a transient error",
+     "number": 375,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the Executor journey dispatcher files one issue when red and closes it on green",
+     "number": 376,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate newest-wins classic publication",
+     "number": 377,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Cloud design internals stay private",
+     "number": 378,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the Linux DEV signer (stock rcodesign, fake-rcodesign fixture)",
+     "number": 379,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate that no Sparkle private key reaches a command line",
+     "number": 380,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the Linux DEV app tools (archive, plist, Sparkle key, signed-app checks)",
+     "number": 381,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the diff sidecar handshake skip on hosts without Rosetta",
+     "number": 382,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the cmux NEXT tip Swift suite dispatcher",
+     "number": 383,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate nightly tag permission probe",
+     "number": 384,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate nightly Xcode selection",
+     "number": 385,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate CI Xcode selection fast path",
+     "number": 386,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate resumable GitHub release publication",
+     "number": 387,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the nightly publish guard reads the release through gh with retries",
+     "number": 388,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate publish gh calls go out as the release App first, github.token as fallback",
+     "number": 389,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the token-spread action reads on the quota-goblin pool before minting the routing App",
+     "number": 390,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate every continuation job waits through a GitHub API rate limit",
+     "number": 391,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate nightly and DEV publish jobs send gh calls as the release App first",
+     "number": 392,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the Homebrew cask update gate",
+     "number": 393,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate production-secret jobs run only in the protected release environment",
+     "number": 394,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the Homebrew cask update keeps run metadata out of scripts",
+     "number": 395,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate universal GhosttyKit and Release build settings",
+     "number": 396,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate universal nightly workflow",
+     "number": 397,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the nightly dSYM upload retries and never fails the nightly",
+     "number": 398,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the nightly signing-input download fails fast and resumes",
+     "number": 399,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate nightly release notes and appcast summaries",
+     "number": 400,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Refuse bare urlopen of GitHub's API and the cmux CDN",
+     "number": 401,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate nightly Sparkle key selection",
+     "number": 402,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate nightly signing admission and its shadow mode",
+     "number": 403,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate nightly push throttle",
+     "number": 404,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate test compilation cache seeding",
+     "number": 405,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate cmux-tui client installation",
+     "number": 406,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate nightly notarization behavior",
+     "number": 407,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate nightly notarization recovery manifest",
+     "number": 408,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate recovery app archives made on a Mac",
+     "number": 409,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate asynchronous notarization status polling",
+     "number": 410,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate notarization polling artifact reuse",
+     "number": 411,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate accepted nightly DMG artifact aliases",
+     "number": 412,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate auto-resume Linux jobs on bash 3.2",
+     "number": 413,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Sparkle delta finalization",
+     "number": 414,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate previous nightly build fetch",
+     "number": 415,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Computer Use helper notarization behavior",
+     "number": 416,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate release asset guard",
+     "number": 417,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate fork runner routing",
+     "number": 418,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate write-token jobs lead with a JIT label",
+     "number": 419,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate secret-bearing jobs lead with the secret JIT label",
+     "number": 420,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate one-job owned Linux labels spill to Namespace on a re-run",
+     "number": 421,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate the CEF publish checksum check",
+     "number": 422,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate runner capability resolution",
+     "number": 423,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate evidence collection reporting",
+     "number": 424,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate reusable workflow job name lookups",
+     "number": 425,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate reusable guard workflow structure",
+     "number": 426,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Iroh release gate timeouts",
+     "number": 427,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Python R2 appcast upload guard",
+     "number": 428,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate release-build timeout guard",
+     "number": 429,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate release does not gate on iOS screenshot capture",
+     "number": 430,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Sparkle monotonic guard modes",
+     "number": 431,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate release tunnel extension identifiers",
+     "number": 432,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Sparkle appcast generation without previous archives",
+     "number": 433,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate markdown viewer asset compression",
+     "number": 434,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate release bundle stripping",
+     "number": 435,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate cmux-tui SSH payload thinning and signing",
+     "number": 436,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate current GhosttyKit checksum pin",
+     "number": 437,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate Swift warning budget guard",
+     "number": 438,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Validate auxiliary window close shortcut lint",
+     "number": 439,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Validate bash shell integration job control",
+     "number": 440,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Validate bash watcher retirement and shell PR refresh",
+     "number": 441,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Validate shell surface-scoped environment keys",
+     "number": 442,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Validate focused Dock shortcut routing guard",
+     "number": 443,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Validate bash prompt bootstrap composes with user PROMPT_COMMAND (starship)",
+     "number": 444,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Validate workflow service ports bind to localhost",
+     "number": 445,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Validate errno is captured before Swift test assertions",
+     "number": 446,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Validate CLI contract verb coverage",
+     "number": 447,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Validate Cloud VM contract option coverage",
+     "number": 448,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Validate socket capability parity",
+     "number": 449,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Validate test determinism gate",
+     "number": 450,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post Checkout",
+     "number": 900,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete job",
+     "number": 901,
+     "status": "completed",
+     "conclusion": "success"
+    }
+   ]
+  },
+  {
+   "id": 147934958786,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "guards / workflow-guard-history",
+   "status": "completed",
+   "conclusion": "skipped",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T00:24:36Z",
+   "completed_at": "2026-12-09T00:24:35Z",
+   "steps": []
+  },
+  {
+   "id": 147934959046,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "browser",
+   "status": "completed",
+   "conclusion": "skipped",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T00:24:36Z",
+   "completed_at": "2026-12-09T00:24:35Z",
+   "steps": []
+  },
+  {
+   "id": 147934959120,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "guards / workflow-guard-cli-scripts / ${{ matrix.group }}",
+   "status": "completed",
+   "conclusion": "skipped",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T00:24:36Z",
+   "completed_at": "2026-12-09T00:24:35Z",
+   "steps": []
+  },
+  {
+   "id": 147934959137,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "suite-coverage",
+   "status": "completed",
+   "conclusion": "skipped",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T00:24:36Z",
+   "completed_at": "2026-12-09T00:24:35Z",
+   "steps": []
+  },
+  {
+   "id": 147934959151,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "Reverse test impact (report only)",
+   "status": "completed",
+   "conclusion": "skipped",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T00:24:36Z",
+   "completed_at": "2026-12-09T00:24:35Z",
+   "steps": []
+  },
+  {
+   "id": 147934959381,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "guards / workflow-guard-source-lints / ${{ matrix.group }}",
+   "status": "completed",
+   "conclusion": "skipped",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T00:24:36Z",
+   "completed_at": "2026-12-09T00:24:35Z",
+   "steps": []
+  },
+  {
+   "id": 147934959384,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "web / agent-session-web-resources",
+   "status": "completed",
+   "conclusion": "skipped",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T00:24:36Z",
+   "completed_at": "2026-12-09T00:24:35Z",
+   "steps": []
+  },
+  {
+   "id": 147934959525,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "GhosttyKit release check",
+   "status": "completed",
+   "conclusion": "skipped",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T00:24:36Z",
+   "completed_at": "2026-12-09T00:24:35Z",
+   "steps": []
+  },
+  {
+   "id": 147948360906,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "Claude wrapper regressions",
+   "status": "completed",
+   "conclusion": "skipped",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T00:50:49Z",
+   "completed_at": "2026-12-09T00:50:49Z",
+   "steps": []
+  },
+  {
+   "id": 147948360935,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "Dogfood build #${{ github.event.pull_request.number }}",
+   "status": "completed",
+   "conclusion": "skipped",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T00:50:49Z",
+   "completed_at": "2026-12-09T00:50:49Z",
+   "steps": []
+  },
+  {
+   "id": 147948361301,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "remote-daemon",
+   "status": "completed",
+   "conclusion": "skipped",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T00:50:49Z",
+   "completed_at": "2026-12-09T00:50:49Z",
+   "steps": []
+  },
+  {
+   "id": 147948361319,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "macos",
+   "status": "completed",
+   "conclusion": "skipped",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T00:50:49Z",
+   "completed_at": "2026-12-09T00:50:49Z",
+   "steps": []
+  },
+  {
+   "id": 147948547705,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "web / web-typecheck",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T01:19:30Z",
+   "completed_at": "2026-12-09T01:20:18Z",
+   "steps": [
+    {
+     "name": "Set up job",
+     "number": 1,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Set up runner",
+     "number": 2,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Checkout",
+     "number": 3,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Setup Bun",
+     "number": 4,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Cache Bun package cache",
+     "number": 5,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Cache Bun package cache (restore only off base branches)",
+     "number": 6,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Install dependencies",
+     "number": 7,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Validate managed relay catalog",
+     "number": 8,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Typecheck",
+     "number": 9,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Upload the fixit-compile patch",
+     "number": 10,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Post Setup Bun",
+     "number": 19,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post Checkout",
+     "number": 20,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete job",
+     "number": 21,
+     "status": "completed",
+     "conclusion": "success"
+    }
+   ]
+  },
+  {
+   "id": 147948547727,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "web / Web tests (4/4)",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T01:22:21Z",
+   "completed_at": "2026-12-09T01:27:41Z",
+   "steps": [
+    {
+     "name": "Set up job",
+     "number": 1,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Set up runner",
+     "number": 2,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Checkout",
+     "number": 3,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Setup Bun",
+     "number": 4,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Cache Bun package cache",
+     "number": 5,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Cache Bun package cache (restore only off base branches)",
+     "number": 6,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Install dependencies",
+     "number": 7,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Run web test shard",
+     "number": 8,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Upload failed shard JUnit report",
+     "number": 9,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Post Setup Bun",
+     "number": 17,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post Checkout",
+     "number": 18,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete job",
+     "number": 19,
+     "status": "completed",
+     "conclusion": "success"
+    }
+   ]
+  },
+  {
+   "id": 147948547730,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "web / Web tests (1/4)",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T01:21:05Z",
+   "completed_at": "2026-12-09T01:24:47Z",
+   "steps": [
+    {
+     "name": "Set up job",
+     "number": 1,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Set up runner",
+     "number": 2,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Checkout",
+     "number": 3,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Setup Bun",
+     "number": 4,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Cache Bun package cache",
+     "number": 5,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Cache Bun package cache (restore only off base branches)",
+     "number": 6,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Install dependencies",
+     "number": 7,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Run web test shard",
+     "number": 8,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Upload failed shard JUnit report",
+     "number": 9,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Post Setup Bun",
+     "number": 17,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post Checkout",
+     "number": 18,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete job",
+     "number": 19,
+     "status": "completed",
+     "conclusion": "success"
+    }
+   ]
+  },
+  {
+   "id": 147948547859,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "web / Web tests (3/4)",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T01:24:58Z",
+   "completed_at": "2026-12-09T01:28:21Z",
+   "steps": [
+    {
+     "name": "Set up job",
+     "number": 1,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Set up runner",
+     "number": 2,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Checkout",
+     "number": 3,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Setup Bun",
+     "number": 4,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Cache Bun package cache",
+     "number": 5,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Cache Bun package cache (restore only off base branches)",
+     "number": 6,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Install dependencies",
+     "number": 7,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Run web test shard",
+     "number": 8,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Upload failed shard JUnit report",
+     "number": 9,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Post Setup Bun",
+     "number": 17,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post Checkout",
+     "number": 18,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete job",
+     "number": 19,
+     "status": "completed",
+     "conclusion": "success"
+    }
+   ]
+  },
+  {
+   "id": 147948547861,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "web / Web tests (2/4)",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T01:24:47Z",
+   "completed_at": "2026-12-09T01:29:45Z",
+   "steps": [
+    {
+     "name": "Set up job",
+     "number": 1,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Set up runner",
+     "number": 2,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Checkout",
+     "number": 3,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Setup Bun",
+     "number": 4,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Cache Bun package cache",
+     "number": 5,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Cache Bun package cache (restore only off base branches)",
+     "number": 6,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Install dependencies",
+     "number": 7,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Run web test shard",
+     "number": 8,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Upload failed shard JUnit report",
+     "number": 9,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Post Setup Bun",
+     "number": 17,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post Checkout",
+     "number": 18,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete job",
+     "number": 19,
+     "status": "completed",
+     "conclusion": "success"
+    }
+   ]
+  },
+  {
+   "id": 147948549587,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "web / web-production-build",
+   "status": "completed",
+   "conclusion": "skipped",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T00:51:12Z",
+   "completed_at": "2026-12-09T00:51:11Z",
+   "steps": []
+  },
+  {
+   "id": 147948549800,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "web / react-apps-check",
+   "status": "completed",
+   "conclusion": "skipped",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T00:51:12Z",
+   "completed_at": "2026-12-09T00:51:11Z",
+   "steps": []
+  },
+  {
+   "id": 147948550043,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "web / web-instant-navigation",
+   "status": "completed",
+   "conclusion": "skipped",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T00:51:12Z",
+   "completed_at": "2026-12-09T00:51:11Z",
+   "steps": []
+  },
+  {
+   "id": 147948550299,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "web / web-db-migrations",
+   "status": "completed",
+   "conclusion": "skipped",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T00:51:12Z",
+   "completed_at": "2026-12-09T00:51:11Z",
+   "steps": []
+  },
+  {
+   "id": 147948550797,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "web / diff-sidecar-check",
+   "status": "completed",
+   "conclusion": "skipped",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T00:51:12Z",
+   "completed_at": "2026-12-09T00:51:11Z",
+   "steps": []
+  },
+  {
+   "id": 147949763495,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "guards / Guard status",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T01:21:27Z",
+   "completed_at": "2026-12-09T01:21:30Z",
+   "steps": [
+    {
+     "name": "Set up job",
+     "number": 1,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Set up runner",
+     "number": 2,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Check routed guard jobs",
+     "number": 3,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete job",
+     "number": 4,
+     "status": "completed",
+     "conclusion": "success"
+    }
+   ]
+  },
+  {
+   "id": 147967586274,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "web / Web status",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T01:33:33Z",
+   "completed_at": "2026-12-09T01:33:48Z",
+   "steps": [
+    {
+     "name": "Set up job",
+     "number": 1,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Set up runner",
+     "number": 2,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Check routed web jobs",
+     "number": 3,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete runner",
+     "number": 6,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete job",
+     "number": 7,
+     "status": "completed",
+     "conclusion": "success"
+    }
+   ]
+  },
+  {
+   "id": 147969537761,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "CI timing",
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T01:36:02Z",
+   "completed_at": "2026-12-09T01:36:08Z",
+   "steps": [
+    {
+     "name": "Set up job",
+     "number": 1,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Set up runner",
+     "number": 2,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Checkout the readout script",
+     "number": 3,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Write the timing readout",
+     "number": 4,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Post Checkout the readout script",
+     "number": 8,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete job",
+     "number": 9,
+     "status": "completed",
+     "conclusion": "success"
+    }
+   ]
+  },
+  {
+   "id": 147969537770,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "ci-status",
+   "status": "completed",
+   "conclusion": "failure",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T01:33:50Z",
+   "completed_at": "2026-12-09T01:33:58Z",
+   "steps": [
+    {
+     "name": "Set up job",
+     "number": 1,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Set up runner",
+     "number": 2,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Check out the gate verdict",
+     "number": 3,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Every selected job reported",
+     "number": 4,
+     "status": "completed",
+     "conclusion": "failure"
+    },
+    {
+     "name": "Check platform workflow routing",
+     "number": 5,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Check routed CI jobs",
+     "number": 6,
+     "status": "completed",
+     "conclusion": "skipped"
+    },
+    {
+     "name": "Post Check out the gate verdict",
+     "number": 11,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete runner",
+     "number": 12,
+     "status": "completed",
+     "conclusion": "success"
+    },
+    {
+     "name": "Complete job",
+     "number": 13,
+     "status": "completed",
+     "conclusion": "success"
+    }
+   ]
+  },
+  {
+   "id": 147969538475,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "macOS admission gate",
+   "status": "completed",
+   "conclusion": "skipped",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T01:33:49Z",
+   "completed_at": "2026-12-09T01:33:49Z",
+   "steps": []
+  },
+  {
+   "id": 147969538663,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "linux-preflight",
+   "status": "completed",
+   "conclusion": "skipped",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T01:33:49Z",
+   "completed_at": "2026-12-09T01:33:49Z",
+   "steps": []
+  },
+  {
+   "id": 147969539622,
+   "run_id": 48195676614,
+   "run_attempt": 1,
+   "name": "ui-tests",
+   "status": "completed",
+   "conclusion": "skipped",
+   "head_sha": "0e54fbafc9696e41c1cec2b7bf2290d830a35082",
+   "started_at": "2026-12-09T01:33:49Z",
+   "completed_at": "2026-12-09T01:33:49Z",
+   "steps": []
+  }
+ ]
+}

@@ -1,5 +1,6 @@
 {
  "title": "New Tab page beside another pane: Return on an address navigates the page's tab",
+ "env": {"CMUX_IN_TREE_PAGES": "0"},
  "steps": [
   {
    "title": "Launch",

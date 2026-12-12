@@ -27,6 +27,7 @@ from pathlib import Path
 
 import yaml
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
@@ -114,7 +115,7 @@ class DownloadTest(unittest.TestCase):
         self.assertEqual(reads.count("/repos/o/r/releases/tags/zig-packages"), 1, reads)
 
     def test_the_size_comes_from_the_api(self) -> None:
-        result = subprocess.run(["python3", str(RESOLVE), "--size", URL], capture_output=True, text=True, env=self.env)
+        result = subprocess.run(["python3", str(RESOLVE), "--size", URL], capture_output=True, text=True, env=self.env, stdin=subprocess.DEVNULL)
         self.assertEqual((result.returncode, result.stdout), (0, f"{len(BODY)}\n"), result.stderr)
 
     def test_no_api_route_without_a_token_or_for_another_url(self) -> None:
@@ -122,7 +123,7 @@ class DownloadTest(unittest.TestCase):
                          ("https://example.com/o/r/releases/download/zig-packages/pkg.tar.gz", {}),
                          ("https://github.com/o/r/archive/main.tar.gz", {})):
             result = subprocess.run(["python3", str(RESOLVE), url], capture_output=True, text=True,
-                                    env={**self.env, **env})
+                                    env={**self.env, **env}, stdin=subprocess.DEVNULL)
             self.assertEqual((result.returncode, result.stdout), (1, ""), url)
         self.assertEqual(FakeGitHub.seen, [])
 

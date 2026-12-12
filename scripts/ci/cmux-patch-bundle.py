@@ -33,8 +33,9 @@ MAX_PATH = 512
 MAX_DAYS = 90
 NAME = re.compile(r"^[a-z0-9._-]+$")
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
-# Payload bytes grow by about 4/3 in base64, plus the envelope and one signature.
-MAX_PAYLOAD_BYTES = (MAX_BUNDLE_BYTES - 4096) * 3 // 4
+# Payload bytes grow by 4/3 in base64; reserve 16 KiB for envelope framing + hybrid Ed25519
+# + ML-DSA-87 signatures (including dual-slot PQ rotation) so the signed file stays within MAX_BUNDLE_BYTES.
+MAX_PAYLOAD_BYTES = (MAX_BUNDLE_BYTES - 16 * 1024) * 3 // 4
 
 
 class Refused(Exception):

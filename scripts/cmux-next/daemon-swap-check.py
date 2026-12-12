@@ -366,8 +366,8 @@ HOST_SIBLING = "cmux-tui-host"
 
 def build_identity(binary: Path, cli: bool) -> str:
     """The build identity the binary prints itself: `cmux-tui --version --json`
-    (build_identity; offline, it reaches no daemon or app), else the last word
-    of `--version` (`cmux-tui-host <identity>`). "?" when it prints neither."""
+    (build_identity; offline, it reaches no daemon or app), or the identity in
+    the text version from cmux-tui-host or acpmux."""
     if cli:
         try:
             out = subprocess.run([str(binary), "--version", "--json"], capture_output=True, text=True,
@@ -378,9 +378,14 @@ def build_identity(binary: Path, cli: bool) -> str:
         except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
             pass
     try:
-        words = version(binary).split()
+        line = version(binary)
     except (OSError, subprocess.SubprocessError):
         return "?"
+    # Standalone acpmux reports "acpmux <version> (<identity> <date>)".
+    if line.startswith("acpmux "):
+        stamp = re.fullmatch(r"acpmux \S+ \((\S+) \d{4}-\d{2}-\d{2}\)", line)
+        return stamp[1] if stamp else "?"
+    words = line.split()
     return words[-1] if len(words) >= 2 else "?"
 
 

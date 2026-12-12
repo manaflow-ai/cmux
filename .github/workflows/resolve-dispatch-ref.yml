@@ -29,7 +29,7 @@ env:
 
 jobs:
   resolve:
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 2
     outputs:
       sha: ${{ steps.resolve.outputs.sha }}
@@ -44,11 +44,22 @@ jobs:
         run: |
           set -euo pipefail
           target_sha="$DEFAULT_SHA"
-          if [ -n "$REQUESTED_REF" ]; then
+          # The run's own ref (release.yml passes github.ref) is this run's revision:
+          # no API call, and the exact commit rather than the branch's newer tip. A
+          # rate-limited token's 403 here failed the release dry run (run 48169577968).
+          # Callers that pass the bare branch name (frame pacing passes 'feat-cmux-next')
+          # name the same revision when the run is on that branch (run 48162013727 403'd).
+          # A full 40-character SHA is already the answer: no API call. dev-build-try's
+          # reload-build dispatch passes one, and the call 403'd on a token with 0 core
+          # requests left (run 48303801120); a PR-only commit checks out by SHA as well.
+          if [[ "$REQUESTED_REF" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            target_sha="$(printf '%s' "$REQUESTED_REF" | tr 'A-F' 'a-f')"
+          elif [ -n "$REQUESTED_REF" ] && [ "$REQUESTED_REF" != "$GITHUB_REF" ] && [ "refs/heads/$REQUESTED_REF" != "$GITHUB_REF" ]; then
             target_sha="$(python3 - "$GITHUB_REPOSITORY" "$REQUESTED_REF" <<'PY'
           import json
           import os
           import sys
+          import urllib.error
           import urllib.parse
           import urllib.request
 
@@ -65,6 +76,11 @@ jobs:
           try:
               with urllib.request.urlopen(request, timeout=20) as response:
                   payload = json.load(response)
+          except urllib.error.HTTPError as error:
+              raise SystemExit(
+                  f"unable to resolve requested revision {requested_ref!r} (HTTP {error.code}); "
+                  "next: dispatch with the full 40-character commit SHA, which needs no API call"
+              ) from None
           except Exception as error:
               raise SystemExit(
                   f"unable to resolve requested revision ({type(error).__name__})"
@@ -93,7 +109,7 @@ jobs:
         run: |
           set -euo pipefail
           trusted=true
-          if [ -n "$REQUESTED_REF" ]; then
+          if [ -n "$REQUESTED_REF" ] && [ "$REQUESTED_REF" != "$GITHUB_REF" ] && [ "refs/heads/$REQUESTED_REF" != "$GITHUB_REF" ]; then
             trusted="$(python3 - "$GITHUB_REPOSITORY" "$SHA" <<'PY'
           import json
           import os

@@ -14,7 +14,9 @@ git_fixture_trap_exit 'rm -rf -- "$tmp"'
 
 home="$tmp/home"
 mkdir -p "$home"
-export HOME="$home" GIT_CONFIG_NOSYSTEM=1
+# The global config is this fake HOME's own file: a runner that exports GIT_CONFIG_GLOBAL=/dev/null (the fleet
+# pool) would otherwise send `git config --global` to /dev/null ("could not lock config file /dev/null").
+export HOME="$home" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$home/.gitconfig"
 git config --global user.email t@example.invalid
 git config --global user.name t
 git config --global protocol.file.allow always

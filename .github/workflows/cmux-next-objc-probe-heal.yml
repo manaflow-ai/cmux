@@ -1,0 +1,121 @@
+name: cmux-next objc selector probe heal
+
+# A person's pull request into feat-cmux-next skips the `cmux-next crash-class rules` step (the agent gate,
+# scripts/ci/pr_author.py), so a new `super.<member>` call it adds can land with no entry in
+# scripts/cmux-next/objc-selector-table.json. The feat-cmux-next push run then goes red with "probe needed"
+# until someone runs `check-objc-selectors.py --probe --write` on a Mac (cmux#73449 and #73738 did it by hand,
+# and the red came back three times on 2026-12-03). This workflow heals that red at the source: on a push whose
+# check reports "probe needed", a fleet Mac asks its Objective-C runtime (pure Python ctypes, seconds, no Xcode)
+# and the cmux bot fast-forwards feat-cmux-next by one commit that changes only the table
+# (scripts/cmux-next/objc-probe-heal-push.sh). It used to push a new table branch per tip and open a pull
+# request, but GitHub refuses a new branch at a feat-cmux-next commit from a token without the `workflows`
+# permission (its workflows differ from main's; runs 48511170390, 48560756030), and App token scopes are not
+# widened. A table-only fast-forward of feat-cmux-next changes no workflow file, so a contents-only token pushes it.
+# A probe that finds a selector the superclass does NOT answer records `false`; the crash-class step then names that
+# call (the real crash the rule exists to catch) instead of "probe needed", and a person or lane fixes the call.
+on:
+  push:
+    branches:
+      - feat-cmux-next
+    paths:
+      - "Packages/macOS/CmuxNext/Sources/**"
+      - "scripts/cmux-next/check-objc-selectors.py"
+      - "scripts/cmux-next/objc-selector-table.json"
+      - ".github/workflows/cmux-next-objc-probe-heal.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: cmux-next-objc-probe-heal
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+permissions:
+  contents: read
+
+# Every job loads the API call log (tests/test_ci_api_call_log_bootstrap.py); the value is ci.yml's.
+env:
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  detect:
+    name: objc selector probe needed?
+    if: ${{ github.repository_owner == 'manaflow-ai' }}
+    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 5
+    outputs:
+      needed: ${{ steps.check.outputs.needed }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            Packages/macOS/CmuxNext/Sources
+            scripts/cmux-next
+          sparse-checkout-cone-mode: false
+
+      - name: Run the selector check
+        id: check
+        run: |
+          set -uo pipefail
+          # The check exits 1 exactly when a probe is needed, and the step's shell is `bash -e`: without the
+          # `|| rc=$?` the step died there, wrote no output, and the probe job never ran when it was needed.
+          rc=0
+          python3 -I scripts/cmux-next/check-objc-selectors.py > "$RUNNER_TEMP/out.txt" 2>&1 || rc=$?
+          echo "check-objc-selectors exit: $rc"
+          cat "$RUNNER_TEMP/out.txt"
+          if grep -q ': probe needed; ' "$RUNNER_TEMP/out.txt"; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+            echo "The selector table lacks keys a super call needs; the probe job records them." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  probe:
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
+    name: objc selector probe and table push
+    needs: detect
+    if: ${{ needs.detect.outputs.needed == 'true' }}
+    # A light Python job on the shared macOS 26 pool: glaeda packs it by cores beside other jobs.
+    runs-on: ${{ fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            Packages/macOS/CmuxNext/Sources
+            scripts/cmux-next
+          sparse-checkout-cone-mode: false
+
+      # Only the keys the table lacks, into a file: the push step records them on the newest feat-cmux-next tip
+      # (--merge-answers), so a tip that moved during the job still gets exactly these rows and nothing else.
+      - name: Probe this Mac's Objective-C runtime
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -I scripts/cmux-next/check-objc-selectors.py --probe --answers-out "$RUNNER_TEMP/objc-answers.json"
+          cat "$RUNNER_TEMP/objc-answers.json"
+
+      # contents: write only. The push changes only the table on top of the current feat-cmux-next tip, so the
+      # ref update changes no workflow file and needs no `workflows` permission.
+      - name: Mint the cmux-bot token
+        id: cmux-bot-token
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-contents: write
+
+      - name: Push the table onto feat-cmux-next
+        env:
+          APP_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          auth="$(printf 'x-access-token:%s' "$APP_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          GIT_CONFIG_COUNT=1 \
+          GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+          HEAL_REMOTE="https://github.com/$GITHUB_REPOSITORY.git" \
+          HEAL_NOTE="check-objc-selectors.py --probe on macOS $(sw_vers -productVersion): $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+          PYTHON=/usr/bin/python3 \
+            bash scripts/cmux-next/objc-probe-heal-push.sh "$RUNNER_TEMP/objc-answers.json" | tee -a "$GITHUB_STEP_SUMMARY"

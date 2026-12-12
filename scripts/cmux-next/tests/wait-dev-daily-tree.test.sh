@@ -73,11 +73,11 @@ run failed failed failed failed ready
 WAIT=0 run failed failed
 [[ "$status" != 0 ]] || fail "a failed tree must fail the wait at the deadline:" "$out"
 grep -qx "tree_state=failed" "$TMP/out" || fail "the output must carry the failed state:" "$(cat "$TMP/out")"
-grep -q "still not published" <<<"$out" || fail "the deadline must give a reason:" "$out"
+grep -q "still not published" < <(printf '%s\n' "$out") || fail "the deadline must give a reason:" "$out"
 
 # Still deferred at the deadline: fail, saying so.
 WAIT=0 run deferred deferred deferred
-[[ "$status" != 0 ]] && grep -q "still not published" <<<"$out" || fail "a deadline must fail with a reason (exit $status):" "$out"
+[[ "$status" != 0 ]] && grep -q "still not published" < <(printf '%s\n' "$out") || fail "a deadline must fail with a reason (exit $status):" "$out"
 
 # Own tree ready on the first look: the older-tree search never runs.
 run ready
@@ -107,7 +107,7 @@ OLDER_EVERY=600 run deferred deferred ready
 # (run 46086091622: "has no publisher").
 NOPUB_HOLD=1 POLL=1 WAIT=600 run nopub nopub nopub nopub nopub nopub nopub nopub
 [[ "$status" != 0 ]] || fail "a tree no publisher builds must fail the wait (exit $status):" "$out"
-grep -q "no cmux-tui artifacts run has been building this tree" <<<"$out" || fail "the early stop must say why:" "$out"
+grep -q "no cmux-tui artifacts run has been building this tree" < <(printf '%s\n' "$out") || fail "the early stop must say why:" "$out"
 grep -qx "tree_state=failed" "$TMP/out" || fail "the output must carry the failed state:" "$(cat "$TMP/out")"
 (( $(cat "$TMP/queue.n") < 8 )) || fail "the wait must stop at the hold, got $(cat "$TMP/queue.n") probes"
 # A publisher that appears within the hold still wins.
@@ -118,6 +118,6 @@ NOPUB_HOLD=1 POLL=1 WAIT=600 run nopub deferred nopub deferred ready
 [[ "$status" == 0 ]] || fail "a deferred answer must restart the no-publisher hold (exit $status):" "$out"
 # The hold at 0 keeps the full wait.
 NOPUB_HOLD=0 WAIT=0 run nopub
-[[ "$status" != 0 ]] && grep -q "still not published" <<<"$out" || fail "hold 0 must keep the deadline stop (exit $status):" "$out"
+[[ "$status" != 0 ]] && grep -q "still not published" < <(printf '%s\n' "$out") || fail "hold 0 must keep the deadline stop (exit $status):" "$out"
 
 echo "PASS: a DEV daily run waits for its own cmux-tui tree, or builds against the nightly's older published tree"

@@ -21,7 +21,7 @@ fail() { printf '%s\n' "$1" >&2; exit 1; }
 git_q init "$TMP/src"
 mkdir -p "$TMP/src/cmux-tui" "$TMP/src/scripts/cmux-next" "$TMP/src/scripts/ci"
 cp "$ROOT/scripts/cmux-next/pin-cmux-tui.sh" "$TMP/src/scripts/cmux-next/"
-cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$TMP/src/scripts/ci/"
+cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$ROOT/scripts/ci/ci_process_tree.py" "$TMP/src/scripts/ci/"
 cp "$ROOT/scripts/cmux-next/cmux-tui-tree-inputs.txt" "$TMP/src/scripts/cmux-next/"
 echo reducer > "$TMP/src/scripts/cmux-next/build-layout-reducer-ffi.sh"
 "$ROOT/scripts/cmux-next/tests/lib/tree-inputs-fixture.sh" "$TMP/src"
@@ -86,11 +86,11 @@ out=$(run $WINHOST fetch) || status=$?
 $out"
 (( $(date +%s) - started < 30 )) || fail "fetch on Windows waited for a target the tree will never have:
 $out"
-grep -qF "no Windows daemon published for tree $key" <<<"$out" || fail "the refusal does not say the tree has no Windows daemon:
+grep -qF "no Windows daemon published for tree $key" < <(printf '%s\n' "$out") || fail "the refusal does not say the tree has no Windows daemon:
 $out"
-grep -qF 'include_windows=true' <<<"$out" || fail "the refusal does not say how to publish it:
+grep -qF 'include_windows=true' < <(printf '%s\n' "$out") || fail "the refusal does not say how to publish it:
 $out"
-! grep -qi '404\|error 22\|curl:' <<<"$out" || fail "the refusal is a bare download error:
+! grep -qi '404\|error 22\|curl:' < <(printf '%s\n' "$out") || fail "the refusal is a bare download error:
 $out"
 
 # A Windows binary whose bytes differ from its published .sha256 is refused.
@@ -114,7 +114,7 @@ bin=$(run $WINHOST path | tail -n 1)
 # A second fetch reuses the checked copy.
 out=$(run $WINHOST fetch) || fail "second fetch failed:
 $out"
-grep -q 'already present' <<<"$out" || fail "second fetch did not reuse the copy:
+grep -q 'already present' < <(printf '%s\n' "$out") || fail "second fetch did not reuse the copy:
 $out"
 
 # From macOS with CMUX_TUI_TREE_TARGET (a cross bundle).
