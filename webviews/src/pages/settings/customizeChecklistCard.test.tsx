@@ -1,5 +1,5 @@
-// Settings > Customize (`#/settings/customize`, Leo, 2026-11-22, ask-931361017e): one dense checklist,
-// one click per customization. A switch writes the setting as its own row does, a managed key stays
+// Settings > Customize (`#/settings/customize`, Leo, 2026-11-22, ask-931361017e): one scannable menu,
+// one click per customization. A check-mark item writes the setting as its own row does, a managed key stays
 // locked, a library entry runs `customize library on|off`, every other switch waits in a collapsed
 // group, and one search opens every group to what matches.
 import type { ReactNode } from "react";

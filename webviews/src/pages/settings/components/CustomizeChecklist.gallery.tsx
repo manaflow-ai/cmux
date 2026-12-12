@@ -6,12 +6,10 @@
 // References (cmux-design-references): codex/web/skills-library (capabilities as rows with a switch
 // each), claude/live/settings-session-workflows (title and muted line on one text column, switches
 // on one trailing edge).
-// Shipped: `rows`. One click flips a switch in place, the one short line under each title says what
-// it is (the information Leo asked to disclose), and the switches line up on one edge like every
-// other Settings row, so the page reads as Settings. `chips` is the densest (a wrap of pills, title
-// only) but says nothing about what a switch does and reads in two directions; `menu` looks like
-// the app menu's Customizations submenu (check marks, no line) and fits the most rows a screen, but
-// a check mark reads as "chosen", not "on", and it hides the help a first-time person needs.
+// Shipped: `menu`. One click flips a check-mark item in place, with no secondary line competing with
+// the setting name. `rows` remains the denser diagnostic view with a switch and help line. `chips`
+// is the densest (a wrap of pills, title only) but reads in two directions. The menu presentation
+// keeps the Customize surface scannable while search still exposes the full set of choices.
 import { useState } from "react";
 import { componentEntry } from "../../../gallery/format";
 import type { ChecklistGroup, ChecklistItem, VerifiedLook } from "../customizeChecklist";
@@ -190,9 +188,9 @@ async function load() {
 }
 
 const LAYOUTS: Record<ChecklistLayout, string> = {
-  rows: "Shipped: Settings rows, switch on the trailing edge, one short line under each title",
+  rows: "Diagnostic Settings rows, switch on the trailing edge, one short line under each title",
   chips: "A wrap of pill toggles, title only",
-  menu: "A menu-like list with check marks, no line",
+  menu: "Shipped: menu-like list with check marks, no secondary line",
 };
 const STATES: Record<State, string> = {
   default: "as it opens: All Switches closed",
