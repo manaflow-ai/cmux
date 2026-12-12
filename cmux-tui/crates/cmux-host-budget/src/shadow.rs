@@ -18,7 +18,9 @@
 //!   for long stretches with plenty available, so it saturates nothing by
 //!   itself. Calm is pressure `normal` or unread, a swap growth of 16 MB/min or
 //!   less or unread, and available read and at least 15%; anything else is
-//!   warm. With neither pressure nor available read, only swap growth speaks:
+//!   warm. Pressure `warn` with available at least 15% and swap growth calm is warm too, but
+//!   counts as calm toward leaving `saturated` (macOS holds `warn` for days with plenty
+//!   available, so a state only `normal` could leave never left). With neither pressure nor available read, only swap growth speaks:
 //!   hot at its line, else unknown.
 //!
 //! A signal enters `saturated` on one severe sample or two hot samples in a row,
@@ -228,6 +230,9 @@ enum Class {
     Unknown,
     Calm,
     Warm,
+    /// Memory at `warn` only, with the calm share available and swap settled: warm, but a
+    /// calm sample toward leaving `saturated` (to `pressured`).
+    WarnSettled,
     Hot,
     Severe,
 }
@@ -367,10 +372,20 @@ fn mem_class(
     {
         return Class::Hot;
     }
-    let calm = pressure.is_none_or(|p| p == "normal")
-        && growth.is_none_or(|g| g <= MEM_CALM_SWAP_GROWTH)
+    let settled = growth.is_none_or(|g| g <= MEM_CALM_SWAP_GROWTH)
         && available.is_some_and(|a| a >= MEM_CALM_AVAILABLE);
-    if calm { Class::Calm } else { Class::Warm }
+    let calm = pressure.is_none_or(|p| p == "normal") && settled;
+    // `warn` with the calm share available and swap settled: warm, but it counts toward leaving
+    // `saturated`. macOS holds `warn` for days on a Mac with swap in use and a third of its RAM
+    // available (a busy Mac, 2026-12-10: 34% available, swap growth 0), and a saturated state
+    // only a `normal` sample could leave never left: every start there was held as saturated:mem.
+    if calm {
+        Class::Calm
+    } else if settled && pressure == Some("warn") {
+        Class::WarnSettled
+    } else {
+        Class::Warm
+    }
 }
 
 /// One sample's move of one signal (module docs).
@@ -391,6 +406,15 @@ fn step(prev: Track, class: Class) -> Track {
             }
         }
         Class::Warm => at(SignalState::Pressured),
+        Class::WarnSettled if saturated => {
+            let calm = prev.calm.saturating_add(1);
+            if calm >= LEAVE_CALM_SAMPLES {
+                at(SignalState::Pressured)
+            } else {
+                Track { state: SignalState::Saturated, hot: 0, calm }
+            }
+        }
+        Class::WarnSettled => at(SignalState::Pressured),
         Class::Calm if saturated => {
             let calm = prev.calm.saturating_add(1);
             if calm >= LEAVE_CALM_SAMPLES {
