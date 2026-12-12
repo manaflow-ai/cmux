@@ -716,8 +716,13 @@ public final class AgentChatStore {
         let steers = steer && !Self.commandWaitsForTurn(text, harness: summary.harness, commands: availableCommands)
         source.send(.prompt(text: text, attachments: attachments, steer: steers,
                             promptID: promptID, resend: resend != nil))
+        lastSent = (promptID, (lastSent?.serial ?? 0) + 1)
         return promptID
     }
+
+    /// The message `send` sent last and how many it has sent: a caller that cannot keep `send`'s
+    /// result reads whether its call sent one (the serial moved) and under which prompt id.
+    @ObservationIgnored public private(set) var lastSent: (promptID: String, serial: Int)?
 
     /// Whether `text` is one of a Claude agent's own slash commands (`commands`, its
     /// `available_commands_update`: built-ins, skills, plugin commands such as `/loop`), the Mac's

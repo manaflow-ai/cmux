@@ -789,10 +789,13 @@ struct ChatComposer: View {
         let origin = fieldProbe.textOrigin()
         let opensTurn = !store.isRunningSteady && store.turns.last?.status != .running
         let hadAttachments = !attachments.isEmpty
-        let promptID = store.send(prompt: text, attachments: attachments, steer: steer, denyingPermission: denyingPermission)
+        let sentBefore = store.lastSent?.serial
+        store.send(prompt: text, attachments: attachments, steer: steer, denyingPermission: denyingPermission)
         text = ""
         attachments = []
         sendCount += 1
+        // The id of the message this call sent (nil: an empty draft sent nothing).
+        let promptID = store.lastSent.flatMap { $0.serial != sentBefore ? $0.promptID : nil }
         promptSent.run(promptID.map {
             ChatSentPrompt(promptID: $0, text: trimmed, hasAttachments: hadAttachments, textOrigin: origin,
                            opensTurn: opensTurn, at: CACurrentMediaTime())
