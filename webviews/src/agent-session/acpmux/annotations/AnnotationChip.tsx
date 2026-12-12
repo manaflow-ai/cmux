@@ -1,5 +1,8 @@
-// One chip for all of a draft's annotations ("3 annotations"), in the composer's attachment strip
-// and, read-only, over a sent message. Hovering it lists them (a click or keyboard press shows the list
+// One chip for all of a draft's annotations, in the composer's attachment strip and, read-only, over
+// a sent message. It names their running numbers, the ones a reply cites ("Annotation 3",
+// "Annotations 2–4"), so single annotations sent one by one read 1, 2, 3 until a reply cites them
+// (Leo, 2026-12-12: "eventually being enumerated and then having that enumeration reset when you
+// respond citing them"). Hovering it lists them (a click or keyboard press shows the list
 // too, never opening an annotation). The composer's × drops them all.
 // The list is Codex's (Lucas, 2026-12-06: "match codex more, we should be able to select text inside
 // the menu"): each row's pin number, crop and tag, edit and delete, and the comment under them. A
@@ -7,7 +10,7 @@
 // closes it.
 import { useEffect, useLayoutEffect, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { useT } from "../i18n";
+import { useT, type Translate } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { Button } from "../../../ui/Button";
 import { Surface } from "../../../ui/surface/Surface";
@@ -17,6 +20,7 @@ import {
   clearAnnotations,
   annotationTag,
   useAnnotationNumberVersion,
+  annotationNumberRuns,
   type ResponseAnnotation,
 } from "./annotationModel";
 import { editAnnotation, flashAnnotation, revealAnnotation } from "./annotationActions";
@@ -26,6 +30,17 @@ import { useKeptHover } from "./useKeptHover";
 const POPOVER_WIDTH = 384;
 const SIDE_OFFSET = 6;
 const EDGE = 8;
+
+/** The chip's words: "Annotation 3" for one, "Annotations 2–4" or "Annotations 2, 5" for several. */
+export function annotationChipLabel(
+  t: Translate,
+  annotations: readonly (ResponseAnnotation & { number?: number })[],
+): string {
+  const numbers = annotations.map((annotation, index) => annotation.number ?? index + 1);
+  return numbers.length === 1
+    ? t("annotation.label", { number: numbers[0] })
+    : t("annotation.labels", { numbers: annotationNumberRuns(numbers) });
+}
 
 export function AnnotationChip({
   annotations,
@@ -43,7 +58,7 @@ export function AnnotationChip({
   const { open, show, hideSoon, keep, close, card } = useKeptHover(chip);
   const editable = !readOnly && sessionId !== undefined;
   const count = annotations.length;
-  const label = t(count === 1 ? "annotation.count.one" : "annotation.count.other", { count });
+  const label = annotationChipLabel(t, annotations);
 
   useEffect(() => {
     if (!count) close();

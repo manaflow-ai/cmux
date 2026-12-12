@@ -733,6 +733,19 @@ export function numberedAnnotations(
   }));
 }
 
+/** The running numbers a chip names, as runs: [2, 3, 4] reads "2–4", [2, 5] "2, 5", [1, 2, 3, 5] "1–3, 5". */
+export function annotationNumberRuns(numbers: readonly number[]): string {
+  const sorted = [...new Set(numbers)].sort((a, b) => a - b);
+  const runs: string[] = [];
+  for (let start = 0; start < sorted.length;) {
+    let end = start;
+    while (end + 1 < sorted.length && sorted[end + 1] === sorted[end] + 1) end++;
+    runs.push(end > start ? `${sorted[start]}\u2013${sorted[end]}` : `${sorted[start]}`);
+    start = end + 1;
+  }
+  return runs.join(", ");
+}
+
 /** Re-renders when pending annotation numbers change. */
 export function useAnnotationNumberVersion(): number {
   return useSyncExternalStore(
