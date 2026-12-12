@@ -268,14 +268,13 @@ def test_the_retired_feed_gets_a_signed_handover_card_and_no_build():
     assert not re.search(r"NIGHTLY_NEXT_RETIRED_R2_PREFIX[^\n]*appcast", WORKFLOW + upload)
 
 
-def test_first_intel_rc_app_build_targets_the_xl_builder():
+def test_rc_app_build_avoids_bespoke_xl_builder_label():
+    # rc/* app builds must not pin a bespoke 2-host label (glaeda-nightly-only-xl-builder),
+    # which can strand attempt 1 before steps start when that narrow pool is unhealthy.
     route = next(line for line in job_block("build-nightly-app").splitlines() if "runs-on:" in line)
-    # The xl builder only while one is idle now: rc-xl in pick-nightly-build-runner (tests/test_ci_runs_on_fallback.py).
-    rc = "|| github.repository == 'manaflow-ai/cmux' && startsWith(github.ref, 'refs/heads/rc/') && github.run_attempt == 1 && !inputs.verify_xcode_27_2 && contains(needs.decide.outputs.compile_archs, 'x86_64') && needs.pick-nightly-build-runner.outputs.rc_xl_builder != '' && needs.pick-nightly-build-runner.outputs.rc_xl_builder"
-    assert rc in route
-    assert route.index("inputs.rc_dry == 'intel'") < route.index(rc)
+    assert "glaeda-nightly-only-xl-builder" not in route
     assert route.endswith("vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}")
-    for name in ("build-sign-notarize-nightly", "publish-nightly"):
+    for name in ("build-nightly-app", "build-sign-notarize-nightly", "publish-nightly"):
         assert "glaeda-nightly-only-xl-builder" not in job_block(name)
 
 
@@ -325,10 +324,12 @@ def test_rc_track_builds_and_verifies_cmux_next_and_release_yml_is_ready():
         "verify-signed-nightly",
         "verify-final-dmg-nightly",
     ):
-        # A shared runs-on is a scalar anchor (`runs-on: &rc-verify-runner ...`, `runs-on: *rc-verify-runner`
-        # since #80506): read the anchored value in place of the alias.
-        block = re.sub(r"(?m)^(\s*runs-on: )\*([A-Za-z0-9_-]+)$",
-                       lambda m: m.group(1) + re.search(rf"&{m.group(2)} (.+)", WORKFLOW).group(1), job_block(job_name))
+        block = job_block(job_name)
+        m = re.search(r"runs-on:\s*\*([A-Za-z0-9_-]+)", block)
+        if m:
+            anc = re.search(rf"&{re.escape(m.group(1))}\s+(.+)", WORKFLOW)
+            if anc:
+                block = block + "\n" + anc.group(1)
         assert "needs.decide.outputs.track == 'rc' && vars.CI_NIGHTLY_ONLY_RUNNER" in block, (
             f"{job_name} must route rc/* runs to CI_NIGHTLY_ONLY_RUNNER"
         )
