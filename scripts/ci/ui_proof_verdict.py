@@ -97,9 +97,14 @@ MIN_GALLERY = 3
 # What a desktop user sees. iOS (cmux-next-ios, Packages/iOS) is cmux/ios-fast's.
 WEB_VISUAL = ("webviews/src/", "webviews/index.html", "webviews/*-page.html")
 APP_VISUAL = ("Packages/macOS/", "Packages/Shared/", "Native/", "Resources/", "Assets.xcassets/", "AppIcon.icon/",
-              "App/")
+              "App/",
+              # Rust that decides what a person sees in a browser tab: which tab an agent drives, the tab group it
+              # opens (name, colour). cmux#81424 and #81426 changed these and passed as "touches nothing a user sees".
+              "cmux-tui/crates/cmux-browser-host/*", "cmux-tui/crates/cmux-tui/src/cli/frontend_browser*",
+              "cmux-tui/crates/cmux-tui/src/cli/wire*", "cmux-tui/crates/cmux-tui/src/cli/mcp/transport.rs",
+              "cmux-tui/crates/cmux-tui-platform/src/browser_host_socket.rs")
 # Under a visual root, still nothing a user sees: tests, fixtures, benches, docs, copy (Leo's tier 0 keeps copy fast).
-NOT_VISUAL = ("*/Tests/*", "*Tests.swift", "*/test/*", "*/tests/*", "*/__tests__/*", "*.test.*", "*.spec.*",
+NOT_VISUAL = ("*_tests.rs", "*/tests.rs", "*/Tests/*", "*Tests.swift", "*/test/*", "*/tests/*", "*/__tests__/*", "*.test.*", "*.spec.*",
               "*/bench/*", "*.bench.*", "*/fixtures/*", "*.md", "*.xcstrings", "*.strings", "*/dev-server/*",
               "Resources/Info.plist", "*.entitlements", "Packages/macOS/CmuxNext/app-ffi-pin.json")
 # app-ffi-pin.json is the release bot's FFI pin roll (app-ffi-release.yml): its Rust already merged in the PRs that
