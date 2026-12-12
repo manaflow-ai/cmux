@@ -216,6 +216,8 @@ jobs:
             scripts/ci/select_package_tests.py
             scripts/ci/test_execution_registry.py
             scripts/ci/ui_shot_check.py
+            scripts/cmux-next/ui_routes.py
+            cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/routes.json
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         timeout-minutes: 2
@@ -1413,6 +1415,7 @@ jobs:
             scripts/ci/deadline_http.py
             scripts/ci/ui_shot_check.py
             scripts/cmux-next/ui_routes.py
+            cmux-tui/crates/cmux-tui/src/cli/app/ui_goto/routes.json
           sparse-checkout-cone-mode: false
           persist-credentials: false
       # Two more installation hours beside github.token and the key home's pool tokens: on 2026-12-01 2 of the 3
