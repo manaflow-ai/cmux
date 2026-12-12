@@ -838,13 +838,11 @@ class WorkflowShape(unittest.TestCase):
             repo = root / "repo"
             repo.mkdir()
             git(repo, "init", "-q")
-            for rel in ("scripts/ci/fast_check_route.py", "scripts/ci/fast-check-inputs.json",
-                        "scripts/ci/detect_linux_guard_changes.py", "scripts/ci/workflow_guard_groups.py",
-                        "scripts/ci/workload_entrypoints.py", ".github/runners.json",
-                        "scripts/ci/cmux_next_fast_gates.py", "scripts/ci/ci_scratch.py",
-                        "scripts/ci/pr_head_ref.py"):
-                (repo / rel).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(ROOT / rel, repo / rel)
+            # All of scripts/ci, as the dispatch checks out: a hand list here missed ci_process_tree.py.
+            shutil.copytree(ROOT / "scripts/ci", repo / "scripts/ci",
+                            ignore=shutil.ignore_patterns("__pycache__"))
+            (repo / ".github").mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / ".github/runners.json", repo / ".github/runners.json")
             base = commit(repo, {".github/workflows/cmux-next-fast-gates.yml": WORKFLOW.read_text()}, "base")
             bin_dir = root / "bin"
             bin_dir.mkdir()
