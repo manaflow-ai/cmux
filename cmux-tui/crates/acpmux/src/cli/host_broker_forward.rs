@@ -411,7 +411,7 @@ pub async fn check_ping(
             // A `busy:` answer is the carrier's own refusal of this ping (its caller budget), read back
             // as the broker's word: the broker answered through the pipe, so it is up.
             if why.starts_with("busy:") {
-                return Ok(());
+                return Ok(BTreeMap::new());
             }
             Err(format!("the broker answered the ping: {why}"))
         }
