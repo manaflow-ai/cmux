@@ -151,7 +151,7 @@ class WarmCheckoutTest(unittest.TestCase):
 
     def after_the_signer(self) -> None:
         options = step("build-sign-notarize-nightly", "Checkout build ref")["with"]
-        self.assertEqual(options["sparse-checkout"].split(), LEAN_PATTERNS)
+        self.assertEqual(options["sparse-checkout"].split(), [*LEAN_PATTERNS, "/scripts/ci/"])
         self.actions_checkout(options, self.old)
 
     def after_the_deltas_job(self) -> None:
@@ -211,6 +211,21 @@ class WarmCheckoutTest(unittest.TestCase):
                          f"{state}: a full actions/checkout after the warm build hid these files again")
 
     # -- the states the shared workspace can be in -----------------------------------------------
+
+    def test_post_publish_delta_checkout_keeps_xcode_pin_after_the_signer(self) -> None:
+        # Post-publish run 48904806861, job 150405390142: a kept non-cone checkout
+        # interpreted `scripts` as a bare pattern and hid the root Xcode pin.
+        self.kept_workspace()
+        self.after_the_signer()
+        checkout = next(s["with"] for s in JOBS["build-nightly-deltas"]["steps"]
+                        if s.get("with", {}).get("path") == ".publish-tooling")
+        self.git(self.ws, "fetch", "-q", "--no-tags", "origin", self.new)
+        self.actions_checkout(checkout, self.new)
+        self.assertEqual(self.git(self.ws, "rev-parse", "HEAD"), self.new)
+        self.assertEqual(self.missing({name: text for name, text in NEW_TREE.items()
+                                       if name == ".xcode-version" or name.startswith("scripts/")}), [])
+        self.assertEqual(self.hidden(), sorted(name for name in NEW_TREE
+                                             if "/" in name and not name.startswith("scripts/")))
 
     def test_after_the_deltas_job_that_ran_after_the_signer(self) -> None:
         # The state of run 42833135477: signer, then `sparse-checkout: scripts`.
