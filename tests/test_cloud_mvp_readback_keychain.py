@@ -85,6 +85,27 @@ class ReadbackKeychainTest(unittest.TestCase):
         self.assertEqual(self.prepare(pwd.getpwuid(os.getuid()).pw_dir), 0)
         self.assertEqual(FakeKeychain.made, [])
 
+    def test_session_is_staged_in_the_side_copy_launch_home(self):
+        app_home = Path(self.tmp.name) / "side-home"
+        app_home.mkdir()
+        with open(self.app / "Contents" / "Info.plist", "wb") as handle:
+            plistlib.dump({"CFBundleIdentifier": "com.cmuxterm.app.nightly.side-cloudmvp-1",
+                           "CFBundleExecutable": "cmux",
+                           "LSEnvironment": {"HOME": str(app_home)}}, handle)
+        session = {"email": "agent@example.com", "project": "project-1", "refresh_token": "refresh"}
+        fake = sys.modules["cmux_next_pair_e2e"]
+        calls = []
+        fake.signin_session = lambda: session
+        fake.mac_token_store = lambda app, bundle, exe, env, project, home: calls.append(home) or str(Path(home) / "credentials.json")
+        fake.write_mac_session = lambda path, token: Path(path).write_text(json.dumps({"refreshToken": token}))
+        (Path(self.tmp.name) / "out").mkdir()
+        self.assertEqual(self.prepare(self.step_home), 0)
+        self.assertEqual(calls, [str(app_home)])
+        # The launched side copy and staging step must share the app's HOME.
+        self.assertEqual(json.loads((app_home / "credentials.json").read_text()), {"refreshToken": "refresh"})
+        self.assertEqual((Path(self.tmp.name) / "out" / "token-store-path").read_text().strip(),
+                         str(app_home / "credentials.json"))
+
     def test_a_keychain_that_cannot_be_set_up_is_the_rigs_failure(self):
         (Path(self.tmp.name) / "out").mkdir()
 

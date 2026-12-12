@@ -660,6 +660,8 @@ def main() -> int:
                 print(f"CMV FAIL seed: expected ready before moving, exit {code}: {reply_log[-600:]}")
                 return finish(receipt, out, 1)
         BRIDGE["path"], BRIDGE["env"] = bridge_of(cli, env)
+        receipt["machines_since"] = time.time()
+        delete_readback_machines(receipt, "before")
         sock = Path(BRIDGE["env"]["ACPMUX_SOCKET"])
         print(f"CMV bridge {BRIDGE['env']['CMUX_CLOUD_V2_URL']}; the copy's acpmux socket "
               f"{'is there' if sock.exists() else 'is missing'} ({sock})")
@@ -721,7 +723,78 @@ def main() -> int:
     return finish(receipt, out, 0)
 
 
+# Each run's move to Cloud lands the chat on a Cloud v2 machine (Cloud v2 picks or makes it), and a Bring Back keeps
+# it. Nothing deleted it: on 2026-12-11 ten machines holding only chat-move-readback chats, 6 to 29 h old, sat in the
+# production probe account next to the move matrix's leftovers until it hit its 80-machine limit, and the cmux VM
+# journey's capacity preflight went red (run 48857611300). A run deletes the machines that hold only this rig's
+# chats: at its start the ones older than any run (a concurrent run's younger machine stays), at its end also the
+# ones made since it started.
+STALE_MACHINE_S = 2 * 3600
+
+
+def _epoch_s(value) -> float | None:
+    if isinstance(value, (int, float)):
+        return value / 1000 if value > 1e11 else float(value)
+    if isinstance(value, str) and value:
+        try:
+            import datetime as dt
+            return dt.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+def readback_machines(machines, chats, now: float, since: float | None = None) -> list[str]:
+    """The machines (not kept) every chat of which is this rig's (CHAT_NAME), older than STALE_MACHINE_S or made at
+    or after SINCE. With the chat list unread, none: a machine's chats cannot be told."""
+    if not isinstance(chats, list) or not isinstance(machines, list):
+        return []
+    titles: dict[str, list[str]] = {}
+    for c in chats:
+        if isinstance(c, dict) and isinstance(c.get("machine_id"), str):
+            titles.setdefault(c["machine_id"], []).append(str(c.get("title") or ""))
+    picked = []
+    for r in machines:
+        if not isinstance(r, dict) or not isinstance(r.get("machine_id"), str) or r.get("keep"):
+            continue
+        on = titles.get(r["machine_id"], [])
+        made = _epoch_s(r.get("created_at"))
+        if not on or any(t != CHAT_NAME for t in on) or made is None:
+            continue
+        if now - made > STALE_MACHINE_S or (since is not None and made >= since):
+            picked.append(r["machine_id"])
+    return sorted(picked)
+
+
+def delete_readback_machines(receipt: dict, tag: str) -> None:
+    """Deletes readback_machines through the copy's bridge (`cloud machines delete`); receipt[machines_TAG]."""
+    try:
+        code, listed, _ = call(BRIDGE["path"], BRIDGE["env"], ["cloud", "machines", "list", "--json"], timeout=90)
+        ccode, chats, _ = call(BRIDGE["path"], BRIDGE["env"], ["cloud", "chats", "--limit", "2000", "--json"],
+                               timeout=90)
+        rows = listed.get("machines") if code == 0 else None
+        chat_rows = chats.get("chats") if ccode == 0 else None
+        if not isinstance(rows, list) or not isinstance(chat_rows, list):
+            receipt[f"machines_{tag}"] = {"read": False, "exit": [code, ccode]}
+            print(f"CMV machines {tag}: the machine or chat list failed (exit {code}, {ccode}); nothing deleted")
+            return
+        since = receipt.get("machines_since") if tag == "after" else None
+        ids = readback_machines(rows, chat_rows, time.time(), since)
+        done = {}
+        for mid in ids:
+            dcode, _, _ = call(BRIDGE["path"], BRIDGE["env"], ["cloud", "machines", "delete", "--machine", mid, "--json"],
+                               timeout=120)
+            done[mid] = dcode in (0, 5)  # 5: gone already
+        receipt[f"machines_{tag}"] = {"read": True, "deleted": sum(done.values()), "of": len(done),
+                                      "failed": sorted(m for m, ok in done.items() if not ok)}
+        print(f"CMV machines {tag}: deleted {sum(done.values())} of {len(done)} machines holding only {CHAT_NAME} chats")
+    except Exception as exc:  # the teardown never turns the readback's own verdict
+        receipt[f"machines_{tag}"] = {"read": False, "error": f"{type(exc).__name__}: {exc}"[:300]}
+
+
 def finish(receipt: dict, out: Path, code: int) -> int:
+    if receipt.get("machines_since") is not None and BRIDGE.get("path"):
+        delete_readback_machines(receipt, "after")
     receipt["exit"] = code
     (out / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print("CHAT_MOVE_READBACK " + json.dumps(receipt, separators=(",", ":")))

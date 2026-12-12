@@ -509,7 +509,7 @@ python3 tests/test_ci_cdn_user_agent.py
 [step.ci-group-guards]
 job = "linux"
 timeout = 300
-title = "CI tooling guards (timing readout, repo variables, iOS fast verdict, proof record and UI proof, routed jobs, pair scope)"
+title = "CI tooling guards (timing readout, repo variables, iOS fast verdict, proof record and UI proof, routed jobs, pair scope, compile-ts runner, nightly seed order, release RC helpers)"
 about = "the ci guard group's quick unit tests: the CI timing readout, the repository variable check, the iOS fast verdict, the proof record and UI proof verdict, routed job dependencies and pair-run attachment selection"
 inputs = [
   ".github/workflows/*",
@@ -542,6 +542,10 @@ inputs = [
   "tests/test_ci_routed_jobs_check_needs.py",
   "scripts/ci/cmux_next_pair_e2e.py",
   "tests/test_cmux_next_pair_e2e_guards.py",
+  ".github/runner-vocabulary.json",
+  "tests/test_ci_compile_ts_runner_fits.py",
+  "tests/test_nightly_direct_lan_seed_order.py",
+  "tests/test_release_rc_helpers.py",
 ]
 run = '''
 status=0
@@ -555,6 +559,9 @@ python3 -I tests/test_ci_ui_proof_verdict.py || status=1
 python3 tests/test_ci_routed_jobs_check_needs.py || status=1
 python3 tests/test_cmux_next_pair_e2e_guards.py || status=1
 python3 tests/test_bench_control_socket.py || status=1
+python3 tests/test_ci_compile_ts_runner_fits.py || status=1
+python3 tests/test_nightly_direct_lan_seed_order.py || status=1
+python3 tests/test_release_rc_helpers.py || status=1
 exit "$status"
 '''
 
@@ -606,7 +613,13 @@ status=0
 # no_shallow_dev_fetch red at base 6dc02c050769 failed every .github change's land gates).
 for p in "${pids[@]}"; do
   t="${p#*:}"
-  wait "${p%%:*}" && continue
+  if wait "${p%%:*}"; then
+    # Successful guard output is normally quiet; retain actionable size warnings.
+    if [[ "$t" == workflow_file_size ]]; then
+      grep "^::warning::" "$CI_TOOLS/shape-$t.log" || true
+    fi
+    continue
+  fi
   if [[ "$t" == fallbacks ]]; then
     status=1; echo "::error title=workflow shape guard red::$t"; cat "$CI_TOOLS/shape-$t.log"; continue
   fi
@@ -4031,6 +4044,8 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/cli/agent_start/*",
   "cmux-tui/crates/cmux-tui/src/cli/agents/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/*",
+  "cmux-tui/crates/cmux-tui/src/cli/app/perf/*",
+  "cmux-tui/crates/cmux-tui/src/cli/app/perf/captures/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/health/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/join/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/live/*",

@@ -4,7 +4,9 @@ name: cmux-next media
 # a pull request on demand, posted in the `tour` part of the PR's status
 # comment (scripts/cmux-next/media/publish.py).
 # The tour builds the merge base and head as separate tagged dev apps on an
-# owned Mac's gui runner, launches each, drives them through the bundled cmux CLI
+# owned Mac's GUI session, which the CI controller grants (`cmux-mac` plus
+# `cmux-gui-ready`, CI v2 step 9, hq#49042: a console carrier with a granted
+# CuaDriver, one display job per GUI user session, never a whole Mac), launches each, drives them through the bundled cmux CLI
 # (scripts/cmux-next/media/tour.py), and captures every affected step. Path
 # mapping selects New Tab, agent-pane, or core interactions from the changed
 # files. Tours are data in scripts/cmux-next/media/tours.
@@ -156,6 +158,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             scripts/ci/cmux_next_media_runner.py
+            scripts/ci/mac_grants.py
             scripts/ci/pr_runner_pool.py
             scripts/ci/github_spend.py
             scripts/ci/deadline_http.py
@@ -329,7 +332,9 @@ jobs:
             echo "held=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Pick an owned gui runner
+      # The tour's labels for the CI controller's grant (cmux_next_media_runner.py grant_runs_on()): no
+      # runner is picked here; the controller places it on a free GUI session.
+      - name: Ask for a GUI session grant
         id: pick
         if: ${{ steps.decide.outputs.wanted == 'true' && steps.hold.outputs.held != 'true' }}
         env:
@@ -352,14 +357,7 @@ jobs:
             force=(--force-mac)
           fi
           python3 scripts/ci/cmux_next_media_runner.py --same-repo "$SAME_REPO" \
-            --paths-file "$RUNNER_TEMP/changed-paths.txt" "${force[@]}" | tee "$RUNNER_TEMP/pick.txt"
-          # No Xcode has gui or session runners: a nightly fails loud with the operator command (a pull
-          # request's comment carries it as the reason, so its route still hands the tour off).
-          if [ "$GITHUB_EVENT_NAME" != pull_request ] && grep -q '^runs_on=$' "$RUNNER_TEMP/pick.txt" \
-              && grep -q 'set-owned-slots.sh' "$RUNNER_TEMP/pick.txt"; then
-            echo "::error title=media tour::$(sed -n 's/^reason=//p' "$RUNNER_TEMP/pick.txt")"
-            exit 1
-          fi
+            --paths-file "$RUNNER_TEMP/changed-paths.txt" "${force[@]}"
 
   tour:
     name: Tour the app
@@ -1026,13 +1024,52 @@ jobs:
     name: Publish the What's New clips
     needs: tour
     if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.tour.outputs.clips != '' && needs.tour.outputs.clips != '0' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && 'cmux-need-secret-nightly' || github.run_attempt == 1 && 'cmux-linux' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && 'cmux-need-secret-nightly' || (github.run_attempt == 1 && 'cmux-linux' || 'nscloud-ubuntu-24.04-amd64-2x4') }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 20
     environment: pr-media
     permissions:
       contents: write
     steps:
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Check out the workspace (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          sparse: |
+            .github/actions/pr-media-publish
+            scripts/pr-media.py
+            scripts/ci/pr_media_privacy.py
+            scripts/ci/ci_process_tree.py
+            scripts/ci/pr_media_gate.py
+            scripts/ci/pr_media_ocr_tesseract.py
+            scripts/ci/pr_media_ocr.swift
+            scripts/cmux-next/media/whats-new-clips.py
+            scripts/cmux-next/media/tour.py
+            release-notes/next/clips
+            .gitmodules
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.mirror-1.outputs.served != 'true'
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -1040,6 +1077,7 @@ jobs:
             .github/actions/pr-media-publish
             scripts/pr-media.py
             scripts/ci/pr_media_privacy.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/pr_media_gate.py
             scripts/ci/pr_media_ocr_tesseract.py
             scripts/ci/pr_media_ocr.swift
@@ -1208,7 +1246,47 @@ jobs:
     steps:
       # The publisher is this protected branch's own revision; it runs no pull
       # request code and reads the tour artifact as data.
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Check out the workspace (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
+        with:
+          ref: ${{ github.sha }}
+          sparse: |
+            .github/actions/pr-media-publish
+            scripts/pr-media.py
+            scripts/ci/pr_status.py
+            scripts/ci/pr_media_privacy.py
+            scripts/ci/ci_process_tree.py
+            scripts/ci/pr_media_gate.py
+            scripts/ci/pr_media_ocr_tesseract.py
+            scripts/ci/pr_media_ocr.swift
+            scripts/cmux-next/media/publish.py
+            scripts/cmux-next/flicker-check.py
+            scripts/cmux-next/recording-shifts-report.py
+            .gitmodules
       - name: Checkout the publisher
+        if: steps.mirror-1.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.sha }}
@@ -1220,6 +1298,7 @@ jobs:
             scripts/pr-media.py
             scripts/ci/pr_status.py
             scripts/ci/pr_media_privacy.py
+            scripts/ci/ci_process_tree.py
             scripts/ci/pr_media_gate.py
             scripts/ci/pr_media_ocr_tesseract.py
             scripts/ci/pr_media_ocr.swift

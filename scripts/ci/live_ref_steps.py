@@ -35,6 +35,15 @@ STEP_RE = re.compile(r"^(\s*)- (.*)$")
 # the step after every tree step, so removing a step from it goes red; one without the anchor yet is skipped (not wired
 # on that ref: main has none until the feat-cmux-next wiring lands). Add a name here when its workflow is wired.
 WIRED = ("nightly.yml",)
+# cmux#78933 (Leo, 2026-12-09: "stop having these jobs have so much duplication"): in these workflows a job runs the
+# overlay once, not after every tree step. The overlay lays ci-stable's scripts/ci over every cmux checkout in the
+# workspace, so a job that puts cmux's tree there needs one overlay after its first tree step; a job without one gets
+# it after its last tree step. A .publish-tooling restore lays a second copy of scripts/ci, so an overlay also follows
+# the job's last restore. A job whose steps carry a "No live-ref step" comment (no secrets, a guest leg) is
+# skipped. Consecutive repeats are still removed.
+ONCE_PER_JOB = ("nightly.yml",)
+# cmux#80393 moved the comment to a note the job links (`# Why: docs/ci/nightly-workflow-notes/...-no-live-ref-step-...md`).
+OPT_OUT = re.compile(r"no[ -]live-ref[ -]step", re.I)
 # cmux's signing claim, word for word (cmux tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py
 # CLAIM_COMMANDS). cmux's signing guard (tests/test_ci_signing_owned_mac.py rule 2) runs it before every step that
 # names a secret, and this step names CI_INFRA_READ_TOKEN, so in a signing job the step comes right after the claim
@@ -170,7 +179,7 @@ def steps(lines: list[str]):
     return out
 
 
-def apply(text: str, script: str) -> tuple[str, int]:
+def apply(text: str, script: str, once_per_job: bool = False) -> tuple[str, int]:
     lines = text.splitlines(keepends=True)
     tree_anchors: set[str] = set()
     found = steps(lines)
@@ -178,6 +187,7 @@ def apply(text: str, script: str) -> tuple[str, int]:
     inserts: list[tuple[int, int]] = []
     duplicates: list[int] = []
     previous_overlay_job = None
+    jobs: dict[int, dict] = {}  # steps key index -> first tree step, overlays, insert point after its last tree step
     overlay_alias = f"*{ANCHOR}"
     overlay_heads = {f"&{ANCHOR}", overlay_alias}
     for index, (start, end, dash, steps_start) in enumerate(found):
@@ -194,6 +204,14 @@ def apply(text: str, script: str) -> tuple[str, int]:
             is_tree = bool(TREE_RE.search(body)) and not any(OTHER_REPO_RE.match(l) for l in lines[start:end])
             if is_tree and anchor:
                 tree_anchors.add(anchor.group(1))
+        job = jobs.setdefault(steps_start, {"first": None, "overlays": [], "last": None, "end": end, "restore": None})
+        job["end"] = end
+        if ANCHOR in head:
+            job["overlays"].append(start)
+        if is_tree and ANCHOR not in head and job["first"] is None:
+            job["first"] = start
+        if start in restores:
+            job["restore"] = start
         if not (is_tree or start in restores) or ANCHOR in head:
             continue
         covered = False
@@ -208,8 +226,20 @@ def apply(text: str, script: str) -> tuple[str, int]:
             if not bare_claim(lines[next_start:next_end]):
                 break
             end = next_end
-        if not covered:
+        if once_per_job:
+            job["last"] = (end, dash)
+        elif not covered:
             inserts.append((end, dash))
+    if once_per_job:
+        for steps_start, job in jobs.items():
+            if job["first"] is None or job["last"] is None:
+                continue
+            if any(OPT_OUT.search(line) for line in lines[steps_start:job["end"]]):
+                continue
+            restore = job["restore"]
+            if not any(at > job["first"] for at in job["overlays"]) or (
+                    restore is not None and not any(at > restore for at in job["overlays"])):
+                inserts.append(job["last"])
     has_def = f"- &{ANCHOR}" in text
     out = list(lines)
     for index in duplicates:
@@ -231,7 +261,7 @@ def main(argv: list[str]) -> int:
         if check and f"- &{ANCHOR}" not in p.read_text():
             print(f"{name}: not wired on this ref yet; skipped")
             continue
-        new, n = apply(p.read_text(), script)
+        new, n = apply(p.read_text(), script, once_per_job=p.name in ONCE_PER_JOB)
         if check:
             if n:
                 missing += n

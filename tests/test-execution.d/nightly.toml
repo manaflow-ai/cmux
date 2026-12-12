@@ -137,8 +137,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_light_jobs_not_xl.py"
-lane = "manual"
-reason = "Red at feat-cmux-next 2026-12-11 (runner-preflight runs on an XL label); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_nightly_light_jobs_not_xl.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_lint_fix_forward.py"
@@ -387,8 +386,7 @@ reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Checks the o
 
 [[test]]
 path = "tests/test_nightly_overlay_after_warm_checkout.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_overlay_after_warm_checkout.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_overlay_source_outside_workspace.py"
@@ -433,11 +431,6 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_nightly_published_feed_check.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_nightly_rc_dry_publishes_nothing.py"
-lane = "manual"
-reason = "Red at feat-cmux-next 2026-12-11 (rc-dry publish/sign jobs still run; ref 'nightly' != 'rc'); wire it into ci-guards.yml Validate the workflow guards no step ran once it passes. Run it: python3 tests/test_nightly_rc_dry_publishes_nothing.py"
 
 [[test]]
 path = "tests/test_nightly_release_downloads.py"
@@ -570,8 +563,4 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_nightly_workflow_size.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_verify_final_dmg_staple_modes.py"
 lane = "linux-guard"

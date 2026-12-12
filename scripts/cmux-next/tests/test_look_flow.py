@@ -202,6 +202,38 @@ class Choosing(unittest.TestCase):
         self.assertIn('out["changed"]', (NEXT / "hot-verify.py").read_text())
 
 
+class PressAndVideo(unittest.TestCase):
+    """The composer flow presses Remove by accessibility, and a flow look with no video is refused before it starts."""
+
+    def test_the_composer_flow_presses_remove_by_accessibility_not_a_pixel(self):
+        # cmux#77990's look (2026-12-11): a pixel click on the chip's 16x17 Remove button (opacity 0 until hovered)
+        # removed nothing, and "The picture is gone" still matched the button. The kit's "press": true is its AXPress.
+        flow = next(f for f in lf.load_flows() if f["name"] == "composer-attachment")
+        removes = [s for s in flow["steps"] if "click" in s and "Remove" in json.dumps(s["click"])]
+        self.assertEqual([s["click"].get("press") for s in removes], [True])
+
+    def test_the_plan_names_the_flow_the_look_will_run(self):
+        # The hot-verify client reads it to refuse a recorded flow look without --video before queueing anything.
+        self.assertEqual(hv.planned_flow(COMPOSER), "composer-attachment")
+        self.assertIsNone(hv.planned_flow(["README.md"]))
+        with unittest.mock.patch.object(lf, "load_flows", side_effect=lf.FlowError("x.json: bad")):
+            self.assertIsNone(hv.planned_flow(COMPOSER))
+
+    def test_a_flow_look_with_no_video_is_refused_before_the_copy_launches(self):
+        # cmux#77990 (2026-12-11): with --no-video the look ran every step and only then failed "flow before: no
+        # video and no GIF (--no-video)". It is refused before the side copy is touched.
+        side = unittest.mock.Mock()
+        kit = types.SimpleNamespace(validate=lambda data: data["steps"])
+        args = types.SimpleNamespace(kit="k", state=None, no_video=True)
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(hv, "load_kit", return_value=kit):
+            with self.assertRaisesRegex(hv.Usage, "--no-video"):
+                hv.look(args, Path(tmp), {"changed": COMPOSER}, side, Path(tmp), Path(tmp), {"app": {}},
+                        None, 0.0)
+        self.assertEqual(side.mock_calls, [])
+        self.assertIsNone(hv.video_refusal(None, True))
+        self.assertIsNone(hv.video_refusal({"name": "f"}, False))
+
+
 class FlowPass(unittest.TestCase):
     """flow_pass with a fake kit runner: clips, GIF, shots and failures land where the receipt says."""
 

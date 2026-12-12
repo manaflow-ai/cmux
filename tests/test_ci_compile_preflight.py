@@ -517,7 +517,7 @@ class SharedWebArtifact(unittest.TestCase):
         import yaml
         steps = yaml.safe_load(CALLEE.read_text())["jobs"]["web"]["steps"]
         stage_at, stage = next((i, step) for i, step in enumerate(steps)
-                               if step.get("name") == "Stage ci-stable scripts/ci outside checkout for live-base reset")
+                               if step.get("name") == "Stage the ci-stable overlay outside the checkout for the live-base reset")
         merge_at, merge = next((i, step) for i, step in enumerate(steps)
                                if step.get("name") == "Merge the head onto the live base")
         lay_at, lay = next((i, step) for i, step in enumerate(steps)

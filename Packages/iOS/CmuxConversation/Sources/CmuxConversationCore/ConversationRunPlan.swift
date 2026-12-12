@@ -53,11 +53,16 @@ public struct ConversationRunPlan: Sendable, Equatable {
         public var arrival: Arrival?
         /// The next row continues this block, so the line runs on below.
         public var continuesBelow: Bool
+        /// A reply of mine whose block goes on to a reply of theirs: the line
+        /// loops once beside this bubble before it stops above theirs
+        /// (simulator Messages, iOS 27.2).
+        public var loopsBelow: Bool
 
-        public init(showsQuote: Bool, arrival: Arrival?, continuesBelow: Bool) {
+        public init(showsQuote: Bool, arrival: Arrival?, continuesBelow: Bool, loopsBelow: Bool = false) {
             self.showsQuote = showsQuote
             self.arrival = arrival
             self.continuesBelow = continuesBelow
+            self.loopsBelow = loopsBelow
         }
     }
 
@@ -179,7 +184,9 @@ public struct ConversationRunPlan: Sendable, Equatable {
             if link == .quoted || link == .continued {
                 let nextLink = nextThread.link
                 let arrival: ReplyThread.Arrival? = link == .quoted ? nil : (messages[index - 1].senderID == meID ? .line : .belowLeading)
-                replyThread = ReplyThread(showsQuote: link == .quoted, arrival: arrival, continuesBelow: nextLink == .continued)
+                let continues = nextLink == .continued
+                let loops = continues && message.senderID == meID && messages[index + 1].senderID != meID
+                replyThread = ReplyThread(showsQuote: link == .quoted, arrival: arrival, continuesBelow: continues, loopsBelow: loops)
             }
             // A status row under a bubble ends its visual run (Messages keeps
             // the tail there until the status moves to a newer message).

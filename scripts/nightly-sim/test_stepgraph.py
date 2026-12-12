@@ -67,24 +67,32 @@ class Invariants(unittest.TestCase):
         self.assertNotIn("resume-unsafe", rules(job(start, ("b", "true"), guarded)))
 
 
-class RcDmgDownloadBudget(unittest.TestCase):
+class RcArtifactDownloadBudget(unittest.TestCase):
     def test_rc_range_budget_fits_step_and_job_deadlines(self) -> None:
         workflow = yaml.safe_load((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())
-        job = workflow["jobs"]["verify-final-dmg-nightly"]
-        step = next(s for s in job["steps"] if s.get("id") == "fetch-final-dmg")
-        # cmux-infra#5407 scales the default budget up to 900 seconds.
-        for track in ("rc", "nightly-next", "classic"):
-            for variant in ("arm64", "x86_64", "universal"):
-                with self.subTest(track=track, variant=variant):
-                    ctx = {"needs": {"decide": {"outputs": {"track": track}}}, "matrix": {"variant": variant}}
-                    ev = expr.Evaluator(ctx, {})
-                    job_minutes = int(expr.render(job["timeout-minutes"], ev))
-                    step_minutes = int(expr.render(step["timeout-minutes"], ev))
-                    if track == "rc":
-                        self.assertGreaterEqual(step_minutes, 18)
-                        self.assertGreaterEqual(job_minutes - step_minutes, 25)
-                    else:
-                        self.assertEqual((job_minutes, step_minutes), (30, 5))
+        handoffs = (
+            ("verify-signed-nightly", "fetch-signed-app", 40),
+            ("verify-final-dmg-nightly", "fetch-final-dmg", 30),
+        )
+        for job_id, step_id, normal_job_minutes in handoffs:
+            job = workflow["jobs"][job_id]
+            step = next(s for s in job["steps"] if s.get("id") == step_id)
+            self.assertIn("args.push('--budget', process.env.FETCH_BUDGET)", step["with"]["script"])
+            for track in ("rc", "nightly-next", "classic"):
+                for variant in ("arm64", "x86_64", "universal"):
+                    with self.subTest(job=job_id, track=track, variant=variant):
+                        ctx = {"needs": {"decide": {"outputs": {"track": track}}}, "matrix": {"variant": variant}}
+                        ev = expr.Evaluator(ctx, {})
+                        job_minutes = int(expr.render(job["timeout-minutes"], ev))
+                        step_minutes = int(expr.render(step["timeout-minutes"], ev))
+                        budget = expr.render(step["env"]["FETCH_BUDGET"], ev)
+                        if track == "rc":
+                            self.assertEqual(budget, "900")
+                            self.assertGreaterEqual(step_minutes * 60 - int(budget), 180)
+                            self.assertGreaterEqual(job_minutes - step_minutes, 25)
+                        else:
+                            self.assertEqual(budget, "")
+                            self.assertEqual((job_minutes, step_minutes), (normal_job_minutes, 5))
 
 
 class RcPreparationRecovery(unittest.TestCase):
@@ -129,6 +137,53 @@ class RcPreparationRecovery(unittest.TestCase):
                 ev = expr.Evaluator(ctx, {"cancelled": lambda: cancelled})
                 self.assertEqual(expr.truthy(ev.eval(fallback["if"])), expected_retry)
                 self.assertEqual(expr.truthy(ev.eval(signer["if"])), expected_signer)
+
+
+class RcInputsLocalSource(unittest.TestCase):
+    def test_exact_local_rc_input_source_avoids_pack_transfer(self) -> None:
+        workflow = yaml.safe_load((HERE.parents[1] / ".github/workflows/nightly.yml").read_text())
+        steps = workflow["jobs"]["build-nightly-inputs"]["steps"]
+        by_id = {s["id"]: s for s in steps if "id" in s}
+        names = [s.get("name") for s in steps]
+        self.assertLess(names.index("Check out RC inputs from the host's git mirror"),
+                        names.index("Confirm the exact RC input source"))
+        self.assertLess(names.index("Confirm the exact RC input source"),
+                        names.index("Download the build source"))
+        self.assertIn("Drop the mirror-borrowing git store", names)
+        self.assertEqual(by_id["inputs-source-mirror"]["with"]["ref"],
+                         "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}")
+        verify = next(s for s in steps if s.get("name") == "Confirm the exact RC input source")
+        self.assertIn("rev-parse --verify HEAD", verify["run"])
+        self.assertIn('[ "$actual" = "$EXPECTED_SHA" ]', verify["run"])
+        self.assertIn('"$GITHUB_ENV"', verify["run"])
+        self.assertIn("CMUX_RC_INPUTS_EXACT=1", verify["run"])
+        self.assertEqual(workflow["jobs"]["build-nightly-inputs"]["env"]["CMUX_RC_INPUTS_EXACT"], "")
+        self.assertEqual([name for name, job in workflow["jobs"].items()
+                          if "CMUX_RC_INPUTS_EXACT" in job.get("env", {})],
+                         ["build-nightly-inputs"])
+        sha = "a" * 40
+        for job, local_sha, pack, unpacked, expected_download, expected_checkout in (
+            ("build-nightly-inputs", sha, "source-a", "", False, False),
+            ("build-nightly-inputs", "", "source-a", "", True, True),
+            ("build-nightly-inputs", "b" * 40, "source-a", "", True, True),
+            ("build-nightly-inputs", "", "source-a", "true", True, False),
+            ("build-nightly-inputs", "", "", "", False, True),
+            ("verify-signed-nightly", sha, "source-a", "", True, True),
+        ):
+            with self.subTest(job=job, local_sha=local_sha, pack=pack, unpacked=unpacked):
+                ctx = {
+                    "github": {"job": job},
+                    "needs": {"resolve-nightly-cmux-tui-client": {"outputs": {
+                        "build_sha": sha, "source_artifact": pack,
+                    }}},
+                    "env": {"CMUX_RC_INPUTS_EXACT": "1" if local_sha == sha else ""},
+                    "steps": {"nightly-source": {"outputs": {"ok": unpacked}}},
+                }
+                ev = expr.Evaluator(ctx, {})
+                self.assertEqual(expr.check_condition(by_id["nightly-source-get-first"]["if"], ev),
+                                 expected_download)
+                self.assertEqual(expr.check_condition(by_id["checkout-build-ref"]["if"], ev),
+                                 expected_checkout)
 
 
 if __name__ == "__main__":
