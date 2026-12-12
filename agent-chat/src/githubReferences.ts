@@ -1,3 +1,5 @@
+import { commitContext } from "./commitContext";
+
 // Bare GitHub references in the chat transcript.
 //
 // Agents write `#847`, `owner/repo#847`, `GH-1234` and abbreviated commit SHAs
@@ -8,7 +10,8 @@
 // The rules mirror TerminalGitHubReferenceDetector in CmuxTerminalCore,
 // including the parts that refuse: a bare number needs a known repository, a
 // hex run needs both a digit and a letter, and checksum lengths are not
-// commits. A false positive here is worse than a missed link, because it sends
+// commits. In prose a hex run also needs commit context (commitContext.ts):
+// agents name helpers and tasks by short hex ids, and those are not commits. A false positive here is worse than a missed link, because it sends
 // a reader to a page that has nothing to do with what they clicked.
 
 /// Characters stripped from the front of a token before matching.
@@ -171,10 +174,17 @@ export function referenceNodes(value: string, repositorySlug: string | null, hol
   let pending = "";
   let linked = false;
 
+  let offset = 0;
   for (let index = 0; index < parts.length; index += 1) {
     const part = parts[index];
+    const partStart = offset;
+    offset += part.length;
     const held = holdFinalToken && index === lastTokenIndex;
-    const reference = part.trim() && !held ? referenceInToken(part, repositorySlug) : null;
+    let reference = part.trim() && !held ? referenceInToken(part, repositorySlug) : null;
+    if (reference?.kind === "commit") {
+      const start = partStart + reference.leading.length;
+      if (!commitContext(value, start, start + reference.core.length)) reference = null;
+    }
     if (!reference) {
       pending += part;
       continue;
@@ -200,11 +210,11 @@ function lastNonEmptyIndex(parts: string[]): number {
 
 /// The reference a whitespace-delimited token names, with the punctuation that
 /// wrapped it kept aside so it stays outside the link.
-function referenceInToken(token: string, repositorySlug: string | null): { leading: string; core: string; trailing: string; url: string } | null {
+function referenceInToken(token: string, repositorySlug: string | null): { leading: string; core: string; trailing: string; url: string; kind: GitHubReference["kind"] } | null {
   const { leading, core, trailing } = splitWrappingPunctuation(token);
   if (!core) return null;
   const reference = gitHubReference(core, repositorySlug);
-  return reference ? { leading, core, trailing, url: reference.url } : null;
+  return reference ? { leading, core, trailing, url: reference.url, kind: reference.kind } : null;
 }
 /// Builds an issue or pull request reference.
 function issue(slug: string, number: number, rawToken: string): GitHubReference {
