@@ -77,6 +77,9 @@ where
     loop {
         let error = match tokio::time::timeout_at(deadline, dial()).await {
             Ok(Ok(client)) => return Ok(client),
+            // A full disk is not a restart's gap: every dial until the deadline fails the same
+            // way (RFD 0124 round 4: a wake waited the whole 20 s budget, then failed). R6.
+            Ok(Err(e)) if crate::recovery::is_out_of_space(&e) => return Err(e),
             Ok(Err(e)) => e,
             Err(_) => anyhow!("no daemon answered by the deadline"),
         };
@@ -1774,4 +1777,45 @@ fn an_agent_error_keeps_the_daemons_typed_kind_and_recovery() {
     // An untyped failure stays as it was.
     let plain: anyhow::Error = anyhow!("agent said no");
     assert!(agent_error(&plain, "s-1", true).data.is_none());
+}
+
+#[cfg(test)]
+mod redial_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_full_disk_ends_the_redial_at_once() {
+        let started = tokio::time::Instant::now();
+        let deadline = started + Duration::from_secs(20);
+        let tries = std::sync::atomic::AtomicUsize::new(0);
+        let result = until_daemon_answers(deadline, || {
+            tries.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            async {
+                Err::<Arc<Client>, _>(anyhow::Error::from(std::io::Error::from_raw_os_error(
+                    libc::ENOSPC,
+                )))
+            }
+        })
+        .await;
+        assert!(result.is_err_and(|e| crate::recovery::is_out_of_space(&e)));
+        assert_eq!(tries.load(std::sync::atomic::Ordering::Relaxed), 1);
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[tokio::test]
+    async fn a_missing_listener_is_still_dialed_again() {
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(300);
+        let tries = std::sync::atomic::AtomicUsize::new(0);
+        let result = until_daemon_answers(deadline, || {
+            tries.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            async {
+                Err::<Arc<Client>, _>(anyhow::Error::from(std::io::Error::from(
+                    std::io::ErrorKind::NotFound,
+                )))
+            }
+        })
+        .await;
+        assert!(result.is_err());
+        assert!(tries.load(std::sync::atomic::Ordering::Relaxed) > 1);
+    }
 }
