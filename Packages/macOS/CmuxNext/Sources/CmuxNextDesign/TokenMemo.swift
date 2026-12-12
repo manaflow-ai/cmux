@@ -89,6 +89,14 @@ nonisolated private final class TokenMemoSignal: Observable, Sendable {
 final class TokenMemos {
     let tabStripHeight = TokenMemo<CGFloat>(), tabHeight = TokenMemo<CGFloat>(), chromeRowHeight = TokenMemo<CGFloat>()
     let paneChrome = TokenMemo<PaneChromeMetrics>(), cornerFlush = TokenMemo<CornerFlush>(), sidebarRow = TokenMemo<SidebarRowTokens>()
+    /// `DesignSettings`' effective getters and `Borders.current` (`tokens.settings_*`), one memo per getter so each
+    /// tracks only the settings it reads.
+    let interfaceScaleEnabled = TokenMemo<Bool>(), pageMetrics = TokenMemo<[CGFloat?]>(), showsHoverCards = TokenMemo<Bool>()
+    let showsHoverFills = TokenMemo<Bool>(), effectiveTerminalFontFamily = TokenMemo<String?>(), borders = TokenMemo<Borders>()
+    let effectiveTitleAreaTone = TokenMemo<TitleAreaTone>(), effectiveFocusIndicator = TokenMemo<FocusIndicator>()
+    let effectiveInactiveTabStyle = TokenMemo<InactiveTabStyle>()
+    /// `MetricTunable.value` and `explicitValue` (`tokens.settings_metric_value`), by metric name.
+    var metrics: [String: TokenMemo<MetricTunableReply>] = [:]
     /// cmux-design-core replies for theme-input ops (`tokens.omnibar_ink_*`): one op per distinct theme and window.
     nonisolated let designCore = DesignCore.Cache()
     /// Replies of the design-core ops these tokens read (`tokens.corner_flush_*`), one per distinct settings-derived request.

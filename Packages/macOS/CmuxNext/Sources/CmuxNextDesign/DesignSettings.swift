@@ -76,14 +76,19 @@ public final class DesignSettings {
     /// shows but is not saved, since the file would put it back.
     public var densityFromThemeFile = false
     /// Every density the user can pick: the built-ins, densest first, then the custom ones.
-    public var availableDensities: [DensityTokens] { DensityPreset.allCases.map(\.tokens) + customDensities }
+    public var availableDensities: [DensityTokens] {
+        DesignCore.value("tokens.settings_available_densities", ["customDensities": customDensities], else: customDensities)
+    }
     /// The density with `id` among `availableDensities`.
-    public func density(id: String) -> DensityTokens? { availableDensities.first { $0.id == id } }
+    public func density(id: String) -> DensityTokens? {
+        DesignCore.value("tokens.settings_density_by_id", DensityByID(id: id, customDensities: customDensities),
+                         as: DensityTokens?.self, else: nil)
+    }
     /// The two-way family of the active density (`DensityTokens.family`). Setting it picks that
     /// built-in (Compact or Comfortable).
     public var density: Density {
-        get { densityTokens.family }
-        set { densityTokens = newValue == .compact ? .compact : DensityPreset.comfortable.tokens }
+        get { DesignCore.value("tokens.settings_density_family", ["tokens": densityTokens], else: densityTokens.family) }
+        set { densityTokens = DesignCore.value("tokens.settings_density_for_family", ["family": newValue], else: densityTokens) }
     }
     /// `app.uiScale`, the content/page scale. Chrome uses `interfaceScale`.
     /// Terminal content deliberately remains owned by Ghostty's font size.
@@ -95,7 +100,11 @@ public final class DesignSettings {
     public var interfaceScale: CGFloat = 1
     /// Whether `interfaceScale` applies: the Debug Settings toggle `chrome.interfaceSize`, off by
     /// default (and always off in Release, where the tunable store is inert).
-    public var interfaceScaleEnabled: Bool { ChromeTunables.interfaceSize.override ?? false }
+    public var interfaceScaleEnabled: Bool {
+        derived(tokenMemos.interfaceScaleEnabled, \.interfaceScaleEnabled, else: false) {
+            SettingsLiveState(interfaceSizeOverride: ChromeTunables.interfaceSize.override)
+        }
+    }
     /// Sets the chrome multiplier and the effective page zoom used by web column sizing. The latter
     /// is passed explicitly by page hosts so Agent Chat Zoom is included without making generic pages
     /// depend on the agent setting; a change event lets chat row measurement follow CSS immediately.
@@ -114,7 +123,9 @@ public final class DesignSettings {
     /// New Tab scales its Default page values together with one zoom.
     /// The `appearance.metrics.*` values the page script carries (a look's composer padding and height): read in a page
     /// host's observation, a look applied or removed re-sends the script, live.
-    public var pageMetrics: [CGFloat?] { [overrides[.composerPadding], overrides[.composerMinHeight]] }
+    public var pageMetrics: [CGFloat?] {
+        derived(tokenMemos.pageMetrics, \.pageMetrics, else: [nil, nil]) { SettingsLiveState(overrides: overrideValues) }
+    }
     private var composerScript: String {
         let tokens = Metrics.tokens.tokens
         let values: [(String, String?)] = [
@@ -142,19 +153,13 @@ public final class DesignSettings {
     /// `Motion.speedDidChange` and tells `motionChanges`, for hosts outside Observation (a video
     /// wallpaper's player).
     public var animationSpeed: MotionSpeed = .fast {
-        didSet {
-            guard animationSpeed != oldValue else { return }
-            motionChanges.post(.speed)
-        }
+        didSet { changed("animationSpeed", oldValue, animationSpeed) }
     }
     /// `ui.animations.enabled`, the master motion switch: false makes every
     /// animation in the app instant, whatever the category switches say
     /// (``MotionGate``). Posts `Motion.speedDidChange` like the speed.
     public var animationsEnabled = true {
-        didSet {
-            guard animationsEnabled != oldValue else { return }
-            motionChanges.post(.speed)
-        }
+        didSet { changed("animationsEnabled", oldValue, animationsEnabled) }
     }
     /// `ui.haptics.dragReorder`: whether dragging to rearrange tabs in the vertical left sidebar
     /// plays a trackpad tick (`DragReorderHaptics`). On by default.
@@ -162,10 +167,7 @@ public final class DesignSettings {
     /// The categories whose `ui.animations.<category>` is false: their
     /// animations are instant (``MotionCategory``). Posts `Motion.speedDidChange`.
     public var disabledAnimationCategories: Set<MotionCategory> = [] {
-        didSet {
-            guard disabledAnimationCategories != oldValue else { return }
-            motionChanges.post(.speed)
-        }
+        didSet { changed("disabledAnimationCategories", oldValue, disabledAnimationCategories) }
     }
     /// `appearance.colorTransition.*`: how theme and color changes animate (``ColorTransition``;
     /// read it resolved through `ColorTransition.current`). Web pages take a new value with their
@@ -175,10 +177,7 @@ public final class DesignSettings {
     /// not key (``WindowMaterialView``); 0, the default, keeps its look. Posts
     /// `WindowMaterialView.inactiveDimDidChange`.
     public var inactiveWindowDim = 0.0 {
-        didSet {
-            guard inactiveWindowDim != oldValue else { return }
-            NotificationCenter.default.post(name: WindowMaterialView.inactiveDimDidChange, object: nil)
-        }
+        didSet { changed("inactiveWindowDim", oldValue, inactiveWindowDim) }
     }
     /// `appearance.agentGlow`: the backdrop answers the agents (``BackdropAgentGlow``). Off by
     /// default: it changes the default look. The App's ``agentGlow`` reader starts and stops with it.
@@ -193,20 +192,13 @@ public final class DesignSettings {
     /// desktop picture's hue (``WallpaperTint``), as macOS tints its own windows. Off until the
     /// setting reaches it (``SettingsApplier``).
     public var wallpaperTint = false {
-        didSet {
-            guard wallpaperTint != oldValue else { return }
-            BackdropImageStore.shared.desktop.tintEnabled = wallpaperTint
-        }
+        didSet { changed("wallpaperTint", oldValue, wallpaperTint) }
     }
     /// `appearance.wallpaperLighting`: treats the desktop wallpaper as a light source (glass edges
     /// facing its brightest part catch its color, the composer glows with it, the glass leans toward
     /// its hue). Off by default and until the setting reaches it (``SettingsApplier``).
     public var wallpaperLighting = false {
-        didSet {
-            guard wallpaperLighting != oldValue else { return }
-            BackdropImageStore.shared.light.enabled = wallpaperLighting
-            BackdropImageStore.shared.desktop.lightingEnabled = wallpaperLighting
-        }
+        didSet { changed("wallpaperLighting", oldValue, wallpaperLighting) }
     }
     /// `appearance.liveWallpaperFrameRate`: the most frames per second a live wallpaper draws (15, 30 or
     /// 60; ``BackdropLiveView``). A running wallpaper reads it on its next frame; a held one when it runs again.
@@ -216,7 +208,7 @@ public final class DesignSettings {
     /// (``SettingsApplier``); off, no glyph draws and no request goes out. A change repaints, so open
     /// agent pages get it with the theme (`AgentPaneTheme`) and the sidebar rows redraw (`SidebarTunablesWatch`).
     public var agentSignature = false {
-        didSet { if agentSignature != oldValue { ThemeScope.app.store.repaintAll() } }
+        didSet { changed("agentSignature", oldValue, agentSignature) }
     }
     /// `appearance.backgroundPlacement`: where each picture lies, by picture id; a picture with no
     /// entry is centered and fills (today's look). Every window and pane backdrop observes it
@@ -249,11 +241,8 @@ public final class DesignSettings {
     public var homeBubbleColors: [String: String] = [:]
     /// Per-metric overrides in points, clamped by `setOverride`.
     public private(set) var overrides: [MetricKey: CGFloat] = [:] {
-        didSet {
-            // A look's active fill and header divider are paint: a change repaints, as the tab shape does.
-            let painted: [MetricKey] = [.toolbarButtonActiveFill, .headerDivider]
-            if painted.contains(where: { overrides[$0] != oldValue[$0] }) { ThemeScope.app.store.repaintAll() }
-        }
+        // A look's active fill and header divider are paint: a change repaints, as the tab shape does.
+        didSet { changed("overrides", Self.wire(oldValue), overrideValues) }
     }
     /// Pane padding, corner radius and border from cmux.json `layout.*`,
     /// clamped by `setPaneChrome`.
@@ -274,11 +263,8 @@ public final class DesignSettings {
     public var stripScrollbar: StripScrollbarMode = .system
     /// `sidebar.*`: section look and pinned band caps.
     public var sidebarSections = SidebarSectionsPreferences.defaults {
-        didSet {
-            // The Wallpaper and Pictorial group palettes need the desktop picture (`DesktopWallpaperWatch.samplesForGroups`).
-            let follows = sidebarSections.groupPalette.followsWallpaper
-            if follows != oldValue.groupPalette.followsWallpaper { BackdropImageStore.shared.desktop.samplesForGroups = follows }
-        }
+        // The Wallpaper and Pictorial group palettes need the desktop picture (`DesktopWallpaperWatch.samplesForGroups`).
+        didSet { changed("sidebarSections", Self.wire(oldValue), Self.wire(sidebarSections)) }
     }
     /// `experiments.agentBadges` and `experiments.agentBadgesBeam` (Settings > Advanced > Experiments): count pills on
     /// tabs, a status pill (and, `beam`, a running edge light) on sidebar rows; off is the shipped tabs and rows.
@@ -291,10 +277,7 @@ public final class DesignSettings {
     public var groupWallpaperTint: WallpaperTint?
     /// `sidebar.hoverCards.enabled`: off, no hover card opens (rows, tabs, custom cards); a change posts `hoverCardsDidChange`.
     public var hoverCardsEnabled = true {
-        didSet {
-            guard hoverCardsEnabled != oldValue else { return }
-            NotificationCenter.default.post(name: Self.hoverCardsDidChange, object: nil)
-        }
+        didSet { changed("hoverCardsEnabled", oldValue, hoverCardsEnabled) }
     }
     /// `developerTools.appPages`: cmux's own pages offer Inspect Element and developer tools (on by default; browser tabs
     /// keep theirs). `developerTools.pointAtElement`: menus offer Point at Element…, off by default (Leo 2026-12-10).
@@ -304,18 +287,18 @@ public final class DesignSettings {
     /// with `still` no animation at all. A change posts the motion, Reduce Motion and hover-card
     /// notifications, so cached motion values re-read and a shown card goes at once.
     public var calmMode: CalmMode = .off {
-        didSet {
-            guard calmMode != oldValue else { return }
-            motionChanges.post(.speed)
-            motionChanges.post(.reduceMotion)
-            NotificationCenter.default.post(name: Self.hoverCardsDidChange, object: nil)
-            ThemeScope.app.store.repaintAll()
-        }
+        didSet { changed("calmMode", oldValue, calmMode) }
     }
     /// Hover cards open on hover: `sidebar.hoverCards.enabled` and not calm mode.
-    public var showsHoverCards: Bool { hoverCardsEnabled && calmMode.showsHoverEffects }
+    public var showsHoverCards: Bool {
+        derived(tokenMemos.showsHoverCards, \.showsHoverCards, else: hoverCardsEnabled) {
+            SettingsLiveState(hoverCardsEnabled: hoverCardsEnabled, calmMode: calmMode)
+        }
+    }
     /// The pointer paints a hover fill on tabs, sidebar rows and chrome buttons (off in calm mode).
-    public var showsHoverFills: Bool { calmMode.showsHoverEffects }
+    public var showsHoverFills: Bool {
+        derived(tokenMemos.showsHoverFills, \.showsHoverFills, else: true) { SettingsLiveState(calmMode: calmMode) }
+    }
     /// `sidebar.hoverCards.delay`: pointer rest before any hover card opens (rows, rail, tabs, the
     /// Update Ready card, Home link chips). Defaults to `HoverCardTiming.showDelay`, Chrome's 1300 ms.
     public var hoverCardDelay: Duration = HoverCardTiming.showDelay
@@ -374,34 +357,33 @@ public final class DesignSettings {
     /// draws in it. Nil (no override) uses the system monospaced font there;
     /// pages use `effectiveTerminalFontFamily`, which also reads the Ghostty config.
     public var terminalFontFamily: String? {
-        didSet { repaintIfTerminalFaceChanged(from: oldValue ?? terminalConfigFontFamily) }
+        didSet { changed("terminalFontFamily", oldValue, terminalFontFamily, state: ["terminalConfigFontFamily": terminalConfigFontFamily]) }
     }
     /// The Ghostty config files' own `font-family` (`GhosttyConfigFontFamily`), the terminal's
     /// face when cmux.json sets none.
     public var terminalConfigFontFamily: String? {
-        didSet { repaintIfTerminalFaceChanged(from: terminalFontFamily ?? oldValue) }
+        didSet { changed("terminalConfigFontFamily", oldValue, terminalConfigFontFamily, state: ["terminalFontFamily": terminalFontFamily]) }
     }
     /// The full Ghostty `font-family` fallback chain, in config precedence order.
     public var terminalConfigFontFamilies: [String] = [] {
-        didSet { if terminalConfigFontFamilies != oldValue { ThemeScope.app.store.repaintAll() } }
+        didSet { changed("terminalConfigFontFamilies", oldValue, terminalConfigFontFamilies) }
     }
     /// The active theme file's `slots` (slot id to variant id), as the daemon resolved them
     /// (`theme.slots.resolve`). Pages get them with the theme as is (``WebTheme/slots``).
     public var themeSlots: [String: String] = [:] {
-        didSet { if themeSlots != oldValue { ThemeScope.app.store.repaintAll() } }
+        didSet { changed("themeSlots", oldValue, themeSlots) }
     }
     /// The family the terminal draws in: cmux.json's, else the Ghostty config's; nil when
     /// neither names one (Ghostty's built-in face). Pages that show code follow it (`WebTheme`).
-    public var effectiveTerminalFontFamily: String? { terminalFontFamily ?? terminalConfigFontFamily }
+    public var effectiveTerminalFontFamily: String? {
+        derived(tokenMemos.effectiveTerminalFontFamily, \.effectiveTerminalFontFamily, else: terminalFontFamily) {
+            SettingsLiveState(terminalFontFamily: terminalFontFamily, terminalConfigFontFamily: terminalConfigFontFamily)
+        }
+    }
     /// The size in points the terminals draw at (the loaded config's `font-size`, `terminal.fontSize`
     /// over the Ghostty config's), as last loaded (`GhosttyConfigFontFamily.recordLoad`); nil before.
     /// The iPhone gets it (`ThemePhone`); nothing here repaints on it.
     public var terminalFontSize: Double?
-    /// Pages that show code draw in the terminal's face (`WebTheme.Terminal`): a change of it
-    /// repaints, so every page resends its theme.
-    private func repaintIfTerminalFaceChanged(from before: String?) {
-        if effectiveTerminalFontFamily != before { ThemeScope.app.store.repaintAll() }
-    }
     /// `status.*`: inferred command busy and run notifications.
     public var statusBehavior = StatusBehaviorSettings()
     /// `appearance.borders`: default, or none (no border, hairline or
@@ -428,14 +410,8 @@ public final class DesignSettings {
     /// a name to its experiment's arm); native code reads ``experiment(_:)``. A change repaints, so
     /// every page gets its theme, and with it the switches, again.
     public var experiments: [String: Bool] = [:] {
-        didSet {
-            guard experiments != oldValue else { return }
-            // cmux Remote's prompts read the theme the app leaves for them only while Themed Floating Prompts is on.
-            if experiments["themedPrompts"] != oldValue["themedPrompts"] {
-                PromptThemeFile.publish(ThemeScope.app.store.tokens, enabled: themedPrompts)
-            }
-            ThemeScope.app.store.repaintAll()
-        }
+        // cmux Remote's prompts read the theme the app leaves for them only while Themed Floating Prompts is on.
+        didSet { changed("experiments", oldValue, experiments) }
     }
 
     /// Whether the `experiments.<name>` switch is on (`DesignSettings.shared.experiment("menuStyleV2")`).
@@ -444,7 +420,12 @@ public final class DesignSettings {
     /// hold, 2026-11-24): prompts that float over every app draw the ``SurfaceRole/prompt`` look
     /// (``CmuxDialogView/overApps``), and cmux Remote's wear the app's theme (``PromptThemeFile``). Off keeps the
     /// system-glass prompts as they were. A test turns it on for its own task only (``themedPromptsOverride``).
-    public var themedPrompts: Bool { Self.themedPromptsOverride ?? experiment("themedPrompts") }
+    public var themedPrompts: Bool {
+        // Not kept in a memo: the override is task-local, so each task asks with its own.
+        DesignCore.value("tokens.settings_derived",
+                         SettingsLiveState(experiments: experiments, themedPromptsOverride: Self.themedPromptsOverride),
+                         as: SettingsDerived?.self, else: nil)?.themedPrompts ?? false
+    }
     /// A test's answer for ``themedPrompts`` in its own task, so tests in parallel never see each other's switch.
     @TaskLocal public static var themedPromptsOverride: Bool?
     /// `appearance.sidebarSurface`: the sidebar on the main pane's surface,
@@ -464,12 +445,12 @@ public final class DesignSettings {
     /// selected folder tab takes the selection fill where the softer shade no longer sets it apart
     /// (``Palette/folderTabFill``).
     public var titleAreaContrast: CGFloat = 1 {
-        didSet { if titleAreaContrast != oldValue { ThemeScope.app.store.repaintAll() } }
+        didSet { changed("titleAreaContrast", oldValue, titleAreaContrast) }
     }
     /// `appearance.titleAreaTone`: one colour (the default) or a subtle tone (``TitleAreaTone``,
     /// ``Metrics/titleAreaShadeScale``); a change repaints, as the contrast does.
     public var titleAreaTone: TitleAreaTone = .oneColor {
-        didSet { if titleAreaTone != oldValue { ThemeScope.app.store.repaintAll() } }
+        didSet { changed("titleAreaTone", oldValue, titleAreaTone) }
     }
     /// `appearance.menu.*` and `appearance.popover.*` (``MenuLook``): the menu and popover look a theme file
     /// sets; ``MenuLook/standard`` (every key unset) is today's. The App's menus read it at each open, and
@@ -479,12 +460,12 @@ public final class DesignSettings {
     /// unset, so the default (`flush`, no goo) draws only over the stock chrome (``CornerFlush/current``). A Debug
     /// Settings pick of `chrome.cornerFlush` still overrides it. A change repaints, as the tone does.
     public var cornerFlush: CornerFlush? {
-        didSet { if cornerFlush != oldValue { ThemeScope.app.store.repaintAll() } }
+        didSet { changed("cornerFlush", oldValue, cornerFlush) }
     }
     /// `appearance.tabShape`: how blocky the tabs of every tab bar and the sidebar's rows are (``TabShape``): block (the
     /// default) or rounded; a change repaints, as the tone does. The gooey look is `appearance.cornerFlush` flush-goo.
     public var tabShape: TabShape = .block {
-        didSet { if tabShape != oldValue { ThemeScope.app.store.repaintAll() } }
+        didSet { changed("tabShape", oldValue, tabShape) }
     }
     /// `appearance.homeCardStyle`: how the cards on Home and the New Tab page draw (``HomeCardStyle``). The cards are
     /// web: open pages follow through the pane's theme push, which observes this property (`AgentPaneView.observeMotion`).
@@ -493,10 +474,14 @@ public final class DesignSettings {
     /// resolves to flush-goo (``CornerFlush/current``) and the tone to Subtle Tone (``effectiveTitleAreaTone``)
     /// without writing either setting. A change repaints, as the corner does.
     public var gooeyTabs: GooeyTabs = .off {
-        didSet { if gooeyTabs != oldValue { ThemeScope.app.store.repaintAll() } }
+        didSet { changed("gooeyTabs", oldValue, gooeyTabs) }
     }
     /// The title area's tone in effect: Subtle Tone under gooey tabs (subtle or full), else `titleAreaTone`.
-    public var effectiveTitleAreaTone: TitleAreaTone { gooeyTabs.isOn ? .subtleTone : titleAreaTone }
+    public var effectiveTitleAreaTone: TitleAreaTone {
+        derived(tokenMemos.effectiveTitleAreaTone, \.effectiveTitleAreaTone, else: titleAreaTone) {
+            SettingsLiveState(titleAreaTone: titleAreaTone, gooeyTabs: gooeyTabs)
+        }
+    }
     /// `appearance.focusIndicator`: what marks the focused pane.
     public var focusIndicator: FocusIndicator = .tabs
     /// `focus.inactiveTabStyle`: how an unfocused pane's tabs draw subtler
@@ -507,9 +492,18 @@ public final class DesignSettings {
     public var unfocusedPaneDim = UnfocusedPaneDim()
 
     /// `focusIndicator` unless Debug Settings overrides it.
-    public var effectiveFocusIndicator: FocusIndicator { FocusIndicatorTunables.indicator.override ?? focusIndicator }
+    public var effectiveFocusIndicator: FocusIndicator {
+        derived(tokenMemos.effectiveFocusIndicator, \.effectiveFocusIndicator, else: focusIndicator) {
+            SettingsLiveState(focusIndicator: focusIndicator, focusIndicatorOverride: FocusIndicatorTunables.indicator.override)
+        }
+    }
     /// `inactiveTabStyle` unless Debug Settings overrides it.
-    public var effectiveInactiveTabStyle: InactiveTabStyle { FocusIndicatorTunables.inactiveTabStyle.override ?? inactiveTabStyle }
+    public var effectiveInactiveTabStyle: InactiveTabStyle {
+        derived(tokenMemos.effectiveInactiveTabStyle, \.effectiveInactiveTabStyle, else: inactiveTabStyle) {
+            SettingsLiveState(inactiveTabStyle: inactiveTabStyle,
+                      inactiveTabStyleOverride: FocusIndicatorTunables.inactiveTabStyle.override)
+        }
+    }
     /// `window.titlebar`: minimal (no titlebar strip) or standard.
     public var titlebar: TitlebarStyle = .minimal
     /// `window.titlebarButtons`.
