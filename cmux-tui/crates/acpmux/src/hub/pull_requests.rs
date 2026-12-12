@@ -27,6 +27,12 @@ static API_PULL_URL: LazyLock<Option<Regex>> = LazyLock::new(|| {
     )
     .ok()
 });
+static PULL_URL_IN_TEXT: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(
+        r"https://(?:github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+|api\.github\.com/repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pulls/[0-9]+)",
+    )
+    .ok()
+});
 
 /// The `"number": N` of a `lane-gh call land|close` call's JSON arguments. `None` only if the
 /// constant pattern failed to build, which its tests rule out.
@@ -221,7 +227,13 @@ fn is_gh_pr_create(script: &str) -> bool {
         }
     }
     let first: Vec<&str> = words.take(3).collect();
-    matches!(first[..], ["gh", "pr", "create"] | ["lane-gh", "call", "pr_create"])
+    matches!(
+        first[..],
+        ["gh", "pr", "create"]
+            | ["cmux-gh", "pr", "create"]
+            | ["lane-gh", "call", "pr_create"]
+            | ["cmux-gh", "call", "pr_create"]
+    )
 }
 
 /// A command that only passes on or keeps what it reads: `tail -3`, `head`, `tee FILE`, `cat`.
@@ -509,6 +521,39 @@ fn printed_url(output: &str) -> Option<String> {
     bare_urls(output).pop()
 }
 
+/// Pull request URLs embedded in a create command's prose result. Codex and `cmux-gh` may add
+/// status text or the session footer around the URL instead of printing it on a line by itself.
+fn embedded_urls(output: &str) -> Vec<String> {
+    let Some(pattern) = PULL_URL_IN_TEXT.as_ref() else { return vec![] };
+    let mut urls = vec![];
+    let mut previous = "";
+    for line in output.lines().map(str::trim) {
+        let rejected = line.contains("already exists") || previous.contains("already exists");
+        if !rejected {
+            for matched in pattern.find_iter(line) {
+                let next = line.as_bytes().get(matched.end()).copied();
+                if next.is_some_and(|byte| {
+                    matches!(
+                        byte,
+                        b'/' | b'.' | b'-' | b'_' | b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z'
+                    )
+                }) {
+                    continue;
+                }
+                if let Some(url) = normalize_pull_url(matched.as_str())
+                    && !urls.iter().any(|u| u == &url)
+                {
+                    urls.push(url);
+                }
+            }
+        }
+        if !line.is_empty() {
+            previous = line;
+        }
+    }
+    urls
+}
+
 /// Normalizes GitHub's API pull URL to the browser URL stored in session metadata.
 fn normalize_pull_url(value: &str) -> Option<String> {
     if PULL_URL.is_match(value) {
@@ -538,7 +583,7 @@ fn created_url(output: &str) -> Option<String> {
             }
         }
     }
-    printed_url(output)
+    printed_url(output).or_else(|| embedded_urls(output).pop())
 }
 
 /// Notes a `tool_call` or `tool_call_update` into `m`: a shell call that runs `gh pr create` is

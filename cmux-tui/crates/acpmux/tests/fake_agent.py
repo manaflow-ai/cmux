@@ -673,7 +673,7 @@ def run_hostname(rid, sid):
 
 
 def run_gh_pr_create(rid, sid):
-    """"gh-pr-create": opens two pull requests as Claude Code and codex-acp report them (the
+    """"gh-pr-create": opens three pull requests as Claude Code and codex-acp report them (the
     command only on the tool call, the URL only in its result), views a third that it did not
     open, shows the first again, greps for "gh pr create", and chains a view after a create."""
     calls = [
@@ -681,6 +681,8 @@ def run_gh_pr_create(rid, sid):
          "https://github.com/manaflow-ai/cmux/pull/7\n"),
         ("pr-2", "Run gh pr create", {"command": ["bash", "-lc", "gh pr create -B main --title x"]},
          "Creating pull request for b into main\n\nhttps://github.com/manaflow-ai/cmux-tui/pull/8"),
+        ("pr-cmux", "cmux-gh pr create", {"command": "cmux-gh pr create --fill"},
+         "Created pull request: https://github.com/manaflow-ai/cmux/pull/13\nagent-identity: https://cmux.com/deeplink/agent?id=aid-test"),
         ("view-1", "gh pr view 9", {"command": "gh pr view 9 --json url"},
          '{"url":"https://github.com/manaflow-ai/cmux/pull/9"}'),
         ("pr-3", "gh pr create --fill", {"command": "gh pr create --fill"},
