@@ -231,6 +231,10 @@ export type AgentPaneVariant = VariantBase & {
   nativeDelayMs?: Record<string, number>;
   /** The chat's `display` push (AgentPaneDisplaySetting.swift, chatDisplay.ts): `agentPane.display.*` keys and app keys, e.g. `{ "sidebar.minimal": true }`. */
   display?: Record<string, unknown>;
+  /** The app's `editedFiles` push (`agentPane.editedFiles.*`, turnChanges/settings.ts), set before the
+   *  pane mounts, as the app sends it at start: `{ show: "never" }` draws an edit's plain tool row with
+   *  no edited-files card. Absent: the default (the card shows). */
+  editedFiles?: Record<string, unknown>;
   /** Claude workflows (default on; false as the `workflowLabs` push sends): transcript card and Session Info panel. */
   workflowLabs?: boolean;
   /** `<html data-*>` attributes set at document start for Debug Settings (AgentPaneTunables `documentAttributes`), by name without `data-`: `{ "needs-you": "off" }`. */
