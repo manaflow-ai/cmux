@@ -940,8 +940,28 @@ impl Hub {
         }
         // A fork keeps the name its chat showed, which no first prompt or harness title replaces (`titles.rs`).
         let (title, title_source) = super::titles::fork_title(&parent_meta);
+        let title = if target.is_none() && own_model.is_none() {
+            self.distinct_fork_title(title)
+        } else {
+            title
+        };
         // Its parent's namespace while it works in the same folder (`session_manifest.rs`).
         let fork_manifest = crate::session_manifest::for_fork(parent_meta.manifest.as_ref(), &cwd);
+        // Its parent still runs helpers and background tasks that the copied conversation shows:
+        // the fork is told they stay with the parent (`fork_helpers.rs`).
+        let helpers_part = if parent_meta.remote_origin || subagent {
+            None
+        } else {
+            self.fork_helpers_part(&session, &parent_meta.name, &name, running.is_some())
+        };
+        let delivered_before = !fresh && !moved && parent_meta.cmux_context_delivered;
+        let cmux_context = match helpers_part {
+            Some(part) => Some(fork_helpers::with_part(cmux_context, delivered_before, part)),
+            None => cmux_context,
+        };
+        let helpers_noted = cmux_context
+            .as_ref()
+            .is_some_and(|parts| parts.iter().any(|p| p.source == fork_helpers::SOURCE));
         let mut meta = SessionMeta {
             schema: META_SCHEMA.into(),
             id: id.clone(),
@@ -1053,7 +1073,7 @@ impl Hub {
             cmux_preset_prompt: parent_meta.cmux_preset_prompt.clone(),
             // Fresh reconstruction copies visible history only; hidden guidance must
             // reach the new harness again. Native transcript forks already retain it.
-            cmux_context_delivered: !fresh && !moved && parent_meta.cmux_context_delivered,
+            cmux_context_delivered: delivered_before && !helpers_noted,
             // Rules the parent's transcript carries, which a native fork keeps when its cut is
             // after the turn that carried them; from its own start on, so its own forks keep
             // them at any cut.

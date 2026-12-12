@@ -359,3 +359,27 @@ fn an_untagged_heading_or_a_mere_mention_still_titles() {
     );
     assert_eq!(prompt_gist("## Ship it [wip]\n\nnow").line, "## Ship it [wip]");
 }
+
+#[test]
+fn a_plain_fork_shows_a_name_no_open_chat_shows() {
+    let t = |s: &str| Some(s.to_owned());
+    let taken = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(distinct_fork_title(t("Dictator"), &taken(&["Dictator"])), t("Dictator (fork)"));
+    assert_eq!(
+        distinct_fork_title(t("Dictator"), &taken(&["Dictator", "Dictator (fork)"])),
+        t("Dictator (fork 2)")
+    );
+    // A fork of a fork is not "(fork) (fork)".
+    assert_eq!(
+        distinct_fork_title(t("Dictator (fork)"), &taken(&["Dictator", "Dictator (fork)"])),
+        t("Dictator (fork 2)")
+    );
+    assert_eq!(
+        distinct_fork_title(
+            t("Dictator (fork 2)"),
+            &taken(&["Dictator (fork)", "Dictator (fork 2)"])
+        ),
+        t("Dictator (fork 3)")
+    );
+    assert_eq!(distinct_fork_title(None, &[]), None);
+}

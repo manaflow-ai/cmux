@@ -138,6 +138,7 @@ mod fork;
 mod fork_at;
 pub(crate) mod fork_before;
 pub(crate) mod fork_cancel;
+mod fork_helpers;
 mod fork_model;
 mod fork_own_process;
 mod fork_replay;
