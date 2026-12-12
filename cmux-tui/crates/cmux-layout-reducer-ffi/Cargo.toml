@@ -20,6 +20,8 @@ cmux-app-workspace-creation = { path = "../cmux-app-workspace-creation" }
 cmux-bookmarks-core = { path = "../cmux-bookmarks-core" }
 cmux-browser-rules = { path = "../cmux-browser-rules" }
 cmux-app-closed-tabs = { path = "../cmux-app-closed-tabs" }
+# The native App Store's reply reads (src/app_store_wire.rs: `app_store_*`).
+cmux-app-store-wire = { path = "../cmux-app-store-wire" }
 cmux-cloud-config = { path = "../cmux-cloud-config" }
 cmux-cloud-handlers = { path = "../cmux-cloud-handlers" }
 cmux-cloud-machine = { path = "../cmux-cloud-machine" }

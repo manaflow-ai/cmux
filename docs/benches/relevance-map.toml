@@ -3635,6 +3635,12 @@ tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-app-closed-tabs
 dependents = ["cmux-layout-reducer-ffi"]
 
 [[unit]]
+name = "rust:cmux-app-store-wire"
+paths = ["cmux-tui/crates/cmux-app-store-wire/**"]
+tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-app-store-wire", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-layout-reducer-ffi"]
+dependents = ["cmux-layout-reducer-ffi"]
+
+[[unit]]
 name = "rust:cmux-app-feed"
 paths = ["cmux-tui/crates/cmux-app-feed/**"]
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-app-feed", "cargo test --manifest-path cmux-tui/crates/cmux-app-ffi/Cargo.toml -p cmux-layout-reducer-ffi"]

@@ -5,21 +5,23 @@ public import Foundation
 // wire names; the views read the values (webviews/src/pages/apps/wire.ts is the React page's copy).
 
 /// How a listing draws its icon: a package image (`asset.get`) or one of cmux's own glyphs.
-public nonisolated enum AppStoreIconRef: Sendable, Hashable {
+public nonisolated enum AppStoreIconRef: Sendable, Hashable, Decodable {
     /// A path in the package, served by `apps.asset.get`.
     case asset(String)
     /// A symbol name the host draws with its own icon pack.
     case symbol(String)
 
-    init?(_ json: AppJSON?) {
-        if let path = json?["asset"]?.stringValue, !path.isEmpty { self = .asset(path) }
-        else if let name = json?["symbol"]?.stringValue, !name.isEmpty { self = .symbol(name) }
-        else { return nil }
+    private enum Key: String, CodingKey { case asset, symbol }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: Key.self)
+        if let path = try container.decodeIfPresent(String.self, forKey: .asset) { self = .asset(path) }
+        else { self = .symbol(try container.decode(String.self, forKey: .symbol)) }
     }
 }
 
 /// One store row (`catalog.list` `listings[]`, the head of `catalog.get`).
-public nonisolated struct AppStoreItem: Sendable, Hashable, Identifiable {
+public nonisolated struct AppStoreItem: Sendable, Hashable, Identifiable, Decodable {
     public var id: String
     public var name: String
     public var summary: String
@@ -51,28 +53,6 @@ public nonisolated struct AppStoreItem: Sendable, Hashable, Identifiable {
     /// Whether Discover shows it: a store listing with a description that the host loaded.
     public var presentable: Bool { shelf == "store" && !summary.trimmingCharacters(in: .whitespaces).isEmpty && !failed }
 
-    init?(json: AppJSON) {
-        guard let id = json["app"]?.stringValue ?? json["id"]?.stringValue, !id.isEmpty else { return nil }
-        self.id = id
-        name = json["name"]?.stringValue ?? id
-        summary = json["summary"]?.stringValue ?? json["description"]?.stringValue ?? ""
-        tagline = json["tagline"]?.stringValue.flatMap(Self.text)
-        publisher = json["publisher"]?.stringValue ?? ""
-        tier = json["tier"]?.stringValue.flatMap(AppStoreTier.init(rawValue:)) ?? .unverified
-        version = json["version"]?.stringValue ?? ""
-        icon = AppStoreIconRef(json["icon"])
-        categories = json["categories"]?.arrayValue?.compactMap(\.stringValue) ?? []
-        hideOnly = json["hide_only"]?.boolValue ?? (tier == .firstParty)
-        shelf = json["shelf"]?.stringValue ?? "store"
-        let install = json["install"]
-        installed = install?["installed"]?.boolValue ?? false
-        enabled = install?["enabled"]?.boolValue ?? installed
-        hidden = install?["hidden"]?.boolValue ?? false
-        updateVersion = AppStoreWire.updateVersion(install?["update"])
-        failed = install?["failure"]?.stringValue.flatMap(Self.text) != nil
-        repository = json["repository"]?.stringValue.flatMap(URL.init(string:))
-    }
-
     /// A non-blank string, trimmed; nil otherwise.
     static func text(_ value: String) -> String? {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -81,7 +61,7 @@ public nonisolated struct AppStoreItem: Sendable, Hashable, Identifiable {
 }
 
 /// A permission a listing asks for, in plain words.
-public nonisolated struct AppStoreScope: Sendable, Hashable, Identifiable {
+public nonisolated struct AppStoreScope: Sendable, Hashable, Identifiable, Decodable {
     public var scope: String
     public var reason: String
     /// `standard`, `sensitive` or `restricted`.
@@ -91,14 +71,14 @@ public nonisolated struct AppStoreScope: Sendable, Hashable, Identifiable {
 }
 
 /// One place the app shows up in cmux (`contributes[]`).
-public nonisolated struct AppStoreContribution: Sendable, Hashable {
+public nonisolated struct AppStoreContribution: Sendable, Hashable, Decodable {
     /// `section`, `sidebarWidget`, `statusItem`, `pane`, `newTab`, `sessionInfo` or `command`.
     public var kind: String
     public var title: String
 }
 
 /// One published version (`versions[]`).
-public nonisolated struct AppStoreVersionRow: Sendable, Hashable, Identifiable {
+public nonisolated struct AppStoreVersionRow: Sendable, Hashable, Identifiable, Decodable {
     public var version: String
     /// The git tag of a repo extension's version (`v<version>`).
     public var tag: String?
@@ -111,19 +91,19 @@ public nonisolated struct AppStoreVersionRow: Sendable, Hashable, Identifiable {
 }
 
 /// One line of What's New: a merged pull request's title as the person reads it.
-public nonisolated struct AppStoreChangeLine: Sendable, Hashable {
+public nonisolated struct AppStoreChangeLine: Sendable, Hashable, Decodable {
     public var title: String
     public var pr: Int?
 }
 
 /// `whats_new`: what the newest version changed.
-public nonisolated struct AppStoreWhatsNew: Sendable, Hashable {
+public nonisolated struct AppStoreWhatsNew: Sendable, Hashable, Decodable {
     public var version: String
     public var items: [AppStoreChangeLine]
 }
 
 /// `catalog.get`: a listing plus what its page shows.
-public nonisolated struct AppStoreDetail: Sendable, Hashable, Identifiable {
+public nonisolated struct AppStoreDetail: Sendable, Hashable, Identifiable, Decodable {
     public var item: AppStoreItem
     public var scopes: [AppStoreScope]
     /// Package paths; each loads through `asset.get`.
@@ -135,44 +115,11 @@ public nonisolated struct AppStoreDetail: Sendable, Hashable, Identifiable {
     /// Machine kinds a deployed app's server runs on.
     public var deployTargets: [String]
     public var id: String { item.id }
-
-    init?(json: AppJSON) {
-        guard let item = AppStoreItem(json: json) else { return nil }
-        self.item = item
-        scopes = (json["scopes"]?.arrayValue ?? []).compactMap { row in
-            guard let scope = row["scope"]?.stringValue else { return nil }
-            return AppStoreScope(scope: scope, reason: row["reason"]?.stringValue ?? "",
-                                 risk: row["risk"]?.stringValue ?? "standard", optional: row["optional"]?.boolValue ?? false)
-        }
-        screenshots = (json["screenshots"]?.arrayValue ?? []).compactMap(\.stringValue).filter { !$0.isEmpty }
-        contributes = (json["contributes"]?.arrayValue ?? []).compactMap { row in
-            guard let kind = row["kind"]?.stringValue, let title = row["title"]?.stringValue.flatMap(AppStoreItem.text) else { return nil }
-            return AppStoreContribution(kind: kind, title: title)
-        }
-        versions = (json["versions"]?.arrayValue ?? []).compactMap { row in
-            guard let version = row["version"]?.stringValue, !version.isEmpty else { return nil }
-            let millis = row["date_ms"]?.numberValue ?? row["published_at_ms"]?.numberValue
-            let date = millis.map { Date(timeIntervalSince1970: $0 / 1000) }
-                ?? row["date"]?.stringValue.flatMap { ISO8601DateFormatter().date(from: $0) }
-            return AppStoreVersionRow(version: version, tag: row["tag"]?.stringValue, commit: row["commit"]?.stringValue,
-                                      date: date, engines: row["engines"]?.stringValue, yanked: row["yanked"]?.boolValue ?? false)
-        }
-        if let news = json["whats_new"], let lines = news["items"]?.arrayValue {
-            let items = lines.compactMap { line -> AppStoreChangeLine? in
-                guard let title = line["title"]?.stringValue.flatMap(AppStoreItem.text) else { return nil }
-                return AppStoreChangeLine(title: title, pr: line["pr"]?.numberValue.flatMap { Int(exactly: $0) })
-            }
-            whatsNew = items.isEmpty ? nil : AppStoreWhatsNew(version: news["version"]?.stringValue ?? item.version, items: items)
-        } else {
-            whatsNew = nil
-        }
-        deployTargets = json["deploy"]?["targets"]?.arrayValue?.compactMap(\.stringValue) ?? []
-    }
 }
 
 /// One shelf of the store (`catalog.sections` `sections[]`).
-public nonisolated struct AppStoreSection: Sendable, Hashable, Identifiable {
-    public enum Kind: String, Sendable, Hashable {
+public nonisolated struct AppStoreSection: Sendable, Hashable, Identifiable, Decodable {
+    public enum Kind: String, Sendable, Hashable, Decodable {
         case featured, category, chart, recent
     }
 
@@ -184,31 +131,13 @@ public nonisolated struct AppStoreSection: Sendable, Hashable, Identifiable {
     public var apps: [String]
     /// The next page of this section, when the owner has more.
     public var nextCursor: String?
-
-    init?(json: AppJSON) {
-        guard let id = json["id"]?.stringValue, let kind = json["kind"]?.stringValue.flatMap(Kind.init(rawValue:)) else { return nil }
-        self.id = id
-        self.kind = kind
-        titleKey = json["title_key"]?.stringValue ?? ""
-        apps = json["apps"]?.arrayValue?.compactMap { $0.stringValue ?? $0["app"]?.stringValue } ?? []
-        nextCursor = json["next_cursor"]?.stringValue
-        ownerCategory = json["category"]?.stringValue
-    }
-
-    /// The owner's `category` field of a `category` section.
-    private var ownerCategory: String?
-
     /// The category id of a `category` section: the owner's `category`, else the part of its id after
-    /// `category:`, else its id.
-    public var category: String? {
-        guard kind == .category else { return nil }
-        if let ownerCategory, !ownerCategory.isEmpty { return ownerCategory }
-        return id.hasPrefix("category:") ? String(id.dropFirst("category:".count)) : id
-    }
+    /// `category:`, else its id (nil for any other kind).
+    public var category: String?
 }
 
 /// One installed app (`installed.list` `apps[]`).
-public nonisolated struct AppStoreInstalledRow: Sendable, Hashable, Identifiable {
+public nonisolated struct AppStoreInstalledRow: Sendable, Hashable, Identifiable, Decodable {
     public var id: String
     public var name: String
     public var version: String
@@ -218,38 +147,15 @@ public nonisolated struct AppStoreInstalledRow: Sendable, Hashable, Identifiable
     public var hidden: Bool
     public var updateVersion: String?
     public var failure: String?
-
-    init?(json: AppJSON) {
-        guard let id = json["app"]?.stringValue, !id.isEmpty else { return nil }
-        self.id = id
-        name = json["name"]?.stringValue ?? id
-        tier = json["tier"]?.stringValue.flatMap(AppStoreTier.init(rawValue:)) ?? .unverified
-        hideOnly = json["hide_only"]?.boolValue ?? (tier == .firstParty)
-        let state = json["state"]
-        version = state?["version"]?.stringValue ?? ""
-        enabled = state?["enabled"]?.boolValue ?? true
-        hidden = state?["hidden"]?.boolValue ?? false
-        updateVersion = AppStoreWire.updateVersion(state?["update"])
-        failure = state?["failure"]?.stringValue.flatMap(AppStoreItem.text)
-    }
 }
 
 /// One update the owner knows about (`updates.list` `updates[]`).
-public nonisolated struct AppStoreUpdate: Sendable, Hashable, Identifiable {
+public nonisolated struct AppStoreUpdate: Sendable, Hashable, Identifiable, Decodable {
     public var id: String
     public var name: String
     public var currentVersion: String?
     public var version: String
     public var failure: String?
-
-    init?(json: AppJSON) {
-        guard let id = json["app"]?.stringValue, let version = json["version"]?.stringValue else { return nil }
-        self.id = id
-        name = json["name"]?.stringValue ?? id
-        currentVersion = json["current_version"]?.stringValue
-        self.version = version
-        failure = json["failure"]?.stringValue.flatMap(AppStoreItem.text)
-    }
 
     init(installed row: AppStoreInstalledRow, version: String) {
         id = row.id
@@ -271,26 +177,27 @@ nonisolated enum AppStoreWire {
     /// The owner's largest page; the store follows the cursor.
     static let pageSize = 200
 
-    /// `install.update` is a string on the owner today and `{version}` in the page's draft: both read.
-    static func updateVersion(_ json: AppJSON?) -> String? {
-        (json?.stringValue ?? json?["version"]?.stringValue).flatMap(AppStoreItem.text)
-    }
-
     /// One `catalog.list` page: its rows and the cursor of the next.
     static func catalogPage(_ json: AppJSON) -> (items: [AppStoreItem], next: String?) {
-        ((json["listings"]?.arrayValue ?? []).compactMap(AppStoreItem.init(json:)), json["next_cursor"]?.stringValue)
+        let page = AppStoreRules.read("app_store_catalog_page", json, as: CatalogPage.self)
+        return (page?.items ?? [], page?.next)
+    }
+
+    private struct CatalogPage: Decodable {
+        var items: [AppStoreItem]
+        var next: String?
     }
 
     static func sections(_ json: AppJSON) -> [AppStoreSection] {
-        (json["sections"]?.arrayValue ?? []).compactMap(AppStoreSection.init(json:))
+        AppStoreRules.read("app_store_sections", json, as: [AppStoreSection].self) ?? []
     }
 
     static func installed(_ json: AppJSON) -> [AppStoreInstalledRow] {
-        (json["apps"]?.arrayValue ?? []).compactMap(AppStoreInstalledRow.init(json:))
+        AppStoreRules.read("app_store_installed", json, as: [AppStoreInstalledRow].self) ?? []
     }
 
     static func updates(_ json: AppJSON) -> [AppStoreUpdate] {
-        (json["updates"]?.arrayValue ?? []).compactMap(AppStoreUpdate.init(json:))
+        AppStoreRules.read("app_store_updates", json, as: [AppStoreUpdate].self) ?? []
     }
 
     /// The image bytes of an `asset.get` reply (`data_url`, a base64 `data:image/...` URL); nil for anything else.

@@ -369,6 +369,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cmux-app-store-wire"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "cmux-app-workspace-creation"
 version = "0.1.0"
 dependencies = [
@@ -717,6 +724,7 @@ version = "0.1.0"
 dependencies = [
  "cmux-app-closed-tabs",
  "cmux-app-feed",
+ "cmux-app-store-wire",
  "cmux-app-workspace-creation",
  "cmux-bookmarks-core",
  "cmux-browser-rules",
