@@ -2230,6 +2230,21 @@ class JobProbeCapTest(unittest.TestCase):
         sent, _ = self.judge(200, {pmb.JOB_PROBES_ENV: "0"})
         self.assertEqual(len(sent), 1)
 
+    def test_the_legs_of_a_leg_probed_job_share_one_cap(self) -> None:
+        # Six pr-pipeline-linux legs took 42 probes in a day (11-30) when each leg's `linux-N` had a cap of its own.
+        now = pmb.datetime.now(pmb.timezone.utc)
+        at = (now - pmb.timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        suites = pmb.load_manifest()
+        self.assertIn("web-tests", suites["web"].leg_probes)
+        cap = pmb.DEFAULT_JOB_PROBES_PER_DAY
+        runs = [{"id": 600 + i, "display_title": f"{pmb.PROBE} web web-tests-{1 + i % 4} at {'c' * 40}", "created_at": at}
+                for i in range(cap)]
+        self.assertEqual(pmb.over_probe_cap(runs, suites, "web", self.job, now), cap)
+        self.assertEqual(pmb.over_probe_cap(runs[:cap - 1], suites, "web", self.job, now), 0)
+        # A job whose id only starts the same (web-tests-history) is not a leg.
+        other = [{**r, "display_title": r["display_title"].replace("web-tests-", "web-tests-x")} for r in runs]
+        self.assertEqual(pmb.over_probe_cap(other, suites, "web", self.job, now), 0)
+
 
 def cargo_log(*failed: str, ok: tuple = ("hub::fine",)) -> str:
     """A cargo test log that fails the tests named failed."""
