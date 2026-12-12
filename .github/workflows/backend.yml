@@ -1275,7 +1275,18 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$JWT_PRIVATE_JWK" ]; then echo "::error title=No JWT_PRIVATE_JWK::cmux-next-staging has no JWT_PRIVATE_JWK"; exit 1; fi
-          printf '%s' "$JWT_PRIVATE_JWK" | "$WRANGLER" secret put JWT_PRIVATE_JWK --name cmux-platform-staging
+          # `secret put` refuses while cmux-platform-staging's newest uploaded version is not the deployed one (a preview
+          # or gradual upload): "Secret edit failed ... the latest version of your Worker isn't currently deployed" (run
+          # 47412281338, job 145371559893). Then the secret goes on a new version (`versions secret put`, not deployed),
+          # which the Worker's next deploy carries; the deployed version keeps the value it has. Any other refusal fails.
+          err="$RUNNER_TEMP/jwk-put.err"
+          if ! printf '%s' "$JWT_PRIVATE_JWK" | "$WRANGLER" secret put JWT_PRIVATE_JWK --name cmux-platform-staging 2>"$err"; then
+            cat "$err" >&2
+            grep -q "latest version of your Worker isn't currently deployed" "$err" || exit 1
+            echo "::warning title=JWT_PRIVATE_JWK on a new version::cmux-platform-staging's newest version is not deployed; the secret is set on a new version its next deploy carries"
+            printf '%s' "$JWT_PRIVATE_JWK" | "$WRANGLER" versions secret put JWT_PRIVATE_JWK --name cmux-platform-staging \
+              --message "backend deploy-staging: JWT_PRIVATE_JWK equal to cmux-next-staging's"
+          fi
 
   # console-staging.cmux.dev, after the API it calls. A push deploys it only when its inputs changed since the
   # commit the last successful run of this job had (not the push's BEFORE, so a superseded run's change still
