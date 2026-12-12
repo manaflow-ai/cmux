@@ -104,6 +104,7 @@ class ShippingSummaryTest(unittest.TestCase):
         self.assertEqual(step["env"]["PUBLISH_ATTEMPT"], "${{ needs.publish-nightly.outputs.attempt }}")
         cases = (
             ({"PUBLISH_RESULT": "success", "PUBLISH_ATTEMPT": "2"}, "Green for shipping", True),
+            ({"PUBLISH_RESULT": "success", "PUBLISH_ATTEMPT": "2", "TAG_STATUS": ""}, "marker is unconfirmed", False),
             ({"PUBLISH_RESULT": "success", "PUBLISH_ATTEMPT": "1"}, "different or unknown attempt", False),
             ({"PUBLISH_RESULT": "success"}, "different or unknown attempt", False),
             ({"PUBLISH_RESULT": "success", "PUBLISH_ATTEMPT": "2", "PUBLISH_REFUSED": "true"}, "Publication was refused", False),
@@ -114,6 +115,8 @@ class ShippingSummaryTest(unittest.TestCase):
             ({"PUBLISH_RESULT": "success", "PUBLISH_ATTEMPT": "2", "TRACK": "nightly-next", "FEED_WRITTEN": "true", "FEED_CHECK": "success"}, "Green for shipping", True),
             ({"DECISION_REASON": "Scheduled cache warmup"}, "Scheduled cache warmup", False),
             ({"PROMOTION": "true", "DECIDE_RESULT": "skipped"}, "Promotion moves the ref", False),
+            ({"DECIDE_RESULT": "skipped"}, "Shipping check incomplete", False),
+            ({"BUILD_SUCCEEDED": "true", "PREREQUISITE_FAILED": "true"}, "Shipping check incomplete", False),
             ({"BUILD_SUCCEEDED": "true"}, "Build succeeded", False),
             ({"BUILD_SUCCEEDED": "true", "ONE_JOB_FEED_WRITTEN": "true"}, "`nightly-next-one` reports a feed write", False),
             ({"PUBLISH_RESULT": "failure"}, "Shipping check failed", False),
@@ -125,8 +128,8 @@ class ShippingSummaryTest(unittest.TestCase):
                     summary.write_text("")
                     env = {**os.environ, **dict.fromkeys(step["env"], ""),
                            "GITHUB_RUN_ATTEMPT": "2", "GITHUB_STEP_SUMMARY": str(summary),
-                           "PUBLISH_RESULT": "skipped", "BUILD_FAILED": "false", "DECIDE_RESULT": "success",
-                           "SHOULD_PUBLISH": "true",
+                           "PUBLISH_RESULT": "skipped", "PREREQUISITE_FAILED": "false", "DECIDE_RESULT": "success",
+                           "SHOULD_PUBLISH": "true", "TAG_STATUS": "updated",
                            **overrides}
                     subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], env=env, check=True)
                     report = summary.read_text()

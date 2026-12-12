@@ -8241,7 +8241,7 @@ jobs:
         run: bash scripts/ci/nightly-steps/live-code-variant.sh publish "$BUILD" "$COMMIT" "$LIVE_CODE_DMG_IMMUTABLE" "$RUNNER_TEMP/live-code/live-code-modules-$COMMIT.tar.gz" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | tee -a "$GITHUB_STEP_SUMMARY"
 
   nightly-shipping-summary:
-    needs: [decide, build-nightly-app, nightly-next-build, nightly-next-one, publish-nightly]
+    needs: [decide, runner-preflight, build-nightly-app, build-sign-notarize-nightly, verify-signed-nightly, verify-final-dmg-nightly, nightly-next-build, nightly-next-one, publish-nightly]
     if: ${{ !cancelled() }}
     runs-on: *nightly-control-runner
     timeout-minutes: 5
@@ -8260,10 +8260,11 @@ jobs:
           SHOULD_PUBLISH: ${{ needs.decide.outputs.should_publish }}
           FEED_WRITTEN: ${{ needs.publish-nightly.outputs.feed_written }}
           FEED_CHECK: ${{ needs.publish-nightly.outputs.feed_check }}
+          TAG_STATUS: ${{ needs.publish-nightly.outputs.tag_status }}
           DECIDE_RESULT: ${{ needs.decide.result }}
           DECISION_REASON: ${{ needs.decide.outputs.decision_reason }}
           BUILD_SUCCEEDED: ${{ needs.build-nightly-app.result == 'success' || needs.nightly-next-build.result == 'success' || needs.nightly-next-one.result == 'success' }}
-          BUILD_FAILED: ${{ needs.build-nightly-app.result == 'failure' || needs.nightly-next-build.result == 'failure' || needs.nightly-next-one.result == 'failure' }}
+          PREREQUISITE_FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
           ONE_JOB_FEED_WRITTEN: ${{ needs.nightly-next-one.outputs.attempt == github.run_attempt && needs.nightly-next-one.outputs.feed_written == 'true' }}
           PROMOTION: ${{ inputs.promote_nightly_next_sha != '' }}
         run: |
@@ -8281,20 +8282,22 @@ jobs:
               detail='`publish-nightly` collected branch artifacts.'
             elif [[ "$TRACK" == nightly-next && ( "$FEED_WRITTEN" != true || "$FEED_CHECK" != success ) ]]; then
               detail='`publish-nightly` succeeded. The feed write or public readback is unconfirmed.'
+            elif [[ "$TRACK" != nightly-next && "$TAG_STATUS" != updated && "$TAG_STATUS" != stale ]]; then
+              detail='`publish-nightly` succeeded. The channel publication marker is unconfirmed.'
             else
               verdict='Green for shipping'
               detail='`publish-nightly` succeeded in this attempt. Check the live appcast for what shipped.'
             fi
           elif [[ "$PUBLISH_RESULT" == success ]]; then
             detail='The successful `publish-nightly` result belongs to a different or unknown attempt.'
-          elif [[ "$PUBLISH_RESULT" == skipped && "$BUILD_FAILED" == false && "$DECIDE_RESULT" != failure ]]; then
+          elif [[ "$PUBLISH_RESULT" == skipped && "$PREREQUISITE_FAILED" == false ]]; then
             if [[ "$BUILD_SUCCEEDED" == true ]]; then
               verdict='Build only'
               detail='Build succeeded. `publish-nightly` was skipped.'
             elif [[ "$PROMOTION" == true ]]; then
               verdict='No-op for shipping'
               detail='Promotion moves the ref and a separate run builds and publishes.'
-            else
+            elif [[ "$DECIDE_RESULT" == success ]]; then
               verdict='No-op for shipping'
               detail="${DECISION_REASON:-\`publish-nightly\` was skipped. See the job results for this run.}"
             fi
