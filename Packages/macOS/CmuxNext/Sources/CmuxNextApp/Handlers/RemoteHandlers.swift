@@ -101,7 +101,7 @@ enum RemoteHandlers {
             ssh.reconnect(try machine(invocation, context), byPerson: invocation.isPersonsRequest)
         }
         CloudHandlers.bind("remote.disconnect", registry, reason: hasMachine) { invocation in
-            registry.track(ssh.disconnect(try machine(invocation, context)))
+            registry.trackOrRefuse(ssh.disconnect(try machine(invocation, context)))
         }
         // Destructive: the registry confirmed it (sheet, or `confirm: true`).
         CloudHandlers.bind("remote.install", registry, reason: hasMachine) { invocation in

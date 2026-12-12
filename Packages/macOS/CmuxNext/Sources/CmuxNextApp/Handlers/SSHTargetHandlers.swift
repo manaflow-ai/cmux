@@ -13,7 +13,7 @@ enum SSHTargetHandlers {
         let ssh = context.services.ssh
         let available: @MainActor () -> String? = { ssh.unavailableReason }
         CloudHandlers.bind("reconnectWorkspace", registry, reason: available) { ssh.reconnect(try workspaceMachine($0, context), byPerson: $0.isPersonsRequest) }
-        CloudHandlers.bind("disconnectWorkspace", registry, reason: available) { registry.track(ssh.disconnect(try workspaceMachine($0, context))) }
+        CloudHandlers.bind("disconnectWorkspace", registry, reason: available) { registry.trackOrRefuse(ssh.disconnect(try workspaceMachine($0, context))) }
         CloudHandlers.bind("copyWorkspaceSSHError", registry, reason: available) { invocation in
             let session = try workspaceMachine(invocation, context)
             guard let error = RemoteStrings.sshError(session) else { throw ActionFailure(message: RemoteStrings.noSSHError(session.host.label)) }
@@ -22,7 +22,7 @@ enum SSHTargetHandlers {
         CloudHandlers.bind("disconnectRemoteTab", registry, reason: available) { invocation in
             guard let (tab, _) = context.daemonTab(invocation) else { return }
             guard let session = tabMachine(tab, context.services) else { throw ActionFailure(message: RemoteStrings.tabNotOnSSHMachine) }
-            registry.track(ssh.disconnect(session))
+            registry.trackOrRefuse(ssh.disconnect(session))
         }
         for id: ActionID in ["reconnectWorkspace", "disconnectWorkspace", "copyWorkspaceSSHError"] {
             ActionTargetVisibility.hide(id, in: registry) { invocation in

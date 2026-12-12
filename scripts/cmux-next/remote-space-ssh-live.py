@@ -2104,14 +2104,16 @@ def removed_host():
     bare = re.sub(r":\d+$", "", opts.host.split("@")[-1]).lower()
     resolved = subprocess.run(["ssh", "-G", opts.host], capture_output=True, text=True, timeout=20).stdout
     names = {bare} | {l.split(None, 1)[1].strip().lower() for l in resolved.splitlines() if l.startswith("hostname ")}
-    hosts = [(p, re.match(r"ssh://(?:[^@/]*@)?([^:/]+)", str(p.get("url") or ""))) for p in peers or []]
-    reaching = [p for p, m in hosts if not m or m[1].lower() in names]  # a URL that does not parse counts as reaching
+    ssh_peers = [p for p in peers or [] if str(p.get("url") or "").startswith("ssh://")]  # only an ssh peer can reach the host
+    hosts = [(p, re.match(r"ssh://(?:[^@/]*@)?([^:/]+)", str(p.get("url")))) for p in ssh_peers]
+    reaching = [p for p, m in hosts if not m or m[1].lower() in names]  # an ssh URL that does not parse counts as reaching
     if peers is None or reaching:
         return record("reconnect", "R16", "UNVERIFIED", why="the GUI Mac's acpmux peers could not be read, or one reaches the host (or "
                       "its URL does not parse): a Forget removes it and only the person's Add (enroll) adds it back, so R16 does "
                       "not forget", peers=out[:400], names=sorted(names), err=err[:200])
+    evidence_peers = {"other_peers": [p.get("url") for p in peers if p not in ssh_peers][:5]}
     w1 = S.get("main_window") or (rpc("debug.windows").get("recency") or [None])[0] or next(iter(window_ids()), None)
-    evidence = {"session": real, "w1": w1, "peers_before": len(peers)}
+    evidence = {"session": real, "w1": w1, "peers_before": len(peers), **evidence_peers}
     if not w1:
         return record("reconnect", "R16", "UNVERIFIED", why="the run's window is not known", **evidence)
     spaces = {}

@@ -20,7 +20,7 @@ extension WindowManager {
     /// workspaces no open window showing that profile holds, else a new
     /// workspace created in it: a person's a chat (the New Tab page, David Beyer 2026-11-20), automation's a terminal.
     func switchProfile(_ profile: ProfileID, in state: WindowState, keepingHomes: Bool = false, opensNewTabPage: Bool = ActionRunScope.isPersonsAction()) {
-        guard profile != state.profileID else { return }; if removedHostSpace(profile) { return services.registry.refuse(RemoteStrings.spaceComputerRemoved) } // its host was removed and it shows nothing: never entered (no wait would end)
+        guard profile != state.profileID else { return }
         // An incognito space lives in its incognito window (spaces-overhaul-DESIGN.md rule 2): switching another
         // window to it shows that window instead, and an incognito space's window never shows a normal space.
         if incognitoSpaces[state.id] != nil { return services.registry.refuse(RefusalStrings.incognitoMismatch) }
@@ -45,7 +45,7 @@ extension WindowManager {
         // Workspaces of the space that another open window owns show here too, as the same workspaces (a shared space):
         // the window never makes a new one beside them. They are listed once the window is in the space (`spaceDidChange`).
         if visible.isEmpty { visible = sharedWorkspaces(in: profile, for: state.id, registry: registry.value) }
-        guard !visible.isEmpty else {
+        guard !visible.isEmpty else { if services.remoteSpaces.coordinator.hostForgotten(profile) { return services.registry.refuse(RemoteStrings.spaceComputerRemoved) } // its computer was removed and it has nothing for this window: never entered (no wait would end)
             // Nothing to show there yet: the window enters the profile with a new workspace on the space's computer
             // (no empty window, REWRITE.md round 1; a Remote Space whose host connects waits for it, `RemoteSpaceWindows`).
             // It is claimed in this turn, so the window waits there for it (#31502) and the switch shows it once mirrored. A host's Space selects nothing meanwhile, so the previous Space's workspace leaves the screen now (D3).
@@ -92,7 +92,7 @@ extension WindowManager {
         return landed
     }
 
-    func removedHostSpace(_ profile: ProfileID) -> Bool { services.remoteSpaces.coordinator.hostForgotten(profile) && services.machines.daemons.allSatisfy { WindowProfiles.workspaces(of: $0, in: profile, machines: services.machines).isEmpty } } // a forgotten host's Space that shows no workspace (the window repair's rule, `spaceAway(from:)`): never entered, stepped over
+    func removedHostSpace(_ profile: ProfileID) -> Bool { services.remoteSpaces.coordinator.hostForgotten(profile) && services.machines.daemons.allSatisfy { WindowProfiles.workspaces(of: $0, in: profile, machines: services.machines).isEmpty } } // a forgotten host's Space that shows no workspace : Space next/previous steps over it (`switchProfile` refuses it for a window with nothing there)
 
     /// Next (+1) or previous (-1) profile of the local daemon that the window lists (its instance's), clamped at the ends; false when there is none that way.
     @discardableResult func stepProfile(by delta: Int, in state: WindowState) -> Bool {
