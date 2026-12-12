@@ -74,7 +74,7 @@ struct CoderouterGuideView: View {
             heading(String(localized: "coderouter.guide.start.title", defaultValue: "Get started"))
             paragraph(String(
                 localized: "coderouter.guide.sidebar",
-                defaultValue: "Click New Codex, Claude or OpenCode Account and sign in in the terminal that opens. Each account shows how much of its limit is left; hover it and click × to remove it. When one account reaches its limit, sessions move to another."
+                defaultValue: "Click New Codex, Claude, OpenCode or OpenRouter Account and finish setup in the terminal that opens. OpenRouter asks for an API key without displaying it. Each account shows how much of its limit is left; hover it and click × to remove it. When one account reaches its limit, sessions move to another."
             ))
             heading(String(localized: "coderouter.guide.cli.title", defaultValue: "From a terminal"))
             command("cr add codex", String(localized: "coderouter.guide.cli.add", defaultValue: "Add an account. Also claude or opencode."))

@@ -392,15 +392,16 @@ struct CoderouterSidebarSectionTests {
         let root = try #require(CloudTreeCreateActionBuilder.add(to: [CloudTreeNodeBuilder.coderouterNode(section)]).first)
 
         #expect(root.kind == .coderouterSection(count: 3, refresh: CloudTreeSectionRefresh()))
-        #expect(root.children.map(\.searchableTitle) == ["Codex", "Claude", "OpenCode", "Gemini"])
+        #expect(root.children.map(\.searchableTitle) == ["Codex", "Claude", "OpenCode", "OpenRouter API Key", "Gemini"])
         let codex = root.children[0]
         #expect(codex.kind == .coderouterProviderGroup(.codex, count: 2))
         #expect(codex.children.map(\.searchableTitle) == ["New Codex Account", "a@example.com", "b@example.com"])
         // An empty addable type still offers its New Account row.
         #expect(root.children[1].children.map(\.searchableTitle) == ["New Claude Account"])
         #expect(root.children[2].children.map(\.searchableTitle) == ["New OpenCode Account"])
+        #expect(root.children[3].children.map(\.searchableTitle) == ["New OpenRouter API Key Account"])
         // A type CodeRouter can't add lists its accounts without a create row.
-        #expect(root.children[3].children.map(\.searchableTitle) == ["c@example.com"])
+        #expect(root.children[4].children.map(\.searchableTitle) == ["c@example.com"])
     }
 
     @Test("New Account rows run the CLI add flow for their type")
@@ -423,6 +424,7 @@ struct CoderouterSidebarSectionTests {
         // The server names OpenCode Go accounts `opencode-go`; the CLI verb is `opencode`.
         #expect(CoderouterProvider(id: "opencode-go") == .opencodeGo)
         #expect(CoderouterProvider.opencodeGo.addCommand == "cmux cr add opencode")
+        #expect(CoderouterProvider.openrouterAPIKey.addCommand == "cmux cr add openrouter")
         #expect(CoderouterProvider.claude.addCommand(for: "team's-id", scope: .teamOption) == "cmux cr add claude --team 'team'\\''s-id'")
         #expect(CoderouterProvider.codex.addCommand(for: "team-a", scope: .teamOption) == "cmux cr add codex --team 'team-a'")
     }

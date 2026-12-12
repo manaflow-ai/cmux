@@ -13,8 +13,9 @@ struct CoderouterProvider: Hashable {
 
     /// The types `cr add <type>` adds, in sidebar order. Each keeps its group
     /// and New Account row even before the team has an account of that type.
-    /// API-key types have no `cr add` flow yet; their accounts still list.
-    static let addable: [CoderouterProvider] = [.codex, .claude, .opencodeGo]
+    /// OpenRouter API-key setup runs in a fresh terminal so the key never enters
+    /// the app's process arguments or an existing agent terminal.
+    static let addable: [CoderouterProvider] = [.codex, .claude, .opencodeGo, .openrouterAPIKey]
 
     var canAdd: Bool { Self.addable.contains(self) }
 
@@ -38,6 +39,7 @@ struct CoderouterProvider: Hashable {
     var addCommand: String {
         switch id {
         case "opencode-go": return "cmux cr add opencode"
+        case "openrouter-apikey": return "cmux cr add openrouter"
         default: return "cmux cr add \(id)"
         }
     }

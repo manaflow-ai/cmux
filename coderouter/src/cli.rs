@@ -24,6 +24,7 @@ Usage:
   cr add                        Add a subscription interactively
   cr add codex                  Add ChatGPT Plus or Pro
   cr add opencode               Add OpenCode Go
+  cr add openrouter             Add an OpenRouter API key
   cr remove [account] [--yes]   Remove a subscription
   cr login | logout             Manage this machine's coderouter login
   cr login --server <URL>        Sign in to a self-hosted coderouter server
@@ -385,10 +386,11 @@ fn run_add(args: &[OsString]) -> Result<i32, Error> {
         Some("opencode" | "opencode-go" | "go") if args.len() == 1 => {
             AddChoice::Provider(Provider::OpenCodeGo)
         }
+        Some("openrouter") => return run_add_openrouter(&args[1..]),
         Some("cancel") if args.len() == 1 => AddChoice::Cancel,
         _ => {
             return Err(Error::Usage(
-                "usage: coderouter add [codex|opencode]".into(),
+                "usage: coderouter add [codex|opencode|openrouter]".into(),
             ));
         }
     };
@@ -417,6 +419,84 @@ fn run_add(args: &[OsString]) -> Result<i32, Error> {
         println!("Subscription added.");
     }
     Ok(0)
+}
+
+fn run_add_openrouter(args: &[OsString]) -> Result<i32, Error> {
+    let mut stdin_mode = false;
+    let mut label: Option<String> = None;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].to_str() {
+            Some("--stdin") => stdin_mode = true,
+            Some("--label") => {
+                index += 1;
+                let value = args.get(index).and_then(|value| value.to_str()).ok_or_else(|| {
+                    Error::Usage("coderouter add openrouter --label requires a value".into())
+                })?;
+                if value.trim().is_empty() || value.len() > 80 {
+                    return Err(Error::Usage("OpenRouter label must be 1–80 characters".into()));
+                }
+                label = Some(value.trim().to_owned());
+            }
+            Some(value) if value.starts_with('-') => {
+                return Err(Error::Usage(
+                    "usage: coderouter add openrouter [--label <text>] [--stdin]".into(),
+                ));
+            }
+            _ => {
+                return Err(Error::Usage(
+                    "OpenRouter API keys must be read from OPENROUTER_API_KEY, --stdin, or the hidden prompt".into(),
+                ));
+            }
+        }
+        index += 1;
+    }
+
+    let key = if stdin_mode {
+        let mut value = String::new();
+        io::stdin().read_line(&mut value)?;
+        value.trim().to_owned()
+    } else if let Some(value) = std::env::var_os("OPENROUTER_API_KEY") {
+        value.to_string_lossy().trim().to_owned()
+    } else {
+        prompt_secret("OpenRouter API key: ")?
+    };
+    if key.len() < 16 || key.len() > 4096 || key.chars().any(|character| character.is_control() || character.is_whitespace()) {
+        return Err(Error::Usage("That does not look like an OpenRouter API key.".into()));
+    }
+
+    if !crate::config::load()?.logged_in() {
+        control_plane::login(false)?;
+    }
+    let mut credential = json!({
+        "provider": "openrouter-apikey",
+        "apiKey": key,
+    });
+    if let Some(label) = label {
+        credential["label"] = json!(label);
+    }
+    let saving = crate::loading::DelayedSpinner::immediate("Uploading OpenRouter API key to coderouter");
+    let result = control_plane::upload_credential(&credential);
+    saving.finish();
+    let result = result?;
+    if result.get("alreadyExists").and_then(Value::as_bool) == Some(true) {
+        println!("That OpenRouter API key is already in coderouter and is healthy.");
+    } else {
+        println!("OpenRouter API key added.");
+    }
+    Ok(0)
+}
+
+fn prompt_secret(prompt: &str) -> Result<String, Error> {
+    use std::process::Command;
+    eprint!("{prompt}");
+    io::stderr().flush()?;
+    let _ = Command::new("stty").arg("-echo").status();
+    let mut value = String::new();
+    let read_result = io::stdin().read_line(&mut value);
+    let _ = Command::new("stty").arg("echo").status();
+    eprintln!();
+    Ok(read_result.map(|_| value.trim().to_owned())?)
 }
 
 fn run_remove(args: &[OsString]) -> Result<i32, Error> {
