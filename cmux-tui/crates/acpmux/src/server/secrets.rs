@@ -121,7 +121,7 @@ async fn handle(
             refuse_unless_unix(conn, "asking for a secret")?;
             let name = str_param(params, "name").unwrap_or_default();
             let reason = str_param(params, "reason").unwrap_or_default();
-            hub.request_secret(&session, name, reason).await
+            hub.request_secret(&session, name, reason, params).await
         }
         // A sudo card (`hub/elevation.rs`): the agent asks over the unix socket, and the person
         // answers it with `secret_submit` like any private card.
@@ -155,7 +155,11 @@ async fn handle(
             if !conn.is_person() && !hub.card_answer_signed(&session, id, value.is_some(), params) {
                 return Err(crate::hub::person::person_required("filling a secret card"));
             }
-            // Kept before the card is answered: a store that refuses leaves the card open.
+            // Saved to the card's file (`saveTo`) and kept before the card is answered: a file or a
+            // store that refuses leaves the card open.
+            if let Some(value) = &value {
+                hub.save_card_value(&session, id, value).await?;
+            }
             if let (Some(key), Some(value)) = (keep_as, &value) {
                 hub.keep_card_value(&session, id, key, value).await?;
             }
