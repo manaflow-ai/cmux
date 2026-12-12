@@ -155,7 +155,8 @@ import UIKit
     static func previewRows(_ harness: Harness, store: AgentChatStore, topInset: CGFloat, bottomInset: CGFloat) async -> [String: CGRect] {
         var rows: [String: CGRect] = [:]
         PreviewRowProbe.report = { id, frame in rows[id] = frame }
-        defer { PreviewRowProbe.report = nil }
+        PreviewRowProbe.scope = ObjectIdentifier(store)
+        defer { PreviewRowProbe.report = nil; PreviewRowProbe.scope = nil }
         harness.show(CardPage(store: store, topInset: topInset, bottomInset: bottomInset))
         await harness.frames(10)
         return rows

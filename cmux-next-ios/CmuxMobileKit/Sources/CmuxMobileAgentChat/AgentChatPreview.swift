@@ -102,7 +102,7 @@ public struct AgentChatPreview: View {
 
     private var rows: some View {
         let rows = model.tail(of: store, turns: turns)
-        return PreviewRows(rows: rows, context: model.context(store))
+        return PreviewRows(rows: rows, context: model.context(store), store: ObjectIdentifier(store))
             .padding(.bottom, ChatTranscriptBuilder.trailingGap(after: rows.last))
     }
 }
@@ -114,13 +114,15 @@ public struct AgentChatPreview: View {
 private struct PreviewRows: View {
     let rows: [ChatRow]
     let context: ChatRowContext
+    /// The chat whose card this is: a probe reports only its own card's rows.
+    let store: ObjectIdentifier
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         PreviewColumn(rows: rows, category: UIContentSizeCategory(textSize), wrapCode: CmuxMobilePreferences.wrapCode()) {
             ForEach(rows) { row in
                 ChatRowView(row: row, context: context)
-                    .modifier(PreviewRowProbe(id: row.id))
+                    .modifier(PreviewRowProbe(id: row.id, store: store))
             }
         }
     }
@@ -192,15 +194,21 @@ struct ChatTextSize: ViewModifier {
 
 /// Tests: each preview row's frame in window space (`AgentCardOpenGeometryTests` compares it with
 /// the live transcript's row at the same page size). Nothing is attached while no probe is set.
+/// The probe names its chat (`scope`): suites run in parallel, and another suite's card drawn
+/// meanwhile (AgentCardPictureTests' rows `u-photo`, `c-shot`, `s-sa`, `session-start`) reported
+/// into the geometry test's rows, an infinite or 264 pt shift (cmux#65823's ios fast verdict, twice).
 struct PreviewRowProbe: ViewModifier {
     let id: String
+    let store: ObjectIdentifier
     #if DEBUG
     @MainActor static var report: (@MainActor (String, CGRect) -> Void)?
+    /// The chat whose card rows the probe reads; nil reads every card.
+    @MainActor static var scope: ObjectIdentifier?
     #endif
 
     func body(content: Content) -> some View {
         #if DEBUG
-        if let report = Self.report {
+        if let report = Self.report, Self.scope == nil || Self.scope == store {
             content.onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { report(id, $0) }
         } else {
             content
