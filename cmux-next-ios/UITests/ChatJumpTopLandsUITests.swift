@@ -51,14 +51,23 @@ final class ChatJumpTopLandsUITests: XCTestCase {
 
     /// A long chat whose first page is still on the Mac and comes 2 s late: the reader is held where they
     /// are (no row moves), then lands on the first turn.
+    ///
+    /// The tap comes 0.5 s after the rows show, and again 0.25 s after: while the chat still opens. At
+    /// 8012a22176c0 this case counted 7 frames of rows moving in the hold. The hold moved nothing: the
+    /// composer was collapsing on its spring (the history's `historyLoading` had landed before the composer's
+    /// view update, so the collapse was not taken for the chat opening), the rows rode the stack down 47 pt,
+    /// and a frame of that spring beside the list's reload placed them 2,449 pt off, to rise back in the hold.
+    /// `CMUX_MOBILE_CHAT_BENCH_OPEN_EVENT` makes every launch open that way (3 of 16 did by themselves);
+    /// `chat.stackStill` at `on` is what keeps the rows still.
     @MainActor
     func testAJumpBeforeTheFirstPageHoldsTheReaderThenLandsOnTheFirstTurn() {
-        // 1.5 s after the rows show, not 0.5: on a cold launch the open's own settle (the reader follows the
-        // newest row while the reply bar comes in) was still moving rows 0.5 s in, and read as 7 hold moves.
-        let result = run(history: 300, early: 1500, extra: [
-            "CMUX_MOBILE_STRESS_FIRST_PAGE_MS": "4000", "CMUX_MOBILE_CHAT_BENCH_NO_FIRST_PAGE_AHEAD": "1",
-        ])
-        XCTAssertTrue(result.hasPrefix("short 0 inserts 0 holdMoves 0 "), "the jump rested short, moved during its hold, or rows went in above after: \(result)")
-        XCTAssertTrue(result.hasSuffix("ok 1"), result)
+        for early in [500, 250] {
+            let result = run(history: 300, early: early, extra: [
+                "CMUX_MOBILE_STRESS_FIRST_PAGE_MS": "2000", "CMUX_MOBILE_CHAT_BENCH_OPEN_EVENT": "1", "CMUX_MOBILE_CHAT_STACKSTILL": "on",
+            ])
+            XCTAssertTrue(result.hasPrefix("short 0 inserts 0 holdMoves 0 "),
+                          "tap \(early) ms after the rows: the jump rested short, moved during its hold, or rows went in above after: \(result)")
+            XCTAssertTrue(result.hasSuffix("ok 1"), result)
+        }
     }
 }
