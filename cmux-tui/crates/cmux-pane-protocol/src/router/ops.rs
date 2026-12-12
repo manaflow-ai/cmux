@@ -8,6 +8,34 @@ pub const NO_PROVIDER: &str = "cmux.router.no_provider";
 
 /// The protocol version a provider sends in hello.
 pub const PROTO: &str = "cmux.pane/0";
+/// The family every hello's `proto` starts with.
+pub const PROTO_FAMILY: &str = "cmux.pane/";
+/// The oldest and newest `cmux.pane/N` the router admits (RFD 0246 rule 2: a
+/// range, never equality with [`PROTO`]). On a bump to `/1`, `PROTO_MAX`
+/// moves and `PROTO_MIN` stays, so a provider built before the bump still
+/// says hello; what differs gates on the hello's ops and events.
+pub const PROTO_MIN: u32 = 0;
+pub const PROTO_MAX: u32 = 0;
+
+/// The major of a hello's `proto` when `min..=max` admits it, else why not.
+pub fn proto_accept(proto: &str, min: u32, max: u32) -> Result<u32, String> {
+    let major = proto
+        .strip_prefix(PROTO_FAMILY)
+        .filter(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|digits| digits.parse::<u32>().ok())
+        .ok_or_else(|| format!("protocol {proto:?} is not {PROTO_FAMILY}N"))?;
+    if major < min {
+        Err(format!(
+            "protocol {proto:?} is older than {PROTO_FAMILY}{min}, the oldest this router admits"
+        ))
+    } else if major > max {
+        Err(format!(
+            "protocol {proto:?} is newer than {PROTO_FAMILY}{max}, the newest this router admits"
+        ))
+    } else {
+        Ok(major)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -269,5 +297,34 @@ crate::pane_op! {
         params: PagesListParams, result: PagesListResult,
         errors: [],
         mcp: Never,
+    }
+}
+
+#[cfg(test)]
+mod proto_window_tests {
+    use super::*;
+
+    #[test]
+    fn this_builds_proto_is_admitted() {
+        assert_eq!(proto_accept(PROTO, PROTO_MIN, PROTO_MAX), Ok(PROTO_MAX));
+        assert_eq!(PROTO, format!("{PROTO_FAMILY}{PROTO_MAX}"));
+    }
+
+    #[test]
+    fn a_provider_from_before_a_bump_still_says_hello() {
+        // The router after a bump to /1 keeps PROTO_MIN: today's provider is admitted.
+        assert_eq!(proto_accept(PROTO, PROTO_MIN, PROTO_MAX + 1), Ok(PROTO_MAX));
+    }
+
+    #[test]
+    fn outside_the_window_is_refused_naming_the_edge() {
+        let newer = format!("{PROTO_FAMILY}{}", PROTO_MAX + 1);
+        assert!(proto_accept(&newer, PROTO_MIN, PROTO_MAX).unwrap_err().contains("the newest"));
+        assert!(
+            proto_accept(PROTO, PROTO_MIN + 1, PROTO_MAX + 1).unwrap_err().contains("the oldest")
+        );
+        for bad in ["cmux.pane/", "cmux.pane/x", "cmux.protocol/2", ""] {
+            assert!(proto_accept(bad, PROTO_MIN, PROTO_MAX).unwrap_err().contains("is not"));
+        }
     }
 }
