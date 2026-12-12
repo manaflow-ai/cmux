@@ -218,6 +218,10 @@ cmux-computer-use = { workspace = true, features = ["desktop", "server"] }
 cmux-live-sync.workspace = true
 # `cmux sign-clones sweep [--dry-run]`: the app's leftover Chromium clones (cli/sign_clones.rs).
 cmux-sign-clone-sweep = { path = "../cmux-sign-clone-sweep" }
+# `cmux dev load` (cli/dev/load.rs): the Dev Knobs' CPU and memory pressure is the fault harness's
+# own load. Small (cmux-scope, libc, serde, tokio, all already here) and unix-only, as its process
+# module is.
+cmux-fault.workspace = true
 # The UI-loop watchdog's stack sample of the loop thread (ui_watchdog/sampler.rs); the lockfile
 # already has it through other crates.
 backtrace = "0.3"

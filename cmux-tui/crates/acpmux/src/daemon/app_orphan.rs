@@ -172,6 +172,17 @@ fn bundled_acpmux(exe: &Path, read_id: impl FnOnce(&Path) -> Option<String>) -> 
     })
 }
 
+/// Whether this process runs from a DEV app's bundle (`com.cmuxterm.app.debug[.<tag>]`), read from
+/// its own Info.plist (never an inherited variable). The Dev Knobs' disk faults reach only such a
+/// daemon (`store/disk_fault.rs`).
+pub(crate) fn runs_from_dev_app() -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| containing_app_bundle(&exe))
+        .and_then(|bundle| bundle_id(&bundle))
+        .is_some_and(|id| is_dev_bundle(&id))
+}
+
 /// The bundle's `CFBundleIdentifier`, from its Info.plist.
 fn bundle_id(bundle: &Path) -> Option<String> {
     let info = plist::Value::from_file(bundle.join("Contents/Info.plist")).ok()?;

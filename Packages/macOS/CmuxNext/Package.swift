@@ -437,6 +437,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextDaemon",
                 "CmuxNextDaemonRecovery",
                 "CmuxNextDaemonService",
+                "CmuxNextDebugSettings",
                 "CmuxNextDesign",
                 "CmuxNextDesignTokens",
                 "CmuxNextDevices",
@@ -1639,6 +1640,29 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         ),
         // Host pressure's Debug Settings tunables (forced level, indicator style, thresholds). They
         // read the design tokens, so they stay out of CmuxNextHostPressure, which builds on Linux.
+        // Debug Settings' page provider, its hang files and the DEV build's dev knobs (load, network, daemon and
+        // disk faults, the frame time overlay, the HUD and palette presets: a Debug compile only), out of CmuxNextApp.
+        // The app's Debug Settings owner is their host (DevKnobsHost); cmux-config's dev_knobs.rs owns the logic.
+        .target(
+            name: "CmuxNextDebugSettings",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextActions",
+                "CmuxNextCloud",
+                "CmuxNextCompat",
+                "CmuxNextControl",
+                "CmuxNextDaemon",
+                "CmuxNextDaemonService",
+                "CmuxNextDesign",
+                "CmuxNextPages",
+                "CmuxNextPalette",
+                "CmuxNextSettings",
+                "CmuxNextSettingsWindow",
+                "CmuxNextUpdater",
+                "CmuxNextWakeups",
+                .product(name: "CmuxEgress", package: "CmuxEgress"),
+            ],
+            swiftSettings: uiSwiftSettings
+        ),
         .target(
             name: "CmuxNextHostPressureTunables",
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
@@ -3204,6 +3228,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextDaemon",
                 "CmuxNextDaemonRecovery",
                 "CmuxNextDaemonService",
+                "CmuxNextDebugSettings",
                 "CmuxNextDesign",
                 "CmuxNextDesignTestSupport",
                 "CmuxNextDiff",

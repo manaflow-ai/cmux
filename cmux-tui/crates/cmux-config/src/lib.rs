@@ -27,6 +27,7 @@ pub mod app_ops;
 pub mod backdrop_placement;
 pub mod backdrop_switch;
 pub mod cache;
+pub mod dev_knobs;
 pub mod diagnostics;
 pub mod domains;
 pub mod editor_import;

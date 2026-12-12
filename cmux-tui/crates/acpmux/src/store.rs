@@ -1258,7 +1258,6 @@ fn cut_torn_tail(file: &File, path: &Path) -> Result<u64> {
     Ok(end)
 }
 
-#[cfg(debug_assertions)]
 pub(crate) mod disk_fault;
 #[cfg(test)]
 pub(crate) mod test_write_fault;

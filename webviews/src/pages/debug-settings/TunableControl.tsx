@@ -31,18 +31,21 @@ export function snap(value: number, { min, step }: NumberLimits): number {
   return Math.round((min + Math.round((value - min) / step) * step) * 10_000) / 10_000;
 }
 
-function NumberField({
+/** A slider and a typed field; `suffix` replaces the unit's (a dev knob's own unit text). */
+export function NumberField({
   label,
   value,
   limits,
   onChange,
   testId,
+  suffix,
 }: {
   label: string;
   value: number;
   limits: NumberLimits;
   onChange(value: number): void;
   testId: string;
+  suffix?: string;
 }) {
   const { min, max, step, unit } = limits;
   const text = formatNumber(shown(value, unit));
@@ -95,7 +98,7 @@ function NumberField({
         onKeyDown={keys}
         data-testid={`${testId}.field`}
       />
-      <span className="ds-unit">{UNIT_SUFFIX[unit]}</span>
+      <span className="ds-unit">{suffix ?? UNIT_SUFFIX[unit]}</span>
     </span>
   );
 }

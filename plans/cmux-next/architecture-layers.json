@@ -120,6 +120,7 @@
     "CmuxNextTerminalSharing": {"layer": "ui", "mixes": ["domain"], "note": "maps the daemon's size state for the terminal view; binds terminal.connectedDevices"},
     "CmuxNextFocusUI": {"layer": "ui"},
     "CmuxNextSettingsWindow": {"layer": "ui"},
+    "CmuxNextDebugSettings": {"layer": "ui", "note": "Debug Settings page provider, hang files and the DEV build dev knobs, out of CmuxNextApp"},
     "CmuxNextOnboarding": {"layer": "ui"},
     "CmuxNextServer": {"layer": "ui"},
     "CmuxNextAppHealth": {"layer": "ui"},
