@@ -107,6 +107,60 @@ public struct MotionPath {
     /// Whether anything moves the path after `time`.
     public func moves(after time: CFTimeInterval) -> Bool { (end ?? -.infinity) > time }
 
+    /// Whether the path carries any animation segments.
+    public var hasSegments: Bool { !segments.isEmpty }
+
+    /// Conservative horizontal (`x`) bounds of ``value(at:)`` over `[start, end]`, or nil when an
+    /// active segment may overshoot its endpoints in a way that requires sampling (e.g., an underdamped spring).
+    public func xBounds(from start: CFTimeInterval, to end: CFTimeInterval) -> ClosedRange<CGFloat>? {
+        var lo = model.x, hi = model.x
+        for segment in segments {
+            guard segment.component != .y, let curve = segment.curve else { continue }
+            let segEnd = segment.end
+            if segEnd <= start && !segment.holds { continue }
+            if segment.begin > end { continue }
+            guard let (segLo, segHi) = Self.xCurveBounds(curve) else { return nil }
+            let canBeInactive = segment.begin > start || (!segment.holds && segEnd <= end)
+            if segment.additive {
+                lo += canBeInactive ? min(0, segLo) : segLo
+                hi += canBeInactive ? max(0, segHi) : segHi
+            } else {
+                lo = canBeInactive ? min(lo, segLo) : segLo
+                hi = canBeInactive ? max(hi, segHi) : segHi
+            }
+        }
+        return lo...hi
+    }
+
+    private static func xCurveBounds(_ curve: Curve) -> (CGFloat, CGFloat)? {
+        switch curve {
+        case let .basic(from, to, ease):
+            let (pLo, pHi) = easeBounds(ease)
+            let delta = to.x - from.x
+            let a = from.x + delta * pLo, b = from.x + delta * pHi
+            return (min(a, b), max(a, b))
+        case let .spring(from, to, spring):
+            let zeta = spring.damping / (2 * (spring.stiffness * spring.mass).squareRoot())
+            guard zeta >= 1, spring.velocity == 0 else { return nil }
+            return (min(from.x, to.x), max(from.x, to.x))
+        case let .keyframes(values, _, _, ease):
+            guard !values.isEmpty else { return nil }
+            let (pLo, pHi) = easeBounds(ease)
+            guard pLo >= 0, pHi <= 1 else { return nil }
+            var lo = CGFloat.infinity, hi = -CGFloat.infinity
+            for value in values {
+                lo = min(lo, value.x)
+                hi = max(hi, value.x)
+            }
+            return (lo, hi)
+        }
+    }
+
+    private static func easeBounds(_ ease: Ease?) -> (CGFloat, CGFloat) {
+        guard let ease else { return (0, 1) }
+        return (CGFloat(min(0, min(ease.y1, min(ease.y2, 1)))), CGFloat(max(0, max(ease.y1, max(ease.y2, 1)))))
+    }
+
     /// The value the render server shows at media time `time`.
     public func value(at time: CFTimeInterval) -> CGPoint { // perf-hot: 0.01ms tab-switch (per cell, per sample)
         var value = model
