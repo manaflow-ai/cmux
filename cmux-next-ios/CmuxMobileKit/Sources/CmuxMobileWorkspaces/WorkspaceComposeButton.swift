@@ -45,6 +45,8 @@ struct WorkspaceComposeButton: View, Equatable {
     var browsesFolders = false
     /// A tap while `target` is nil: say why no workspace can be made (the app's toast).
     var unavailable: () -> Void = {}
+    /// The panel opened or closed: the inline task composer beside it steps aside while it is open.
+    var openChanged: (Bool) -> Void = { _ in }
     let create: (NewWorkspaceStart, String?) -> Void
 
     /// Its values, not `creator` or the actions.
@@ -465,6 +467,7 @@ struct WorkspaceComposeButton: View, Equatable {
             isOpen = open
             if !open { expanded = nil }
         }
+        openChanged(open)
     }
 
     /// An option: the panel morphs back into the button as the option runs.
@@ -810,7 +813,21 @@ public enum WorkspaceComposeDemo: Sendable {
 /// this, not the list's page.
 struct WorkspaceComposeHost: View {
     let host: WorkspacesList
+    /// The compose button's panel is open: the inline composer steps aside.
+    @State private var composeOpen = false
+    /// The inline composer is open: the compose button steps aside.
+    @State private var composing = false
 
-    var body: some View { host.composeButton() }
+    var body: some View {
+        ZStack {
+            host.inlineComposer(composeOpen: composeOpen, expanded: $composing)
+            host.composeButton(openChanged: { composeOpen = $0 })
+                .opacity(composing ? 0 : 1)
+                .scaleEffect(composing ? 0.6 : 1, anchor: .bottomTrailing)
+                .allowsHitTesting(!composing)
+                .accessibilityHidden(composing)
+                .animation(InlineTaskComposer.morph, value: composing)
+        }
+    }
 }
 #endif

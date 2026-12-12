@@ -264,7 +264,8 @@ public struct WorkspacesList: View {
             })
             .navigationTitle("Workspaces")
             .background { WorkspacesToolbarHost(host: self) }
-            // New Workspace: the compose button above the tab bar, and the room the rows leave under it.
+            // New Workspace and new task: the compose button and the inline composer beside it above
+            // the tab bar (one line, the button's height), and the room the rows leave under them.
             .environment(\.cmuxMobileFloatingBottomRoom, WorkspaceComposeButton.room)
             .overlay { WorkspaceComposeHost(host: self) }
             // "Updating…" (the shell's top toast) only when a refresh is slow: it reads the inbox
@@ -1495,7 +1496,7 @@ public struct WorkspacesList: View {
     /// The compose button at the bottom trailing corner (`WorkspaceComposeButton`): New Workspace on
     /// the target Mac, and the other ways to start in its panel. Its own view (`WorkspaceComposeHost`)
     /// because the recent folders read the workspaces.
-    func composeButton() -> some View {
+    func composeButton(openChanged: @escaping (Bool) -> Void = { _ in }) -> some View {
         let target = target
         return WorkspaceComposeButton(
             creator: creator, target: target, showsMacPicker: scope == .all, sameNames: sameNames,
@@ -1507,11 +1508,17 @@ public struct WorkspacesList: View {
             agentDestinations: NewAgentChatDestination.all(creator),
             createOn: { start, directory, macID in create(start, directory: directory, on: macID) },
             browsesFolders: target.map { creator.options(on: $0.id).directories && creator.folders.offersBrowsing(on: $0.id) } ?? false,
-            unavailable: { newWorkspaceUnavailable() }
+            unavailable: { newWorkspaceUnavailable() },
+            openChanged: openChanged
         ) { start, directory in
             create(start, directory: directory, on: target?.id)
         }
         .equatable()
+    }
+
+    /// New task, inline (`InlineTaskComposer`): the composer bar beside the compose button.
+    func inlineComposer(composeOpen: Bool, expanded: Binding<Bool>) -> some View {
+        InlineTaskComposer(creator: creator, sameNames: sameNames, composeOpen: composeOpen, expanded: expanded)
     }
 
     /// On for the chosen scope; turning one on chooses it (turning the chosen one off does nothing).
