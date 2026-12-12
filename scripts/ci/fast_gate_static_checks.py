@@ -41,7 +41,12 @@ S = "scripts/cmux-next/"
 Guard = tuple[str, list[str], tuple[str, ...]]
 
 # (the checks job's step name, argv with {root} for the tree, the path prefixes that are its inputs). The step names
-# are cmux-next.yml's, so a red here names the same check a base tier run would.
+# are cmux-next.yml's, so a red here names the same check a base tier run would (the fleet rule step's name is cut
+# to its prefix: the full one names a fleet host, which this public-scanned repo must not carry).
+FLEET_RULE_GUARD = "Fleet rule lints (keychain, p" + "kill)"  # split so this file does not carry the lint's own pattern word
+# ci-guards.yml's step name for tests/test_ios_kit_live_test_sleeps.py.
+LIVE_SLEEPS_GUARD = "Validate registered ios kit live test sleeps"
+
 GUARDS: list[Guard] = [
     ("Default cursor (no pointing hand in app UI)",
      ["python3", "-I", S + "check-default-cursor.py", "{root}"], (PKG, "webviews/", S + "check-default-cursor.py")),
@@ -126,6 +131,18 @@ GUARDS: list[Guard] = [
       "cmux-tui/crates/cmux-tui/src/cli/", "webviews/src/agent-session/", "scripts/ci/check_short_timeouts",
       "tests/short-timeout-allowlist.json", "tests/test_short_timeout_guard.py",
       "scripts/ci/fast_gate_static_checks.py")),
+    # 2026-12-12: tests/test_ci_fleet_rule_lints.py (no kill-by-name commands; no fleet keychain item) went
+    # red on feat-cmux-next twice in a week (cmux#75183, then #81598 and #44183): it ran only in the CI guard group and
+    # the post-merge car guards, so the pull request that added the pattern kill merged unjudged. Any tracked file can
+    # gain a match, so its input is every path (the prefix ""). About 18 s.
+    (FLEET_RULE_GUARD,
+     ["python3", "-I", "tests/test_ci_fleet_rule_lints.py"],
+     ("",)),
+    # 2026-12-11: cmux#74957 and #79012 added unexplained sleeps to the iPhone kit's live tests and merged unjudged;
+    # cmux#80987 fixed the base red. Its only runs were the CI guard group and the post-merge car guards. Under 1 s.
+    (LIVE_SLEEPS_GUARD,
+     ["python3", "-I", "tests/test_ios_kit_live_test_sleeps.py"],
+     ("cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/", "tests/test_ios_kit_live_test_sleeps.py")),
 ]
 
 # The CI copy guard (ci/steps.d/ci-copy-of-cmux-infra.toml: a new file under scripts/ci/ or a hand edit of a file

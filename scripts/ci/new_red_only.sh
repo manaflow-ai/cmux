@@ -186,7 +186,11 @@ fi
 # the base's older committed copies instead, and every difference read as the change's red: cmux#81253 (run
 # 48980740060, 2026-12-12) changed no scripts/ci file, yet tests/test_ci_no_bare_urlopen.py and
 # tests/test_ci_sparse_checkout_imports.py passed on the base and failed on the head, with the overlay alone.
-if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+if [[ -n "${CMUX_LAND_GATE_CI_OVERLAY:-}" ]]; then
+  mkdir -p "$tree/scripts/ci" && cp -pR "$CMUX_LAND_GATE_CI_OVERLAY/." "$tree/scripts/ci/" ||
+    base_unknown "could not lay the fleet land-gate CI overlay"
+  echo "$name: laid the fleet land-gate CI overlay on the base"
+elif [[ "${GITHUB_ACTIONS:-}" == true ]]; then
   laid=0
   while IFS= read -r -d '' p; do
     [[ -f "$p" ]] || continue

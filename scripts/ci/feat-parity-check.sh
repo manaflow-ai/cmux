@@ -601,25 +601,29 @@ if [[ "$mode" == land-gates ]]; then
   tree="$lg_dir/merge"
   lg_cleanup() { git -C "$root" worktree remove --force "$tree" >/dev/null 2>&1 || true; rm -rf "$lg_dir"; }
   trap lg_cleanup EXIT
-  # The ci-stable overlay the checkout got (ci_infra_overlay.sh on Actions, the worker's overlayStepInfra on the
-  # pool) changed $root's scripts/ci, not the merge worktree's: cmux#79347's land gates (2026-12-10) ran the TIP
-  # tree's own scripts/ci, without command_lines or apt-retry.sh, and 63 test files failed that ci-stable passes
-  # (RFD 0284). Lay every scripts/ci file the checkout has changed or added over $tree's.
-  lg_overlay() {
-    local f n=0
-    while IFS= read -r f; do
-      [[ -n "$f" && -f "$root/$f" ]] || continue
-      mkdir -p "$tree/$(dirname "$f")" && cp -p "$root/$f" "$tree/$f" || exit 3
-      n=$((n + 1))
-    done < <(git -C "$root" ls-files -m -o --exclude-standard -- scripts/ci)
-    (( n == 0 )) || echo "land-gate checkout: $n scripts/ci file(s) of this checkout's ci-stable overlay laid over it"
-  }
+  # Capture the checkout's ci-stable overlay (RFD 0284) before running any checks. The merge tree and its base
+  # replay both read this copy, so a change to runner tooling doesn't count as a new PR failure.
+  overlay_dir="$lg_dir/overlay"
+  overlay_count=0
+  git -C "$root" ls-files -z -m -o --exclude-standard -- scripts/ci > "$lg_dir/overlay-paths" || exit 3
+  while IFS= read -r -d '' f; do
+    [[ -f "$root/$f" ]] || continue
+    path="${f#scripts/ci/}"
+    mkdir -p "$(dirname "$overlay_dir/$path")" && cp -p "$root/$f" "$overlay_dir/$path" || exit 3
+    overlay_count=$((overlay_count + 1))
+  done < "$lg_dir/overlay-paths"
+  if (( overlay_count == 0 )); then
+    overlay_dir=""
+  fi
   lg_merge() { # TIP: $tree is TIP with HEAD merged in, and $steps its routed land_gate steps; 1 on a conflict
     git -C "$root" worktree remove --force "$tree" >/dev/null 2>&1 || true
     git -C "$root" worktree add --quiet --detach "$tree" "$1" || exit 3
     git -C "$tree" -c user.name=cmux-ci -c user.email=cmux-ci@users.noreply.github.com merge --quiet --no-ff --no-edit "$head" ||
       return 1
-    lg_overlay
+    if [[ -n "$overlay_dir" ]]; then
+      mkdir -p "$tree/scripts/ci" && cp -pR "$overlay_dir/." "$tree/scripts/ci/" || exit 3
+      echo "land-gate checkout: $overlay_count scripts/ci file(s) of this checkout's ci-stable overlay laid over it"
+    fi
     git -C "$tree" show --no-notes --no-show-signature --no-patch \
       --format='land-gate checkout: commit=%H tree=%T parents=%P' HEAD ||
       echo "land-gate checkout: unavailable" >&2
@@ -652,7 +656,8 @@ if [[ "$mode" == land-gates ]]; then
   fi
   lg_run() {
     local rc=0
-    (cd "$tree" && python3 scripts/ci/ci_steps.py run --job linux --paths-file "$lg_dir/changed" --only "$steps") || rc=$?
+    (cd "$tree" && CMUX_LAND_GATE_CI_OVERLAY="$overlay_dir" \
+      python3 scripts/ci/ci_steps.py run --job linux --paths-file "$lg_dir/changed" --only "$steps") || rc=$?
     # ci/run exits 1 for a blocking step's red; any other code is the runner's own fault, not a verdict.
     [[ "$rc" -eq 0 || "$rc" -eq 1 ]] || rc=3
     return "$rc"

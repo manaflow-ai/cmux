@@ -1119,6 +1119,15 @@ def _names(text: str, token: str) -> bool:
     return bool(re.search(rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])", _without_comments(text)))
 
 
+def _without_dotted_uses(text: str, token: str) -> str:
+    """`text` without `token.member` where the member is no script extension: a dotted name (a log key, a
+    member access) in a Swift, Rust or JavaScript source, not the script `token` is the stem of. The script
+    itself stays named as `token.py`, `dir/token` or a bare `token`. AppLogTests.swift's "sim.stream state=1"
+    log line named scripts/nightly-sim/sim.py, which made scripts/ci/owned_build_state.py every area."""
+    extensions = "|".join(re.escape(suffix.lstrip(".")) for suffix in _WALKABLE_SCRIPT_SUFFIXES)
+    return re.sub(rf"(?<![A-Za-z0-9_/.-]){re.escape(token)}\.(?!(?:{extensions})\b)[A-Za-z_]\w*", "", text)
+
+
 def _is_assertion(node: ast.AST) -> bool:
     if isinstance(node, ast.Assert):
         return True
@@ -1469,7 +1478,7 @@ def ci_helper_areas(
                     text = (root / referrer).read_text(encoding="utf-8", errors="replace")
                 except OSError:
                     return every_area(f"could not read {referrer}")
-                if not _names(_without_slash_comments(text), token):
+                if not _names(_without_dotted_uses(_without_slash_comments(text), token), token):
                     continue
             tui_areas = cmux_tui_source_areas(referrer) if role is None else None
             if tui_areas is not None:

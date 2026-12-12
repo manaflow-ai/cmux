@@ -8,12 +8,22 @@ apt-retry.sh: 63 test files red that ci-stable passes. After: the overlaid files
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "ci" / "feat-parity-check.sh"
+REPLAY_STEPS = """import subprocess
+import sys
+TABLE = "t"
+def load(table): return table
+def controller_land_gates(table, changed): return ["overlaid"]
+if __name__ == "__main__":
+    check = "cat scripts/ci/finding; if test -f b.txt; then cat b.txt; fi; exit 1"
+    sys.exit(subprocess.call(["bash", "scripts/ci/new_red_only.sh", "fixture", "--", "bash", "-c", check]))
+"""
 STEPS = """import sys
 TABLE = "t"
 def load(table): return table
@@ -32,6 +42,7 @@ def git(cwd, *args):
 class LandGatesCarryTheOverlay(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
         origin = self.dir / "origin.git"
         git(self.dir, "init", "-q", "--bare", "-b", "feat-cmux-next", str(origin))
         self.work = self.dir / "work"
@@ -48,7 +59,7 @@ class LandGatesCarryTheOverlay(unittest.TestCase):
         git(self.work, "commit", "-qm", "the pull request")
 
     def gates(self):
-        env = dict(os.environ, CMUX_CI_STEP_KEY="test")
+        env = dict(os.environ, CMUX_CI_STEP_KEY="test", GITHUB_ACTIONS="")
         return subprocess.run(["bash", str(SCRIPT), "land-gates", self.base], cwd=self.work, env=env,
                               capture_output=True, text=True, timeout=120)
 
@@ -64,6 +75,26 @@ class LandGatesCarryTheOverlay(unittest.TestCase):
         got = self.gates()
         self.assertEqual(got.returncode, 1, got.stdout + got.stderr)
         self.assertNotIn("overlay laid over it", got.stdout)
+
+    def test_the_overlay_reaches_the_base_replay_and_preserves_a_pr_failure(self):
+        ci = self.work / "scripts" / "ci"
+        (ci / "ci_steps.py").write_text(REPLAY_STEPS)
+        shutil.copyfile(SCRIPT.with_name("new_red_only.sh"), ci / "new_red_only.sh")
+        (ci / "finding").write_text("FAIL: test_infra (fixture.Guards)\n")
+
+        inherited = self.gates()
+        self.assertEqual(inherited.returncode, 0, inherited.stdout + inherited.stderr)
+        self.assertIn("laid the fleet land-gate CI overlay on the base", inherited.stdout)
+        self.assertIn("red on the base too", inherited.stdout)
+
+        finding = "FAIL: test_pr_change (fixture.Guards)"
+        (self.work / "b.txt").write_text(finding + "\n")
+        git(self.work, "add", "b.txt")
+        git(self.work, "commit", "-qm", "introduce a new failure")
+        own = self.gates()
+        self.assertEqual(own.returncode, 1, own.stdout + own.stderr)
+        self.assertIn(finding, own.stdout.split("adds failures the base lacks:", 1)[1])
+        self.assertNotIn("FAIL: test_infra", own.stdout.split("adds failures the base lacks:", 1)[1])
 
 
 if __name__ == "__main__":
