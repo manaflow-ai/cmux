@@ -22,7 +22,7 @@ public struct ControlDeadline: Sendable {
         // Main-thread time in Chromium's start after `mark` does not count (MainThreadEngineStart).
         let engineStart = MainThreadEngineStart.shared
         let mark = mark ?? engineStart.total
-        let race = Race<T>()
+        let race = DeadlineRace<T>()
         return try await withCheckedThrowingContinuation { continuation in
             race.begin(continuation)
             let work = Task {
@@ -38,48 +38,6 @@ public struct ControlDeadline: Sendable {
                 if race.finish(.failure(timeout)) { work.cancel() }
             }
             race.onFinish { timer.cancel() }
-        }
-    }
-
-    private final class Race<T: Sendable>: Sendable {
-        private struct State {
-            var continuation: CheckedContinuation<T, any Error>?
-            var done = false
-            var cleanup: (@Sendable () -> Void)?
-        }
-
-        private let state = Mutex(State())
-
-        func begin(_ continuation: CheckedContinuation<T, any Error>) {
-            state.withLock { $0.continuation = continuation }
-        }
-
-        /// Registers cleanup; runs it now if the race already ended.
-        func onFinish(_ cleanup: @escaping @Sendable () -> Void) {
-            let runNow = state.withLock { state -> Bool in
-                if state.done { return true }
-                state.cleanup = cleanup
-                return false
-            }
-            if runNow { cleanup() }
-        }
-
-        /// Returns true for the first caller, which resumes the waiter.
-        @discardableResult
-        func finish(_ result: Result<T, any Error>) -> Bool {
-            let (continuation, cleanup) = state.withLock { state -> (CheckedContinuation<T, any Error>?, (@Sendable () -> Void)?) in
-                guard !state.done else { return (nil, nil) }
-                state.done = true
-                defer {
-                    state.continuation = nil
-                    state.cleanup = nil
-                }
-                return (state.continuation, state.cleanup)
-            }
-            guard let continuation else { return false }
-            continuation.resume(with: result)
-            cleanup?()
-            return true
         }
     }
 }
