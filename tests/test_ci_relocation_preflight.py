@@ -101,5 +101,93 @@ class RelocationPreflightTests(unittest.TestCase):
             audit.audit(self.repo, "missing-revision", "HEAD")
 
 
+    # Both files stay in the tree: git rename detection cannot see this cut.
+    site = "const PROBE_TIMEOUT: Duration = Duration::from_secs(2);"
+    retained = "const KEEP_TIMEOUT: Duration = Duration::from_secs(3);"
+    other = "const OTHER_TIMEOUT: Duration = Duration::from_secs(4);"
+    split_dest = "cmux-tui/crates/acpmux/src/parts.rs"
+
+    def timeout_fixture(self, destination=None, count=2):
+        self.write(self.old, self.site + "\n" + self.retained + "\n")
+        self.write(self.split_dest, destination if destination is not None else self.other + "\n")
+        self.write(audit.TIMEOUT, json.dumps({"allow": {
+            f"{self.old}:rust-duration": {"count": count, "reason": "existing source debt"},
+            f"{self.split_dest}:rust-duration": {"count": 1, "reason": "existing destination debt"},
+        }}))
+        self.commit("timeout fixture")
+        self.base = self.git("rev-parse", "HEAD").strip()
+
+    def split_report(self):
+        report = audit.audit(self.repo, self.base, "HEAD", split_timeouts=True)["timeout_sites"]
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        return report
+
+    def test_split_between_existing_files_preserves_other_sites(self):
+        self.timeout_fixture()
+        self.write(self.old, self.retained + "\n")
+        self.write(self.split_dest, self.other + "\n" + self.site + "\n")
+        self.commit("split declaration")
+        report = self.split_report()
+        self.assertEqual(report["changed_paths"], 2)
+        self.assertEqual(report["unique_blobs"], 4)
+        self.assertEqual(len(report["findings"]), 1)
+        row = report["findings"][0]
+        self.assertEqual((row["status"], row["source"]), ("candidate_transfer", self.site))
+        lost, gained = row["losses"][0], row["gains"][0]
+        self.assertEqual((lost["pattern_before"], lost["pattern_after"]), (2, 1))
+        self.assertEqual((gained["pattern_before"], gained["pattern_after"]), (1, 2))
+        self.assertEqual(lost["row_before"]["reason"], "existing source debt")
+        self.assertEqual(gained["row_after"]["count"], 1)
+
+    def test_copy_and_unrelated_new_site_are_unmatched_gains(self):
+        self.timeout_fixture()
+        self.write(self.split_dest, self.other + "\n" + self.site + "\n" +
+                   "const NEW_TIMEOUT: Duration = Duration::from_secs(7);\n")
+        self.commit("copy and add timeout")
+        rows = self.split_report()["findings"]
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(row["status"] == "unmatched_gain" for row in rows))
+
+    def test_multiple_destinations_require_review(self):
+        self.timeout_fixture()
+        self.write(self.old, self.retained + "\n")
+        self.write(self.split_dest, self.other + "\n" + self.site + "\n")
+        self.write(self.split_dest.replace("parts.rs", "more.rs"), self.site + "\n")
+        self.commit("ambiguous split")
+        row, = self.split_report()["findings"]
+        self.assertEqual(row["status"], "review_ambiguous")
+        self.assertEqual(len(row["gains"]), 2)
+
+    def test_context_change_is_not_a_text_move(self):
+        self.timeout_fixture(self.other + "\n// timeout: reviewed\n" + self.site + "\n")
+        self.write(self.old, "// timeout: reviewed\n" + self.site + "\n" + self.retained + "\n")
+        self.write(self.split_dest, self.other + "\n" + self.site + "\n")
+        self.commit("change review comments, not source lines")
+        row, = self.split_report()["findings"]
+        self.assertEqual(row["status"], "review_context")
+
+    def test_moving_into_rust_tests_does_not_create_a_candidate(self):
+        self.timeout_fixture()
+        self.write(self.old, self.retained + "\n")
+        self.write(self.split_dest.replace("parts.rs", "parts_tests.rs"), self.site + "\n")
+        self.commit("move into tests")
+        row, = self.split_report()["findings"]
+        self.assertEqual(row["status"], "unmatched_loss")
+        self.assertEqual(row["gains"], [])
+
+    def test_incorrect_base_count_requires_review(self):
+        self.timeout_fixture(count=3)
+        self.write(self.old, self.retained + "\n")
+        self.write(self.split_dest, self.other + "\n" + self.site + "\n")
+        self.commit("split from stale baseline")
+        row, = self.split_report()["findings"]
+        self.assertEqual(row["status"], "review_baseline")
+
+    def test_blob_batch_rejects_missing_object(self):
+        self.assertEqual(audit.read_source_blobs(self.repo, set()), {})
+        with self.assertRaisesRegex(ValueError, "unexpected blob response"):
+            audit.read_source_blobs(self.repo, {"0" * 40})
+
+
 if __name__ == "__main__":
     unittest.main()
