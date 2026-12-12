@@ -276,6 +276,10 @@ impl Movable {
     }
 
     /// The writer reached the fence: nothing of this connection is written from here.
+    pub(crate) fn fd_dbg(&self) -> i32 {
+        self.fd
+    }
+
     pub(crate) fn fenced(&self) {
         crate::daemon::hgd(format_args!(
             "cap fd{} fenced prev_state={}",

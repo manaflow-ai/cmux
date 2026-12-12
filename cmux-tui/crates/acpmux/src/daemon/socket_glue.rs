@@ -153,3 +153,7 @@ pub(crate) fn hgd(msg: std::fmt::Arguments<'_>) {
         .unwrap_or(0);
     eprintln!("HGD {ms} p{} {msg}", std::process::id());
 }
+
+pub(crate) fn hgd_cut(s: &str) -> &str {
+    s.char_indices().nth(110).map_or(s, |(i, _)| &s[..i])
+}
