@@ -279,13 +279,26 @@ final class SidebarFooterBand {
         }
         if let liveMaxX { x = liveMaxX + Metrics.space1 }
         let end = (searchMinX ?? host.bounds.width - Metrics.space4) - Metrics.space1
-        guard x + size.width <= end else {
+        // A long mark (a DEV build's commit, slot, time and branch) is cut at the room it has, its tail truncated, so
+        // its lead (the commit) always shows; it steps out of the line only under `minimumLiveBadgeWidth`.
+        let width = Self.liveBadgeWidth(fitting: size.width, room: end - x)
+        guard width > 0 else {
             badge.frame = .zero
             return nil
         }
-        badge.frame = WindowTitlebar.alignedFrame(NSRect(x: x, y: midY - size.height / 2, width: size.width, height: size.height),
+        badge.frame = WindowTitlebar.alignedFrame(NSRect(x: x, y: midY - size.height / 2, width: width, height: size.height),
                                                   scale: host.window?.backingScaleFactor ?? 2)
         return badge.frame.maxX
+    }
+
+    /// The narrowest the footer's mark is shown at, cut; below it the mark leaves the line.
+    static let minimumLiveBadgeWidth: CGFloat = 56
+
+    /// The mark's width in `room`: its fitting width when that fits, else `room` when at least
+    /// ``minimumLiveBadgeWidth``, else 0 (not shown).
+    static func liveBadgeWidth(fitting: CGFloat, room: CGFloat) -> CGFloat {
+        if fitting <= room { return fitting }
+        return room >= minimumLiveBadgeWidth ? room.rounded(.down) : 0
     }
 
     // MARK: Experiments mark
