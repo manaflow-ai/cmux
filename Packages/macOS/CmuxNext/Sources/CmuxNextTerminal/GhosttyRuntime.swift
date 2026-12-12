@@ -291,6 +291,7 @@ public final class GhosttyRuntime {
         applyChromePaddingFloor(to: config)
         ghostty_config_finalize(config)
         loadImageStorageDefaultIfUnset(into: config)
+        loadClipboardWriteDefaultIfUnset(into: config)
         let count = ghostty_config_diagnostics_count(config)
         for index in 0..<count {
             let diagnostic = ghostty_config_get_diagnostic(config, index)

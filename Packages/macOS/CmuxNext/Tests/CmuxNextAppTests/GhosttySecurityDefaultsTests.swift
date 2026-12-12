@@ -6,11 +6,9 @@ import Testing
 @MainActor
 @Suite("Ghostty security defaults", .serialized)
 struct GhosttySecurityDefaultsTests {
-    /// Program clipboard writes (OSC 52, e.g. Claude Code copying text) are
-    /// silent by default, as in Ghostty and classic cmux: no consent dialog.
-    @Test(arguments: ["", "clipboard-write = allow\n"])
-    func programClipboardWritesAreAllowedByDefault(_ text: String) throws {
-        #expect(try resolvedString("clipboard-write", configText: text) == "allow")
+    @Test(arguments: [("", "ask"), ("clipboard-write = allow\n", "allow")])
+    func programClipboardWritesAskUnlessExplicitlyAllowed(text: String, expected: String) throws {
+        #expect(try resolvedString("clipboard-write", configText: text) == expected)
     }
 
     @Test func explicitClipboardWriteAskStillAsks() throws {
@@ -35,6 +33,10 @@ struct GhosttySecurityDefaultsTests {
 
     @Test func themeClipboardWriteDenyStaysDenied() throws {
         #expect(try resolvedString("clipboard-write", configText: "", themeText: "clipboard-write = deny\n") == "deny")
+    }
+
+    @Test func themeClipboardWriteAllowStaysAllowed() throws {
+        #expect(try resolvedString("clipboard-write", configText: "", themeText: "clipboard-write = allow\n") == "allow")
     }
 
     @Test func cmuxUsesABoundedViewerImageDefault() throws {
