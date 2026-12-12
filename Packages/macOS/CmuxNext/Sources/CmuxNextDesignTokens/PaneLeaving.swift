@@ -8,4 +8,8 @@
 public protocol PaneLeaving: AnyObject {
     /// The pane left its layout in a change that has not shown yet: its view shows as it was until that change shows.
     var isLeaving: Bool { get }
+
+    /// The pane's content left it while it leaves (a drop moved its tab's view into another pane): it has nothing to
+    /// show as it was, so it hides now, with its chrome, instead of showing its empty ground to the change's end.
+    func leavingPaneLostItsContent()
 }

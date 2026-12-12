@@ -288,7 +288,7 @@ final class LayoutViewContext {
     /// they keep their rank until then. A pane with no host does nothing.
     func retire(_ pane: PaneID, from screen: ScreenID, until: Retirement) {
         guard let host = hosts.removeValue(forKey: pane) else { return }
-        host.isLeaving = true
+        host.leave() // hides now when its content already went to another pane (a drop)
         retired[pane] = (host, screen, until, true)
         // A close took it out of the layout now: the provider's shown panes lose it in this update, only its teardown
         // waits. A zoom's covered pane is still in the layout (its focus topology, theme, suspend): the provider keeps it.
