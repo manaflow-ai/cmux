@@ -22,7 +22,7 @@ enum NewWorkspacePlacements {
                                    legacy: windows.services.sidebarLayout.unavailableReason != nil, machines: windows.services.machines) } == true
                 ? nil : windows.services.machines.daemon(forWorkspace: id)?.machineID
         }
-        return NewWorkspaceDefaultSlot(placement: placement, current: current, currentMachine: currentMachine, currentGaps: NewWorkspaceDefaultSlot.gaps(around: current, in: model?.sections))
+        return NewWorkspaceDefaultSlot(placement: placement, current: current, currentMachine: currentMachine, currentGaps: NewWorkspaceDefaultSlot.gaps(around: current, in: model?.sections)).current { id in PendingWorkspaceRows.shared.rows.contains { $0.id == id } ? nil : windows.pendingPlacements[id].flatMap { $0.slot == nil ? $0.byDefault : nil } } // a create a close took: its row went
     }
 
     /// Whether workspace `id` shows outside the window's workspace list: an item of a section of
