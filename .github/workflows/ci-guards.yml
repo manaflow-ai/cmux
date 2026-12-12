@@ -3931,6 +3931,14 @@ jobs:
           python3 scripts/lint-capture-access.py --self-test
           python3 scripts/lint-capture-access.py
 
+      # A /usr/bin/security call on a locked login keychain raises macOS's unlock prompt on an unattended Mac;
+      # every caller checks acpmux::vault::store::keychain_locked() first (cmuxterm-hq prompt-on-an-unattended-screen.md).
+      - name: Validate /usr/bin/security callers fail fast on a locked keychain
+        if: ${{ !cancelled() && matrix.group == 'quality-determinism' }}
+        run: |
+          python3 scripts/lint-security-keychain-locked.py --self-test
+          python3 scripts/lint-security-keychain-locked.py
+
       - name: Validate no short fixed gates on Cloud and daemon slow paths
         if: ${{ !cancelled() && matrix.group == 'quality-determinism' }}
         run: |

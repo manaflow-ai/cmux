@@ -445,6 +445,10 @@ impl Sinks for LiveSinks {
         if std::env::consts::OS != "macos" {
             return Err("provider tokens live in this Mac's Keychain: run cmux keys on the Mac that connected the provider".into());
         }
+        // A locked keychain would raise macOS's unlock prompt (vault::store::keychain_locked).
+        if acpmux::vault::store::keychain_locked() {
+            return Err("the login keychain is locked; unlock it, then try again".into());
+        }
         let output = cmux_process::Command::new("/usr/bin/security")
             .args(["find-generic-password", "-s", PROVIDER_SERVICE, "-a", provider_account, "-w"])
             .stderr(cmux_process::Stdio::null())

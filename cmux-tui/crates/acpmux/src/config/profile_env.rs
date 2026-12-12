@@ -194,6 +194,10 @@ pub fn keychain_lookup(service: &str, account: Option<&str>) -> Result<String, S
             Read::Legacy => {}
         }
     }
+    // A locked keychain makes `security` raise macOS's unlock prompt (vault::store::keychain_locked).
+    if std::env::consts::OS == "macos" && crate::vault::store::keychain_locked() {
+        return Err("the login keychain is locked; unlock it, then try again".into());
+    }
     let mut cmd = if std::env::consts::OS == "macos" {
         let mut c = std::process::Command::new("/usr/bin/security");
         c.args(["find-generic-password", "-s", service]);

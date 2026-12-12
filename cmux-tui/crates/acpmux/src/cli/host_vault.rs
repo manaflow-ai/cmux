@@ -270,6 +270,10 @@ pub fn claude_signed_in(keychain: impl FnOnce() -> SignedIn) -> SignedIn {
 pub fn claude_keychain_item() -> SignedIn {
     use std::process::{Command, Stdio};
     use wait_timeout::ChildExt;
+    // A locked keychain would raise macOS's unlock prompt (vault::store::keychain_locked).
+    if crate::vault::store::keychain_locked() {
+        return SignedIn::Unknown;
+    }
     let Ok(mut child) = Command::new("/usr/bin/security")
         .args(["find-generic-password", "-s", "Claude Code-credentials"])
         .stdin(Stdio::null())
