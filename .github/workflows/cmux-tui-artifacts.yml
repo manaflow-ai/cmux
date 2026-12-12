@@ -3883,14 +3883,29 @@ jobs:
           # (written last) and keeps that publication. It never overwrites; an
           # upload that never completes fails after CMUX_R2_ADOPT_WAIT_SECONDS.
           adopt_after_conflict() {
-            local directory="$1" prefix="$2" waited=0
+            local directory="$1" prefix="$2" waited=0 cache="${cache:-public, max-age=31536000, immutable}"
             # Below the job's 15-minute timeout, so the failure is annotated.
             local limit="${CMUX_R2_ADOPT_WAIT_SECONDS:-480}"
             echo "Another run is publishing https://files.cmux.com/$prefix/; waiting for it to complete."
             # A new query each time: the edge can cache a 404.
             until published_before "$prefix" "$waited"; do
               if (( waited >= limit )); then
-                echo "::error title=immutable-r2-conflict::$prefix: another run wrote it first and did not complete it within ${limit}s; repair the prefix deliberately"
+                # R2_CLAIM_TAKEOVER: past the limit the claim has expired. When the published checksums file is
+                # byte-identical to this run's, the half-written prefix holds the same bytes, so this run completes
+                # it (write-once accepts identical objects; manifest.json last). Run 48752020963 failed twice on a
+                # prefix its own dead attempt left half-written.
+                if [[ -n "${claim:-}" ]] && curl --fail --silent --show-error --location --max-time 60 \
+                    -o "$RUNNER_TEMP/published-claim" "https://files.cmux.com/$prefix/$(basename "$claim")?takeover=$GITHUB_RUN_ID" &&
+                    cmp -s "$RUNNER_TEMP/published-claim" "$claim"; then
+                  echo "::warning title=R2 claim taken over::$prefix: the run that claimed it stopped within ${limit}s; its checksums match this run's, so this run completes it"
+                  for file in "$directory"/*; do
+                    [[ "$(basename "$file")" == manifest.json ]] && continue
+                    upload_object "$file" "$prefix" "$cache" true
+                  done
+                  [[ -f "$directory/manifest.json" ]] && upload_object "$directory/manifest.json" "$prefix" "$cache" true
+                  return 0
+                fi
+                echo "::error title=immutable-r2-conflict::$prefix: another run wrote it first and did not complete it within ${limit}s, and its checksums differ from this run's; repair the prefix deliberately"
                 exit 1
               fi
               sleep 15
