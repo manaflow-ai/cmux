@@ -146,13 +146,26 @@ fn with_chat_autocompact(args: &[OsString]) -> Vec<OsString> {
     apply_autocompact(args, edit)
 }
 
-/// Applies one [`acpmux::terminal_autocompact::AutocompactEdit`] to `args`.
+/// Whether `args` start a Claude session rather than run a subcommand (`claude attach ID`,
+/// `claude agents`, `claude mcp list`) or print help. Claude Code reads its subcommand only
+/// as the first word, so an option put in front of one (`--settings X attach ID`) turns the
+/// command into a new session with the prompt `attach ID`: a subcommand goes to Claude as given.
+fn starts_session(args: &[OsString]) -> bool {
+    let args = args.iter().map(|arg| arg.to_string_lossy().into_owned()).collect::<Vec<_>>();
+    !launch_classification::is_non_launch(&args)
+}
+
+/// Applies one [`acpmux::terminal_autocompact::AutocompactEdit`] to `args` when they start a
+/// session ([`starts_session`]); a subcommand keeps its arguments.
 fn apply_autocompact(
     args: &[OsString],
     edit: acpmux::terminal_autocompact::AutocompactEdit,
 ) -> Vec<OsString> {
     use acpmux::terminal_autocompact::AutocompactEdit;
     let mut out = args.to_vec();
+    if !starts_session(args) {
+        return out;
+    }
     match edit {
         AutocompactEdit::Keep => {}
         AutocompactEdit::Prepend(value) => {
@@ -211,8 +224,7 @@ fn should_inject(args: &[OsString], getenv: impl Fn(&str) -> Option<OsString>) -
     if !fs::metadata(socket).is_ok_and(|metadata| metadata.file_type().is_socket()) {
         return false;
     }
-    let args = args.iter().map(|arg| arg.to_string_lossy().into_owned()).collect::<Vec<_>>();
-    !launch_classification::is_non_launch(&args)
+    starts_session(args)
 }
 
 /// Builds the launch arguments and picks the hook helper the settings use.
@@ -548,16 +560,23 @@ fn shim_script(executable: &Path, dir: &Path) -> anyhow::Result<String> {
 }
 
 /// Claude Code arguments that do not start a session: informational flags and
-/// management subcommands. They run without hooks. Unknown options classify
-/// as a launch, since skipping hooks on a session costs more than adding them
-/// to a management command.
+/// subcommands. They go to Claude unchanged, since any option the wrapper puts
+/// in front of a subcommand makes Claude read it as a prompt. Unknown options
+/// classify as a launch, since skipping hooks on a session costs more than
+/// adding them to a command.
 mod launch_classification {
     const INFORMATIONAL: &[&str] = &["--help", "-h", "--version", "-v"];
-    const MANAGEMENT_COMMANDS: &[&str] = &[
+    /// Every subcommand and alias `claude --help` lists (Claude Code 2.1.336), and the hidden
+    /// `daemon` and `project`. A new Claude subcommand belongs here, or the shim breaks it.
+    pub(super) const SUBCOMMANDS: &[&str] = &[
+        "agents",
+        "attach",
         "auth",
         "auto-mode",
+        "daemon",
         "doctor",
         "gateway",
+        "import",
         "install",
         "kill",
         "logs",
@@ -565,13 +584,15 @@ mod launch_classification {
         "plugin",
         "plugins",
         "project",
+        "purge",
+        "respawn",
         "rm",
         "setup-token",
         "stop",
+        "ultrareview",
         "update",
         "upgrade",
     ];
-    const DAEMON_SUBCOMMANDS: &[&str] = &["logs", "status", "stop", "uninstall"];
     const MANAGEMENT_DISQUALIFYING: &[&str] = &[
         "--background",
         "--bg",
@@ -709,7 +730,7 @@ mod launch_classification {
         false
     }
 
-    /// Whether the first positional word is a management subcommand such as `mcp` or `doctor`.
+    /// Whether the first positional word is a subcommand such as `attach` or `mcp`.
     fn management(args: &[String]) -> bool {
         let mut index = 0;
         while index < args.len() {
@@ -718,11 +739,7 @@ mod launch_classification {
                 return false;
             }
             if is_positional(argument) {
-                return match argument {
-                    "agents" => agents_json(&args[index + 1..]),
-                    "daemon" => management_subcommand(args, index + 1, DAEMON_SUBCOMMANDS),
-                    command => MANAGEMENT_COMMANDS.contains(&command),
-                };
+                return SUBCOMMANDS.contains(&argument);
             }
             let name = option_name(argument);
             // Claude's debug filter takes an optional free-form value, so a
@@ -737,43 +754,6 @@ mod launch_classification {
                 return false;
             };
             index += width;
-        }
-        false
-    }
-
-    /// Whether `agents` is followed only by `--json` (once) and `--all`.
-    fn agents_json(rest: &[String]) -> bool {
-        let mut saw_json = false;
-        for argument in rest {
-            match argument.as_str() {
-                "--json" if !saw_json => saw_json = true,
-                "--all" => {}
-                _ => return false,
-            }
-        }
-        saw_json
-    }
-
-    /// Whether the next positional word after skipped log options is one of `allowed`.
-    fn management_subcommand(args: &[String], mut index: usize, allowed: &[&str]) -> bool {
-        while index < args.len() {
-            let argument = args[index].as_str();
-            if argument == "--" {
-                return false;
-            }
-            if is_positional(argument) {
-                return allowed.contains(&argument);
-            }
-            if !matches!(option_name(argument), "--json-path" | "--log-file") {
-                return false;
-            }
-            if argument.contains('=') {
-                index += 1;
-            } else if index + 1 < args.len() {
-                index += 2;
-            } else {
-                return false;
-            }
         }
         false
     }

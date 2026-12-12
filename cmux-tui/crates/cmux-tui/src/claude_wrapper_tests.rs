@@ -158,12 +158,14 @@ fn claude_wrapper_hook_commands_match_the_installed_hooks_or_fall_back_to_emit()
     )
     .unwrap();
     let command = emit["hooks"]["Stop"][0]["hooks"][0]["command"].as_str().unwrap();
+    // `--deadline-ms` follows the event, sized to the hook's timeout (cmux-tui-hooks).
     assert!(
         command.starts_with(
-            "'/opt/cmux tui/cmux-tui' agent hook emit --source 'claude' --event 'Stop' >/dev/null 2>&1||:;echo {};"
+            "'/opt/cmux tui/cmux-tui' agent hook emit --source 'claude' --event 'Stop' --deadline-ms "
         ),
         "{command}"
     );
+    assert!(command.contains(" >/dev/null 2>&1||:;echo {};"), "{command}");
     assert_eq!(
         emit["hooks"].as_object().unwrap().keys().collect::<Vec<_>>(),
         installed["hooks"].as_object().unwrap().keys().collect::<Vec<_>>()
@@ -291,9 +293,18 @@ fn claude_wrapper_injects_only_into_session_launches_in_a_live_terminal() {
         os(&["mcp", "list"]),
         os(&["--verbose", "doctor"]),
         os(&["agents", "--json"]),
+        os(&["agents"]),
+        os(&["attach", "fix-login"]),
+        os(&["--verbose", "attach", "a1b2"]),
+        os(&["respawn", "--all"]),
         os(&["daemon", "status"]),
+        os(&["daemon", "start"]),
     ] {
         assert!(!should_inject(&args, env(&[])), "{args:?} must pass through");
+    }
+    for word in launch_classification::SUBCOMMANDS {
+        let args = os(&[*word, "x"]);
+        assert!(!should_inject(&args, env(&[])), "`claude {word}` must pass through");
     }
     assert!(!should_inject(&[], env(&[(WRAPPER_ACTIVE_ENV, "1")])), "re-entry");
     assert!(!should_inject(&[], env(&[(HOOKS_DISABLED_ENV, "1")])), "disabled");
@@ -301,6 +312,30 @@ fn claude_wrapper_injects_only_into_session_launches_in_a_live_terminal() {
     assert!(!should_inject(&[], env(&[("CMUX_TUI_SOCKET", "")])), "no socket");
     let missing = &[("CMUX_TUI_SOCKET", "/nonexistent/cmux-tui.sock")];
     assert!(!should_inject(&[], env(missing)), "dead socket");
+}
+
+/// `claude attach ID` (and every other subcommand) reaches Claude exactly as typed: an
+/// `--autocompact` or `--settings` in front of it makes Claude start a new session whose
+/// prompt is `attach ID` (https://github.com/manaflow-ai/cmux/issues/74794).
+#[test]
+fn claude_wrapper_leaves_subcommands_like_attach_untouched() {
+    use acpmux::terminal_autocompact::AutocompactEdit;
+    for args in [
+        os(&["attach", "a1b2"]),
+        os(&["attach", "fix-login"]),
+        os(&["agents"]),
+        os(&["respawn", "a1b2"]),
+        os(&["--verbose", "attach", "a1b2"]),
+    ] {
+        assert!(!starts_session(&args), "{args:?}");
+        assert_eq!(apply_autocompact(&args, AutocompactEdit::Prepend("500k".into())), args);
+    }
+    let prompt = os(&["fix the attach button"]);
+    assert!(starts_session(&prompt));
+    assert_eq!(
+        apply_autocompact(&prompt, AutocompactEdit::Prepend("500k".into())),
+        os(&["--autocompact", "500k", "fix the attach button"])
+    );
 }
 
 /// Reuse restores private modes and refreshes the idle clock; idle copies are pruned.
