@@ -78,12 +78,20 @@ class AdoptSignsOffline(unittest.TestCase):
         self.assertIn(f'attest-store.sh "{BUNDLE}"', store["run"])
         self.assertEqual(store["env"]["GH_TOKEN"], "${{ steps.attest-token.outputs.token || github.token }}")
 
-    def test_the_sparse_checkout_carries_the_node_pin(self) -> None:
+    def test_both_sparse_checkouts_carry_the_offline_signing_inputs(self) -> None:
         sparse = [s for s in self.steps if "sparse" in s.get("with", {}) or "sparse-checkout" in s.get("with", {})]
         self.assertEqual(len(sparse), 2)
         for s in sparse:
             listed = s["with"].get("sparse") or s["with"].get("sparse-checkout")
-            self.assertIn(".node-version", listed.split())
+            self.assertLessEqual(
+                {
+                    ".node-version",
+                    "scripts/ci/attest-offline/",
+                    "scripts/ci/ensure-setup-node.sh",
+                    "scripts/ci/nightly-steps/attest-store.sh",
+                },
+                set(listed.split()),
+            )
 
 
 if __name__ == "__main__":
