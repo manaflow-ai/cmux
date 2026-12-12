@@ -264,6 +264,15 @@ jobs:
             fi
             exit 0
           fi
+          # An empty token bucket answers nothing: each read below waits out its 30 s and the step its 2-minute bound,
+          # and the outcome is the same as finding no failed run. /rate_limit costs no quota, so read it first and skip
+          # the lookup when fewer reads are left than it can spend (2026-12-01 12:43Z: fast-tier seed's coalesce took
+          # 2m11s with core remaining 0 until 12:56Z, on every feat-cmux-next push, in each base-coalesce caller).
+          left=$(timeout 10 gh api rate_limit --jq '.resources.core.remaining' 2>/dev/null || true)
+          if [[ "$left" =~ ^[0-9]+$ ]] && [ "$left" -lt 30 ]; then
+            echo "this token has $left REST reads left: no failed-run lookup, the window's claim stands"
+            exit 0
+          fi
           wf=${WORKFLOW_REF%%@*}; wf=${wf##*/}
           # One read of the window's push runs, filtered here to the states a failed run can be in: in progress, or
           # ended failure, timed_out or cancelled. A window holds about 25 runs an hour per workflow, so one page of
