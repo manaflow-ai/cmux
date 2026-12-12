@@ -304,8 +304,12 @@ impl Http {
         mode: BodyMode,
     ) -> Result<(Reply, usize), Failure> {
         let (idempotency_key, headers) = named;
-        let mut builder =
-            self.clients.fast.request(method, url).bearer_auth(&self.credential).timeout(timeout);
+        let mut builder = self.clients.fast.request(method, url).timeout(timeout);
+        // An empty credential is `owner.flags` signed out (the daemon refuses one for every other
+        // call): it sends no Authorization rather than an empty bearer.
+        if !self.credential.is_empty() {
+            builder = builder.bearer_auth(&self.credential);
+        }
         for (name, value) in headers {
             builder = match named_value(name, value) {
                 Ok(value) => builder.header(*name, value),
