@@ -198,23 +198,26 @@ async fn concurrent_picks_save_every_independent_account() {
             let harness = format!("harness-{i}");
             let account = format!("account-{i}");
             barrier.wait();
-            let result = daemon.next_pick(&json!({
-                "current": {"harness": harness},
-                "change": {"kind": "account", "account": account}
-            })).unwrap();
+            let result = daemon
+                .next_pick(&json!({
+                    "current": {"harness": harness},
+                    "change": {"kind": "account", "account": account}
+                }))
+                .unwrap();
             assert_eq!(result["pick"]["account"], account);
         }));
     }
     for task in tasks {
         task.await.unwrap();
     }
-    let saved: Value = serde_json::from_slice(
-        &std::fs::read(dir.join("pick-memory.json")).unwrap(),
-    ).unwrap();
+    let saved: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("pick-memory.json")).unwrap()).unwrap();
     let accounts = saved["accounts"].as_array().unwrap();
     for i in 0..PICKS {
-        assert!(accounts.contains(&json!(["this-mac", format!("harness-{i}"), format!("account-{i}")])),
-            "missing pick {i}: {saved}");
+        assert!(
+            accounts.contains(&json!(["this-mac", format!("harness-{i}"), format!("account-{i}")])),
+            "missing pick {i}: {saved}"
+        );
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

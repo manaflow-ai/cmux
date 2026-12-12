@@ -244,6 +244,15 @@ fn credential_file_changed(
         // A future timestamp is not evidence of a login since this turn.
         (modified > after && modified <= now_ms()).then_some(modified)
     };
+    // Copilot stores the token in the keychain. Its config names the account, but
+    // unrelated config writes cannot prove that an expired token was replaced.
+    if matches!(family, "copilot" | "github-copilot-cli") && previous_state == State::SignedOut {
+        use crate::harness_health::agent_files;
+        let effective = crate::login_env::effective_for(Some("copilot"), env);
+        let path = agent_files::auth_file_paths(family, &effective).into_iter().next()?;
+        let modified = mtime_after(&path)?;
+        return agent_files::copilot_has_user(&path).then_some(modified);
+    }
     let file = match family {
         "claude" => ".credentials.json",
         "codex" => "auth.json",
@@ -725,6 +734,7 @@ impl Hub {
                 notes
                     .as_ref()
                     .and_then(|n| n.login.clone())
+                    .or_else(|| crate::registry::copilot_login(&harness, &profile.as_ref()?.argv))
                     .or_else(|| crate::harness_health::builtin_login(&family).map(str::to_owned)),
                 var.zip(home.as_deref()),
             ),

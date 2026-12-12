@@ -4,34 +4,14 @@ name: nightly-sim
 # can iterate without needing a true nightly run to deal with things?"
 # Walks nightly.yml's job graph for each scenario in scripts/nightly-sim/scenarios (the real decide step and leave-slot
 # scripts, gh/curl/signer stubbed) and lints its needs, outputs, step ids and the scripts its steps start. Linux, no
-# token, seconds. Iterate locally: scripts/nightly-sim/README.md. It tests this pull request's own tree, so it reads no
-# cmux-infra overlay.
+# token, seconds. Iterate locally: scripts/nightly-sim/README.md. It tests this pull request's own tree with ci-stable's
+# scripts/ci laid over it, as nightly.yml runs (RFD 0284): a step script that moved to cmux-infra is in the tree here.
 on:
-  pull_request:
-    branches: [feat-cmux-next]
-    types: [opened, synchronize, reopened]
-    paths:
-      - ".github/workflows/nightly.yml"
-      - ".github/workflows/nightly-*.yml"
-      - ".github/workflows/nightly-sim.yml"
-      # The RC Intel dry run chain (rc_dry.py) runs cmux-tui artifacts on rc-dry/intel-check.
-      - ".github/workflows/cmux-tui-artifacts.yml"
-      - ".github/workflows/ci.yml"
-      - ".github/workflows/cmux-next.yml"
-      - ".github/workflows/private-names.yml"
-      - ".github/workflows/pr-checks.yml"
-      - ".github/workflows/pr-router.yml"
-      - ".github/actions/**"
-      - "scripts/ci/**"
-      - "scripts/nightly-sim/**"
-      - "tests/test_nightly_sim_scenarios.py"
-      - "tests/test_nightly_timing.py"
-      - "tests/test_verify_final_dmg_staple_modes.py"
-      # The overlay that lays ci-stable scripts/ci over each job's checkout (cmux#79754 broke decide through it).
-      - ".github/workflows/ci-infra-overlay.yml"
-      # Its README is prose: a docs-only change starts nothing (tests/test_ci_docs_only_prs.py).
-      - "!scripts/nightly-sim/**/*.md"
-      - "scripts/cmux-next/lib/origin-net.sh"
+  # A feat-cmux-next pull request starts this only through pr-router.yml (one router per push, RFD 0023): the router
+  # calls it when the change reaches the paths its own pull_request trigger had (scripts/ci/pr_router.json
+  # "nightly-sim.yml": nightly.yml and its sibling workflows, the actions and scripts/ci they start, the simulator and
+  # its tests, the cmux-infra overlay and origin-net.sh), drafts included.
+  workflow_call:
   workflow_dispatch:
 
 env:
@@ -76,6 +56,7 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+
       - name: Set up Node (the decide harness)
         timeout-minutes: 3
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
@@ -104,9 +85,32 @@ jobs:
         timeout-minutes: 5
         run: python3 scripts/nightly-sim/workflow_gate.py --changed-since HEAD^1
 
+      # Leo, 2026-12-12: "we need to guard and absolutely prevent situations like this from happening" (a shared first
+      # job moved onto a label few runners carry, and over a thousand runs queued beside idle runners). The routing and
+      # capacity replay (scripts/nightly-sim/routing_sim.py) renders every job's runs-on and compares this pull request
+      # with its base. This job has no runner census, so here it judges new literal labels and fan-out; the merge gate
+      # replays capacity on the live census.
+      - name: Routing replay rules
+        timeout-minutes: 2
+        run: python3 scripts/nightly-sim/test_routing_sim.py
+
+      - name: Routing replay (base vs this pull request)
+        timeout-minutes: 3
+        run: |
+          base=$(mktemp -d)
+          git archive HEAD^1 .github | tar -x -C "$base"
+          python3 scripts/nightly-sim/routing_sim.py compare --base "$base" --head .
+
       - name: Simulate every scenario
         timeout-minutes: 8
         run: python3 scripts/nightly-sim/sim.py -v
+
+      - name: Release inventory and timing review rules
+        timeout-minutes: 2
+        run: |
+          python3 scripts/nightly-sim/test_release_inventory.py
+          python3 scripts/nightly-sim/test_release_inventory_timing.py
+          python3 scripts/nightly-sim/release_inventory.py > "$RUNNER_TEMP/release-inventory.json"
 
       - name: Step-graph invariant rules
         timeout-minutes: 2
@@ -171,26 +175,14 @@ jobs:
         timeout-minutes: 3
         run: python3 tests/test_verify_final_dmg_staple_modes.py
 
-      # Detector: the ref NIGHTLY's "Run cmux-infra's CI scripts" step reads (nightly.yml &ci-infra-scripts) exists, so
-      # a rename or a stale vars.CI_INFRA_PIN fails this pull request, not the next NIGHTLY. Anonymous, as the step reads.
-      - name: The CI-scripts ref NIGHTLY reads exists (ci-infra/stable, vars.CI_INFRA_PIN)
+      # Detector: NIGHTLY's checked-in scripts exist, so a missing sync fails this pull request,
+      # not the next NIGHTLY. This check is local and deliberately makes no network request.
+      - name: The checked-in CI-scripts NIGHTLY reads exist
         timeout-minutes: 3
-        env:
-          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
         run: |
           set -euo pipefail
-          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=0
-          ref=$(sed -n 's/^ *ref=\(refs\/heads\/[^ ]*\) how=.*/\1/p' .github/workflows/nightly.yml | head -1)
-          [ -n "$ref" ] || { echo "::error::nightly.yml's &ci-infra-scripts step names no refs/heads/ ref"; exit 1; }
-          url=https://github.com/manaflow-ai/cmux.git
-          out=$(timeout 60 git -c http.extraheader= ls-remote "$url" "$ref") \
-            || { echo "::error::git ls-remote $url failed (credential: none, anonymous)"; exit 1; }
-          [ -n "$out" ] || { echo "::error::$ref, which nightly.yml's CI-scripts step reads, is not on manaflow-ai/cmux"; exit 1; }
-          echo "$ref: ${out%%[[:space:]]*}"
-          if [ -n "${CI_INFRA_PIN:-}" ]; then
-            [[ "$CI_INFRA_PIN" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::vars.CI_INFRA_PIN is not a full commit sha"; exit 1; }
-            d=$(mktemp -d) && git init -q "$d"
-            timeout 90 git -C "$d" -c http.extraheader= fetch --no-recurse-submodules -q --depth=1 --filter=tree:0 "$url" "$CI_INFRA_PIN" \
-              || { echo "::error::vars.CI_INFRA_PIN $CI_INFRA_PIN is not fetchable from manaflow-ai/cmux (anonymous)"; exit 1; }
-            echo "vars.CI_INFRA_PIN $CI_INFRA_PIN: fetchable"
-          fi
+          src=scripts/ci
+          [ -d "$src" ] || { echo "::error::$src is missing from the checked-in tree"; exit 1; }
+          files=$(git ls-files -- "$src/")
+          [ -n "$files" ] || { echo "::error::$src has no checked-in files"; exit 1; }
+          echo "checked-in scripts/ci tree exists"

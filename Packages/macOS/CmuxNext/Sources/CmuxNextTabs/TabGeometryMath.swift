@@ -57,6 +57,39 @@ public struct TabScrollMath {
         return clamp(offset, contentWidth: contentWidth, viewportWidth: viewportWidth)
     }
 
+    /// Scroll offset that brings a newly added background tab (`target`) into view while keeping `anchor`
+    /// (the currently selected tab, when it was visible) inside the viewport. Used when middle-clicking a link
+    /// at the trailing edge of an overflowing strip so existing tabs smoothly slide left and the new tab opens
+    /// visibly beside the `+` button instead of growing off-screen (Leo 2026-12-12).
+    public static func offsetRevealingBackground(
+        _ target: TabLayoutSlot,
+        keeping anchor: TabLayoutSlot?,
+        current: CGFloat,
+        contentWidth: CGFloat,
+        viewportWidth: CGFloat,
+        margin: CGFloat,
+        leadingMargin: CGFloat? = nil,
+        fixedLeading: CGFloat = 0
+    ) -> CGFloat {
+        var desired = offset(
+            revealing: target,
+            current: current,
+            contentWidth: contentWidth,
+            viewportWidth: viewportWidth,
+            margin: margin,
+            leadingMargin: leadingMargin,
+            fixedLeading: fixedLeading
+        )
+        if let anchor, !(anchor.isPinned && fixedLeading > 0) {
+            let anchorLeading = anchor.x - (anchor.x > fixedLeading ? (leadingMargin ?? margin) : 0) - fixedLeading
+            let anchorTrailing = anchor.maxX + (anchor.maxX < contentWidth ? margin : 0) - viewportWidth
+            if anchorTrailing <= anchorLeading {
+                desired = min(max(desired, anchorTrailing), anchorLeading)
+            }
+        }
+        return clamp(desired, contentWidth: contentWidth, viewportWidth: viewportWidth)
+    }
+
     /// Which edges show a fade for a scroll offset: an edge with more than
     /// half a point of tabs hidden beyond it. The offset is clamped first,
     /// so a rubber band past either end never flashes a fade.

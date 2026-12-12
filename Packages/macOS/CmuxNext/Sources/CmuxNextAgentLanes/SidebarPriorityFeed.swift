@@ -110,21 +110,37 @@ public final class SidebarPriorityFeed {
 
     private func observe(_ view: SidebarView) -> Task<Void, Never> {
         view.onPriorityAction = { [weak self] action in self?.perform(action) }
+        let (initial, later) = ObservationStream.current { self.panel() }
+        view.showPriority(initial)
+        if initial != nil {
+            finishUpdate()
+        }
         // task-owner: the sidebar bridge (cancelled in teardown); event-driven (Observation)
         // The task holds the feed: it lives as long as the window's sidebar shows it.
         return Task { [self, weak view] in
-            for await panel in ObservationStream({ self.panel() }) {
-                view?.showPriority(panel)
-                // The chats the rows were built from (`panel`), else (the view not installed) built now.
-                let built = self.built ?? chats.snapshot()
-                self.built = nil
-                scheduleNextChange(built)
-                // A store is empty while its watch is down or not up yet (a machine's tree while it
-                // is not connected): pruning then would drop the marks of every chat it reports, so
-                // prune only while every one is live.
-                if chats.complete(built) { marks.prune(keeping: Set(built.lanes.map(\.id))) }
+            if initial == nil, !Task.isCancelled {
+                finishUpdate()
+            }
+            for await panel in later {
+                apply(panel, to: view)
             }
         }
+    }
+
+    private func apply(_ panel: SidebarPriorityPanel?, to view: SidebarView?) {
+        view?.showPriority(panel)
+        finishUpdate()
+    }
+
+    private func finishUpdate() {
+        // The chats the rows were built from (`panel`), else (the view not installed) built now.
+        let built = self.built ?? chats.snapshot()
+        self.built = nil
+        scheduleNextChange(built)
+        // A store is empty while its watch is down or not up yet (a machine's tree while it
+        // is not connected): pruning then would drop the marks of every chat it reports, so
+        // prune only while every one is live.
+        if chats.complete(built) { marks.prune(keeping: Set(built.lanes.map(\.id))) }
     }
 
     /// The chats the last `panel` built, for that change's next wake and prune.

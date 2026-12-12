@@ -450,6 +450,7 @@ pub const CAPABILITIES: &[Capability] = &[
     // Who else works on these files, topic, branch or folder, here and on peers
     // (`hub/touched.rs`).
     Capability { id: "who-else-v1", wire: &[method::MUX_WHO_ELSE] },
+    Capability { id: "workspace-roster-v1", wire: &[method::MUX_WORKSPACE_ROSTER] },
     // One caller's same prompt to many sessions in a minute, noted per send
     // (`send_fanout.rs`).
     Capability { id: "send-fanout-v1", wire: &[method::MUX_SEND_FANOUT] },

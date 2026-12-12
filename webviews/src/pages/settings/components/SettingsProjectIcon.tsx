@@ -87,7 +87,7 @@ function loadProjectIcon(
   return request;
 }
 
-export function useSettingsProjectIcon(path: string | undefined, repo?: string | null, root?: string): ProjectIcon {
+function useSettingsProjectIcon(path: string | undefined, repo?: string | null, root?: string): ProjectIcon {
   const store = useStore();
   const normalizedRepo = repo?.trim() || undefined;
   const key = requestKey(path, normalizedRepo);
