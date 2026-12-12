@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48949318939",
+  "recorded_at": "2026-12-12T08:41:28Z",
+  "reason": "cmux-tui 26e5c7d07050 changes the image's cmux-tui (pinned e0645511fa1d)",
+  "dry_run": false,
+  "cmux_tui": "26e5c7d07050c38ecf27ef2035bbe64cbff69583",
+  "fixes": [
+    {
+      "sha": "e3db9cbbaf12988d849b94af4c8d0fd87dfc3af5",
+      "mergedAt": "2026-12-12T07:40:47Z",
+      "subject": "fix(cmux-tui): clear rust panic ratchet indexing_slicing and string_slice base reds (#81245)"
+    },
+    {
+      "sha": "a3270fdaf03069c2a80925e769ccda0614d23eda",
+      "mergedAt": "2026-12-12T07:37:19Z",
+      "subject": "fix(acpmux): forward cwd in suggest_tasks and document cwd in OFFER_STEER (#81226)"
+    },
+    {
+      "sha": "b07dcd443c0028676da10d5e210cf5a35faef0f6",
+      "mergedAt": "2026-12-12T07:13:05Z",
+      "subject": "cmux-tui spec inventory base red: audit classic_import.record terminal_resumes JsonValue (#81259)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-12T08:41:28Z",
+    "snapshot_id": "sh-7caae3f577804bffb16a28c82f1dcdaf",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48949318939): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "435a8cde60cc447d46f9f58fe7ae4e66f8b994bc",
+    "image": "cloud-native-auto-26e5c7d0-48949318939-1",
+    "revision": "ci-48949318939-1",
+    "at": "2026-12-12T08:41:28Z"
+  },
+  "rolled_back": false
+}
