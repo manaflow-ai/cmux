@@ -96,17 +96,25 @@ def focused_pane():
 
 
 def strip_tabs():
-    """The largest strip's tabs as (id, center in window coordinates, visible width)."""
-    best = []
+    """The largest strip's tabs as (id, center in window coordinates, visible width).
+
+    The strip reports every tab's frame, also a tab scrolled past its edge, so a frame is clipped to the strip's
+    own: a click on the part past the edge lands on no tab (ts-terminal-30 timed 14 of 30 clicks)."""
+    best, bounds = [], None
     for strip in (rpc("debug.tab_drag") or {}).get("strips") or []:
         tabs = strip.get("tabs") or []
         if len(tabs) > len(best):
-            best = tabs
+            best, bounds = tabs, strip.get("frame")
+
+    def box(f):
+        return [f["x"], f["y"], f["width"], f["height"]] if isinstance(f, dict) else list(f)
+    lo, hi = (box(bounds)[0], box(bounds)[0] + box(bounds)[2]) if bounds else (float("-inf"), float("inf"))
     out = []
     for tab in best:
-        f = tab["frame"]
-        f = [f["x"], f["y"], f["width"], f["height"]] if isinstance(f, dict) else list(f)
-        out.append((tab.get("id") or tab.get("label"), [f[0] + f[2] * 0.4, f[1] + f[3] / 2], f[2]))
+        f = box(tab["frame"])
+        left, right = max(f[0], lo), min(f[0] + f[2], hi)
+        width = max(0.0, right - left)
+        out.append((tab.get("id") or tab.get("label"), [left + width * 0.4, f[1] + f[3] / 2], width))
     return out
 
 
@@ -376,9 +384,16 @@ def scenario(kind, count, baseline):
         result["profile"] = time_switches("Ctrl-Tab profiled", lambda i: rpc("debug.key", {"key": "tab", "modifiers": ["control"]}),
                                           max(n, 120), profile=profile)["profile"]
     result["cmd_shift_bracket"] = time_switches("Cmd-Shift-]", lambda i: rpc("debug.key", {"key": "]", "modifiers": ["command", "shift"]}), n)
-    tabs = [t for t in strip_tabs() if t[2] >= 24]  # clickable: drawn wide enough
+    tabs = [t for t in strip_tabs() if t[2] >= 24]  # clickable: drawn wide enough, inside the strip
+    print(f"  click targets: {len(tabs)} of {total} tabs inside the strip and at least 24 pt wide", flush=True)
     if len(tabs) >= 2:
-        result["click"] = time_switches("click", lambda i: rpc("debug.mouse", {"action": "click", "x": tabs[i % len(tabs)][1][0], "y": tabs[i % len(tabs)][1][1]}), n)
+        def click(tab):
+            return rpc("debug.mouse", {"action": "click", "x": tab[1][0], "y": tab[1][1]})
+        # Untimed: the last target selected, so the first timed click (target 0) is a switch, not a press on the selected tab.
+        click(tabs[-1])
+        wait_stable(strip_tabs, f"{name}: the tab strip before the clicks", timeout=5, interval=0.1, reads=3,
+                    raise_on_timeout=False)
+        result["click"] = time_switches("click", lambda i: click(tabs[i % len(tabs)]), n)
     rpc("debug.window_snapshot", {"path": os.path.join(opts.out, f"{name}.png")})
     for input_kind in ("ctrl_tab", "cmd_shift_bracket", "click"):
         part = result.get(input_kind)
