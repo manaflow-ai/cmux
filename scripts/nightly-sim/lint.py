@@ -345,7 +345,6 @@ def _checkout_dirs(job: dict | None) -> set[str]:
                 out.add(str(w["path"]).removeprefix("./").strip("/"))
     return out
 
-
 def missing_scripts(job: dict, step: dict, i: int, root: Path, missing: set[str] = frozenset()):
     """Find literal script invocations that fail because the repository file is absent."""
     for path, code, guarded in sim.scripts_invoked(step.get("run") or ""):

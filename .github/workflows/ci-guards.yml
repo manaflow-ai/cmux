@@ -906,6 +906,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_reload_relink_keeps_output.py
 
+      - name: Validate Linux-listed Swift packages import outside their #if gates
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: python3 tests/test_swift_linux_gated_imports.py
+
       - name: Validate reload's /tmp compat link never fails a built reload
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: ./tests/test_reload_tmp_compat_link_best_effort.sh

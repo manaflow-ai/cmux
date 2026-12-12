@@ -190,6 +190,7 @@ jobs:
           sparse-checkout: |
             /.node-version*
             /.gitmodules
+            scripts/ci/toolchain-r2.sh
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -346,6 +347,7 @@ jobs:
           sparse-checkout: |
             /.node-version*
             /.gitmodules
+            scripts/ci/toolchain-r2.sh
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
@@ -666,6 +668,7 @@ jobs:
           sparse-checkout: |
             /.node-version*
             /.gitmodules
+            scripts/ci/toolchain-r2.sh
           sparse-checkout-cone-mode: false
 
       - name: Lay ci-stable scripts/ci (RFD 0284)

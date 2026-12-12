@@ -221,9 +221,11 @@ jobs:
           KNOWN_CULPRIT: ${{ steps.state.outputs.culprit }}
           TIP_COMPILE_COMMAND: python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" --base ""
         run: |
-          # The tip's copy, kept outside the tree: a bisect probe checks an older commit out in place.
-          cp scripts/ci/tip_compile_watch.py "$RUNNER_TEMP/tip_compile_watch.py"
-          python3 -I "$RUNNER_TEMP/tip_compile_watch.py" watch --repo "$GITHUB_WORKSPACE" --good "$GOOD" \
+          # The tip's copy, kept outside the tree: a bisect probe checks an older commit out in place. The whole
+          # scripts/ci folder goes with it, so the siblings it imports (ci_process_tree, gh_pages) load from there.
+          mkdir -p "$RUNNER_TEMP/tip-compile-ci"
+          cp -R scripts/ci/. "$RUNNER_TEMP/tip-compile-ci/"
+          python3 -I "$RUNNER_TEMP/tip-compile-ci/tip_compile_watch.py" watch --repo "$GITHUB_WORKSPACE" --good "$GOOD" \
             --known-culprit "$KNOWN_CULPRIT" --out "$RUNNER_TEMP/tip-compile-result.json"
 
       - name: Keep the result for the jobs after
