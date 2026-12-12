@@ -952,25 +952,35 @@ class FastTierScope:
     packages: frozenset[str]
 
 
-def suite_targets(root: Path, graph: dict, suite: str) -> set[str]:
-    """The CmuxNext test targets that declare `suite`: those with a file of that name, else those whose
-    sources declare a type so named (an unreadable source counts)."""
+def suite_targets(root: Path, graph: dict, suites: set[str]) -> dict[str, set[str]]:
+    """Map each suite to the CmuxNext targets with a matching filename, or fall back to declarations."""
+    targets: dict[str, set[str]] = {suite: set() for suite in suites}
+    if not targets:
+        return targets
     sources = {name: sorted((root / target["path"]).rglob("*.swift"))
                for name, target in graph["targets"].items() if target["kind"] == "test" and target.get("path")}
-    found = {name for name, files in sources.items() if any(source.stem == suite for source in files)}
-    if found:
-        return found
-    declared = re.compile(rf"\b(?:class|struct|actor|enum)\s+{re.escape(suite)}\b")
     for name, files in sources.items():
         for source in files:
+            if source.stem in targets:
+                targets[source.stem].add(name)
+    unmatched = {suite: re.compile(rf"\b(?:class|struct|actor|enum)\s+{re.escape(suite)}\b")
+                 for suite, found in targets.items() if not found}
+    if not unmatched:
+        return targets
+    for name, files in sources.items():
+        pending = unmatched.copy()
+        for source in files:
             try:
-                if declared.search(source.read_text(encoding="utf-8")):
-                    found.add(name)
-                    break
+                text = source.read_text(encoding="utf-8")
+                found = [suite for suite, declaration in pending.items() if declaration.search(text)]
             except (OSError, UnicodeDecodeError):
-                found.add(name)
+                found = list(pending)
+            for suite in found:
+                targets[suite].add(name)
+                del pending[suite]
+            if not pending:
                 break
-    return found
+    return targets
 
 
 def fast_tier_job_actions(root: Path) -> frozenset[str] | None:
@@ -1007,6 +1017,7 @@ def _fast_tier_scope(root: Path, graph: dict) -> FastTierScope:
         return FastTierScope(None, frozenset())
     targets: set[str] = set()
     packages: set[str] = set()
+    suites: set[str] = set()
     placed = True
     for entry in entries:
         if not isinstance(entry, dict) or entry.get("kind") != "swift":
@@ -1019,7 +1030,11 @@ def _fast_tier_scope(root: Path, graph: dict) -> FastTierScope:
         if package + "/" != PACKAGE:
             continue  # another package: its whole directory is an input (packages)
         suite = str(entry.get("filter") or "")
-        found = suite_targets(root, graph, suite) if SUITE_NAME.fullmatch(suite) else set()
+        if SUITE_NAME.fullmatch(suite):
+            suites.add(suite)
+        else:
+            placed = False
+    for found in suite_targets(root, graph, suites).values():
         if found:
             targets |= found
         else:

@@ -1351,6 +1351,27 @@ class FastTierRoute(unittest.TestCase):
         self.assertIsNotNone(scope.targets)
         self.assertIn(PACKAGE + "/", scope.packages)
 
+    def test_suite_lookup_walks_each_target_once_and_preserves_filename_precedence(self):
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("Named", "Declared", "Unreadable"):
+                (root / name).mkdir()
+            (root / "Named" / "NamedTests.swift").write_text("struct NamedTests {}", encoding="utf-8")
+            (root / "Declared" / "Combined.swift").write_text(
+                "struct NamedTests {}\nactor OtherTests {}", encoding="utf-8"
+            )
+            (root / "Unreadable" / "Invalid.swift").write_bytes(b"\xff")
+            graph = {"targets": {name: {"kind": "test", "path": name}
+                                 for name in ("Named", "Declared", "Unreadable")}}
+            rglob = Path.rglob
+            with mock.patch.object(Path, "rglob", autospec=True, side_effect=rglob) as walk:
+                targets = cmux_next_route.suite_targets(root, graph, {"NamedTests", "OtherTests"})
+
+        self.assertEqual(targets, {"NamedTests": {"Named"}, "OtherTests": {"Declared", "Unreadable"}})
+        self.assertEqual(walk.call_count, len(graph["targets"]))
+
     def test_the_fast_tier_job_builds_no_web_bundle(self):
         """Why a bundle input alone skips it. A fast tier that builds or fetches the bundles reads their
         sources: route BUNDLE_INPUTS to it again before adding such a step."""

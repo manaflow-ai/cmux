@@ -166,10 +166,14 @@ def swift_scope(root, entries, changed, labels):
 
     touched, packages = {}, set()
     cmux_next = cmux_next_route.PACKAGE.rstrip("/")
-    route = graph = None
+    route = None
+    targets = {}
     if any(entry["package"] == cmux_next for entry in entries):
         route = cmux_next_route.route(Path(root), "pull_request", changed, labels)
-        graph = cmux_next_route.load_graph(Path(root))
+        if not (route.full or route.all_tests or route.fast_registry):
+            suites = {entry["filter"] for entry in entries if entry["package"] == cmux_next}
+            graph = cmux_next_route.load_graph(Path(root))
+            targets = cmux_next_route.suite_targets(Path(root), graph, suites - route.priority_suites)
         if route.fast_tier():
             packages.add(cmux_next)
     for entry in entries:
@@ -179,7 +183,7 @@ def swift_scope(root, entries, changed, labels):
             elif entry["filter"] in route.priority_suites:
                 why = f"a changed file names {entry['filter']}"
             else:
-                hit = sorted(cmux_next_route.suite_targets(Path(root), graph, entry["filter"]) & route.tests)
+                hit = sorted(targets[entry["filter"]] & route.tests)
                 why = f"cmux_next_route.py routes {', '.join(hit)}" if hit else None
         else:
             package = Path(root) / entry["package"]
