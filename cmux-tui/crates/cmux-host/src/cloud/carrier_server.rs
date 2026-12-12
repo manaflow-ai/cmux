@@ -38,7 +38,11 @@
 //!   `carrier.slow` refusal and the ticket, when it comes, is kept for the
 //!   next ask. An ask before the bind waits for it up to [`UNBOUND_WAIT`].
 //!   A ticket handed out is not kept: an ask after that (a failed
-//!   Register, a relay restart) is one request.
+//!   Register, a relay restart) is one request, on a new connection. Its
+//!   asker's own connection just died, and on a fresh machine the pooled one
+//!   from the bind died with it: in production journeys an ask on that pool
+//!   hung its full 20 s while a new connection answered in about 370 ms, and
+//!   the machine had no relay route meanwhile.
 //!
 //! All of the threads' shared state is one [`state::Core`] behind one lock,
 //! and every change to it is one of its transitions (`carrier_state.rs`): a
@@ -478,6 +482,14 @@ impl<H: Http + Send + 'static> Fetcher<H> {
         let Some(mut client) = self.hands.take(CloudClient::fresh) else {
             return;
         };
+        if task.ticket.is_some_and(|(_, wanted)| wanted) {
+            // Someone asks only when no ticket is kept: its Register failed or
+            // its registration died, mostly because the machine's established
+            // connections died silently (a fresh machine's network settling).
+            // The pooled connection from the bind is as likely dead and would
+            // hang the ask to its 20 s bound, and the relay route with it.
+            client.reset_transport();
+        }
         self.shared.change(|state| state.starting(generation));
         self.requests.retain(|request| !request.is_finished());
         let (shared, stop, hooks) = (Arc::clone(&self.shared), Arc::clone(&self.stop), self.hooks);
