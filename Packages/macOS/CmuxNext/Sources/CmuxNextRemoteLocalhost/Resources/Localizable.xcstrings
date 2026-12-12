@@ -269,127 +269,127 @@
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "توقف الرابط من هذا الـ Mac إلى %@. أرسل رسالة في المحادثة لتشغيله من جديد، ثم أعد التحميل."
+            "value": "توقف الرابط من هذا الـ Mac إلى %@. أرسل رسالة في المحادثة لتشغيله من جديد؛ تُحمَّل هذه الصفحة من جديد عند عودته."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Veza s ovog Maca do %@ je prekinuta. Pošaljite poruku u chatu da je ponovo pokrenete, zatim osvježite."
+            "value": "Veza s ovog Maca do %@ je prekinuta. Pošaljite poruku u chatu da je ponovo pokrenete; ova stranica se ponovo učitava kada proradi."
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Forbindelsen fra denne Mac til %@ er stoppet. Send en besked i chatten for at starte den igen, og genindlæs derefter."
+            "value": "Forbindelsen fra denne Mac til %@ er stoppet. Send en besked i chatten for at starte den igen; siden indlæses igen, når den kører."
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Die Verbindung von diesem Mac zu %@ wurde beendet. Senden Sie eine Nachricht im Chat, um sie neu zu starten, und laden Sie dann neu."
+            "value": "Die Verbindung von diesem Mac zu %@ wurde beendet. Senden Sie eine Nachricht im Chat, um sie neu zu starten; diese Seite lädt erneut, sobald sie läuft."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The link from this Mac to %@ stopped. Send a message in the chat to start it again, then reload."
+            "value": "The link from this Mac to %@ stopped. Send a message in the chat to start it again; this page loads again once it runs."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "El enlace de este Mac a %@ se detuvo. Envía un mensaje en el chat para iniciarlo de nuevo y luego recarga."
+            "value": "El enlace de este Mac a %@ se detuvo. Envía un mensaje en el chat para iniciarlo de nuevo; esta página se vuelve a cargar cuando funcione."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Le lien entre ce Mac et %@ s’est arrêté. Envoyez un message dans le chat pour le relancer, puis rechargez."
+            "value": "Le lien entre ce Mac et %@ s’est arrêté. Envoyez un message dans le chat pour le relancer ; cette page se recharge dès qu’il fonctionne."
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Il collegamento da questo Mac a %@ si è interrotto. Invia un messaggio nella chat per riavviarlo, poi ricarica."
+            "value": "Il collegamento da questo Mac a %@ si è interrotto. Invia un messaggio nella chat per riavviarlo; questa pagina si ricarica appena funziona."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "この Mac から %@ へのリンクが停止しました。チャットでメッセージを送信して再開してから、再読み込みしてください。"
+            "value": "この Mac から %@ へのリンクが停止しました。チャットでメッセージを送信して再開してください。再開するとこのページも自動で読み込み直されます。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "តំណពី Mac នេះទៅ %@ បានឈប់។ ផ្ញើសារក្នុងការជជែកដើម្បីចាប់ផ្ដើមវាម្ដងទៀត រួចផ្ទុកឡើងវិញ។"
+            "value": "តំណពី Mac នេះទៅ %@ បានឈប់។ ផ្ញើសារក្នុងការជជែកដើម្បីចាប់ផ្ដើមវាម្ដងទៀត ទំព័រនេះនឹងផ្ទុកម្ដងទៀតពេលវាដំណើរការ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "이 Mac에서 %@(으)로의 링크가 중지되었습니다. 채팅에서 메시지를 보내 다시 시작한 다음 새로 고치세요."
+            "value": "이 Mac에서 %@(으)로의 링크가 중지되었습니다. 채팅에서 메시지를 보내 다시 시작하세요. 링크가 살아나면 이 페이지도 자동으로 다시 열립니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Koblingen fra denne Macen til %@ stoppet. Send en melding i chatten for å starte den igjen, og last deretter inn på nytt."
+            "value": "Koblingen fra denne Macen til %@ stoppet. Send en melding i chatten for å starte den igjen; siden lastes inn igjen når den kjører."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Połączenie z tego Maca do %@ zostało zatrzymane. Wyślij wiadomość na czacie, aby uruchomić je ponownie, a potem odśwież."
+            "value": "Połączenie z tego Maca do %@ zostało zatrzymane. Wyślij wiadomość na czacie, aby uruchomić je ponownie; ta strona załaduje się znowu, gdy zadziała."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "O link deste Mac para %@ parou. Envie uma mensagem no chat para iniciá-lo novamente e depois recarregue."
+            "value": "O link deste Mac para %@ parou. Envie uma mensagem no chat para iniciá-lo novamente; esta página carrega de novo quando ele voltar."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Связь этого Mac с %@ остановилась. Отправьте сообщение в чате, чтобы запустить её снова, затем перезагрузите страницу."
+            "value": "Связь этого Mac с %@ остановилась. Отправьте сообщение в чате, чтобы запустить её снова; страница загрузится сама, когда связь заработает."
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ลิงก์จาก Mac เครื่องนี้ไปยัง %@ หยุดทำงาน ส่งข้อความในแชตเพื่อเริ่มใหม่ แล้วโหลดซ้ำ"
+            "value": "ลิงก์จาก Mac เครื่องนี้ไปยัง %@ หยุดทำงาน ส่งข้อความในแชตเพื่อเริ่มใหม่ หน้านี้จะโหลดอีกครั้งเมื่อลิงก์กลับมา"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Bu Mac’ten %@ hedefine bağlantı durdu. Yeniden başlatmak için sohbette bir mesaj gönderin, ardından yeniden yükleyin."
+            "value": "Bu Mac’ten %@ hedefine bağlantı durdu. Yeniden başlatmak için sohbette bir mesaj gönderin; bağlantı çalışınca bu sayfa kendiliğinden yüklenir."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Зв’язок цього Mac із %@ зупинився. Надішліть повідомлення в чаті, щоб запустити його знову, а потім перезавантажте сторінку."
+            "value": "Зв’язок цього Mac із %@ зупинився. Надішліть повідомлення в чаті, щоб запустити його знову; сторінка завантажиться сама, коли зв’язок запрацює."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Liên kết từ máy Mac này tới %@ đã dừng. Gửi một tin nhắn trong cuộc trò chuyện để khởi động lại, rồi tải lại."
+            "value": "Liên kết từ máy Mac này tới %@ đã dừng. Gửi một tin nhắn trong cuộc trò chuyện để khởi động lại; trang này tự tải lại khi liên kết chạy."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "这台 Mac 到 %@ 的链接已停止。在聊天中发送一条消息以重新启动，然后重新加载。"
+            "value": "这台 Mac 到 %@ 的链接已停止。在聊天中发送一条消息以重新启动；链接恢复后此页面会自动重新加载。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "這台 Mac 到 %@ 的連結已停止。在聊天中傳送一則訊息以重新啟動，然後重新載入。"
+            "value": "這台 Mac 到 %@ 的連結已停止。在聊天中傳送一則訊息以重新啟動；連結恢復後此頁面會自動重新載入。"
           }
         }
       }
@@ -924,127 +924,127 @@
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux غير متصل بـ %@. سيعيد الاتصال تلقائيًا؛ أعد التحميل عند عودة الجهاز."
+            "value": "cmux غير متصل بـ %@. سيعيد الاتصال تلقائيًا، وتُحمَّل هذه الصفحة من جديد عند عودة الجهاز."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux nije povezan sa %@. Ponovo se povezuje sam; osvježite kada se mašina vrati."
+            "value": "cmux nije povezan sa %@. Ponovo se povezuje sam, a ova stranica se ponovo učitava kada se mašina vrati."
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux er ikke forbundet til %@. Den genopretter forbindelsen selv; genindlæs, når maskinen er tilbage."
+            "value": "cmux er ikke forbundet til %@. Den genopretter forbindelsen selv, og siden indlæses igen, når maskinen er tilbage."
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux ist nicht mit %@ verbunden. Es verbindet sich selbst neu; laden Sie neu, wenn der Rechner zurück ist."
+            "value": "cmux ist nicht mit %@ verbunden. Es verbindet sich selbst neu, und diese Seite lädt erneut, sobald der Rechner zurück ist."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux is not connected to %@. It reconnects by itself; reload when the machine is back."
+            "value": "cmux is not connected to %@. It reconnects by itself, and this page loads again when the machine is back."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux no está conectado a %@. Se reconecta solo; recarga cuando la máquina vuelva."
+            "value": "cmux no está conectado a %@. Se reconecta solo, y esta página se vuelve a cargar cuando la máquina vuelva."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux n’est pas connecté à %@. Il se reconnecte tout seul ; rechargez quand la machine est de retour."
+            "value": "cmux n’est pas connecté à %@. Il se reconnecte tout seul, et cette page se recharge quand la machine est de retour."
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux non è connesso a %@. Si riconnette da solo; ricarica quando la macchina torna disponibile."
+            "value": "cmux non è connesso a %@. Si riconnette da solo, e questa pagina si ricarica quando la macchina torna disponibile."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux は %@ に接続されていません。自動で再接続します。マシンが戻ったら再読み込みしてください。"
+            "value": "cmux は %@ に接続されていません。自動で再接続し、マシンが戻るとこのページも自動で読み込み直されます。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux មិនបានភ្ជាប់ទៅ %@ ទេ។ វានឹងភ្ជាប់ឡើងវិញដោយខ្លួនឯង សូមផ្ទុកឡើងវិញពេលម៉ាស៊ីនត្រឡប់មកវិញ។"
+            "value": "cmux មិនបានភ្ជាប់ទៅ %@ ទេ។ វានឹងភ្ជាប់ឡើងវិញដោយខ្លួនឯង ហើយទំព័រនេះនឹងផ្ទុកម្ដងទៀតពេលម៉ាស៊ីនត្រឡប់មកវិញ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux가 %@에 연결되어 있지 않습니다. 자동으로 다시 연결되니 머신이 돌아오면 새로고침하세요."
+            "value": "cmux가 %@에 연결되어 있지 않습니다. 자동으로 다시 연결되며, 머신이 돌아오면 이 페이지도 자동으로 다시 열립니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux er ikke koblet til %@. Den kobler til på nytt av seg selv; last inn på nytt når maskinen er tilbake."
+            "value": "cmux er ikke koblet til %@. Den kobler til på nytt av seg selv, og siden lastes inn igjen når maskinen er tilbake."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux nie jest połączony z %@. Połączy się ponownie sam; odśwież, gdy maszyna wróci."
+            "value": "cmux nie jest połączony z %@. Połączy się ponownie sam, a ta strona załaduje się znowu, gdy maszyna wróci."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "O cmux não está conectado a %@. Ele reconecta sozinho; recarregue quando a máquina voltar."
+            "value": "O cmux não está conectado a %@. Ele reconecta sozinho, e esta página carrega de novo quando a máquina voltar."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux не подключён к %@. Он переподключится сам; обновите страницу, когда машина вернётся."
+            "value": "cmux не подключён к %@. Он переподключится сам, а страница загрузится снова, когда машина вернётся."
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux ไม่ได้เชื่อมต่อกับ %@ ระบบจะเชื่อมต่อใหม่เอง โหลดใหม่เมื่อเครื่องกลับมา"
+            "value": "cmux ไม่ได้เชื่อมต่อกับ %@ ระบบจะเชื่อมต่อใหม่เอง และหน้านี้จะโหลดอีกครั้งเมื่อเครื่องกลับมา"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux, %@ makinesine bağlı değil. Kendi kendine yeniden bağlanır; makine geri geldiğinde yeniden yükleyin."
+            "value": "cmux, %@ makinesine bağlı değil. Kendi kendine yeniden bağlanır; makine geri geldiğinde bu sayfa kendiliğinden yüklenir."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux не підключений до %@. Він перепідключиться сам; оновіть сторінку, коли машина повернеться."
+            "value": "cmux не підключений до %@. Він перепідключиться сам, а сторінка завантажиться знову, коли машина повернеться."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux chưa kết nối tới %@. Nó sẽ tự kết nối lại; hãy tải lại khi máy hoạt động trở lại."
+            "value": "cmux chưa kết nối tới %@. Nó sẽ tự kết nối lại, và trang này tự tải lại khi máy hoạt động trở lại."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux 未连接到 %@。它会自动重连；机器恢复后请重新加载。"
+            "value": "cmux 未连接到 %@。它会自动重连，机器恢复后此页面会自动重新加载。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux 未連線到 %@。它會自動重新連線；機器恢復後請重新載入。"
+            "value": "cmux 未連線到 %@。它會自動重新連線，機器恢復後此頁面會自動重新載入。"
           }
         }
       }

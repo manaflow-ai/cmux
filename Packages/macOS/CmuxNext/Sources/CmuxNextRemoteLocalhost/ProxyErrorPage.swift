@@ -36,11 +36,14 @@ struct ProxyErrorPage {
     }
 
     /// The page's own reload: 2 s doubling to 60 s, with jitter, counted per tab in sessionStorage
-    /// so a page that stays down backs off instead of hammering the tunnel.
+    /// so a page that stays down backs off instead of hammering the tunnel. A count older than five
+    /// minutes starts over (the last outage healed), and a hidden tab waits until it is shown again.
     static let reloadScript = """
-    <script>(function(){var k="cmux-localhost-retry",n=+(sessionStorage.getItem(k)||0);\
-    sessionStorage.setItem(k,n+1);var d=Math.min(60000,2000*Math.pow(2,n));\
-    setTimeout(function(){location.reload()},d/2+Math.random()*d/2)})()</script>
+    <script>(function(){var k="cmux-localhost-retry",n=0,now=Date.now();\
+    try{var v=(sessionStorage.getItem(k)||"").split(":");if(now-(+v[1]||0)<300000)n=+v[0]||0;\
+    sessionStorage.setItem(k,(n+1)+":"+now)}catch(e){}var d=Math.min(60000,2000*Math.pow(2,n));\
+    function go(){if(document.hidden){document.addEventListener("visibilitychange",go,{once:true})}\
+    else{location.reload()}}setTimeout(go,d/2+Math.random()*d/2)})()</script>
     """
 
     func response() -> Data {
