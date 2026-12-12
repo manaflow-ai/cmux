@@ -449,6 +449,34 @@ describe("a hold under a slow render", () => {
     expect(document.contains(anchor.toggle)).toBe(true);
   });
 
+  test("a header redraw keeps its row-relative hold and waits for the replacement control", () => {
+    const { document, scroller } = new JSDOM(
+      `<div class="acpmux-scroll"><article class="acpmux-row" data-row-id="message">
+        <div class="cv-agentmsg"><div class="cv-tool cv-agentmsg__line" data-header-toggle="">
+          <button aria-expanded="false">Asked</button>
+        </div></div>
+      </article></div>`,
+    ).window;
+    const header = document.querySelector<HTMLElement>("[data-header-toggle]")!;
+    let top = 100;
+    header.getBoundingClientRect = () => ({ top }) as DOMRect;
+    const anchor = clickFold(header, undefined, 1_000, header);
+    const owner = header.closest(".acpmux-row")!;
+    owner.innerHTML = "";
+    notePlacement(anchor, false, 1_100);
+    expect(anchor.pending).toBe(true);
+    owner.innerHTML = `<div class="cv-agentmsg"><div class="cv-tool cv-agentmsg__line" data-header-toggle="">
+      <button aria-expanded="true">Asked</button>
+    </div></div>`;
+    const replacement = owner.querySelector<HTMLElement>("[data-header-toggle]")!;
+    replacement.getBoundingClientRect = () => ({ top: 140 }) as DOMRect;
+    notePlacement(anchor, false, 1_200);
+    expect(anchor.pending).toBe(false);
+    expect(keepFold(anchor, scroller, 1_200)).toBe(true);
+    expect(anchor.toggle).toBe(replacement);
+    expect(scroller.scrollTop).toBe(40);
+  });
+
   test("press, click, then the row's own ask after its change is drawn: the hold keeps the state from before", () => {
     const { line } = transcript();
     const clicked = line();

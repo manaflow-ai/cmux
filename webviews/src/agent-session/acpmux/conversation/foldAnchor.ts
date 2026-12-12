@@ -134,6 +134,8 @@ const LINE_IDS = ["data-tool-id", "data-tool-group", "data-tool-run"] as const;
 
 /// A selector that finds `node` again once React draws it anew, or undefined. The id is looked for
 /// under each of the three names: a group that grows into a run draws its key as `data-tool-run`.
+/// A disclosure without one of those ids uses its row and its element path, which survives a row
+/// redraw while preserving which header or nested toggle the reader held.
 export function lineSelector(node: HTMLElement): string | undefined {
   if (typeof node.getAttribute !== "function") return undefined;
   const escape = (value: string) => value.replace(/["\\]/g, "\\$&");
@@ -144,7 +146,20 @@ export function lineSelector(node: HTMLElement): string | undefined {
     return LINE_IDS.map((any) => `${tag}[${any}="${escape(value)}"]`).join(", ");
   }
   const row = node.getAttribute("data-row-id");
-  return row && node.classList?.contains("acpmux-row") ? `.acpmux-row[data-row-id="${escape(row)}"]` : undefined;
+  if (row && node.classList?.contains("acpmux-row")) return `.acpmux-row[data-row-id="${escape(row)}"]`;
+
+  const owner = node.closest?.<HTMLElement>(".acpmux-row[data-row-id]");
+  const ownerId = owner?.getAttribute("data-row-id");
+  if (!owner || !ownerId || !owner.contains(node)) return undefined;
+  const path: string[] = [];
+  let current: Element | null = node;
+  while (current && current !== owner) {
+    let index = 1;
+    for (let sibling = current.previousElementSibling; sibling; sibling = sibling.previousElementSibling) index += 1;
+    path.unshift(`${current.tagName.toLowerCase()}:nth-child(${index})`);
+    current = current.parentElement;
+  }
+  return `.acpmux-row[data-row-id="${escape(ownerId)}"] > ${path.join(" > ")}`;
 }
 
 /// When `anchor` lets go: `latest` while it waits for its change to be placed, else `until`.
@@ -178,8 +193,12 @@ function heldLine(anchor: FoldAnchor): HTMLElement | undefined {
 export function notePlacement(anchor: FoldAnchor, unplaced: boolean, now = performance.now()): void {
   if (!anchor.pending) return;
   const control = anchor.control ? drawnAgain(anchor.control, anchor.controlFind, anchor.root) : undefined;
+  // React can disconnect the old control before the replacement is committed. Treat that gap as
+  // still pending, otherwise the first placement pass releases the hold before the new node can
+  // report its changed state and the reader follows the latest row.
+  if (anchor.control && !control) return;
   if (control) anchor.control = control;
-  const drawn = anchor.from === undefined || !control || toggleState(control) !== anchor.from;
+  const drawn = anchor.from === undefined || toggleState(control!) !== anchor.from;
   if (!drawn || unplaced) return;
   anchor.pending = false;
   anchor.until = Math.max(anchor.until, Math.min(anchor.latest ?? anchor.until, now + (anchor.span ?? 0)));
