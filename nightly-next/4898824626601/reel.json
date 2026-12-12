@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "build": "4898824626601",
+  "notes": "notes/4898824626601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 81309,
+      "title": "ci: list .gitmodules in every non-cone sparse checkout, run the reused-workspace cleanup in fast-check-route, sync the default-path sparse list",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81510,
+      "title": "perf(acpmux): update RemoteRows order in-place on updatedAt/closed changes and batch peer snapshot listings",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79007,
+      "title": "browser right: no blank tab for a verb with no URL; log every browser tab open with its caller",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/79007/hv-8d78605d4110-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 80528,
+      "title": "Use the host mirror before downloading the nightly inputs source pack",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81498,
+      "title": "ci: sync runners.json macos_jobs to feat-cmux-next",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81432,
+      "title": "ci(cmux-tui-spec): base clippy reads the clippy seed on a pool miss",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81524,
+      "title": "ci: path-filter guard reads this branch's required set; ci-guards step stops spelling a reserved label (base red)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80744,
+      "title": "acpmux cut: preflight the complete file ownership map before git mv",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81539,
+      "title": "ci: run the macOS cross-compile parity Linux build on a label with live runners",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80473,
+      "title": "ci: cmux-tui-linux-bench registers itself on feat-cmux-next (pr pipeline / linux base red)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81321,
+      "title": "Omnibar: suggestion rows draw the site icon cmux already knows",
+      "author": "quota-goblin-9011[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 80414,
+      "title": "Home Channels: no reply-target strip in a thread (iMessage)",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/80414/hv-f2e5af334332-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 81548,
+      "title": "Sync the Nightly predecessor receipt scripts",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81537,
+      "title": "ci: change-areas test follows ci-macos without the placement pickers, the overflow fallback and the overlay entry (base red, from #78728)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 81311,
+      "title": "git-cache credential: reuse an approved credential instead of rerunning the helper chain",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
