@@ -1017,8 +1017,10 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // again, never exits (`daemon/persist_retry.rs`).
     let pid_retry = {
         let (path, pid) = (home().join("daemon.pid"), std::process::id().to_string());
+        // Atomic, not synced: every launch writes it again, and it only explains a dropped
+        // connection while this daemon runs.
         persist_retry::write_or_retry("daemon.pid", move || {
-            crate::config::write_atomic(&path, pid.as_bytes())
+            crate::config::write_atomic_unsynced(&path, pid.as_bytes())
         })
     };
     // The listener's token is on the hub before the unix socket serves, so a
@@ -1709,6 +1711,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         retry.abort();
         let _ = tokio::time::timeout_at(shutdown_deadline, retry).await;
     }
+    let release_started = tokio::time::Instant::now();
     recheck_home();
     if !crate::config::home_lost() {
         // The same pid serves on after an exec in place: its pid file and owner record stay (the
@@ -1749,6 +1752,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         tokio::task::spawn_blocking(cmux_usage_patterns::flush),
     )
     .await;
+    let release_took = release_started.elapsed();
     let _ = cleanup_done.send(());
     // The CLI exits the process once this returns, which would end a writer mid-write and lose
     // what it had yet to write (recent transcript, metadata, ledger and audit lines). So the
@@ -1763,11 +1767,12 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // Where the handover's dark time went (the successor binds once the lock goes, right here).
     let took = shutdown_started.elapsed();
     let phases = format!(
-        "shutdown took {} ms: cleanup {} ms, agents {} ms, persistence and release {} ms",
+        "shutdown took {} ms: cleanup {} ms, agents {} ms, persistence and release {} ms (release {} ms)",
         took.as_millis(),
         cleanup_took.as_millis(),
         sessions_took.as_millis(),
         persistence_started.elapsed().as_millis(),
+        release_took.as_millis(),
     );
     if took > shutdown_budget(hub.ends_agents_at_shutdown()) {
         tracing::warn!("{phases}");

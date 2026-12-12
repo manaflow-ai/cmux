@@ -553,16 +553,6 @@ public struct DaemonLauncher: Sendable {
         }
     }
 
-    /// Asks the running owner to exit (version handoff), then ensures a new
-    /// one from this binary. PTY hosts survive and are adopted. An owner with
-    /// `daemon-takeover-v1` is taken over warm instead, with no stop.
-    public func restartDaemon(identity: DaemonIdentity, using connection: DaemonConnection) async throws -> EnsureResult {
-        if configuration.binaryIsBundled, identity.supports(Self.takeOverCapability) {
-            return try await ensure(takingOverFrom: identity)
-        }
-        _ = try await connection.request(ShutdownDaemonRequest(pid: identity.pid, generation: identity.generation))
-        return try await ensure()
-    }
 }
 
 /// A remembered socket path that is handed out once.
