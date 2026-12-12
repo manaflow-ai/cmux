@@ -48,6 +48,9 @@ export type ChatVirtualizerApi = {
   scrollToEnd: (options?: { behavior?: ScrollBehavior }) => void;
   syncOffset: (offset: number) => void;
   cancelScroll: () => void;
+  /** Synchronously disables end-anchoring before React commits `following = false` so a row resize
+   *  (e.g., expanding a disclosure at the bottom) cannot jump `scrollTop` to the new end. */
+  disableEndAnchor: () => void;
   measure: () => void;
 };
 
@@ -236,6 +239,11 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     scrollToEnd: (opts) => latestRef.current.scrollToEnd(opts),
     syncOffset: (offset) => syncOffsetRef.current?.(offset),
     cancelScroll: () => latestRef.current.cancelScroll(),
+    disableEndAnchor: () => {
+      const instance = latestRef.current;
+      instance.options.scrollEndThreshold = -1;
+      instance.options.followOnAppend = false;
+    },
     measure: () => latestRef.current.measure(),
   }));
 
