@@ -97,6 +97,7 @@ public final class OnboardingSoundEngine {
     private let tactile = TactileCore()
     private let audioQueue = DispatchQueue(label: "com.cmux.onboarding.audio", qos: .userInitiated)
     private let engineBox = AudioEngineBox()
+    private let splashPlanBox = SplashPlanBox()
     private var startGeneration: UInt64 = 0
     private var isStarting = false
     private var didFinishAudioBoot = false
@@ -110,6 +111,7 @@ public final class OnboardingSoundEngine {
     private var cursorBlinkCounter: Int = 0
     private var hasStartedSampleLoad = false
     private var ringOutTask: Task<Void, Never>?
+    private var wetIdleTask: Task<Void, Never>?
 
     public init() {
         preloadTypingSamplesIfNeeded()
@@ -126,10 +128,15 @@ public final class OnboardingSoundEngine {
         guard !hasStartedSampleLoad else { return }
         hasStartedSampleLoad = true
         let tactileCore = tactile
+        let synthCore = synth
+        let box = engineBox
+        let planBox = splashPlanBox
         // task-owner: one-shot background read of bundled SFX WAV files into memory; exits once loaded.
         Task.detached(priority: .userInitiated) { [weak self] in
             let loaded = Self.loadBundledSFXSamples()
             tactileCore.setBundledSamples(loaded)
+            // An intro that began before its samples were in memory: its cues go in now.
+            planBox.submit(synth: synthCore, tactile: tactileCore, engine: box)
             MainDelivery().run { [weak self] in
                 guard let self else { return }
                 self.hasLoadedSamples = true
@@ -198,7 +205,6 @@ public final class OnboardingSoundEngine {
             keystrokes: keys,
             returnKey: readMono(named: "key-return"),
             mouseClick: readMono(named: "mouse-click"),
-            splash: readStereo(named: "typing-splash"),
             textBreak: readStereo(named: "text-break")
         )
     }
@@ -219,6 +225,7 @@ public final class OnboardingSoundEngine {
         let synthCore = synth
         let tactileCore = tactile
         let box = engineBox
+        let planBox = splashPlanBox
         let log = logger
 
         // Build, prepare, and start CoreAudio strictly off `@MainActor` so HAL bring-up and
@@ -243,7 +250,6 @@ public final class OnboardingSoundEngine {
 
             synthCore.resetStartupRamp()
             tactileCore.resetStartupRamp()
-            synthCore.setAmbientTarget(0)
 
             let sourceNode = synthCore.makeSourceNode(format: format)
             let tactileNode = tactileCore.makeSourceNode(format: format)
@@ -267,6 +273,9 @@ public final class OnboardingSoundEngine {
             let reverb = AVAudioUnitReverb()
             reverb.loadFactoryPreset(.largeHall2)
             reverb.wetDryMix = 44
+            // Start bypassed until the first chime fires so idle concert-hall reverb burns 0% CPU.
+            eq.bypass = true
+            reverb.bypass = true
 
             engine.attach(sourceNode)
             engine.attach(tactileNode)
@@ -296,7 +305,9 @@ public final class OnboardingSoundEngine {
                 return
             }
 
-            box.install(engine, generation: gen)
+            box.install(engine, eq: eq, reverb: reverb, generation: gen)
+            // An intro that began before the engine ran: its cues go in now, each at its own time.
+            planBox.submit(synth: synthCore, tactile: tactileCore, engine: box)
 
             MainDelivery().run { [weak self] in
                 guard let self else {
@@ -321,11 +332,116 @@ public final class OnboardingSoundEngine {
         }
     }
 
+    /// One cue of the page's intro timeline, at its time on that timeline.
+    public struct SplashCue {
+        public let cue: Cue
+        public let atMs: Double
+        public init(cue: Cue, atMs: Double) {
+            self.cue = cue
+            self.atMs = atMs
+        }
+    }
+
+    /// The intro cues ``scheduleSplashCues(_:epochMs:)`` owns (the silent cursor blink included, so the
+    /// page sends no message for it); the page plays every other cue with `play`.
+    public static let splashScheduledCues: [Cue] = [.angelicWake, .cursorBlink, .splashKeystroke, .splashReturn, .textBreak, .logoSwoosh]
+
+    /// Plays the intro's cues at their own times from one submission: each voice carries the delay to
+    /// its cue, counted in samples by the render thread. No cue waits for the main thread, so a busy
+    /// launch cannot delay or bunch the typing sounds. `epochMs` is the wall-clock time (ms since 1970)
+    /// of the timeline's zero; a cue whose time has passed when the submission lands is left out.
+    /// `joining`: these cues add to a timeline that already plays (the wake the opening terminal started
+    /// before the page was up), so what sounds now rings on and what still waits is kept.
+    public func scheduleSplashCues(_ cues: [SplashCue], epochMs: Double, joining: Bool = false) {
+        // What still waits for the engine or the samples, on the new timeline's clock.
+        let waiting: [SplashCuePlan.Item] = splashPlanBox.plan.withLock { pending in
+            defer { pending = nil }
+            guard joining, let pending else { return [] }
+            return pending.items.map { SplashCuePlan.Item(kind: $0.kind, atMs: $0.atMs + pending.epochMs - epochMs) }
+        }
+        if !joining {
+            // A replay starts the timeline again: what the last run still holds goes.
+            synth.clearVoices()
+            tactile.clear()
+        }
+        guard !isMuted else { return }
+        if isRunning, !engineBox.isEngineRunning {
+            // Hardware route switch stopped the graph (e.g. Bluetooth / HDMI); rebuild, and its start submits the plan.
+            stop()
+        }
+        var keystrokes = 0
+        var items: [SplashCuePlan.Item] = waiting
+        var lastAtMs: Double = 0
+        for entry in cues.sorted(by: { $0.atMs < $1.atMs }) {
+            let kind: SplashCuePlan.Kind
+            switch entry.cue {
+            case .angelicWake: kind = .wake
+            case .splashKeystroke:
+                kind = .keystroke(keystrokes)
+                keystrokes += 1
+            case .splashReturn: kind = .returnKey
+            case .textBreak: kind = .textBreak
+            case .logoSwoosh: kind = .swoosh
+            default: continue
+            }
+            items.append(SplashCuePlan.Item(kind: kind, atMs: entry.atMs))
+            lastAtMs = max(lastAtMs, entry.atMs)
+        }
+        guard !items.isEmpty else { return }
+        if !joining {
+            cursorBlinkCounter = 0
+            splashKeystrokeCounter = keystrokes
+        }
+        splashPlanBox.plan.withLock { $0 = SplashCuePlan(items: items, epochMs: epochMs) }
+        if !isRunning, !isStarting {
+            start()
+        }
+        splashPlanBox.submit(synth: synth, tactile: tactile, engine: engineBox)
+
+        // The wet bus goes back to bypass once the last chord of the timeline has rung out.
+        wetIdleTask?.cancel()
+        let remainingMs = max(0, epochMs + lastAtMs - Date().timeIntervalSince1970 * 1000)
+        let gen = startGeneration
+        wetIdleTask = Task { [weak self] in
+            await OnboardingClock.pause(milliseconds: Int(remainingMs) + 5400)
+            guard let self, !Task.isCancelled, self.startGeneration == gen, self.synth.isIdle else { return }
+            let box = self.engineBox
+            // Read here, not on the audio queue: a chord that starts in between moves the count and keeps its bus.
+            let wetGen = box.wetGeneration
+            self.audioQueue.async {
+                box.deactivateWetBusIfMatching(wetGen)
+            }
+        }
+    }
+
+    /// Exact `v88` (`snapshot/splash-real-handoff-v88`) ethereal rising Cmaj9 glass chord
+    /// bloom: warm crystalline entrance with zero sawtooth swell or air-swoosh riser.
+    nonisolated static let angelicWakeVoices: [VoiceSpec] = [
+        VoiceSpec(freq: 261.63, amp: 0.11, attack: 0.09, decay: 2.6, delay: 0.00, overtone: 0.18, pan: -0.25), // C4
+        VoiceSpec(freq: 392.00, amp: 0.10, attack: 0.11, decay: 2.5, delay: 0.06, overtone: 0.22, pan: 0.20),  // G4
+        VoiceSpec(freq: 493.88, amp: 0.08, attack: 0.12, decay: 2.4, delay: 0.13, overtone: 0.25, pan: -0.15), // B4
+        VoiceSpec(freq: 587.33, amp: 0.07, attack: 0.10, decay: 2.2, delay: 0.21, overtone: 0.30, pan: 0.30),  // D5
+        VoiceSpec(freq: 659.25, amp: 0.07, attack: 0.08, decay: 2.6, delay: 0.30, overtone: 0.20, pan: 0.0),   // E5
+    ]
+
+    /// Frame-locked cinema foley keystroke `index` of the intro: real bundled mechanical keys pitched gently
+    /// warmer (`0.87..0.93` for deeper thock) sweeping left-to-right, with its subtle warm mid-room halo.
+    nonisolated static func splashKeystroke(_ index: Int) -> (rate: Double, gain: Double, pan: Double, halo: VoiceSpec) {
+        let rates: [Double] = [0.89, 0.915, 0.885, 0.925, 0.865, 0.91, 0.92, 0.88, 0.912, 0.895, 0.922, 0.89]
+        let gains: [Double] = [0.36, 0.34, 0.33, 0.37, 0.30, 0.38, 0.34, 0.35, 0.33, 0.36, 0.34, 0.38]
+        let haloFreqs: [Double] = [261.63, 293.66, 329.63, 392.00] // C4, D4, E4, G4 (in key with v88 Cmaj9 entrance)
+        let pan = -0.16 + Double(index % 12) * 0.028
+        let halo = VoiceSpec(freq: haloFreqs[index % haloFreqs.count], amp: 0.008, attack: 0.006, decay: 0.16, delay: 0, overtone: 0.05, pan: pan)
+        return (rates[index % rates.count], gains[index % gains.count], pan, halo)
+    }
+
     public func stop() {
+        splashPlanBox.plan.withLock { $0 = nil }
         startGeneration &+= 1
         ringOutTask?.cancel()
         ringOutTask = nil
-        synth.setAmbientTarget(0)
+        wetIdleTask?.cancel()
+        wetIdleTask = nil
         synth.clearVoices()
         tactile.clear()
         isStarting = false
@@ -374,12 +490,28 @@ public final class OnboardingSoundEngine {
 
     public func setMuted(_ muted: Bool) {
         isMuted = muted
-        synth.setAmbientTarget(0)
         notifySplashReadyIfNeeded()
         let vol: Float = muted ? 0 : 0.85
         let box = engineBox
         audioQueue.async {
             box.setVolume(vol)
+        }
+    }
+
+    private func triggerWet(_ specs: [VoiceSpec]) {
+        let wetGen = engineBox.activateWetBus()
+        synth.trigger(specs)
+        wetIdleTask?.cancel()
+        let maxTail = specs.reduce(0.0) { max($0, $1.delay + $1.attack + $1.decay) }
+        let holdMs = Int(ceil((maxTail + 2.4) * 1000))
+        let gen = startGeneration
+        wetIdleTask = Task { [weak self] in
+            await OnboardingClock.pause(milliseconds: max(1500, holdMs))
+            guard let self, !Task.isCancelled, self.startGeneration == gen, self.synth.isIdle else { return }
+            let box = self.engineBox
+            self.audioQueue.async {
+                box.deactivateWetBusIfMatching(wetGen)
+            }
         }
     }
 
@@ -408,31 +540,19 @@ public final class OnboardingSoundEngine {
             // Reset per-sequence counters on every fresh Splash wake so keystrokes pan cleanly.
             cursorBlinkCounter = 0
             splashKeystrokeCounter = 0
-            // Exact `v88` (`snapshot/splash-real-handoff-v88`) ethereal rising Cmaj9 glass chord
-            // bloom: warm crystalline entrance with zero sawtooth swell or air-swoosh riser.
-            synth.trigger([
-                VoiceSpec(freq: 261.63, amp: 0.11, attack: 0.09, decay: 2.6, delay: 0.00, overtone: 0.18, pan: -0.25), // C4
-                VoiceSpec(freq: 392.00, amp: 0.10, attack: 0.11, decay: 2.5, delay: 0.06, overtone: 0.22, pan: 0.20),  // G4
-                VoiceSpec(freq: 493.88, amp: 0.08, attack: 0.12, decay: 2.4, delay: 0.13, overtone: 0.25, pan: -0.15), // B4
-                VoiceSpec(freq: 587.33, amp: 0.07, attack: 0.10, decay: 2.2, delay: 0.21, overtone: 0.30, pan: 0.30),  // D5
-                VoiceSpec(freq: 659.25, amp: 0.07, attack: 0.08, decay: 2.6, delay: 0.30, overtone: 0.20, pan: 0.0),   // E5
-            ])
+            triggerWet(Self.angelicWakeVoices)
 
         case .cursorBlink:
             // Intentionally silent on cursor blink so the felt wake breathes cleanly into typing.
             cursorBlinkCounter &+= 1
 
         case .splashKeystroke:
-            // Frame-locked cinema foley keystrokes: real bundled mechanical keys pitched gently warmer
-            // (`0.87..0.93` for deeper thock) sweeping left-to-right with subtle warm mid-room air.
             let idx = splashKeystrokeCounter
             splashKeystrokeCounter &+= 1
-            let rates: [Double] = [0.89, 0.915, 0.885, 0.925, 0.865, 0.91, 0.92, 0.88, 0.912, 0.895, 0.922, 0.89]
-            let gains: [Double] = [0.36, 0.34, 0.33, 0.37, 0.30, 0.38, 0.34, 0.35, 0.33, 0.36, 0.34, 0.38]
-            let haloFreqs: [Double] = [261.63, 293.66, 329.63, 392.00] // C4, D4, E4, G4 (in key with v88 Cmaj9 entrance)
-            let r = rates[idx % rates.count]
-            let g = gains[idx % gains.count]
-            let pan = -0.16 + Double(idx % 12) * 0.028
+            let key = Self.splashKeystroke(idx)
+            let r = key.rate
+            let g = key.gain
+            let pan = key.pan
             if !tactile.triggerKeystrokeSample(index: idx, rate: r, gain: g, pan: pan) {
                 tactile.triggerThock(
                     startFreq: 220.0 * r,
@@ -445,17 +565,7 @@ public final class OnboardingSoundEngine {
                     pan: pan
                 )
             }
-            synth.trigger([
-                VoiceSpec(
-                    freq: haloFreqs[idx % haloFreqs.count],
-                    amp: 0.008,
-                    attack: 0.006,
-                    decay: 0.16,
-                    delay: 0,
-                    overtone: 0.05,
-                    pan: pan
-                ),
-            ])
+            triggerWet([key.halo])
 
         case .splashReturn:
             // Pure crisp Return keystrike with zero synth bloom so `"cmux welcome"` renders silently.
@@ -475,13 +585,13 @@ public final class OnboardingSoundEngine {
         case .hover:
             guard now - lastHoverTime > 0.065 else { return }
             lastHoverTime = now
-            synth.trigger([
+            triggerWet([
                 VoiceSpec(freq: 1318.51, amp: 0.032, attack: 0.004, decay: 0.09, delay: 0, overtone: 0.12, pan: 0.0), // E6
             ])
 
         case .arrival:
             // Ethereal rising Cmaj9 glass chord bloom (exact base).
-            synth.trigger([
+            triggerWet([
                 VoiceSpec(freq: 261.63, amp: 0.11, attack: 0.09, decay: 2.6, delay: 0.00, overtone: 0.18, pan: -0.25), // C4
                 VoiceSpec(freq: 392.00, amp: 0.10, attack: 0.11, decay: 2.5, delay: 0.06, overtone: 0.22, pan: 0.20),  // G4
                 VoiceSpec(freq: 493.88, amp: 0.08, attack: 0.12, decay: 2.4, delay: 0.13, overtone: 0.25, pan: -0.15), // B4
@@ -490,8 +600,7 @@ public final class OnboardingSoundEngine {
             ])
 
         case .typingSplash:
-            // Continuous stereo typing recording (`typing-splash.wav`, trimmed to start right on first keystroke)
-            _ = tactile.triggerSplashTyping(gain: 0.62)
+            break
 
         case .keystroke:
             // Rate-limited, whisper-soft isolated keystrokes so fast composer typing never stacks
@@ -571,7 +680,7 @@ public final class OnboardingSoundEngine {
         case .splashReveal:
             // Higher-register crystalline Glass Lift in Cmaj9 (lifting cleanly a full octave above
             // the v88 Cmaj9 opening so the real app arrives bright and cohesive with the rest of onboarding).
-            synth.trigger([
+            triggerWet([
                 VoiceSpec(freq: 261.63, amp: 0.095, attack: 0.014, decay: 2.2, delay: 0.000, overtone: 0.08, pan: 0.00),  // C4 warm anchor
                 VoiceSpec(freq: 392.00, amp: 0.100, attack: 0.014, decay: 2.3, delay: 0.000, overtone: 0.26, pan: -0.34), // G4
                 VoiceSpec(freq: 493.88, amp: 0.092, attack: 0.014, decay: 2.3, delay: 0.036, overtone: 0.28, pan: -0.20), // B4
@@ -583,7 +692,7 @@ public final class OnboardingSoundEngine {
 
         case .stepForward:
             // Silky ascending fifth + ninth glass swell (exact base).
-            synth.trigger([
+            triggerWet([
                 VoiceSpec(freq: 392.00, amp: 0.085, attack: 0.015, decay: 0.65, delay: 0.00, overtone: 0.22, pan: -0.18), // G4
                 VoiceSpec(freq: 587.33, amp: 0.090, attack: 0.018, decay: 0.85, delay: 0.055, overtone: 0.28, pan: 0.14), // D5
                 VoiceSpec(freq: 659.25, amp: 0.065, attack: 0.025, decay: 1.05, delay: 0.11, overtone: 0.18, pan: 0.24),  // E5
@@ -591,34 +700,34 @@ public final class OnboardingSoundEngine {
 
         case .stepBack:
             // Soft descending warm interval (exact base).
-            synth.trigger([
+            triggerWet([
                 VoiceSpec(freq: 587.33, amp: 0.075, attack: 0.014, decay: 0.50, delay: 0.00, overtone: 0.18, pan: 0.15),  // D5
                 VoiceSpec(freq: 440.00, amp: 0.080, attack: 0.018, decay: 0.70, delay: 0.06, overtone: 0.16, pan: -0.15), // A4
             ])
 
         case .tourBeat1:
-            synth.trigger([
+            triggerWet([
                 VoiceSpec(freq: 261.63, amp: 0.068, attack: 0.008, decay: 0.72, delay: 0.000, overtone: 0.14, pan: -0.18), VoiceSpec(freq: 329.63, amp: 0.074, attack: 0.007, decay: 0.65, delay: 0.000, overtone: 0.22, pan: -0.12), // C4+E4 warm upbeat attack
                 VoiceSpec(freq: 392.00, amp: 0.084, attack: 0.007, decay: 0.78, delay: 0.042, overtone: 0.26, pan: 0.04), VoiceSpec(freq: 523.25, amp: 0.092, attack: 0.008, decay: 0.96, delay: 0.084, overtone: 0.30, pan: 0.16), // G4 -> C5 lively lift
                 VoiceSpec(freq: 587.33, amp: 0.060, attack: 0.011, decay: 1.15, delay: 0.126, overtone: 0.22, pan: 0.24), VoiceSpec(freq: 659.25, amp: 0.058, attack: 0.013, decay: 1.25, delay: 0.132, overtone: 0.20, pan: 0.28), // D5+E5 sunny bloom
             ])
 
         case .tourBeat2:
-            synth.trigger([
+            triggerWet([
                 VoiceSpec(freq: 587.33, amp: 0.085, attack: 0.010, decay: 0.90, delay: 0.00, overtone: 0.28, pan: -0.20), // D5
                 VoiceSpec(freq: 739.99, amp: 0.070, attack: 0.012, decay: 1.00, delay: 0.07, overtone: 0.24, pan: 0.10),  // F#5 (Lydian sparkle)
                 VoiceSpec(freq: 880.00, amp: 0.068, attack: 0.015, decay: 1.15, delay: 0.14, overtone: 0.22, pan: 0.25),  // A5
             ])
 
         case .tourBeat3:
-            synth.trigger([
+            triggerWet([
                 VoiceSpec(freq: 659.25, amp: 0.082, attack: 0.010, decay: 0.95, delay: 0.00, overtone: 0.26, pan: -0.22), // E5
                 VoiceSpec(freq: 783.99, amp: 0.075, attack: 0.012, decay: 1.05, delay: 0.07, overtone: 0.26, pan: 0.08),  // G5
                 VoiceSpec(freq: 987.77, amp: 0.068, attack: 0.015, decay: 1.25, delay: 0.14, overtone: 0.22, pan: 0.26),  // B5
             ])
 
         case .tourBeat4:
-            synth.trigger([
+            triggerWet([
                 VoiceSpec(freq: 783.99, amp: 0.085, attack: 0.010, decay: 1.00, delay: 0.00, overtone: 0.28, pan: -0.20), // G5
                 VoiceSpec(freq: 987.77, amp: 0.075, attack: 0.012, decay: 1.15, delay: 0.07, overtone: 0.24, pan: 0.10),  // B5
                 VoiceSpec(freq: 1174.66, amp: 0.065, attack: 0.015, decay: 1.35, delay: 0.14, overtone: 0.20, pan: 0.28), // D6
@@ -626,7 +735,7 @@ public final class OnboardingSoundEngine {
 
         case .notification:
             // Signature cmux angelic completion bell (exact base).
-            synth.trigger([
+            triggerWet([
                 VoiceSpec(freq: 783.99, amp: 0.10, attack: 0.006, decay: 1.10, delay: 0.00, overtone: 0.34, pan: -0.14),  // G5
                 VoiceSpec(freq: 1174.66, amp: 0.095, attack: 0.006, decay: 1.50, delay: 0.095, overtone: 0.30, pan: 0.18), // D6
                 VoiceSpec(freq: 1567.98, amp: 0.045, attack: 0.010, decay: 1.70, delay: 0.16, overtone: 0.18, pan: 0.0),   // G6
@@ -634,14 +743,14 @@ public final class OnboardingSoundEngine {
 
         case .interact:
             // Warm tactile glass droplet (exact base).
-            synth.trigger([
+            triggerWet([
                 VoiceSpec(freq: 880.00, amp: 0.075, attack: 0.005, decay: 0.38, delay: 0.00, overtone: 0.26, pan: -0.08), // A5
                 VoiceSpec(freq: 1318.51, amp: 0.045, attack: 0.007, decay: 0.50, delay: 0.03, overtone: 0.18, pan: 0.10), // E6
             ])
 
         case .granted:
             // Radiant ascending major-9 triumph bloom (exact base).
-            synth.trigger([
+            triggerWet([
                 VoiceSpec(freq: 523.25, amp: 0.090, attack: 0.012, decay: 1.30, delay: 0.00, overtone: 0.26, pan: -0.25), // C5
                 VoiceSpec(freq: 659.25, amp: 0.085, attack: 0.012, decay: 1.40, delay: 0.065, overtone: 0.26, pan: -0.08), // E5
                 VoiceSpec(freq: 783.99, amp: 0.085, attack: 0.012, decay: 1.50, delay: 0.13, overtone: 0.28, pan: 0.10),  // G5
@@ -651,7 +760,7 @@ public final class OnboardingSoundEngine {
 
         case .nudge:
             // Soft muted double-tap glass knock when a gated step is still required (exact base).
-            synth.trigger([
+            triggerWet([
                 VoiceSpec(freq: 329.63, amp: 0.085, attack: 0.004, decay: 0.14, delay: 0.00, overtone: 0.10, pan: -0.08),
                 VoiceSpec(freq: 293.66, amp: 0.075, attack: 0.004, decay: 0.18, delay: 0.075, overtone: 0.08, pan: 0.08),
             ])
@@ -662,13 +771,13 @@ public final class OnboardingSoundEngine {
             let pool: [Double] = [987.77, 1174.66, 1318.51, 1567.98, 1975.53] // B5, D6, E6, G6, B6
             let index = Int((now * 13.7).truncatingRemainder(dividingBy: Double(pool.count)))
             let freq = pool[max(0, min(pool.count - 1, index))]
-            synth.trigger([
+            triggerWet([
                 VoiceSpec(freq: freq, amp: 0.028, attack: 0.018, decay: 0.55, delay: 0, overtone: 0.22, pan: Double.random(in: -0.35...0.35)),
             ])
 
         case .finale:
             // Majestic Apple-like resolving Cmaj9 chord bloom (exact base).
-            synth.trigger([
+            triggerWet([
                 VoiceSpec(freq: 130.81, amp: 0.11, attack: 0.08, decay: 3.2, delay: 0.00, overtone: 0.10, pan: 0.0),   // C3
                 VoiceSpec(freq: 196.00, amp: 0.09, attack: 0.09, decay: 3.0, delay: 0.04, overtone: 0.14, pan: -0.22), // G3
                 VoiceSpec(freq: 261.63, amp: 0.09, attack: 0.09, decay: 3.0, delay: 0.07, overtone: 0.16, pan: 0.22),  // C4
@@ -681,52 +790,24 @@ public final class OnboardingSoundEngine {
         }
     }
 
-    private func triggerFeltChord(
-        _ notes: [(freq: Double, amp: Double, attack: Double, decay: Double, delay: Double, pan: Double, bright: Double)]
-    ) {
-        let specs = notes.map { note in
-            VoiceSpec(
-                freq: note.freq,
-                amp: note.amp,
-                attack: note.attack,
-                decay: note.decay,
-                delay: note.delay,
-                overtone: 0.0,
-                pan: note.pan,
-                timbre: .felt,
-                bright: note.bright
-            )
-        }
-        synth.trigger(specs)
-        for note in notes {
-            tactile.triggerThock(
-                startFreq: min(340.0, note.freq * 0.75 + 90.0),
-                endFreq: 75.0,
-                bodyAmp: note.amp * 0.24,
-                clickAmp: 0.0,
-                clickCutoff: 900.0,
-                decay: 0.018,
-                delay: note.delay,
-                pan: note.pan
-            )
-        }
-    }
 }
 
-/// Thread-safe holder for the live `AVAudioEngine` mutated exclusively on `audioQueue`.
-private nonisolated final class AudioEngineBox: Sendable {
-    /// The engine as the lock holds it. `AVAudioEngine` is not `Sendable`, so a bare one stored into the lock's
-    /// `inout sending` state joins the caller's region, which the fleet's strict region check refuses ("'inout
-    /// sending' parameter 'state' cannot be task-isolated at end of function"); held this way, no region is merged.
-    /// The box takes the engine from `install`'s `sending` parameter, so no other owner keeps it.
-    // crash-allow: the engine comes in through `sending` (no other owner) and is only used under the lock.
+/// Thread-safe holder for the live `AVAudioEngine` and wet bus effects mutated under lock.
+nonisolated final class AudioEngineBox: Sendable {
+    /// The engine and wet-bus nodes as the lock holds them. `AVAudioEngine`, `AVAudioUnitEQ`, and
+    /// `AVAudioUnitReverb` are not `Sendable`; held this way via `sending` parameters, no region is merged.
+    // crash-allow: the engine and its attached nodes come in through `sending` (no other owner) and are only used under the lock.
     private struct HeldEngine: @unchecked Sendable {
         let engine: AVAudioEngine
+        let eq: AVAudioUnitEQ
+        let reverb: AVAudioUnitReverb
     }
 
     private struct Slot {
         var held: HeldEngine?
         var generation: UInt64 = 0
+        var wetBusActive = false
+        var wetGeneration: UInt64 = 0
     }
 
     private let slot = Mutex(Slot())
@@ -735,12 +816,39 @@ private nonisolated final class AudioEngineBox: Sendable {
         slot.withLock { $0.held?.engine.isRunning ?? false }
     }
 
-    func install(_ next: sending AVAudioEngine, generation: UInt64) {
-        let incoming = HeldEngine(engine: next)
+    func install(_ next: sending AVAudioEngine, eq: sending AVAudioUnitEQ, reverb: sending AVAudioUnitReverb, generation: UInt64) {
+        let incoming = HeldEngine(engine: next, eq: eq, reverb: reverb)
         slot.withLock { state in
             state.held?.engine.stop()
             state.held = incoming
             state.generation = generation
+            state.wetBusActive = false
+            state.wetGeneration &+= 1
+        }
+    }
+
+    var wetGeneration: UInt64 {
+        slot.withLock { $0.wetGeneration }
+    }
+
+    func activateWetBus() -> UInt64 {
+        slot.withLock { state in
+            state.wetGeneration &+= 1
+            if let held = state.held, !state.wetBusActive {
+                state.wetBusActive = true
+                held.eq.bypass = false
+                held.reverb.bypass = false
+            }
+            return state.wetGeneration
+        }
+    }
+
+    func deactivateWetBusIfMatching(_ wetGen: UInt64) {
+        slot.withLock { state in
+            guard state.wetGeneration == wetGen, let held = state.held, state.wetBusActive else { return }
+            state.wetBusActive = false
+            held.eq.bypass = true
+            held.reverb.bypass = true
         }
     }
 
@@ -749,6 +857,7 @@ private nonisolated final class AudioEngineBox: Sendable {
             guard state.generation == generation else { return }
             state.held?.engine.stop()
             state.held = nil
+            state.wetBusActive = false
         }
     }
 
@@ -757,6 +866,7 @@ private nonisolated final class AudioEngineBox: Sendable {
             state.held?.engine.mainMixerNode.outputVolume = 0
             state.held?.engine.stop()
             state.held = nil
+            state.wetBusActive = false
         }
     }
 
@@ -767,32 +877,35 @@ private nonisolated final class AudioEngineBox: Sendable {
     }
 }
 
-private nonisolated struct MonoSample: Sendable {
+/// Fast rational soft-clipper closely matching `tanh(x)` without per-sample libm calls.
+@inline(__always)
+private nonisolated func fastSoftClip(_ x: Double) -> Double {
+    if x >= 3.0 { return 1.0 }
+    if x <= -3.0 { return -1.0 }
+    let x2 = x * x
+    return x * (27.0 + x2) / (27.0 + 9.0 * x2)
+}
+
+nonisolated struct MonoSample: Sendable {
     let samples: [Float]
     let rateScale: Double
 }
 
-private nonisolated struct StereoSample: Sendable {
+nonisolated struct StereoSample: Sendable {
     let left: [Float]
     let right: [Float]
     let rateScale: Double
 }
 
 /// Immutable decoded WAV sample bank swapped atomically into `TactileCore` once background I/O completes.
-private nonisolated struct LoadedSFXBank: Sendable {
+nonisolated struct LoadedSFXBank: Sendable {
     let keystrokes: [MonoSample]
     let returnKey: MonoSample?
     let mouseClick: MonoSample?
-    let splash: StereoSample?
     let textBreak: StereoSample?
 }
 
-private nonisolated enum VoiceTimbre: Sendable {
-    case chime
-    case felt
-}
-
-private nonisolated struct VoiceSpec: Sendable {
+nonisolated struct VoiceSpec: Sendable {
     let freq: Double
     let amp: Double
     let attack: Double
@@ -800,107 +913,58 @@ private nonisolated struct VoiceSpec: Sendable {
     let delay: Double
     let overtone: Double
     let pan: Double
-    let timbre: VoiceTimbre
-    let bright: Double
 
-    init(
-        freq: Double,
-        amp: Double,
-        attack: Double,
-        decay: Double,
-        delay: Double,
-        overtone: Double,
-        pan: Double,
-        timbre: VoiceTimbre = .chime,
-        bright: Double = 2.4
-    ) {
-        self.freq = freq
-        self.amp = amp
-        self.attack = attack
-        self.decay = decay
-        self.delay = delay
-        self.overtone = overtone
-        self.pan = pan
-        self.timbre = timbre
-        self.bright = bright
+    func delayed(by seconds: Double) -> VoiceSpec {
+        VoiceSpec(freq: freq, amp: amp, attack: attack, decay: decay, delay: delay + seconds, overtone: overtone, pan: pan)
     }
 }
 
-/// Lock-protected real-time polyphonic chime + evolving ambient pad renderer.
-/// Marked `nonisolated` because `CmuxNextOnboarding` builds with default MainActor isolation
-/// and `AVAudioSourceNode` invokes the render callback on CoreAudio's real-time IO thread.
-private nonisolated final class SynthCore: Sendable {
+/// Lock-protected real-time polyphonic chime renderer using loop-inverted complex-rotation oscillators
+/// and multiplicative envelopes (zero `sin`, `cos`, `exp`, or array bounds checks in the 48 kHz loop).
+nonisolated final class SynthCore: Sendable {
+    private static let sampleRate: Double = 48_000.0
+    private static let overtoneDecayMul: Double = exp(-4.2 / 48_000.0)
+
     private struct ActiveVoice {
-        var freq: Double = 0
-        var amp: Double = 0
-        var attack: Double = 0.01
-        var decay: Double = 1.0
-        var delayRemaining: Double = 0
-        var age: Double = 0
-        var phase1: Double = 0
-        var phase2: Double = 0
-        var phase3: Double = 0
-        var overtone: Double = 0.2
-        var panL: Double = 0.707
-        var panR: Double = 0.707
-        var timbre: VoiceTimbre = .chime
-        var bright: Double = 2.4
-        var lp1: Double = 0
-        var lp2: Double = 0
+        var delaySamples: Int = 0
+        var attackSamples: Int = 480
+        var attackCursor: Int = 0
+        var attSin: Double = 0
+        var attCos: Double = 1
+        var attDS: Double = 0
+        var attDC: Double = 1
+        var decayEnv: Double = 1
+        var decayMul: Double = 0.9999
+        var otEnv: Double = 1
+        var s1: Double = 0
+        var c1: Double = 1
+        var ds1: Double = 0
+        var dc1: Double = 1
+        var s3: Double = 0
+        var c3: Double = 1
+        var ds3: Double = 0
+        var dc3: Double = 1
+        var ot2Scale: Double = 0.2
+        var ot3Scale: Double = 0.07
+        var panLGain: Double = 0.07
+        var panRGain: Double = 0.07
         var active: Bool = false
-    }
-
-    private struct CinemaSwell {
-        var active: Bool = false
-        var age: Double = 0
-        var buildDur: Double = 0.95
-        var totalDur: Double = 3.35
-        var filterStart: Double = 115
-        var filterPeak: Double = 2250
-        var noteCount: Int = 6
-        var freqs: [Double] = [92.50, 138.59, 185.00, 233.08, 277.18, 369.99]
-        var phaseA: [Double] = Array(repeating: 0, count: 6)
-        var phaseB: [Double] = Array(repeating: 0, count: 6)
-        var lpL: Double = 0
-        var bpL: Double = 0
-        var lpR: Double = 0
-        var bpR: Double = 0
-        var airLp: Double = 0
-        var airBp: Double = 0
-        var rng: UInt64 = 0x9E37_79B9_7F4A_7C15
-
-        mutating func nextNoise() -> Double {
-            var x = rng
-            x ^= x << 13
-            x ^= x >> 7
-            x ^= x << 17
-            rng = x
-            return (Double(x & 0xFFFF_FFFF) / Double(UInt32.max)) * 2.0 - 1.0
-        }
     }
 
     private struct State {
         var voices: [ActiveVoice] = Array(repeating: ActiveVoice(), count: 32)
         var nextVoiceIndex = 0
-        var swell = CinemaSwell()
-        var padPhaseL: [Double] = Array(repeating: 0, count: 6)
-        var padPhaseR: [Double] = Array(repeating: 0, count: 6)
-        var padFreqCurrent: [Double] = SynthCore.chords[0]
-        var padClock: Double = 0
-        var ambientGain: Double = 0
-        var ambientTarget: Double = 0
         var startupRamp: Double = 0
     }
 
-    // 4-chord luminous ambient progression: Cmaj9 -> Fmaj9(#11) -> Am9 -> G6/9
-    private static let chords: [[Double]] = [
-        [130.81, 196.00, 246.94, 293.66, 329.63, 392.00], // Cmaj9
-        [174.61, 220.00, 261.63, 329.63, 369.99, 392.00], // Fmaj9#11
-        [110.00, 164.81, 246.94, 261.63, 329.63, 392.00], // Am9
-        [196.00, 246.94, 293.66, 329.63, 440.00, 493.88], // G6/9
-    ]
-
     private let state = Mutex(State())
+
+    var isIdle: Bool {
+        state.withLock { s in
+            for i in 0..<s.voices.count where s.voices[i].active { return false }
+            return true
+        }
+    }
 
     func resetStartupRamp() {
         state.withLock { $0.startupRamp = 0 }
@@ -909,13 +973,9 @@ private nonisolated final class SynthCore: Sendable {
     func makeSourceNode(format: AVAudioFormat) -> AVAudioSourceNode {
         let core = self
         return AVAudioSourceNode(format: format) { _, _, frameCount, audioBufferList -> OSStatus in
-            core.render(frameCount: Int(frameCount), sampleRate: 48_000, bufferList: audioBufferList)
+            core.render(frameCount: Int(frameCount), sampleRate: SynthCore.sampleRate, bufferList: audioBufferList)
             return noErr
         }
-    }
-
-    func setAmbientTarget(_ target: Double) {
-        state.withLock { $0.ambientTarget = target }
     }
 
     func clearVoices() {
@@ -923,52 +983,45 @@ private nonisolated final class SynthCore: Sendable {
             for i in s.voices.indices {
                 s.voices[i].active = false
             }
-            s.swell.active = false
-            s.ambientGain = 0
-        }
-    }
-
-    func triggerMonolithSwell(notes: [Double], buildDur: Double, filterStart: Double, filterPeak: Double) {
-        state.withLock { s in
-            let count = min(6, notes.count)
-            var freqs = Array(repeating: 0.0, count: 6)
-            for i in 0..<count { freqs[i] = notes[i] }
-            s.swell = CinemaSwell(
-                active: true,
-                age: 0,
-                buildDur: max(0.2, buildDur),
-                totalDur: max(0.2, buildDur) + 2.4,
-                filterStart: filterStart,
-                filterPeak: filterPeak,
-                noteCount: count,
-                freqs: freqs
-            )
         }
     }
 
     func trigger(_ specs: [VoiceSpec]) {
+        let sr = Self.sampleRate
+        let twoPiOverSR = (2.0 * Double.pi) / sr
         state.withLock { s in
             for spec in specs {
                 let idx = s.nextVoiceIndex
                 s.nextVoiceIndex = (s.nextVoiceIndex + 1) % s.voices.count
                 let angle = (spec.pan + 1.0) * 0.25 * Double.pi
+                let attSec = max(0.002, spec.attack)
+                let attSamples = max(1, Int(round(attSec * sr)))
+                let attStep = Double.pi / Double(attSamples)
+                let w1 = spec.freq * twoPiOverSR
+                let w3 = (spec.freq * 2.998) * twoPiOverSR
                 s.voices[idx] = ActiveVoice(
-                    freq: spec.freq,
-                    amp: spec.amp,
-                    attack: max(0.002, spec.attack),
-                    decay: max(0.03, spec.decay),
-                    delayRemaining: max(0, spec.delay),
-                    age: 0,
-                    phase1: 0,
-                    phase2: 0,
-                    phase3: 0,
-                    overtone: spec.overtone,
-                    panL: cos(angle),
-                    panR: sin(angle),
-                    timbre: spec.timbre,
-                    bright: spec.bright,
-                    lp1: 0,
-                    lp2: 0,
+                    delaySamples: max(0, Int(round(spec.delay * sr))),
+                    attackSamples: attSamples,
+                    attackCursor: 0,
+                    attSin: 0,
+                    attCos: 1,
+                    attDS: sin(attStep),
+                    attDC: cos(attStep),
+                    decayEnv: 1.0,
+                    decayMul: exp(-(4.8 / max(0.03, spec.decay)) / sr),
+                    otEnv: 1.0,
+                    s1: 0,
+                    c1: 1,
+                    ds1: sin(w1),
+                    dc1: cos(w1),
+                    s3: 0,
+                    c3: 1,
+                    ds3: sin(w3),
+                    dc3: cos(w3),
+                    ot2Scale: spec.overtone,
+                    ot3Scale: spec.overtone * 0.35,
+                    panLGain: spec.amp * cos(angle),
+                    panRGain: spec.amp * sin(angle),
                     active: true
                 )
             }
@@ -989,218 +1042,110 @@ private nonisolated final class SynthCore: Sendable {
 
         // NEVER block CoreAudio's real-time IO thread; output clean silence on a rare lock collision.
         let rendered: Void? = state.withLockIfAvailable { s in
-            var anyActive = s.ambientGain > 0.0005 || s.ambientTarget > 0.0005 || s.swell.active
-            if !anyActive {
-                for i in 0..<s.voices.count where s.voices[i].active {
-                    anyActive = true
-                    break
-                }
+            let byteCount = safeFrames * MemoryLayout<Float>.stride
+            memset(left, 0, byteCount)
+            memset(right, 0, byteCount)
+
+            var anyActive = false
+            for i in 0..<s.voices.count where s.voices[i].active {
+                anyActive = true
+                break
             }
-            let dt = 1.0 / sampleRate
+            let rampStep = 1.0 / (sampleRate * 0.025)
             if !anyActive {
                 if s.startupRamp < 1.0 {
-                    s.startupRamp = min(1.0, s.startupRamp + Double(safeFrames) * dt / 0.025)
+                    s.startupRamp = min(1.0, s.startupRamp + Double(safeFrames) * rampStep)
                 }
-                memset(left, 0, safeFrames * MemoryLayout<Float>.stride)
-                memset(right, 0, safeFrames * MemoryLayout<Float>.stride)
                 return
             }
 
-            let twoPi = 2.0 * Double.pi
-
-            for frame in 0..<safeFrames {
-                if s.startupRamp < 1.0 {
-                    s.startupRamp = min(1.0, s.startupRamp + dt / 0.025)
+            let otMul = Self.overtoneDecayMul
+            for i in 0..<s.voices.count where s.voices[i].active {
+                var v = s.voices[i]
+                if v.delaySamples >= safeFrames {
+                    v.delaySamples -= safeFrames
+                    s.voices[i] = v
+                    continue
                 }
-                let rate = s.ambientTarget > s.ambientGain ? 0.65 : 1.5
-                s.ambientGain += (s.ambientTarget - s.ambientGain) * min(1.0, dt * rate)
+                let startFrame = v.delaySamples
+                v.delaySamples = 0
 
-                var outL = 0.0
-                var outR = 0.0
+                var s1 = v.s1; var c1 = v.c1
+                let ds1 = v.ds1; let dc1 = v.dc1
+                var s3 = v.s3; var c3 = v.c3
+                let ds3 = v.ds3; let dc3 = v.dc3
+                var attSin = v.attSin; var attCos = v.attCos
+                let attDS = v.attDS; let attDC = v.attDC
+                var attCursor = v.attackCursor
+                let attSamples = v.attackSamples
+                var decayEnv = v.decayEnv
+                let decayMul = v.decayMul
+                var otEnv = v.otEnv
+                let ot2Scale = v.ot2Scale
+                let ot3Scale = v.ot3Scale
+                let panL = v.panLGain
+                let panR = v.panRGain
+                var alive = true
 
-                if s.ambientGain > 0.0005 {
-                    s.padClock += dt
-                    let chordDuration = 7.5
-                    let chordIndex = Int(s.padClock / chordDuration) % Self.chords.count
-                    let targetChord = Self.chords[chordIndex]
-                    let breath = 0.78 + 0.22 * sin(s.padClock * 0.42)
-                    let padScale = s.ambientGain * 0.030 * breath
-
-                    for i in 0..<6 {
-                        s.padFreqCurrent[i] += (targetChord[i] - s.padFreqCurrent[i]) * (dt * 0.85)
-                        let f = s.padFreqCurrent[i]
-                        let detune = 0.35 + Double(i) * 0.08
-                        s.padPhaseL[i] += twoPi * (f - detune) * dt
-                        s.padPhaseR[i] += twoPi * (f + detune) * dt
-                        if s.padPhaseL[i] > twoPi { s.padPhaseL[i] -= twoPi }
-                        if s.padPhaseR[i] > twoPi { s.padPhaseR[i] -= twoPi }
-
-                        let sL = sin(s.padPhaseL[i]) + 0.14 * sin(s.padPhaseL[i] * 2.0) + 0.04 * sin(s.padPhaseL[i] * 3.0)
-                        let sR = sin(s.padPhaseR[i]) + 0.14 * sin(s.padPhaseR[i] * 2.0) + 0.04 * sin(s.padPhaseR[i] * 3.0)
-                        let weight = (i == 0 ? 1.15 : (i >= 4 ? 0.65 : 0.90))
-                        outL += sL * padScale * weight
-                        outR += sR * padScale * weight
-                    }
-                }
-
-                for i in 0..<s.voices.count where s.voices[i].active {
-                    if s.voices[i].delayRemaining > 0 {
-                        s.voices[i].delayRemaining -= dt
-                        continue
-                    }
-                    let age = s.voices[i].age
-                    s.voices[i].age = age + dt
-
+                for frame in startFrame..<safeFrames {
                     let env: Double
-                    if age < s.voices[i].attack {
-                        let t = age / s.voices[i].attack
-                        env = 0.5 - 0.5 * cos(t * Double.pi)
+                    if attCursor < attSamples {
+                        env = 0.5 - 0.5 * attCos
+                        let nextAS = attSin * attDC + attCos * attDS
+                        attCos = attCos * attDC - attSin * attDS
+                        attSin = nextAS
+                        attCursor &+= 1
                     } else {
-                        let decayAge = age - s.voices[i].attack
-                        env = exp(-decayAge * (4.8 / s.voices[i].decay))
-                        if env < 0.0002 {
-                            s.voices[i].active = false
-                            continue
+                        env = decayEnv
+                        decayEnv *= decayMul
+                        if decayEnv < 0.0002 {
+                            alive = false
+                            break
                         }
                     }
 
-                    let f = s.voices[i].freq
-                    let sample: Double
-                    switch s.voices[i].timbre {
-                    case .chime:
-                        s.voices[i].phase1 += twoPi * f * dt
-                        s.voices[i].phase2 += twoPi * (f * 2.0) * dt
-                        s.voices[i].phase3 += twoPi * (f * 2.998) * dt
-                        if s.voices[i].phase1 > twoPi { s.voices[i].phase1 -= twoPi }
-                        if s.voices[i].phase2 > twoPi { s.voices[i].phase2 -= twoPi }
-                        if s.voices[i].phase3 > twoPi { s.voices[i].phase3 -= twoPi }
+                    let nextS1 = s1 * dc1 + c1 * ds1
+                    c1 = c1 * dc1 - s1 * ds1
+                    s1 = nextS1
 
-                        let overtoneDecay = exp(-age * 4.2)
-                        sample = (
-                            sin(s.voices[i].phase1)
-                            + s.voices[i].overtone * overtoneDecay * sin(s.voices[i].phase2)
-                            + (s.voices[i].overtone * 0.35) * overtoneDecay * sin(s.voices[i].phase3)
-                        ) * s.voices[i].amp * env
+                    let nextS3 = s3 * dc3 + c3 * ds3
+                    c3 = c3 * dc3 - s3 * ds3
+                    s3 = nextS3
 
-                    case .felt:
-                        // Acoustic unison detuned triangle + sine pair through a dynamic warm 2-pole lowpass.
-                        s.voices[i].phase1 += twoPi * max(20.0, f - 0.28) * dt
-                        s.voices[i].phase2 += twoPi * (f + 0.28) * dt
-                        if s.voices[i].phase1 > twoPi { s.voices[i].phase1 -= twoPi }
-                        if s.voices[i].phase2 > twoPi { s.voices[i].phase2 -= twoPi }
+                    let s2 = 2.0 * s1 * c1
+                    let sig = (s1 + (ot2Scale * s2 + ot3Scale * s3) * otEnv) * env
+                    otEnv *= otMul
 
-                        let tri = 1.0 - 2.0 * abs(s.voices[i].phase1 / Double.pi - 1.0)
-                        let raw = (0.46 * tri + 0.62 * sin(s.voices[i].phase2)) * s.voices[i].amp * env
-
-                        let startFc = min(2600.0, f * s.voices[i].bright)
-                        let endFc = max(260.0, f * 1.4)
-                        let sweepSpan = max(0.05, min(s.voices[i].decay, 0.65))
-                        let u = min(1.0, age / sweepSpan)
-                        let fc = startFc * pow(endFc / max(1.0, startFc), u)
-                        let alpha = 1.0 - exp(-twoPi * fc * dt)
-                        s.voices[i].lp1 += (raw - s.voices[i].lp1) * alpha
-                        s.voices[i].lp2 += (s.voices[i].lp1 - s.voices[i].lp2) * alpha
-                        sample = s.voices[i].lp2
-                    }
-
-                    outL += sample * s.voices[i].panL
-                    outR += sample * s.voices[i].panR
+                    left[frame] += Float(sig * panL)
+                    right[frame] += Float(sig * panR)
                 }
 
-                if s.swell.active {
-                    let age = s.swell.age
-                    s.swell.age = age + dt
-                    if age >= s.swell.totalDur {
-                        s.swell.active = false
-                    } else {
-                        let build = s.swell.buildDur
-                        // Exponential cinema crescendo build-up peaking at `build`, then smooth hall decay
-                        let env: Double
-                        if age < build * 0.45 {
-                            let u = age / (build * 0.45)
-                            env = 0.001 * pow(0.08 / 0.001, u)
-                        } else if age < build {
-                            let u = (age - build * 0.45) / (build * 0.55)
-                            env = 0.08 * pow(0.42 / 0.08, u)
-                        } else {
-                            let rel = max(0, age - build - 0.04)
-                            env = 0.42 * exp(-rel / 0.72)
-                        }
+                // Renormalize oscillators once per buffer so amplitude stays exact across long tails.
+                let inv1 = 1.0 / max(1e-9, hypot(s1, c1))
+                v.s1 = s1 * inv1; v.c1 = c1 * inv1
+                let inv3 = 1.0 / max(1e-9, hypot(s3, c3))
+                v.s3 = s3 * inv3; v.c3 = c3 * inv3
+                v.attSin = attSin; v.attCos = attCos
+                v.attackCursor = attCursor
+                v.decayEnv = decayEnv
+                v.otEnv = otEnv
+                v.active = alive
+                s.voices[i] = v
+            }
 
-                        // Sweeping resonant lowpass (`filterStart -> filterPeak -> 340 Hz`)
-                        let fc: Double
-                        if age < build {
-                            let u = age / build
-                            fc = s.swell.filterStart * pow(s.swell.filterPeak / s.swell.filterStart, u)
-                        } else {
-                            let u = min(1.0, (age - build) / 1.8)
-                            fc = s.swell.filterPeak * pow(340.0 / s.swell.filterPeak, u)
-                        }
-
-                        var rawL = 0.0
-                        var rawR = 0.0
-                        let nCount = s.swell.noteCount
-                        for idx in 0..<nCount {
-                            let baseFreq = s.swell.freqs[idx]
-                            let fA = baseFreq * (1.0 - 0.00264)
-                            let fB = baseFreq * (1.0 + 0.00264)
-                            var pA = s.swell.phaseA[idx] + fA * dt
-                            var pB = s.swell.phaseB[idx] + fB * dt
-                            if pA >= 1.0 { pA -= 1.0 }
-                            if pB >= 1.0 { pB -= 1.0 }
-                            s.swell.phaseA[idx] = pA
-                            s.swell.phaseB[idx] = pB
-
-                            let sawA = 2.0 * pA - 1.0
-                            let oscB: Double = idx < 2 ? (2.0 * pB - 1.0) : (1.0 - 4.0 * abs(pB - 0.5))
-                            let weight = idx == 0 ? 0.24 : (idx < 3 ? 0.17 : 0.13)
-                            let voiceVal = (sawA + oscB) * 0.5 * weight
-                            let spread = nCount > 1 ? (Double(idx) / Double(nCount - 1)) * 2.0 - 1.0 : 0.0
-                            let panAngle = (spread * 0.45 + 1.0) * 0.25 * Double.pi
-                            rawL += voiceVal * cos(panAngle)
-                            rawR += voiceVal * sin(panAngle)
-                        }
-
-                        let fSvf = min(0.38, 2.0 * sin(Double.pi * fc / sampleRate))
-                        let damp = 0.625 // Q = 1.6
-                        let hpL = rawL * env - s.swell.lpL - damp * s.swell.bpL
-                        s.swell.bpL += fSvf * hpL
-                        s.swell.lpL += fSvf * s.swell.bpL
-
-                        let hpR = rawR * env - s.swell.lpR - damp * s.swell.bpR
-                        s.swell.bpR += fSvf * hpR
-                        s.swell.lpR += fSvf * s.swell.bpR
-
-                        outL += s.swell.lpL
-                        outR += s.swell.lpR
-
-                        // Reverse-air dark cinema riser sweeping into the peak at `build`
-                        if age < build + 0.40 {
-                            let airEnv: Double
-                            let airFc: Double
-                            if age < build {
-                                let u = age / build
-                                airEnv = 0.001 * pow(0.14 / 0.001, u)
-                                airFc = 110.0 * pow(1450.0 / 110.0, u)
-                            } else {
-                                let u = min(1.0, (age - build) / 0.38)
-                                airEnv = 0.14 * pow(0.001 / 0.14, u)
-                                airFc = 1450.0 * pow(240.0 / 1450.0, min(1.0, (age - build) / 0.35))
-                            }
-                            let wn = s.swell.nextNoise()
-                            let af = min(0.34, 2.0 * sin(Double.pi * airFc / sampleRate))
-                            let ahp = wn - s.swell.airLp - 0.667 * s.swell.airBp
-                            s.swell.airBp += af * ahp
-                            s.swell.airLp += af * s.swell.airBp
-                            let airOut = s.swell.airBp * airEnv
-                            outL += airOut * 0.72
-                            outR += airOut * 0.72
-                        }
-                    }
+            var ramp = s.startupRamp
+            if ramp < 1.0 {
+                for frame in 0..<safeFrames {
+                    ramp = min(1.0, ramp + rampStep)
+                    left[frame] = Float(fastSoftClip(Double(left[frame])) * ramp)
+                    right[frame] = Float(fastSoftClip(Double(right[frame])) * ramp)
                 }
-
-                left[frame] = Float(tanh(outL) * s.startupRamp)
-                right[frame] = Float(tanh(outR) * s.startupRamp)
+                s.startupRamp = ramp
+            } else {
+                for frame in 0..<safeFrames {
+                    left[frame] = Float(fastSoftClip(Double(left[frame])))
+                    right[frame] = Float(fastSoftClip(Double(right[frame])))
+                }
             }
         }
         if rendered == nil {
@@ -1211,19 +1156,26 @@ private nonisolated final class SynthCore: Sendable {
 }
 
 /// Dry, zero-reverb real-time DSP renderer for intimate tactile SFX: MacBook keystrokes, Return key,
-/// delicate terminal output ticks, soft bezel drop taps, and a silky clean harmonic + velvet-air swoosh.
-private nonisolated final class TactileCore: Sendable {
+/// mouse clicks, domino cascade, and stereo Cinema Whip swoosh.
+nonisolated final class TactileCore: Sendable {
+    private static let sampleRate: Double = 48_000.0
+    private static let pitchDropMul: Double = exp(-165.0 / 48_000.0)
+    private static let clickEnvMul: Double = exp(-1.0 / (0.0038 * 48_000.0))
+
     private struct ThockVoice {
         var active: Bool = false
-        var delayRemaining: Double = 0
-        var age: Double = 0
-        var decay: Double = 0.022
+        var delaySamples: Int = 0
+        var ageSamples: Int = 0
+        var bodyEnv: Double = 1.0
+        var bodyMul: Double = 0.999
+        var pitchDrop: Double = 1.0
+        var clickEnv: Double = 1.0
         var startFreq: Double = 240
         var endFreq: Double = 110
         var phase: Double = 0
         var bodyAmp: Double = 0.1
         var clickAmp: Double = 0.035
-        var clickCutoff: Double = 2200
+        var clickFilterF: Double = 0.25
         var lp: Double = 0
         var bp: Double = 0
         var panL: Double = 0.707
@@ -1234,22 +1186,22 @@ private nonisolated final class TactileCore: Sendable {
         enum Kind { case keystroke, returnKey, mouseClick }
         var active: Bool = false
         var kind: Kind = .keystroke
+        /// Samples until the voice starts (a cue submitted ahead of its time).
+        var delaySamples: Int = 0
+        /// A delayed keystroke softens the keystrokes that already sound when it starts, as a direct trigger does at once.
+        var ducksOnStart: Bool = false
         var sampleIndex: Int = 0
         var position: Double = 0
         var rate: Double = 1.0
-        var gain: Double = 0.45
-        var panL: Double = 0.707
-        var panR: Double = 0.707
+        var gainL: Double = 0.3
+        var gainR: Double = 0.3
     }
 
     private struct CleanSwoosh {
-        enum Mode { case swoosh, monolithSub }
         var active: Bool = false
-        var mode: Mode = .swoosh
+        var delaySamples: Int = 0
         var age: Double = 0
         var span: Double = 0.46
-        var buildDur: Double = 0.95
-        var subFreq: Double = 46.25
         var amp: Double = 0.36
         var subPhase: Double = 0
         var lpL: Double = 0
@@ -1264,24 +1216,13 @@ private nonisolated final class TactileCore: Sendable {
         var sampleVoices: [SampleVoice] = Array(repeating: SampleVoice(), count: 16)
         var nextSampleVoiceIndex = 0
         var bank: LoadedSFXBank?
-        var splashTypingActive = false
-        var splashTypingPos: Double = 0
-        var splashTypingGain: Double = 0.62
         var textBreakActive = false
+        var textBreakDelaySamples = 0
         var textBreakPos: Double = 0
         var textBreakGain: Double = 0.54
         var swoosh = CleanSwoosh()
         var rng: UInt64 = 0xD1B5_4A32_D192_ED03
         var startupRamp: Double = 0
-
-        mutating func nextWhiteNoise() -> Double {
-            var x = rng
-            x ^= x << 13
-            x ^= x >> 7
-            x ^= x << 17
-            rng = x
-            return (Double(x & 0xFFFF_FFFF) / Double(UInt32.max)) * 2.0 - 1.0
-        }
     }
 
     private let state = Mutex(State())
@@ -1293,7 +1234,7 @@ private nonisolated final class TactileCore: Sendable {
     func makeSourceNode(format: AVAudioFormat) -> AVAudioSourceNode {
         let core = self
         return AVAudioSourceNode(format: format) { _, _, frameCount, audioBufferList -> OSStatus in
-            core.render(frameCount: Int(frameCount), sampleRate: 48_000, bufferList: audioBufferList)
+            core.render(frameCount: Int(frameCount), sampleRate: TactileCore.sampleRate, bufferList: audioBufferList)
             return noErr
         }
     }
@@ -1302,31 +1243,26 @@ private nonisolated final class TactileCore: Sendable {
         state.withLock { $0.bank = newBank }
     }
 
-    func triggerSplashTyping(gain: Double) -> Bool {
-        state.withLock { s in
-            guard let splash = s.bank?.splash, !splash.left.isEmpty else { return false }
-            s.splashTypingActive = true
-            s.splashTypingPos = 0
-            s.splashTypingGain = gain
-            return true
-        }
-    }
-
-    func triggerTextBreakSample(gain: Double) -> Bool {
+    func triggerTextBreakSample(gain: Double, delay: Double = 0) -> Bool {
         state.withLock { s in
             guard let textBreak = s.bank?.textBreak, !textBreak.left.isEmpty else { return false }
             s.textBreakActive = true
+            s.textBreakDelaySamples = max(0, Int(round(delay * Self.sampleRate)))
             s.textBreakPos = 0
             s.textBreakGain = gain
             return true
         }
     }
 
-    func triggerKeystrokeSample(index: Int, rate: Double, gain: Double, pan: Double) -> Bool {
+    func triggerKeystrokeSample(index: Int, rate: Double, gain: Double, pan: Double, delay: Double = 0) -> Bool {
         state.withLock { s in
             guard let keys = s.bank?.keystrokes, !keys.isEmpty else { return false }
-            for i in s.sampleVoices.indices where s.sampleVoices[i].active && s.sampleVoices[i].kind == .keystroke {
-                s.sampleVoices[i].gain *= 0.45
+            let delaySamples = max(0, Int(round(delay * Self.sampleRate)))
+            if delaySamples == 0 {
+                for i in s.sampleVoices.indices where s.sampleVoices[i].active && s.sampleVoices[i].kind == .keystroke && s.sampleVoices[i].delaySamples == 0 {
+                    s.sampleVoices[i].gainL *= 0.45
+                    s.sampleVoices[i].gainR *= 0.45
+                }
             }
             let voiceIdx = s.nextSampleVoiceIndex
             s.nextSampleVoiceIndex = (s.nextSampleVoiceIndex + 1) % s.sampleVoices.count
@@ -1335,18 +1271,19 @@ private nonisolated final class TactileCore: Sendable {
             s.sampleVoices[voiceIdx] = SampleVoice(
                 active: true,
                 kind: .keystroke,
+                delaySamples: delaySamples,
+                ducksOnStart: delaySamples > 0,
                 sampleIndex: sampleIdx,
                 position: 0,
                 rate: rate * keys[sampleIdx].rateScale,
-                gain: gain,
-                panL: cos(angle),
-                panR: sin(angle)
+                gainL: gain * cos(angle),
+                gainR: gain * sin(angle)
             )
             return true
         }
     }
 
-    func triggerReturnSample(gain: Double, pan: Double) -> Bool {
+    func triggerReturnSample(gain: Double, pan: Double, delay: Double = 0) -> Bool {
         state.withLock { s in
             guard let ret = s.bank?.returnKey else { return false }
             let voiceIdx = s.nextSampleVoiceIndex
@@ -1355,12 +1292,12 @@ private nonisolated final class TactileCore: Sendable {
             s.sampleVoices[voiceIdx] = SampleVoice(
                 active: true,
                 kind: .returnKey,
+                delaySamples: max(0, Int(round(delay * Self.sampleRate))),
                 sampleIndex: 0,
                 position: 0,
                 rate: ret.rateScale,
-                gain: gain,
-                panL: cos(angle),
-                panR: sin(angle)
+                gainL: gain * cos(angle),
+                gainR: gain * sin(angle)
             )
             return true
         }
@@ -1378,21 +1315,23 @@ private nonisolated final class TactileCore: Sendable {
                 sampleIndex: 0,
                 position: 0,
                 rate: rate * click.rateScale,
-                gain: gain,
-                panL: cos(angle),
-                panR: sin(angle)
+                gainL: gain * cos(angle),
+                gainR: gain * sin(angle)
             )
             return true
         }
+    }
+
+    var hasBundledSamples: Bool {
+        state.withLock { $0.bank != nil }
     }
 
     func clear() {
         state.withLock { s in
             for i in s.thocks.indices { s.thocks[i].active = false }
             for i in s.sampleVoices.indices { s.sampleVoices[i].active = false }
-            s.splashTypingActive = false
-            s.splashTypingPos = 0
             s.textBreakActive = false
+            s.textBreakDelaySamples = 0
             s.textBreakPos = 0
             s.swoosh.active = false
         }
@@ -1408,21 +1347,26 @@ private nonisolated final class TactileCore: Sendable {
         delay: Double,
         pan: Double
     ) {
+        let sr = Self.sampleRate
         state.withLock { s in
             let idx = s.nextThockIndex
             s.nextThockIndex = (s.nextThockIndex + 1) % s.thocks.count
             let angle = (pan + 1.0) * 0.25 * Double.pi
+            let safeDecay = max(0.008, decay)
             s.thocks[idx] = ThockVoice(
                 active: true,
-                delayRemaining: max(0, delay),
-                age: 0,
-                decay: max(0.008, decay),
+                delaySamples: max(0, Int(round(delay * sr))),
+                ageSamples: 0,
+                bodyEnv: 1.0,
+                bodyMul: exp(-1.0 / (safeDecay * sr)),
+                pitchDrop: 1.0,
+                clickEnv: 1.0,
                 startFreq: startFreq,
                 endFreq: endFreq,
                 phase: 0,
                 bodyAmp: bodyAmp,
                 clickAmp: clickAmp,
-                clickCutoff: clickCutoff,
+                clickFilterF: min(0.42, 2.0 * sin(Double.pi * clickCutoff / sr)),
                 lp: 0,
                 bp: 0,
                 panL: cos(angle),
@@ -1431,11 +1375,11 @@ private nonisolated final class TactileCore: Sendable {
         }
     }
 
-    func triggerCleanSwoosh(span: Double, amp: Double) {
+    func triggerCleanSwoosh(span: Double, amp: Double, delay: Double = 0) {
         state.withLock { s in
             s.swoosh = CleanSwoosh(
                 active: true,
-                mode: .swoosh,
+                delaySamples: max(0, Int(round(delay * Self.sampleRate))),
                 age: 0,
                 span: max(0.14, span),
                 amp: amp
@@ -1443,18 +1387,14 @@ private nonisolated final class TactileCore: Sendable {
         }
     }
 
-    func triggerMonolithSub(buildDur: Double, subFreq: Double, amp: Double) {
-        state.withLock { s in
-            s.swoosh = CleanSwoosh(
-                active: true,
-                mode: .monolithSub,
-                age: 0,
-                span: max(0.2, buildDur) + 1.9,
-                buildDur: max(0.2, buildDur),
-                subFreq: subFreq,
-                amp: amp
-            )
-        }
+    @inline(__always)
+    private static func nextWhiteNoise(_ rng: inout UInt64) -> Double {
+        var x = rng
+        x ^= x << 13
+        x ^= x >> 7
+        x ^= x << 17
+        rng = x
+        return (Double(x & 0xFFFF_FFFF) / Double(UInt32.max)) * 2.0 - 1.0
     }
 
     func render(frameCount: Int, sampleRate: Double, bufferList: UnsafeMutablePointer<AudioBufferList>) {
@@ -1471,228 +1411,255 @@ private nonisolated final class TactileCore: Sendable {
 
         // NEVER block CoreAudio's real-time IO thread; output clean silence on rare lock contention.
         let rendered: Void? = state.withLockIfAvailable { s in
-            var anyActive = s.splashTypingActive || s.textBreakActive || s.swoosh.active
-            if !anyActive {
-                for i in 0..<s.sampleVoices.count where s.sampleVoices[i].active { anyActive = true; break }
-            }
-            if !anyActive {
-                for i in 0..<s.thocks.count where s.thocks[i].active { anyActive = true; break }
-            }
+            let byteCount = safeFrames * MemoryLayout<Float>.stride
+            memset(left, 0, byteCount)
+            memset(right, 0, byteCount)
+
+            var hasSamples = false
+            for i in 0..<s.sampleVoices.count where s.sampleVoices[i].active { hasSamples = true; break }
+            var hasThocks = false
+            for i in 0..<s.thocks.count where s.thocks[i].active { hasThocks = true; break }
+            let anyActive = s.textBreakActive || s.swoosh.active || hasSamples || hasThocks
             let dt = 1.0 / sampleRate
+            let rampStep = dt / 0.025
             if !anyActive {
                 if s.startupRamp < 1.0 {
-                    s.startupRamp = min(1.0, s.startupRamp + Double(safeFrames) * dt / 0.025)
+                    s.startupRamp = min(1.0, s.startupRamp + Double(safeFrames) * rampStep)
                 }
-                memset(left, 0, safeFrames * MemoryLayout<Float>.stride)
-                memset(right, 0, safeFrames * MemoryLayout<Float>.stride)
                 return
             }
 
+            if s.textBreakActive, s.textBreakDelaySamples >= safeFrames {
+                s.textBreakDelaySamples -= safeFrames
+            } else if s.textBreakActive, let textBreak = s.bank?.textBreak {
+                let startFrame = s.textBreakDelaySamples
+                s.textBreakDelaySamples = 0
+                var pos = s.textBreakPos
+                let rate = textBreak.rateScale
+                let gain = Float(s.textBreakGain)
+                let limit = min(textBreak.left.count, textBreak.right.count) - 1
+                var alive = true
+                textBreak.left.withUnsafeBufferPointer { lBuf in
+                    textBreak.right.withUnsafeBufferPointer { rBuf in
+                        for frame in startFrame..<safeFrames {
+                            let idx = Int(pos)
+                            if idx >= limit {
+                                alive = false
+                                break
+                            }
+                            let frac = Float(pos - Double(idx))
+                            let oneMinus = 1.0 - frac
+                            left[frame] += (lBuf[idx] * oneMinus + lBuf[idx + 1] * frac) * gain
+                            right[frame] += (rBuf[idx] * oneMinus + rBuf[idx + 1] * frac) * gain
+                            pos += rate
+                        }
+                    }
+                }
+                s.textBreakPos = pos
+                s.textBreakActive = alive
+            } else if s.textBreakActive {
+                s.textBreakActive = false
+            }
+
+            if hasSamples, let bank = s.bank {
+                for i in 0..<s.sampleVoices.count where s.sampleVoices[i].active {
+                    var v = s.sampleVoices[i]
+                    if v.delaySamples >= safeFrames {
+                        s.sampleVoices[i].delaySamples = v.delaySamples - safeFrames
+                        continue
+                    }
+                    let startFrame = v.delaySamples
+                    v.delaySamples = 0
+                    if v.ducksOnStart {
+                        v.ducksOnStart = false
+                        for j in 0..<s.sampleVoices.count where j != i && s.sampleVoices[j].active && s.sampleVoices[j].kind == .keystroke && s.sampleVoices[j].delaySamples == 0 {
+                            s.sampleVoices[j].gainL *= 0.45
+                            s.sampleVoices[j].gainR *= 0.45
+                        }
+                    }
+                    let monoSamples: [Float]?
+                    switch v.kind {
+                    case .returnKey: monoSamples = bank.returnKey?.samples
+                    case .mouseClick: monoSamples = bank.mouseClick?.samples
+                    case .keystroke: monoSamples = v.sampleIndex < bank.keystrokes.count ? bank.keystrokes[v.sampleIndex].samples : nil
+                    }
+                    guard let samples = monoSamples, samples.count > 1 else {
+                        s.sampleVoices[i].active = false
+                        continue
+                    }
+                    let limit = samples.count - 1
+                    var pos = v.position
+                    let rate = v.rate
+                    let gL = Float(v.gainL)
+                    let gR = Float(v.gainR)
+                    var alive = true
+                    samples.withUnsafeBufferPointer { buf in
+                        for frame in startFrame..<safeFrames {
+                            let idx = Int(pos)
+                            if idx >= limit {
+                                alive = false
+                                break
+                            }
+                            let frac = Float(pos - Double(idx))
+                            let val = buf[idx] * (1.0 - frac) + buf[idx + 1] * frac
+                            left[frame] += val * gL
+                            right[frame] += val * gR
+                            pos += rate
+                        }
+                    }
+                    v.position = pos
+                    v.active = alive
+                    s.sampleVoices[i] = v
+                }
+            }
+
             let twoPi = 2.0 * Double.pi
-            let currentBank = s.bank
-
-            for frame in 0..<safeFrames {
-                if s.startupRamp < 1.0 {
-                    s.startupRamp = min(1.0, s.startupRamp + dt / 0.025)
-                }
-                var outL = 0.0
-                var outR = 0.0
-
-                if s.splashTypingActive, let splash = currentBank?.splash {
-                    let idx = Int(s.splashTypingPos)
-                    if idx < splash.left.count - 1 && idx < splash.right.count - 1 {
-                        let frac = s.splashTypingPos - Double(idx)
-                        let lVal = Double(splash.left[idx]) * (1.0 - frac) + Double(splash.left[idx + 1]) * frac
-                        let rVal = Double(splash.right[idx]) * (1.0 - frac) + Double(splash.right[idx + 1]) * frac
-                        outL += lVal * s.splashTypingGain
-                        outR += rVal * s.splashTypingGain
-                        s.splashTypingPos += splash.rateScale
-                    } else {
-                        s.splashTypingActive = false
-                    }
-                } else if s.splashTypingActive {
-                    s.splashTypingActive = false
-                }
-
-                if s.textBreakActive, let textBreak = currentBank?.textBreak {
-                    let idx = Int(s.textBreakPos)
-                    if idx < textBreak.left.count - 1 && idx < textBreak.right.count - 1 {
-                        let frac = s.textBreakPos - Double(idx)
-                        let lVal = Double(textBreak.left[idx]) * (1.0 - frac) + Double(textBreak.left[idx + 1]) * frac
-                        let rVal = Double(textBreak.right[idx]) * (1.0 - frac) + Double(textBreak.right[idx + 1]) * frac
-                        outL += lVal * s.textBreakGain
-                        outR += rVal * s.textBreakGain
-                        s.textBreakPos += textBreak.rateScale
-                    } else {
-                        s.textBreakActive = false
-                    }
-                } else if s.textBreakActive {
-                    s.textBreakActive = false
-                }
-
-                if let currentBank {
-                    for i in 0..<s.sampleVoices.count where s.sampleVoices[i].active {
-                        let sampleVal: Double
-                        let pos = s.sampleVoices[i].position
-                        let idx = Int(pos)
-                        let frac = pos - Double(idx)
-                        switch s.sampleVoices[i].kind {
-                        case .returnKey:
-                            guard let ret = currentBank.returnKey, idx < ret.samples.count - 1 else {
-                                s.sampleVoices[i].active = false
-                                continue
-                            }
-                            sampleVal = Double(ret.samples[idx]) * (1.0 - frac) + Double(ret.samples[idx + 1]) * frac
-                        case .mouseClick:
-                            guard let click = currentBank.mouseClick, idx < click.samples.count - 1 else {
-                                s.sampleVoices[i].active = false
-                                continue
-                            }
-                            sampleVal = Double(click.samples[idx]) * (1.0 - frac) + Double(click.samples[idx + 1]) * frac
-                        case .keystroke:
-                            let kIdx = s.sampleVoices[i].sampleIndex
-                            guard kIdx < currentBank.keystrokes.count else {
-                                s.sampleVoices[i].active = false
-                                continue
-                            }
-                            let samples = currentBank.keystrokes[kIdx].samples
-                            guard idx < samples.count - 1 else {
-                                s.sampleVoices[i].active = false
-                                continue
-                            }
-                            sampleVal = Double(samples[idx]) * (1.0 - frac) + Double(samples[idx + 1]) * frac
-                        }
-                        let val = sampleVal * s.sampleVoices[i].gain
-                        outL += val * s.sampleVoices[i].panL
-                        outR += val * s.sampleVoices[i].panR
-                        s.sampleVoices[i].position = pos + s.sampleVoices[i].rate
-                    }
-                }
-
+            if hasThocks {
+                var rng = s.rng
+                let pitchMul = Self.pitchDropMul
+                let clickMul = Self.clickEnvMul
+                let attackInv = 1.0 / (0.0007 * sampleRate)
                 for i in 0..<s.thocks.count where s.thocks[i].active {
-                    if s.thocks[i].delayRemaining > 0 {
-                        s.thocks[i].delayRemaining -= dt
+                    var v = s.thocks[i]
+                    if v.delaySamples >= safeFrames {
+                        v.delaySamples -= safeFrames
+                        s.thocks[i] = v
                         continue
                     }
-                    let age = s.thocks[i].age
-                    s.thocks[i].age = age + dt
-
-                    let bodyEnv = exp(-age / s.thocks[i].decay)
-                    if bodyEnv < 0.0005 {
-                        s.thocks[i].active = false
-                        continue
+                    let startFrame = v.delaySamples
+                    v.delaySamples = 0
+                    let freqDelta = v.startFreq - v.endFreq
+                    var alive = true
+                    for frame in startFrame..<safeFrames {
+                        if v.bodyEnv < 0.0005 {
+                            alive = false
+                            break
+                        }
+                        let freq = v.endFreq + freqDelta * v.pitchDrop
+                        v.phase += twoPi * freq * dt
+                        if v.phase > twoPi { v.phase -= twoPi }
+                        let attack = min(1.0, Double(v.ageSamples) * attackInv)
+                        let body = sin(v.phase) * v.bodyAmp * v.bodyEnv * attack
+                        var click = 0.0
+                        if v.clickEnv > 0.001 && v.clickAmp > 0 {
+                            let white = Self.nextWhiteNoise(&rng)
+                            let hp = white - v.lp - 0.65 * v.bp
+                            v.bp += v.clickFilterF * hp
+                            v.lp += v.clickFilterF * v.bp
+                            click = v.bp * v.clickAmp * v.clickEnv * attack
+                        }
+                        let sample = body + click
+                        left[frame] += Float(sample * v.panL)
+                        right[frame] += Float(sample * v.panR)
+                        v.ageSamples &+= 1
+                        v.bodyEnv *= v.bodyMul
+                        v.pitchDrop *= pitchMul
+                        v.clickEnv *= clickMul
                     }
-                    let pitchDrop = exp(-age * 165.0)
-                    let freq = s.thocks[i].endFreq + (s.thocks[i].startFreq - s.thocks[i].endFreq) * pitchDrop
-                    s.thocks[i].phase += twoPi * freq * dt
-                    if s.thocks[i].phase > twoPi { s.thocks[i].phase -= twoPi }
-
-                    let attack = min(1.0, age / 0.0007)
-                    let body = sin(s.thocks[i].phase) * s.thocks[i].bodyAmp * bodyEnv * attack
-
-                    let clickEnv = exp(-age / 0.0038) * attack
-                    var click = 0.0
-                    if clickEnv > 0.001 && s.thocks[i].clickAmp > 0 {
-                        let white = s.nextWhiteNoise()
-                        let f = min(0.42, 2.0 * sin(Double.pi * s.thocks[i].clickCutoff / sampleRate))
-                        let hp = white - s.thocks[i].lp - 0.65 * s.thocks[i].bp
-                        s.thocks[i].bp += f * hp
-                        s.thocks[i].lp += f * s.thocks[i].bp
-                        click = s.thocks[i].bp * s.thocks[i].clickAmp * clickEnv
-                    }
-
-                    let sample = body + click
-                    outL += sample * s.thocks[i].panL
-                    outR += sample * s.thocks[i].panR
+                    v.active = alive
+                    s.thocks[i] = v
                 }
+                s.rng = rng
+            }
 
-                if s.swoosh.active {
-                    let age = s.swoosh.age
-                    let span = s.swoosh.span
-                    s.swoosh.age += dt
+            if s.swoosh.active, s.swoosh.delaySamples >= safeFrames {
+                s.swoosh.delaySamples -= safeFrames
+            } else if s.swoosh.active {
+                var sw = s.swoosh
+                let swooshStart = sw.delaySamples
+                sw.delaySamples = 0
+                var rng = s.rng
+                let span = sw.span
+                let apex = span * (0.27 / 0.46)
+                let subStart = span * (0.14 / 0.46)
+                var fL = 0.05; var fR = 0.05
+                var gainL = 0.0; var gainR = 0.0
+                var subPhaseStep = 0.0; var subGain = 0.0
+                for frame in swooshStart..<safeFrames {
+                    let age = sw.age
+                    sw.age = age + dt
                     if age >= span {
-                        s.swoosh.active = false
-                    } else {
-                        switch s.swoosh.mode {
-                        case .swoosh:
-                            // Cinema Whip (1:1 from approved Splash Cinema Sound Lab):
-                            // reverse suction -> crisp stereo whip pass (160 -> 2600 -> 340 Hz) + sub chest thump
-                            let u = age / span
-                            let apex = span * (0.27 / 0.46)
-                            let nL = s.nextWhiteNoise()
-                            let nR = s.nextWhiteNoise()
-                            let fc: Double
-                            let env: Double
+                        sw.active = false
+                        break
+                    }
+                    // Update sweep envelope/cutoff at 3 kHz control rate (every 16 samples = 0.33ms).
+                    if ((frame - swooshStart) & 15) == 0 {
+                        let u = age / span
+                        let fc: Double
+                        let env: Double
+                        if age < apex {
+                            let au = age / apex
+                            fc = 160.0 * pow(2600.0 / 160.0, au)
+                            env = 0.001 * pow(1.0 / 0.001, au)
+                        } else {
+                            let ru = min(1.0, (age - apex) / max(0.02, span - apex))
+                            fc = 2600.0 * pow(340.0 / 2600.0, ru)
+                            env = pow(0.001, ru)
+                        }
+                        fL = min(0.38, 2.0 * sin(Double.pi * (fc * 0.97) / sampleRate))
+                        fR = min(0.38, 2.0 * sin(Double.pi * (fc * 1.03) / sampleRate))
+                        let pan = -0.55 + 1.10 * u
+                        let angle = (pan + 1.0) * 0.25 * Double.pi
+                        let airAmp = sw.amp * env * 1.15
+                        gainL = airAmp * cos(angle)
+                        gainR = airAmp * sin(angle)
+
+                        if age >= subStart {
+                            let su = min(1.0, (age - subStart) / max(0.02, span - subStart))
+                            let subFreq = 115.0 * pow(44.0 / 115.0, su)
+                            subPhaseStep = twoPi * subFreq * dt
+                            let subEnv: Double
                             if age < apex {
-                                let au = age / apex
-                                fc = 160.0 * pow(2600.0 / 160.0, au)
-                                env = 0.001 * pow(1.0 / 0.001, au)
+                                let a = (age - subStart) / max(0.01, apex - subStart)
+                                subEnv = 0.001 * pow(1.0 / 0.001, a)
                             } else {
-                                let ru = min(1.0, (age - apex) / max(0.02, span - apex))
-                                fc = 2600.0 * pow(340.0 / 2600.0, ru)
-                                env = pow(0.001, ru)
+                                let r = min(1.0, (age - apex) / max(0.02, span - apex))
+                                subEnv = pow(0.001, r)
                             }
-                            let fL = min(0.38, 2.0 * sin(Double.pi * (fc * 0.97) / sampleRate))
-                            let fR = min(0.38, 2.0 * sin(Double.pi * (fc * 1.03) / sampleRate))
-                            let damp = 0.54 // Q ~= 1.85
-                            let hpL = nL - s.swoosh.lpL - damp * s.swoosh.bpL
-                            s.swoosh.bpL += fL * hpL
-                            s.swoosh.lpL += fL * s.swoosh.bpL
-                            let hpR = nR - s.swoosh.lpR - damp * s.swoosh.bpR
-                            s.swoosh.bpR += fR * hpR
-                            s.swoosh.lpR += fR * s.swoosh.bpR
-
-                            let pan = -0.55 + 1.10 * u
-                            let angle = (pan + 1.0) * 0.25 * Double.pi
-                            let airAmp = s.swoosh.amp * env
-                            outL += s.swoosh.bpL * airAmp * cos(angle) * 1.15
-                            outR += s.swoosh.bpR * airAmp * sin(angle) * 1.15
-
-                            // Tight chest sub-thump peaking right at the whip apex (0.14 s .. 0.46 s)
-                            let subStart = span * (0.14 / 0.46)
-                            if age >= subStart {
-                                let su = min(1.0, (age - subStart) / max(0.02, span - subStart))
-                                let subFreq = 115.0 * pow(44.0 / 115.0, su)
-                                s.swoosh.subPhase += twoPi * subFreq * dt
-                                if s.swoosh.subPhase > twoPi { s.swoosh.subPhase -= twoPi }
-                                let subEnv: Double
-                                if age < apex {
-                                    let a = (age - subStart) / max(0.01, apex - subStart)
-                                    subEnv = 0.001 * pow(1.0 / 0.001, a)
-                                } else {
-                                    let r = min(1.0, (age - apex) / max(0.02, span - apex))
-                                    subEnv = pow(0.001, r)
-                                }
-                                let subOut = sin(s.swoosh.subPhase) * 0.24 * subEnv
-                                outL += subOut
-                                outR += subOut
-                            }
-
-                        case .monolithSub:
-                            // Dry F#1 sub-bass gravity rise (43.48 -> 46.25 Hz over 0.95 s, 1.9 s decay)
-                            let build = s.swoosh.buildDur
-                            let freq: Double
-                            let env: Double
-                            if age < build {
-                                let u = age / build
-                                freq = (s.swoosh.subFreq * 0.94) * pow(1.0 / 0.94, u)
-                                env = 0.001 * pow(1.0 / 0.001, u)
-                            } else {
-                                let u = min(1.0, (age - build) / max(0.1, span - build))
-                                freq = s.swoosh.subFreq
-                                env = pow(0.001, u)
-                            }
-                            s.swoosh.subPhase += twoPi * freq * dt
-                            if s.swoosh.subPhase > twoPi { s.swoosh.subPhase -= twoPi }
-                            let subOut = sin(s.swoosh.subPhase) * s.swoosh.amp * env
-                            outL += subOut
-                            outR += subOut
+                            subGain = 0.24 * subEnv
+                        } else {
+                            subGain = 0.0
                         }
                     }
-                }
 
-                left[frame] = Float(tanh(outL) * s.startupRamp)
-                right[frame] = Float(tanh(outR) * s.startupRamp)
+                    let nL = Self.nextWhiteNoise(&rng)
+                    let nR = Self.nextWhiteNoise(&rng)
+                    let hpL = nL - sw.lpL - 0.54 * sw.bpL
+                    sw.bpL += fL * hpL
+                    sw.lpL += fL * sw.bpL
+                    let hpR = nR - sw.lpR - 0.54 * sw.bpR
+                    sw.bpR += fR * hpR
+                    sw.lpR += fR * sw.bpR
+
+                    var outL = sw.bpL * gainL
+                    var outR = sw.bpR * gainR
+                    if subGain > 0 {
+                        sw.subPhase += subPhaseStep
+                        if sw.subPhase > twoPi { sw.subPhase -= twoPi }
+                        let subOut = sin(sw.subPhase) * subGain
+                        outL += subOut
+                        outR += subOut
+                    }
+                    left[frame] += Float(outL)
+                    right[frame] += Float(outR)
+                }
+                s.swoosh = sw
+                s.rng = rng
+            }
+
+            var ramp = s.startupRamp
+            if ramp < 1.0 {
+                for frame in 0..<safeFrames {
+                    ramp = min(1.0, ramp + rampStep)
+                    left[frame] = Float(fastSoftClip(Double(left[frame])) * ramp)
+                    right[frame] = Float(fastSoftClip(Double(right[frame])) * ramp)
+                }
+                s.startupRamp = ramp
+            } else {
+                for frame in 0..<safeFrames {
+                    left[frame] = Float(fastSoftClip(Double(left[frame])))
+                    right[frame] = Float(fastSoftClip(Double(right[frame])))
+                }
             }
         }
         if rendered == nil {
