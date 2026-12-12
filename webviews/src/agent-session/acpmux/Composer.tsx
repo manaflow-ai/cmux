@@ -155,7 +155,7 @@ import { useQueueing } from "./queueing";
 import { followUpSteers, returnQueues } from "./followUpMode";
 import { useMenuPressGuard } from "./menuPressGuard";
 import { setScrollToBottomOnSend, useComposerSettings } from "./composerSettings";
-import { lookRowInBox } from "./composerLook";
+import { isPickedLook, lookRowInBox } from "./composerLook";
 import { useComposerLookWithV2 } from "./composerV2";
 import { useEscapeStop } from "./escapeStop";
 import { usePromptHistory } from "./composer/promptHistory";
@@ -3496,7 +3496,7 @@ function ComposerFrame({
       data-foot=""
       // Gallery previews can stage the former Codex layout. Studio's look (Settings, opt-in) is that in-box layout plus its own sheet (composerLook.css data-composer-variant).
       data-composer-look={lookRowInBox(look) ? "codex" : undefined}
-      data-composer-variant={look === "studio" ? "studio" : undefined}
+      data-composer-variant={isPickedLook(look) ? look : undefined}
       // The box draws the compact grid in both looks (ComposerBox.tsx, composerLocation.css).
       data-composer-grid=""
       data-composer-buttons-visible={buttonsVisible || undefined}
