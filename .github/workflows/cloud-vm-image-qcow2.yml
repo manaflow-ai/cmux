@@ -100,7 +100,7 @@ jobs:
   # Grant and revoke take the deploy label like gate: a wait for the shared cmux-linux pool held this workflow's
   # serial group while the deploy pool was idle (48576301446: 24 min; 48584356841: 13+ min).
   qcow2-grant:
-    needs: [gate]
+    needs: [gate, ci-infra-overlay]
     if: needs.gate.outputs.revision != ''
     continue-on-error: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
@@ -120,6 +120,7 @@ jobs:
             scripts/ci/r2-ephemeral-token.py
             scripts/ci/r2-presign.py
             scripts/ci/deadline_http.py
+            scripts/ci/pool-token-pick.sh
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -152,9 +153,19 @@ jobs:
             urls="$(jq -c --arg k "$pair" --arg v "$url" '.[$k] = $v' <<<"$urls")"
           done
           printf '%s\n' "$urls" > "$RUNNER_TEMP/qcow2-urls.json"
+      # Waits up to 20 min, a read every 10 s: on a CI pool App's own hour (CI_POOL_TOKEN_1/2, pool-token-pick.sh),
+      # not the repository's shared job-token hour; github.token only when no pool token has headroom.
+      - name: Pick a CI pool token for the artifact wait
+        id: pubkey-wait-token
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_FLOOR: "500"
+        run: bash scripts/ci/pool-token-pick.sh
       - name: Encrypt the URLs to the qcow2 job's one-time public key
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.pubkey-wait-token.outputs.token || github.token }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -181,7 +192,7 @@ jobs:
           retention-days: 1  # retention-class: handoff
 
   qcow2-revoke:
-    needs: [qcow2-grant, qcow2]
+    needs: [ci-infra-overlay, qcow2-grant, qcow2]
     if: ${{ always() && needs.qcow2-grant.outputs.token_id != '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 5
@@ -211,7 +222,7 @@ jobs:
         run: python3 scripts/ci/r2-ephemeral-token.py revoke --id "$TOKEN_ID"
 
   qcow2:
-    needs: [gate]
+    needs: [gate, ci-infra-overlay]
     if: needs.gate.outputs.revision != ''
     continue-on-error: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-deploy' }}
@@ -294,10 +305,20 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      # Waits up to 20 min, a read every 10 s: on a CI pool App's own hour (CI_POOL_TOKEN_1/2, pool-token-pick.sh),
+      # not the repository's shared job-token hour; github.token only when no pool token has headroom.
+      - name: Pick a CI pool token for the artifact wait
+        id: urls-wait-token
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_FLOOR: "500"
+        run: bash scripts/ci/pool-token-pick.sh
       - name: Receive the presigned URLs from qcow2-grant
         working-directory: ${{ runner.temp }}
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.urls-wait-token.outputs.token || github.token }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail

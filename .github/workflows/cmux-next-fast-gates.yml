@@ -386,9 +386,14 @@ jobs:
           fetch-depth: 1
           filter: blob:none
           sparse-checkout-cone-mode: false
+          # cmux_next_fast_gates.py imports pr_head_ref and ci_receipt.py imports fleet_config at load: without them the
+          # dispatch's compile-route crashed, swift stayed unset and every dispatched test-target compile was skipped
+          # (cmux#79912, cmux#79555 stuck on compile_missing, 2026-12-11).
           sparse-checkout: &verifier-sparse |
             /scripts/ci/ci_receipt.py
             /scripts/ci/ci_scratch.py
+            /scripts/ci/pr_head_ref.py
+            /scripts/ci/fleet_config.py
             /scripts/ci/github_refusal.py
             /scripts/ci/deadline_http.py
             /scripts/ci/cmux_next_fast_gates.py
@@ -400,6 +405,8 @@ jobs:
             /scripts/ci/workflow_guard_groups.py
             /scripts/ci/workload_entrypoints.py
             /scripts/ci/fast-check-inputs.json
+            scripts/ci/fleet_config.py
+            scripts/ci/pr_head_ref.py
 
       - name: "Pool mirror: checkout the base for the router and the receipt verifier (dispatch)"
         if: ${{ github.event_name == 'workflow_dispatch' && steps.resolve.outputs.gone != 'true' && startsWith(runner.name, 'cmux-runner-pool-') }}
@@ -1818,7 +1825,7 @@ jobs:
       # as cold and adds 20 min.
       # The base's recorded clippy verdict (cmux-tui-clippy-seed.yml writes it on each feat-cmux-next push, one run at a time, for the
       # members the base fails to compile): a member the base already fails and this change does not touch is left out,
-      # as the fleet clippy step does (scripts/ci/feat-parity-check.sh, trusted_base_reds()); every member the change
+      # as the fleet clippy step does (feat-parity-check.sh, trusted_base_reds()); every member the change
       # touches is still compiled. Without it a base red failed every PR's compile after its whole run: the
       # red of 16:16-18:18Z 2026-11-30 (#68156, fixed by #70089) failed 75 of 98 compile jobs at ~15 min each, against
       # ~15 failures an hour before it, and each failure drew a rerun or a fresh push of the same head.
@@ -2382,7 +2389,7 @@ jobs:
     if: ${{ (always() && !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.post == 'true' && (needs.resolve.outputs.receipt_valid != 'true' || needs.resolve.outputs.receipt_audit == 'true')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     # A light job that holds a write token (statuses), so the ephemeral-only linux_4 pool on every attempt, never
     # GitHub-hosted Ubuntu (it left light jobs queued for hours, cmux#45735).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && 'cmux-need-gate' || 'nscloud-ubuntu-24.04-amd64-2x4' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-gate' || 'cmux-linux' }}
     # 15 (the light jobs' limit): the post may wait up to POST_WAIT_SECONDS (14 min) for a spent budget's reset, only
     # when every token is spent.
     timeout-minutes: 15

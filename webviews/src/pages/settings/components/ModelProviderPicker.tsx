@@ -23,8 +23,16 @@ import { ModelProviderMark } from "./ModelProviderMark";
 const custom = "endpoint";
 const isArrow = (key: string) =>
   key === "ArrowDown" || key === "ArrowUp" || key === "ArrowLeft" || key === "ArrowRight";
-/// The API keys most people come for, first in the API keys grid.
-const LEADING_KEYS = ["anthropic", "openai", "google", "xai", "openrouter", "deepseek"];
+// Keep each plan beside its provider's key even when a plan is unavailable on Cloud.
+const planKeys: Record<string, string> = {
+  chatgpt: "openai",
+  claude: "anthropic",
+  antigravity: "google",
+  grok: "xai",
+  "glm-coding-plan": "zai",
+  "kimi-code": "moonshot",
+  "minimax-coding-plan": "minimax",
+};
 
 export function ModelProviderPicker({
   open,
@@ -100,10 +108,6 @@ function ProviderOptions({
 }) {
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState<string | null>(null);
-  // Each column scrolls on its own and fades at an edge with more rows past it.
-  const plansEdges = useScrollEdges();
-  const keysEdges = useScrollEdges();
-  // A search lists its matches as full-width rows under their group captions, in one scroller.
   const resultsEdges = useScrollEdges();
   const searching = query.trim() !== "";
   const listId = useId();
@@ -115,20 +119,27 @@ function ProviderOptions({
       listedInConnectPicker(provider) &&
       !providerDisabledReason(provider),
   );
-  // Two columns: Plans (a subscription or a coding plan: both a monthly plan the person signs in with) and API keys
-  // (a vendor's key or a gateway's: both a key the person pastes), the common keys first. A search filters both.
+  const plans = matches.filter((provider) => provider.group === "subscriptions" || provider.group === "codingPlans");
   const keys = matches.filter((provider) => provider.group === "keys" || provider.group === "gateways");
-  const leading = (id: string) => (LEADING_KEYS.includes(id) ? LEADING_KEYS.indexOf(id) : LEADING_KEYS.length);
+  const paired = plans.map(({ id }) => keys.find((key) => key.id === planKeys[id]));
+  const priority = (id: string) => (id === "openrouter" ? 0 : id === "deepseek" ? 1 : 2);
+  const remaining = keys.filter((key) => !paired.includes(key)).sort((a, b) => priority(a.id) - priority(b.id));
+  const orderedKeys = searching
+    ? keys
+    : paired
+        .flatMap((key) => [key ?? remaining.shift(), remaining.shift()])
+        .concat(remaining)
+        .filter((key) => key !== undefined);
   const groups = [
     {
       id: "plans",
       caption: t("settingsWindow.models.catalog.plans"),
-      providers: matches.filter((provider) => provider.group === "subscriptions" || provider.group === "codingPlans"),
+      providers: plans,
     },
     {
       id: "keys",
       caption: providerGroupName("keys"),
-      providers: [...keys].sort((a, b) => leading(a.id) - leading(b.id)),
+      providers: orderedKeys,
     },
   ] as const;
   const choices = [
@@ -242,10 +253,10 @@ function ProviderOptions({
       </div>
       <DrivenList kind="listbox" id={listId} className="models-picker-list" label={searchLabel} data-models-catalog="">
         <div
-          ref={searching ? resultsEdges : undefined}
+          ref={resultsEdges}
           className={cx(
-            "models-picker-scroll",
-            searching ? "models-picker-results ui-scroll-edge-fade" : "models-picker-columns",
+            "models-picker-scroll ui-scroll-edge-fade",
+            searching ? "models-picker-results" : "models-picker-columns",
           )}
           role="presentation"
         >
@@ -257,11 +268,10 @@ function ProviderOptions({
                   {caption}
                 </div>
                 <div
-                  ref={searching ? undefined : id === "keys" ? keysEdges : plansEdges}
                   className={
                     searching
                       ? undefined
-                      : cx("models-picker-column-scroll ui-scroll-edge-fade", id === "keys" && "models-picker-grid")
+                      : cx("models-picker-column-scroll", id === "keys" && "models-picker-grid")
                   }
                   role="presentation"
                 >
