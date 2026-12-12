@@ -11,6 +11,63 @@ extension CEFSparePageSuites {
         typealias Rig = CEFSparePageTests
         typealias Count = CEFSparePageTests.Count
 
+        @Test func aSynchronousCreationFailureResolvesTheStartThatRequestedIt() async throws {
+            let (runtime, root) = try Rig.runtime()
+            defer { Rig.tearDown(runtime, root) }
+            let host = runtime.host(for: CEFPaneKey(pane: BrowserPaneID(rawValue: UUID().uuidString), profile: .default))
+            let tab = CEFTab(id: .random(), profile: .default, host: host, runtime: runtime)
+            host.add(tab)
+            defer { tab.close() }
+            SpareSpy.createWindowAnswer = 0
+            defer { SpareSpy.createWindowAnswer = 1 }
+
+            // The failure must win. A waiter installed too late sees this next turn's success instead of hanging.
+            let later = Task { @MainActor in tab.agentRelay.resumeWaiters(true) }
+            let started = await tab.agentRelay.started()
+            await later.value
+            #expect(!started)
+            #expect(SpareSpy.createWindowCalls == 1)
+            #expect(!tab.isCreationPending && runtime.pendingWindows.isEmpty)
+        }
+
+        @Test func theRelayCannotRecreateTheTabFromItsOwnEndCallback() throws {
+            let (runtime, root) = try Rig.runtime()
+            defer { Rig.tearDown(runtime, root) }
+            let (host, tab, _) = try Rig.liveHost(runtime)
+            let delegate = CEFHandoffCloseTests.Intents()
+            tab.delegate = delegate
+            var ended = 0
+            tab.agentRelay.set(onMessage: { _ in }, onEnd: {
+                ended += 1
+                #expect(tab.isClosed)
+                tab.agentRelay.createBrowser()
+            })
+
+            runtime.handle(.beforeClose(browser: 10))
+            #expect(ended == 1)
+            #expect(delegate.closes == 1)
+            #expect(host.tabs.isEmpty && runtime.pendingWindows.isEmpty)
+            #expect(SpareSpy.createWindowCalls == 1)
+            #expect(SpareSpy.added.isEmpty)
+        }
+
+        @Test func aClosingBrowserDoesNotAnswerReadyOrSendLateIntents() async throws {
+            let (runtime, root) = try Rig.runtime()
+            defer { Rig.tearDown(runtime, root) }
+            let (_, tab, _) = try Rig.liveHost(runtime)
+            let delegate = CEFHandoffCloseTests.Intents()
+            tab.delegate = delegate
+            tab.close()
+            try #require(tab.browserID == 10)
+            #expect(!tab.agentRelay.hasBrowser)
+            #expect(await !tab.agentRelay.browserCreated())
+            #expect(await !tab.agentRelay.started())
+            runtime.handle(.closeRequested(browser: 10))
+            runtime.handle(.beforeClose(browser: 10))
+            #expect(delegate.closes == 0)
+            #expect(runtime.tabsByBrowser[10] == nil)
+        }
+
         /// The fork has no way to keep the spare page out of `chrome.tabs` and `chrome.windows`, so an
         /// extension can close it while it waits. The slot clears and asks for no new page: an extension
         /// that closes every blank tab would otherwise make one page each idle moment, without end

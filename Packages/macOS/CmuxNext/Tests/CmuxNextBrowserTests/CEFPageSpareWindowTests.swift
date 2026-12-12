@@ -184,6 +184,48 @@ extension CEFSparePageSuites {
             #expect(tab.browserID == 101)
         }
 
+        @Test func stopBeforeThawCancelsTheInitialAddressButAllowsANewLoad() async throws {
+            let (runtime, root) = try Rig.runtime()
+            defer { Rig.tearDown(runtime, root) }
+            let profile = BrowserProfileID(rawValue: UUID())
+            runtime.usePageSpareWindow(profile: profile)
+            let pages = try #require(runtime.pageSpareWindow)
+            defer { pages.drop(runtime: runtime) }
+            defer { Self.closeBrowsers(runtime) }
+            let tab = try Self.secondNewTab(runtime, pages, profile, placeholder: 101)
+
+            tab.stop()
+            await Self.thawAnswers(runtime, 101)
+            try #require(!tab.placeholderThaw.waiting)
+            #expect(SpareSpy.loads.isEmpty)
+            #expect(tab.adoptedCommitCheck == nil)
+
+            tab.load(Rig.address)
+            #expect(SpareSpy.loads.map(\.url) == [Rig.address.absoluteString])
+        }
+
+        @Test(arguments: [false, true])
+        func stopDisarmsTheAdoptedPagesRetry(insideLoad: Bool) async throws {
+            let (runtime, root) = try Rig.runtime()
+            defer { Rig.tearDown(runtime, root) }
+            let profile = BrowserProfileID(rawValue: UUID())
+            runtime.usePageSpareWindow(profile: profile)
+            let pages = try #require(runtime.pageSpareWindow)
+            defer { pages.drop(runtime: runtime) }
+            defer { Self.closeBrowsers(runtime) }
+            let tab = try Self.secondNewTab(runtime, pages, profile, placeholder: 101, commitBudget: .seconds(60))
+
+            if insideLoad { SpareSpy.onLoad = { tab.stop() } }
+            defer { SpareSpy.onLoad = nil }
+            await Self.thawAnswers(runtime, 101)
+            if !insideLoad {
+                try #require(tab.adoptedCommitCheck != nil)
+                tab.stop()
+            }
+            #expect(tab.adoptedCommitCheck == nil)
+            #expect(SpareSpy.loads.count == 1)
+        }
+
         /// The 1.5 s safety net (`adoptedCommitBudget`) can never load a page twice: a page that committed is
         /// left alone, one that never committed loads once more and only once, and a load the user started before
         /// the thaw's answer is never replaced by the New Tab address.

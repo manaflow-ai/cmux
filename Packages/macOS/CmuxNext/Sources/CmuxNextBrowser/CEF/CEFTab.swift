@@ -274,7 +274,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// When Chromium hears this tab's zoom (``CEFZoomSync``): only for the document the level is for.
     @ObservationIgnored var zoomSync = CEFZoomSync()
     /// An adopted page's commit check and deferred post-thaw URL (`CEFPaneHost.adoptPlaceholder`).
-    @ObservationIgnored var adoptedCommitCheck: DemandTimer?; @ObservationIgnored var placeholderThaw: (waiting: Bool, url: String?) = (false, nil)
+    @ObservationIgnored var adoptedCommitCheck: DemandTimer?
+    @ObservationIgnored var placeholderThaw: (waiting: Bool, url: String?, navigation: BrowserNavigationID?) = (false, nil, nil)
     /// The address this tab showed from its adoption (``startsAdoptedLoad(to:)``) until a document commits.
     @ObservationIgnored var adoptedAddress: URL?
     /// The first address the tab was asked to load, before any redirect: the page the app opened it for
@@ -609,10 +610,10 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         machine.apply(.failed(id, error))
     }
 
-    /// Chromium destroyed the browser. `closesTab` is false when quit
-    /// closed it (`CEFRuntime.shutdown`): the engine ends, the tab stays in
-    /// the daemon and reopens at relaunch.
+    /// Quit leaves the tab in the daemon for relaunch (`closesTab` is false).
     func browserDidClose(closesTab: Bool = true) {
+        let notifyDelegate = closesTab && !isClosed
+        isClosed = true // The relay's end handler can synchronously ask for another browser.
         browserID = nil
         hideExtensionPopups() // its action popup went with the browser: the press monitor ends with it
         runtime.arriving.ended(id)
@@ -624,10 +625,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         findRequests.cancel()
         dismissPrompts()
         host.removed(self)
-        if !isClosed {
-            isClosed = true
-            if closesTab { emit(.close) }
-        }
+        if notifyDelegate { delegate?.browserTab(self, didRequest: .close) }
     }
 
     func contentDidAppear(in view: CEFTabContentView) {
@@ -706,6 +704,7 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     }
 
     func emit(_ intent: BrowserTabIntent) {
+        guard !isClosed else { return }
         delegate?.browserTab(self, didRequest: intent)
     }
 
@@ -729,18 +728,12 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         automaticDownloads.userGesture()
         refusesDownloadsUntilGesture = false
         guard browserID != nil || isCreationPending else {
-            // No browser, and none on its way: a page made before any pane shows its tab (a rest on the tab, a
-            // hibernated page restored in the background, an agent's read). Chromium makes its browser when a pane
-            // shows it or an agent needs one, and loads nothing before, so a navigation started here never ended:
-            // the tab read as loading and its strip spun forever (Lawrence 2026-11-23). It keeps the address, as
-            // Chrome's unloaded tab does, and loads when its browser is on its way.
+            // A hidden or hibernated tab keeps its address until a browser is on its way.
+            // Starting a navigation now leaves its strip spinning with no load to end it.
             pendingURL = url
             loadAwaitsBrowser = true
             machine.apply(.addressPending(url))
-            // If this tab is already the pane's visible tab and not waiting on deferred creation (e.g. an
-            // earlier creation failed or was skipped), create its browser now so Reload or typing a URL
-            // recovers instead of leaving the tab permanently unloaded. Joining the live window shows it
-            // (`CEFPaneHost.ensureCreated`).
+            // After a failed or skipped creation, typing or reloading in the visible tab tries again.
             if host.visibleTab === self, !awaitsWindowMove,
                !host.deferredCreations.contains(where: { $0.tab === self }) {
                 host.ensureCreated(self)
@@ -752,7 +745,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
         navigation = id
         machine.apply(.started(id, url: url))
         if let browserID {
-            if placeholderThaw.waiting { placeholderThaw.url = url.absoluteString } else { runtime.shim?.loadURL(browserID, url.absoluteString) }
+            if placeholderThaw.waiting { placeholderThaw = (true, url.absoluteString, id) }
+            else { runtime.shim?.loadURL(browserID, url.absoluteString) }
         } else {
             pendingURL = url
             // Creation already read the URL: `attach` loads this one.
@@ -822,7 +816,10 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     }
 
     public func stop() {
-        clearTitleBeforeCommit(); placeholderThaw.url = nil
+        clearTitleBeforeCommit()
+        placeholderThaw.url = nil
+        adoptedCommitCheck?.cancel()
+        adoptedCommitCheck = nil
         browserID.map { runtime.shim?.stop($0) }
         machine.apply(.stopped)
     }

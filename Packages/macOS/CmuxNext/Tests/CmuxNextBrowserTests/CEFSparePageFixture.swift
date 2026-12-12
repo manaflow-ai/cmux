@@ -113,6 +113,8 @@ nonisolated enum SpareSpy {
     nonisolated(unsafe) static var activated: [Int32] = []
     nonisolated(unsafe) static var closed: [Int32] = []
     nonisolated(unsafe) static var loads: [(browser: Int32, url: String)] = []
+    @MainActor static var createWindowAnswer: Int32 = 1
+    @MainActor static var onLoad: (() -> Void)?
     nonisolated(unsafe) static var createWindowCalls = 0
     /// Each `cmux_shim_tab_set_webauthn_mode` call: the browser and the mode (1: refuse).
     nonisolated(unsafe) static var webAuthnModes: [(browser: Int32, mode: Int32)] = []
@@ -176,7 +178,7 @@ nonisolated enum SpareSpy {
         let createWindow: @convention(c) (Int32, UnsafeMutableRawPointer?, Int32, Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32 = { _, _, _, _, url, _ in
             SpareSpy.createWindowCalls += 1
             SpareSpy.createdURLs.append(url.map { String(cString: $0) } ?? "")
-            return 1
+            return MainActor.assumeIsolated { SpareSpy.createWindowAnswer }
         }
         let tabAdd: @convention(c) (Int32, UnsafePointer<CChar>?, Int32, Int32) -> Int32 = { anchor, url, _, activate in
             let browser = SpareSpy.nextBrowser
@@ -211,6 +213,7 @@ nonisolated enum SpareSpy {
         let loadURL: @convention(c) (Int32, UnsafePointer<CChar>?) -> Void = { browser, url in
             SpareSpy.loads.append((browser, url.map { String(cString: $0) } ?? ""))
             SpareSpy.log.append("load \(browser)")
+            MainActor.assumeIsolated { SpareSpy.onLoad?() }
         }
         let setFrozen: @convention(c) (Int32, Int32) -> Int32 = { browser, frozen in
             guard SpareSpy.setFrozenAnswer == 1 else { return 0 }

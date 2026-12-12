@@ -62,8 +62,8 @@ public final class CEFAgentRelay {
         }
     }
 
-    /// True once the Chromium browser exists.
-    public var hasBrowser: Bool { tab?.browserID != nil }
+    /// True while the browser exists and the tab is open.
+    public var hasBrowser: Bool { tab?.isClosed == false && tab?.browserID != nil }
 
     /// No pane shows the tab: Chromium draws no frame for it (screenshots
     /// never answer, animation frames run at 1 a second). The App then moves
@@ -89,19 +89,24 @@ public final class CEFAgentRelay {
     /// Creates the browser in the background when it has none (``createBrowser()``) and awaits it
     /// (``browserCreated()``): true once it exists. Agents drive hidden tabs.
     public func started() async -> Bool {
-        if !hasBrowser { createBrowser() }
-        return await browserCreated()
+        await browserCreated(startIfNeeded: true)
     }
 
     /// Resumes with true once the browser exists, false when its creation
     /// failed, the tab closed, or the waiting task was cancelled.
     public func browserCreated() async -> Bool {
-        guard let tab else { return false }
+        await browserCreated(startIfNeeded: false)
+    }
+
+    private func browserCreated(startIfNeeded: Bool) async -> Bool {
+        guard let tab, !tab.isClosed else { return false }
         if tab.browserID != nil { return true }
-        if tab.isClosed { return false }
+        guard tab.runtime.acceptsNewBrowsers, tab.runtime.shim != nil else { return false }
         let waiter = OneShot<Bool>()
         waiters.removeAll { $0.isResolved }
         waiters.append(waiter)
+        // Both attach and creationFailed can resolve this waiter before createBrowser returns.
+        if startIfNeeded { createBrowser() }
         // concurrency-allow: OneShot.wait is an async suspension, not a blocking wait
         return await waiter.wait(cancelled: false)
     }
