@@ -5,8 +5,8 @@ import Testing
 
 /// Leo 2026-11-30, on Settings… from the profile menu: the click showed the window's Settings tab, which lives in
 /// another workspace, and the workspace he was in disappeared from the sidebar. That workspace's chat was started by
-/// an agent, and with `sidebar.showAgentSessions` off such a row drew only while selected: showing any other workspace
-/// took it away. Leaving a workspace never hides it now.
+/// an agent, and with `sidebar.showAgentSessions` off (the default) such a row drew only while selected: showing
+/// any other workspace took it away. Leaving a workspace never hides it now.
 @MainActor @Suite(.serialized) struct SidebarLeftWorkspaceStaysTests {
     /// A: the workspace Leo was in (its chat has a lineage parent). B: the one holding the window's Settings tab.
     private static let a = WorkspaceID("ws-a"), b = WorkspaceID("ws-b-settings"), parent = WorkspaceID("ws-parent")

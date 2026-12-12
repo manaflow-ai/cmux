@@ -92,6 +92,7 @@ fn agy_logs() -> std::path::PathBuf {
 }
 
 /// The log folder a test's stand-in agy writes to, in place of the person's store.
+// test-hook-allow: holds no hook; a path every test that sets it sets to the same per-process folder (get_or_insert), and none clears it
 #[cfg(test)]
 pub(in crate::hub) static AGY_LOGS_FOR_TEST: std::sync::Mutex<Option<std::path::PathBuf>> =
     std::sync::Mutex::new(None);

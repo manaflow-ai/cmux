@@ -190,7 +190,7 @@ the person's prompt. What the receiver gets depends on who you are to it:
 | the session that started it or first gave it work | a prompt, its own turn | yes | `send --wait` prints it |
 | another session, with `--wait` | a question in its inbox | yes | `send --wait` prints that turn's reply |
 | another session, with `--no-wait` | an action in its inbox | not at once: it goes with its next turn, or wakes it by its deadline (15 minutes for an action, 60 for an FYI; `--within 90s` sooner) | it answers with `inbox_reply` or the `send` tool |
-| another session, `--no-wait --class question` or `block` | a question in its inbox | yes | that turn's report comes back to you (to your subagent, if one asked); not to a session on another machine |
+| another session, `--no-wait --class question` or `block` | a question in its inbox | yes | it answers with `inbox_reply` or the `send` tool; its turn's text stays in its own chat |
 | the person, in a plain terminal | the person's prompt | yes | streamed |
 
 - `--class question` or `block` always wakes the receiver; `result` (an
@@ -532,7 +532,8 @@ surface, one line each in `cmux agent --help`: `race` and `compare` (one task on
 several models), `fork-run` (fork a Cloud machine N ways, keep one), `continue`
 (move a chat to another harness), `briefs` and `task` (tracked work), `watch`
 (wake me when others finish), `inbox` and `deliver` (durable messages, reports),
-`trigger` (wake a Cloud chat on a CI failure or PR comment), `forum`, `run-ask`
+`trigger` (wake a Cloud chat on a CI failure or PR comment), `hooks` (hook providers every
+chat gets on its own stream), `forum`, `run-ask`
 (run an accepted forum run ask here or through the scheduler), `bridge`,
 `desktop` and `register` (desktop apps), `mac` (the folders your other
 machines may read here), `group` (sidebar

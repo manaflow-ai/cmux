@@ -80,7 +80,7 @@ on:
       runner:
         description: >-
           macOS runner label to build on. Blacksmith (cmux-mac),
-          our self-hosted fleet (cmux-macos-26 / cmux-aws-macos-15), or Warp.
+          our self-hosted fleet (cmux-mac, which a retired cmux-macos-26 also takes / cmux-aws-macos-15), or Warp.
           This is the dev-build offload path (reload-cloud), not required CI, so
           targeting the fleet for a build is intentional.
         required: false
@@ -166,7 +166,7 @@ jobs:
     # re-run), then Blacksmith. iOS builds stay on Blacksmith: the side runners
     # do not carry the glaeda-ios-sim capability (an iOS Simulator runtime).
     # Any other label is honored.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (contains(fromJSON('["","auto","cmux-mac"]'), inputs.runner) || startsWith(inputs.runner, 'depot-')) && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || needs.resolve-ref.outputs.trusted_ref != 'true' && fromJSON(vars.RUNNER_POOLS).macos_26 || (inputs.platform == 'macos' || true) && 'cmux-mac' || fromJSON(vars.RUNNER_POOLS).macos_26) || inputs.runner }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (contains(fromJSON('["","auto","cmux-mac","cmux-macos-26"]'), inputs.runner) || startsWith(inputs.runner, 'depot-')) && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || needs.resolve-ref.outputs.trusted_ref != 'true' && fromJSON(vars.RUNNER_POOLS).macos_26 || (inputs.platform == 'macos' || true) && 'cmux-mac' || fromJSON(vars.RUNNER_POOLS).macos_26) || inputs.runner }}
     timeout-minutes: 60
     env:
       # The ghostty CLI helper zig build is skipped; GhosttyKit comes prebuilt.
@@ -1253,6 +1253,8 @@ jobs:
         with:
           name: reload-${{ inputs.tag }}-${{ inputs.platform }}
           path: artifact/
+          # app.zip / archive.zip are already compressed; keep the outer handoff cheap.
+          compression-level: 0
           retention-days: 1  # retention-class: handoff
           if-no-files-found: error
 

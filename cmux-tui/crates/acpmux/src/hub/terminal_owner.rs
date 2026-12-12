@@ -27,7 +27,7 @@ pub(crate) const STILL_RUNS: &str = "terminal.still_runs";
 /// The terminal's agent runs a process it started, and the person has not agreed to end it.
 pub(crate) const WORKS_BELOW: &str = "terminal.works_below";
 /// How long a terminal agent gets to save and exit after the terminate signal.
-const EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
+const EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(8); // timeout: a terminated terminal agent gets a bounded exit grace
 /// How much later than the app saw it a process may have started and still be the one the app
 /// saw (the clock granularity between the two reads).
 const SEEN_SLACK_MS: u64 = 1_000;

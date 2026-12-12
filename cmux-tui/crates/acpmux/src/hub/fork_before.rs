@@ -6,6 +6,18 @@ pub(crate) fn refused(reason: &str, why: &str) -> RpcError {
     RpcError::invalid_params(format!("{reason}: {why}")).with_data(json!({"reason": reason}))
 }
 
+/// A boundary can have been saved as ready by an older daemon before its fork
+/// completed. A closed or unfinished child is never a successful retry.
+fn ready_reserved_child(meta: &SessionMeta, parent: &str, request: &str, prompt: &str) -> bool {
+    meta.parent_id.as_deref() == Some(parent)
+        && meta.status != SessionStatus::Closed
+        && meta.fork_start.as_ref().is_none_or(|s| s.made)
+        && meta
+            .fork_before
+            .as_ref()
+            .is_some_and(|b| b.ready && b.request_id == request && b.prompt_id == prompt)
+}
+
 impl Hub {
     pub(crate) async fn fork_before(
         self: &Arc<Self>,
@@ -33,10 +45,7 @@ impl Hub {
             })?;
             let meta = child.meta();
             if child.id != saved.child_id
-                || meta.parent_id.as_deref() != Some(source.id.as_str())
-                || !meta
-                    .fork_before
-                    .is_some_and(|b| b.ready && b.request_id == request && b.prompt_id == prompt)
+                || !ready_reserved_child(&meta, &source.id, request, prompt)
             {
                 return Err(refused(
                     "fork.incomplete",

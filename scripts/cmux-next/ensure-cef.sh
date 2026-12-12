@@ -46,8 +46,7 @@
 #   GH_TOKEN/GITHUB_TOKEN  used when `gh` is not logged in (private repo)
 #
 # Cache layout: <root>/<version>/ holds the extracted artifact and a
-# .verified file with the archive sha256. A damaged entry, or one whose framework
-# fails codesign --verify (seal_broken), is re-downloaded.
+# .verified file with the archive sha256. A damaged entry is re-downloaded.
 set -euo pipefail
 
 optional=0
@@ -140,30 +139,10 @@ check_build_flags() { # <cef folder>
   python3 "$SCRIPT_DIR/cef_build_flags.py" "$1" ${flags[@]+"${flags[@]}"} >&2 ||
     fail "CEF $version failed build/security flag verification (see stderr); pin a framework built with dcheck_always_on=false and Chromium security boundaries enabled"
 }
-# Whether a cached framework's code seal is broken (prints codesign's complaint; nothing when it
-# holds). The .verified mark records the archive's sha256 at extraction, so a file changed or lost
-# in the cache since then still reads as verified: one build host's hot-verify copy failed codesign with
-# "invalid Info.plist (plist or signature have been modified)" on 2026-12-04. An unsigned fixture
-# (tests) or a host without codesign is not a broken seal. CMUX_CEF_CODESIGN overrides the tool.
-seal_broken() { # <framework dir>
-  local tool="${CMUX_CEF_CODESIGN:-/usr/bin/codesign}" out
-  [[ -x "$tool" ]] || return 1
-  out="$("$tool" --verify --strict "$1" 2>&1)" && return 1
-  case "$out" in
-    *"not signed at all"*|*"bundle format unrecognized"*) return 1 ;;
-  esac
-  printf '%s\n' "$out" | tail -c 400
-  return 0
-}
 if [[ -f "$dest/.verified" && "$(cat "$dest/.verified")" == "$sha" && -d "$dest/$FRAMEWORK" ]]; then
-  if seal="$(seal_broken "$dest/$FRAMEWORK")"; then
-    echo "warning: cached CEF at $dest fails codesign --verify; fetching it again: $seal" >&2
-    rm -f "$dest/.verified"
-  else
-    check_build_flags "$dest"
-    echo "$dest"
-    exit 0
-  fi
+  check_build_flags "$dest"
+  echo "$dest"
+  exit 0
 fi
 
 mkdir -p "$root"

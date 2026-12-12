@@ -45,17 +45,38 @@ owner_pkg() { # the package whose Cargo.toml is nearest above $1
   while [ "$d" != . ] && [ "$d" != / ] && [ ! -f "$d/Cargo.toml" ]; do d="$(dirname "$d")"; done
   sed -n '/^\[package\]/,/^\[/{s/^name *= *"\(.*\)"/\1/p;}' "$d/Cargo.toml" | head -n 1
 }
+# A default file an RFD 0280 cut moved (config.rs into acpmux-base, hub/mod.rs into acpmux-hub) is found at the same
+# path under the acpmux-* crate that holds it now, so every cut reports before and after from one unchanged command
+# and each row names the crate it rebuilt.
+moved() { # the one cmux-tui/crates/acpmux*/src/REL for a default $src/REL that is gone, else $1
+  local rel="${1#"$src"/}" match="" candidate
+  if [ -f "$1" ] || [ "$rel" = "$1" ]; then printf '%s\n' "$1"; return; fi
+  for candidate in cmux-tui/crates/acpmux*/src/"$rel"; do
+    [ -f "$candidate" ] || continue
+    if [ -n "$match" ]; then
+      printf 'acpmux-incremental-rebuild: ambiguous moved file %s (%s, %s); specify its path\n' "$1" "$match" "$candidate" >&2
+      return 2
+    fi
+    match="$candidate"
+  done
+  printf '%s\n' "${match:-$1}"
+}
 for a in "${areas[@]}"; do
-  f="$(getv path "$a")"
+  f="$(moved "$(getv path "$a")")"; setv path "$a" "$f"
   [ -f "$f" ] || { echo "acpmux-incremental-rebuild: $a: no file $f" >&2; exit 2; }
   [ -n "$(getv test_pkg "$a")" ] || setv test_pkg "$a" "$(owner_pkg "$f")"
-  git diff --quiet -- "$f" || { echo "acpmux-incremental-rebuild: $f has local changes" >&2; exit 2; }
+  git --literal-pathspecs ls-files --error-unmatch -- "$f" >/dev/null 2>&1 || {
+    echo "acpmux-incremental-rebuild: $f is not tracked" >&2; exit 2;
+  }
+  git --literal-pathspecs diff --quiet -- "$f" && git --literal-pathspecs diff --cached --quiet -- "$f" || {
+    echo "acpmux-incremental-rebuild: $f has local changes" >&2; exit 2;
+  }
 done
 all_test_pkgs() { local a; for a in "${areas[@]}"; do getv test_pkg "$a"; echo; done | sort -u; }
 
 out="$(mktemp -d "${TMPDIR:-/tmp}/acpmux-rebuild.XXXXXX")"
 edited=""
-restore() { [ -n "$edited" ] && git checkout -- "$edited" 2>/dev/null; edited=""; }
+restore() { [ -n "$edited" ] && git --literal-pathspecs checkout -- "$edited" 2>/dev/null; edited=""; }
 trap 'restore; rm -rf -- "$out"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
