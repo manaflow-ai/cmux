@@ -431,7 +431,26 @@ jobs:
     steps:
       - name: Name the submitting runner (the measuring host is the step's M4 Pro)
         run: |
-          echo "runner $RUNNER_NAME: $(sysctl -n machdep.cpu.brand_string), macOS $(sw_vers -productVersion)"
+          echo "runner $RUNNER_NAME: $(uname -srm)"
+      # A packed cmux-ctl-linux-x64 slot runs these steps on a pool machine with no ~/.local/bin/cmux-ci (the gateway
+      # Mac before #78954 had one; runs 48951732466, 48958217973 and 48995880276 failed "cmux-ci is not installed"),
+      # so the job fetches the controller's client, sha256-checked, from this workflow's own commit.
+      - name: Checkout the fleet client action
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 5
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 1
+          sparse-checkout: |
+            .github/actions/fleet-client
+            /scripts/ci/fleet_client_fetch.py
+            scripts/ci/deadline_http.py
+          sparse-checkout-cone-mode: false
+      - uses: ./.github/actions/fleet-client
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
       - name: Perf budgets gate (exclusive macOS 27 M4 Pro measure worker)
         env:
           COMMIT: ${{ needs.plan.outputs.commit }}
