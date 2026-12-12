@@ -66,8 +66,47 @@ def closed_port() -> int:
     return port
 
 
-def run(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, "-I", str(HELPER), *args], capture_output=True, text=True, timeout=60)
+def run(*args: str, env: dict | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, "-I", str(HELPER), *args], capture_output=True, text=True, timeout=60,
+                          env=env)
+
+
+def serve_public(files: dict[str, bytes], seen: list):
+    """The controller's public route (/github/ci op "call") and GitHub's OIDC token endpoint on one server: GET /token
+    mints "tok" for audience cmux-fleet-client; POST /github/ci answers a call with the bearer tok for the client
+    manifest and files, as github_ci_call.go relays them."""
+    manifest = {"files": {n: hashlib.sha256(d).hexdigest() for n, d in files.items()}}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            if self.path == "/token?audience=cmux-fleet-client" and self.headers.get("Authorization") == "bearer req":
+                self._send(200, json.dumps({"value": "tok"}).encode())
+            else:
+                self._send(403, b"no")
+
+        def do_POST(self):  # noqa: N802
+            doc = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append(doc)
+            if self.path != "/github/ci" or self.headers.get("Authorization") != "Bearer tok" or doc.get("op") != "call":
+                self._send(403, b"refused")
+            elif doc["method"] == "GET" and doc["path"] == "/v1/client/manifest":
+                self._send(200, json.dumps(manifest).encode())
+            elif doc["method"] == "GET" and doc["path"].rsplit("/", 1)[-1] in files:
+                self._send(200, files[doc["path"].rsplit("/", 1)[-1]])
+            else:
+                self._send(404, b"not on the public route")
+
+        def _send(self, code, body):
+            self.send_response(code)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    return srv, f"http://127.0.0.1:{srv.server_address[1]}"
 
 
 class Fetch(unittest.TestCase):
@@ -133,6 +172,70 @@ class Fetch(unittest.TestCase):
         finally:
             srv.shutdown()
         self.assertEqual(run("probe", f"http://127.0.0.1:{closed_port()}", "--sleep", "0", "--quiet").returncode, 7)
+
+
+class PublicRoute(unittest.TestCase):
+    """2026-12-12: the Swift packages Mac fallback failed on this fetch five runs in a row, "runner
+    cmux-runner-pool-w1c-0014-2 has no route to the controller" (job 150593756417) among them: a pool VM is no tailnet
+    peer, and OVH runners lost the controller's tailnet member 08:55-10:08Z. The public route answers from anywhere."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+
+    def env(self, url: str) -> dict:
+        import os
+        return dict(os.environ, ACTIONS_ID_TOKEN_REQUEST_URL=f"{url}/token", ACTIONS_ID_TOKEN_REQUEST_TOKEN="req",
+                    RUNNER_NAME="cmux-runner-pool-w1c-0014-2")
+
+    def test_no_answer_on_the_tailnet_fetches_through_the_public_route(self):
+        seen: list = []
+        srv, url = serve_public({"ci-client.py": b"print('hi')\n", "fleet_client.py": b"X = 1\n"}, seen)
+        try:
+            r = run("fetch", str(self.tmp / "c"), f"http://127.0.0.1:{closed_port()}", "--tries", "2", "--sleep", "0",
+                    "--public", f"{url}/github/ci", env=self.env(url))
+        finally:
+            srv.shutdown()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.tmp / "c/fleet_client.py").read_bytes(), b"X = 1\n")
+        self.assertEqual((self.tmp / "c/public-route").read_text().strip(), f"{url}/github/ci")
+        self.assertIn("fetched through the controller's public route", r.stderr)
+        self.assertEqual(sorted(d["path"] for d in seen),
+                         ["/v1/client/files/ci-client.py", "/v1/client/files/fleet_client.py", "/v1/client/manifest"])
+
+    def test_a_controller_that_answers_keeps_the_tailnet(self):
+        seen: list = []
+        pub, purl = serve_public({"ci-client.py": b"a"}, seen)
+        srv, url = serve({"ci-client.py": b"a"})
+        try:
+            r = run("fetch", str(self.tmp / "c"), url, "--public", f"{purl}/github/ci", env=self.env(purl))
+        finally:
+            srv.shutdown()
+            pub.shutdown()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse((self.tmp / "c/public-route").exists())
+        self.assertEqual(seen, [])
+
+    def test_without_an_oidc_token_no_route_stays_exit_7(self):
+        import os
+        env = {k: v for k, v in os.environ.items() if not k.startswith("ACTIONS_ID_TOKEN_REQUEST")}
+        r = run("fetch", str(self.tmp / "c"), f"http://127.0.0.1:{closed_port()}", "--tries", "1", "--sleep", "0",
+                "--public", "http://127.0.0.1:9/github/ci", env=env)
+        self.assertEqual(r.returncode, 7, r.stderr)
+        self.assertIn("no id-token: write", r.stderr)
+        self.assertFalse((self.tmp / "c/public-route").exists())
+
+    def test_a_public_route_that_refuses_keeps_the_no_route_exit(self):
+        seen: list = []
+        srv, url = serve_public({"ci-client.py": b"a"}, seen)
+        env = dict(self.env(url), ACTIONS_ID_TOKEN_REQUEST_TOKEN="req")
+        try:
+            r = run("fetch", str(self.tmp / "c"), f"http://127.0.0.1:{closed_port()}", "--tries", "1", "--sleep", "0",
+                    "--public", f"{url}/elsewhere", env=env)
+        finally:
+            srv.shutdown()
+        self.assertEqual(r.returncode, 7, r.stderr)
+        self.assertIn("public route gave no client either", r.stderr)
+        self.assertFalse((self.tmp / "c/public-route").exists())
 
 
 class ActionFailsFastWithNoRoute(unittest.TestCase):

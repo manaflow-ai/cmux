@@ -20,6 +20,8 @@
 #   - puts scripts/ci/api_call_log/gh first on PATH, a shim that logs one line and execs the real gh with the same
 #     argv; the first call on each token also logs that token's hour (GET /rate_limit, which costs no quota);
 #   - puts sitecustomize.py on PYTHONPATH, which wraps http.client to log requests to api.github.com;
+#   - puts fetch_hook.cjs in NODE_OPTIONS (--require) and BUN_OPTIONS (--preload), which wraps fetch and node:https
+#     the same way for every node, npx, bun and bunx a step starts (before it, their calls went unnamed);
 #   - defines python3/python in the step's own shell, which give `-I`/`-E` programs (they ignore PYTHONPATH) the
 #     same hook (isolated.py), and curl, which names a request to api.github.com with its X-RateLimit headers (it
 #     adds -D, unless the caller already reads its own headers);
@@ -50,6 +52,18 @@ _api_call_log_setup() {
     # Only where gh is installed: a shim on a machine with no gh would turn `command -v gh` true.
     if command -v gh >/dev/null 2>&1; then export PATH="$dir/bin:$PATH"; fi
     export PYTHONPATH="$dir/py${PYTHONPATH:+:$PYTHONPATH}"
+    # Node and Bun: fetch_hook.cjs, when this copy carries it (a job that fetched the older file list has none).
+    # Only on a path with no space or quote, since NODE_OPTIONS splits on spaces.
+    case $dir in
+      *[!A-Za-z0-9_./-]*) ;;
+      *)
+        if [ -f "$src/fetch_hook.cjs" ] && mkdir -p "$dir/js" 2>/dev/null &&
+          cp "$src/fetch_hook.cjs" "$dir/js/fetch_hook.cjs" 2>/dev/null; then
+          export NODE_OPTIONS="--require=$dir/js/fetch_hook.cjs${NODE_OPTIONS:+ $NODE_OPTIONS}"
+          export BUN_OPTIONS="--preload=$dir/js/fetch_hook.cjs${BUN_OPTIONS:+ $BUN_OPTIONS}"
+        fi
+        ;;
+    esac
     export BASH_ENV="$dir/env.sh"
     return 0
   fi

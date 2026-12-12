@@ -6,6 +6,13 @@ new copy).
   fleet_client_fetch.py fetch ROOT CONTROLLER [--tries N] [--quiet]   write the client's files into ROOT
   fleet_client_fetch.py probe CONTROLLER [--timeout S] [--tries N]   exit 0 when the controller answers
 
+fetch --public URL: when the controller gives no answer on every try (exit 7 or 8), fetch the same files through the
+controller's public route (RFD 0253, /github/ci op "call") with the run's GitHub Actions OIDC token (the job needs
+id-token: write), and write URL to ROOT/public-route so the step's cmux-ci uses that route (CMUX_CI_PUBLIC_URL). On
+2026-12-12 the Swift packages Mac fallback failed five runs in a row on this fetch: from cmux-runner-pool-w1c-0014-2
+(a pool VM, no tailnet peer) and from OVH runners while the controller's tailnet member was away (08:55-10:08Z),
+though the public route answers from anywhere and reaches whichever member leads.
+
 Python's urllib, not curl: 13 copies fetched the manifest with `curl`, and a runner image without curl (the swift
 container, cmux#66610) failed that step every time; where the step soft-failed, the slow fallback ran with nothing in
 the log to say why. A missing tool or an unreachable controller now ends with an ::error line naming it.
@@ -37,6 +44,9 @@ NO_ROUTE = 7
 # retries instead of failing fast (cmux run 46589283933, 12-01 06:20Z, went red in 11 s on a controller blip).
 CONTROLLER_DOWN = 8
 TAILNET = ipaddress.ip_network("100.64.0.0/10")
+# The run's OIDC token for the public route (controller github_ci_public.go githubCIAudience).
+PUBLIC_AUDIENCE = "cmux-fleet-client"
+PUBLIC_MARK = "public-route"
 
 
 def _error(msg: str, quiet: bool = False) -> None:
@@ -74,19 +84,44 @@ def _get(url: str, timeout: float) -> bytes:
     return deadline_http.request(request, timeout, raise_errors=True)[1]
 
 
-def fetch_once(root: Path, controller: str, timeout: float) -> None:
-    manifest = _get(f"{controller}/v1/client/manifest", timeout)
+def fetch_once(root: Path, controller: str, timeout: float, get=None) -> None:
+    get = get or (lambda path: _get(f"{controller}{path}", timeout))
+    manifest = get("/v1/client/manifest")
     files = json.loads(manifest)["files"]
     (root / "manifest.json").write_bytes(manifest)
     for name, digest in files.items():
         if "/" in name or name.startswith("."):
             raise ValueError(f"bad client file name {name!r}")
-        data = _get(f"{controller}/v1/client/files/{name}", timeout)
+        data = get(f"/v1/client/files/{name}")
         if hashlib.sha256(data).hexdigest() != digest:
             raise ValueError(f"{name}: sha256 mismatch")
         (root / name).write_bytes(data)
     if "ci-client.py" not in files:
         raise ValueError("the manifest lists no ci-client.py")
+
+
+def oidc_token(timeout: float) -> str:
+    """This run's GitHub Actions OIDC token for the public route, or "" when the job has no id-token: write."""
+    base, bearer = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL"), os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+    if not (base and bearer):
+        return ""
+    url = base + ("&" if "?" in base else "?") + "audience=" + urllib.parse.quote(PUBLIC_AUDIENCE)
+    request = urllib.request.Request(url, headers={"Authorization": "bearer " + bearer,
+                                                   "User-Agent": "cmux-fleet-client-fetch/1"})
+    doc = json.loads(deadline_http.request(request, timeout, raise_errors=True)[1] or b"{}")
+    return str(doc.get("value") or "") if isinstance(doc, dict) else ""
+
+
+def public_get(public: str, token: str, timeout: float):
+    """A GET of the controller's PATH through the public route's op "call" (github_ci_call.go carries the client
+    manifest and files), as _get reads it on the tailnet."""
+    def get(path: str) -> bytes:
+        body = json.dumps({"op": "call", "method": "GET", "path": path, "body": None}).encode()
+        request = urllib.request.Request(public, data=body, method="POST", headers={
+            "Content-Type": "application/json", "User-Agent": "cmux-fleet-client-fetch/1",
+            "Authorization": "Bearer " + token})
+        return deadline_http.request(request, timeout, raise_errors=True)[1]
+    return get
 
 
 def run(tries: int, quiet: bool, what: str, attempt, sleep: float = 5, controller: str = "") -> int:
@@ -128,6 +163,8 @@ def main(argv: list[str] | None = None) -> int:
     f.add_argument("--timeout", type=float, default=30)
     f.add_argument("--quiet", action="store_true", help="no ::error line (the caller reports its own fallback)")
     f.add_argument("--sleep", type=float, default=5, help="seconds before try 2; try n waits n times this")
+    f.add_argument("--public", default="", help="the controller's public route (https://.../github/ci): fetch "
+                   "through it with the run's OIDC token when the controller gives no answer")
     p = sub.add_parser("probe")
     p.add_argument("controller")
     p.add_argument("--tries", type=int, default=1)
@@ -143,7 +180,29 @@ def main(argv: list[str] | None = None) -> int:
         return run(a.tries, a.quiet, "controller probe", lambda: _get(f"{controller}/v1/client/manifest", a.timeout), a.sleep,
                    controller)
     a.root.mkdir(parents=True, exist_ok=True)
-    return run(a.tries, a.quiet, "client fetch", lambda: fetch_once(a.root, controller, a.timeout), a.sleep, controller)
+    (a.root / PUBLIC_MARK).unlink(missing_ok=True)
+    rc = run(a.tries, a.quiet, "client fetch", lambda: fetch_once(a.root, controller, a.timeout), a.sleep, controller)
+    public = a.public.rstrip("/")
+    if rc not in (NO_ROUTE, CONTROLLER_DOWN) or not public:
+        return rc
+    try:
+        token = oidc_token(a.timeout)
+    except (OSError, ValueError) as exc:
+        _error(f"client fetch: no OIDC token for the public route: {type(exc).__name__}", a.quiet)
+        return rc
+    if not token:
+        _error("client fetch: the public route needs the run's OIDC token, and this job has no id-token: write",
+               a.quiet)
+        return rc
+    got = run(a.tries, True, "client fetch (public route)",
+              lambda: fetch_once(a.root, controller, a.timeout, public_get(public, token, a.timeout)), a.sleep)
+    if got != 0:
+        _error(f"client fetch: the controller's public route gave no client either ({a.tries} tries)", a.quiet)
+        return rc
+    (a.root / PUBLIC_MARK).write_text(public + "\n")
+    print(f"::notice title=fleet client::fetched through the controller's public route {public} (runner "
+          f"{os.environ.get('RUNNER_NAME') or '?'}): the tailnet controller gave no answer", file=sys.stderr)
+    return 0
 
 
 if __name__ == "__main__":

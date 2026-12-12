@@ -38,7 +38,8 @@ xcode_version="$(xcodebuild -version 2>/dev/null || echo none)"
 sdk_build="$(xcrun --sdk macosx --show-sdk-build-version 2>/dev/null || echo none)"
 toolchain_key="$( { cat "$repo_root/cmux-tui/rust-toolchain.toml"; uname -m; echo "$developer_dir";
   echo "$xcode_version"; echo "$sdk_build"; } | shasum -a 256 | cut -c1-16)"
-worker_root="${HOME:?}/Library/Caches/cmux-next-ci/cmux-tui-cargo/$worker_key"
+cargo_root="${HOME:?}/Library/Caches/cmux-next-ci/cmux-tui-cargo"
+worker_root="$cargo_root/$worker_key"
 target="$worker_root/rust-$toolchain_key"
 mkdir -p "$worker_root"
 
@@ -49,12 +50,116 @@ for previous in "$worker_root"/rust-*; do
 done
 
 limit_gib="${CMUX_TUI_WARM_TARGET_MAX_GIB:-24}"
+was_oversized=0
 if [[ -d "$target" ]]; then
   size_kib="$(du -sk "$target" | cut -f1)"
   if (( size_kib > limit_gib * 1024 * 1024 )); then
     echo "kept cmux-tui target over $limit_gib GiB; building cold: $target" >&2
     rm -rf -- "$target"
+    was_oversized=1
   fi
 fi
+
+# When a runner slot has no warm target yet (fresh slot or evicted after 12h idle),
+# seed it from the newest unlocked sibling slot with the exact same toolchain key on
+# the same volume using copy-on-write (APFS `cp -c` on macOS, `--reflink=auto` on Linux).
+# Holding a non-blocking shared flock on the sibling's `.cargo-lock` guarantees we never
+# clone a tree while another Cargo build is actively writing to it.
+seed_from_sibling() {
+  [[ "${CMUX_TUI_WARM_TARGET_SEED_SIBLING:-1}" == "1" ]] || return 0
+  (( was_oversized == 0 )) || return 0
+  [[ ! -e "$target" ]] || return 0
+  python3 - "$cargo_root" "$worker_root" "$target" "$toolchain_key" "$limit_gib" <<'PY' || true
+import fcntl
+import os
+import pathlib
+import platform
+import shutil
+import subprocess
+import sys
+
+cargo_root = pathlib.Path(sys.argv[1])
+worker_root = pathlib.Path(sys.argv[2])
+target = pathlib.Path(sys.argv[3])
+toolchain_key = sys.argv[4]
+limit_kib = int(sys.argv[5]) * 1024 * 1024
+
+candidates = []
+for slot_dir in cargo_root.iterdir():
+    if slot_dir == worker_root or slot_dir.is_symlink() or not slot_dir.is_dir():
+        continue
+    cand = slot_dir / f"rust-{toolchain_key}"
+    if cand.is_symlink() or not cand.is_dir():
+        continue
+    if not ((cand / "debug" / "deps").is_dir() or (cand / "release" / "deps").is_dir()):
+        continue
+    try:
+        mtime = cand.stat().st_mtime
+    except OSError:
+        continue
+    candidates.append((mtime, cand))
+
+candidates.sort(key=lambda item: item[0], reverse=True)
+if not candidates:
+    sys.exit(0)
+
+is_darwin = platform.system() == "Darwin"
+stage = worker_root / f".seed-tmp.{os.getpid()}"
+
+for _, cand in candidates:
+    try:
+        du = subprocess.run(["du", "-sk", str(cand)], capture_output=True, text=True, check=False)
+        if du.returncode != 0:
+            continue
+        size_kib = int(du.stdout.split()[0])
+        if size_kib > limit_kib:
+            continue
+    except (OSError, ValueError, IndexError):
+        continue
+
+    lock_file = cand / ".cargo-lock"
+    lock_fd = None
+    try:
+        if lock_file.exists() and not lock_file.is_symlink():
+            lock_fd = os.open(lock_file, os.O_RDONLY)
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+        if stage.exists():
+            shutil.rmtree(stage, ignore_errors=True)
+        cmd = ["cp", "-c", "-R", "-p", str(cand), str(stage)] if is_darwin else ["cp", "--reflink=auto", "-a", str(cand), str(stage)]
+        res = subprocess.run(cmd, capture_output=True, check=False)
+        if res.returncode != 0:
+            shutil.rmtree(stage, ignore_errors=True)
+            continue
+    finally:
+        if lock_fd is not None:
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            os.close(lock_fd)
+
+    # Drop Cargo lock and incremental state from the clone so the new slot starts clean.
+    for sub in (".cargo-lock", "debug/incremental", "release/incremental"):
+        p = stage / sub
+        if p.is_dir() and not p.is_symlink():
+            shutil.rmtree(p, ignore_errors=True)
+        elif p.exists() or p.is_symlink():
+            try:
+                p.unlink()
+            except OSError:
+                pass
+    try:
+        stage.rename(target)
+        print(f"seeded cmux-tui warm target via CoW from sibling: {cand}", file=sys.stderr)
+        sys.exit(0)
+    except OSError:
+        shutil.rmtree(stage, ignore_errors=True)
+PY
+}
+
+seed_from_sibling
 mkdir -p "$target"
 printf '%s\n' "$target"
