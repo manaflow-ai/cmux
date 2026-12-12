@@ -5,44 +5,38 @@ import { newId } from "@cloud-ts/protocol";
 import {
   GITHUB_ENV,
   GITHUB_NS,
-  GITHUB_TOKEN_USER,
+  GITHUB_PROXY_PLACEHOLDER_TOKEN,
   type GitIdentity,
-  type GithubAccessDetail,
-  type GithubAccount,
   type GithubAccountInfo,
-  type GithubAccountsSync,
-  type GithubErrorCode,
   type GithubForget,
   type GithubMachineStatus,
-  type GithubTokenError,
-  type GithubTokenRequest,
-  type GithubTokenResult,
+  type GithubProxyRequest,
+  type GithubProxyResponse,
+  type GithubProxySession,
   cleanGitIdentity,
   parseRepoPath,
 } from "@cloud-ts/protocol/ext/github";
 import type { MachineApi, MachineExt } from "./types.ts";
 
-// git and gh on the machine, with no GitHub secret on disk but the person's own gh accounts.
+// git and gh on the machine, with ZERO GitHub tokens ever entering the VM (no `hosts.yml`
+// on disk, no static `$GIT_TOKEN` / `$GH_TOKEN`, and no direct VM token minting).
 //
-// git asks a credential helper, and gh runs through a wrapper; both are small shell scripts
-// that ask this process over a unix socket. This process answers from memory, or asks the
-// control plane over the machine link (Ext "token"), which mints a token for that one repo
-// or hands back the login the person carried for the session. A cached token is dropped
-// while it still has ten minutes left, so every git or gh run starts with a live one.
-//
-// The wiring is this process's own environment (PATH, GIT_CONFIG_*, GH_CONFIG_DIR), set when
-// the module loads, before any harness, terminal or exec is spawned. See the env contract in
-// packages/protocol/src/ext/github.ts.
-//
-// The person's gh accounts (every host and user of their computer's gh, "accounts" from the
-// control plane) are written to the machine user's own gh folder, so the real gh has them
-// (`gh auth status` lists them, `gh pr create` uses the active one) and the gh wrapper hands
-// over to it. They are deleted when the login is forgotten and before a snapshot ("seal").
-// A gh folder this process did not write (the person ran `gh auth login` here) is left alone.
+// Zero-token modes of operation:
+//   1. Transparent Network-Boundary Egress (`CLOUD_TS_GITHUB_TRANSPARENT_EGRESS=1`): Freestyle
+//      Outbound TLS rules steer `https://github.com` and `https://api.github.com` directly through
+//      PlatformEdge — git connects directly with no blanket insteadOf rewrite and gh passes only a
+//      non-secret sentinel token (`cmux-egress-proxy`), while any active Mac proxy sessions get
+//      per-repo insteadOf rewrites for clean coexistence.
+//   2. PlatformEdge loopback (`CLOUD_TS_GITHUB_EDGE_URL`): routes git smart-HTTP and gh REST/GraphQL
+//      through the local loopback proxy straight to PlatformEdge (`GitHubEgress` +
+//      `GitHubApiEgress`) with zero GitHub tokens in the VM.
+//   3. Mac Reverse Proxy (`proxy.session`): starts a local loopback HTTP proxy (`127.0.0.1:<port>`),
+//      configures `url.http://127.0.0.1:<port>/git/github.com/.insteadOf = https://github.com/`
+//      (or per-repo rewrites when coexisting with transparent egress) and routes `gh` through it,
+//      relaying `proxy.request` / `proxy.response` over the control plane to the person's Mac —
+//      ZERO tokens in the VM or control plane.
 
-const REFRESH_BEFORE_MS = 10 * 60_000; // ask again when an App token has less life than this
-const LOGIN_CACHE_MS = 5 * 60_000; // a carried login has no expiry: re-check with the control plane this often
-const ASK_TIMEOUT_MS = 30_000;
+const PROXY_TIMEOUT_MS = 65_000;
 const HELPER = "git-credential-cloud-ts";
 
 export type GithubPaths = { dir: string; binDir: string; helper: string; gh: string; sock: string; ghConfigDir: string; gitConfig: string };
@@ -51,36 +45,19 @@ export function githubPaths(home: string): GithubPaths {
   const dir = join(home, ".cloud-ts", "github");
   const binDir = join(dir, "bin");
   let sock = join(dir, "agent.sock");
-  // A unix socket path is limited to about 100 bytes.
   if (Buffer.byteLength(sock) > 96) sock = join(tmpdir(), `cloud-ts-gh-${Bun.hash(home).toString(36)}.sock`);
   return { dir, binDir, helper: join(binDir, HELPER), gh: join(binDir, "gh"), sock, ghConfigDir: join(home, ".config", "gh"), gitConfig: join(dir, "gitconfig") };
 }
 
-/** The marker beside hosts.yml that says this process wrote it (so it may replace and delete it). */
+/** Legacy marker beside hosts.yml (used only to clean up any previously synced file; tokens are NEVER written to disk). */
 const SYNCED_MARK = ".cloud-ts-synced";
-
-/** gh's multi-account hosts.yml (gh 2.40 and later): every user per host, the active one on top. */
-export function hostsYaml(accounts: GithubAccount[]): string {
-  const q = (v: string) => JSON.stringify(v); // a YAML double-quoted scalar
-  const byHost = new Map<string, GithubAccount[]>();
-  for (const a of accounts) byHost.set(a.host, [...(byHost.get(a.host) ?? []), a]);
-  let out = "# Written by cloud-ts from the person's own gh accounts; deleted when the login is forgotten.\n";
-  for (const [host, list] of byHost) {
-    const active = list.find((a) => a.active) ?? list[0]!;
-    out += `${host}:\n    users:\n`;
-    for (const a of list) out += `        ${a.user}:\n            oauth_token: ${q(a.token)}\n`;
-    out += `    git_protocol: https\n    user: ${active.user}\n    oauth_token: ${q(active.token)}\n`;
-  }
-  return out;
-}
 
 const shQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
 function helperScript(sock: string) {
   return `#!/bin/sh
-# cloud-ts: git credential helper ("get", "store", "erase") and token client ("token [owner/name]").
-# It asks the machine agent, which asks the control plane for a short-lived token. No secret is stored.
-# With --hosts first: a host other than github.com, answered from the person's synced gh accounts.
+# cloud-ts: git credential helper ("get", "store", "erase") and token/proxy client ("token [owner/name]").
+# Asks the machine agent per request. Zero secrets are stored on disk.
 sock="\${${GITHUB_ENV.sock}:-${sock}}"
 hosts=
 if [ "$1" = --hosts ]; then hosts=1; shift; fi
@@ -108,27 +85,29 @@ exit 0
 
 function ghScript() {
   return `#!/bin/sh
-# cloud-ts: runs the real gh with a fresh token for the repo, for this one process.
+# cloud-ts: runs the real gh with a fresh per-request token or through the local zero-token GitHub proxy.
 self_dir=$(cd "$(dirname "$0")" && pwd)
 real=
 rest=
 old_ifs=$IFS
 IFS=:
 for d in $PATH; do
-  [ "$d" = "$self_dir" ] && continue
+  [ "$d" = "$self_dir" ] || [ "$d" = "/opt/cmux/github/bin" ] && continue
   rest="\${rest:+$rest:}$d"
   if [ -z "$real" ] && [ -x "$d/gh" ]; then real="$d/gh"; fi
 done
 IFS=$old_ifs
-# What runs next never finds this wrapper again (a gh that is itself a wrapper runs "gh" from PATH).
 PATH=$rest
 export PATH
 if [ -z "$real" ]; then
   echo "cloud-ts: gh is not installed on this machine" >&2
   exit 127
 fi
-# A token or gh login the person set up on this machine wins.
-if [ -n "\${GH_TOKEN:-}\${GITHUB_TOKEN:-}" ]; then exec "$real" "$@"; fi
+# A token or gh login the person explicitly set up on this machine wins.
+# Treat our own non-secret transparent-egress sentinel as a placeholder so Mac proxy sessions
+# can still intercept their scoped repos cleanly.
+if [ -n "\${GH_TOKEN:-}" ] && [ "\${GH_TOKEN}" != "${GITHUB_PROXY_PLACEHOLDER_TOKEN}" ]; then exec "$real" "$@"; fi
+if [ -n "\${GITHUB_TOKEN:-}" ]; then exec "$real" "$@"; fi
 hosts="\${GH_CONFIG_DIR:-\${XDG_CONFIG_HOME:-$HOME/.config}/gh}/hosts.yml"
 if [ -f "$hosts" ] && grep -q "github.com" "$hosts" 2>/dev/null; then exec "$real" "$@"; fi
 case "\${1:-}" in ""|version|--version|help|--help|-h|completion) exec "$real" "$@" ;; esac
@@ -140,7 +119,6 @@ for a in "$@"; do
   prev="$a"
 done
 if [ -z "$repo" ]; then
-  # The remote as written: "git remote get-url" answers with a proxy's address when the machine rewrites GitHub's.
   url=$(git config --get remote.origin.url 2>/dev/null)
   case "$url" in
     https://github.com/*) repo=\${url#https://github.com/} ;;
@@ -150,17 +128,94 @@ if [ -z "$repo" ]; then
 fi
 repo=\${repo#https://github.com/}
 repo=\${repo#github.com/}
-token=$("$self_dir/${HELPER}" token "$repo")
-if [ -n "$token" ]; then
-  GH_TOKEN="$token" exec "$real" "$@"
-fi
+ans=$("$self_dir/${HELPER}" token "$repo")
+case "$ans" in
+  transparent=*)
+    # Transparent network-boundary egress: pass only the non-secret placeholder sentinel so real
+    # gh passes its local auth check while talking natively to https://api.github.com through TLS.
+    GH_TOKEN="${GITHUB_PROXY_PLACEHOLDER_TOKEN}" exec "$real" "$@" ;;
+  proxy=*)
+    # Keep GH_TOKEN unset for legacy/Mac loopback proxy mode (verified by github-security tests).
+    unset GH_TOKEN
+    proxy_url="\${ans#proxy=}"
+    export CLOUD_TS_GITHUB_PROXY_URL="$proxy_url"
+    export GITHUB_API_URL="\${proxy_url}/api"
+    # Zero tokens in env: route gh api paths straight through the local loopback proxy.
+    if [ "\${1:-}" = "api" ]; then
+      shift
+      set -- api "$@"
+      rewritten=0
+      skip=0
+      out_args=""
+      i=0
+      for arg in "$@"; do
+        i=$((i + 1))
+        if [ "$i" -eq 1 ]; then continue; fi
+        if [ "$skip" -eq 1 ]; then
+          skip=0
+          continue
+        fi
+        case "$arg" in
+          -H|--header|-X|--method|-f|--raw-field|-F|--field|-q|--jq|-t|--template|--hostname|--input|--cache|--preview)
+            skip=1 ;;
+          -*) ;;
+          http://*|https://*)
+            rewritten=1 ;;
+          *)
+            if [ "$rewritten" -eq 0 ]; then
+              rewritten=1
+              clean="\${arg#/}"
+              if [ "$clean" = "graphql" ] && [ -n "$repo" ]; then
+                clean="repos/\${repo%.git}/graphql"
+              fi
+              out_args="$clean"
+            fi ;;
+        esac
+      done
+      if [ -n "$out_args" ]; then
+        # Rebuild args replacing the first positional endpoint with the loopback proxy URL.
+        replaced=0
+        skip=0
+        first=1
+        for arg in "$@"; do
+          if [ "$first" -eq 1 ]; then
+            first=0
+            set -- "$arg"
+            continue
+          fi
+          if [ "$skip" -eq 1 ]; then
+            skip=0
+            set -- "$@" "$arg"
+            continue
+          fi
+          case "$arg" in
+            -H|--header|-X|--method|-f|--raw-field|-F|--field|-q|--jq|-t|--template|--hostname|--input|--cache|--preview)
+              skip=1
+              set -- "$@" "$arg" ;;
+            -*)
+              set -- "$@" "$arg" ;;
+            http://*|https://*)
+              replaced=1
+              set -- "$@" "$arg" ;;
+            *)
+              if [ "$replaced" -eq 0 ]; then
+                replaced=1
+                set -- "$@" "\${proxy_url}/api/\${out_args}"
+              else
+                set -- "$@" "$arg"
+              fi ;;
+          esac
+        done
+      fi
+    fi
+    exec "$real" "$@" ;;
+esac
 exec "$real" "$@"
 `;
 }
 
 /**
- * The GitHub git talks to: github.com, or the control plane's own (CLOUD_TS_GITHUB_WEB_URL,
- * which it passes to its machines when it is not github.com: GitHub Enterprise, or a test's).
+ * The GitHub git talks to: github.com, or the control plane's own (CLOUD_TS_GITHUB_WEB_URL).
  */
 export function githubOrigin(env: Record<string, string | undefined> = process.env): { origin: string; protocol: string; host: string } {
   let u: URL;
@@ -170,6 +225,36 @@ export function githubOrigin(env: Record<string, string | undefined> = process.e
     u = new URL("https://github.com");
   }
   return { origin: u.origin, protocol: u.protocol.replace(/:$/, ""), host: u.host.toLowerCase() };
+}
+
+/** PlatformEdge configuration when the VM routes GitHub traffic straight through PlatformEdge (`GitHubEgress` + `GitHubApiEgress`). */
+export function platformEdgeConfig(env: Record<string, string | undefined> = process.env): { gitBase: string; apiBase: string; authHeader?: string } | null {
+  const base = env[GITHUB_ENV.edgeUrl]?.trim();
+  const gitBase = (env.CLOUD_TS_GITHUB_GIT_EDGE_URL?.trim() || (base ? `${base.replace(/\/+$/, "")}/git` : "")).replace(/\/+$/, "");
+  const apiBase = (env.CLOUD_TS_GITHUB_API_EDGE_URL?.trim() || (base ? `${base.replace(/\/+$/, "")}/api` : "")).replace(/\/+$/, "");
+  if (!gitBase && !apiBase) return null;
+  const auth = env.CLOUD_TS_GITHUB_EDGE_AUTH?.trim();
+  return { gitBase: gitBase || apiBase, apiBase: apiBase || gitBase, ...(auth ? { authHeader: auth } : {}) };
+}
+
+/** Whether transparent network-boundary GitHub egress (`CLOUD_TS_GITHUB_TRANSPARENT_EGRESS`) is enabled in `env`. */
+export function isTransparentEgressEnv(env: Record<string, string | undefined> = process.env): boolean {
+  const v = env[GITHUB_ENV.transparentEgress]?.trim().toLowerCase();
+  return v === "1" || v === "true" || v === "on";
+}
+
+/**
+ * Keeps the non-secret `GH_TOKEN` sentinel populated on `env` under transparent network-boundary
+ * egress so interactive login shells / Cloud terminals (where `/etc/profile.d` may prepend the
+ * base image's `/opt/cmux/github/bin/gh` ahead of `~/.cloud-ts/github/bin`) bypass the legacy
+ * `cmux github gh --auto` token minter and talk natively to `https://api.github.com` through TLS.
+ */
+export function syncTransparentGhTokenEnv(env: Record<string, string | undefined>, enabled: boolean): void {
+  if (enabled) {
+    if (!env.GH_TOKEN && !env.GITHUB_TOKEN) env.GH_TOKEN = GITHUB_PROXY_PLACEHOLDER_TOKEN;
+    return;
+  }
+  if (env.GH_TOKEN === GITHUB_PROXY_PLACEHOLDER_TOKEN) delete env.GH_TOKEN;
 }
 
 /**
@@ -186,10 +271,8 @@ export function installGithubWiring(home: string, env: Record<string, string | u
   const path = (env.PATH ?? "").split(":").filter((d) => d && d !== p.binDir);
   env.PATH = [p.binDir, ...path].join(":");
   env[GITHUB_ENV.sock] = p.sock;
-  // The machine user's own gh folder, also on a local machine (whose HOME is this computer's).
   env.GH_CONFIG_DIR = p.ghConfigDir;
-  // git reads GIT_CONFIG_KEY_<n>/VALUE_<n> after every config file, so this helper runs after
-  // any the machine already has: a credential the person set up themselves wins.
+  syncTransparentGhTokenEnv(env, isTransparentEgressEnv(env));
   const helper = helperCommand(p);
   let n = Number(env.GIT_CONFIG_COUNT ?? 0) || 0;
   const already = Array.from({ length: n }, (_, i) => env[`GIT_CONFIG_VALUE_${i}`]).includes(helper);
@@ -199,7 +282,6 @@ export function installGithubWiring(home: string, env: Record<string, string | u
       [`credential.${githubOrigin(env).origin}.helper`, helper],
       [`credential.${githubOrigin(env).origin}.useHttpPath`, "true"],
       ["credential.helper", `${helper} --hosts`],
-      // Last, and a file: what `wireGitProxies` writes there later reaches a process that is already running.
       ["include.path", p.gitConfig],
     ] as const) {
       env[`GIT_CONFIG_KEY_${n}`] = k;
@@ -214,18 +296,24 @@ export function installGithubWiring(home: string, env: Record<string, string | u
 
 const helperCommand = (p: GithubPaths) => (/^[\w./-]+$/.test(p.helper) ? p.helper : shQuote(p.helper));
 
-/**
- * A git proxy of the machine itself: its image rewrites GitHub's URL to a loopback one for fetches (a git cache),
- * `url.http://127.0.0.1:<port>/<prefix>.insteadOf = https://github.com/`. git then asks for a credential for the
- * proxy's URL, not GitHub's, so the helper above is never asked and a private repo fails as "Repository not found".
- */
 export type GitProxy = { origin: string; protocol: string; host: string; prefix: string; helpers: string[] };
 
-let proxies: GitProxy[] = [];
+/** Active loopback proxy origin (`http://127.0.0.1:<port>`) when Mac proxy or PlatformEdge is active. */
+let activeLoopbackProxyOrigin: string | null = null;
+/** When non-null (transparent egress + Mac proxy coexistence), rewrite ONLY these repos through loopback. */
+let activeLoopbackProxyRepos: string[] | null = null;
 
 const LOOPBACK = /^(127(\.\d{1,3}){3}|localhost|\[::1\])$/;
 
-/** The machine's own git config, without what this process adds through the environment. */
+function isLoopbackUrl(raw: string | undefined): boolean {
+  if (!raw?.trim()) return false;
+  try {
+    return LOOPBACK.test(new URL(raw.trim()).hostname);
+  } catch {
+    return false;
+  }
+}
+
 function plainGit(home: string, env: Record<string, string | undefined>, args: string[]): string[] {
   const clean: Record<string, string | undefined> = { ...env, HOME: home, GIT_TERMINAL_PROMPT: "0" };
   for (const k of Object.keys(clean)) if (/^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)$/.test(k)) delete clean[k];
@@ -240,7 +328,6 @@ function plainGit(home: string, env: Record<string, string | undefined>, args: s
   }
 }
 
-/** The loopback proxies the machine's git config puts in front of GitHub, each with the helpers the machine gives it. */
 export function findGitProxies(home: string, env: Record<string, string | undefined> = process.env): GitProxy[] {
   const want = `${githubOrigin(env).origin}/`;
   const out: GitProxy[] = [];
@@ -265,11 +352,21 @@ export function findGitProxies(home: string, env: Record<string, string | undefi
 const gitValue = (v: string) => `"${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 
 /**
- * Points git's credential question for each such proxy at the helper first, then at the machine's own helpers (so a
- * public repo still passes with no login). Written to the file the environment includes, so it can be run again
- * when the proxy appears after this process started. Returns the proxies.
+ * Rewrites `p.gitConfig`:
+ * - Points git's credential question for external machine git-cache proxies at our helper first.
+ * - When Mac proxy or PlatformEdge loopback proxy is active (`activeLoopbackProxyOrigin`):
+ *   - If `scopedRepos` is non-null (transparent egress coexisting with Mac reverse proxy), writes
+ *     per-repo `insteadOf` rewrites ONLY for those Mac-proxy repos (both with and without `.git`),
+ *     leaving all other repos going directly to `https://github.com/` over the TLS boundary.
+ *   - Otherwise writes a blanket `url.http://127.0.0.1:<port>/git/github.com/.insteadOf = https://github.com/`
+ *     (and `githubOrigin().origin/` when custom).
  */
-export function wireGitProxies(home: string, env: Record<string, string | undefined> = process.env): GitProxy[] {
+export function wireGitProxies(
+  home: string,
+  env: Record<string, string | undefined> = process.env,
+  loopbackProxyOrigin: string | null = activeLoopbackProxyOrigin,
+  scopedRepos: string[] | null = activeLoopbackProxyRepos,
+): GitProxy[] {
   const p = githubPaths(home);
   const found = findGitProxies(home, env);
   let text = "";
@@ -277,6 +374,31 @@ export function wireGitProxies(home: string, env: Record<string, string | undefi
     text += `[credential ${gitValue(x.origin)}]\n\thelper =\n\thelper = ${gitValue(helperCommand(p))}\n`;
     for (const h of x.helpers) text += `\thelper = ${gitValue(h)}\n`;
     text += "\tuseHttpPath = true\n";
+  }
+  if (loopbackProxyOrigin) {
+    const origin = githubOrigin(env).origin;
+    if (scopedRepos !== null) {
+      for (const raw of scopedRepos) {
+        const repo = parseRepoPath(raw);
+        if (!repo) continue;
+        text += `[url ${gitValue(`${loopbackProxyOrigin}/git/github.com/${repo}.git`)}]\n`;
+        text += `\tinsteadOf = ${gitValue(`https://github.com/${repo}.git`)}\n`;
+        if (origin !== "https://github.com") {
+          text += `\tinsteadOf = ${gitValue(`${origin}/${repo}.git`)}\n`;
+        }
+        text += `[url ${gitValue(`${loopbackProxyOrigin}/git/github.com/${repo}`)}]\n`;
+        text += `\tinsteadOf = ${gitValue(`https://github.com/${repo}`)}\n`;
+        if (origin !== "https://github.com") {
+          text += `\tinsteadOf = ${gitValue(`${origin}/${repo}`)}\n`;
+        }
+      }
+    } else {
+      text += `[url ${gitValue(`${loopbackProxyOrigin}/git/github.com/`)}]\n`;
+      text += `\tinsteadOf = ${gitValue("https://github.com/")}\n`;
+      if (origin !== "https://github.com") {
+        text += `\tinsteadOf = ${gitValue(`${origin}/`)}\n`;
+      }
+    }
   }
   try {
     let have = "";
@@ -292,16 +414,9 @@ export function wireGitProxies(home: string, env: Record<string, string | undefi
   } catch (e) {
     process.stderr.write(`[machine] github: git proxy wiring: ${(e as Error).message}\n`);
   }
-  proxies = found;
   return found;
 }
 
-/**
- * The person's git name and email into the machine user's global git config (`<home>/.gitconfig`), so a commit
- * made here is theirs. Field by field: written where the config has none, or still has what this wrote before
- * (the person changed it on their computer). A value the person set on the machine themselves is left alone.
- * What this wrote is remembered beside the GitHub wiring. Returns the fields it wrote.
- */
 export function applyGitIdentity(home: string, identity: GitIdentity | undefined): Array<"name" | "email"> {
   if (!identity) return [];
   const env = { ...process.env, HOME: home, GIT_TERMINAL_PROMPT: "0" };
@@ -324,11 +439,8 @@ export function applyGitIdentity(home: string, identity: GitIdentity | undefined
     const want = identity[field];
     if (!want) continue;
     const has = git(["--get", `user.${field}`]).out;
-    if (has === want) {
-      // Already theirs: remembered as ours only when this wrote it.
-      continue;
-    }
-    if (has && has !== wrote[field]) continue; // the person's own, set here
+    if (has === want) continue;
+    if (has && has !== wrote[field]) continue;
     if (!git([`user.${field}`, want]).ok) continue;
     wrote[field] = want;
     done.push(field);
@@ -345,38 +457,7 @@ export function applyGitIdentity(home: string, identity: GitIdentity | undefined
 // Only the machine agent wires itself; a test or tool that imports this file does not.
 const wired = process.env.CLOUD_TS_MACHINE_ID ? installGithubWiring(process.env.CLOUD_TS_HOME ?? homedir()) : null;
 
-type Cached = { cred: GithubTokenResult; at: number };
-/** A refusal from the control plane, with what the GitHub card needs. */
-class TokenRefused extends Error {
-  constructor(
-    message: string,
-    readonly code: GithubErrorCode | undefined,
-    readonly detail: GithubAccessDetail | undefined,
-  ) {
-    super(message);
-  }
-}
-
-/**
- * The line git or gh prints when no credential serves a repo. A refusal the person can fix by
- * connecting GitHub reads like the current Cloud's (cmux-host github_cli.rs), so the chat page
- * shows its Connect GitHub card for it (webviews conversation/githubConnect.ts `refusalLine`).
- */
-export function refusalLine(kind: "credential" | "gh", repo: string | null, e: Error): string {
-  const r = e instanceof TokenRefused ? e : undefined;
-  const tag =
-    r?.code === "not_connected"
-      ? "github.not_connected"
-      : r?.code === "no_access"
-        ? r.detail === "repo_not_granted"
-          ? "policy.denied"
-          : "policy.denied owner_not_connected"
-        : null;
-  const msg = e.message.replace(/\s+/g, " ").replace(/\.$/, "");
-  if (!tag) return `cloud-ts: ${msg}`;
-  return `cmux github ${kind}: ${repo ?? "-"}: ${tag.split(" ")[0]}: ${msg}. Next: Connect GitHub with \`cmux accounts github-connect\`, then run this again. [${tag}]`;
-}
-type Pending = { resolve: (c: GithubTokenResult) => void; reject: (e: Error) => void; timer: Timer };
+type PendingProxy = { resolve: (r: GithubProxyResponse) => void; reject: (e: Error) => void; timer: Timer };
 
 const real = (p: string) => {
   try {
@@ -386,22 +467,89 @@ const real = (p: string) => {
   }
 };
 
+const STRIP_EDGE_RES_HEADERS = new Set(["authorization", "cookie", "set-cookie", "www-authenticate", "transfer-encoding", "connection", "keep-alive"]);
+
 class GithubExt implements MachineExt {
   readonly ns = GITHUB_NS;
-  private cache = new Map<string, Cached>(); // `${sessionId}|${repo}`
-  private inflight = new Map<string, Promise<GithubTokenResult>>();
-  private pending = new Map<string, Pending>();
+  private pendingProxy = new Map<string, PendingProxy>();
   private server: ReturnType<typeof Bun.serve> | null = null;
+  private proxyServer: ReturnType<typeof Bun.serve> | null = null;
   private paths: GithubPaths | null = wired;
   private api: MachineApi | null = null;
-  /** The person's gh accounts by session; the last one synced is what gh has. */
-  private accounts = new Map<string, { accounts: GithubAccount[]; at: number }>();
+  /** Active zero-token Mac reverse proxy sessions (sessionId -> non-secret metadata). */
+  private proxySessions = new Map<string, { repo: string | null; user: string; host: string }>();
+  /** Set true if this VM predates PlatformEdge TLS rules (401 auth.unauthenticated from edge). */
+  private edgeDisabled = false;
+  private edgeProbeStarted = false;
   private rewire: Timer | null = null;
+
+  private activeEdge(): { gitBase: string; apiBase: string; authHeader?: string } | null {
+    return this.edgeDisabled ? null : platformEdgeConfig();
+  }
+
+  private transparentEgressEnabled(env: Record<string, string | undefined> = process.env): boolean {
+    return !this.edgeDisabled && isTransparentEgressEnv(env);
+  }
+
+  private scopedProxyRepos(): string[] | null {
+    if (!this.transparentEgressEnabled()) return null;
+    return [...new Set([...this.proxySessions.values()].map((ps) => ps.repo).filter((r): r is string => !!r))];
+  }
+
+  /** Re-evaluates PlatformEdge/proxy wiring after late boot.json env population. */
+  syncEnv() {
+    this.syncProxyWiring();
+    this.maybeProbePlatformEdge();
+  }
+
+  private maybeProbePlatformEdge() {
+    if (this.edgeProbeStarted || this.edgeDisabled) return;
+    const edge = this.activeEdge();
+    const transparent = this.transparentEgressEnabled();
+    if (!edge && !transparent) return;
+    let probeUrl: string;
+    const explicitProbe = process.env.CLOUD_TS_GITHUB_PROBE_URL?.trim();
+    if (explicitProbe) {
+      probeUrl = explicitProbe;
+    } else if (edge) {
+      try {
+        const u = new URL(edge.gitBase || edge.apiBase);
+        if (u.protocol !== "https:" || LOOPBACK.test(u.hostname)) return;
+        probeUrl = `${u.origin}/v1/cloud/machine-identity`;
+      } catch {
+        return;
+      }
+    } else {
+      if (
+        isLoopbackUrl(process.env.CLOUD_TS_GITHUB_WEB_URL) ||
+        isLoopbackUrl(process.env.CLOUD_TS_GITHUB_API_URL) ||
+        isLoopbackUrl(process.env.CLOUD_TS_CONTROL)
+      ) {
+        return;
+      }
+      probeUrl = "https://platform.cmux.internal/v1/cloud/machine-identity";
+    }
+    this.edgeProbeStarted = true;
+    const headers = new Headers();
+    if (edge?.authHeader) headers.set("authorization", edge.authHeader);
+    void fetch(probeUrl, { method: "GET", headers, redirect: "manual" })
+      .then(async (res) => {
+        if (res.status !== 401) return;
+        const text = await res.text().catch(() => "");
+        if (text.includes("auth.unauthenticated")) {
+          this.edgeDisabled = true;
+          this.syncProxyWiring();
+        }
+      })
+      .catch(() => {});
+  }
 
   init(api: MachineApi) {
     this.api = api;
     try {
       this.paths ??= installGithubWiring(api.home);
+      // Clean up any legacy synced hosts.yml on boot: tokens are NEVER written to disk.
+      this.cleanLegacySyncedGh();
       rmSync(this.paths.sock, { force: true });
       this.server = Bun.serve({
         unix: this.paths.sock,
@@ -410,76 +558,260 @@ class GithubExt implements MachineExt {
           try {
             return new Response(await this.local(f));
           } catch (e) {
-            const op = f.get("op");
-            const repo = op === "token" ? parseRepoPath(f.get("input")) : parseRepoPath(/^path=(.*)$/m.exec(f.get("input") ?? "")?.[1]);
-            return new Response(`error=${refusalLine(op === "token" ? "gh" : "credential", repo, e as Error)}\n`);
+            return new Response(`error=cloud-ts: ${(e as Error).message.replace(/\s+/g, " ")}\n`);
           }
         },
       });
       chmodSync(this.paths.sock, 0o600);
-      // The image writes its proxy's git config when the proxy listens, which can be after this process started.
+      // If PlatformEdge is already configured on this machine, start the loopback proxy immediately.
+      this.syncEnv();
       let runs = 0;
       this.rewire = setInterval(() => {
-        wireGitProxies(api.home);
+        this.syncEnv();
         if (++runs === 20 && this.rewire) {
           clearInterval(this.rewire);
-          this.rewire = setInterval(() => wireGitProxies(api.home), 60_000);
+          this.rewire = setInterval(() => this.syncEnv(), 60_000);
           this.rewire.unref?.();
         }
       }, 3_000);
       this.rewire.unref?.();
     } catch (e) {
-      // The machine still works without it; git and gh then fall back to what the machine has.
       process.stderr.write(`[machine] github wiring failed: ${(e as Error).message}\n`);
     }
   }
 
-  /** One request from the helper or the gh wrapper. The answer is the script's stdout. */
+  /** Removes any legacy cloud-ts-synced hosts.yml (never touches a user's own manual gh login). */
+  private cleanLegacySyncedGh() {
+    const dir = (this.paths ?? (this.api ? githubPaths(this.api.home) : null))?.ghConfigDir;
+    if (!dir) return;
+    const hosts = join(dir, "hosts.yml");
+    const mark = join(dir, SYNCED_MARK);
+    try {
+      if (existsSync(mark)) {
+        rmSync(hosts, { force: true });
+        rmSync(mark, { force: true });
+      }
+    } catch {}
+  }
+
+  /** Ensures the local loopback HTTP proxy (`127.0.0.1:<port>`) is running and wired in `p.gitConfig`. */
+  private ensureLoopbackProxy(): string {
+    if (!this.proxyServer) {
+      this.proxyServer = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: (req) => this.handleLoopbackHttp(req),
+      });
+    }
+    const origin = `http://127.0.0.1:${this.proxyServer.port}`;
+    const scopedRepos = this.scopedProxyRepos();
+    activeLoopbackProxyOrigin = origin;
+    activeLoopbackProxyRepos = scopedRepos;
+    if (this.api) wireGitProxies(this.api.home, process.env, origin, scopedRepos);
+    return origin;
+  }
+
+  /** Updates git config to enable or disable loopback proxy rewrite based on active sessions / PlatformEdge. */
+  private syncProxyWiring() {
+    const transparent = this.transparentEgressEnabled();
+    syncTransparentGhTokenEnv(process.env, transparent);
+    const needProxy = this.proxySessions.size > 0 || (!transparent && !!this.activeEdge());
+    if (needProxy) {
+      this.ensureLoopbackProxy();
+    } else {
+      activeLoopbackProxyOrigin = null;
+      activeLoopbackProxyRepos = null;
+      if (this.api) wireGitProxies(this.api.home, process.env, null, null);
+    }
+  }
+
+  /** Handles one local HTTP request to `http://127.0.0.1:<port>/git/github.com/...` or `/api/...`. */
+  private async handleLoopbackHttp(req: Request): Promise<Response> {
+    const url = new URL(req.url);
+    const edge = this.activeEdge();
+
+    // 1. Git smart-HTTP: /git/github.com/<owner>/<name>(.git)?/(info/refs|git-upload-pack|git-receive-pack)
+    const gitMatch = /^\/git\/github\.com(\/.*)$/.exec(url.pathname);
+    if (gitMatch) {
+      const gitPath = gitMatch[1]!;
+      const repo = parseRepoPath(gitPath);
+      if (!repo) return new Response("invalid repository path", { status: 403 });
+      // Check active Mac reverse proxy session first: the control plane already enforced App-first
+      // precedence and only populates proxySessions when the session explicitly uses the Mac proxy.
+      const sessionId = this.proxySessionForRepo(repo, req.headers.get("x-cmux-github-session") ?? undefined);
+      if (sessionId) {
+        return this.relayViaControlPlane({
+          id: newId("ghp"),
+          sessionId,
+          repo,
+          kind: "git",
+          method: req.method,
+          path: gitPath,
+          query: url.search.replace(/^\?/, ""),
+          headers: this.collectHeaders(req.headers),
+          ...(req.method !== "GET" && req.method !== "HEAD" ? { bodyBase64: Buffer.from(await req.arrayBuffer()).toString("base64") } : {}),
+        });
+      }
+      if (edge && !this.transparentEgressEnabled()) {
+        return this.forwardToPlatformEdge(`${edge.gitBase}${gitPath}${url.search}`, req, edge.authHeader);
+      }
+      if (this.transparentEgressEnabled()) {
+        return this.forwardToPlatformEdge(`${githubOrigin().origin}${gitPath}${url.search}`, req);
+      }
+      return new Response(`repository ${repo} is not allowed for this proxy session`, { status: 403 });
+    }
+
+    // 2. GitHub REST/GraphQL API: /api/... (also strips optional /v3 prefix)
+    if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
+      let apiPath = url.pathname.slice("/api".length) || "/";
+      if (apiPath.startsWith("/v3/")) apiPath = apiPath.slice("/v3".length);
+      const headerSession = req.headers.get("x-cmux-github-session") ?? undefined;
+      const headerRepo = parseRepoPath(req.headers.get("x-cmux-github-repo"));
+      const pathRepo = apiPath.startsWith("/repos/") ? parseRepoPath(apiPath.slice("/repos/".length)) : null;
+      const sessionId = this.proxySessionForRepo(pathRepo ?? headerRepo, headerSession);
+      if (sessionId) {
+        const sessionMeta = this.proxySessions.get(sessionId);
+        const repo = pathRepo ?? headerRepo ?? sessionMeta?.repo ?? "";
+        return this.relayViaControlPlane({
+          id: newId("ghp"),
+          sessionId,
+          repo,
+          kind: "api",
+          method: req.method,
+          path: apiPath,
+          query: url.search.replace(/^\?/, ""),
+          headers: this.collectHeaders(req.headers),
+          ...(req.method !== "GET" && req.method !== "HEAD" ? { bodyBase64: Buffer.from(await req.arrayBuffer()).toString("base64") } : {}),
+        });
+      }
+      if (edge && !this.transparentEgressEnabled()) {
+        return this.forwardToPlatformEdge(`${edge.apiBase}${apiPath}${url.search}`, req, edge.authHeader);
+      }
+      if (this.transparentEgressEnabled()) {
+        const apiBase = (process.env.CLOUD_TS_GITHUB_API_URL ?? "https://api.github.com").replace(/\/+$/, "");
+        return this.forwardToPlatformEdge(`${apiBase}${apiPath}${url.search}`, req);
+      }
+      return new Response("no active Mac GitHub proxy session", { status: 403 });
+    }
+
+    return new Response("not found", { status: 404 });
+  }
+
+  private collectHeaders(headers: Headers): Record<string, string> {
+    const out: Record<string, string> = {};
+    headers.forEach((v, k) => {
+      const lk = k.toLowerCase();
+      if (lk === "host" || lk === "authorization" || lk === "cookie" || lk === "connection" || lk === "content-length") return;
+      out[lk] = v;
+    });
+    return out;
+  }
+
+  /** Finds the active Mac proxy session matching `repo` (or explicit `sessionId`). */
+  private proxySessionForRepo(repo: string | null, preferredSessionId?: string): string | undefined {
+    if (preferredSessionId && this.proxySessions.has(preferredSessionId)) return preferredSessionId;
+    if (repo) {
+      const lower = repo.toLowerCase();
+      for (const [sid, ps] of this.proxySessions) {
+        if (ps.repo && ps.repo.toLowerCase() === lower) return sid;
+      }
+      return undefined;
+    }
+    // Fallback when API path is e.g. /user/keys (no repo in path): pick the sole active proxy session so Mac proxy rejects it with 403.
+    if (this.proxySessions.size === 1) return [...this.proxySessions.keys()][0];
+    return undefined;
+  }
+
+  /** Forwards git smart-HTTP or GitHub API straight to PlatformEdge (`GitHubEgress` + `GitHubApiEgress`), zero GitHub tokens on VM. */
+  private async forwardToPlatformEdge(targetUrl: string, req: Request, authHeader?: string): Promise<Response> {
+    const headers = new Headers();
+    req.headers.forEach((v, k) => {
+      const lk = k.toLowerCase();
+      if (lk === "host" || lk === "authorization" || lk === "cookie" || lk === "connection" || lk === "content-length") return;
+      headers.set(k, v);
+    });
+    if (authHeader) headers.set("authorization", authHeader);
+    try {
+      const body = req.method !== "GET" && req.method !== "HEAD" ? await req.arrayBuffer() : undefined;
+      const res = await fetch(targetUrl, { method: req.method, headers, body, redirect: "manual" });
+      if (res.status >= 300 && res.status < 400) {
+        return new Response("upstream redirect blocked", { status: 403 });
+      }
+      const resBody = await res.arrayBuffer();
+      // A 401 with auth.unauthenticated means this pre-existing VM lacks a PlatformEdge TLS rule
+      // (upstream GitHub 401s are mapped to 403 by GitHubEgress/GitHubApiEgress); disable edge so
+      // subsequent operations fall back cleanly to per-request App tokens.
+      if (res.status === 401 && new TextDecoder().decode(resBody).includes("auth.unauthenticated")) {
+        this.edgeDisabled = true;
+        this.syncProxyWiring();
+      }
+      const outHeaders = new Headers();
+      res.headers.forEach((v, k) => {
+        if (!STRIP_EDGE_RES_HEADERS.has(k.toLowerCase())) outHeaders.set(k, v);
+      });
+      return new Response(resBody, { status: res.status, headers: outHeaders });
+    } catch (e) {
+      return new Response(`PlatformEdge GitHub proxy error: ${(e as Error).message}`, { status: 502 });
+    }
+  }
+
+  /** Relays a `proxy.request` to the control plane -> Mac bridge and returns the HTTP Response. */
+  private async relayViaControlPlane(body: GithubProxyRequest): Promise<Response> {
+    const api = this.api;
+    if (!api) return new Response("machine agent not ready", { status: 503 });
+    const id = body.id;
+    let res: GithubProxyResponse;
+    try {
+      res = await new Promise<GithubProxyResponse>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          this.pendingProxy.delete(id);
+          reject(new Error("GitHub proxy request timed out"));
+        }, PROXY_TIMEOUT_MS);
+        this.pendingProxy.set(id, { resolve, reject, timer });
+        api.send({ op: "ext", ns: GITHUB_NS, type: "proxy.request", id, body });
+      });
+    } catch (e) {
+      return new Response((e as Error).message, { status: 504 });
+    }
+    const headers = new Headers();
+    for (const [k, v] of Object.entries(res.headers ?? {})) {
+      if (!STRIP_EDGE_RES_HEADERS.has(k.toLowerCase())) headers.set(k, v);
+    }
+    if (res.error && !res.bodyBase64) {
+      headers.set("content-type", "text/plain; charset=utf-8");
+      return new Response(res.error, { status: res.status, headers });
+    }
+    const payload = res.bodyBase64 ? Buffer.from(res.bodyBase64, "base64") : null;
+    return new Response(payload, { status: res.status, headers });
+  }
+
+  /** One request from the helper or the gh wrapper. NEVER pulls or returns raw GitHub tokens. */
   private async local(f: URLSearchParams): Promise<string> {
     const op = f.get("op");
     const input = f.get("input") ?? "";
     const sessionId = this.sessionFor(f.get("session") ?? "", f.get("cwd") ?? "");
-    if (op === "token") return (await this.credential(parseRepoPath(input), sessionId)).token;
-    if (op === "hosts-get" || op === "hosts-erase") return op === "hosts-get" ? this.hostCredential(input) : "";
-    // git's credential protocol: key=value lines.
-    const attrs = new Map(
-      input
-        .split("\n")
-        .map((l) => l.split(/=(.*)/s) as [string, string | undefined])
-        .filter(([k, v]) => k && v !== undefined)
-        .map(([k, v]) => [k, v!] as const),
-    );
-    const gh = githubOrigin();
-    let path = attrs.get("path");
-    // The machine's own git proxy in front of GitHub asks for the same repo under its own URL.
-    let proxied = false;
-    if (attrs.get("protocol") !== gh.protocol || attrs.get("host")?.toLowerCase() !== gh.host) {
-      const via = proxies.find((x) => x.protocol === attrs.get("protocol") && x.host === attrs.get("host")?.toLowerCase() && (path ?? "").startsWith(x.prefix));
-      if (!via) return "";
-      path = path!.slice(via.prefix.length);
-      proxied = true;
-    }
-    const repo = parseRepoPath(path);
-    if (op === "erase") {
-      // git says the credential was refused: never hand that one out again.
-      this.cache.delete(`${sessionId ?? ""}|${repo ?? ""}`);
+    if (op === "token") {
+      const repo = parseRepoPath(input);
+      // Mac reverse proxy mode for this session: route gh through the zero-token loopback proxy.
+      if (sessionId && this.proxySessions.has(sessionId)) {
+        const ps = this.proxySessions.get(sessionId)!;
+        if (!repo || !ps.repo || ps.repo.toLowerCase() === repo.toLowerCase()) {
+          return `proxy=${this.ensureLoopbackProxy()}`;
+        }
+      }
+      // Transparent network-boundary egress: gh talks natively to https://api.github.com with
+      // the non-secret sentinel token; Freestyle Outbound TLS injects real auth at the boundary.
+      if (this.transparentEgressEnabled()) {
+        return "transparent=1";
+      }
+      // PlatformEdge loopback mode: route gh straight through the zero-token loopback proxy.
+      if (this.activeEdge()) {
+        return `proxy=${this.ensureLoopbackProxy()}`;
+      }
       return "";
     }
-    if (op !== "get") return "";
-    let c: GithubTokenResult;
-    try {
-      c = await this.credential(repo, sessionId);
-    } catch (e) {
-      // Nothing from the control plane (git ran outside the chat's folder, or no App covers the repo): the account
-      // gh already has on this machine. Through the proxy, else nothing: its own helper serves a public repo.
-      const mine = this.current().filter((a) => a.host === gh.host);
-      const a = mine.find((x) => x.active) ?? mine[0];
-      if (a) return `username=${GITHUB_TOKEN_USER}\npassword=${a.token}\n`;
-      if (proxied) return "";
-      throw e;
-    }
-    const expiry = c.expiresAt ? `password_expiry_utc=${Math.floor(c.expiresAt / 1000)}\n` : "";
-    return `username=${GITHUB_TOKEN_USER}\npassword=${c.token}\n${expiry}`;
+    // NEVER pull raw GitHub tokens into the VM for git credential get/erase or multi-host GHE.
+    return "";
   }
 
   /** The session a git or gh run belongs to: named by its env, else the session whose folder holds its cwd. */
@@ -495,119 +827,53 @@ class GithubExt implements MachineExt {
     return best?.id;
   }
 
-  /** git's question for a host other than github.com: the synced account gh has for it. */
-  private hostCredential(input: string): string {
-    const host = /^host=(.*)$/m.exec(input)?.[1]?.toLowerCase();
-    if (/^protocol=(.*)$/m.exec(input)?.[1] !== "https" || !host || host === githubOrigin().host) return "";
-    const list = this.current().filter((a) => a.host === host);
-    const a = list.find((x) => x.active) ?? list[0];
-    return a ? `username=${a.user}\npassword=${a.token}\n` : "";
-  }
-
-  /** The accounts gh has: the session synced last. */
-  private current(): GithubAccount[] {
-    let best: { accounts: GithubAccount[]; at: number } | undefined;
-    for (const v of this.accounts.values()) if (!best || v.at >= best.at) best = v;
-    return best?.accounts ?? [];
-  }
-
-  /** Write (or delete) the machine user's gh hosts.yml to match `current()`. Never touches a gh folder this process did not write. */
-  private writeGh() {
-    const dir = (this.paths ?? githubPaths(this.api!.home)).ghConfigDir;
-    const hosts = join(dir, "hosts.yml");
-    const mark = join(dir, SYNCED_MARK);
-    const ours = existsSync(mark) || !existsSync(hosts);
-    const list = this.current();
-    try {
-      if (!ours) {
-        if (list.length) process.stderr.write("[machine] github: a gh login of this machine is kept; the synced accounts are not written\n");
-        return;
-      }
-      if (!list.length) {
-        rmSync(hosts, { force: true });
-        rmSync(mark, { force: true });
-        return;
-      }
-      mkdirSync(dir, { recursive: true, mode: 0o700 });
-      chmodSync(dir, 0o700);
-      // gh migrates a config without a version; ours is already the multi-account format.
-      if (!existsSync(join(dir, "config.yml"))) writeFileSync(join(dir, "config.yml"), 'version: "1"\n', { mode: 0o600 });
-      writeFileSync(mark, "the hosts.yml beside this file is the person's gh accounts, synced by cloud-ts\n", { mode: 0o600 });
-      const tmp = `${hosts}.${process.pid}.tmp`;
-      writeFileSync(tmp, hostsYaml(list), { mode: 0o600 });
-      renameSync(tmp, hosts);
-    } catch (e) {
-      process.stderr.write(`[machine] github: gh accounts: ${(e as Error).message}\n`);
-    }
-  }
-
-  private fresh(c: Cached): boolean {
-    return c.cred.expiresAt ? c.cred.expiresAt - Date.now() > REFRESH_BEFORE_MS : Date.now() - c.at < LOGIN_CACHE_MS;
-  }
-
-  credential(repo: string | null, sessionId: string | undefined): Promise<GithubTokenResult> {
-    const key = `${sessionId ?? ""}|${repo ?? ""}`;
-    const have = this.cache.get(key);
-    if (have && this.fresh(have)) return Promise.resolve(have.cred);
-    let p = this.inflight.get(key);
-    if (!p) {
-      p = this.ask({ repo: repo ?? undefined, sessionId })
-        .then((cred) => {
-          this.cache.set(key, { cred, at: Date.now() });
-          return cred;
-        })
-        .finally(() => this.inflight.delete(key));
-      this.inflight.set(key, p);
-    }
-    return p;
-  }
-
-  private ask(body: GithubTokenRequest): Promise<GithubTokenResult> {
-    const api = this.api;
-    if (!api) return Promise.reject(new Error("the machine agent is not ready"));
-    const id = newId("ghq");
-    return new Promise<GithubTokenResult>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error("the control plane did not answer"));
-      }, ASK_TIMEOUT_MS);
-      this.pending.set(id, { resolve, reject, timer });
-      api.send({ op: "ext", ns: GITHUB_NS, type: "token", id, body });
-    });
-  }
-
   handle(msg: Parameters<MachineExt["handle"]>[0], api: MachineApi) {
     switch (msg.type) {
-      case "token.result": {
-        const w = msg.id ? this.pending.get(msg.id) : undefined;
+      case "proxy.response": {
+        const b = (msg.body ?? {}) as Partial<GithubProxyResponse>;
+        const id = (typeof b.id === "string" && b.id) || msg.id;
+        const w = id ? this.pendingProxy.get(id) : undefined;
         if (!w) return;
-        this.pending.delete(msg.id!);
+        this.pendingProxy.delete(id!);
         clearTimeout(w.timer);
-        const b = (msg.body ?? {}) as Partial<GithubTokenResult & GithubTokenError>;
-        if (typeof b.token === "string") w.resolve(b as GithubTokenResult);
-        else w.reject(new TokenRefused(b.error ?? "no token", b.code, b.detail));
+        w.resolve({
+          id: id!,
+          status: typeof b.status === "number" ? b.status : 502,
+          headers: b.headers && typeof b.headers === "object" ? b.headers : {},
+          ...(typeof b.bodyBase64 === "string" ? { bodyBase64: b.bodyBase64 } : {}),
+          ...(typeof b.error === "string" ? { error: b.error } : {}),
+        });
+        return;
+      }
+      case "proxy.session": {
+        const b = (msg.body ?? {}) as Partial<GithubProxySession>;
+        if (typeof b.sessionId === "string" && b.sessionId) {
+          if (b.enabled) {
+            this.proxySessions.set(b.sessionId, {
+              repo: parseRepoPath(b.repo),
+              user: typeof b.user === "string" ? b.user : "",
+              host: typeof b.host === "string" && b.host ? b.host : "github.com",
+            });
+          } else {
+            this.proxySessions.delete(b.sessionId);
+          }
+          this.syncProxyWiring();
+        }
+        if (msg.id) api.reply(msg, { proxyUrl: activeLoopbackProxyOrigin });
         return;
       }
       case "forget": {
         const b = (msg.body ?? {}) as GithubForget;
-        for (const k of [...this.cache.keys()]) {
-          const [s, r] = k.split("|");
-          if ((b.sessionId === undefined || s === b.sessionId) && (b.repo === undefined || r === b.repo)) this.cache.delete(k);
-        }
         if (b.sessionId !== undefined && !b.keepAccounts && b.repo === undefined) {
-          this.accounts.delete(b.sessionId);
-          this.writeGh();
+          this.proxySessions.delete(b.sessionId);
+          this.syncProxyWiring();
+          this.cleanLegacySyncedGh();
         }
         return;
       }
       case "accounts": {
-        const b = (msg.body ?? {}) as Partial<GithubAccountsSync>;
-        if (typeof b.sessionId !== "string" || !Array.isArray(b.accounts)) return;
-        const ok = b.accounts.filter(
-          (a) => /^[A-Za-z0-9.-]+(:\d+)?$/.test(a.host) && /^[\w.-]+$/.test(a.user) && typeof a.token === "string" && a.token && !/\s/.test(a.token),
-        );
-        this.accounts.set(b.sessionId, { accounts: ok, at: Date.now() });
-        this.writeGh();
+        // Never write raw personal tokens to ~/.config/gh/hosts.yml on the VM.
+        this.cleanLegacySyncedGh();
         wireGitProxies(api.home);
         return;
       }
@@ -616,17 +882,29 @@ class GithubExt implements MachineExt {
         return;
       }
       case "seal": {
-        // A snapshot is next: no token of the person stays on disk or in this process.
-        this.accounts.clear();
-        this.cache.clear();
-        this.writeGh();
+        // Before a snapshot: clear proxy state and ensure zero tokens on disk.
+        this.proxySessions.clear();
+        this.syncProxyWiring();
+        this.cleanLegacySyncedGh();
         return api.reply(msg, {});
       }
       case "status": {
         const p = this.paths ?? githubPaths(api.home);
         wireGitProxies(api.home);
-        const accounts: GithubAccountInfo[] = this.current().map(({ host, user, active }) => ({ host, user, active }));
-        const body: GithubMachineStatus = { installed: !!this.server, binDir: p.binDir, sock: p.sock, cached: this.cache.size, ghConfigDir: p.ghConfigDir, accounts };
+        const accounts: GithubAccountInfo[] = [...this.proxySessions.values()].map((ps) => ({
+          host: ps.host,
+          user: ps.user,
+          active: true,
+        }));
+        const body: GithubMachineStatus = {
+          installed: !!this.server,
+          binDir: p.binDir,
+          sock: p.sock,
+          cached: 0,
+          ghConfigDir: p.ghConfigDir,
+          accounts,
+          proxyUrl: activeLoopbackProxyOrigin,
+        };
         return api.reply(msg, body);
       }
       default:
@@ -637,9 +915,14 @@ class GithubExt implements MachineExt {
   shutdown() {
     if (this.rewire) clearInterval(this.rewire);
     void this.server?.stop(true);
+    void this.proxyServer?.stop(true);
+    activeLoopbackProxyOrigin = null;
+    activeLoopbackProxyRepos = null;
     if (this.paths) rmSync(this.paths.sock, { force: true });
-    for (const w of this.pending.values()) clearTimeout(w.timer);
+    for (const w of this.pendingProxy.values()) clearTimeout(w.timer);
   }
 }
 
-export const github: MachineExt = new GithubExt();
+const githubExt = new GithubExt();
+export const github: MachineExt = githubExt;
+export const syncGithubEnv = () => githubExt.syncEnv();

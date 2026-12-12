@@ -82,9 +82,9 @@ extension BrowserHostProvider {
                 frame = .result(id: id, result: nil, error: error.json)
             }
             guard let self, let link, self.connection === link else { return }
-            // A tab the call opened or closed reaches the host before the
-            // reply, so the session's next tabs.list sees it.
-            if method == "tabs.open" || method == "tabs.close" { self.observeTabs() }
+            // A tab the call opened or closed reached the host before the reply, so the session's next tabs.list sees
+            // it: the app answers once its list holds the tab (or no longer does), and the followed source reports
+            // that list change to the provider in the same turn (`applyTabs`).
             self.send(frame)
         }
     }
@@ -100,16 +100,14 @@ extension BrowserHostProvider {
         let link = connection
         Task { [weak self] in
             let frame: ProviderFrame
-            var opened = false
             do throws(DriverError) {
                 let targetID = try await opener.openProviderTab(engine: .cef, url: url, place: place)
                 frame = .result(id: id, result: .object(["targetId": .string(targetID)]), error: nil)
-                opened = true
             } catch {
                 frame = .result(id: id, result: nil, error: error.json)
             }
             guard let self, let link, self.connection === link else { return }
-            if opened { self.observeTabs() }
+            // The opener answers once the app's list holds the tab, which the source reported first (`applyTabs`).
             self.send(frame)
         }
     }
@@ -124,16 +122,14 @@ extension BrowserHostProvider {
         let link = connection
         Task { [weak self] in
             let frame: ProviderFrame
-            var opened = false
             do throws(DriverError) {
                 let targetID = try await opener.openIncognitoProviderTab(engine: engine, session: session)
                 frame = .result(id: id, result: .object(["targetId": .string(targetID), "incognito": .bool(true)]), error: nil)
-                opened = true
             } catch {
                 frame = .result(id: id, result: nil, error: error.json)
             }
             guard let self, let link, self.connection === link else { return }
-            if opened { self.observeTabs() }
+            // The opener answers once the app's list holds the tab, which the source reported first (`applyTabs`).
             self.send(frame)
         }
     }

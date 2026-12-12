@@ -157,7 +157,6 @@
       "owner": "frozen classic owner",
       "migration": "Retain unchanged: frozen-path contract.",
       "files": [
-        "classic-frozen-guard.yml"
       ],
       "status": "proposed; semantics and caller migration not yet proven"
     },
@@ -177,7 +176,6 @@
         "fleet-compile-check.yml",
         "fleet-rd-host-macos.yml",
         "fleet-test-compile.yml",
-        "ios-base-bisect.yml",
         "ios-e2e.yml",
         "ios-launch-tti-hosted.yml",
         "ios-link-ffi-cache-seed.yml",
@@ -215,7 +213,6 @@
         "cloud-journey-teammate.yml",
         "cloud-machine-channel-journey.yml",
         "cloud-machine-count-probe.yml",
-        "cloud-rd-link-readback.yml",
         "cloud-resume-matrix.yml",
         "cloud-staging-test-sweep.yml",
         "cloud-surge-proof.yml",
@@ -245,7 +242,6 @@
       "migration": "One manual performance selector, one gallery selector; retain performance scheduler, docs fallback and distinct protected/runtime report contracts. Combine report entrypoints only with event/job equivalence proof.",
       "files": [
         "chat-open-perf-report.yml",
-        "cmux-codecs-windows-bench.yml",
         "cmux-next-frame-pacing.yml",
         "cmux-next-perf-bench.yml",
         "cmux-next-perf-budgets.yml",
@@ -289,7 +285,6 @@
         "cmux-next-crash-class.yml",
         "cmux-next-fast-gates.yml",
         "cmux-next-guards.yml",
-        "cmux-next-notices.yml",
         "cmux-next-payload-advisories.yml",
         "cmux-next-quality-report.yml",
         "cmux-next-react-doctor.yml",
@@ -299,7 +294,6 @@
         "head-fail-fast.yml",
         "language-boundaries.yml",
         "merge-freeze.yml",
-        "merge-group-policy-checks.yml",
         "pr-body-checks.yml",
         "pr-checks.yml",
         "pr-pipeline.yml",
@@ -327,7 +321,6 @@
         "cmux-next-base-tier-kick.yml",
         "cmux-next-batch.yml",
         "cmux-next-compile-preflight.yml",
-        "cmux-next-daemon-macos-shadow.yml",
         "cmux-next-fast-tier-batch.yml",
         "cmux-next-fast-tier-seed.yml",
         "cmux-next-head-compile.yml",
@@ -408,7 +401,6 @@
         "cmux-vnc.yml",
         "device-hub.yml",
         "gateway-e2e.yml",
-        "internal-token-staging.yml",
         "iroh-v2.yml",
         "mux.yml",
         "presence.yml",
@@ -425,13 +417,10 @@
       "migration": "Separate Linux/service journey, native/UI journey and evaluation dispatchers. Preserve suite identities, per-suite routing, runner labels, artifacts and concurrency. Nightly consumers require compatibility names until migrated; budget is conditional on that audit.",
       "files": [
         "acpmux-sim-sweep.yml",
-        "auto-journey.yml",
         "cas-replay.yml",
         "chief-evals.yml",
-        "classic-migration-staging.yml",
         "cmux-cas-replay.yml",
         "cmux-duress.yml",
-        "cmux-mobile-link-stats.yml",
         "cmux-next-degenerate-lab.yml",
         "cmux-next-ios-keyboard-motion.yml",
         "cmux-next-iphone-clips.yml",
@@ -454,7 +443,6 @@
         "screen-stream-eval.yml",
         "self-edit-sweep.yml",
         "session-move-tests.yml",
-        "test-feed-reply-providers.yml",
         "vault-edge-e2e.yml",
         "zero-to-going.yml"
       ],
@@ -573,12 +561,6 @@
     {
       "path": ".github/workflows/auth-refresh-tests.yml",
       "area": "app-platform",
-      "disposition": "consolidate-or-retire-after-proof",
-      "telemetry_30d": "not established by this plan"
-    },
-    {
-      "path": ".github/workflows/auto-journey.yml",
-      "area": "journeys-reliability",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
     },
@@ -739,13 +721,11 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/classic-frozen-guard.yml",
       "area": "classic-frozen",
       "disposition": "retain",
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/classic-migration-staging.yml",
       "area": "journeys-reliability",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
@@ -853,7 +833,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/cloud-rd-link-readback.yml",
       "area": "cloud-backend",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
@@ -979,7 +958,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/cmux-codecs-windows-bench.yml",
       "area": "performance-gallery-docs",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
@@ -1009,7 +987,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/cmux-mobile-link-stats.yml",
       "area": "journeys-reliability",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
@@ -1075,7 +1052,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/cmux-next-daemon-macos-shadow.yml",
       "area": "next-build-batch",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
@@ -1195,7 +1171,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/cmux-next-notices.yml",
       "area": "pr-routing-guards",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
@@ -1681,7 +1656,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/internal-token-staging.yml",
       "area": "service-validation",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
@@ -1711,7 +1685,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/ios-base-bisect.yml",
       "area": "app-platform",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
@@ -1867,7 +1840,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/merge-group-policy-checks.yml",
       "area": "pr-routing-guards",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"
@@ -2335,7 +2307,6 @@
       "telemetry_30d": "not established by this plan"
     },
     {
-      "path": ".github/workflows/test-feed-reply-providers.yml",
       "area": "journeys-reliability",
       "disposition": "consolidate-or-retire-after-proof",
       "telemetry_30d": "not established by this plan"

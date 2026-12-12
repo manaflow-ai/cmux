@@ -325,7 +325,7 @@ struct MacScreenActionRoutingTests {
         #expect(services.pages.tabIDs(in: pane.paneKey).count == before.count + 1)
     }
 
-    /// cmd+shift+s, File > Screen Sharing, the + chevron and the palette run `macScreen.open` as a person: with Home as
+    /// cmd+shift+s and the palette (its only rows since 2026-12-07) run `macScreen.open` as a person: with Home as
     /// the window's top page the tab opened under Home, selected but never drawn (feature-flows walk 11-27 04:04Z read
     /// Home's transcript and composer, no macScreen.home). The open now leaves the top page, as the sidebar's does.
     @Test func aPersonsOpenLeavesHomeSoTheTabShows() throws {

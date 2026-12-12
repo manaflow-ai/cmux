@@ -229,7 +229,8 @@ export const repos: Feature = {
     }
     note(ctx, thread.id, noteId, `${res.reused ? "Use" : "Clone"} ${label}`, "done", `${res.dir} at ${res.head.slice(0, 12)}`);
     ctx.control.updateThread(thread.id, { repo: threadRepo(repo, res) });
-    return { cwd: res.cwd, env: r.gitToken ? { GIT_TOKEN: r.gitToken } : undefined };
+    // NEVER inject raw gitToken into long-lived agent session env; ensureOnMachine already used it transiently for the clone.
+    return { cwd: res.cwd };
   },
 
   routes(ctx) {
@@ -258,7 +259,7 @@ export const repos: Feature = {
           await ctx.requestMachine<RepoDetachResult>(machineId, REPO_NS, "detach", { sessionId: t.sessionId });
           let env: Record<string, string> = {};
           for (const h of sessionEnvHooks) env = { ...env, ...h(t, ctx) };
-          if (b.gitToken) env.GIT_TOKEN = b.gitToken;
+          // NEVER inject raw gitToken into long-lived agent session env; ensureOnMachine already used it transiently for checkout.
           const thread = control.updateThread(t.id, { cwd: checkout.cwd, repo: threadRepo(repo, checkout) });
           note(ctx, t.id, `cd-${newId("n")}`, `cd ${repo.owner ? `${repo.owner}/` : ""}${repo.name}`, "done", `${checkout.dir} at ${checkout.head.slice(0, 12)}`);
           if (b.prompt) control.append(t.id, { t: "user", text: b.prompt });

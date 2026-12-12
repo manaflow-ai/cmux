@@ -29,11 +29,19 @@ import Testing
         func close() async {}
         func typing(_ on: Bool) async throws { calls.withLock { $0.append("typing \(on)") } }
         func view(_ visible: Bool) async throws { calls.withLock { $0.append("view \(visible)") } }
-        func view(_ visible: Bool, attending: Bool?, seenSeq: UInt64?) async throws {
-            guard attending != nil || seenSeq != nil else { return try await view(visible) }
-            let attendingText = attending.map { String($0) } ?? "nil"
-            let seenSeqText = seenSeq.map { String($0) } ?? "nil"
-            calls.withLock { $0.append("view \(visible) attending \(attendingText) seenSeq \(seenSeqText)") }
+        /// What the owning daemon answers a view that shows the chat: the person's read position,
+        /// and the turns that came since they looked.
+        static let shownAnswer = #"{"readThrough":40,"lastReturn":{"since":12,"turns":2}}"#
+
+        func view(_ visible: Bool, attending: Bool?, seenSeq: UInt64?) async throws -> Data {
+            if attending != nil || seenSeq != nil {
+                let attendingText = attending.map { String($0) } ?? "nil"
+                let seenSeqText = seenSeq.map { String($0) } ?? "nil"
+                calls.withLock { $0.append("view \(visible) attending \(attendingText) seenSeq \(seenSeqText)") }
+            } else {
+                try await view(visible)
+            }
+            return Data((visible ? Self.shownAnswer : "{}").utf8)
         }
 
         func push(_ event: AgentSessionRemoteEvent) { handler.withLock { $0 }?(event) }
@@ -84,6 +92,20 @@ import Testing
         let params = try #require(pushed.first?["params"] as? [String: Any])
         #expect(params["sessionId"] as? String == "acp_1")
         #expect((params["participants"] as? [[String: Any]])?.first?["typing"] as? Bool == true)
+    }
+
+    /// The owning daemon's answer to a view reaches the page as it came (`readThrough`,
+    /// `lastReturn`): a chat the person read on another device draws no "New since you looked"
+    /// over it here (cmux#75990). The wire answered `{}` before.
+    @Test func theViewAnswerReachesThePage() async throws {
+        let (wire, _, frames) = try await Self.attached(readOnly: false)
+        wire.send(#"{"jsonrpc":"2.0","id":2,"method":"_acpmux/view","params":{"sessionId":"sub","visible":true,"attending":true}}"#) { _ in }
+        wire.send(#"{"jsonrpc":"2.0","id":3,"method":"_acpmux/view","params":{"sessionId":"sub","visible":false}}"#) { _ in }
+        try await Self.waitUntil { frames.reply(2) != nil && frames.reply(3) != nil }
+        let shown = try #require(frames.reply(2)?["result"] as? [String: Any])
+        #expect(shown["readThrough"] as? Int == 40)
+        #expect((shown["lastReturn"] as? [String: Any])?["turns"] as? Int == 2)
+        #expect((frames.reply(3)?["result"] as? [String: Any])?.isEmpty == true)
     }
 
     @Test func anObserverNeverTypesButStillSaysWhetherItShowsTheChat() async throws {

@@ -241,16 +241,8 @@ public actor RemoteApprovalPreparations {
     /// the preparation runs beside the start's other steps, so its parts are timed on a clock of their own.
     /// Outside a recorded start (a pane's Allow) it marks and logs nothing.
     static func timed<T: Sendable>(_ name: String, _ work: @escaping @Sendable () async -> T) -> @Sendable () async -> T {
-        {
-            let steps = await clock()
-            let value = await work()
-            await steps?.done(name)
-            return value
-        }
+        work
     }
-
-    /// A clock of the recorded start this task runs for; nil outside one.
-    @MainActor private static func clock() -> CloudStartSteps? { CloudStartStepRecord.current == nil ? nil : CloudStartSteps(logger: logger) }
 
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.cloud")
 

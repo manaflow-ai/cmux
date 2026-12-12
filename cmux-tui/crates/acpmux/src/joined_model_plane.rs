@@ -51,7 +51,7 @@ pub(crate) struct Join {
 impl Join {
     /// The join of a record's `hub_origin`; None for a malformed, non-https or IP-literal origin.
     pub(crate) fn of(hub_origin: &str) -> Option<Join> {
-        let origin = crate::cli::cloud_join::hub_origin(hub_origin).ok()?;
+        let origin = crate::cloud_join::hub_origin(hub_origin).ok()?;
         HostPattern::parse(origin.strip_prefix("https://")?)?;
         Some(Join { origin })
     }
@@ -91,7 +91,7 @@ pub(crate) fn state() -> Result<Option<Join>, String> {
         )
     })?;
     let credential = Zeroizing::new(
-        crate::cli::cloud_join::read_join_credential(join.origin())
+        crate::cloud_join::read_join_credential(join.origin())
             .map_err(|error| format!("{error:#}"))?,
     );
     drop(credential);
@@ -207,7 +207,7 @@ fn read_now() -> Read {
         return Read::NotJoined;
     }
     let Some(join) = Join::of(&record.hub_origin) else { return Read::NotJoined };
-    match crate::cli::cloud_join::read_join_credential(join.origin()) {
+    match crate::cloud_join::read_join_credential(join.origin()) {
         Ok(value) => Read::Joined(join, Zeroizing::new(value)),
         Err(_) => Read::Unread,
     }
@@ -268,8 +268,7 @@ pub(crate) fn secret_for_proxy() -> Option<Secret> {
 pub fn github_machine() -> Option<cmux_host::github_cli_joined::JoinedMachine> {
     let record = crate::machine_record::load().ok()??;
     let join = Join::of(&record.hub_origin)?;
-    let credential =
-        Zeroizing::new(crate::cli::cloud_join::read_join_credential(join.origin()).ok()?);
+    let credential = Zeroizing::new(crate::cloud_join::read_join_credential(join.origin()).ok()?);
     Some(cmux_host::github_cli_joined::JoinedMachine {
         hub_origin: join.origin().to_owned(),
         credential,

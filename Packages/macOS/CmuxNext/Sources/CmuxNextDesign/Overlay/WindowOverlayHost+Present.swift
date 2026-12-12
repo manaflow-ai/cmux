@@ -288,10 +288,15 @@ extension WindowOverlayHost {
             origin = NSPoint(x: area.midX - size.width / 2, y: area.minY + 24)
         case (.dragGhost, let anchor?), (.attached, let anchor?):
             origin = anchor.origin
-        case (.tooltip, let anchor?), (.popover, let anchor?), (.menu, let anchor?):
+        case (.tooltip, let anchor?):
             // Below the anchor; above it when there is no room below.
             let below = anchor.minY - 4 - size.height
             origin = NSPoint(x: anchor.minX, y: below >= bounds.minY + inset ? below : anchor.maxY + 4)
+        case (.popover, let anchor?), (.menu, let anchor?):
+            // Below the anchor; above it when there is no room below.
+            let gap = PopupPlacement.defaultGap
+            let below = anchor.minY - gap - size.height
+            origin = NSPoint(x: anchor.minX, y: below >= bounds.minY + inset ? below : anchor.maxY + gap)
         }
         origin.x = min(max(origin.x, bounds.minX + inset), max(bounds.minX + inset, bounds.maxX - size.width - inset))
         origin.y = min(max(origin.y, bounds.minY + inset), max(bounds.minY + inset, bounds.maxY - size.height - inset))

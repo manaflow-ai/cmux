@@ -14,7 +14,16 @@ import Testing
                                                  centered: true, screen: Self.screen)
         #expect(side == .below)
         #expect(frame.midX == pill.midX, "card \(frame) is not centered on the pill \(pill)")
-        #expect(frame.maxY <= pill.minY)
+        #expect(frame.maxY == pill.minY - PopupPlacement.defaultGap)
+        #expect(PopupPlacement.defaultGap == 1)
+    }
+
+    @Test func anAbovePopupKeepsTheDefaultVerticalGap() {
+        let pill = CGRect(x: 680, y: 100, width: 80, height: 24)
+        let (frame, side) = PopupPlacement.frame(anchor: pill, size: CGSize(width: 320, height: 400), preferred: .above,
+                                                 screen: Self.screen)
+        #expect(side == .above)
+        #expect(frame.minY == pill.maxY + PopupPlacement.defaultGap)
     }
 
     @Test func aLeadingPopupStillStartsAtItsAnchorsLeadingEdge() {

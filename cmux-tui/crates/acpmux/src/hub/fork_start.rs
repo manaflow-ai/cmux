@@ -39,6 +39,20 @@ impl Session {
         self.edit_fork_start(|start| start.resume_from = None);
     }
 
+    /// Marks the session so its next prompt carries the chat's transcript, also in its meta so
+    /// a daemon restart before that prompt does not drop the rehydrate.
+    pub(super) fn mark_rehydrate(&self) {
+        self.rehydrate.store(true, Ordering::SeqCst);
+        let mut meta = self.meta.lock().unwrap_or_else(|e| e.into_inner());
+        match meta.fork_start.as_mut() {
+            Some(start) => start.rehydrate = true,
+            None => {
+                meta.fork_start =
+                    Some(ForkStart { made: true, resume_from: None, rehydrate: true, note: None });
+            }
+        }
+    }
+
     /// Whether the next prompt carries the chat's transcript; taken once, also from the meta.
     pub(super) fn take_rehydrate(&self) -> bool {
         let taken = self.rehydrate.swap(false, Ordering::SeqCst);
@@ -59,6 +73,17 @@ impl Session {
                 meta.fork_start = None;
             }
         }
+    }
+}
+
+impl Hub {
+    /// Takes a pending rehydrate flag and persists its cleared meta state on disk.
+    pub(super) fn take_rehydrate_and_save(&self, session: &Session) -> bool {
+        let taken = session.take_rehydrate();
+        if taken {
+            self.save_meta(session);
+        }
+        taken
     }
 }
 

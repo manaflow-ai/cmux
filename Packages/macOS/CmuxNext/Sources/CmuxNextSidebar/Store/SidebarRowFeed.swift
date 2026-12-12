@@ -356,7 +356,9 @@ public final class SidebarRowFeed {
             SidebarPerfCounters.add(.rowMaps)
             picked.append((id, entry))
         }
-        let rows = Make.rows(picked.map(\.entry.make)) { index, body in
+        // One pool for the turn's maps: a fill maps every row of the list (thousands), each autoreleasing Foundation objects
+        // (about 4.8 KB a row); outside a frame's pool (the structural pass's own turn) they stayed until the run loop waited.
+        let rows = autoreleasepool { Make.rows(picked.map(\.entry.make)) { index, body in
             let (id, entry) = picked[index]
             let generation = entry.generation
             let cancel = entry.cancel
@@ -366,7 +368,7 @@ public final class SidebarRowFeed {
             } onChange: { [weak self] in
                 MainDelivery().run { self?.markDirty(id, generation: generation) }
             }
-        }
+        } }
         return zip(picked, rows).compactMap { pick, row in
             pick.entry.unmapped = row == nil
             return row.map { (pick.entry, $0) }

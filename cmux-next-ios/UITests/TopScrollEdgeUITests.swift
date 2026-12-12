@@ -11,8 +11,11 @@ import XCTest
 ///   dark, not the Mac theme's chat color: launched with a grey Mac theme, the pixels above the chat
 ///   are checked).
 /// - Local web page: the web view's own edge, as in Safari.
-/// - Streamed page: the page's own top color fills the screen above it, frame by frame (checked: the
-///   pixels above the page match the page's top row in the same screenshot while its color turns).
+/// - Streamed page: one steady color fills the screen above it, the page's own background (Aziz,
+///   2026-12-07: not a color that follows each frame). This synthetic stream sends no `background`, as
+///   a Mac from before it, so the phone reads the page's top once and holds it while the hue turns
+///   (checked: the pixels above the page stay one color while the page's top row changes). The page's
+///   background as the Mac sends it: StreamPageBackgroundUITests.
 /// - Terminal: the native edge; a full-screen app (htop, vim): the terminal's background only.
 /// - The paged strip on the last tab: the New Tab chip peeks in at the trailing edge, its "+" whole
 ///   and not dimmed like a neighbor (Aziz, 2026-12-04; a faint "+" read as a disabled control).
@@ -120,8 +123,8 @@ final class TopScrollEdgeUITests: XCTestCase {
     // MARK: A streamed page
 
     /// The synthetic stream (`-cmux-mobile-browser-events video`): real H.264 through the production
-    /// decoder, its background hue turning every frame. In each screenshot the screen above the page
-    /// has the page's top color.
+    /// decoder, its background hue turning every frame. The screen above the page holds one color
+    /// (read once from the page's top, as for a Mac that sends no `background`) while the hue turns.
     @MainActor
     private func stream(_ a: String) {
         let app = launch(a, ["-cmux-mobile-browser-events", "video"])
@@ -129,23 +132,26 @@ final class TopScrollEdgeUITests: XCTestCase {
         let page = app.descendants(matching: .any)["browser.stream"]
         XCTAssertTrue(page.waitForExistence(timeout: 20), "\(a): the streamed page\n\(app.debugDescription)")
         pause(3)
-        var colors: [String] = []
+        var edges: [Pixels.RGB] = []
+        var tops: [String] = []
         for n in 1...4 {
             let screenshot = app.screenshot()
             let pixels = Pixels(screenshot, points: app.frame.size)
             let edge = pixels.median(y: 4, xs: [0.3, 0.5, 0.7].map { $0 * app.frame.width })
             let top = pixels.pageTop(from: page.frame.minY, xs: stride(from: 0.15, through: 0.85, by: 0.1).map { $0 * app.frame.width })
-            colors.append("edge=\(edge.hex) page=\(top.hex)")
+            edges.append(edge)
+            tops.append(top.hex)
             print("CMUX_TOP_EDGE stream \(a) \(n): edge=\(edge.hex) page=\(top.hex) pageMinY=\(page.frame.minY)")
-            XCTAssertLessThan(edge.distance(to: top), 0.12, "\(a) stream \(n): the screen above the page has the page's top color (edge \(edge.hex), page \(top.hex))")
+            XCTAssertGreaterThan(edge.brightest, 0.06, "\(a) stream \(n): the page's color above it, not black (\(edge.hex))")
+            XCTAssertLessThan(edge.distance(to: edges[0]), 0.04, "\(a) stream \(n): the screen above the page holds one color (\(edges[0].hex)), not \(edge.hex)")
             let shot = XCTAttachment(screenshot: screenshot)
             shot.name = "edge-\(a)-stream-\(n)"
             shot.lifetime = .keepAlways
             add(shot)
             pause(0.7)
         }
-        // The hue turns: the edge followed it (four different colors, not one held color).
-        XCTAssertGreaterThan(Set(colors.map { $0.prefix(12) }).count, 1, "\(a): the edge changed with the page: \(colors)")
+        // The hue turns under it: the held color is not a still page.
+        XCTAssertGreaterThan(Set(tops.map { $0.prefix(6) }).count, 1, "\(a): the page's top changed: \(tops)")
     }
 
     // MARK: Chief and a list

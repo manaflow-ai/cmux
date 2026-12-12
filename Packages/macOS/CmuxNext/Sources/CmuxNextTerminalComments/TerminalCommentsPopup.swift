@@ -110,6 +110,7 @@ struct TerminalCommentsPopupView: View {
     let state: TerminalCommentsPopupState
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         let colors = state.colors
         VStack(alignment: .leading, spacing: 10) {
             Text(TerminalCommentStrings.header)
@@ -136,6 +137,7 @@ private struct TerminalCommentThreadRow: View {
     let resolve: () -> Void
 
     var body: some View {
+        let _ = LiveCodeTick.observe()
         VStack(alignment: .leading, spacing: 6) {
             Text(thread.quote)
                 .font(Font(Typography.system(.monospaced, size: Typography.caption.pointSize)))

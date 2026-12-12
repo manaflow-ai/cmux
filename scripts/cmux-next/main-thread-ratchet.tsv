@@ -1,0 +1,193 @@
+# Main-thread ratchet: today's hits of guardrails.py's session-scale rules (main-thread-ratchet.py; rows only go
+# down). Columns: rule, path, line, code. A hit matches a row by rule, path and code; the line is for the reader.
+# Fixed one? `python3 -I scripts/cmux-next/main-thread-ratchet.py update` after committing drops its row. Never add
+# a row by hand: a new hit takes the fix the check prints, or an inline `// <rule>-allow: <why>` a reviewer accepts.
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/SettingsHarnesses+AccountUsage.swift	50	if mine == generation { accountUsage = accountUsage.filter { listed.contains($0.key) } }
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/SettingsModels+ClaudeLogin.swift	116	claudeLogins[.cloud] = nil
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionRegistry+Shortcuts.swift	94	chordOverrides.removeValue(forKey: id)
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionRegistry+Shortcuts.swift	95	alternateShortcuts.removeValue(forKey: id)
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionRegistry+Shortcuts.swift	102	chordOverrides.removeValue(forKey: id)
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionRegistry+Shortcuts.swift	103	alternateShortcuts.removeValue(forKey: id)
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionRegistry+Shortcuts.swift	104	shortcutOverrides.removeValue(forKey: id)
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextActions/ActionRegistry.swift	431	placeholders.remove(id)
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextActions/ShortcutChord.swift	45	shortcutOverrides.removeValue(forKey: id)
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextActions/ShortcutChord.swift	46	alternateShortcuts.removeValue(forKey: id)
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/AgentActivityModel.swift	204	if on { watching.insert(session) } else { watching.remove(session) }
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/DaemonUpdateBoard.swift	41	if event.state != .updating, event.state != .retrying { clicked.remove(event.id) }
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/DaemonUpdateBoard.swift	44	targets[event.id] = nil
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextAgentUpdates/AgentCLIUpdateActions+Recovery.swift	143	settled.insert(key); pendingSince[key] = nil
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Apps/AppsProviderChannel.swift	144	running.removeValue(forKey: id)?.task.cancel()
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Apps/AppsProviderChannel.swift	222	self?.running[call.requestID] = nil
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Bookmarks/BookmarkService.swift	164	trees[profile] = nil
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudService.swift	641	deferredRecordRemovals[machineID] = nil; listedMachineIDs.remove(machineID); if destructionConfirmed { goneSessions.machineGone(machineID) }
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Notifications/NotificationCenterService+Lookup.swift	291	dismissedHighlights = dismissedHighlights.filter { $0.key.machine != key.machine || $0.key.session == key.session }
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Notifications/NotificationCenterService+Lookup.swift	292	dismissedMarks = dismissedMarks.filter { $0.key.machine != key.machine || $0.key.session == key.session }
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Client/AppsClient.swift	181	rejections[intent.app] = nil
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextBridge/AgentCloudStartTitles.swift	78	titles = titles.filter { $0.value.tab != nil }
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextBridge/AgentCloudStartTitles.swift	79	inPlace = inPlace.filter { titles[$0] != nil && $0 != ObjectIdentifier(tab) }
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextBridge/AgentCloudStartTitles.swift	81	cloudSends = cloudSends.filter { $0.value.tab != nil }
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextBridge/AgentCloudStartTitles.swift	98	cloudSends = cloudSends.filter { $0.value.tab != nil }
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/ChromiumHost/ChromiumHostSession.swift	207	pongs.removeValue(forKey: frame.seq)?.resume(returning: frame)
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Core/BrowserLinkTitles.swift	37	titles = titles.filter { now - $0.value.at < Self.lifetime }
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/AgentIncognitoSessions.swift	66	if let old = session.workspace, old != workspace { sessionByWorkspace[old] = nil }
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/AgentIncognitoSessions.swift	91	public func endCreating(_ id: String) { creating.remove(id) }
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/AgentIncognitoSessions.swift	112	guard let session = sessions.removeValue(forKey: id) else { return }
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/AgentIncognitoSessions.swift	113	creating.remove(id)
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/AgentIncognitoSessions.swift	115	sessionByWorkspace[workspace] = nil
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextBrowserHost/BrowserHostProvider+Tabs.swift	160	if leases.removeValue(forKey: targetID) != nil { notifyLease(targetID, nil) }
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/CloudVmHostStore.swift	108	entries[machineID] = nil
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/CloudPlaceFlows.swift	229	settled.remove(session)
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/CloudPlaceFlows.swift	348	views[session] = nil
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudEnvironmentsSettings.swift	120	default: rebuilt.remove(id); return
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/Team/CloudTeamSessionStore.swift	106	sessions = sessions.filter(filter.includes)
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Store/ScreenModel.swift	99	if visible { hiddenDividers.remove(split) } else { hiddenDividers.insert(split) }
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/DesignSettings.swift	537	overrides[key] = nil
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextDevices/DeviceHub.swift	391	tickets[id] = nil
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextDevices/DeviceHub.swift	603	tickets[id] = nil
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextDevices/DeviceHub.swift	655	openedSecrets[id] = nil
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextFloating/Avatars/AvatarUploads.swift	220	guard let self, let upload = uploads.removeValue(forKey: key) else { return }
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeChiefArchive.swift	126	if on { hidden.insert(id) } else { hidden.remove(id) }
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeConversationSession.swift	120	if on { typing.insert(participant) } else { typing.remove(participant) }
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeSidebarSource.swift	298	guard hidden.removeValue(forKey: id) != nil else { return }
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextHomeModel/ChatColors/HomeChatColorStore.swift	32	if colors.isEmpty { chats[conversation] = nil } else { chats[conversation] = colors }
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Model/LayoutModel+AttentionEntry.swift	33	if DesignSettings.shared.attention.flashesOnRead { attentionReadByEntry.insert(pane) } else if holdsAttentionUntilShown { attentionWhileHeld[pane] = nil } // no blink: it goes unseen under the hold
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenDeviceSetup.swift	334	runs[id] = nil
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenDevicesSettings.swift	494	checks[id] = nil
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenDevicesSettings.swift	539	checks[relay.id] = nil
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Model/AgentsStepModel.swift	173	installs[id] = nil
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Model/ImportStepModel.swift	249	if !store { kinds.remove(.passwords) }
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Model/ImportStepModel.swift	319	targets[profile.id] = nil
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddMachine/JoinedMachineStore.swift	175	failed[id] = nil
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/ClosingWorkspaces.swift	42	ids.remove(id)
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextTabs/CloudFrontedChats.swift	155	making.remove(front.workspace)
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextTabs/CloudFrontedChats.swift	168	guard let front = fronts.removeValue(forKey: old) else { return }
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextTabs/CloudFrontedChats.swift	181	if let front = fronts.removeValue(forKey: tab) {
+quiet-write	Packages/macOS/CmuxNext/Sources/CmuxNextWorkspaceRepair/EmptyWorkspaceRepair.swift	453	failures[key] = nil
+observable-generic	Packages/macOS/CmuxNext/Sources/CmuxNextCompat/ObservedMap.swift	23	public final class ObservedMap<Key: Hashable & Sendable, Value: Equatable> {
+observable-generic	Packages/macOS/CmuxNext/Sources/CmuxNextWakeups/WorkTurn.swift	49	public final class WorkLine<Result: Sendable> {
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextAccounts/AccountsPageState+Teams.swift	281	let parser = ISO8601DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/AgentChatsPalettePage.swift	183	let formatter = RelativeDateTimeFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneCapture.swift	127	let formatter = DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AttentionPalettePage.swift	31	let formatter = RelativeDateTimeFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/ScreenshotToChat.swift	80	let formatter = DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Bookmarks/BookmarkControl.swift	95	"created": .string(ISO8601DateFormatter().string(from: node.created)),
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Bookmarks/BookmarkControl.swift	98	if let used = node.lastUsed { object["last_used"] = .string(ISO8601DateFormatter().string(from: used)) }
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/AppControl+Updates.swift	214	"checked_at": .string(ISO8601DateFormatter().string(from: probe.checkedAt)),
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextApp/History/HistoryControl.swift	119	"time": .string(ISO8601DateFormatter().string(from: entry.time)), "title": .string(entry.title),
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextApp/History/HistoryPalettePages.swift	77	var accessory = RelativeDateTimeFormatter().localizedString(for: entry.time, relativeTo: Date())
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextApp/InputVerification/InputInvariantMonitor.swift	205	let formatter = DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextApp/TabSearch/TabSearchControl.swift	56	let formatter = ISO8601DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextApps/NativeRender/AppSceneDateText.swift	45	let formatter = DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextApps/NativeRender/AppSceneDateText.swift	51	let formatter = DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextApps/NativeRender/AppSceneDateText.swift	63	let formatter = DateComponentsFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextApps/NativeRender/AppSceneDateText.swift	73	let formatter = DateComponentsFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Store/Native/AppStoreCommunityWire.swift	126	let plain = ISO8601DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextApps/Store/Native/AppStoreCommunityWire.swift	128	let fractional = ISO8601DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Omnibox/Suggest/OmniboxCalculator.swift	21	let formatter = NumberFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/BrowserCookie+HTTPCookie.swift	40	let formatter = DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/Core/VerificationAutofill/GmailInboxFeed.swift	48	let formatter = ISO8601DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextBrowserCore/PageInfo/Certificate/DERReader.swift	46	let formatter = DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudMachineCapCard.swift	22	let relative = RelativeDateTimeFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/CloudMachineCapCard.swift	44	let wait = DateComponentsFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextControl/Routing/ControlMethod+AuthToken.swift	119	fields["expires_at"] = .string(ISO8601DateFormatter().string(from: expiry))
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextCrashReporting/SystemCrashReport.swift	143	let formatter = DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/CloudConversations/CloudMessageRequest.swift	39	let formatter = ISO8601DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Launch/LegacyChannelSession.swift	86	"adopted_at": ISO8601DateFormatter().string(from: Date())]
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/AgentShareStrings.swift	94	let formatter = DateComponentsFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Toast/CmuxToastNotice.swift	31	var object: [String: Any] = ["event": "toast", "at": ISO8601DateFormatter().string(from: at), "id": id, "kind": kind,
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextDevices/DeviceHubModels.swift	354	let formatter = ISO8601DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextErrorJournal/ErrorJournalReport.swift	32	let time = ISO8601DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextErrorJournal/LogLineParser.swift	57	let formatter = ISO8601DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextFilesUI/FileInfoWindow.swift	79	let bytes = ByteCountFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextGitHubViewer/GitHubChecks.swift	157	let format = ISO8601DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextHome/Conversations/HomeChiefRoster+NewMessage.swift	30	let formatter = RelativeDateTimeFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextHome/Conversations/HomeRowText.swift	10	let formatter = DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeChiefFiles.swift	260	let formatter = DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextImportCards/BrowserImportOfferReadout.swift	38	"not_now_until": state.notNowUntil.map { .string(ISO8601DateFormatter().string(from: $0)) } ?? .null,
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextImportSuggestions/ClassicImportPreviewStrings.swift	74	let formatter = DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenRecording.swift	83	let formatter = DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextPalette/PaletteItem.swift	252	let formatter = RelativeDateTimeFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextPalette/RecoveredDraftPage.swift	30	accessory: RelativeDateTimeFormatter().localizedString(for: draft.savedAt, relativeTo: Date()),
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextPalette/TabSearch/TabSearchPlan.swift	175	let formatter = RelativeDateTimeFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextResources/ResourceFormat.swift	9	let formatter = NumberFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextResources/ResourceFormat.swift	22	let formatter = ByteCountFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/MachineJoinService.swift	32	let full = ISO8601DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/MachineJoinService.swift	34	return full.date(from: text) ?? ISO8601DateFormatter().date(from: text)
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddMachine/MachineAutomation.swift	51	let format = ISO8601DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextServer/Model/PairInvite.swift	80	let full = ISO8601DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextServer/Model/PairInvite.swift	82	return full.date(from: text) ?? ISO8601DateFormatter().date(from: text)
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Schema/SettingDescriptor+Palette.swift	277	let formatter = DateComponentsFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/SidebarMachineCost+Text.swift	36	let formatter = DateComponentsFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/WorkspaceRowContent.swift	209	let formatter = DateComponentsFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/WorkspaceRowContent.swift	220	let formatter = DateComponentsFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/Priority/SidebarPriorityRowView.swift	174	let formatter = DateComponentsFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/Sections/SidebarChatsDesign.swift	41	let formatter = DateComponentsFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Views/SidebarNowPlayingCardView.swift	321	let formatter = DateComponentsFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextSignposts/CommitBoundaryAudit.swift	57	guard let regex = try? NSRegularExpression(pattern: fields) else { return [] }
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/TerminalPasteboard+Image.swift	79	let formatter = DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/ReleaseNotes/Announcement.swift	38	let dates = ISO8601DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Tips/TipMenu.swift	133	state["mutedUntil"] = tipState.mutedUntil.map { ISO8601DateFormatter().string(from: $0) }
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/UpdateChangelog.swift	102	let formatter = DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/UpdateHighlights.swift	165	let formatter = ISO8601DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/UpdateHighlights.swift	171	let formatter = DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/UpdateRelaunchMoment.swift	137	"since": .string(ISO8601DateFormatter().string(from: since)),
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/UpdaterService+SettingsStatus.swift	104	let formatter = DateFormatter()
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/UpdaterService+Snooze.swift	115	state["remindAfter"] = updateSnooze.remindAfter.map { ISO8601DateFormatter().string(from: $0) }
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/UpdaterService+StarPrompt.swift	46	state["firstLaunchAt"] = record.firstLaunchAt.map { ISO8601DateFormatter().string(from: $0) }
+per-call-formatter	Packages/macOS/CmuxNext/Sources/CmuxNextWebUpdates/WebUpdates+Control.swift	93	"last_check": updater.lastCheck.map { .string(ISO8601DateFormatter().string(from: $0)) } ?? .null,
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/ActionScope.swift	46	return services.machines.daemon(machine: machine)?.store.workspaces.first { $0.id == target.id }
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/AgentCursor/AgentCursorSnapshotBuilder.swift	43	services.machines.allWorkspaces.first { workspace, _ in
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/AgentTabs+AgentFolder.swift	52	return store.workspaces.first { workspace in
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserHost/AppBrowserHostTabs.swift	241	let workspace = services.daemon.store.workspaces.first(where: { $0.id == id }) else { throw .noPane }
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudAppOps.swift	33	let workspace = services.machines.allWorkspaces.first(where: { workspace, owner in
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudTransferLocal.swift	127	let workspace = machine.daemon.store.workspaces.first { $0.screens.contains { $0.panes.contains { $0.tabs.contains { $0 === tab } } } }
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/AgentSessionWorkspace.swift	83	let listed = services.machines.workspace(id: key.rawValue)?.0 ?? daemon.store.workspaces.first(where: { $0.key == key })
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/AppActionContext+PersonalGroups.swift	66	guard let workspace = daemon.store.workspaces.first(where: {
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/CloudHandlers+Machine.swift	387	guard let workspace = session.daemon.store.workspaces.first(where: { $0.id == requested || $0.resourceID?.rawValue == requested }) else {
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/CloudHandlers+Machine.swift	415	if let tab = daemon.store.workspaces.first(where: { $0.id == id })?.screens.first?.panes.first?.tabs.first {
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/CloudHandlers.swift	323	guard let workspace = session.daemon.store.workspaces.first(where: { $0.id == id }),
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/DaemonClosedHistory.swift	90	let pane = item.paneID.flatMap { id in daemon.store.workspaces.lazy.flatMap(\.screens).flatMap(\.panes).first { $0.resourceID == id } }
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/DaemonClosedHistory.swift	127	let inStore = { tabs.allSatisfy { id in daemon.store.workspaces.contains { $0.screens.contains { $0.panes.contains { $0.tabs.contains { $0.resourceID == id } } } } } }
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/IconHistory+Kinds.swift	37	guard let screen = daemon.store.workspaces.lazy.flatMap(\.screens).first(where: { $0.id == id }) else { continue }
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/WorkspaceGroupHandlers.swift	192	machines.daemons.first { daemon in daemon.store.workspaces.contains { $0.id == member.id } }
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Notifications/DebugNotifications.swift	41	let workspace = store.workspaces.first(where: { $0.id == id }) {
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Notifications/WorkspaceUnreadMark.swift	32	machines.daemons.first { $0.store.workspaces.contains { $0 === workspace } }.map { (workspace, $0) }
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Notifications/WorkspaceUnreadMark.swift	61	store.workspaces.first { workspace in
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/PaneSend/PaneSendTargets.swift	124	return services.daemon.store.workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs)
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Screens/ScreenCommands.swift	136	let source = daemon.store.workspaces.first { $0.screens.contains { $0 === screen } }?.id
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Screens/ScreenCommands.swift	150	let origin = services.windows.moveOrigin(of: daemon.store.workspaces.first { $0.screens.contains { $0 === screen } }?.id)
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/SidebarContextMenus.swift	27	let highlighted = owner?.store.workspaces.first { $0.id == first.rawValue }.map(services.notifications.hasHighlight) ?? false
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/SidebarSections/SidebarSectionHandlers.swift	281	let found = machines.allWorkspaces.first { $0.0.id == value || $0.0.resourceID?.rawValue == value }
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/SpaceAndPaneTargetSource.swift	47	case .pane: services?.activeDaemon.store.workspaces.flatMap(\.screens).flatMap(\.panes).first { $0.id == target.id }?.name.flatMap { $0.isEmpty ? nil : $0 }
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Themes/ThemeCoordinator+Terminals.swift	47	let tab = daemon.store.workspaces.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).first { $0.id == tabID }
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextApp/WorkspaceContentController.swift	172	guard let services, let daemon, let workspace = daemon.store.workspaces.first(where: { $0.key == key }) else { throw DaemonError.notConnected }
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudWait.swift	619	if let listed = store.workspaces.first(where: { $0.key == key }) { return (key, try await open(listed.handle), false) }
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextCloudUI/Team/CloudTeamFeature+Link.swift	75	return daemon.store.workspaces.first { $0.resourceID?.rawValue == id || $0.id == id }.map { .workspace($0.id) }
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextControl/Browser/BrowserCallerTarget.swift	31	return topology.workspaces.contains { workspace in
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextControl/Browser/BrowserPageService+Tabs.swift	84	workspaceID = topology.workspaces.first { $0.screens.contains { $0.panes.contains { $0.tabs.contains { $0.id == anchor } } } }?.id
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextControl/Routing/PublicIDTargetResolver.swift	103	return topology.workspaces.first { $0.id == object.id }?.publicID
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Store/DaemonStore+Places.swift	11	workspace = self.workspace(id: workspaceID) ?? workspaces.first { $0.resourceID?.rawValue == workspaceID }
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Store/DaemonStore+Places.swift	35	guard let record = workspaces.lazy.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).first(where: { $0.id == id })?.agentSession,
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Store/DaemonStore+ReopenWait.swift	42	workspace(resourceID: id)?.id ?? workspaces.first { $0.resourceID == id }?.id
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/HomeDock.swift	131	let workspace: @MainActor @Sendable () -> WorkspaceModel? = { store.workspaces.first { $0.resourceID == home } }
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Immersive/ImmersiveOnboardingAppAdapter.swift	264	if let ws = daemon.store.workspaces.first(where: { $0.id == id }), !ws.isProvisional, let k = ws.key {
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Immersive/ImmersiveOnboardingAppAdapter.swift	276	daemon.store.workspaces.first(where: { $0.id == workspaceID })?.screens.flatMap(\.panes).count ?? 0
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Immersive/ImmersiveOnboardingAppAdapter.swift	280	daemon.store.workspaces.first(where: { $0.id == workspaceID })?
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Immersive/ImmersiveOnboardingAppAdapter.swift	287	daemon.store.workspaces.first(where: { $0.id == workspaceID })?
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Immersive/ImmersiveOnboardingAppAdapter.swift	309	let wsKey = daemon.store.workspaces.first(where: { $0.id == workspaceID })?.key,
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Immersive/ImmersiveOnboardingAppAdapter.swift	319	daemon.store.workspaces.first(where: { $0.id == workspaceID })?
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Immersive/ImmersiveOnboardingAppAdapter.swift	327	if let tab = daemon.store.workspaces.first(where: { $0.id == workspaceID })?
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Immersive/ImmersiveOnboardingAppAdapter.swift	344	if let tab = daemon.store.workspaces.first(where: { $0.id == workspaceID })?
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Immersive/ImmersiveOnboardingAppAdapter.swift	390	guard let tabs = daemon.store.workspaces.first(where: { $0.id == workspaceID })?
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Immersive/ImmersiveOnboardingAppAdapter.swift	420	daemon.store.workspaces.first(where: { $0.id == id })?.key.map { (id, $0) }
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Immersive/ImmersiveOnboardingAppAdapter.swift	433	guard let ws = daemon.store.workspaces.first(where: { $0.id == workspaceID }) else { return nil }
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Immersive/ImmersiveOnboardingAppAdapter.swift	449	guard let tab = daemon.store.workspaces.first(where: { $0.id == workspaceID })?
+store-scan	Packages/macOS/CmuxNext/Sources/CmuxNextRemoteLocalhostService/RemoteLocalhostService.swift	375	if let tab = daemon.store.workspaces.lazy.flatMap(\.screens).flatMap(\.panes).flatMap(\.tabs).first(where: { $0.id == id }) {
+item-shared-read	Packages/macOS/CmuxNext/Sources/CmuxNextKeepAwake/KeepAwakeService.swift	62	let commands = settings.snapshot.sessions.keepAwakeForCommands ? KeepAwakeCommands.of(tabs) : KeepAwakeCommands()
+main-hop-per-item	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/DaemonClosedHistory.swift	217	services.registry.track(Task { @MainActor in
+main-hop-per-item	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/WorkspaceBulkClose.swift	132	for cleanup in cleanups { Task { @MainActor in await cleanup.run() } }
+main-hop-per-item	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/WorkspaceSelectionClose.swift	54	for cleanup in cleanups { Task { @MainActor in await cleanup.run() } }
+main-hop-per-item	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/Files/FileQuitDocument.swift	126	Task { @MainActor in
+main-hop-per-item	Packages/macOS/CmuxNext/Sources/CmuxNextPhone/Android/AndroidScreenStream.swift	60	Task { @MainActor [weak self] in self?.onSample?(sample.buffer) }
+observation-scope	Packages/macOS/CmuxNext/Sources/CmuxNextApp/PaneContentView+AgentTag.swift	16	for await presence in ObservationStream({ model.tabs.first { $0.id == model.selectedID }?.presence }) {
+observation-scope	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Themes/ThemeCoordinator.swift	195	store.profiles.map(\.theme) + store.personal.workspaces.map(\.theme)

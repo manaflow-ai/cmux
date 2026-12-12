@@ -1,9 +1,10 @@
 import { useParams, useRouterState, useSearch } from "@tanstack/react-router";
 import { shownSection } from "../categories";
-import { useSettingsRouter, useSettingsState } from "../context";
+import { useDevBuild, useSettingsRouter } from "../context";
 import type { SettingsSearch } from "../router";
 import { resolveSettingsLink } from "../settingsLinks";
 import { SectionView } from "./SectionView";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
 
 /**
  * A section route's component (and its pending component): where the link resolves
@@ -24,9 +25,11 @@ export function SectionRoute() {
       return state?.__TSR_key ?? routerState.location.href;
     },
   });
-  const state = useSettingsState();
+  const devBuild = useDevBuild();
+  // cmux Cloud's categories hide and show with its release flag (categories.ts categoryHidden).
+  useReleaseFlag("cloudRelease");
   const link = resolveSettingsLink(section, search.focus);
-  const shown = shownSection(link.section, state.host?.dev_build === true);
+  const shown = shownSection(link.section, devBuild);
   const same = shown === link.section;
   return (
     <SectionView

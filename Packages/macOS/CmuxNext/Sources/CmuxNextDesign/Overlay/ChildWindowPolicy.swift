@@ -48,6 +48,9 @@ public struct ChildWindowPolicy {
     @discardableResult
     public static func admit(_ child: NSWindow, parent: NSWindow) -> Bool {
         LiveResizeWindows.shared.adopt(child, parent: parent)
+        if child is NSPanel, !child.isChromiumBubbleWindow, !WindowOverlayHost.isAppKitChrome(child) {
+            child.prepareInheritedActiveLook(for: parent)
+        }
         return check(child, parent: parent)
     }
 

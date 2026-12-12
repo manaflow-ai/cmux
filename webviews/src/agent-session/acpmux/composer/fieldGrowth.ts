@@ -2,7 +2,7 @@ import { Plugin } from "@milkdown/kit/prose/state";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { FIELD_GROWTH_EVENT, TILE_SHAPE_EVENT, markGrowthPending, type FieldGrowthDetail } from "./fieldGrowthEvent";
 import { experimentArm } from "../../../experiments/experiment";
-import { SETTLING_SCROLLER_ATTRIBUTE } from "../../../scrollers";
+import { SETTLING_SCROLLER_ATTRIBUTE, unmarkScrolling } from "../../../scrollers";
 import { MOTION_SPRINGS, springCurve, type SpringParameters } from "../../../files-panel-motion";
 import { MOTION_EASE_OUT, MOTION_MS } from "../../../motion/scale.generated";
 import { motionMode } from "../../../ui/motion/motionMode";
@@ -293,11 +293,27 @@ export function fieldGrowth(external: () => boolean): Plugin {
           tileObserver.observe(tile);
         }
       };
+      // A landed box drops its held scroll as it takes the height its text fits: that scroll is told in the
+      // next frame's scroll steps, after the finish (told before this frame's rAF). The field stays settling
+      // until the frame after, so its last scroll is the motion's too. Cleared at once, every Shift-Return's
+      // landing read as the reader's scroll (the key was aimed inside the field) and marked the field
+      // scrolling (Leo, 2026-12-08: "the scroll thumb flickers intermittently").
+      const unsettle = (field: HTMLElement) => {
+        if (typeof requestAnimationFrame !== "function") {
+          field.removeAttribute(SETTLING_SCROLLER_ATTRIBUTE);
+          return;
+        }
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            if (!moving.has(field)) field.removeAttribute(SETTLING_SCROLLER_ATTRIBUTE);
+          }),
+        );
+      };
       const land = (field: HTMLElement) => {
         const motion = moving.get(field);
         if (!motion) return;
         moving.delete(field);
-        field.removeAttribute(SETTLING_SCROLLER_ATTRIBUTE);
+        unsettle(field);
         motion.observer?.disconnect();
         motion.unwatch();
         motion.release();
@@ -309,7 +325,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
         const done = () => {
           if (moving.get(field) !== motion || motion.animation !== animation) return;
           moving.delete(field);
-          field.removeAttribute(SETTLING_SCROLLER_ATTRIBUTE);
+          unsettle(field);
           motion.observer?.disconnect();
           motion.unwatch();
           motion.release();
@@ -324,11 +340,23 @@ export function fieldGrowth(external: () => boolean): Plugin {
       // height: 70.8 -> 172 px at once (composer-geometry-stable.test.ts, WebKit attachment add). The
       // field holds its start height inline for that one frame (a resize observer's style change is laid
       // out again before paint); the running animation covers it from the next frame, then it is dropped.
-      const holdFirstFrame = (field: HTMLElement, height: string) => {
-        field.style.height = height;
-        requestAnimationFrame(() => {
-          if (field.style.height === height) field.style.removeProperty("height");
-        });
+      // The hold is told apart by what the style reads back, not by the string written: the engine
+      // serializes a length to six significant digits ("237.3828125px" reads "237.383px"), so a string
+      // compare never matched a mid-motion height and the field kept it for good, tall and empty after a
+      // long paste was cleared (cmux#75373).
+      let held: { field: HTMLElement; height: string; frame: number } | undefined;
+      /** Drops the one-frame hold now, unless something else set the field's height since. */
+      const dropHold = () => {
+        const hold = held;
+        if (!hold) return;
+        held = undefined;
+        cancelAnimationFrame(hold.frame);
+        if (hold.field.style.height === hold.height) hold.field.style.removeProperty("height");
+      };
+      const holdFirstFrame = (field: HTMLElement, height: number) => {
+        dropHold();
+        field.style.height = `${height}px`;
+        held = { field, height: field.style.height, frame: requestAnimationFrame(dropHold) };
       };
       const follow = (measuredTo?: number, tile = false, afterLayout = false) => {
         const field = scroller;
@@ -336,6 +364,9 @@ export function fieldGrowth(external: () => boolean): Plugin {
         const running = moving.get(field);
         // Where the field is drawn now: mid-motion, the motion's height this frame.
         const from = running ? field.getBoundingClientRect().height : shown;
+        // A hold from an earlier call is drawn in `from`; every read of the field's natural height below
+        // must not see it (it read as the end height, and a clear landed on the tall one).
+        dropHold();
         // Its natural height, with no motion on it. Taller for that read, the field would clamp its
         // scroll to the taller box's end: the scroll it draws with is kept.
         if (running?.ridden) {
@@ -372,7 +403,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
           // end (`holdBottom` runs on the scroll this sets); a shrink or a downward growth, its top.
           field.scrollTop = running.reveal ? scrolled : running.holdsTop ? 0 : field.scrollHeight - field.clientHeight;
           run(field, running, again);
-          if (afterLayout) holdFirstFrame(field, `${from / scale}px`);
+          if (afterLayout) holdFirstFrame(field, from / scale);
           return;
         }
         if (running) land(field);
@@ -446,8 +477,11 @@ export function fieldGrowth(external: () => boolean): Plugin {
         moving.set(field, motion);
         // Read at the end height above: the text fits the field it lands on, so no thumb meanwhile.
         field.toggleAttribute(SETTLING_SCROLLER_ATTRIBUTE, !capped);
+        // A mark the edit's own frame left (the draft a line over the motion's height, composerScrollLane.ts
+        // flashThumbOnLength, told before this) is the motion's too: the draft fits where it lands.
+        if (!capped) unmarkScrolling(field);
         run(field, motion, animation);
-        if (afterLayout) holdFirstFrame(field, `${from / scale}px`);
+        if (afterLayout) holdFirstFrame(field, from / scale);
         observer?.observe(view.dom);
         // The transcript takes the end height into its room now and moves its rows on this curve.
         let claimed = !outside;
@@ -515,6 +549,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
           tileMutations?.disconnect();
           endEditWait();
           restObserver?.disconnect();
+          dropHold();
           if (scroller) land(scroller);
         },
       };

@@ -22,6 +22,11 @@ import Testing
         #expect(titles.defaultModel == Self.named("Opus 5.5"))
         #expect(titles.models.map(\.value) == ["claude-opus-5-5"])
         #expect(titles.defaultEffort == Self.named(HomeEngineStrings.effortTitle("high")))
+        // The pickers select these rows in place of a Default item (HomeChiefSettingsStandingTests).
+        if titles.standingModel != nil {
+            #expect(titles.standingModel == "claude-opus-5-5")
+            #expect(titles.standingEffort == "high")
+        }
     }
 
     /// The effective engine includes the owner's choice, so a chosen field's

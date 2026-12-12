@@ -1,6 +1,6 @@
 """cmux-next-ios-sim.sh puts the simulator device set on the boot volume when the step's checkout is not on it.
 
-aws-m4pro-3, 2026-11-17..21: its job root is the NVMe instance store /Volumes/ephemeral0. TCC refuses
+A cloud Mac, 2026-11-17..21: its job root is the NVMe instance store /Volumes/ephemeral0. TCC refuses
 CoreSimulatorService there (even root gets "Operation not permitted" listing the volume), so every
 `simctl --set <checkout>/.build/ios-sim/sims create` failed EINVAL (NSPOSIXErrorDomain 22) and the host was
 excluded while 23 simulator steps queued up to 14.6 h. A set under $TMPDIR (the boot volume) creates fine there.

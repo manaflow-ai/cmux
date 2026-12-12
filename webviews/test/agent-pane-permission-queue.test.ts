@@ -192,7 +192,7 @@ await requireBrowserLane("agent-pane-permission-queue.test.ts", async () => {
     expect(await card(page).textContent()).toContain("npm test");
     expect(await card(page).textContent()).toContain("1 more waiting");
     responses.length = 0;
-    await card(page).getByRole("button", { name: "Allow once" }).click();
+    await card(page).getByRole("button", { name: "Allow", exact: true }).click();
     await answered();
     expect(responses.map((params) => params.permissionId)).toEqual(["p1"]);
     push(LIVE, ["mux", "permission_decision", { permissionId: "p1", optionId: "allow" }]);

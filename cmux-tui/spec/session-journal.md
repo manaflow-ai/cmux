@@ -135,6 +135,9 @@ groups one operation or flow. `causation_depth` bounds recursive automation.
 known ancestor. A move includes source and destination subjects. A workspace
 is a subject when its own value changes (created, moved, renamed, selected,
 closed), not when a workspace order change only shifts its position.
+A write that stores a whole document (a window record) names the IDs it put
+into the document or took out of it, with their ancestors, not each ID the
+document keeps.
 Consumers filter subjects rather than scraping IDs from payloads.
 
 `sensitivity` is `public`, `metadata`, `sensitive`, or `secret`. Subscription

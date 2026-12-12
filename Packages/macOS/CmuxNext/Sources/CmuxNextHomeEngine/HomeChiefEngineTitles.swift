@@ -2,9 +2,9 @@ import CmuxNextDaemon
 import CmuxNextHomeModel
 import Foundation
 
-/// The pickers' items and their "Default" titles for one snapshot: "Default"
-/// alone says nothing, so for a field the owner has not chosen it names what the
-/// brain runs ("Default (claude)", "Default (Opus 5.5)"), from the brain's report.
+/// The pickers' items for one snapshot, and the rows that stand for what runs while a field is not
+/// chosen: the pickers show "Opus 5.5" and "Medium", never "Default" (Lucas 2026-12-08). The
+/// "Default (…)" titles remain for a pinned FFI older than the standing rows.
 /// The rules are Rust's `chief_settings.engineTitles` (cmux-home-rules `chief_settings/engine.rs`).
 nonisolated struct HomeChiefEngineTitles {
     var harnesses: [(value: String, title: String)]
@@ -16,6 +16,11 @@ nonisolated struct HomeChiefEngineTitles {
     var defaultHarness: String
     var defaultModel: String
     var defaultEffort: String
+    /// The model row that stands for what runs while no model is chosen (the release Default runs,
+    /// else the menu's first row). Nil when a model is chosen, or from an FFI older than it.
+    var standingModel: String?
+    /// The effort level that stands for what runs while no effort is chosen. Nil when one is chosen.
+    var standingEffort: String?
     /// Whether the Speed row shows: the turns' harness runs a fast tier, and the shown model
     /// does not say it has none (or the Chief is on Fast now, so it can be turned off).
     var offersFast: Bool
@@ -32,7 +37,19 @@ nonisolated struct HomeChiefEngineTitles {
         defaultHarness = reply?.defaultHarness ?? HomeEngineStrings.defaultValue
         defaultModel = reply?.defaultModel ?? HomeEngineStrings.defaultValue
         defaultEffort = reply?.defaultEffort ?? HomeEngineStrings.defaultValue
+        standingModel = reply?.standingModel
+        standingEffort = reply?.standingEffort
         offersFast = reply?.offersFast ?? false
+    }
+
+    /// ``efforts`` without a level the app has no name for (``named(_:)``): what the Effort rows offer.
+    var namedEfforts: [(value: String, title: String)] { Self.named(efforts) }
+
+    /// The levels the app has a name for: one it does not know shows as its raw id ("ultra"), out of
+    /// place in a picker (Lucas 2026-12-08: "remove ultra from here"). Every level when it knows none.
+    static func named(_ efforts: [(value: String, title: String)]) -> [(value: String, title: String)] {
+        let named = efforts.filter { $0.title != $0.value }
+        return named.isEmpty ? efforts : named
     }
 
     /// "Default (value)", or "Default" when the brain did not say (or says "default").
@@ -67,6 +84,8 @@ nonisolated struct HomeChiefEngineTitles {
         var defaultHarness: String
         var defaultModel: String
         var defaultEffort: String
+        var standingModel: String?
+        var standingEffort: String?
         var offersFast: Bool
     }
 }

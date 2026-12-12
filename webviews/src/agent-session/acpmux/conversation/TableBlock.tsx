@@ -11,7 +11,7 @@ import { useContext, type ReactNode } from "react";
 import { experimentArm } from "../../../experiments/experiment";
 import { rowIconSize } from "../icons/iconSize";
 import { useT } from "../i18n";
-import { ArtifactContext } from "./artifactPreview";
+import { ArtifactContext, InArtifactPanel } from "./artifactPreview";
 import { SIDEWAYS_SCROLLER, useSidewaysRef } from "./blockPartsModel";
 import { copyTextResult } from "./clipboard";
 import { CopyButton } from "./CopyButton";
@@ -32,7 +32,9 @@ export function TableBlock({
   className?: string;
 }) {
   const t = useT();
-  const open = useContext(ArtifactContext);
+  // In the side panel the table is already open: no Open into the panel that shows it.
+  const openInPanel = useContext(ArtifactContext);
+  const open = useContext(InArtifactPanel) ? undefined : openInPanel;
   const wrap = useSidewaysRef<HTMLDivElement>();
   const place = experimentArm(tableActionsPlace);
   // No empty header row: a table whose header is all blank draws its rows only. One with an empty
@@ -51,7 +53,7 @@ export function TableBlock({
             className="cv-iconbtn cv-iconbtn--compact"
             aria-label={t("table.open")}
             title={t("table.open")}
-            onClick={() => open({ kind: "markdown", lang: "markdown", code: markdown })}
+            onClick={() => open({ kind: "markdown", lang: "markdown", code: markdown, table: true })}
           >
             <Expand size={TABLE_ACTION_ICON_SIZE} />
           </button>

@@ -2,7 +2,9 @@ public import Foundation
 import CmuxNextCompat
 
 /// Holds events that arrive before the handshake finishes, then releases
-/// them after the `.connected` marker. Runs on the reader thread.
+/// them after the `.connected` marker; and, after the daemon ended the
+/// subscription, those of the new one until the `overflow` marker goes out.
+/// Runs on the reader thread.
 final class EventGate: Sendable {
     private struct State {
         var open = false
@@ -18,6 +20,17 @@ final class EventGate: Sendable {
             return false
         }
         if passthrough { yield(event) }
+    }
+
+    /// Holds the events delivered from now on until the next ``open(first:_:)`` (a resubscribe after
+    /// the daemon ended the subscription: its `overflow` marker goes first, then what came meanwhile).
+    /// Returns false, changing nothing, while the gate still waits for its handshake.
+    func hold() -> Bool {
+        state.withLock { state in
+            guard state.open else { return false }
+            state.open = false
+            return true
+        }
     }
 
     /// Yields `first`, then the held events, then opens. Holding the lock

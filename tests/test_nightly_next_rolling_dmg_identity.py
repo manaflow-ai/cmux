@@ -68,7 +68,7 @@ class RollingDmgIdentity(unittest.TestCase):
                    CHANNEL_RELEASE_TAG="nightly-next", CHANNEL_DMG_PREFIX="cmux-nightly-next-macos",
                    GITHUB_REPOSITORY="manaflow-ai/cmux", GITHUB_OUTPUT=str(work / "output"))
         result = subprocess.run(["bash", str(ROOT / "scripts/ci/nightly-steps/github-names-publish-rolling-name.sh")],
-                                cwd=work, env=env, capture_output=True, text=True)
+                                cwd=work, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         return result, log, out
 
     def test_the_names_job_moves_the_rolling_name_to_the_published_build(self):

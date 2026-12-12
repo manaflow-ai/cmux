@@ -37,6 +37,9 @@ public nonisolated struct KeyFacts: Equatable, Sendable {
     /// An editable element in the focused page has the keyboard (a text
     /// field, Monaco, a content-editable): bare keys are typing there.
     public var pageEditableFocused = false
+    /// An omnibar in the focused pane (browser chrome, New Tab row, compact pane field,
+    /// or Markdown omnibar) currently holds keyboard focus as first responder.
+    public var omnibarFocused = false
     /// The focused address bar shows its suggestion list: it is a list
     /// for Ctrl-N/P/J/K (R110) until the list closes.
     public var omnibarListOpen = false
@@ -76,7 +79,7 @@ public nonisolated struct KeyFacts: Equatable, Sendable {
                 primaryInputClaimsKey: Bool = false, pageInputPending: Bool = false,
                 keyInOtherPage: Bool = false, pageID: String? = nil,
                 markdownReadOnly: Bool = false, listFocus: Bool = false,
-                pageEditableFocused: Bool = false, omnibarListOpen: Bool = false,
+                pageEditableFocused: Bool = false, omnibarFocused: Bool = false, omnibarListOpen: Bool = false,
                 internalPage: String? = nil,
                 topPage: String? = nil, pageKeySequencePending: Bool = false,
                 textBoxFocused: Bool = false, sidebarMultiSelection: Bool = false,
@@ -93,6 +96,7 @@ public nonisolated struct KeyFacts: Equatable, Sendable {
         self.markdownReadOnly = markdownReadOnly
         self.listFocus = listFocus
         self.pageEditableFocused = pageEditableFocused
+        self.omnibarFocused = omnibarFocused
         self.omnibarListOpen = omnibarListOpen
         self.internalPage = internalPage
         self.topPage = topPage

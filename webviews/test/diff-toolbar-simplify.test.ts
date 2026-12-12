@@ -5,7 +5,7 @@
 // changes under the reader (diff-viewer/freshness.ts), and the other two are set once, not per
 // glance. Find is the menu's first row and Cmd-F, Plain English a menu row.
 import { expect, test } from "bun:test";
-import { NO_HOST_CAPABILITIES, overflowMenuItems, toolbarPillButtons } from "../src/toolbar-model";
+import { displayMenuItems, NO_HOST_CAPABILITIES, overflowMenuItems, toolbarPillButtons } from "../src/toolbar-model";
 
 const pillState = (options: { collapsed?: boolean; wordWrap?: boolean } = {}) => ({
   options: { collapsed: false, layout: "auto" as const, wordWrap: false, ...options },
@@ -29,6 +29,17 @@ const menu = (options: { collapsed?: boolean; wordWrap?: boolean } = {}) =>
     NO_HOST_CAPABILITIES,
   );
 
+const displayMenu = (options: { wordWrap?: boolean; wordDiffs?: boolean; richPreview?: boolean } = {}) =>
+  displayMenuItems(
+    {
+      richPreview: false,
+      wordDiffs: true,
+      wordWrap: false,
+      ...options,
+    },
+    NO_HOST_CAPABILITIES,
+  );
+
 test("the pill holds the menu, the layout and the files list, nothing else", () => {
   expect(toolbarPillButtons(pillState()).map((button) => button.id)).toEqual(["options", "layout", "files"]);
 });
@@ -39,13 +50,21 @@ test("Find is the menu's first row, an action", () => {
   expect(row?.checked).toBeUndefined();
 });
 
-test("Word wrap is a checked row in the menu that follows the option", () => {
-  expect(menu({ wordWrap: false }).find((item) => item.id === "word-wrap")).toMatchObject({
+test("Word wrap and Word diffs live in the Display submenu, not flat in the top-level menu", () => {
+  expect(menu().some((item) => item.id === "word-wrap" || item.id === "word-diffs" || item.id === "rich-preview")).toBe(
+    false,
+  );
+  expect(displayMenu({ wordWrap: false }).find((item) => item.id === "word-wrap")).toMatchObject({
     labelKey: "wordWrap",
     checked: false,
     available: true,
   });
-  expect(menu({ wordWrap: true }).find((item) => item.id === "word-wrap")).toMatchObject({ checked: true });
+  expect(displayMenu({ wordWrap: true }).find((item) => item.id === "word-wrap")).toMatchObject({ checked: true });
+  expect(displayMenu({ wordDiffs: true }).find((item) => item.id === "word-diffs")).toMatchObject({
+    labelKey: "wordDiffs",
+    checked: true,
+    available: true,
+  });
 });
 
 test("Collapse all is a menu action that names what it will do", () => {

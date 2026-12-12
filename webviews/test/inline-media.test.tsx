@@ -1,7 +1,7 @@
 // Screenshots, commits, `cmux#N` and `file:line` in agent replies (Leo 2026-10-21: "you should've just
 // added images or some kind of link inline"). Every form an agent writes an image in draws as a
 // thumbnail in a fixed glass frame, two in a row sit side by side, and the other references link.
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
@@ -12,7 +12,7 @@ const { bareImageSource, imageOnlyItems, proseImages } = await importWithDom(
 const { codePath, isImagePath, isImageUrl, textLinks } = await importWithDom(
   () => import("../src/agent-session/acpmux/chips/paths"),
 );
-const { commitReferences, githubReferences, mentionedRepository } = await importWithDom(
+const { commitReferences, forgetRepositories, githubReferences, mentionedRepository } = await importWithDom(
   () => import("../src/githubReferences"),
 );
 
@@ -187,7 +187,9 @@ describe("file:line references", () => {
 
 describe("repository aliases and commits", () => {
   // No team's own repository is an alias (#59389, Leo 2026-11-26: "identify all the weird opinoinated fleet
-  // things we shipped into the app and remove them"): cmux#N links, hq#N is a person's own and stays text.
+  // things we shipped into the app and remove them"): cmux#N links, hq#N is a person's own and stays text
+  // until this Mac has seen a repository it names (githubRefsStore.ts).
+  beforeEach(() => forgetRepositories());
   test("cmux#N links to cmux; hq#N and another word glued to # stay text", () => {
     expect(
       githubReferences("see cmux#2713, hq#2713 and foo#12", REPO, "pull", true).map((ref) => [ref.text, ref.href]),
@@ -439,5 +441,18 @@ describe("rendered replies", () => {
     expect(path?.dataset.path).toBe("webviews/src/app.ts");
     expect(path?.textContent).toBe("app.ts:42");
     await unmount();
+  });
+});
+
+describe("an agent sends a recording it just made", () => {
+  test("the video fixture's recording is a paragraph of only that video, so it plays in place", async () => {
+    const { VIDEO_FIXTURE_PATH, videoRows } = await import("../src/agent-session/acpmux/videoFixture");
+    const reply = videoRows(0).find((row) => row.id === "video-reply") as { text: string } | undefined;
+    const paragraphs = reply?.text.split("\n\n") ?? [];
+    expect(paragraphs.map((paragraph) => imageOnlyItems(paragraph)?.map((item) => item.src))).toEqual([
+      undefined,
+      [VIDEO_FIXTURE_PATH],
+      undefined,
+    ]);
   });
 });

@@ -171,24 +171,32 @@ export function useListDock(
   useLayoutEffect(() => {
     const view = ref.current;
     const shown = drawnRef.current;
-    if (!dock || !view) {
+    // On Commit 1 of regular chats, `App.tsx`'s `dock` state callback ref is `null` even though
+    // `.acpmux-dock` is already mounted in the DOM; resolve it synchronously so initial layout,
+    // `openHold`, and the trajectory rail measure the real bottom stack before first paint, while
+    // preserving explicit `dock === undefined` opt-out (e.g. Quick Chat).
+    const targetDock =
+      dock === null
+        ? (view?.closest(".acpmux-main")?.querySelector<HTMLElement>(":scope > .acpmux-dock") ?? null)
+        : (dock ?? null);
+    if (!targetDock || !view) {
       setMeasured(NO_DOCK);
       return;
     }
     let last = NO_DOCK;
     /// `toGrow`: what the prompt field has yet to grow, in px (under 0: to shrink).
     const measure = (fromObserver: boolean, toGrow = 0) => {
-      const stack = dock.getBoundingClientRect();
+      const stack = targetDock.getBoundingClientRect();
       const box = view.getBoundingClientRect();
       const drawn = stack.height > 0 ? Math.max(0, Math.min(stack.height, box.bottom - stack.top)) : 0;
       const space = drawn > 0 ? drawn + toGrow : 0;
-      const holes = drawn > 0 ? dockClearStops(dockClearSpans(dock, box.bottom)) : "";
+      const holes = drawn > 0 ? dockClearStops(dockClearSpans(targetDock, box.bottom)) : "";
       const height = Math.max(0, stack.height) + toGrow;
       // Its parts are read only while it reaches over the view: in the page's flow it is no room.
-      const tray = drawn > 0 ? dockTrayHeight(dock) : 0;
-      const notice = drawn > 0 ? dockNoticeHeight(dock) : 0;
-      const card = drawn > 0 ? dockCardHeight(dock) + toGrow : 0;
-      const now = { space, height, holes, tray, notice, card, queued: dockQueued(dock), chat: shown.chat };
+      const tray = drawn > 0 ? dockTrayHeight(targetDock) : 0;
+      const notice = drawn > 0 ? dockNoticeHeight(targetDock) : 0;
+      const card = drawn > 0 ? dockCardHeight(targetDock) + toGrow : 0;
+      const now = { space, height, holes, tray, notice, card, queued: dockQueued(targetDock), chat: shown.chat };
       const changed = !sameDock(last, now);
       if (changed) last = now;
       const next = last;
@@ -196,20 +204,28 @@ export function useListDock(
     };
     measure(false);
     let toGrow = () => 0;
+    let settle = () => {};
     // Two queries and no layout while the queue is as read.
     shown.queue = () => {
-      if (dockQueued(dock) !== last.queued || shown.chat !== last.chat) measure(false, toGrow());
+      if (dockQueued(targetDock) !== last.queued || shown.chat !== last.chat) {
+        settle();
+        measure(false, toGrow());
+      }
     };
     const unmounted = () => {
       shown.queue = undefined;
     };
     if (typeof ResizeObserver === "undefined") return unmounted;
-    const motion = watchDockMotion(dock, view, (yet) => measure(true, yet), list);
+    const motion = watchDockMotion(targetDock, view, (yet) => measure(true, yet), list);
     toGrow = motion.toGrow;
+    settle = motion.settle;
     const stackObserver = new ResizeObserver(motion.resized);
-    stackObserver.observe(dock);
+    stackObserver.observe(targetDock);
     // The view's own resize moves the stack's reach with no motion of the stack's.
-    const viewObserver = new ResizeObserver(() => measure(true, motion.toGrow()));
+    const viewObserver = new ResizeObserver(() => {
+      motion.settle();
+      measure(true, motion.toGrow());
+    });
     viewObserver.observe(view);
     return () => {
       stackObserver.disconnect();

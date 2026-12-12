@@ -4,7 +4,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { FileIcon } from "../../file-icons";
+import { Button } from "../../ui/Button";
 import { focusRoute } from "../../ui/focusRoute";
+import { Tooltip } from "../../ui/Tooltip";
 import { ChevronIcon, FilePlusIcon, FolderIcon, FolderPlusIcon, RefreshIcon } from "./FilesIcons";
 import { parentPath, type FolderState, type Row } from "./store";
 import type { RecentFolderItem, RootInfo } from "./types";
@@ -126,31 +128,33 @@ const FileTreeRow = memo(function FileTreeRow({
       <span className="fv-tree-name">{row.name}</span>
       {isDir ? (
         <span className="fv-row-actions">
-          <button
-            type="button"
-            className="fv-sb-btn"
-            aria-label={`New file in ${row.name}`}
-            title="New File"
-            onClick={(event) => {
-              event.stopPropagation();
-              onStartCreate(row.path, "file");
-            }}
-          >
-            <FilePlusIcon size={14} />
-          </button>
-          {!isRemote ? (
-            <button
-              type="button"
+          <Tooltip label="New File">
+            <Button
+              bare
               className="fv-sb-btn"
-              aria-label={`New folder in ${row.name}`}
-              title="New Folder"
+              aria-label={`New file in ${row.name}`}
               onClick={(event) => {
                 event.stopPropagation();
-                onStartCreate(row.path, "folder");
+                onStartCreate(row.path, "file");
               }}
             >
-              <FolderPlusIcon size={14} />
-            </button>
+              <FilePlusIcon size={14} />
+            </Button>
+          </Tooltip>
+          {!isRemote ? (
+            <Tooltip label="New Folder">
+              <Button
+                bare
+                className="fv-sb-btn"
+                aria-label={`New folder in ${row.name}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onStartCreate(row.path, "folder");
+                }}
+              >
+                <FolderPlusIcon size={14} />
+              </Button>
+            </Tooltip>
           ) : null}
         </span>
       ) : row.git ? (
@@ -379,60 +383,57 @@ const SidebarHeader = memo(function SidebarHeader({
   return (
     <div className="fv-sb-head" ref={headRef}>
       {root.remote ? (
-        <span className="fv-sb-root" title={root.folder}>
-          {root.name}
-        </span>
-      ) : (
-        <button
-          type="button"
-          className="fv-sb-root-btn"
-          title={`${root.folder} - Click to switch folder, or drag onto a pane`}
-          aria-expanded={folderMenuOpen}
-          onPointerDown={handleRootPointerDown}
-          onClick={() => {
-            if (rootSuppressClickRef.current) {
-              rootSuppressClickRef.current = false;
-              return;
-            }
-            setFolderMenuOpen((open) => !open);
-          }}
-        >
+        <Tooltip /* tooltip-allow: the full folder path behind the short name */ label={root.folder}>
           <span className="fv-sb-root">{root.name}</span>
-          <span className="fv-sb-root-chevron" aria-hidden="true">
-            <ChevronIcon open={true} />
-          </span>
-        </button>
+        </Tooltip>
+      ) : (
+        <Tooltip /* tooltip-allow: the full folder path, and what a click and a drag do */
+          label={`${root.folder} - Click to switch folder, or drag onto a pane`}
+        >
+          <Button
+            bare
+            className="fv-sb-root-btn"
+            aria-expanded={folderMenuOpen}
+            onPointerDown={handleRootPointerDown}
+            onClick={() => {
+              if (rootSuppressClickRef.current) {
+                rootSuppressClickRef.current = false;
+                return;
+              }
+              setFolderMenuOpen((open) => !open);
+            }}
+          >
+            <span className="fv-sb-root">{root.name}</span>
+            <span className="fv-sb-root-chevron" aria-hidden="true">
+              <ChevronIcon open={true} />
+            </span>
+          </Button>
+        </Tooltip>
       )}
       <div className="fv-sb-actions">
-        <button type="button" className="fv-sb-btn" aria-label="Refresh files" title="Refresh" onClick={onRefresh}>
-          <RefreshIcon />
-        </button>
-        <button
-          type="button"
-          className="fv-sb-btn"
-          aria-label="New file"
-          title="New File"
-          onClick={() => onStartCreate("", "file")}
-        >
-          <FilePlusIcon size={14} />
-        </button>
+        <Tooltip label="Refresh">
+          <Button bare className="fv-sb-btn" aria-label="Refresh files" onClick={onRefresh}>
+            <RefreshIcon />
+          </Button>
+        </Tooltip>
+        <Tooltip label="New File">
+          <Button bare className="fv-sb-btn" aria-label="New file" onClick={() => onStartCreate("", "file")}>
+            <FilePlusIcon size={14} />
+          </Button>
+        </Tooltip>
         {!root.remote ? (
-          <button
-            type="button"
-            className="fv-sb-btn"
-            aria-label="New folder"
-            title="New Folder"
-            onClick={() => onStartCreate("", "folder")}
-          >
-            <FolderPlusIcon size={14} />
-          </button>
+          <Tooltip label="New Folder">
+            <Button bare className="fv-sb-btn" aria-label="New folder" onClick={() => onStartCreate("", "folder")}>
+              <FolderPlusIcon size={14} />
+            </Button>
+          </Tooltip>
         ) : null}
       </div>
 
       {folderMenuOpen && !root.remote ? (
         <div className="ui-glass ui-popup fv-menu fv-folder-menu" role="region" aria-label="Switch folder">
-          <button
-            type="button"
+          <Button
+            bare
             className="fv-menu-item"
             onClick={() => {
               setFolderMenuOpen(false);
@@ -440,25 +441,28 @@ const SidebarHeader = memo(function SidebarHeader({
             }}
           >
             <span>Choose Folder…</span>
-          </button>
+          </Button>
           {otherRecentFolders.length > 0 ? (
             <>
               <div className="fv-menu-sep" />
               <div className="fv-folder-menu-label">Recent Folders</div>
               {otherRecentFolders.map((item) => (
-                <button
+                <Tooltip /* tooltip-allow: the full path the row's short parent path cuts */
                   key={item.path}
-                  type="button"
-                  className="fv-menu-item fv-folder-menu-item"
-                  title={item.path}
-                  onClick={() => {
-                    setFolderMenuOpen(false);
-                    onOpenFolder(item.path);
-                  }}
+                  label={item.path}
                 >
-                  <span className="fv-folder-menu-name">{item.name}</span>
-                  <span className="fv-menu-meta">{compactParentPath(item.path, homeDir)}</span>
-                </button>
+                  <Button
+                    bare
+                    className="fv-menu-item fv-folder-menu-item"
+                    onClick={() => {
+                      setFolderMenuOpen(false);
+                      onOpenFolder(item.path);
+                    }}
+                  >
+                    <span className="fv-folder-menu-name">{item.name}</span>
+                    <span className="fv-menu-meta">{compactParentPath(item.path, homeDir)}</span>
+                  </Button>
+                </Tooltip>
               ))}
             </>
           ) : null}

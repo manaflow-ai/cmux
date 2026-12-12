@@ -34,3 +34,11 @@ Not changed here: the macOS VM matrix's daily cadence (cmux#73982, its own lane)
 while its host lock was held, an hq runner-hook matter).
 
 Tests: tests/test_nightly_next_hedge_place.py.
+
+## Gate the hedge on primary progress
+
+A primary that finishes Release or installs a prebuilt app already has a compile verdict. Wait for failure or a
+stalled phase before using the second signer. The observer gives runner setup five minutes and any other active
+phase 30 minutes. After ten minutes without a runner, 45 minutes without a verdict, or repeated failed reads,
+the optional hedge skips. The placement still requires a different signer. Neither the diagnostic build nor its
+split-verdict job gates signing or publication.

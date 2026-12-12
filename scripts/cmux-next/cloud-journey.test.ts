@@ -10,7 +10,7 @@ import { execProbe, execProbeCommand, execProbeHop, execProbeMarkdown, machineSt
 import { rpcFailureReason } from "./cloud-journey";
 import { Api, clientPlatformOrigin, Journey, preclaimDeployFields, preclaimGuestFacts, preclaimHoldMinutes, meteredMachineTime, preclaimMetMarkdown, preclaimRefillImage, preclaimRefillToReady, runPreclaimBurst, runPreclaimChat, warmSpareRefusal } from "./cloud-journey";
 import { saveSendTrace, SEND_TRACE_SETTLE_MS } from "./cloud-journey";
-import { startMarks, claudeLoginPrograms, credentialSeen, judgeStubCredentials, launchCredentialStartProgram, loginBearer, loginPathAfterClaim, loginPrograms, MODEL_PLANE_PLACEHOLDER, startsOnLaunchCredential, preclaimPublicMeta, preclaimPublicStep, stubCodexAuth, validLogin, INSTALLER_SWIFT, JOURNEY_STUB_SCRIPT, journeyReadFileCommand, journeyChatFileCommand, journeyReadPrompt,
+import { startMarks, claudeLoginPrograms, credentialSeen, judgeStubCredentials, launchCredentialStartProgram, loginBearer, loginPathAfterClaim, stubBesideLogin, loginPrograms, MODEL_PLANE_PLACEHOLDER, startsOnLaunchCredential, preclaimPublicMeta, preclaimPublicStep, stubCodexAuth, validLogin, INSTALLER_SWIFT, JOURNEY_STUB_SCRIPT, journeyReadFileCommand, journeyChatFileCommand, journeyReadPrompt,
   journeyTextPrompt,
   journeyTextReply, MODEL_STUB_PY, newReds, capacityOnly, probeRow, readEnvFile, readyMs, resolveBackend, scrub, summaryMarkdown, swiftRawString, agentReady, milestoneLines, spareTaken } from "./cloud-journey";
 import { oidcSignIn, ownerKindGated, startAfterOwnerKind, START_RESENT_ENV, waitOwnerKind, waitPreflight, CODEX_STUB_CONFIG, OWNER_KIND_GATE_EXIT, OWNER_KIND_PROGRAM, PREFLIGHT_PROBE } from "./cloud-journey";
@@ -480,6 +480,20 @@ describe("cloud journey", () => {
     await expect(oidcSignIn("https://cloud-api.cmux.dev", env, [], ghOk(404) as never)).rejects.toThrow("has no POST /v1/auth/github-actions yet");
     await expect(oidcSignIn("https://cloud-api.cmux.dev", env, [], ghOk(401) as never)).rejects.toThrow("no valid CI_SESSION_TRUST row matches it");
   });
+  test("--sign-in oidc retries a transient GitHub token endpoint failure", async () => {
+    const statuses = [504, 502, 200];
+    let calls = 0;
+    const fake = async (_method: string, url: string) => {
+      calls++;
+      if (url.startsWith("https://gh.example/")) return { status: statuses.shift()!, body: calls < 3 ? {} : { value: "gh-jwt" } };
+      return { status: 200, body: { access_token: "stack-token", user: "user", session_expires_at: "later" } };
+    };
+    await expect(oidcSignIn("https://cloud-api.cmux.dev", {
+      ACTIONS_ID_TOKEN_REQUEST_URL: "https://gh.example/token",
+      ACTIONS_ID_TOKEN_REQUEST_TOKEN: "request-bearer",
+    }, [], fake as never)).resolves.toMatchObject({ token: "stack-token" });
+    expect(calls).toBe(4);
+  });
   test("backend names map to the cmux API Worker of each environment", () => {
     expect(resolveBackend("staging").api).toBe("https://cloud-api-staging.cmux.dev");
     expect(resolveBackend("prod")).toEqual({ name: "prod", api: "https://cloud-api.cmux.dev", stack: "prod" });
@@ -758,6 +772,16 @@ describe("cloud journey: Claude login route (cmux#40159)", () => {
     expect(loginPathAfterClaim({ receipt: false, launchCredential: true, launchOnMiss: true })).toBe("launch");
     // Codex, --gateway or --start-via app: no launch credential path, so the copy stays.
     expect(loginPathAfterClaim({ receipt: false, launchCredential: false, launchOnMiss: false })).toBe("copy");
+  });
+
+  test("the model stub never runs beside a login copy, whose installer refuses the stub's base URL", () => {
+    // 2026-12-07: 3 of 4 hourly prod Claude stub journeys failed "pass Claude login :: installer exit 72".
+    expect(stubBesideLogin({ provider: "claude", loginMayCopy: true })).toBe(false);
+    expect(stubBesideLogin({ provider: "claude", loginMayCopy: false })).toBe(true);
+    expect(stubBesideLogin({ provider: "codex", loginMayCopy: false })).toBe(false);
+    const installer = readFileSync(INSTALLER_SWIFT, "utf8");
+    expect(installer).toContain("'ANTHROPIC_BASE_URL'");
+    expect(installer).toContain("sys.exit(72)");
   });
 });
 

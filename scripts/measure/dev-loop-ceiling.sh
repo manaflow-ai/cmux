@@ -65,7 +65,7 @@ for loop in "${list[@]}"; do
     now=$(date +%s)
     if (( now - start >= loop_max_s )); then
       over=1
-      echo "dev-loop-ceiling: $loop ran over $loop_max_s s (DLC_LOOP_MAX_S); stopping it" >&2
+      ( trap '' PIPE; echo "dev-loop-ceiling: $loop ran over $loop_max_s s (DLC_LOOP_MAX_S); stopping it" >&2 ) || true
       kill -TERM -- "-$pid" 2>/dev/null
       sleep 15
       kill -KILL -- "-$pid" 2>/dev/null

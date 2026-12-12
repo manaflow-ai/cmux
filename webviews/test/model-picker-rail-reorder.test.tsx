@@ -169,7 +169,7 @@ test("a cancelled drag leaves the next click on the tab to pick it", async () =>
   rail.remove();
 });
 
-test("a drag moves a harness tab up the rail, keeps the order, and picks nothing", async () => {
+test("a drag moves a harness tab up the rail, ticks once per place it passes, keeps the order, and picks nothing", async () => {
   const { createRoot } = await import("react-dom/client");
   const { ModelPicker } = await import("../src/agent-session/acpmux/ModelPicker");
   const { modelPickerOrder, setModelPickerOrder } = await import("../src/agent-session/acpmux/modelPickerOrder");

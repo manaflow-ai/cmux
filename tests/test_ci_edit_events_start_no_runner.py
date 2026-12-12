@@ -71,8 +71,6 @@ EDIT_READS: dict[tuple[str, str], tuple[frozenset[str], str]] = {
         "into feat-cmux-next a skip reads the same as a warning"),
     ("classic-api-guard.yml", "pull_request_target"): (ALL, "fails a pull request into main that lacks the "
         "line; a skip under its name would read as a pass"),
-    ("classic-frozen-guard.yml", "pull_request_target"): (ALL, "fails a frozen change; a skip under its name "
-        "would read as a pass"),
     ("pr-router.yml", "pull_request"): (frozenset({"body", "base"}), "routes a body edit for the size "
         "budget's `size:` line and the classic API guard's `Classic API change:` line, and a base change for the "
         "guard (callees cmux-next-size-budget.yml, classic-api-guard.yml; each callee's own job `if:` skips the "

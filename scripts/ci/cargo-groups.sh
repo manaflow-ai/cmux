@@ -86,6 +86,18 @@ oom_kills() {
 
 if [[ -z "${CARGO_BUILD_JOBS:-}" ]]; then
   cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+  # SLOT_AFFINITY: an owned elastic slot is pinned to a share of the host's threads, and getconf counts every online
+  # thread. On a 96-thread host with the slot pinned to 16 (the job-start hook's `cmux-cargo-jobs: ... threads=16`)
+  # the darwin cross leg ran 96 + 9 x 20 = 276 jobserver tokens on 16 CPUs, group 1 took 1551-1773 s and
+  # acpmux-standalone's group 1228-1719 s (cmux jobs 148557810599, 148582367709, 2026-12-09), and run 48409134344
+  # passed the tree's 1798 s limit. `nproc` counts the CPUs this process may run on
+  # (sched_getaffinity, the cgroup's cpuset); the smaller of the two wins. A Mac has no nproc and keeps getconf.
+  # CARGO_GROUPS_NPROC moves nproc for tests.
+  affinity=$("${CARGO_GROUPS_NPROC:-nproc}" 2>/dev/null || true)
+  if [[ "$affinity" =~ ^[0-9]+$ ]] && ((affinity >= 1 && affinity < cores)); then
+    echo "cargo groups: this process may run on ${affinity} of ${cores} online cores"
+    cores=$affinity
+  fi
   # A runner whose memory is capped below its CPU count (a pool slot: every host thread visible, MemoryMax 24G)
   # counts one core per CARGO_GROUPS_GIB_PER_CORE (3) GiB of its cgroup's memory.max. The tokens below come to
   # about 3 x cores, and on a 96-thread host 96 + 9 x 20 of them in a 24 GiB slot had the kernel SIGKILL the

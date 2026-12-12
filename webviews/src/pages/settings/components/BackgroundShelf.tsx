@@ -593,19 +593,29 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
       await store.openWallpaperSettings();
       return;
     }
+    const snap = store.getSnapshot();
+    const bg =
+      ((snap.rows.get(BACKGROUND_KEY)?.value ?? snap.rows.get(BACKGROUND_KEY)?.default) as string | undefined) ??
+      current;
+    const opRow = snap.rows.get(BACKGROUND_OPACITY_KEY);
+    const opRaw = opRow?.value ?? snap.host?.derived?.[BACKGROUND_OPACITY_KEY] ?? opRow?.default;
+    const op = typeof opRaw === "number" && Number.isFinite(opRaw) ? opRaw : currentOpacity;
     if (item.id === "none") {
-      if (current !== "none" && currentOpacity > 0 && currentOpacity < 1) {
-        lastWallpaperOpacityRef.current = currentOpacity;
-        writeLastWallpaperOpacity(currentOpacity);
+      if (bg !== "none" && op > 0 && op < 1) {
+        lastWallpaperOpacityRef.current = op;
+        writeLastWallpaperOpacity(op);
       }
-      if (current !== "none") await store.set(BACKGROUND_KEY, "none");
-      if (currentOpacity < 0.999) await store.set(BACKGROUND_OPACITY_KEY, 1);
+      if (bg !== "none") await store.set(BACKGROUND_KEY, "none");
+      if (op < 0.999) await store.set(BACKGROUND_OPACITY_KEY, 1);
       return;
     }
+    const wasOpaque = op >= 0.999;
     await store.set(BACKGROUND_KEY, item.id);
-    if (currentOpacity >= 0.999) {
+    if (wasOpaque) {
       const target = lastWallpaperOpacityRef.current ?? readLastWallpaperOpacity() ?? DEFAULT_WALLPAPER_OPACITY;
       await store.set(BACKGROUND_OPACITY_KEY, target);
+    } else {
+      await restoreOpacityIfOpaque();
     }
   };
 

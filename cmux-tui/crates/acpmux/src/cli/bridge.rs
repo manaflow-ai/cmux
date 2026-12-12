@@ -118,7 +118,7 @@ fn named(word: &str) -> Result<App> {
 /// Who a `send` with no `--from` is from: `ACPMUX_FROM`, this session's name, what an agent
 /// harness's shell names (`cli/sender.rs`), else this machine's terminal.
 async fn sender() -> String {
-    if let Some(from) = std::env::var(crate::cli::sender::FROM_ENV).ok().filter(|v| !v.is_empty()) {
+    if let Some(from) = std::env::var(crate::sender::FROM_ENV).ok().filter(|v| !v.is_empty()) {
         return from;
     }
     if let Ok(id) = std::env::var(crate::acpmux_mcp::SESSION_ENV)
@@ -129,7 +129,7 @@ async fn sender() -> String {
     {
         return name.to_owned();
     }
-    crate::cli::sender::of_this_process()
+    crate::sender::of_this_process()
         .unwrap_or_else(|| format!("a terminal on {}", crate::host_pressure::host_name()))
 }
 

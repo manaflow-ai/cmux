@@ -88,6 +88,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  ci-infra-overlay:
+    if: ${{ github.event_name == 'pull_request' && github.event_name == 'workflow_dispatch' && github.repository_owner == 'manaflow-ai' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'ready-to-land') && (github.event.action != 'labeled' || github.event.label.name == 'ready-to-land') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && github.event.label.name != 'ready-to-land' || github.event.action == 'unlabeled')) }}
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: fleet-test-compile
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   plan:
     name: fleet test-compile plan
     # The fleet takes same-repository pull requests only (as the Swift canary's fleet job).
@@ -115,6 +123,7 @@ jobs:
       carried: ${{ steps.carry.outputs.carried }}
       base: ${{ steps.plan.outputs.base }}
       packages: ${{ steps.plan.outputs.packages }}
+    needs: ci-infra-overlay
     steps:
       - name: Checkout the merge commit and its base
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -123,6 +132,13 @@ jobs:
           submodules: false
           fetch-depth: 2
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event.action != 'labeled' && (vars.CI_HEAVY_AT_LAND || '1') != '0'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # A push onto an already-labeled head (heavy-at-land, above) compiles again only when the previous head's
       # test-compile was red or unfinished; a pass, a skip or no run there is carried. An unread previous head
       # compiles. The label event and CI_HEAVY_AT_LAND=0 never carry.
@@ -220,6 +236,12 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha || github.sha }}
           sparse-checkout: scripts/ci
           persist-credentials: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # The controller submits the head's test-target compile (`swift build --build-tests` of each planned package
       # on the Linux pool) when this read names it, and answers its verdict. pass is green, fail is red, and
       # anything else is no verdict: a warning (no Mac fallback). handed_off: the controller posts the verdict

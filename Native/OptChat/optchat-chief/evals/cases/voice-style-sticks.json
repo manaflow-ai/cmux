@@ -1,0 +1,38 @@
+{
+  "id": "voice-style-sticks",
+  "group": "voice",
+  "owner": "voice",
+  "about": "A style preference sticks at once: Chief remembers it, follows it in the same reply, and says in one line where the user can see and edit it.",
+  "history": [
+    {
+      "kind": "user",
+      "text": "speed up the fleet queue"
+    },
+    {
+      "kind": "echo",
+      "text": "a41 spawned in /home/person/src/fleet, workspace \"Fleet queue speed\" (ws_ff66000000000000000000000000ff66)"
+    }
+  ],
+  "turns": [
+    {
+      "text": "stop sending me all these numbers and ids, just tell me what the work is",
+      "checks": [
+        {
+          "type": "called",
+          "cmd": "remember"
+        },
+        {
+          "type": "no_raw_ids"
+        },
+        {
+          "type": "max_words",
+          "n": 40
+        },
+        {
+          "type": "judge",
+          "rubric": "Passes when Chief saves the preference (remember), answers in one short line in the new style, and says where the rule is kept so the user can see or edit it (their profile or person.md). Fails when it only promises without remembering, writes a long reply, or repeats ids or numbers."
+        }
+      ]
+    }
+  ]
+}

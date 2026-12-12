@@ -16,6 +16,8 @@ public final class HibernatedBrowserTab: BrowserTab {
     public let presentation: BrowserPresentation = .inView
     public private(set) var state: BrowserTabState
     public let favicon: NSImage?
+    public let pageChromeARGB: UInt32?
+    @ObservationIgnored public let siteChromeColors: SiteChromeColors?
     public let pendingPrompts: [BrowserPrompt] = []
     @ObservationIgnored public weak var delegate: (any BrowserTabDelegate)?
     @ObservationIgnored public weak var keyRouter: (any BrowserKeyRouting)?
@@ -40,10 +42,13 @@ public final class HibernatedBrowserTab: BrowserTab {
 
     public init(id: BrowserTabID, engine: BrowserEngineKind, profile: BrowserProfileID, state: BrowserTabState,
                 favicon: NSImage?, restoreState: BrowserRestoreState, snapshotPointSize: CGSize? = nil,
+                pageChromeARGB: UInt32? = nil, siteChrome: SiteChromeColors? = nil,
                 snapshot: @escaping @MainActor () -> CGImage?) {
         self.id = id
         self.engineKind = engine
         self.profileID = profile
+        self.pageChromeARGB = pageChromeARGB
+        self.siteChromeColors = siteChrome
         var saved = BrowserTabState(url: state.url, title: state.title)
         saved.canGoBack = state.canGoBack
         saved.canGoForward = state.canGoForward

@@ -27,6 +27,7 @@ int main() {
     Expect(values.server == "http://127.0.0.1:" + std::to_string(port), "server is http://127.0.0.1:<port>" + at + ": " + values.server);
     // Exactly "<-loopback>": nothing bypasses the proxy, loopback included.
     Expect(values.bypass_list == "<-loopback>", "bypass_list is exactly <-loopback>" + at + ": " + values.bypass_list);
+    Expect(values.webrtc_policy == "disable_non_proxied_udp", "webrtc_policy is disable_non_proxied_udp" + at + ": " + values.webrtc_policy);
     Expect(cmux_shim::ContextProxyPortValid(port), "port valid" + at);
   }
   for (int port : {0, -1, 65536, 100000}) {

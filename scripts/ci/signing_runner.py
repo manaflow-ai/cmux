@@ -98,15 +98,16 @@ ENABLED_VALUE = "1"
 # (its `name:` or id; a matrix adds " (...)"). The one copy in this repository: tests/test_ci_signing_owned_mac.py
 # reads it (picker_signing_jobs) and fails on any job that reads this script's owned pick and is not here.
 # publish-nightly-next-github is not one: it uploads on GitHub-hosted Ubuntu and never takes an owned Mac. Nor is
-# keep-published-dsyms since #62030: it retains symbols on the one-job JIT VM (cmux-gcp-nightly-jit-x64), off the signer.
-# nightly-next-hedge (#63757) signs nothing, yet compiles on the other signer Mac behind the same claim gate, so glaeda
-# gives it the whole mini like nightly-next-one and the cap counts the mini it holds.
+# keep-published-dsyms since #62030: it retains symbols on the one-job JIT VM (cmux-need-secret-nightly), off the signer.
+# nightly-next-hedge is not one since 2026-12-09: it signs nothing and compiles on the nightly build pool, off every signer
+# (Leo, 2026-12-09: "we should be able to just have a super locked down thing that just signs if we need to").
+# generate-nightly-deltas and nightly-next-deltas hold the Sparkle private key, so they sign on the trusted signer
+# behind the claim gate (cmux#78956 undoes cmux#78425's move to the shared pool; cmuxterm-hq
+# docs/design/signer-service.md: the key stays with the signer). The keyless build-nightly-deltas is not one.
 SIGNING_JOBS = {
     "nightly.yml": ("build-sign-notarize-nightly", "recover-nightly-next-notarization",
-                    "generate-nightly-deltas", "publish-nightly",
-                    "republish-nightly-deltas", "nightly-next-one",
-                    "nightly-next-pkg", "sign-live-code-variant", "nightly-next-deltas",
-                    "nightly-next-hedge"),
+                    "generate-nightly-deltas", "publish-nightly", "nightly-next-one",
+                    "nightly-next-pkg", "sign-live-code-variant", "nightly-next-deltas"),
     "release.yml": ("build-sign-notarize",),
     "cmux-next-dev-daily.yml": ("Sign cmux NEXT DEV",),
 }
@@ -144,9 +145,14 @@ DRAIN_SNAPSHOT_MAX_MINUTES = 15.0
 ACTIVE_RUN_STATUSES = ("in_progress", "waiting", "pending", "requested")
 # A GitHub 5xx is retried this many times before the count gives up (run 40899583793's pick gave up on one 502).
 READ_RETRIES = 2
+# The mark a pool runner's name carries after its Mac: "-" and the pool name that opens the runner label
+# prefix (pr_runner_pool.RUNNER_LABEL_PREFIX is "<pool>-runner-"), read from that config, not spelled again.
+RUNNER_NAME_MARK = "-" + pool.RUNNER_LABEL_PREFIX.split("-runner-", 1)[0]
+
+
 def member(name: str) -> str:
     """The mini a glaeda runner runs on: its name before `-glaeda` (pool, gui, fast and dedicated runners alike)."""
-    head, found, _ = (name or "").partition("-glaeda")
+    head, found, _ = (name or "").partition(RUNNER_NAME_MARK)
     return head if found and head else ""
 
 

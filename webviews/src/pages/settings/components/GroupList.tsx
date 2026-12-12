@@ -10,18 +10,26 @@ import {
   type FocusEvent,
   type ReactNode,
 } from "react";
+import { Button } from "../../../ui/Button";
 import type { SchemaRow } from "../schema";
 import type { CategoryGroup } from "../categories";
+import { APP_THEME_KEY, THEME_KEY } from "../cardRows";
+import { useColorScheme } from "../colorScheme";
+import { useSettingsSelector, useStore } from "../context";
+import { Icon } from "../icons";
+import { managedOf, valueOf } from "../store";
 import { locale, text } from "../strings";
-import { PHASE1_SUMMARIES, PHASE1_TITLES } from "../phase1Overhaul";
+import { parseThemeSpec, themeFor } from "../themeSpec";
+import { PHASE1_SUMMARIES, PHASE1_TITLES, phase1SectionVisible, type Phase1ConditionalSpec } from "../phase1Overhaul";
 import { APP_LANGUAGE_KEY, LanguageRelaunchRow } from "./LanguageRelaunchRow";
 import { SettingRow } from "./SettingRow";
-import { MoreOptions } from "./MoreOptions";
 import type { ArrangedGroup } from "../rowLevels";
 import { GroupHeader } from "./GroupHeader";
 import { BackgroundShelf } from "./BackgroundShelf";
 import { Card } from "./cardModules";
 import { Phase1CustomRow } from "./Phase1Rows";
+import { ScopeOverrides } from "./ScopeOverrides";
+import { ThemeOverrides } from "./ThemeOverrides";
 import { useFocusAfterDraw, useNearViewport } from "../nearViewport";
 
 /** Rows a category draws in its first frame: more than a tall window shows. */
@@ -37,6 +45,21 @@ let drewFirstCategory = false;
 
 /** The next category drawn draws whole, as the first does: a language change draws the shown
  * category again (SettingsPage), and a page cut to 24 rows would shorten under its scroll offset. */
+/** A card drawn only while its parent setting has the value `spec` names (Developer > Internal, only
+ * with Internal Developer Mode on); a link or search hit to one of its rows still shows it. */
+function VisibleWhen({
+  spec,
+  focused,
+  children,
+}: {
+  spec: Phase1ConditionalSpec;
+  focused: boolean;
+  children: ReactNode;
+}) {
+  const value = useSettingsSelector((state) => valueOf(state, spec.parent));
+  return focused || phase1SectionVisible(spec, value) ? children : null;
+}
+
 export function drawNextCategoryWhole(): void {
   drewFirstCategory = false;
 }
@@ -116,10 +139,11 @@ export function GroupList({
     const proposed = group as ArrangedGroup;
     const title = proposed.untitled ? "" : shownGroupTitle(text(group.title), pageTitle);
     const help = groupHelp?.[group.key];
-    return (
+    const section = (
       <section className="group" key={group.key} data-group={group.key}>
         <div>
           {title && (help ? <GroupHeader title={title} help={help} /> : <h3 className="group-title">{title}</h3>)}
+          {group.key === "appearance.theme" && <ThemeOverridesSlot />}
           <div className="rows">
             {proposed.leadWidget === "updateHero" && (
               <Card card="appUpdate" focus={null} workspace={null} reveal={false} embedded />
@@ -138,6 +162,13 @@ export function GroupList({
                       <SettingRow row={entry.row} focused={entry.row.key === focus} />
                       {/* The menus keep the launch language: a Relaunch row under Language while they differ. */}
                       {entry.row.key === APP_LANGUAGE_KEY && <LanguageRelaunchRow />}
+                      {/* Theme overrides in effect: scope overrides and a split app chrome theme. */}
+                      {entry.row.key === THEME_KEY && (
+                        <>
+                          <ScopeOverrides />
+                          <AppThemeConflictRow />
+                        </>
+                      )}
                     </Fragment>
                   ),
                 )
@@ -149,11 +180,19 @@ export function GroupList({
                     {row.key === APP_LANGUAGE_KEY && <LanguageRelaunchRow />}
                   </Fragment>
                 ))}
-            {/* The card's More Options row and the rows it opens (rowLevels.ts). */}
-            {proposed.more && proposed.more.length > 0 && <MoreOptions rows={proposed.more} focus={focus} />}
           </div>
         </div>
       </section>
+    );
+    if (!proposed.visibleWhen) return section;
+    return (
+      <VisibleWhen
+        key={group.key}
+        spec={proposed.visibleWhen}
+        focused={focus !== null && group.rows.some((row) => row.key === focus)}
+      >
+        {section}
+      </VisibleWhen>
     );
   });
 }
@@ -409,3 +448,40 @@ const SearchSlot = memo(function SearchSlot({
     </div>
   );
 });
+
+function ThemeOverridesSlot() {
+  const connected = useSettingsSelector((state) => state.connected);
+  return <ThemeOverrides disabled={!connected} />;
+}
+
+/** Shown under Color scheme when `appearance.appTheme` splits chrome from the terminal theme. */
+function AppThemeConflictRow() {
+  const store = useStore();
+  const side = useColorScheme();
+  const connected = useSettingsSelector((state) => state.connected);
+  const appValue = useSettingsSelector((state) => valueOf(state, APP_THEME_KEY));
+  const terminalValue = useSettingsSelector((state) => valueOf(state, THEME_KEY));
+  const managed = useSettingsSelector((state) => managedOf(state, APP_THEME_KEY));
+  if (typeof appValue !== "string" || appValue === "" || appValue === "followTerminal") return null;
+  const appSpec = parseThemeSpec(appValue);
+  const shown = appSpec ? themeFor(appSpec, side, appValue) : appValue;
+  const termSpec = typeof terminalValue === "string" && terminalValue !== "" ? parseThemeSpec(terminalValue) : null;
+  const terminalShown = termSpec ? themeFor(termSpec, side, "") : "";
+  if (terminalShown !== "" && shown === terminalShown) return null;
+  return (
+    <div className="row row-note" data-override="appTheme">
+      <Icon name="layers" />
+      <span className="row-note-text">App chrome uses {shown} separately from terminals.</span>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="link-button"
+        disabled={!connected || managed !== null}
+        onClick={() => void store.set(APP_THEME_KEY, "followTerminal")}
+      >
+        Match terminals
+      </Button>
+    </div>
+  );
+}

@@ -3,7 +3,7 @@
 
 use super::driver::Inner;
 use super::keys::{implied_text, modifier_bits, mouse_button, virtual_key_code};
-use crate::protocol::{DriverError, required_str, timeout_of};
+use crate::protocol::{DriverError, ErrorCode, required_str, timeout_of};
 use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -73,8 +73,30 @@ impl Inner {
             }
             other => return Err(DriverError::invalid(format!("Unknown mouse event {other}"))),
         }
-        self.send_until(&session, "Input.dispatchMouseEvent", event, deadline)?;
+        let sent = self.send_until(&session, "Input.dispatchMouseEvent", event, deadline);
+        self.released(kind, sent)?;
         Ok(Value::Null)
+    }
+
+    /// A release whose tab closed before Chromium answered it was delivered:
+    /// the page closed itself in response (a button whose click handler calls
+    /// `window.close()`), and Chromium drops the reply with the tab's CDP
+    /// session. On a loaded machine the detach wins the race with the reply
+    /// (run 47624495865: a popup's own close button failed the click with
+    /// "Target closed: CDP session … detached"). Playwright's click resolves
+    /// there too. A press, or a release to a browser that is gone (the
+    /// connection closed), still fails.
+    fn released(&self, kind: &str, sent: Result<Value, DriverError>) -> Result<Value, DriverError> {
+        match sent {
+            Err(error)
+                if kind == "up"
+                    && error.code == ErrorCode::Closed
+                    && self.conn.closed_reason().is_none() =>
+            {
+                Ok(Value::Null)
+            }
+            other => other,
+        }
     }
 
     /// Whether this pointer event goes as touch: the app announced touch
@@ -132,7 +154,8 @@ impl Inner {
             other => return Err(DriverError::invalid(format!("Unknown mouse event {other}"))),
         };
         let event = json!({"type": kind, "touchPoints": points, "modifiers": modifiers});
-        self.send_until(session, "Input.dispatchTouchEvent", event, deadline)?;
+        let sent = self.send_until(session, "Input.dispatchTouchEvent", event, deadline);
+        self.released(if kind == "touchEnd" { "up" } else { kind }, sent)?;
         Ok(Value::Null)
     }
 
@@ -197,7 +220,8 @@ impl Inner {
             }
             other => return Err(DriverError::invalid(format!("Unknown key event {other}"))),
         }
-        self.send_until(&session, "Input.dispatchKeyEvent", event, deadline)?;
+        let sent = self.send_until(&session, "Input.dispatchKeyEvent", event, deadline);
+        self.released(kind, sent)?;
         Ok(Value::Null)
     }
 

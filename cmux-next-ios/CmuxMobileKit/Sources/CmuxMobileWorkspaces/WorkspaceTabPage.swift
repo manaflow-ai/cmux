@@ -30,6 +30,9 @@ struct WorkspaceTabPage: View {
             ScreenSharingTabPage(source: source, context: context)
         } else if let tab = source.entry(tabID)?.tab, let workspace = source.listedWorkspace {
             page(tab, workspace)
+                // A chat on a page the person does not look at now (a neighbour page, the tab grid,
+                // a swipe or a menu over it) is not being read (`AgentChatStore.reading`).
+                .environment(\.chatPageAway, !(context.isActivePage && context.isInteractive))
                 .onAppear {
                     source.remember(context.safeAreaInsets, pageSize: context.pageSize)
                     source.pageAppeared(tabID)
@@ -64,6 +67,11 @@ struct WorkspaceTabPage: View {
             // motion (I57: never a snap; nothing moves when it is there).
             .onChange(of: context.isInteractive) { _, interactive in
                 if interactive, surface.following { surface.scrollToBottom() }
+            }
+            // Beside the tab on screen with nothing sliding it in: its list stops following the
+            // stream change by change (`AgentChatSurface.pageOffScreen`).
+            .onChange(of: context.isOffScreen, initial: true) { _, offScreen in
+                if surface.pageOffScreen != offScreen { surface.pageOffScreen = offScreen }
             }
         case .terminal:
             // Claude Code and Codex: the terminal and a View Only chat of its session, both parked;

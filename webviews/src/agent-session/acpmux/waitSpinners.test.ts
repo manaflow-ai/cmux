@@ -10,7 +10,6 @@ import { join, relative } from "node:path";
 const ROOT = import.meta.dir;
 
 const BARE_SPINNER_OK: Record<string, string> = {
-  "PaneLoadingMark.tsx": "already delayed: shows only past 600 ms (cmux#48720)",
   "autoSession/AutoSessionBanner.tsx": "already delayed with useAfterDelay",
   "composer/pasteLoading.tsx": "already delayed: shows only past 400 ms",
   "conversation/DelayedSpinner.tsx": "the Cloud start delay itself (cmux#55978)",
@@ -36,7 +35,6 @@ const BARE_SPINNER_OK: Record<string, string> = {
   "summary/WorkflowSummary.tsx": "running work: a workflow",
   "toolCards/ToolCards.tsx": "running work: a tool card",
   "worktreeSetup.tsx": "running work: a setup step",
-  "MoveToAutoCloud.tsx": "running work: a chat being moved (cmux#54507)",
   "composer/attachmentIntake.tsx": "running work: an original still uploading (cmux#51599)",
 };
 

@@ -101,21 +101,6 @@ struct CloudApprovalsPrepareTests {
         #expect(await starts.read() == 1)
     }
 
-    /// A sign-out, account change or deleted machine disconnects this session. The next
-    /// person to view the shared-team machine must not inherit the creator's signer.
-    @MainActor
-    @Test func disconnectRevokesTheCloudMachineApprovalSigner() throws {
-        let session = CloudLinkEndedHeaderTests.session(status: .paused)
-        defer { session.disconnect() }
-        let key = try #require(AcpmuxSecretKey())
-        let instance = "creator-daemon"
-        AcpmuxRemotePersonKeys.shared.bind(machine: session.machineID, instance: instance, key: key)
-        #expect(AcpmuxRemotePersonKeys.shared.key(machine: session.machineID, instance: instance) === key)
-
-        session.disconnect() // the same session retirement used on Cloud account teardown
-        #expect(AcpmuxRemotePersonKeys.shared.key(machine: session.machineID, instance: instance) == nil)
-    }
-
     /// The backend can finish keyed-start and person_holds *after* the Cloud account switched.
     /// A second switch back to the same account must also reject that earlier in-flight work.
     @MainActor

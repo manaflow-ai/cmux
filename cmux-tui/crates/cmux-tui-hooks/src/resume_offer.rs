@@ -64,6 +64,14 @@ pub(super) fn needs_offer(id: &str, context: &Context) -> bool {
     if conflict_row(provider, &path).is_some() {
         return false;
     }
+    // The person turned these hooks on with an older installer; cmux rewrites
+    // them itself (`refresh_legacy_hooks`), so there is nothing to offer.
+    if super::legacy_hooks::has_legacy_format(provider)
+        && std::fs::read_to_string(&path)
+            .is_ok_and(|content| super::legacy_hooks::holds_legacy_helper(provider, &content))
+    {
+        return false;
+    }
     let from_env_override = context.provider_path_from_env_override(provider);
     matches!(provider_status(provider, &path, from_env_override), Ok(("absent" | "partial", _)))
 }

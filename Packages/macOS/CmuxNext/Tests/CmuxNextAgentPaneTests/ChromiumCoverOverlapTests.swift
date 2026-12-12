@@ -22,7 +22,7 @@ struct ChromiumCoverOverlapTests {
         var onLaunchImageCleared: (() -> Void)?
         var clearedCount = 0
 
-        func showLaunchImage(_ image: NSImage, limit: Duration) {
+        func showLaunchImage(_ image: NSImage, at _: CGRect?, limit: Duration) {
             let view = NSView(frame: bounds)
             addSubview(view, positioned: .below, relativeTo: nil)
             launchImageView = view

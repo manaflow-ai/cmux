@@ -19,13 +19,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("app_review_gate", ROOT / "cmux-next-ios/scripts/app_review_gate.py")
-gate = importlib.util.module_from_spec(SPEC)
-assert SPEC.loader
-# Registered before exec: dataclasses (and anything else that looks the module
-# up by name while it runs) needs it in sys.modules on Python 3.12.
-sys.modules[SPEC.name] = gate
-SPEC.loader.exec_module(gate)
+sys.path.insert(0, os.path.dirname(str(ROOT / "cmux-next-ios/scripts/app_review_gate.py")))
+import app_review_gate as gate  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
 
 
 def write(root: Path, rel: str, text: str) -> None:
@@ -2013,7 +2008,7 @@ class InternalSubmissionTests(unittest.TestCase):
 
     def test_api_submission_keeps_release_keys_on_isolated_linux(self) -> None:
         job = self.workflow("ios-internal-submit.yml")["jobs"]["submit"]
-        self.assertEqual(job["runs-on"], "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}")
+        self.assertEqual(job["runs-on"], "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}")
         self.assertEqual(job["environment"], "release")
         self.assertEqual(job["needs"], "check")
         steps = job["steps"]

@@ -16,7 +16,7 @@ fn every_forward_wait_recovers() {
 }
 
 fn hub_on(env: &[&str], start_timeout_ms: u64) -> Arc<Hub> {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut argv = vec!["/usr/bin/env"];
     argv.extend(env);
     argv.extend(["python3", fake]);

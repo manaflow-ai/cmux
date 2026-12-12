@@ -1,4 +1,4 @@
-//! chief_settings.upload*: the cases `ChiefAvatarUploads` decided in Swift (keys, limits, newest, order).
+//! chief_settings.upload*: the cases `AvatarUploads` decided in Swift (keys, limits, newest, order).
 
 use cmux_home_rules::call;
 use serde_json::{Value, json};
@@ -9,21 +9,28 @@ fn op(name: &str, request: Value) -> Value {
 
 #[test]
 fn keys_are_one_folder_name() {
-    assert_eq!(
-        op("uploadKey", json!({"kind": "chief", "id": "agent_mux"})),
-        json!("chief-agent%5Fmux")
-    );
     assert_eq!(op("uploadKey", json!({"kind": "agent", "id": "sess-1"})), json!("agent-sess%2D1"));
     assert_eq!(
-        op("uploadKey", json!({"kind": "chief", "id": "../agent_mux/.."})),
-        json!("chief-%2E%2E%2Fagent%5Fmux%2F%2E%2E")
+        op("uploadKey", json!({"kind": "agent", "id": "../sess/.."})),
+        json!("agent-%2E%2E%2Fsess%2F%2E%2E")
     );
-    for key in ["chief-agent%5Fmux", "agent-sess%2D1", "chief-abc123"] {
+    // Chiefs have no uploads since the Chief pet was removed: their key is never a key.
+    assert_eq!(op("uploadKey", json!({"kind": "chief", "id": "agent_mux"})), json!("chief-"));
+    for key in ["agent-sess%2D1", "agent-abc123"] {
         assert_eq!(op("uploadIsKey", json!({"key": key})), json!(true), "{key}");
     }
-    for bad in
-        ["", "chief-", "agent-", "other-x", "chief-../x", "chief-a/b", "chief-a b", "chief-é"]
-    {
+    for bad in [
+        "",
+        "chief-",
+        "agent-",
+        "other-x",
+        "chief-agent%5Fmux",
+        "chief-abc123",
+        "agent-../x",
+        "agent-a/b",
+        "agent-a b",
+        "agent-é",
+    ] {
         assert_eq!(op("uploadIsKey", json!({"key": bad})), json!(false), "{bad}");
     }
 }
@@ -73,6 +80,7 @@ fn a_moving_gif_must_be_small() {
 
 #[test]
 fn the_newest_still_and_its_gif_are_taken() {
+    // "worn": the marker an upload kept beside it while the Chief pet's characters existed.
     let names = json!([
         "worn",
         "0000000000001-aaaaaaaa-still.png",
@@ -110,24 +118,10 @@ fn stamps_sort_by_time() {
 }
 
 #[test]
-fn a_later_intent_wins() {
+fn a_later_removal_wins() {
     let p = |v: Value| op("uploadPublish", v);
-    assert_eq!(
-        p(json!({"generation": 3, "wornOver": "orb"})),
-        json!({"publish": true, "wornOver": "orb"})
-    );
-    assert_eq!(
-        p(json!({"generation": 3, "removedAt": 4, "wornOver": "orb"}))["publish"],
-        json!(false)
-    );
+    assert_eq!(p(json!({"generation": 3})), json!({"publish": true}));
+    assert_eq!(p(json!({"generation": 3, "removedAt": 4}))["publish"], json!(false));
     assert_eq!(p(json!({"generation": 3, "removedAt": 3}))["publish"], json!(false));
     assert_eq!(p(json!({"generation": 3, "removedAt": 2}))["publish"], json!(true));
-    let pick = |generation: i64, mascot: Value| {
-        p(json!({"generation": 3, "wornOver": "orb", "pick": {"generation": generation, "mascot": mascot}}))
-            ["wornOver"]
-            .clone()
-    };
-    assert_eq!(pick(5, json!("cat")), json!("cat"));
-    assert_eq!(pick(5, json!(null)), json!(null));
-    assert_eq!(pick(2, json!("cat")), json!("orb"));
 }

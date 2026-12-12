@@ -39,6 +39,7 @@
 #   records submission_id=unsubmitted: it is never accepted, so it reaches the
 #   6 h fallback like a refused submission.
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 if [ "$#" -ne 6 ]; then
   echo "usage: resume-stapled-app-notarization.sh <state> <signed-app> <release-dmg> <immutable-dmg> <app-entitlements> <outer-state>" >&2
   exit 2

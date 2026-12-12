@@ -269,28 +269,29 @@ impl Geometry {
     pub fn hit(&self, x: f64, y: f64) -> Option<Hit> {
         let line = self.line_at(y)?;
         let slot = slot_in(line, x)?;
-        if slot.kind == SlotKind::Group && !self.allows(slot, Zone::Into) {
-            if let Some(around) = self.around(&slot.key, y) {
-                return Some(around);
-            }
+        if slot.kind == SlotKind::Group
+            && !self.allows(slot, Zone::Into)
+            && let Some(around) = self.around(&slot.key, y)
+        {
+            return Some(around);
         }
         let zone = zone_of(slot, x, y);
         // An open header's bottom quarter sits right over its first member: a drop
         // there goes before that member, first in the group.
-        if slot.kind == SlotKind::Group && zone == Zone::After {
-            if let Some(first) = self.first_member.get(&slot.key) {
-                if self.allows(first, Zone::Before) {
-                    return Some(accepted_hit(first, Zone::Before));
-                }
-            }
+        if slot.kind == SlotKind::Group
+            && zone == Zone::After
+            && let Some(first) = self.first_member.get(&slot.key)
+            && self.allows(first, Zone::Before)
+        {
+            return Some(accepted_hit(first, Zone::Before));
         }
         if self.allows(slot, zone) {
             return Some(accepted_hit(slot, zone));
         }
-        if let Some(parent) = &slot.parent {
-            if let Some(around) = self.around(parent, y) {
-                return Some(around);
-            }
+        if let Some(parent) = &slot.parent
+            && let Some(around) = self.around(parent, y)
+        {
+            return Some(around);
         }
         let accepted = self
             .acceptance

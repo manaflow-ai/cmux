@@ -88,8 +88,8 @@ fn frame(conn: &Conn, movable: &Movable) -> Option<Value> {
         || conn.watch_all.load(Ordering::SeqCst)
         || conn.watch_tools.load(Ordering::SeqCst)
         || *conn.watch_inventory.lock().unwrap_or_else(|e| e.into_inner())
-        || conn.page_hidden.load(Ordering::SeqCst)
-        || conn.list_hidden_at.load(Ordering::SeqCst) != 0
+        || conn.hidden.page.load(Ordering::SeqCst)
+        || conn.is_list_hidden()
         || conn.rows_left_out.load(Ordering::SeqCst) != 0
         || conn.follows.any()
         || !conn.created.lock().unwrap_or_else(|e| e.into_inner()).is_empty()

@@ -15,7 +15,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-OWNED_ROUTE = re.compile(r"LINUX_RUNNER|RUNNER_POOLS|cmux-gcp|cmux-fleet|CI_TRUSTED_RUNNER|linux_runner")
+OWNED_ROUTE = re.compile(r"LINUX_RUNNER|RUNNER_POOLS|cmux-need-|cmux-fleet|CI_TRUSTED_RUNNER|linux_runner")
 NO_CACHE = "${{ !startsWith(github.workspace, '/home/runner/work/') }}"
 # RFD 0148 row 19: setup-bun's built-in cache also saves only on base branches.
 BASE_ONLY = ("github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && "

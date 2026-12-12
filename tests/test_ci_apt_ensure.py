@@ -17,6 +17,10 @@ installed zsh (cmux#75578, tooling-tests jobs 146025129491 and 146079193268, 202
 
 from __future__ import annotations
 
+# The script passes `-o Acquire::...=N` network limits to apt-get; the stubs read the call without them.
+STRIP_APT_OPTIONS = ('a=(); while [ $# -gt 0 ]; do if [ "$1" = -o ]; then shift 2; else a+=("$1"); shift; fi; done; '
+                     'set -- "${a[@]}"\n')
+
 import os
 import re
 import stat
@@ -55,6 +59,7 @@ class AptEnsureTest(unittest.TestCase):
                        f'grep -qx -- "${{@: -1}}" {state} && printf installed || exit 1\n')
             # apt-get install -y P...: records the call and marks each package installed.
             write_stub(stubs, "apt-get",
+                       STRIP_APT_OPTIONS +
                        f'echo "apt-get $*" >> {calls}\n'
                        f'if [ "$1" = install ]; then shift 2; printf "%s\\n" "$@" >> {state}; fi\n')
             write_stub(stubs, "sudo",
@@ -63,7 +68,7 @@ class AptEnsureTest(unittest.TestCase):
             write_stub(stubs, "id", '[ "$1" = -u ] && echo 1010 || echo ghrun\n')
             env = {**os.environ, "PATH": f"{stubs}:/usr/bin:/bin", "RUNNER_NAME": "lane-build-1"}
             result = subprocess.run(["bash", str(SCRIPT), *packages], env=env, text=True,
-                                    capture_output=True, check=False)
+                                    capture_output=True, check=False, stdin=subprocess.DEVNULL)
             log = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
             return result, log
 
@@ -99,6 +104,7 @@ class AptEnsureTest(unittest.TestCase):
             # apt-get holds the lists and dpkg locks while it runs; a second apt-get meanwhile fails on them, and an
             # install that could not update first finds no candidate, as on a fresh runner whose lists are empty.
             write_stub(stubs, "apt-get",
+                       STRIP_APT_OPTIONS +
                        f'echo "apt-get $*" >> {calls}\n'
                        f'mkdir {held} 2>/dev/null || {{ echo "E: Could not get lock {held}" >&2; exit 100; }}\n'
                        f'sleep 0.5\n'
@@ -115,7 +121,7 @@ class AptEnsureTest(unittest.TestCase):
                    "RUNNER_TEMP": tmp}
             env.pop("APT_ENSURE_LOCK", None)
             callers = [subprocess.Popen(["bash", str(SCRIPT), "zsh"], env=env, text=True,
-                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for _ in range(2)]
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL) for _ in range(2)]
             outputs = [caller.communicate(timeout=60)[0] for caller in callers]
             for caller, output in zip(callers, outputs):
                 self.assertEqual(caller.returncode, 0, output)

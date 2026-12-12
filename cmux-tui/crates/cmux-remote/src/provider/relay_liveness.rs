@@ -234,6 +234,11 @@ impl Liveness {
         self.awaiting_since = None;
     }
 
+    /// Whether heartbeats are currently held for a VM pause ([`Self::hold`]).
+    pub(crate) fn is_held(&self) -> bool {
+        self.held_until.is_some()
+    }
+
     /// Any control message arrived: the registration is alive.
     pub(crate) fn on_inbound(&mut self) {
         self.awaiting_since = None;

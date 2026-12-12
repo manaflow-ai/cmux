@@ -15,8 +15,22 @@ public final class SidebarMirror {
     /// `view`, `drag_begin`, `project`, and `project_main` for those made on the main thread), for `debug.sidebar_rows`: a drag adds one
     /// `drag_begin` and one `intent`, nothing per mouse-move.
     public private(set) static var calls: [String: Int] = [:]
-    /// Held for each FFI call: the Rust mirror is `&mut` per call, and `projection` runs off the main actor.
-    private nonisolated let gate = OSAllocatedUnfairLock()
+    /// Held for each FFI call: the Rust mirror is `&mut` per call, and `projection` runs off the main actor. It
+    /// holds `Views`, written inside the hold of the call that changes it, so it tells the calls in their order.
+    private nonisolated let gate = OSAllocatedUnfairLock(initialState: Views())
+
+    /// Which view the rows the mirror holds are of. The reducer builds a drag's acceptance over its last view's
+    /// rows, whoever asked that view, and a drag refuses every row its table lacks. So a drag's begin views `drawn`
+    /// again first when the last view was a read aside (`viewDrawnAgain`).
+    private nonisolated struct Views: Sendable {
+        /// The request of the last view asked for the rows the list draws (`rows`, `projection`).
+        var drawn: Data?
+        /// A read aside (`rows(_:aside:)`) has replaced those rows in the mirror since.
+        var aside = false
+    }
+
+    /// What a call that answered does to `Views`: nothing, its request is the list's, or it was a read aside.
+    private nonisolated enum Viewing { case none, drawn, aside }
 
     /// Why an intent was not applied (`cross_machine`, `provider_owned`, ...).
     public nonisolated struct Refusal: Error, Hashable, Sendable {
@@ -45,13 +59,24 @@ public final class SidebarMirror {
 
     /// One typed call: JSON in, a reply the mirror owns (valid until the next typed call), read at once.
     private func call<Typed, Value>(_ name: String, _ entry: (OpaquePointer?, UnsafePointer<UInt8>?, Int) -> UnsafePointer<Typed>?,
-                                    _ request: Data, _ read: (Typed) -> Value?) -> Value? {
+                                    _ request: Data, viewing: Viewing = .none, _ read: (Typed) -> Value?) -> Value? {
         count(name)
         // The typed reply lives in the mirror until its next call: read it before the gate opens.
-        return gate.withLockUnchecked {
-            request.withUnsafeBytes { input in
-                entry(handle, input.bindMemory(to: UInt8.self).baseAddress, request.count).flatMap { read($0.pointee) }
+        return gate.withLockUnchecked { views -> Value? in
+            let reply = request.withUnsafeBytes { input in
+                entry(handle, input.bindMemory(to: UInt8.self).baseAddress, request.count)
             }
+            if reply != nil { Self.note(viewing, request, in: &views) }
+            return reply.flatMap { read($0.pointee) }
+        }
+    }
+
+    /// Notes in `views` what a call of `request` that answered did to the rows the mirror holds.
+    private nonisolated static func note(_ viewing: Viewing, _ request: Data, in views: inout Views) {
+        switch viewing {
+        case .none: break
+        case .drawn: views = Views(drawn: request, aside: false)
+        case .aside: views.aside = true
         }
     }
 
@@ -75,24 +100,40 @@ public final class SidebarMirror {
     }
 
     private nonisolated func json<Value: Decodable>(_ name: String, _ entry: (OpaquePointer?, UnsafePointer<UInt8>?, Int) -> UnsafeMutablePointer<CChar>?,
-                                        _ request: Data, as type: Value.Type) -> Value? {
-        reply(name, entry, request).flatMap { try? JSONDecoder().decode(Value.self, from: $0) }
+                                        _ request: Data, viewing: Viewing = .none, as type: Value.Type) -> Value? {
+        reply(name, entry, request, viewing: viewing).flatMap { try? JSONDecoder().decode(Value.self, from: $0) }
     }
 
     /// One JSON call's reply bytes.
     private nonisolated func reply(_ name: String, _ entry: (OpaquePointer?, UnsafePointer<UInt8>?, Int) -> UnsafeMutablePointer<CChar>?,
-                                   _ request: Data) -> Data? {
+                                   _ request: Data, viewing: Viewing = .none) -> Data? {
         let handle = handle
         // The reply string is the caller's own (freed here), so only the call holds the gate.
-        guard let text = gate.withLockUnchecked({
-            request.withUnsafeBytes { entry(handle, $0.bindMemory(to: UInt8.self).baseAddress, request.count) }
+        guard let text = gate.withLockUnchecked({ views -> UnsafeMutablePointer<CChar>? in
+            let text = request.withUnsafeBytes { entry(handle, $0.bindMemory(to: UInt8.self).baseAddress, request.count) }
+            if text != nil { Self.note(viewing, request, in: &views) }
+            return text
         }) else { return nil }
         defer { cmux_sidebar_mirror_string_free(text) }
         return Data(bytes: text, count: strlen(text))
     }
     private func applyBatch(raw: Data) -> Reply? { call("batch", cmux_sidebar_mirror_apply_batch_typed, raw, Reply.init) }
     private func applyIntent(raw: Data) -> Reply? { call("intent", cmux_sidebar_mirror_apply_intent_typed, raw, Reply.init) }
-    private func view(raw: Data) -> [SidebarDocRow]? { call("view", cmux_sidebar_mirror_view_typed, raw, Self.rows) }
+    private func view(raw: Data, aside: Bool) -> [SidebarDocRow]? {
+        call("view", cmux_sidebar_mirror_view_typed, raw, viewing: aside ? .aside : .drawn, Self.rows)
+    }
+
+    /// Views `drawn` again when the mirror's last view was a read aside, so the rows it holds are the list's once
+    /// more. One view call, only at the first drag after such a read; none of its rows is read back.
+    private func viewDrawnAgain() {
+        let viewed = gate.withLockUnchecked { views -> Bool in
+            guard views.aside, let drawn = views.drawn else { return false }
+            let reply = drawn.withUnsafeBytes { cmux_sidebar_mirror_view_typed(handle, $0.bindMemory(to: UInt8.self).baseAddress, drawn.count) }
+            if reply != nil { views.aside = false }
+            return true
+        }
+        if viewed { count("view") }
+    }
     private func dragBegin(raw: Data) -> [String: SidebarDocAcceptance]? {
         call("drag_begin", cmux_sidebar_mirror_drag_begin_typed, raw, Self.acceptance)
     }
@@ -196,10 +237,13 @@ public final class SidebarMirror {
     }
 
     /// The flat rows the sidebar draws, in order (typed FFI rows: no JSON decode).
-    public func rows(_ request: SidebarViewRequest) -> [SidebarDocRow]? {
+    ///
+    /// `aside`: a read of some other view than the list's (whether the Chief draws, asked with no live workspace).
+    /// Its rows replace the list's in the mirror, so the next drag's begin views the list's request again first.
+    public func rows(_ request: SidebarViewRequest, aside: Bool = false) -> [SidebarDocRow]? {
         SidebarPerfCounters.timedMirror {
             guard let body = try? JSONEncoder().encode(request) else { return nil }
-            return view(raw: body)
+            return view(raw: body, aside: aside)
         }
     }
 
@@ -209,7 +253,7 @@ public final class SidebarMirror {
     nonisolated func projection(_ request: SidebarViewRequest) -> SidebarDocWire.Projection? {
         SidebarPerfCounters.timedMirror {
             guard let body = try? JSONEncoder().encode(request) else { return nil }
-            return json("project", cmux_sidebar_mirror_project, body, as: SidebarDocWire.Projection.self)
+            return json("project", cmux_sidebar_mirror_project, body, viewing: .drawn, as: SidebarDocWire.Projection.self)
         }
     }
 
@@ -225,10 +269,12 @@ public final class SidebarMirror {
         return .failure(Refusal(code: object["refusal"] as? String ?? "unavailable"))
     }
 
-    /// What a drop of `items` may do next to each row, by row key (one call per drag).
+    /// What a drop of `items` may do next to each row the list draws, by row key (one call per drag, and one view
+    /// before it when the mirror's last view was a read aside: `viewDrawnAgain`).
     public func acceptance(dragging items: [String]) -> [String: SidebarDocAcceptance] {
         SidebarPerfCounters.timedMirror {
             guard let body = try? JSONEncoder().encode(["items": items]) else { return [:] }
+            viewDrawnAgain()
             return dragBegin(raw: body) ?? [:]
         }
     }

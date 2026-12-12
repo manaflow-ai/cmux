@@ -229,6 +229,9 @@ export function BookmarksPage({
     event.dataTransfer.setData(DRAG_TYPE, JSON.stringify(ids));
     if (node.url) event.dataTransfer.setData("text/uri-list", node.url);
   };
+  const markDrop = (id: string, kind: "into" | "before") => {
+    setDropMark({ id, kind });
+  };
   const dragEnd = useCallback(() => {
     dragged.current = [];
     setDropMark(null);
@@ -239,7 +242,7 @@ export function BookmarksPage({
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
     const kind = place.parent === node.id ? "into" : "before";
-    if (dropMark?.id !== node.id || dropMark.kind !== kind) setDropMark({ id: node.id, kind });
+    if (dropMark?.id !== node.id || dropMark.kind !== kind) markDrop(node.id, kind);
   };
   const dropRow = (node: Bookmark, event: DragEvent) => {
     event.preventDefault();
@@ -277,7 +280,7 @@ export function BookmarksPage({
     if (!dropInto(snap.tree, dragged.current, folder)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
-    if (dropMark?.id !== folder || dropMark.kind !== "into") setDropMark({ id: folder, kind: "into" });
+    if (dropMark?.id !== folder || dropMark.kind !== "into") markDrop(folder, "into");
   };
   const dropFolder = (folder: string, event: DragEvent) => {
     event.preventDefault();

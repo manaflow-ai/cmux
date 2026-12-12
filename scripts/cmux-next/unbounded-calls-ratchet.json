@@ -252,7 +252,7 @@
   "cmux-tui/crates/acpmux/src/launch_credential.rs": {
    "rs-network-no-timeout": 1
   },
-  "cmux-tui/crates/acpmux/src/linux_sandbox/keeper.rs": {
+  "cmux-tui/crates/acpmux-sandbox/src/linux_sandbox/keeper.rs": {
    "rs-network-no-timeout": 1
   },
   "cmux-tui/crates/acpmux/src/local_stream.rs": {

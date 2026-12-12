@@ -1,4 +1,3 @@
-import { WrittenArtifactButtons } from "./writtenArtifacts";
 // Consecutive calls of one kind under one line ("Ran 3 commands", "Read 4 files", "Edited
 // App.tsx +12 -3"). Opened, commands, reads and searches list as Claude Code desktop lists a run's
 // steps: one bordered, rounded group, the thought that led into the run first as its full text,
@@ -26,6 +25,7 @@ import {
   callDisclosureKeys,
   FoldPin,
   useFoldPin,
+  useKeepThoughtsContext,
   useTranscriptDisclosure,
   useTranscriptViewContext,
 } from "./transcriptDisclosureModel";
@@ -321,9 +321,11 @@ export const ToolGroupRow = memo(function ToolGroupRow({
   const t = useT();
   const reveal = useContext(FindReveal);
   const showFindTitle = Boolean(findTitle && reveal?.needle && foldFind(findTitle).includes(reveal.needle));
-  // The Verbose transcript view opens every group, edits included. Thinking opens a group that
-  // holds a thought, so the thought it opens is on screen.
-  const thinking = useTranscriptViewContext() === "thinking";
+  // The Verbose transcript view opens every group, edits included. Thinking (and Normal chats that
+  // keep thoughts, such as Gemini / Antigravity) opens a group that holds a thought so it stays on screen.
+  const view = useTranscriptViewContext();
+  const keepThoughts = useKeepThoughtsContext();
+  const thinking = view === "thinking" || keepThoughts;
   const holdsThought = useMemo(() => thinking && items.some(isThought), [thinking, items]);
   // A call in the group the reader opened, before or after it was grouped, keeps the group open when
   // its run finishes; a choice inside the group pins it (`pin`).
@@ -422,7 +424,6 @@ export const ToolGroupRow = memo(function ToolGroupRow({
         )}
         <DisclosureChevron open={open} />
       </button>
-      <WrittenArtifactButtons tools={tools} />
       <ToolFailureCause failure={failure} />
       {fold.present && (
         <FoldPin.Provider value={pin}>

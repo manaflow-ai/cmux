@@ -167,8 +167,8 @@ fetch_deepen() {
     log "the local mirror $MIRROR could not deepen to $head_sha; deepening from $REMOTE"
   fi
   while :; do
-    if git fetch --no-recurse-submodules --quiet --deepen="$deepen" "$REMOTE" "$head_sha" 2>/dev/null \
-       || git fetch --no-recurse-submodules --quiet --deepen="$deepen" "$REMOTE"; then
+    # Never fall back to a fetch with no refspec: it deepens every branch and tag of the remote.
+    if git fetch --no-recurse-submodules --no-tags --quiet --deepen="$deepen" "$REMOTE" "$head_sha" 2>/dev/null; then
       return 0
     fi
     if [[ $attempt -ge $FETCH_ATTEMPTS ]]; then

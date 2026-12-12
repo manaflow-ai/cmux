@@ -18,6 +18,9 @@ public actor AcpmuxConnection {
         public var reason: String?
         /// `error.data.retryAfterMs`: when acpmux paces a request (`list.paced`), how long to wait.
         public var retryAfterMs: Int? = nil
+        /// `error.data.cwd`: the folder a refusal is about as acpmux resolved it (links followed),
+        /// for a start refused for its folder's trust (`trust.pending`) and a refused trust answer.
+        public var cwd: String? = nil
     }
 
     public struct Notification: Sendable {
@@ -37,6 +40,12 @@ public actor AcpmuxConnection {
     private var sends: [Int: Task<Void, Never>] = [:]
     private var ended: (any Error)?
     var isClosed: Bool { ended != nil }
+    /// The Mac's acpmux daemon is being taken over (it closed its WebSocket with 1012, and the
+    /// Mac's host closed this channel as ``restartingCode``): the next daemon answers on a fresh
+    /// channel at once (RFD 0082 path 5).
+    var endedByRestart: Bool { (ended as? LinkError)?.code == Self.restartingCode }
+    /// The channel close code of a daemon take-over (hostd `services::RESTARTING`).
+    public static let restartingCode = "restarting"
     public nonisolated let notifications: AsyncStream<Notification>
     private let continuation: AsyncStream<Notification>.Continuation
 
@@ -292,7 +301,13 @@ public actor AcpmuxConnection {
                     return
                 }
             }
-            finish(LinkError(code: "closed", message: "acpmux channel closed"))
+            // A take-over says so (the requests in flight fail as `restarting`, and the hub asks
+            // its reads again on the next channel); any other end is a plain close.
+            if let closedBy = channel.closedBy, closedBy.code == Self.restartingCode {
+                finish(closedBy)
+            } else {
+                finish(LinkError(code: "closed", message: "acpmux channel closed"))
+            }
         } catch {
             finish(error)
         }
@@ -318,13 +333,23 @@ public actor AcpmuxConnection {
             return
         }
         guard let value = message else {
+            // A full-size part of a message larger than one frame: a long reply on its way. (A
+            // shorter frame that does not parse is not a part: the joiner drops it.)
+            if data.count >= MessageJoiner.chunk { replyProgress &+= 1 }
             rpcLog.debug("frame of \(data.count) bytes is not a whole JSON message yet")
             return
         }
+        if value["id"] != nil, value["method"] == nil { replyProgress &+= 1 }
         dispatch(value, bytes: joiner.lastBytes)
     }
 
     private var frames = MessageJoiner()
+    /// Replies the Mac sent on this channel so far, counting each 256 KiB part of a large message
+    /// on its way. Notifications are not counted: the Mac's event fan-out keeps sending them while
+    /// its request handling for this channel is wedged, so they say nothing about whether a read
+    /// will be answered. A read waiting while this moves is queued behind other replies on a live
+    /// channel, not on a dead one (`AcpmuxHub+Steady.swift`).
+    private(set) var replyProgress: UInt64 = 0
     /// Requests whose answer already took its allowance before the check (one message each).
     private var claimedReplies: Set<Int> = []
 
@@ -337,7 +362,8 @@ public actor AcpmuxConnection {
                     code: Int(error["code"]?.numberValue ?? 0),
                     message: error["message"]?.stringValue ?? "error",
                     reason: error["data"]?["reason"]?.stringValue,
-                    retryAfterMs: error["data"]?["retryAfterMs"]?.numberValue.map { Int(min(max($0, 0), 60_000)) }
+                    retryAfterMs: error["data"]?["retryAfterMs"]?.numberValue.map { Int(min(max($0, 0), 60_000)) },
+                    cwd: error["data"]?["cwd"]?.stringValue
                 ))
             } else {
                 outcome = .success(value["result"] ?? .null)
@@ -570,6 +596,10 @@ public actor AcpmuxConnection {
 /// sentence, or a plain fallback. Never the JSON-RPC code or the type.
 extension AcpmuxConnection.RPCError: LocalizedError {
     public var errorDescription: String? {
+        // The Mac refuses this iPhone's agent chats (the person removed it from the Mac, or the
+        // Mac's cmux is older than this iPhone's lane): the phone's own sentence, never the Mac's
+        // English.
+        if let refused = AgentStartCopy.refusal(reason) { return refused }
         switch reason {
         case "permission.person_required":
             return "Allow this iPhone in the Mac's Settings → Mobile, or approve on the Mac."
@@ -590,5 +620,12 @@ extension AcpmuxConnection.RPCError: LocalizedError {
         if UserFacingError.isProse(message) { return message.trimmingCharacters(in: .whitespacesAndNewlines) }
         if retryAfterMs != nil { return "Your Mac is busy. Try again in a moment." }
         return "Your Mac couldn't do that. Try again."
+    }
+
+    /// The refusal where a chat action shows the Mac's message as it comes: the phone's own
+    /// sentence when the Mac refuses this iPhone's agent chats, naming `mac` when known
+    /// (``AgentStartCopy/refusal(_:mac:)``), else the Mac's message.
+    public func shownMessage(mac: String? = nil) -> String {
+        AgentStartCopy.refusal(reason, mac: mac) ?? message
     }
 }

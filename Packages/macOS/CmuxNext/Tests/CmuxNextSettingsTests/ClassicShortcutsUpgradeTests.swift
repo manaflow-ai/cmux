@@ -34,7 +34,7 @@ import Testing
         let stable = try #require(UserDefaults(testSuiteName: names[0]))
         let nightly = try #require(UserDefaults(testSuiteName: names[1]))
         let next = try #require(UserDefaults(testSuiteName: names[2]))
-        // Ctrl-Opt-Cmd-B is Toggle Custom Sidebar in next (sidebar.custom.toggle), so a free hyper key stands in.
+        // A free hyper key stands in for a recorded one.
         nightly.set(try Self.stored("e", command: true, option: true, control: true), forKey: "shortcut.toggleSidebar")
         // Ctrl-Opt-Cmd-H is Previous Space in next, so a free hyper key stands in for a recorded one.
         nightly.set(try Self.stored("y", command: true, option: true, control: true), forKey: "shortcut.showWindowHints")

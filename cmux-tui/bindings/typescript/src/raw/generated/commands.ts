@@ -1605,6 +1605,7 @@ export interface ListWorkspacesRequest extends CmuxRequestBase {
   "known"?: (T.ListWorkspacesKnown) | null;
   "limit"?: (bigint) | null;
   "since"?: (T.ListWorkspacesSince) | null;
+  "snapshot"?: (T.ListWorkspacesSnapshot) | null;
 }
 export type ListWorkspacesResult = T.Tree;
 
@@ -1799,6 +1800,7 @@ export interface MoveTabToSplitRequest extends CmuxRequestBase {
   "edge": string;
   "keep_focus"?: boolean;
   "pane": T.Id;
+  "pane_id"?: (string) | null;
   "ratio"?: (number) | null;
   "respawn"?: (T.SplitRespawn) | null;
   /** Atomic split sizing policy applied in the same layout commit (even or halve). */
@@ -2868,6 +2870,7 @@ export interface ShutdownDaemonRequest extends CmuxRequestBase {
   "end_terminals"?: boolean;
   "force"?: boolean;
   "generation": string;
+  "hand_listener_to"?: (string) | null;
   "if_idle"?: boolean;
   "keep_layout"?: boolean;
   "pid": number;

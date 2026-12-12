@@ -1,9 +1,32 @@
 import { createContext, useContext } from "react";
+import {
+  dedupeAccountsByEmail,
+  type AccountDedupeInput,
+  type MergedAccountGroup,
+} from "../../pages/shared/dedupeAccountsByEmail";
 import type { AccountSignInTransport } from "../../pages/shared/signIn/useAccountSignIn";
+import { isModelRouterKind } from "./routerKinds";
+
+/// Metadata acpmux can report for a harness family's built-in CLI login.
+export type BuiltinAccountInfo = {
+  email?: string;
+  signedIn?: boolean;
+  enabled?: boolean;
+  plan?: string;
+};
 
 /// One account a chat can run on: an acpmux route (`_acpmux/route/list`, routes.rs) that serves
 /// the chat's harness family, such as a direct subscription, an API key, or a subrouter.
-export type ChatAccount = { id: string; name: string; kind?: string };
+export type ChatAccount = {
+  id: string;
+  name: string;
+  kind?: string;
+  enabled?: boolean;
+  signedIn?: boolean;
+  email?: string;
+  plan?: string;
+  builtin?: boolean;
+};
 
 /// A new local account, sent only through the native host.
 export type NewChatAccount = {
@@ -26,6 +49,8 @@ export type ChatAccountList = {
   scope?: string;
   /// Every route's id, those of other families too: a new account's id must be none of them.
   ids?: string[];
+  /// Optional built-in CLI login metadata keyed by harness family.
+  builtins?: Record<string, BuiltinAccountInfo>;
   /// The reply carried no route list (an error or a shape this pane does not know): no routes known,
   /// which is not the same as none.
   unread?: true;
@@ -35,14 +60,17 @@ export type ChatAccountList = {
 /// this Mac's acpmux has them: acpmux refuses routes to Web and peer connections.
 export type ChatAccounts = {
   list(sessionId: string): Promise<ChatAccountList>;
+  /// Lists routes and the active family/global binding for `family` without an active chat session
+  /// (used on New Tab and non-started chats).
+  listFamily?(family: string): Promise<ChatAccountList>;
   /** A local native gesture adds a route; it never changes the chat or default bindings. */
   add?(account: NewChatAccount): Promise<void>;
   /// `routeId` null puts the chat back on its default (workspace, family or global binding, else
   /// the harness login). acpmux restarts the harness on it and resumes the same session.
   set(sessionId: string, routeId: string | null): Promise<void>;
   /// Makes `routeId` the account every new chat of `family` starts on (acpmux's family binding),
-  /// so a harness comes back on the account picked last on it (cmux#74125).
-  setDefault?(family: string, routeId: string): Promise<void>;
+  /// or clears `family`'s default binding when `routeId` is null (returning to built-in CLI login).
+  setDefault?(family: string, routeId: string | null): Promise<void>;
   /// The daemon's in-place sign-in (`_acpmux/account/sign_in`) on this Mac: a new Claude or ChatGPT
   /// account is added only once it signed in (cmux#68911: Add account wrote a route nobody had
   /// signed in to, and nothing happened).
@@ -79,34 +107,298 @@ export function signInName(source: string | undefined): string | undefined {
   return text.replace(/\s*\(.*\)\s*$/, "") || text;
 }
 
+type RawRouteRow = {
+  id?: unknown;
+  name?: unknown;
+  kind?: unknown;
+  serves?: unknown;
+  families?: unknown;
+  enabled?: unknown;
+  signedIn?: unknown;
+  email?: unknown;
+  plan?: unknown;
+  builtin?: unknown;
+  anthropicBaseUrl?: unknown;
+  openaiBaseUrl?: unknown;
+};
+
+function isMaterializedBuiltin(route: RawRouteRow | null | undefined): boolean {
+  if (!route) return false;
+  return (
+    route.id === "codex-login" ||
+    route.id === "claude-login" ||
+    route.kind === "codex-login" ||
+    route.kind === "claude-login" ||
+    route.builtin === true
+  );
+}
+
+function isBuiltinRouteId(routeId: string): boolean {
+  return routeId === "codex-login" || routeId === "claude-login";
+}
+
+function builtinFamilyOf(route: RawRouteRow, fallbackFamily?: string): string | undefined {
+  if (route.id === "codex-login" || route.kind === "codex-login") return "codex";
+  if (route.id === "claude-login" || route.kind === "claude-login") return "claude";
+  if (Array.isArray(route.families)) {
+    const first = route.families.find((entry): entry is string => typeof entry === "string" && entry.length > 0);
+    if (first) return first;
+  }
+  return fallbackFamily;
+}
+
+function readBuiltinInfo(raw: unknown): BuiltinAccountInfo | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const row = raw as Record<string, unknown>;
+  const info: BuiltinAccountInfo = {
+    ...(typeof row.email === "string" && row.email.trim() ? { email: row.email.trim() } : {}),
+    ...(typeof row.signedIn === "boolean" ? { signedIn: row.signedIn } : {}),
+    ...(typeof row.enabled === "boolean" ? { enabled: row.enabled } : {}),
+    ...(typeof row.plan === "string" && row.plan.trim() ? { plan: row.plan.trim() } : {}),
+  };
+  return Object.keys(info).length > 0 ? info : undefined;
+}
+
+function routeServesFamily(route: RawRouteRow, family: string): boolean {
+  const kind = typeof route.kind === "string" ? route.kind : undefined;
+  if (kind === "chatgpt-plan") return family === "codex" || family.startsWith("codex-");
+  if (kind === "claude-token") return family === "claude";
+  if (kind === "grok-plan") return family === "grok";
+  if (kind === "copilot-plan") return family === "copilot" || family === "github-copilot";
+  if (kind === "kimi-plan") return family === "kimi";
+  if (Array.isArray(route.families) && route.families.length > 0) {
+    return route.families.some((entry) => entry === family || entry === "*");
+  }
+  if (kind === "direct-subscription" || kind === "direct-api-key") return true;
+  if (route.anthropicBaseUrl !== undefined || route.openaiBaseUrl !== undefined) {
+    return family === "claude" ? Boolean(route.anthropicBaseUrl) : Boolean(route.openaiBaseUrl);
+  }
+  return true;
+}
+
 /// A `_acpmux/route/list` reply as the chat's accounts. A route that says it does not serve the
 /// chat's family is left out; an older acpmux names no `serves`, and then every route is listed.
-export function readChatAccounts(reply: unknown): ChatAccountList {
+/// Materialized built-in routes (`codex-login`, `claude-login`) are omitted from `accounts` (with
+/// their metadata captured in `builtins`) and disabled routes are omitted unless currently active.
+export function readChatAccounts(reply: unknown, requestedFamily?: string): ChatAccountList {
   const raw = (reply && typeof reply === "object" ? reply : {}) as {
     routes?: unknown;
     family?: unknown;
     active?: { routeId?: unknown; scope?: unknown } | null;
+    bindings?: { families?: Record<string, unknown>; global?: unknown } | null;
+    builtins?: Record<string, unknown> | null;
   };
-  const accounts: ChatAccount[] = [];
+  const replyFamily = typeof raw.family === "string" && raw.family ? raw.family : undefined;
+  const family = replyFamily ?? (requestedFamily?.trim() || undefined);
+  const builtins: Record<string, BuiltinAccountInfo> = {};
+  if (raw.builtins && typeof raw.builtins === "object") {
+    for (const [key, value] of Object.entries(raw.builtins)) {
+      const info = readBuiltinInfo(value);
+      if (info) builtins[key] = info;
+    }
+  }
+
+  const rawRows = Array.isArray(raw.routes) ? raw.routes : [];
   const ids: string[] = [];
-  for (const row of Array.isArray(raw.routes) ? raw.routes : []) {
-    const route = row as { id?: unknown; name?: unknown; kind?: unknown; serves?: unknown } | null;
-    if (typeof route?.id === "string") ids.push(route.id);
-    if (typeof route?.id !== "string" || route.serves === false) continue;
+  const byId = new Map<string, RawRouteRow>();
+  const builtinIds = new Set<string>();
+  for (const row of rawRows) {
+    const route = (row && typeof row === "object" ? row : null) as RawRouteRow | null;
+    if (typeof route?.id !== "string") continue;
+    ids.push(route.id);
+    byId.set(route.id, route);
+    if (isMaterializedBuiltin(route)) {
+      builtinIds.add(route.id);
+      const builtinFamily = builtinFamilyOf(route, family);
+      const info = readBuiltinInfo(route);
+      if (builtinFamily && info) {
+        builtins[builtinFamily] = { ...builtins[builtinFamily], ...info };
+      }
+    }
+  }
+
+  let active: string | undefined;
+  let scope: string | undefined;
+  if (typeof raw.active?.routeId === "string" && raw.active.routeId) {
+    if (!isBuiltinRouteId(raw.active.routeId) && !builtinIds.has(raw.active.routeId)) {
+      active = raw.active.routeId;
+      scope = typeof raw.active?.scope === "string" ? raw.active.scope : undefined;
+    }
+  } else if (!replyFamily && requestedFamily && raw.bindings && typeof raw.bindings === "object") {
+    const famBound = raw.bindings.families?.[requestedFamily];
+    if (typeof famBound === "string" && famBound && !isBuiltinRouteId(famBound) && !builtinIds.has(famBound)) {
+      active = famBound;
+      scope = "family";
+    } else if (
+      typeof raw.bindings.global === "string" &&
+      raw.bindings.global &&
+      !isBuiltinRouteId(raw.bindings.global) &&
+      !builtinIds.has(raw.bindings.global)
+    ) {
+      const globalRoute = byId.get(raw.bindings.global);
+      if (!globalRoute || routeServesFamily(globalRoute, requestedFamily)) {
+        active = raw.bindings.global;
+        scope = "global";
+      }
+    }
+  }
+
+  const accounts: ChatAccount[] = [];
+  for (const row of rawRows) {
+    const route = (row && typeof row === "object" ? row : null) as RawRouteRow | null;
+    if (typeof route?.id !== "string") continue;
+    if (isMaterializedBuiltin(route)) continue;
+    if (route.serves === false) continue;
+    if (
+      route.serves === undefined &&
+      !replyFamily &&
+      requestedFamily &&
+      route.id !== active &&
+      !routeServesFamily(route, requestedFamily)
+    ) {
+      continue;
+    }
+    if (route.enabled === false && route.id !== active) continue;
+    const email = typeof route.email === "string" && route.email.trim() ? route.email.trim() : undefined;
+    const plan = typeof route.plan === "string" && route.plan.trim() ? route.plan.trim() : undefined;
     accounts.push({
       id: route.id,
       name: typeof route.name === "string" && route.name ? route.name : route.id,
       ...(typeof route.kind === "string" ? { kind: route.kind } : {}),
+      ...(typeof route.enabled === "boolean" ? { enabled: route.enabled } : {}),
+      ...(typeof route.signedIn === "boolean" ? { signedIn: route.signedIn } : {}),
+      ...(email ? { email } : {}),
+      ...(plan ? { plan } : {}),
+      ...(typeof route.builtin === "boolean" ? { builtin: route.builtin } : {}),
     });
   }
-  const active = typeof raw.active?.routeId === "string" ? raw.active.routeId : undefined;
-  const scope = typeof raw.active?.scope === "string" ? raw.active.scope : undefined;
+
   return {
     accounts,
-    ...(typeof raw.family === "string" && raw.family ? { family: raw.family } : {}),
+    ...(family ? { family } : {}),
     ...(active ? { active } : {}),
     ...(scope ? { scope } : {}),
     ...(ids.length ? { ids } : {}),
+    ...(Object.keys(builtins).length ? { builtins } : {}),
     ...(Array.isArray(raw.routes) ? {} : { unread: true as const }),
   };
+}
+
+/// One candidate backing a visible account row in the model picker: either the harness's built-in
+/// CLI login (`routeId: null`) or an acpmux route (`routeId: account.id`).
+export type PickerAccountCandidate =
+  | {
+      kind: "builtin";
+      routeId: null;
+      email?: string;
+      signedIn: boolean;
+      enabled: boolean;
+      plan?: string;
+    }
+  | {
+      kind: "route";
+      routeId: string;
+      account: ChatAccount;
+      email?: string;
+      signedIn: boolean;
+      enabled: boolean;
+      plan?: string;
+    };
+
+export type MergedPickerAccountGroup = MergedAccountGroup<PickerAccountCandidate>;
+
+/// Eligible route choices shown as accounts in the model picker.
+export function eligibleChatAccounts(list: ChatAccountList | undefined): ChatAccount[] {
+  return (list?.accounts ?? []).filter(
+    (choice) =>
+      choice.kind === "direct-subscription" ||
+      choice.kind === "direct-api-key" ||
+      choice.kind === "claude-token" ||
+      choice.kind === "chatgpt-plan" ||
+      choice.kind === "grok-plan" ||
+      choice.kind === "copilot-plan" ||
+      choice.kind === "kimi-plan" ||
+      isModelRouterKind(choice.kind) ||
+      choice.id === list?.active,
+  );
+}
+
+/// Merges a family's built-in CLI login and its eligible acpmux routes by normalized email address so
+/// duplicate-email credentials (e.g. CLI login + browser subscription) appear as ONE row backed by
+/// the healthiest working method. API keys, setup tokens, and model routers stay separate.
+export function mergePickerAccounts({
+  list,
+  scope,
+  accountEmails,
+  builtinEmail,
+  builtinSignedIn,
+  includeBuiltin,
+  choices = eligibleChatAccounts(list),
+}: {
+  list: ChatAccountList | undefined;
+  scope?: string;
+  accountEmails: Readonly<Record<string, string>>;
+  builtinEmail?: string;
+  builtinSignedIn: boolean;
+  includeBuiltin: boolean;
+  choices?: readonly ChatAccount[];
+}): MergedPickerAccountGroup[] {
+  const family = list?.family ?? scope;
+  const builtinMeta = family ? list?.builtins?.[family] : undefined;
+  const resolvedBuiltinEmail = builtinMeta?.email?.trim() || builtinEmail?.trim() || undefined;
+  const resolvedBuiltinSignedIn = builtinMeta?.signedIn ?? builtinSignedIn;
+  const resolvedBuiltinEnabled = builtinMeta?.enabled !== false;
+  const entries: AccountDedupeInput<PickerAccountCandidate>[] = [];
+
+  if (includeBuiltin) {
+    const candidate: PickerAccountCandidate = {
+      kind: "builtin",
+      routeId: null,
+      ...(resolvedBuiltinEmail ? { email: resolvedBuiltinEmail } : {}),
+      signedIn: resolvedBuiltinSignedIn,
+      enabled: resolvedBuiltinEnabled,
+      ...(builtinMeta?.plan ? { plan: builtinMeta.plan } : {}),
+    };
+    entries.push({
+      item: candidate,
+      scope,
+      email: resolvedBuiltinEmail,
+      mergeable: true,
+      signedIn: resolvedBuiltinSignedIn,
+      enabled: resolvedBuiltinEnabled,
+      active: !list?.active,
+      builtin: true,
+      plan: builtinMeta?.plan,
+    });
+  }
+
+  for (const choice of choices) {
+    const email = choice.email?.trim() || accountEmails[choice.id]?.trim() || undefined;
+    const mergeable =
+      choice.kind !== "direct-api-key" && choice.kind !== "claude-token" && !isModelRouterKind(choice.kind);
+    const signedIn = choice.signedIn !== false;
+    const enabled = choice.enabled !== false;
+    const candidate: PickerAccountCandidate = {
+      kind: "route",
+      routeId: choice.id,
+      account: choice,
+      ...(email ? { email } : {}),
+      signedIn,
+      enabled,
+      ...(choice.plan ? { plan: choice.plan } : {}),
+    };
+    entries.push({
+      item: candidate,
+      scope,
+      email,
+      mergeable,
+      signedIn,
+      enabled,
+      active: choice.id === list?.active,
+      builtin: false,
+      plan: choice.plan,
+    });
+  }
+
+  return dedupeAccountsByEmail(entries);
 }

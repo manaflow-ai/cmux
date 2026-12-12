@@ -389,6 +389,12 @@ OUTSIDE = ("docs/readme.md", "web/app/page.tsx", "cmux-tui/crates/cmux-daemon/sr
            "scripts/ci/unrelated_tool.py", "iosapp/Notes.txt", "ws/crates/other/src/lib.rs")
 
 
+# The Mac jobs that key the whole tree; the Release compile keys the product closure.
+WHOLE_TREE_JOBS = ("swift-test", "generated-files")
+# Of OUTSIDE, the paths PRODUCT_EXCLUDES names: they cannot reach the app, so the Release compile reuses across them.
+PRODUCT_EXCLUDED = ("docs/readme.md", "plans/other/notes.md")
+
+
 class MacJobInputs(unittest.TestCase):
     """swift test, the Release compile and generated files key the whole tree; their input lists stay listed."""
 
@@ -429,9 +435,12 @@ class MacJobInputs(unittest.TestCase):
         self.repo.commit()
 
     def test_a_change_outside_the_input_list_still_changes_the_key(self):
-        # No false pass: a base move the input list does not name is still a new tree.
+        # No false pass: a base move the input list does not name is still a new tree. The Release compile keys
+        # the product closure instead, so only the paths PRODUCT_EXCLUDES names leave its key alone (below).
         for job in MAC_JOBS:
             for name in OUTSIDE + ("notes/new-file.txt",):
+                if job == "release-compile" and name in PRODUCT_EXCLUDED:
+                    continue
                 with self.subTest(job=job, name=name):
                     before = self.key(job)
                     self.edit(name)
@@ -439,11 +448,33 @@ class MacJobInputs(unittest.TestCase):
 
     def test_the_key_names_the_tree(self):
         tree = git(self.repo.root, "rev-parse", "HEAD^{tree}").strip()
-        for job in MAC_JOBS:
+        for job in WHOLE_TREE_JOBS:
             with self.subTest(job=job):
                 key, stderr = self.run_job(job)
                 self.assertTrue(key, stderr[-2000:])
                 self.assertIn(f"tree {tree}", stderr)
+
+    def test_the_release_compile_keys_the_product_closure_and_fails_closed(self):
+        # A change only PRODUCT_EXCLUDES covers (docs, tests, another workflow) keeps the key: the compile that
+        # built the same app sources answers it. Any path no rule names is an input, so a new top-level
+        # directory, a file under one or a script changes it: a wrong declaration runs the compile, never skips it.
+        key, stderr = self.run_job("release-compile")
+        self.assertTrue(key, stderr[-2000:])
+        self.assertNotIn("tree ", stderr.split("workflow ")[0].splitlines()[0])
+        self.assertRegex(stderr, r"inputs \d+ paths")
+        for name in PRODUCT_EXCLUDED + ("docs/new-page.md", "tests/test_new.py",
+                                        "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/NewTests.swift",
+                                        ".github/workflows/other.yml", "README.md"):
+            with self.subTest(kept=name):
+                before = self.key("release-compile")
+                self.edit(name)
+                self.assertEqual(before, self.key("release-compile"), f"{name} cannot reach the app")
+        for name in ("brand-new-dir/file.txt", "web/app/page.tsx", "scripts/ci/unrelated_tool.py",
+                     "docs/read-by-tests.json", ".github/workflows/cmux-next.yml", "LICENSE"):
+            with self.subTest(input=name):
+                before = self.key("release-compile")
+                self.edit(name)
+                self.assertNotEqual(before, self.key("release-compile"), f"{name} is a Release compile input")
 
     def test_a_change_to_any_listed_input_changes_the_key(self):
         for job in MAC_JOBS:
@@ -540,7 +571,9 @@ class MacJobInputs(unittest.TestCase):
         def norm(path: str) -> str:
             return path.rstrip("*").rstrip("/")
 
-        for job in MAC_JOBS:
+        # The Release compile lists its product closure's entries at the rev (every path but PRODUCT_EXCLUDES), not
+        # a declared list; test_the_release_compile_keys_the_product_closure_and_fails_closed covers it.
+        for job in WHOLE_TREE_JOBS:
             with self.subTest(job=job):
                 inputs = listed(job)
                 for path in route.FULL_INPUTS + route.VENDORED_PINS:

@@ -30,6 +30,14 @@ impl Hub {
         steer: bool,
         mut opts: PromptOptions,
     ) -> Result<Value, RpcError> {
+        // A chat that moved to another daemon (its tombstone, `transfer_out.rs`) never runs a
+        // prompt here: it answers where it went at once, so a sender follows it (the outbox's
+        // `Next::Moved`). Before this, a prompt waited for admission behind the tombstone's own
+        // inbox notice first and was refused `retry.busy` (2026-12-07: a message to `chief`,
+        // whose chat had moved to another machine, bounced as busy).
+        if let Some(to) = session.read_meta(|m| m.moved_to.clone()) {
+            return Err(crate::hub::transfer_out::moved_error(&to));
+        }
         let mut blocks = blocks;
         // A person's own prompt opens the task a fresh reviewer reads at its end (`fresh_review.rs`).
         if client != "acpmux" && opts.provenance.is_none() && opts.agent.is_none() {
@@ -60,19 +68,6 @@ impl Hub {
         // A chat a past capacity switch left on a smaller model runs this prompt on its own one
         // while switching is off (`auto_resume/capacity_failover.rs`).
         self.restore_capacity_fallback_if_off(session).await;
-        // An Auto chat another holder runs takes the prompt through its Cloud inbox
-        // (`auto_hold.rs`); nothing starts here.
-        if self.auto_held(session) {
-            // Only the prompt's id goes across the wait: the options hold what no other thread
-            // may. On the heap (`heap_future.rs`): a prompt is polled deep in a worker's stack.
-            let away_id = opts.prompt_id.clone();
-            let away = crate::heap_future::heap(|| {
-                self.auto_away_prompt(session, &blocks, client, away_id.as_deref())
-            });
-            if let Some(answer) = away.await {
-                return answer;
-            }
-        }
         // A watched Claude chat whose app still runs it takes the prompt into that app (`bridge.rs`).
         if let Some(answer) = self.bridged_prompt(session, &blocks, client, &mut opts).await {
             return answer;

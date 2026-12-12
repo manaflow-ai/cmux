@@ -3,7 +3,7 @@
 
 Many tools write screenshots, GIFs and videos to the public ``pr-media``
 branch. Captures from the fleet minis show terminal prompts such as
-``cmux@cmux7s-Mac-mini``, the Inspector's ``cmux7's Mac mini`` and the capture
+``cmux@<mini>-Mac-mini``, the Inspector's ``cmux7's Mac mini`` and the capture
 account's ``/Users/cmux``. This module is the one shared check, run twice.
 
 Before the push (``check_upload()``, or ``pr_media_privacy.py check``), by the
@@ -124,7 +124,7 @@ _EDGE = r"(?<![a-z0-9_])"
 GENERIC_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (name, re.compile(_EDGE + pattern)) for name, pattern in (
         ("mini-name", r"cmux\d*'?s[- ]mac[- ]mini(?:-\d+)?(?![a-z0-9])"),
-        ("mini-host", r"cmux-mac-mini(?:-cua)?(?:-\d+)?(?![a-z0-9])"),
+        ("mini-host", r"cmux-?mac-mini(?:-cua)?(?:-\d+)?(?![a-z0-9])"),
         ("mini-host", r"cmux-austin-mini(?:-\d+)?(?![a-z0-9])"),
         ("fleet-host", r"cmux\d{1,2}(?![a-z0-9_])"),
         ("shell-prompt", r"cmux@[\w.-]+"),

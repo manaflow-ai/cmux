@@ -39,7 +39,7 @@ const RESET = Date.UTC(2027, 0, 1);
 // One balance, spent on model usage or machine time.
 const credits = { balance: 0, grants: new Set<string>() };
 const balance = () => ({ balance: credits.balance, granted: 0, spent: 0, expires_at: null });
-const state = { consentAt: null as number | null, retainedUsed: 0, cap: 25, refuse: "" as "" | "quota" | "cap" | "zdr" | "down", puts: [] as unknown[], calls: [] as string[], spends: [] as { credits: number; apply?: boolean }[], pool: true, shop: true, checkouts: [] as unknown[], zdrKey: "" as "" | "temporary_shared" };
+const state = { consentAt: null as number | null, retainedUsed: 0, cap: 25, refuse: "" as "" | "quota" | "cap" | "zdr" | "down", puts: [] as unknown[], calls: [] as string[], spends: [] as { credits: number; apply?: boolean }[], pool: true, shop: true, twoKinds: false, checkouts: [] as unknown[], zdrKey: "" as "" | "temporary_shared" };
 const retention = (): InferenceRetention => ({
   available: true,
   providers: ["Particle"],
@@ -96,7 +96,24 @@ const router = Bun.serve({
       if (b.overage_cap_usd !== undefined) state.cap = b.overage_cap_usd ?? 25;
       return Response.json(retention());
     }
-    if (url.pathname === "/v1/inference/credits") return Response.json({ enabled: true, can_grant: true, can_buy: state.shop, balance: balance() });
+    if (url.pathname === "/v1/inference/credits")
+      return Response.json({
+        enabled: true,
+        can_grant: true,
+        can_buy: state.shop,
+        balance: balance(),
+        // A router that keeps machine minutes apart says that balance and its own packs of both kinds.
+        ...(state.twoKinds
+          ? {
+              machine_minutes: { balance: 100, granted: 100, spent: 0, expires_at: 1_900_000_000_000, minutes: 1200, can_buy: state.shop },
+              packs: [
+                { id: "pack_10", kind: "inference", price_usd: 10, credits: 1050 },
+                { id: "pack_minutes_10", kind: "machine_minutes", price_usd: 10, credits: 1050, minutes: 12_600 },
+                { id: "pack_bad", kind: "machine_minutes", price_usd: 10, credits: 1050 },
+              ],
+            }
+          : {}),
+      });
     if (url.pathname === "/v1/inference/credits/checkout") {
       const b = (await req.json()) as { pack: string };
       state.checkouts.push(b);
@@ -391,6 +408,17 @@ test("the commands: status, agreeing only with --yes, taking it back, the cap", 
     expect(usage.bars.every((b) => Number.isFinite(b.limit) && b.limit > 0)).toBe(true);
     expect(usage.credits).toMatchObject({ balance: 1000, expires_at: null });
     expect(usage.packs.map((p) => p.id)).toEqual(["pack_10", "pack_25", "pack_100"]);
+    // A router with one balance says no machine minutes of their own; one that keeps them apart says the balance in
+    // minutes and its own packs, each with its kind (one that names no minutes is not offered).
+    expect(usage.machine_credits).toBeUndefined();
+    state.twoKinds = true;
+    const two = (await run("cloud_account_usage")) as unknown as AccountUsage;
+    state.twoKinds = false;
+    expect(two.machine_credits).toEqual({ minutes: 1200, can_buy: true, expires_at: 1_900_000_000_000 });
+    expect(two.packs).toEqual([
+      { id: "pack_10", price_usd: 10, credits: 1000, grants: 1050, kind: "inference", inference_credits: 1050 },
+      { id: "pack_minutes_10", price_usd: 10, credits: 1000, grants: 1050, kind: "machine_minutes", minutes: 12_600 },
+    ]);
     expect(usage.can_grant).toBe(true);
     // Auto top-up is not built: never offered, whatever the router's overage says.
     expect(usage.auto_top_up.available).toBe(false);
@@ -520,6 +548,31 @@ test("a default model served both ways needs no agreement from a person on zero 
   }
 });
 
+test("on the free tier a model shared-data mode serves runs there by default: free once the person agrees", async () => {
+  // Everyone signed in with no plan that includes models holds the free tier (cmux issue
+  // https://github.com/manaflow-ai/cmux/issues/74496): zero data retention is paid there, so the default model, though
+  // a zero data retention route serves it too, is offered in shared-data mode and the person agrees first.
+  const token = await jwt("tiers-free");
+  const was = state.consentAt;
+  const d = included as { default_model?: string; plan?: string | null };
+  const plan = d.plan;
+  state.consentAt = null;
+  d.default_model = "particle-ai/particle-1";
+  d.plan = "free";
+  try {
+    const st = await get<InferenceStatus>(token, "/v1/model-route/inference", { [MODEL_ROUTE_ACCOUNT_HEADER]: token });
+    expect(st as unknown).toMatchObject({
+      state: "included",
+      default: { agent: "claude", model: "particle-ai/particle-1", tier: "retained", consent_needed: true },
+      offer: [{ id: "included:particle-ai/particle-1", tier: "retained", preselect: "no_login" }],
+    });
+  } finally {
+    delete d.default_model;
+    d.plan = plan;
+    state.consentAt = was;
+  }
+});
+
 test("the offer lists every included model with its own tier, the default first", () => {
   // The router says which models a zero data retention route serves (`zdr`) and who serves each (`via`). A model
   // only shared-data mode serves is offered as that, so the person agrees first; one neither serves is left out.
@@ -544,4 +597,11 @@ test("the offer lists every included model with its own tier, the default first"
   expect(includedOffers(earlier, retention, "particle-ai/particle-1", false).map((o) => [o.model, o.tier])).toEqual([["particle-ai/particle-1", "zdr"]]);
   // No shared-data mode here: nothing is offered that zero data retention does not serve.
   expect(includedOffers(read, null, "particle-ai/particle-1", false).map((o) => o.model)).toEqual(["particle-ai/particle-1", "deepseek-ai/deepseek-v41-flash-1017"]);
+  // The free tier: a model shared-data mode serves is offered as that, even where zero data retention (paid) serves it.
+  const both = { available: true, models: [{ id: "particle-ai/particle-1", name: "Particle-1" }, { id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro" }] } as InferenceRetention;
+  expect(includedOffers(read, both, "particle-ai/particle-1", true, true).map((o) => [o.model, o.tier])).toEqual([
+    ["particle-ai/particle-1", "retained"],
+    ["deepseek-ai/deepseek-v41-flash-1017", "zdr"],
+    ["moonshotai/kimi-k3.1-pro", "retained"],
+  ]);
 });

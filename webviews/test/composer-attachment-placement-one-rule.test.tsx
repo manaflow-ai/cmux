@@ -4,7 +4,7 @@
 // top like normal."
 //
 // One placement rule for every attachment kind:
-// 1. the view is `agentPane.attachmentView`, the tray (strip) by default;
+// 1. the view is `agentPane.attachmentView`, inline by default;
 // 2. the composer's right-click offers Attachments Inline and Attachments at Top, checked by the
 //    view, and picking one sets it;
 // 3. detector: the inline view's placement (composer/inlineAttachments.tsx `place` and `ready`) never
@@ -25,41 +25,37 @@ import {
 } from "../src/agent-session/acpmux/composerSettings";
 import { translate } from "../src/agent-session/acpmux/i18n";
 
-afterEach(() => setComposerSettings({ attachmentView: "strip" }));
+afterEach(() => setComposerSettings({ attachmentView: DEFAULT_COMPOSER.attachmentView }));
 
-test('attachments show in the tray by default, and "both" reads as the tray', () => {
-  expect(DEFAULT_COMPOSER.attachmentView).toBe("strip");
-  expect(readComposerSettings({}).attachmentView).toBe("strip");
-  expect(readComposerSettings({ attachmentView: "sideways" }).attachmentView).toBe("strip");
-  expect(readComposerSettings({ attachmentView: "both" }).attachmentView).toBe("strip");
-  expect(readComposerSettings({ attachmentView: "inline" }).attachmentView).toBe("inline");
+test('attachments show inline by default, and "both" reads as inline', () => {
+  expect(DEFAULT_COMPOSER.attachmentView).toBe("inline");
+  expect(readComposerSettings({}).attachmentView).toBe("inline");
+  expect(readComposerSettings({ attachmentView: "sideways" }).attachmentView).toBe("inline");
+  expect(readComposerSettings({ attachmentView: "both" }).attachmentView).toBe("inline");
+  expect(readComposerSettings({ attachmentView: "strip" }).attachmentView).toBe("strip");
 });
 
-test("the right-click offers Attachments Inline and Attachments at Top, checked by the view", () => {
+test("attachmentViewMenu is empty because Attachment View lives in Settings > Chats", () => {
   const items = (view: AttachmentView) => attachmentViewMenu(view, translate);
-  expect(items("strip").map((item) => [item.label, item.checked])).toEqual([
-    ["Attachments Inline", false],
-    ["Attachments at Top", true],
-  ]);
-  expect(items("inline").map((item) => item.checked)).toEqual([true, false]);
-  expect(items("inline")[0]!.separatorBefore).toBe(true);
+  expect(items("strip")).toEqual([]);
+  expect(items("inline")).toEqual([]);
 });
 
-test("picking an item sets the attachment view", () => {
-  expect(composerSettingsSnapshot().attachmentView).toBe("strip");
-  attachmentViewMenu("strip", translate)[0]!.onSelect();
+test("setAttachmentView still updates the attachment view setting for Settings > Chats", () => {
   expect(composerSettingsSnapshot().attachmentView).toBe("inline");
-  attachmentViewMenu("inline", translate)[1]!.onSelect();
-  expect(composerSettingsSnapshot().attachmentView).toBe("strip");
   // The same path the host persists through (pane.setAttachmentView).
+  setAttachmentView("strip");
+  expect(composerSettingsSnapshot().attachmentView).toBe("strip");
   setAttachmentView("inline");
   expect(composerSettingsSnapshot().attachmentView).toBe("inline");
 });
 
-test("the composer's right-click menu holds the attachment view items", () => {
+test("the composer's right-click menu keeps Scroll to bottom on send and omits attachmentViewMenu", () => {
   const composer = readFileSync(path.join(import.meta.dir, "../src/agent-session/acpmux/Composer.tsx"), "utf8");
   const menu = composer.slice(composer.indexOf("const fieldMenu: ContextMenuItem[] = ["));
-  expect(menu.slice(0, menu.indexOf("];"))).toContain("...attachmentViewMenu(attachmentView, t)");
+  const block = menu.slice(0, menu.indexOf("];"));
+  expect(block).toContain('id: "scrollToBottomOnSend"');
+  expect(block).not.toContain("attachmentViewMenu");
 });
 
 /// The body of `name(` in `source`, through its matching brace.

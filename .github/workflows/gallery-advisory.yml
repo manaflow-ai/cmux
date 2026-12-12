@@ -101,6 +101,14 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  ci-infra-overlay:
+    if: ${{ github.event_name != 'pull_request' || (!github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && (github.event.action != 'edited' || github.event.changes.body && (contains(github.event.pull_request.body, 'allery:') || contains(github.event.changes.body.from, 'allery:') || contains(github.event.pull_request.body, 'isual-change:') || contains(github.event.changes.body.from, 'isual-change:')))) }}
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: gallery-advisory
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   # Drafts skip until they are marked ready, and CI_QUOTA_HOLD=1 pauses the
   # receipt while the GITHUB_TOKEN budget is reserved for the nightly
   # (tests/test_ci_quota_hold_gate.py).
@@ -111,13 +119,14 @@ jobs:
     # concurrency group and can cancel a synchronize run, so it must mark stale
     # too. stale() writes nothing when the section already shows this head.
     if: ${{ vars.CI_QUOTA_HOLD != '1' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && (github.event.action != 'edited' || github.event.changes.body && (contains(github.event.pull_request.body, 'allery:') || contains(github.event.changes.body.from, 'allery:') || contains(github.event.pull_request.body, 'isual-change:') || contains(github.event.changes.body.from, 'isual-change:'))) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: trusted pull-request-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # ephemeral-required: trusted pull-request-write token
     continue-on-error: true
     timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: write
       statuses: write
+    needs: ci-infra-overlay
     steps:
       - name: Checkout the status scripts from the base branch
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -129,7 +138,14 @@ jobs:
             scripts/ci/gallery_select.py
             scripts/ci/visual_baseline.py
             .gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Pending until the comment job judges this head, so nothing lands it mid-capture.
       - name: Hold the baseline check
         env:
@@ -169,6 +185,7 @@ jobs:
     # always runs.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 20
+    needs: ci-infra-overlay
     steps:
       - name: Initialize evidence directory
         run: |
@@ -225,6 +242,12 @@ jobs:
             /.gitmodules
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -247,8 +270,15 @@ jobs:
           sparse-checkout: |
             /.node-version*
             /.gitmodules
+            scripts/ci/toolchain-r2.sh
           sparse-checkout-cone-mode: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .build/node-pin/scripts/ci
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -318,7 +348,7 @@ jobs:
             --frame component --out "$RUNNER_TEMP/head-all.json"
 
           # The head build, the base build and the browser setup share nothing, so they run at
-          # once on the runner's 8 CPUs instead of one after another: in series they were ~2.4,
+          # once on a runner with the memory for it (below) instead of one after another: in series they were ~2.4,
           # ~1.7 and ~0.4 minutes of a 7-minute job (#41952, 2026-11-12). Each logs to its own
           # file, printed in a group when it ends; the step waits for all three before it goes on.
           head_build() {
@@ -353,15 +383,60 @@ jobs:
             # The Mac's UI face on Linux: Inter, not DejaVu Sans (pin-browser-test-font.sh, as gallery-health).
             "$GITHUB_WORKSPACE/scripts/ci/pin-browser-test-font.sh"
           }
+          # Each gallery build peaks at several GiB (rolldown over ~8,000 modules). Two at once, with their
+          # bun installs and the browser setup, are more than an 8 GiB runner holds: on every Namespace 4x8
+          # overflow runner the kernel killed the head build (exit 137) and the receipt rendered no frame
+          # (2026-12-07: cmux#76688 run 47885453326, and runs 47821188677, 47822590631, 47827202985,
+          # 47835954306, 47887267921), while a 16 GiB Blacksmith 4vcpu runner passed (run 47838973232).
+          # The overflow runner is whatever CI_OVERFLOW_LINUX names, so the job reads the memory it got: the
+          # smaller of MemTotal and the job's cgroup limit (a container's MemTotal is its host's). Under
+          # GALLERY_PARALLEL_MIN_GIB the parts run one after another, a part after a failed one is skipped,
+          # and the two renders below run one after another too.
+          mem_kib=$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo 2>/dev/null || true)
+          mem_kib=${mem_kib:-0}
+          for limit_file in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes; do
+            limit=$(cat "$limit_file" 2>/dev/null || true)
+            case "$limit" in
+              ''|max|*[!0-9]*) ;;
+              *) [ $(( limit / 1024 )) -lt "$mem_kib" ] && mem_kib=$(( limit / 1024 )) ;;
+            esac
+          done
+          mem_gib=$(( mem_kib / 1048576 ))
+          GALLERY_PARALLEL_MIN_GIB=14
+          if [ "$mem_gib" -ge "$GALLERY_PARALLEL_MIN_GIB" ]; then
+            one_at_a_time=
+            echo "gallery: ${mem_gib} GiB of memory; the builds and the browser setup run at once"
+          else
+            one_at_a_time=1
+            echo "gallery: ${mem_gib} GiB of memory, under ${GALLERY_PARALLEL_MIN_GIB}; the builds, the browser setup and the renders run one after another"
+          fi
+          # A part runs in the background and is waited for (never `( ... ) || rc=$?`, which turns off
+          # set -e inside the part). In one-at-a-time mode each is waited for before the next starts.
+          declare -A part_rc=()
+          first_failed=
           for part in head_build base_build browser_setup; do
+            if [ -n "$one_at_a_time" ] && [ -n "$first_failed" ]; then
+              echo "skipped: $first_failed failed first" > "$RUNNER_TEMP/$part.log"
+              part_rc[$part]=skipped
+              continue
+            fi
             ( set -euo pipefail; "$part" ) > "$RUNNER_TEMP/$part.log" 2>&1 &
             eval "pid_$part=\$!"
+            if [ -n "$one_at_a_time" ]; then
+              rc=0
+              wait "$(eval echo "\$pid_$part")" || rc=$?
+              part_rc[$part]=$rc
+              [ "$rc" = 0 ] || first_failed=$part
+            fi
           done
           failed=
           for part in head_build base_build browser_setup; do
-            rc=0
-            pid_var="pid_$part"
-            wait "${!pid_var}" || rc=$?
+            rc=${part_rc[$part]:-}
+            if [ -z "$rc" ]; then
+              rc=0
+              pid_var="pid_$part"
+              wait "${!pid_var}" || rc=$?
+            fi
             echo "::group::$part (exit $rc)"
             cat "$RUNNER_TEMP/$part.log"
             echo "::endgroup::"
@@ -385,7 +460,8 @@ jobs:
           # Each stage renders its own states: a state the PR adds has no base
           # variant to render (the base reports it not ready), and one it removes
           # has no head variant. Both stages render at once, four cases each: one
-          # at a time they were ~1 s a case, 64 cases in a row (#41952).
+          # at a time they were ~1 s a case, 64 cases in a row (#41952). Under
+          # GALLERY_PARALLEL_MIN_GIB (above) the head render starts when the base one ends.
           render_stage() {
             local stage=$1 gallery="$RUNNER_TEMP/gallery-$1" out="$evidence/$1"
             mkdir -p "$out"
@@ -407,15 +483,24 @@ jobs:
               return 1
             fi
           }
+          declare -A stage_rc=()
           for stage in base head; do
             ( set -euo pipefail; render_stage "$stage" ) > "$RUNNER_TEMP/render-$stage.log" 2>&1 &
             eval "pid_$stage=\$!"
+            if [ -n "$one_at_a_time" ]; then
+              rc=0
+              wait "$(eval echo "\$pid_$stage")" || rc=$?
+              stage_rc[$stage]=$rc
+            fi
           done
           failed=
           for stage in base head; do
-            rc=0
-            pid_var="pid_$stage"
-            wait "${!pid_var}" || rc=$?
+            rc=${stage_rc[$stage]:-}
+            if [ -z "$rc" ]; then
+              rc=0
+              pid_var="pid_$stage"
+              wait "${!pid_var}" || rc=$?
+            fi
             echo "::group::render $stage (exit $rc)"
             cat "$RUNNER_TEMP/render-$stage.log"
             echo "::endgroup::"
@@ -552,6 +637,12 @@ jobs:
         with:
           name: gallery-advisory-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/receipt
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Count changed pairs
         id: pairs
         env:
@@ -600,7 +691,7 @@ jobs:
     # Not on a cancelled run: a newer push cancelled it, and its mark-stale
     # line must stand until the newer capture lands.
     if: ${{ !cancelled() && needs.capture.result != 'skipped' && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: trusted pull-request-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'cmux-linux' }} # ephemeral-required: trusted pull-request-write token
     continue-on-error: true
     # 10: the baseline post waits out a rate limit (scripts/ci/visual_baseline.py POST_ROUNDS).
     timeout-minutes: 10
@@ -628,6 +719,7 @@ jobs:
             scripts/ci/deadline_http.py
             scripts/ci/gh_budget_wait.sh
             .gitmodules
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
       - name: Download the receipt
         continue-on-error: true
@@ -641,6 +733,13 @@ jobs:
         with:
           name: visual-baseline-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/baseline
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event.pull_request.head.repo.full_name == github.repository"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # The gallery section reads the pull request's head over the API when git could not; pr_status.py's write keeps github.token.
       # The read went out on github.token alone: one bucket shared by every workflow's job token in the repository, so
       # a spent hour turned this job red with nothing judged (cmuxterm-hq docs/handbook/

@@ -243,3 +243,23 @@ async fn background_recovery_survives_daemon_handoff() {
     assert_eq!(reopened.load(&meta.id).unwrap().unwrap().last_turn, Some(recovered));
     reopened.seal();
 }
+
+/// A background turn that answered after auto mode refused one of its calls answered: Claude
+/// Code's result says `is_error`, but the turn stopped at `end_turn` with only that soft error
+/// (`claude_stdio/api_error.rs` `soft_errors`). Any other error still marks it failed.
+#[test]
+fn a_background_turn_with_only_a_soft_error_did_not_fail() {
+    let ended = |result: Value| {
+        let mut b = BackgroundTurns::default();
+        b.on_line("claude.system.task_notification", &json!({}), false, 1);
+        b.on_line("claude.system.init", &json!({}), false, 2);
+        b.on_update(&chunk("m1", "Built."), false, 0);
+        b.on_line("claude.result.success", &result, false, 5)[0]["failed"].clone()
+    };
+    let soft = json!({"type": "result", "subtype": "success", "is_error": true,
+        "stop_reason": "end_turn", "errors": ["Not run: Bash. [auto_mode_unchecked]"]});
+    assert_eq!(ended(soft), json!(false));
+    let limit = json!({"type": "result", "subtype": "success", "is_error": true,
+        "stop_reason": "end_turn", "errors": ["Usage limit reached"]});
+    assert_eq!(ended(limit), json!(true));
+}

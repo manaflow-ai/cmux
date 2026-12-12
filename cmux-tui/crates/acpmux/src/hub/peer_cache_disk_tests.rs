@@ -70,7 +70,11 @@ fn measure(rows: usize) -> Cost {
         hub.apply_peer_notice(
             name,
             peer.generation,
-            PeerNotice::SessionChanged { session: changed, kind: "status".into(), seq: n as u64 },
+            PeerNotice::SessionChanged {
+                session: std::sync::Arc::new(changed),
+                kind: "status".into(),
+                seq: n as u64,
+            },
         );
         hub.save_peer_cache(name, peer.generation, true);
     }
@@ -150,7 +154,7 @@ fn a_restart_reads_the_journal_with_its_tombstones() {
         "builder",
         peer.generation,
         PeerNotice::SessionChanged {
-            session: listed("a", "running"),
+            session: std::sync::Arc::new(listed("a", "running")),
             kind: "status".into(),
             seq: 1,
         },
@@ -159,7 +163,7 @@ fn a_restart_reads_the_journal_with_its_tombstones() {
         "builder",
         peer.generation,
         PeerNotice::SessionChanged {
-            session: json!({"sessionId": "b"}),
+            session: std::sync::Arc::new(json!({"sessionId": "b"})),
             kind: "purged".into(),
             seq: 2,
         },
@@ -209,7 +213,7 @@ fn a_torn_line_and_an_older_daemons_snapshot_are_read_safely() {
         "builder",
         peer.generation,
         PeerNotice::SessionChanged {
-            session: listed("a", "running"),
+            session: std::sync::Arc::new(listed("a", "running")),
             kind: "status".into(),
             seq: 1,
         },
@@ -236,7 +240,11 @@ fn a_torn_line_and_an_older_daemons_snapshot_are_read_safely() {
     hub.apply_peer_notice(
         "builder",
         peer.generation,
-        PeerNotice::SessionChanged { session: listed("a", "idle"), kind: "status".into(), seq: 2 },
+        PeerNotice::SessionChanged {
+            session: std::sync::Arc::new(listed("a", "idle")),
+            kind: "status".into(),
+            seq: 2,
+        },
     );
     hub.save_peer_cache("builder", peer.generation, true);
     assert!(!peers.join("builder.journal").exists());
@@ -266,7 +274,7 @@ fn a_same_length_snapshot_replacement_is_found() {
         "builder",
         peer.generation,
         PeerNotice::SessionChanged {
-            session: listed("a", "running"),
+            session: std::sync::Arc::new(listed("a", "running")),
             kind: "status".into(),
             seq: 1,
         },

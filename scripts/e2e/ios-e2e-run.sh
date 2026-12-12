@@ -223,12 +223,45 @@ wait_terminal_focus() {
 # trying to attach terminal input. The row identifier is part of the app's
 # accessibility contract, so this does not depend on screen coordinates or on
 # whichever workspace happened to be selected by an earlier workload.
+# The first sign-in asks for notification permission (PushRegistration.start); the system alert covers
+# the app, and its rows are not in the accessibility tree while it shows. Run 48049421757 failed preflight
+# with that alert up. Same answer as ios/scripts/appstore-shots.sh: Allow, best effort.
+dismiss_system_alert() {
+  local ui="$1"
+  if grep -qF "Would Like to Send You Notifications" < <(printf '%s\n' "$ui"); then
+    "$AXE" tap --label "Allow" --udid "$SIM_UDID" >/dev/null 2>&1 || true
+    return 0
+  fi
+  return 1
+}
+
+# The sign-in gate (mobile-dev-launch.sh's app receipt) proves the phone is signed in, not that the
+# Mac's workspaces have reached it yet: run 48049421757 read the list once, 39 s after launch, and
+# found Home empty. Wait for the first row, at most CMUX_E2E_ROW_WAIT_SECONDS (default 120). Row ids
+# can carry a U+001F Mac namespace, so they are read up to the next quote or space.
+first_workspace_row() {
+  local wait_s="${CMUX_E2E_ROW_WAIT_SECONDS:-120}" deadline ui row
+  deadline=$(( $(date +%s) + wait_s ))
+  while :; do
+    ui="$("$AXE" describe-ui --udid "$SIM_UDID" 2>/dev/null || true)"
+    if ! dismiss_system_alert "$ui"; then
+      row="$(grep -oE 'MobileWorkspaceRow-[^"[:space:]]+' < <(printf '%s\n' "$ui") | head -1 || true)"
+      [[ -n "$row" ]] && { printf '%s\n' "$row"; return 0; }
+    fi
+    (( $(date +%s) < deadline )) || break
+    sleep 1
+  done
+  printf '%s\n' "$ui" > "$EVIDENCE_DIR/no-workspace-row-ui.txt"
+  return 1
+}
+
 terminal_surface_visible() {
   "$AXE" describe-ui --udid "$SIM_UDID" 2>/dev/null \
     | grep -qF "MobileTerminalSurface"
 }
 
 ensure_terminal_surface() {
+  dismiss_system_alert "$("$AXE" describe-ui --udid "$SIM_UDID" 2>/dev/null || true)" || true
   if [[ -z "$WORKSPACE_ID" ]]; then
     terminal_surface_visible && return 0
   elif terminal_surface_visible; then
@@ -270,11 +303,9 @@ ensure_terminal_surface() {
     done
     [[ -n "$row_id" ]] || fail "target workspace row is not visible: MobileWorkspaceRow-$WORKSPACE_ID"
   else
-    row_id="$("$AXE" describe-ui --udid "$SIM_UDID" 2>/dev/null \
-      | grep -oE 'MobileWorkspaceRow-[A-Za-z0-9._:-]+' \
-      | head -1 || true)"
+    row_id="$(first_workspace_row || true)"
   fi
-  [[ -n "$row_id" ]] || fail "workspace list is visible but no MobileWorkspaceRow was exposed"
+  [[ -n "$row_id" ]] || fail "no MobileWorkspaceRow within ${CMUX_E2E_ROW_WAIT_SECONDS:-120}s of preflight: the signed-in phone lists none of the Mac's workspaces (UI tree: no-workspace-row-ui.txt)"
   echo "opening workspace row: $row_id"
   "$AXE" tap --id "$row_id" --wait-timeout 15 --poll-interval 0.25 \
     --udid "$SIM_UDID" >/dev/null

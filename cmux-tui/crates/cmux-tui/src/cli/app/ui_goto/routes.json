@@ -1,0 +1,852 @@
+{
+  "schema": 1,
+  "about": "cmux ui goto routes (cli/app/ui_goto.rs). An id is SCENE[/VARIANT], the ids the UI gallery uses too. steps: a `cmux` verb (a new workspace passes --focus: without it the app stays on Chief Home) (run as the same binary, the caller's socket) or one `rpc`; `each: true` repeats a step for a counted variant ({n} in its key, {i} in the step). screen: what the app must show after the steps (top_page equal, not_top_page different, page a substring of the top or selected page); none means anything but Chief Home. paths: the source folders whose change this route shows (scripts/cmux-next/ui_routes.py picks the route from a PR's paths; hot-verify.py look opens it before its shots; scripts/ci/ui_shot_check.py fails a look left on Chief Home). gallery: the ui-gallery scenes that draw the same piece without the app.",
+  "size": [
+    1440,
+    900
+  ],
+  "routes": [
+    {
+      "id": "chief",
+      "title": "Chief Home (the screen a launch shows)",
+      "steps": [
+        {
+          "cmux": [
+            "action",
+            "run",
+            "home.show"
+          ],
+          "wait": 1.5
+        }
+      ],
+      "screen": {
+        "top_page": "home"
+      },
+      "default_variant": "home",
+      "variants": {
+        "home": {},
+        "channels": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "home.enableChannels"
+              ],
+              "wait": 1
+            },
+            {
+              "cmux": [
+                "action",
+                "run",
+                "home.switchView",
+                "--view",
+                "channels"
+              ],
+              "wait": 1.5
+            }
+          ]
+        },
+        "settings": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "home.toggleChiefSettings"
+              ],
+              "wait": 1.5
+            }
+          ]
+        },
+        "profile-details": {
+          "steps": [
+            {
+              "rpc": {
+                "method": "debug.home.drive",
+                "params": {
+                  "action": "chief_tab",
+                  "profile": "details"
+                }
+              },
+              "wait": 1.5
+            }
+          ]
+        },
+        "profile-computer": {
+          "steps": [
+            {
+              "rpc": {
+                "method": "debug.home.drive",
+                "params": {
+                  "action": "chief_tab",
+                  "profile": "computer"
+                }
+              },
+              "wait": 1.5
+            }
+          ]
+        },
+        "list-narrow": {
+          "steps": [
+            {
+              "rpc": {
+                "method": "debug.home.sidebar_fixture",
+                "params": {
+                  "width": 140
+                }
+              },
+              "wait": 1.0
+            }
+          ]
+        }
+      },
+      "paths": [
+        "Packages/macOS/CmuxNext/Sources/CmuxNextHome",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextHomeModel",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextChiefViews",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextApp/TopPages",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding",
+        "webviews/src/chief-web"
+      ],
+      "gallery": [
+        "chief-teleport"
+      ]
+    },
+    {
+      "id": "settings",
+      "title": "Settings",
+      "steps": [],
+      "screen": {
+        "page": "settings"
+      },
+      "default_variant": "general",
+      "variants": {
+        "general": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "openSettings"
+              ],
+              "wait": 3
+            }
+          ]
+        },
+        "general-tabs": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "openSettings",
+                "--setting",
+                "tabs.newTabTemplate"
+              ],
+              "wait": 3
+            }
+          ]
+        },
+        "agent-chat-font": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "openSettings",
+                "--setting",
+                "agentPane.display.font.ui"
+              ],
+              "wait": 3
+            }
+          ]
+        },
+        "extensions": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "openSettings"
+              ],
+              "wait": 3
+            },
+            {
+              "rpc": {
+                "method": "debug.page",
+                "params": {
+                  "page": "cmux.settings",
+                  "action": "route",
+                  "route": "/settings/extensions"
+                }
+              },
+              "wait": 2
+            }
+          ]
+        }
+      },
+      "paths": [
+        "Packages/macOS/CmuxNext/Sources/CmuxNextSettings",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Settings"
+      ],
+      "gallery": [
+        "density-overlay",
+        "accounts-section"
+      ]
+    },
+    {
+      "id": "new-tab",
+      "title": "New Tab page",
+      "steps": [
+        {
+          "cmux": [
+            "workspace",
+            "new",
+            "--focus",
+            "--name",
+            "New tab"
+          ],
+          "wait": 1.5
+        },
+        {
+          "cmux": [
+            "tab",
+            "new-page"
+          ],
+          "wait": 2
+        }
+      ],
+      "default_variant": "empty",
+      "variants": {
+        "empty": {},
+        "slash-menu": {
+          "steps": [
+            {
+              "rpc": {
+                "method": "debug.new_tab",
+                "params": {
+                  "action": "open_and_type",
+                  "text": "/"
+                }
+              },
+              "wait": 1.5
+            }
+          ]
+        },
+        "typed-url": {
+          "steps": [
+            {
+              "rpc": {
+                "method": "debug.new_tab",
+                "params": {
+                  "action": "open_and_type",
+                  "text": "github.com/manaflow-ai/cmux"
+                }
+              },
+              "wait": 1.5
+            }
+          ]
+        }
+      },
+      "paths": [
+        "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/NewTabOmnibarRow.swift",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/DebugNewTab.swift"
+      ],
+      "gallery": []
+    },
+    {
+      "id": "agent-chat",
+      "title": "Agent chat (a new chat, with a fixture transcript)",
+      "steps": [
+        {
+          "cmux": [
+            "workspace",
+            "new",
+            "--focus",
+            "--name",
+            "Agent chat"
+          ],
+          "wait": 1.5
+        },
+        {
+          "cmux": [
+            "agent",
+            "new-chat",
+            "--cwd",
+            "/tmp"
+          ],
+          "wait": 5
+        }
+      ],
+      "default_variant": "empty",
+      "variants": {
+        "empty": {},
+        "worked-turn": {
+          "steps": [
+            {
+              "rpc": {
+                "method": "debug.agent_pane",
+                "params": {
+                  "action": "seed_rows",
+                  "fixture": "worked-turn"
+                }
+              },
+              "wait": 2
+            }
+          ]
+        },
+        "long": {
+          "steps": [
+            {
+              "rpc": {
+                "method": "debug.agent_pane",
+                "params": {
+                  "action": "seed_rows",
+                  "count": 400
+                }
+              },
+              "wait": 3
+            }
+          ]
+        },
+        "short-turns": {
+          "steps": [
+            {
+              "rpc": {
+                "method": "debug.agent_pane",
+                "params": {
+                  "action": "seed_rows",
+                  "fixture": "short",
+                  "count": 40
+                }
+              },
+              "wait": 2
+            }
+          ]
+        },
+        "subagents": {
+          "steps": [
+            {
+              "rpc": {
+                "method": "debug.agent_pane",
+                "params": {
+                  "action": "seed_rows",
+                  "fixture": "subagents",
+                  "count": 3
+                }
+              },
+              "wait": 2
+            }
+          ]
+        },
+        "tool-summary": {
+          "steps": [
+            {
+              "rpc": {
+                "method": "debug.agent_pane",
+                "params": {
+                  "action": "seed_rows",
+                  "fixture": "tool-summary"
+                }
+              },
+              "wait": 2
+            }
+          ]
+        },
+        "organization": {
+          "steps": [
+            {
+              "rpc": {
+                "method": "debug.agent_pane",
+                "params": {
+                  "action": "seed_rows",
+                  "fixture": "organization"
+                }
+              },
+              "wait": 2
+            }
+          ]
+        },
+        "waiting-steers": {
+          "steps": [
+            {
+              "rpc": {
+                "method": "debug.agent_pane",
+                "params": {
+                  "action": "seed_rows",
+                  "fixture": "waiting-steers"
+                }
+              },
+              "wait": 2
+            }
+          ]
+        },
+        "model-menu": {
+          "steps": [
+            {
+              "rpc": {
+                "method": "debug.agent_pane",
+                "params": {
+                  "action": "open_menu",
+                  "label": "Model"
+                }
+              },
+              "wait": 1.5
+            }
+          ]
+        }
+      },
+      "paths": [
+        "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane",
+        "webviews/src/agent-session",
+        "agent-chat"
+      ],
+      "gallery": [
+        "agentpane-native"
+      ]
+    },
+    {
+      "id": "agentpane-native",
+      "title": "Agent chat with its native Session Info panel open",
+      "steps": [
+        {
+          "cmux": [
+            "workspace",
+            "new",
+            "--focus",
+            "--name",
+            "Session info"
+          ],
+          "wait": 1.5
+        },
+        {
+          "cmux": [
+            "agent",
+            "new-chat",
+            "--cwd",
+            "/tmp"
+          ],
+          "wait": 5
+        },
+        {
+          "rpc": {
+            "method": "debug.agent_pane",
+            "params": {
+              "action": "seed_rows",
+              "fixture": "subagents",
+              "count": 3
+            }
+          },
+          "wait": 2
+        },
+        {
+          "cmux": [
+            "agent",
+            "toggle-session-info"
+          ],
+          "wait": 2
+        }
+      ],
+      "paths": [
+        "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneSessionInfoPanel.swift",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneSessionInfoContent.swift",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneSessionInfo.swift"
+      ],
+      "gallery": [
+        "agentpane-native"
+      ]
+    },
+    {
+      "id": "browser-chrome",
+      "title": "A browser tab with its toolbar and omnibar",
+      "steps": [
+        {
+          "cmux": [
+            "workspace",
+            "new",
+            "--focus",
+            "--name",
+            "Browser"
+          ],
+          "wait": 1.5
+        },
+        {
+          "cmux": [
+            "tab",
+            "new-browser",
+            "--url",
+            "https://example.com"
+          ],
+          "wait": 4
+        }
+      ],
+      "default_variant": "page",
+      "variants": {
+        "page": {},
+        "page-info": {
+          "steps": [
+            {
+              "rpc": {
+                "method": "action.run",
+                "params": {
+                  "action": "browser.pageInfo"
+                }
+              },
+              "wait": 1.5
+            }
+          ]
+        },
+        "split": {
+          "steps": [
+            {
+              "cmux": [
+                "action",
+                "run",
+                "splitRight"
+              ],
+              "wait": 2
+            }
+          ]
+        }
+      },
+      "paths": [
+        "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextBrowserTabs",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserHost",
+        "webviews/src/browser-chrome"
+      ],
+      "gallery": [
+        "browser-chrome",
+        "page-location"
+      ]
+    },
+    {
+      "id": "browser-toolbar-buttons",
+      "title": "A browser tab with every Toolbar Buttons switch on (Settings > Browser > Toolbar Buttons)",
+      "steps": [
+        {
+          "cmux": [
+            "settings",
+            "set",
+            "browser.toolbarButtons",
+            "[\"media\",\"favorites\",\"downloads\",\"devTools\",\"profile\"]"
+          ],
+          "wait": 1
+        },
+        {
+          "cmux": [
+            "workspace",
+            "new",
+            "--focus",
+            "--name",
+            "Browser"
+          ],
+          "wait": 1.5
+        },
+        {
+          "cmux": [
+            "tab",
+            "new-browser",
+            "--url",
+            "https://example.com"
+          ],
+          "wait": 4
+        }
+      ],
+      "paths": [
+        "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/BrowserToolbarButton.swift",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/UI/BrowserToolbarButtonsView.swift",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/BrowserToolbarButtonsSetting.swift"
+      ]
+    },
+    {
+      "id": "browser-right-no-url",
+      "title": "A workspace where `cmux browser right snapshot` (a verb with no URL) ran: before cmux#79007 it opened a blank tab, after it opens nothing",
+      "steps": [
+        {
+          "cmux": [
+            "workspace",
+            "new",
+            "--focus",
+            "--name",
+            "Browser"
+          ],
+          "wait": 1.5
+        },
+        {
+          "cmux": [
+            "browser",
+            "right",
+            "snapshot"
+          ],
+          "wait": 3
+        }
+      ],
+      "paths": [
+        "Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserPageRequests.swift",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextApp/BrowserTabService.swift",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextControl/Browser/BrowserPageService+Right.swift",
+        "cmux-tui/crates/cmux-tui/src/cli/app/right.rs"
+      ]
+    },
+    {
+      "id": "palette",
+      "title": "Command palette over a terminal workspace",
+      "steps": [
+        {
+          "cmux": [
+            "workspace",
+            "new",
+            "--focus",
+            "--name",
+            "Palette"
+          ],
+          "wait": 1.5
+        },
+        {
+          "cmux": [
+            "action",
+            "run",
+            "commandPalette"
+          ],
+          "wait": 1.5
+        }
+      ],
+      "shot": {
+        "method": "debug.palette.capture",
+        "params": {
+          "path": "{path}"
+        }
+      },
+      "paths": [
+        "Packages/macOS/CmuxNext/Sources/CmuxNextPalette",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextApp/PaletteScopes",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextApp/PaletteNavigation"
+      ],
+      "gallery": [
+        "action-menus"
+      ]
+    },
+    {
+      "id": "sidebar",
+      "title": "The workspace sidebar",
+      "steps": [],
+      "default_variant": "sessions-{n}",
+      "variants": {
+        "sessions-{n}": {
+          "repeat": {
+            "default": 8,
+            "max": 40
+          },
+          "steps": [
+            {
+              "cmux": [
+                "workspace",
+                "new",
+                "--focus",
+                "--name",
+                "Session {i}"
+              ],
+              "wait": 0.3,
+              "each": true
+            }
+          ]
+        },
+        "groups": {
+          "steps": [
+            {
+              "cmux": [
+                "workspace",
+                "group",
+                "create",
+                "--name",
+                "Design",
+                "--color",
+                "red"
+              ],
+              "wait": 0.5
+            },
+            {
+              "cmux": [
+                "workspace",
+                "group",
+                "create",
+                "--name",
+                "Backend"
+              ],
+              "wait": 0.5
+            },
+            {
+              "cmux": [
+                "workspace",
+                "new",
+                "--focus",
+                "--name",
+                "api"
+              ],
+              "wait": 0.5
+            },
+            {
+              "cmux": [
+                "workspace",
+                "new",
+                "--focus",
+                "--name",
+                "docs"
+              ],
+              "wait": 1
+            }
+          ]
+        },
+        "edit": {
+          "steps": [
+            {
+              "cmux": [
+                "workspace",
+                "new",
+                "--focus",
+                "--name",
+                "api"
+              ],
+              "wait": 0.5
+            },
+            {
+              "cmux": [
+                "workspace",
+                "new",
+                "--focus",
+                "--name",
+                "docs"
+              ],
+              "wait": 1
+            },
+            {
+              "cmux": [
+                "action",
+                "run",
+                "sidebar.edit"
+              ],
+              "wait": 1.5
+            }
+          ]
+        },
+        "updated-card": {
+          "steps": [
+            {
+              "cmux": [
+                "workspace",
+                "new",
+                "--focus",
+                "--name",
+                "Updates"
+              ],
+              "wait": 1
+            },
+            {
+              "rpc": {
+                "method": "debug.update_surfaces",
+                "params": {
+                  "action": "hover-updated"
+                }
+              },
+              "wait": 1.5
+            }
+          ]
+        },
+        "profile-menu": {
+          "steps": [
+            {
+              "cmux": [
+                "workspace",
+                "new",
+                "--focus",
+                "--name",
+                "Profile"
+              ],
+              "wait": 1
+            },
+            {
+              "rpc": {
+                "method": "action.run",
+                "params": {
+                  "action": "sidebar.profileMenu"
+                }
+              },
+              "wait": 1.5
+            }
+          ]
+        }
+      },
+      "paths": [
+        "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar",
+        "Packages/macOS/CmuxNext/Sources/CmuxNextApp/SidebarSections",
+        "webviews/src/sidebar"
+      ],
+      "gallery": [
+        "sidebar",
+        "sidebar-states",
+        "updated-card"
+      ]
+    },
+    {
+      "id": "split",
+      "title": "A workspace split into panes",
+      "default_variant": "right",
+      "variants": {
+        "right": {
+          "steps": [
+            {
+              "terminal_workspace": {
+                "name": "Split",
+                "splits": ["right"]
+              },
+              "wait": 0
+            }
+          ]
+        },
+        "grid": {
+          "steps": [
+            {
+              "terminal_workspace": {
+                "name": "Split",
+                "splits": ["right", "down"]
+              },
+              "wait": 0
+            }
+          ]
+        }
+      },
+      "paths": [
+        "Packages/macOS/CmuxNext/Sources/CmuxNextLayout",
+        "webviews/src/layout"
+      ],
+      "gallery": [
+        "layout-columns",
+        "tabs"
+      ]
+    },
+    {
+      "id": "terminal",
+      "title": "A terminal workspace",
+      "steps": [
+        {
+          "terminal_workspace": {
+            "name": "Shell"
+          },
+          "wait": 0
+        }
+      ],
+      "paths": [
+        "Packages/macOS/CmuxNext/Sources/CmuxNextTerminal",
+        "ghostty-next"
+      ],
+      "gallery": [
+        "tabs"
+      ]
+    }
+  ]
+}
