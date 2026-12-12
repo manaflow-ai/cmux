@@ -16,11 +16,30 @@ extension PageFactory {
                 await SettingsIconAssets.png(icon, owner: services?.machines.local)
             }); return (provider, native, routes, dynamicResources)
     }
-
     private func makeSettingsProvider(settings: SettingsController, native: AppPageNativeProvider) -> SettingsPageProvider {
-        let provider = SettingsPageProvider(settings: settings, domains: { [weak services] in
-            ["themes": services?.themes.catalog.names ?? [], "font_families": TerminalFontSetting.installedFamilies, "ui_font_families": AppFontSetting.installedFamilies, "sounds": services?.notifications.soundGate.soundNames ?? [], "recent_fonts": services?.settings?.recentFonts.families ?? []]
-        }, hostSections: services.settingsWindow.pageHostSections(), wideningGate: services.wideningGate)
+        let domains: @MainActor () -> [String: [String]] = { [weak services] in
+            [
+                "themes": services?.themes.catalog.names ?? [],
+                "font_families": TerminalFontSetting.installedFamilies,
+                "ui_font_families": AppFontSetting.installedFamilies,
+                "sounds": services?.notifications.soundGate.soundNames ?? [],
+                "recent_fonts": services?.settings?.recentFonts.families ?? [],
+            ]
+        }
+        let provider = SettingsPageProvider(settings: settings, domains: domains,
+                                            hostSections: services.settingsWindow.pageHostSections(),
+                                            wideningGate: services.wideningGate)
+        configureSettingsBasics(provider: provider)
+        let harnesses = makeSettingsHarnesses(native: native)
+        configureSettingsHarnesses(provider: provider, harnesses: harnesses)
+        configureSettingsModels(provider: provider, settings: settings, native: native, harnesses: harnesses)
+        configureSettingsCloud(provider: provider, settings: settings)
+        configureSettingsDevices(provider: provider)
+        configureSettingsParts(provider: provider, settings: settings)
+        return provider
+    }
+
+    private func configureSettingsBasics(provider: SettingsPageProvider) {
         provider.removeDevice = { [weak services] id in await services?.devices.remove(id: id) }
         provider.setDeviceFullAccess = { [weak services] id, on in await services?.devices.setFullAccess(id: id, on: on) }
         provider.setJoinConsent = { [weak services] surface, on in
@@ -32,16 +51,26 @@ extension PageFactory {
         provider.ownerConfirm = LocalDeviceOwnerAuthenticator()
         provider.setMachineVmHost = { _, _ in nil }
         provider.agents = services.agentHarnesses
-        let harnessEnvironment: @MainActor () -> AcpmuxEnvironment? = { [weak services] in services.flatMap(QuitAgents.environment) }; let harnessOpenTerminal: @MainActor (String) async -> Bool = { [weak services] line in services?.inFrontPane { $0.newTerminalTab(typing: line + "\r") } ?? false }; let harnessRunUpdate: @MainActor (JSONValue, PageCallContext) async throws -> JSONValue = { [weak services] params, context in guard let services, let updates = services.agentHarnesses.updates else { throw PageError.closed }; return try await updates.runPage(params, context: context, registry: services.registry) }; let harnessUpdateState: @MainActor () -> JSONValue = { [weak services] in services?.agentHarnesses.updates?.state ?? .array([]) }; let harnessRefreshUpdates: @MainActor () async -> Void = { [weak services] in await services?.agentHarnesses.updates?.refresh() }; let harnessOpenSignInPage: @MainActor (URL, [String]) async -> (@MainActor () -> Void)? = { [weak services, weak native] url, hosts in DefaultBrowserSignIn.open(url) { services?.linkOpener.openSignInPage(url, beside: native?.anchor(), stillOn: hosts) } }; let harnesses = SettingsHarnesses(environment: harnessEnvironment, openTerminal: harnessOpenTerminal, runUpdate: harnessRunUpdate, updateState: harnessUpdateState, refreshUpdates: harnessRefreshUpdates, unsupported: { AgentHarnessStrings.unsupported }, openSignInPage: harnessOpenSignInPage)
+    }
+
+    private func makeSettingsHarnesses(native: AppPageNativeProvider) -> SettingsHarnesses {
+        let harnessEnvironment: @MainActor () -> AcpmuxEnvironment? = { [weak services] in services.flatMap(QuitAgents.environment) }; let harnessOpenTerminal: @MainActor (String) async -> Bool = { [weak services] line in services?.inFrontPane { $0.newTerminalTab(typing: line + "\r") } ?? false }; let harnessRunUpdate: @MainActor (CmuxNextSettings.JSONValue, PageCallContext) async throws -> CmuxNextSettings.JSONValue = { [weak services] params, context in guard let services, let updates = services.agentHarnesses.updates else { throw PageError.closed }; return try await updates.runPage(params, context: context, registry: services.registry) }; let harnessUpdateState: @MainActor () -> CmuxNextSettings.JSONValue = { [weak services] in services?.agentHarnesses.updates?.state ?? .array([]) }; let harnessRefreshUpdates: @MainActor () async -> Void = { [weak services] in await services?.agentHarnesses.updates?.refresh() }; let harnessOpenSignInPage: @MainActor (URL, [String]) async -> (@MainActor () -> Void)? = { [weak services, weak native] url, hosts in DefaultBrowserSignIn.open(url) { services?.linkOpener.openSignInPage(url, beside: native?.anchor(), stillOn: hosts) } }; return SettingsHarnesses(environment: harnessEnvironment, openTerminal: harnessOpenTerminal, runUpdate: harnessRunUpdate, updateState: harnessUpdateState, refreshUpdates: harnessRefreshUpdates, unsupported: { AgentHarnessStrings.unsupported }, openSignInPage: harnessOpenSignInPage)
+    }
+
+    private func configureSettingsHarnesses(provider: SettingsPageProvider, harnesses: SettingsHarnesses) {
         (provider.accountsState, provider.accountsRun) = services.accounts.github.accountsPage(services.accounts.model, agentKeys: services.accounts.agentKeys, signIn: harnesses)
         provider.harnessesState = { harnesses.state }
         provider.harnessesRun = { params, context in try await harnesses.run(params, context: context) }
+    }
+
+    private func configureSettingsModels(provider: SettingsPageProvider, settings: SettingsController,
+                                        native: AppPageNativeProvider, harnesses: SettingsHarnesses) {
         var returnFromModelSignIn: [String: @MainActor () -> Void] = [:]
         let opened: @MainActor (String, @escaping @MainActor () -> Void) -> Void = { owner, back in returnFromModelSignIn.updateValue(back, forKey: owner)?() }
         let anchor: @MainActor () -> NSView? = { [weak native] in native?.anchor() }
         let modelEnvironment: @MainActor () async -> AcpmuxEnvironment? = { [weak services] in guard let services else { return nil }; if let host = services.agentTabs.host as? AcpmuxHost, let ready = try? await host.readyEnvironment() { return ready }; return QuitAgents.environment(services) }
         provider.loadSignInAccounts = { await harnesses.loadSignInAccounts(ready: modelEnvironment) }
-        let modelActiveTeam: @MainActor () -> ActiveTeam? = { [weak services] in services?.accounts.activeTeam }; let modelOpenSignInPage: @MainActor (URL, String) -> Bool = { [weak services] url, owner in guard let services, let back = DefaultBrowserSignIn.open(url, inCmux: { services.linkOpener.openSignInPage(url, beside: anchor()) }) else { return false }; opened(owner, back); return true }; let modelOpenClaudeCallback: CloudClaudeMachine.CallbackOpener = { [weak services] url, owner, scope in await DefaultBrowserSignIn.openCallback(url, scope: scope, opened: { opened(owner, $0) }) { await services?.chatSignIn.openSettings(url, daemon: nil, from: anchor().flatMap { services?.linkOpener.source(containing: $0) } ?? services?.windows.active?.focusedPane, callbackPort: AgentPaneSignInPage.callbackPort(url), owner: owner, checking: scope, onOpened: opened) == true } }; let modelCloseSignInPage: @MainActor (String) -> Void = { owner in returnFromModelSignIn.removeValue(forKey: owner)?() }; let models = SettingsModels.live(environment: modelEnvironment,
+        let modelActiveTeam: @MainActor () -> ActiveTeam? = { [weak services] in services?.accounts.activeTeam }; let modelOpenSignInPage: @MainActor (URL, String) -> Bool = { [weak services] url, owner in guard let services, let back = DefaultBrowserSignIn.open(url, inCmux: { services.linkOpener.openSignInPage(url, beside: anchor()) }) else { return false }; opened(owner, back); return true }; let modelOpenClaudeCallback: SettingsModels.CloudClaudeMachine.CallbackOpener = { [weak services] url, owner, scope in await DefaultBrowserSignIn.openCallback(url, scope: scope, opened: { opened(owner, $0) }) { await services?.chatSignIn.openSettings(url, daemon: nil, from: anchor().flatMap { services?.linkOpener.source(containing: $0) } ?? services?.windows.active?.focusedPane, callbackPort: AgentPaneSignInPage.callbackPort(url), owner: owner, checking: scope, onOpened: opened) == true } }; let modelCloseSignInPage: @MainActor (String) -> Void = { owner in returnFromModelSignIn.removeValue(forKey: owner)?() }; let models = SettingsModels.live(environment: modelEnvironment,
             settings: settings, activeTeam: modelActiveTeam,
             agentKeys: services.accounts.agentKeys, policy: services.accounts.modelsPolicy, cloudClaudeApproval: services.accounts.cloudClaudeApproval,
             openSignInPage: modelOpenSignInPage, openClaudeCallback: modelOpenClaudeCallback, closeSignInPage: modelCloseSignInPage)
@@ -49,6 +78,9 @@ extension PageFactory {
         models.onConnections = { [weak services] in services?.cloud.setup.connectionsChanged() }
         models.onSignInFailed = { [weak services] family, code in services?.cloud.setup.signInFailed(code, family: family) }
         provider.models = models
+    }
+
+    private func configureSettingsCloud(provider: SettingsPageProvider, settings: SettingsController) {
         let cloud = services.cloud
         let environments = CloudEnvironmentsSettings(
             available: { [weak cloud] in cloud?.auth.isSignedIn ?? false },
@@ -75,6 +107,9 @@ extension PageFactory {
         provider.environments = environments
         provider.allotment = CloudAllotmentPage(available: { [weak cloud, weak settings] in settings?.snapshot.teamCompute == true && cloud?.auth.isSignedIn == true }, get: { [weak cloud] in try JSONEncoder().encode(await cloud?.appOps("cloud.allotment.get", .object([:]), nil, .script)) })
         provider.cloudPlan = { [weak cloud] in CloudSettingsPlanPage.json(cloud?.machines.cloudLimits) }
+    }
+
+    private func configureSettingsDevices(provider: SettingsPageProvider) {
         let devices = services.deviceHub.settingsModel
         devices.cloudHubDeviceIDs = { [weak services] in services?.devices.listing?.cloudHubDeviceIDs ?? [] }
         devices.openScreen = { [weak services] id in services?.openMacScreen(for: id, in: nil) }
@@ -95,12 +130,14 @@ extension PageFactory {
         provider.sharesRevoke = { [weak services] id in try await SettingsSharedLinks.revoke(services, shareID: id) }
         provider.keys = SettingsKeys(requests: services.keyRequests, binary: { [bundled = services.bundledCLI] in await bundled.resolve() })
         provider.devicesWatching = { on in if on { devices.beginWatching() } else { devices.endWatching() } }
+    }
+
+    private func configureSettingsParts(provider: SettingsPageProvider, settings: SettingsController) {
         let cli: @MainActor () async -> URL? = { [bundled = services.bundledCLI] in await bundled.resolve() }
         let integrations = SettingsAgentIntegrations(cli: cli, agentTools: services.onboarding.agentTools); let tokens = SettingsDeveloperTokens(cli: cli); let archived = SettingsArchivedWorkspaces(host: .host(services), personOnly: RefusalStrings.personOnlyFromPage); let mcpServers = SettingsMcpServers(cli: cli, home: { [weak services] in await services?.catalogAcpmux()?.home }, openPage: { [weak services] url in _ = services?.linkOpener.openWeb(url, from: services?.windows.active?.focusedPane, background: false) }); let agentMcp = SettingsAgentMcpServers(cli: cli, enabled: { [weak settings] in settings?.snapshot.agentCustomization == true }, pickFolder: { [weak services] in await services?.viewers.picker.open(.init(choose: .folders))?.first }); let agentHooks = SettingsAgentHooks(cli: cli, enabled: { [weak settings] in settings?.snapshot.agentCustomization == true }); let hub = integrationsHub; let connections = SettingsConnections(cli: cli, linkScheme: { [weak services] in services?.linkScheme ?? "cmux" }, openInBrowser: { [weak services] url in if services?.cloud.auth.openSignInInApp?(url) != true { LinkRouter.shared.open(url, in: .system) } }); let agentSkills = SettingsAgentSkills(cli: cli, enabled: { [weak services] in services?.settings?.snapshot.agentCustomization == true }, workingFolder: { [weak services] in services.flatMap { s in s.windows.active.flatMap { s.fileExplorers.folder(focusedIn: $0) } } }, openFile: { [weak services] url in _ = services?.linkOpener.openFile(url, from: services?.windows.active?.focusedPane, asText: true) }); let cloudAccess = services.cloudPlatformAccess; let vault = SettingsVaultPart(vault: cloudAccess.vault()) { [weak provider] context in guard let provider else { throw SettingsPageProvider.personOnly }; try provider.requirePersonsGesture(context) }
         let autocloud = SettingsAutomationsCloud(cli: cli, enabled: { true })
         let includedModels = CloudInferenceSettingsPart(inference: services.cloud.includedInference, signedIn: { [weak cloud] in cloud?.isSignedIn == true }) { [weak provider] context in guard let provider else { throw SettingsPageProvider.personOnly }; try provider.requirePersonsGesture(context) }
         let settingsParts: [String: any PageProvider] = [SettingsArchivedWorkspaces.listOp: archived, SettingsArchivedWorkspaces.runOp: archived, SettingsIntegrationsHub.stateOp: hub, SettingsIntegrationsHub.runOp: hub, SettingsDeveloperTokens.stateOp: tokens, SettingsDeveloperTokens.runOp: tokens, SettingsConnections.stateOp: connections, SettingsConnections.runOp: connections, SettingsAutomationsCloud.stateOp: autocloud, SettingsAutomationsCloud.runOp: autocloud, "cmux.settings.integrations.state": integrations, "cmux.settings.integrations.run": integrations, "cmux.settings.agentTools.state": integrations, "cmux.settings.agentTools.run": integrations, SettingsMcpServers.stateOp: mcpServers, SettingsMcpServers.runOp: mcpServers, SettingsAgentMcpServers.stateOp: agentMcp, SettingsAgentMcpServers.runOp: agentMcp, SettingsAgentHooks.stateOp: agentHooks, SettingsAgentHooks.runOp: agentHooks, SettingsAgentSkills.stateOp: agentSkills, SettingsAgentSkills.runOp: agentSkills, CustomizeTryOnPage.op: CustomizeTryOnPage(cli: cli), SettingsCustomizeLibrary.op: SettingsCustomizeLibrary(cli: cli, settingsFile: { settings.file.url }), SettingsCustomizeLibrary.checklistOp: SettingsCustomizeLibrary(cli: cli, settingsFile: { settings.file.url }), SettingsAgentConfig.op: SettingsAgentConfig(cli: cli, enabled: { settings.snapshot.agentCustomization }, openFile: { [weak services] url in _ = services?.linkOpener.openFile(url, from: services?.windows.active?.focusedPane, asText: true) }), SettingsLooks.op: SettingsLooks(cli: cli, settingsFile: { settings.file.url }), SettingsBillingUsage.summaryOp: services.settingsWindow.billingUsage, SettingsAccountDelete.op: SettingsAccountDelete.confirming(configuration: services.cloud.configuration, auth: services.cloud.auth, labeler: { [labels = services.accounts.labels] in await labels.labeler() }, signOut: { [weak services] in await services?.cloud.signOut() }), AgentPaneCloudEnvironmentSettingsPart.op: AgentPaneCloudEnvironmentSettingsPart(run: cloudAccess.run), SettingsVaultPart.stateOp: vault, SettingsVaultPart.runOp: vault, CloudInferenceSettingsPart.getOp: includedModels, CloudInferenceSettingsPart.setOp: includedModels]; provider.parts = settingsParts
-        return provider
     }
 
     private func configureSettingsAppearance(provider: SettingsPageProvider, settings: SettingsController) -> MuseumArtSession {
