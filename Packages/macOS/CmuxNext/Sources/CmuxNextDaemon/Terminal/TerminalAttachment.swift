@@ -138,8 +138,7 @@ public actor TerminalAttachment: TerminalByteChannel {
         resolvedSurface = SurfaceBox(surface)
         let queue = TerminalEventQueue()
         // The pooled reader serves other sockets too: backpressure pauses this socket, never blocks the reader.
-        queue.attachReader(pause: { TerminalStreamTrace.note("pause surface=\(surface.rawValue)"); transport.pauseReading() },
-                           resume: { TerminalStreamTrace.note("resume surface=\(surface.rawValue)"); transport.resumeReading() })
+        queue.attachReader(pause: { Self.trace(paused: true, surface); transport.pauseReading() }, resume: { Self.trace(paused: false, surface); transport.resumeReading() })
         self.queue = queue
         events = AsyncStream(unfolding: { await queue.next() }, onCancel: { queue.cancel() })
     }
@@ -162,19 +161,9 @@ public actor TerminalAttachment: TerminalByteChannel {
                     resolvedSurface.value.withLock { $0 = named }
                     surface = named
                 }
-                let trace = TerminalStreamTrace.isOn ? "attach=\(probeObject.hashValue) surface=\(surface.rawValue)" : ""
-                guard let decoded = Self.decodeAttachLine(name: name, line: line, surface: surface) else {
-                    TerminalStreamTrace.note("drop \(trace) line=\(name) bytes=\(line.count) why=decode-or-scope line_surface=\(AttachLineScanner.scanOutput(line)?.surface.map(String.init) ?? "-")")
-                    return
-                }
-                guard let event = sequencer.value.withLock({ $0.admit(decoded) }) else {
-                    TerminalStreamTrace.note("drop \(trace) line=\(name) why=sequencer gen=\(decoded.generation.map(String.init) ?? "-") frame_offset=\(decoded.frameOffset.map(String.init) ?? "-")")
-                    return
-                }
-                if TerminalStreamTrace.isOn {
-                    let detail = if case .output(let data, _) = event { "output bytes=\(data.count) tail=\(TerminalStreamTrace.tail(data))" } else { String(String(describing: event).prefix(60)) }
-                    TerminalStreamTrace.note("read \(trace) line=\(name) \(detail) gen=\(decoded.generation.map(String.init) ?? "-") frame_offset=\(decoded.frameOffset.map(String.init) ?? "-") buffered=\(queue.bufferedOutputBytes)")
-                }
+                let decoded = Self.decodeAttachLine(name: name, line: line, surface: surface), event = decoded.flatMap { line in sequencer.value.withLock { $0.admit(line) } }
+                Self.trace(read: name, bytes: line.count, line: decoded, event: event, attach: probeObject, surface: surface, buffered: queue.bufferedOutputBytes)
+                guard let event else { return }
                 if case .sizeState(let state, let selfParticipant) = event {
                     // Pushed under the same lock that orders generations (see admitSizeState).
                     Self.admitSizeState(state, selfParticipant: selfParticipant, control: control, queue: queue)
@@ -192,8 +181,7 @@ public actor TerminalAttachment: TerminalByteChannel {
                     queue.push(event)
                 }
             },
-            onClose: { reason in
-                TerminalStreamTrace.note("close attach=\(probeObject.hashValue) surface=\(resolvedSurface.value.withLock { $0 }.rawValue) reason=\(String(describing: reason))")
+            onClose: { reason in Self.trace(closed: reason, attach: probeObject, surface: resolvedSurface.value.withLock { $0 })
                 switch reason {
                 case .closedByClient: queue.finish(.closed(.detachedByClient))
                 case .daemonShutdown: queue.finish(.closed(.connectionLost("daemon shut down")))
@@ -232,7 +220,6 @@ public actor TerminalAttachment: TerminalByteChannel {
         // A placed target names its tab's surface beside the identity pair (the daemon checks they agree): the stream
         // then names that surface, the one events are read for. Identity alone resolved a terminal reopened into a new
         // tab to its runtime's first surface id, and every event was dropped (cmux#53022: "Restoring" forever).
-        TerminalStreamTrace.note("open attach=\(probeObject.hashValue) surface=\(target.surface.rawValue) term=\(target.terminalResourceID?.rawValue ?? "-") target_gen=\(String(describing: target.generation)) daemon_gen=\(String(describing: identity.generation)) identity=\(useIdentity) frames=\(outputFrames)")
         let request = AttachSurfaceRequest(
             surface: useIdentity && target.surface == Self.unresolvedSurface ? nil : target.surface,
             expectedGeneration: useIdentity ? target.generation : nil,
@@ -270,8 +257,7 @@ public actor TerminalAttachment: TerminalByteChannel {
             _ = try await DaemonConnection.perform(
                 SetClientSizingRequest(surface: self.surface, enabled: true, exclusive: true), on: transport)
         }
-        queue.arm()
-        TerminalStreamTrace.note("armed attach=\(ObjectIdentifier(self).hashValue) surface=\(self.surface.rawValue)")
+        queue.arm(); Self.trace(armed: ObjectIdentifier(self), target: target, daemonGeneration: identity.generation, identity: useIdentity, frames: outputFrames)
         DaemonLaunchTimings.shared.mark("terminal.attach_end")
         #if DEBUG || CMUX_BENCH_HOOKS
         if NewTerminalTrace.shared.isArmed {

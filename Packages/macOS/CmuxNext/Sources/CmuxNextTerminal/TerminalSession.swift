@@ -1,6 +1,5 @@
 public import AppKit
 public import CmuxNextTerminalFind
-import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextWakeups
 import GhosttyNextKit
@@ -500,16 +499,14 @@ public final class TerminalSession {
         Task.detached(priority: .high) { [weak session] in
             var lane: TerminalOutputLane?
             for await event in events {
-                changes.bump()
+                changes.bump(); Self.traceStream(event, source: probeSource, toLane: lane != nil)
                 if case .output(let data) = event, let lane {
                     TypingLatencyProbe.shared.mark(.outputReceived, source: probeSource, next: .object(ObjectIdentifier(lane)))
                     ExpectedActivity.shared.note(.terminalOutput)
                     await lane.waitForCapacity()
                     lane.processOutput(data)
-                    TerminalStreamTrace.note("render source=\(String(describing: probeSource)) bytes=\(data.count) tail=\(TerminalStreamTrace.tail(data))")
                     continue
                 }
-                TerminalStreamTrace.note("session source=\(String(describing: probeSource)) event=\(String(describing: event).prefix(80))")
                 guard let session else { return }
                 lane = await session.handle(event)
             }
