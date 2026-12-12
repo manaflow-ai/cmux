@@ -6,11 +6,13 @@ import { test, beforeEach, afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, mkdirSync, symlinkSync, rmSync, mkdtempSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const workflowText = readFileSync(join(root, '.github/workflows/cloud-chat-proof-nightly-dispatch.yml'), 'utf8');
+const apiWaitSeconds = Number(/^\s+GH_BUDGET_WAIT_MAX_SECONDS: "(\d+)"\s*$/m.exec(workflowText)[1]);
 const workflowWorkspace = mkdtempSync(join(tmpdir(), 'cloud-chat-proof-workspace-'));
 for (const agent of ['claude', 'codex']) {
   const checkout = join(workflowWorkspace, `.cloud-chat-proof-dispatch-${agent}`);
@@ -208,15 +210,46 @@ test('a green run closes the open issue', async () => {
   assert.deepEqual(calls.closed, [5]);
 });
 
-test('the job timeout outlasts finding the run, the whole wait and the report', async () => {
+test('the API budget covers an exhausted installation through a full reset', async () => {
+  const { install } = createRequire(import.meta.url)('../scripts/ci/gh_budget_wait.cjs');
+  const runnerTemp = mkdtempSync(join(tmpdir(), 'cloud-chat-proof-budget-'));
+  const reset = Date.now() / 1000 + 3600;
+  let request;
+  try {
+    install({
+      github: { hook: { wrap(_event, hook) { request = hook; } } },
+      core: { notice() {}, error() {} },
+      env: { RUNNER_TEMP: runnerTemp, GH_BUDGET_WAIT_MAX_SECONDS: String(apiWaitSeconds) },
+      random: () => 0.999999,
+      readPool: async () => null,
+      logOpen: false,
+      write() {},
+    });
+    const response = await request(async () => {
+      if (Date.now() / 1000 >= reset) return { status: 200 };
+      const error = httpError(403, 'API rate limit exceeded for installation');
+      error.response = { headers: {
+        'x-ratelimit-remaining': '0',
+        'x-ratelimit-reset': String(reset),
+      } };
+      throw error;
+    }, { method: 'GET', url: '/repos/o/r/actions/runs/7' });
+    assert.equal(response.status, 200);
+    assert.equal(Date.now() / 1000, reset + 305);
+  } finally {
+    rmSync(runnerTemp, { recursive: true, force: true });
+  }
+});
+
+test('the job timeout covers discovery, the proof, the API budget and the report', async () => {
   const proof = await import('../scripts/ci/cloud_chat_proof_dispatch.mjs');
   const timeout = Number(/^\s+timeout-minutes: (\d+)\s*$/m.exec(workflowText)[1]);
   const retryMinutes = proof.RETRY_DELAYS_MS.reduce((a, b) => a + b, 0) / 60_000;
   const findMinutes = (proof.FIND_TRIES * proof.FIND_INTERVAL_MS) / 60_000;
   assert.ok(proof.WAIT_MINUTES >= 10 + 5 + 120 + 120 + 5, 'the wait covers staging plus production');
-  // A find, the wait and the report, each allowed one full retry sequence.
-  assert.ok(timeout >= findMinutes + proof.WAIT_MINUTES + 3 * retryMinutes,
-    `timeout-minutes ${timeout} < ${findMinutes} + ${proof.WAIT_MINUTES} + 3 x ${retryMinutes}`);
+  // A find, the wait and the report, each allowed one full retry sequence, plus setup and cleanup.
+  const requiredMinutes = findMinutes + proof.WAIT_MINUTES + apiWaitSeconds / 60 + 3 * retryMinutes + 5;
+  assert.ok(timeout >= requiredMinutes, `timeout-minutes ${timeout} < ${requiredMinutes}`);
 });
 
 test('the budget wrapper lets the rotating fallback see a rate-limited primary write', () => {

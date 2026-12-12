@@ -34,12 +34,13 @@ jobs:
       actions: write
       contents: read
       issues: write
-    # Finding the run (10 min), the wait (the proof's 260 min worst case plus 20) and the API retries.
-    timeout-minutes: 325
+    # Allow discovery (10 min), the proof (280 min), an hourly API reset with jitter, and retries.
+    timeout-minutes: 375
     env:
       # A scheduled job's GitHub API waits stop here and fail loud (scripts/ci/gh_budget_wait.sh).
       CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
-      GH_BUDGET_WAIT_MAX_SECONDS: "900"
+      # One full installation quota window, the reset buffer, and up to five minutes of jitter.
+      GH_BUDGET_WAIT_MAX_SECONDS: "3905"
     steps:
       # This commit's GitHub API wait (scripts/ci/gh_budget_wait.sh): every later gh call, and
       # each github-script step that installs gh_budget_wait.cjs, waits through a rate limit or a
