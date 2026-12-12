@@ -106,14 +106,14 @@ final class TerminalEntry {
     nonisolated deinit {}
 
     init(validity: String, session: TerminalSession, io: DaemonTerminalIO, store: DaemonStore,
-         surface: SurfaceID, gate: TerminalTargetGate? = nil) {
+         surface: SurfaceID, gate: TerminalTargetGate? = nil, restarts: @escaping @MainActor (TabModel) -> Bool = { _ in false }) {
         self.validity = validity
         self.session = session
         self.io = io
         self.gate = gate
         themeBinding = TerminalThemeBinding(scope: themeScope, session: session)
         themeScope.root(session.view)
-        watch = TerminalLinkWatch(store: store, surface: surface, io: io, session: session)
+        watch = TerminalLinkWatch(store: store, surface: surface, io: io, session: session, restarts: restarts)
     }
 
     /// The daemon's tab replaced the provisional one: the same view and session attach to it,
@@ -123,7 +123,7 @@ final class TerminalEntry {
         self.validity = validity
         self.gate = nil
         watch.stop()
-        watch = TerminalLinkWatch(store: store, surface: target.surface, io: io, session: session)
+        watch = TerminalLinkWatch(store: store, surface: target.surface, io: io, session: session, restarts: watch.restarts)
         gate.resolve(target)
     }
 
