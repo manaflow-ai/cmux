@@ -24,6 +24,10 @@ final class CEFStartSteps {
     /// (OnAfterCreated). At most 64.
     private(set) var marks: [CEFStartMark] = []
     private var madeFirstTab = false
+    /// Every pump run's milliseconds while the first window is pending, the short ones too
+    /// (`marks` keeps only runs of 10 ms or more): what of create_window..first_window is
+    /// Chromium's pump and what is other main-thread work or idle (restart-to-chat).
+    private(set) var pumpMillisecondsUntilFirstWindow: Double = 0
 
     private func mark<T, E: Error>(_ name: String, _ body: () throws(E) -> T, keepUnder: Double = 0) throws(E) -> T {
         let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
@@ -86,7 +90,10 @@ final class CEFStartSteps {
     /// first window's step ends too.
     func pump(windowPending: Bool, _ work: () -> Void) {
         if !windowPending { firstWindowPending = false }
-        if firstWindowPending { mark("pump", { MainThreadEngineStart.shared.run(work) }, keepUnder: 10) } else { work() }
+        guard firstWindowPending else { return work() }
+        let start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        mark("pump", { MainThreadEngineStart.shared.run(work) }, keepUnder: 10)
+        pumpMillisecondsUntilFirstWindow += Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start) / 1_000_000
     }
 }
 
