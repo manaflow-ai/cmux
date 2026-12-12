@@ -580,6 +580,20 @@ int main() {
            "a seek's first chunk streams");
     Expect(stream.length == 21'000'000, "a seek's answer is the rest from there");
 
+    // CEF skips a Range request's answer to the range's first byte before it reads (PlanPageSkip). A
+    // ranged answer already starts there: the whole skip is reported and no byte is used, or every
+    // request past the first byte failed and a recording with its index at its end never played.
+    const int64_t tail = 225'804'288;
+    const cmux_shim::PageSkip ranged = cmux_shim::PlanPageSkip(206, tail, 177'154);
+    Expect(ranged.skipped == tail && ranged.consumed == 0, "a 206 answer is already at its range's first byte");
+    const cmux_shim::PageSkip refused = cmux_shim::PlanPageSkip(416, 99, 0);
+    Expect(refused.skipped == 99 && refused.consumed == 0, "a 416 is answered as it is, not failed by the skip");
+    const cmux_shim::PageSkip whole = cmux_shim::PlanPageSkip(200, 3, 8);
+    Expect(whole.skipped == 3 && whole.consumed == 3, "a whole answer is skipped through its body");
+    Expect(cmux_shim::PlanPageSkip(200, 9, 8).skipped == 8, "a whole answer skips at most what it holds");
+    Expect(cmux_shim::PlanPageSkip(200, 1, 0).skipped == 0, "past a whole answer's end the skip fails");
+    Expect(cmux_shim::PlanPageSkip(206, 0, 8).skipped == 0 && cmux_shim::PlanPageSkip(206, 0, 8).consumed == 0, "no skip asked, none made");
+
     // Chunks that are not the next part of the same file are refused (the stream fails).
     cmux_shim::PlanRangedStream("bytes=0-", 206, first, mib8, &stream);
     Expect(!cmux_shim::AcceptRangedChunk(&stream, 206, cmux_shim::PageRangeHeaders("Content-Range: bytes 0-9/12345678"), 10),

@@ -499,6 +499,26 @@ inline bool AcceptRangedChunk(PageRangedStream* stream, int status,
   return true;
 }
 
+// How much of a dynamic answer CEF's Skip passes over, and how much of its body that uses. CEF
+// answers a request with a Range header by skipping the handler's body to the range's first byte
+// (StreamReaderURLLoader::OnInputStreamOpened) and fails the request (RANGE_NOT_SATISFIABLE) when the
+// skip falls short. A page host's ranged answer (206, or a 416) already starts at that byte, so the
+// whole skip is behind it and no byte is used; only a whole answer (200) is skipped through. With no
+// skip, every video request after its first failed: a screen recording, whose index is at its end,
+// never played, as Chromium asked again for its end with growing waits (Leo, 2026-12-12: "it loaded
+// extremely slowly... so this should've ju laoded asap").
+struct PageSkip {
+  int64_t skipped = 0;   // reported to CEF; 0 fails the request
+  int64_t consumed = 0;  // of the body
+};
+
+inline PageSkip PlanPageSkip(int status, int64_t bytes_to_skip, int64_t body_left) {
+  if (bytes_to_skip <= 0) return {};
+  if (status != 200) return {bytes_to_skip, 0};
+  const int64_t count = bytes_to_skip < body_left ? bytes_to_skip : body_left;
+  return {count > 0 ? count : 0, count > 0 ? count : 0};
+}
+
 // The reason phrase a dynamic answer's status carries.
 inline const char* PageStatusText(int status) {
   switch (status) {
