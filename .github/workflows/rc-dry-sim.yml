@@ -4,9 +4,9 @@ name: rc-dry-sim
 # these principles to things".
 # A change to rc-intel-dry-run.yml meets the whole RC Intel dry run chain in seconds, before a live pass (15-40 min to
 # its first signal; fifteen live runs in a row failed or were cancelled on 12-10/11, one break found per run):
-# feat-cmux-next's scripts/nightly-sim/rc_dry.py moves rc-dry/intel-check under recorded GitHub answers, then walks
-# cmux-tui artifacts and nightly.yml on that ref from feat-cmux-next's tree (the tree a dry run moves to). It fails
-# only on breaks this pull request's rc-intel-dry-run.yml adds over the base's. No token: anonymous reads only.
+# feat-cmux-next's scripts/nightly-sim/rc_dry.py walks rc-intel-dry-run.yml, cmux-tui artifacts, and nightly.yml under
+# recorded GitHub answers on feat-cmux-next's tree with ci-infra/stable's scripts/ci overlay. It fails only on breaks
+# this pull request's rc-intel-dry-run.yml adds over the base's. No token: anonymous reads only.
 on:
   pull_request:
     branches: [main]
@@ -52,12 +52,19 @@ jobs:
           sparse-checkout: |
             .github
             .node-version
-            scripts/ci
-            scripts/nightly-sim
-            scripts/cmux-next
-            scripts/cas
-            scripts/release
+            /scripts/
             tests
+          sparse-checkout-cone-mode: false
+
+      - name: Checkout ci-infra/stable scripts/ci (the live decide.cjs overlay)
+        timeout-minutes: 5
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ vars.CI_INFRA_PIN || 'ci-infra/stable' }}
+          path: .rc-dry-overlay
+          sparse-checkout: |
+            scripts/ci
           sparse-checkout-cone-mode: false
 
       - name: Set up Node (the decide harness)
@@ -76,5 +83,11 @@ jobs:
           if [ "$EVENT_NAME" = pull_request ] && git show HEAD^1:.github/workflows/rc-intel-dry-run.yml > "$RUNNER_TEMP/base.yml" 2>/dev/null; then
             base=(--baseline-workflow "$RUNNER_TEMP/base.yml")
           fi
+          overlay=()
+          if [ -f .rc-dry-overlay/scripts/ci/nightly-steps/decide.cjs ] \
+            && python3 .rc-dry-tree/scripts/nightly-sim/rc_dry.py --help 2>&1 | grep -F -- '--overlay-root' >/dev/null; then
+            overlay=(--overlay-root .rc-dry-overlay)
+          fi
           python3 .rc-dry-tree/scripts/nightly-sim/rc_dry.py -v --root .rc-dry-tree \
-            --workflow .github/workflows/rc-intel-dry-run.yml "${base[@]}"
+            ${overlay[@]+"${overlay[@]}"} \
+            --workflow .github/workflows/rc-intel-dry-run.yml ${base[@]+"${base[@]}"}
