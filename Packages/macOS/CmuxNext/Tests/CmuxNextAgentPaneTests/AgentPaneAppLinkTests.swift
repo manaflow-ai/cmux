@@ -34,6 +34,18 @@ struct AgentPaneAppLinkTests {
         #expect(system == [workspace])
     }
 
+    @Test func aRejectedAppOverrideDoesNotFallThroughToThePaneOpener() {
+        let gestures = AgentPaneUserGestures()
+        var pane: [URL] = []
+        var overrideCalls = 0
+        gestures.record(click: true)
+
+        #expect(!AgentPaneNavigation.openOutside(workspace, gestures: gestures, open: { pane.append($0) },
+                                                 openApp: { overrideCalls += 1; return false }))
+        #expect(overrideCalls == 1)
+        #expect(pane.isEmpty, "a rejected test override must not fall through to another opener")
+    }
+
     @Test func onlyCmuxSchemesWithAKnownHostAreAppLinks() {
         #expect(AgentPaneNavigation.isCmuxAppLink(workspace))
         #expect(AgentPaneNavigation.isCmuxAppLink(URL(string: "cmux-dev-tag://session/abc")!))
