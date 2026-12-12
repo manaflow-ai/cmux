@@ -2125,6 +2125,39 @@ fn write_then_rename(
     Ok(())
 }
 
+/// Lane-only variables (set in a throwaway lane volume with its own HOME). A shared host process a lane's command
+/// starts (the daemon, the Codex pool keeper) must not keep them: a daemon that kept a lane's HOME pinned and wrote
+/// into the lane's volume after the lane ended.
+pub(crate) const LANE_ONLY_KEYS: [&str; 3] = ["LANE_SPACE", "LANE_SPACE_CAP_GIB", "LANE_REAL_HOME"];
+
+/// What a shared host process starts with instead of its starter's lane env: the keys to drop, and the real
+/// `HOME` (the lane env's `LANE_REAL_HOME`) when the starter is in a lane. `None` outside a lane: HOME stays.
+pub(crate) fn lane_env_reset(
+    get: impl Fn(&str) -> Option<String>,
+) -> (&'static [&'static str], Option<PathBuf>) {
+    let real = get("LANE_REAL_HOME").filter(|h| !h.is_empty() && Path::new(h).is_absolute());
+    (&LANE_ONLY_KEYS, real.map(PathBuf::from))
+}
+
+#[cfg(test)]
+mod lane_env_reset_tests {
+    use super::*;
+
+    #[test]
+    fn a_lane_starter_gives_the_real_home_and_drops_the_lane_keys() {
+        let env = |k: &str| (k == "LANE_REAL_HOME").then(|| "/home/user".to_owned());
+        let (drop, home) = lane_env_reset(env);
+        assert_eq!(home, Some(PathBuf::from("/home/user")));
+        assert!(drop.contains(&"LANE_SPACE") && drop.contains(&"LANE_REAL_HOME"));
+    }
+
+    #[test]
+    fn outside_a_lane_home_is_left_alone() {
+        assert_eq!(lane_env_reset(|_| None).1, None);
+        assert_eq!(lane_env_reset(|_| Some("relative".into())).1, None);
+    }
+}
+
 mod nested_env;
 pub(crate) use nested_env::inherited_caller_scoped_keys;
 #[cfg(windows)]

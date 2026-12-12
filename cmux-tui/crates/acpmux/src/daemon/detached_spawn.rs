@@ -155,6 +155,14 @@ pub(super) fn spawn_detached(
     for k in STARTER_SESSION_MARKS {
         cmd.env_remove(k);
     }
+    // Nor its starter's lane: a lane's HOME and LANE_* env would pin the lane's volume for as long as the daemon lives.
+    let (lane_keys, real_home) = crate::config::lane_env_reset(|k| std::env::var(k).ok());
+    if let Some(home) = real_home {
+        cmd.env("HOME", home);
+    }
+    for k in lane_keys {
+        cmd.env_remove(k);
+    }
     // The daemon must use this client's state directory and socket, including a host
     // override that its own environment would not reproduce, absolute: it changes into
     // its home before it binds (`login_placement::daemon_env`).
