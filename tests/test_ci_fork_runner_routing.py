@@ -1038,8 +1038,33 @@ PULL_REQUEST_ONLY_CONDITIONS = frozenset({"github.event_name == 'pull_request'",
                                           "${{ github.event_name == 'pull_request' }}"})
 
 
+# Or `${{ A && (github.event_name == 'pull_request' || B && contains(fromJSON('[EVENTS]'), github.event_name)) }}`,
+# with A and B conjunctions (no `||`, no parentheses) and no outsider event in EVENTS: it starts only for a pull_request
+# or a listed event (ci-infra-overlay.yml's fetch-public under vars.CI_INFRA_PUBLIC_FETCH; outsider events take the
+# one-job JIT fetch). Anything looser stays checked line by line.
+INSIDER_EVENTS_CONDITION = re.compile(
+    r"^\$\{\{ (?:[^|()]+ && )?\(github\.event_name == 'pull_request' \|\| [^|()]+ && "
+    r"contains\(fromJSON\('(\[[^\]\[]*\])'\), github\.event_name\)\) \}\}$")
+
+
+def never_outsider_condition(condition: str) -> bool:
+    """True when a job `if` can start the job only for pull_request or a listed non-outsider event."""
+    if condition in PULL_REQUEST_ONLY_CONDITIONS:
+        return True
+    match = INSIDER_EVENTS_CONDITION.match(condition)
+    if not match:
+        return False
+    try:
+        events = json.loads(match.group(1))
+    except ValueError:
+        return False
+    return (isinstance(events, list) and bool(events)
+            and all(isinstance(event, str) and re.fullmatch(r"[a-z_]+", event) for event in events)
+            and not any(OUTSIDER_TRIGGER.fullmatch(event) for event in events))
+
+
 def pull_request_only_job_lines(text: str) -> set[int]:
-    """Line numbers inside the body of each job whose `if` is PULL_REQUEST_ONLY_CONDITIONS (header excluded)."""
+    """Line numbers inside the body of each job whose `if` is never_outsider_condition (header excluded)."""
     conditions = job_conditions(text)
     lines = text.splitlines()
     try:
@@ -1055,7 +1080,7 @@ def pull_request_only_job_lines(text: str) -> set[int]:
             continue
         if line and not line.startswith(" ") and not line.startswith("#"):
             break
-        if job is not None and conditions.get(job) in PULL_REQUEST_ONLY_CONDITIONS:
+        if job is not None and never_outsider_condition(conditions.get(job, "")):
             found.add(index)
     return found
 
@@ -1814,6 +1839,14 @@ class ForkRunnerRoutingTests(unittest.TestCase):
                     f"  a:\n    if: {condition}\n" + owned
                     + "  b:\n    runs-on: ubuntu-24.04\n")
         self.assertEqual(outsider_runner_errors("x.yml", workflow("${{ github.event_name == 'pull_request' }}")), [])
+        insider = ("${{ inputs.enabled && (github.event_name == 'pull_request' || vars.X == '1' && "
+                   "contains(fromJSON('[\"push\",\"schedule\"]'), github.event_name)) }}")
+        self.assertEqual(outsider_runner_errors("x.yml", workflow(insider)), [])
+        for loose in (insider.replace("schedule", "issue_comment"),
+                      insider.replace("vars.X == '1' && ", "vars.X == '1' || "),
+                      insider.replace("inputs.enabled && ", "always() || ")):
+            with self.subTest(loose=loose):
+                self.assertNotEqual(outsider_runner_errors("x.yml", workflow(loose)), [])
         for condition in ("github.event_name == 'pull_request' || github.event_name == 'pull_request_target'",
                           "github.event_name != 'pull_request'", "always()"):
             with self.subTest(condition=condition):
