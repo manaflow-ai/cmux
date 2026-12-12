@@ -49,6 +49,7 @@ import type { AcpmuxDirectClient, WarmedChat } from "../direct";
 import { currentTranslator, translate } from "../i18n";
 import { sessionLink } from "../links";
 import { GITHUB_CONNECT_ACTION, type GitHubConnectOffer } from "../conversation/githubConnect";
+import { noteGitHubConnectStarted } from "../githubRepos";
 import type { AcpmuxRow, AcpmuxSnapshot } from "../model";
 import { cloudV2On } from "../cloudV2";
 import { cloudV2GitHubConnect, cloudV2Meta } from "../cloudV2Moves";
@@ -588,7 +589,10 @@ export function turnActionsFrom(deps: TurnActionsDeps): TurnActions {
             // An agent's ask for an org (settings_ask `connection:github:ORG`): the Mac connects another account even if one is connected (GitHubConnections.swift `connect`).
             ...(org && !repo && { org }),
             ...(returnTo && { returnTo }),
-          }).then(() => undefined);
+          }).then(() => {
+            // The app ran the connect: this chat's folder menu opens on the repositories once GitHub hands back.
+            noteGitHubConnectStarted(owner);
+          });
         },
         continue: () =>
           restartReaches(owner, sessionIdRef.current, directClient.current?.selectedSession)

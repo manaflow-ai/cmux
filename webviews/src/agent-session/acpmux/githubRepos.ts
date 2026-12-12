@@ -258,6 +258,32 @@ export function reopenAfterConnect(
   return "drop";
 }
 
+/// A Connect GitHub the app ran for a chat outside its folder menu (the chat's Connect GitHub card, after the person
+/// asked the agent to connect GitHub): that chat's folder menu, and only that chat's, arms the same reopen as its own
+/// Connect, so the repositories show once GitHub hands back and the person picks one with no second trip through the
+/// folder chip. Keyed by the chat's session id: a page holds several panes' composers.
+const connectListeners = new Set<(chat: string) => void>();
+export function onGitHubConnectStarted(listener: (chat: string) => void): () => void {
+  connectListeners.add(listener);
+  return () => void connectListeners.delete(listener);
+}
+export function noteGitHubConnectStarted(chat: string): void {
+  connectListeners.forEach((listener) => listener(chat));
+}
+
+/// How long a chat's Connect GitHub keeps its folder menu waiting for GitHub's return: a connect the person left (the
+/// app's Settings closed, GitHub's page never finished) never opens Add project later, on someone else's change.
+export const CHAT_CONNECT_WINDOW_MS = 10 * 60 * 1000;
+
+/// A chat's Connect GitHub (``noteGitHubConnectStarted``) decides only on connected: the status the menu had when the
+/// app's change came may be a read sent before the connect, so anything else waits, until the window ends.
+export function reopenAfterChatConnect(
+  from: GitHubStatus | undefined,
+  state: Pick<GitHubPickerState, "status" | "connecting">,
+): "reopen" | "wait" {
+  return reopenAfterConnect(from, state) === "reopen" ? "reopen" : "wait";
+}
+
 const statusKey = (status?: GitHubStatus) => `${status?.state}:${status?.reason ?? ""}`;
 
 const INITIAL: GitHubPickerState = { query: null, truncated: false, loading: false, waiting: false };
