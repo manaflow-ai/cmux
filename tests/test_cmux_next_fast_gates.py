@@ -925,6 +925,8 @@ class WorkflowShape(unittest.TestCase):
         self.assertEqual(verify["env"]["BASE"], "${{ steps.resolve.outputs.base }}")
         self.assertIn('git show "$BASE:scripts/ci/$file" > "$verifier/$file"', body)
         self.assertIn("for file in ci_receipt.py deadline_http.py cmux_next_fast_gates.py; do", body)
+        self.assertIn("for file in gh_http.py fleet_config.py ci_process_tree.py; do", body)
+        self.assertIn('if git cat-file -e "$BASE:scripts/ci/$file" 2>/dev/null; then', body)
         self.assertIn('verifier="$RUNNER_TEMP/', body)
         self.assertIn('python3 -I "$verifier/ci_receipt.py" verify fast-gates', body)
         self.assertNotRegex(body, r"python3 (-I )?scripts/")

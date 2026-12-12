@@ -594,9 +594,13 @@ jobs:
           fi
           # gh_http.py (the verifier's retried GitHub read) is copied when the base has it; a base from before it
           # has a verifier that does not import it.
-          if git cat-file -e "$BASE:scripts/ci/gh_http.py" 2>/dev/null; then
-            git show "$BASE:scripts/ci/gh_http.py" > "$verifier/gh_http.py"
-          fi
+          # These are load-time siblings too. Keep them optional for bases from before each import landed, while
+          # copying the current verifier's complete closure so a dispatch cannot silently lose its producer route.
+          for file in gh_http.py fleet_config.py ci_process_tree.py; do
+            if git cat-file -e "$BASE:scripts/ci/$file" 2>/dev/null; then
+              git show "$BASE:scripts/ci/$file" > "$verifier/$file"
+            fi
+          done
           DISCOVER_ARGS=()
           # The base's verifier decides: one from before discover existed has no --pr.
           # A dispatch has no pull request event: only the lane lookup (no run search).
