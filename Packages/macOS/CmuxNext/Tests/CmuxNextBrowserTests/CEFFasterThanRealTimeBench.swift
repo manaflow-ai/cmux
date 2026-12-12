@@ -160,10 +160,10 @@ import Testing
             let prev = tabs[i % tabs.count]
             let next = tabs[(i + 1) % tabs.count]
             let t0 = DispatchTime.now().uptimeNanoseconds
+            // AppKit hide/unhide drives CEFTabContentView.viewDidHide() and viewDidUnhide()
+            // -> pageThemeDidChange() + contentDidAppear() + present() + showBrowser() + layoutContent().
             prev.container.isHidden = true
             next.container.isHidden = false
-            next.pageThemeDidChange()
-            next.contentDidAppear(in: next.container)
             samplesUs.append(Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000)
         }
         let totalNs = DispatchTime.now().uptimeNanoseconds - tStart
