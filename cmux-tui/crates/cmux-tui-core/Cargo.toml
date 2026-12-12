@@ -25,6 +25,7 @@ cmux-transport-rewrite.workspace = true
 cmux-cloud-machine.workspace = true
 cmux-presence.workspace = true
 cmux-egress.workspace = true
+cmux-tcp-listeners.workspace = true
 cmux-build-space.workspace = true
 cmux-browser-grants.workspace = true
 cmux-json.workspace = true

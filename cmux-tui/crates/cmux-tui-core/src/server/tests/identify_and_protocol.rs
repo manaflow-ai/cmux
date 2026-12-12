@@ -582,7 +582,7 @@ fn identify_advertises_terminal_ports() {
     assert!(matches!(command, Command::TerminalPorts { surface: 7 }));
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn private_link_port_discovery_reports_listener_process() {
     use crate::server::cmd_server::machine_listening_tcp_json;
