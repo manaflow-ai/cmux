@@ -51,10 +51,13 @@ import UIKit
     }
 
     /// A paragraph whose frame is within the limit of its text is laid out exactly as before.
-    @Test(arguments: [1, 12, 40, 90, 150])
+    @Test(arguments: [1, 12, 40, 80, 110])
     func anOrdinaryParagraphIsAsItWas(words: Int) throws {
         let (layout, run) = try Self.row(.paragraph(Self.words(words)))
         let was = ChatNativeLayout.measure(run.text, width: Self.environment.width)
+        let slack = was.height - ChatNativeLayout.measureDrawn(run.text, width: Self.environment.width).height
+        print("CMUX_TALL_PARAGRAPH \(words) words: \(was.height) pt with leading, \(slack) pt more than drawn")
+        try #require(slack <= ChatNativeLayout.slackLimit, "\(words) words is past the limit (\(slack) pt): not this test's case")
         #expect(layout.height == was.height, "\(words) words: \(layout.height) pt, was \(was.height) pt")
         #expect(run.frame == CGRect(x: 0, y: 0, width: Self.environment.width, height: was.height))
     }
