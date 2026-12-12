@@ -60,8 +60,21 @@ public struct SwiftViewInterpreter: Sendable {
     /// backstops genuinely unbounded interpreter recursion (e.g. mutually
     /// recursive view helpers).
     public func evaluate(_ program: ParsedProgram, state: [String: SwiftValue] = [:]) -> RenderNode? {
+        evaluateWithDependencies(program, state: state).node
+    }
+
+    /// Records external state lookups during evaluation. Locals, parameters,
+    /// comments, strings and branches that do not execute are not dependencies.
+    public func evaluateWithDependencies(
+        _ program: ParsedProgram, state: [String: SwiftValue] = [:]
+    ) -> SidebarRenderResult {
         onLargeStack {
-            let env = EvalEnvironment(values: state)
+            var readDataKeys = Set<String>()
+            let env = EvalEnvironment { name in
+                guard let value = state[name] else { return nil }
+                readDataKeys.insert(name)
+                return value
+            }
             self.registerFunctions(program.file.statements, env)
             self.bindTopLevelVariables(program.file.statements, env)
             for item in program.file.statements {
@@ -70,10 +83,13 @@ public struct SwiftViewInterpreter: Sendable {
                     // mid-walk; publish nothing so the host's last-good-sticky
                     // render keeps the previous output instead of flashing a
                     // partial tree.
-                    return env.budget.nodesExceeded ? nil : node
+                    return SidebarRenderResult(
+                        node: env.budget.nodesExceeded ? nil : node,
+                        readDataKeys: readDataKeys
+                    )
                 }
             }
-            return nil
+            return SidebarRenderResult(node: nil, readDataKeys: readDataKeys)
         }
     }
 
@@ -85,6 +101,12 @@ public struct SwiftViewInterpreter: Sendable {
     /// data, call ``parse(_:)`` once and reuse the ``ParsedProgram``.
     public func evaluate(_ source: String, state: [String: SwiftValue] = [:]) -> RenderNode? {
         evaluate(parse(source), state: state)
+    }
+
+    public func evaluateWithDependencies(
+        _ source: String, state: [String: SwiftValue] = [:]
+    ) -> SidebarRenderResult {
+        evaluateWithDependencies(parse(source), state: state)
     }
 
     /// Runs `work` on a dedicated 16 MB-stack worker thread and returns its

@@ -225,6 +225,12 @@ class TabManager: ObservableObject {
     var liveWindowDockStores: [DockSplitStore] {
         (windowDockTitleRoutingStores.objectEnumerator()?.allObjects as? [DockSplitStore]) ?? []
     }
+    private let customSidebarDataContextCache = CustomSidebarPaneDataContextCache()
+
+    func customSidebarDataContextStore(sidebarUnread: SidebarUnreadModel) -> CustomSidebarDataContextStore {
+        customSidebarDataContextCache.store(tabManager: self, sidebarUnread: sidebarUnread)
+    }
+
     let workspaceSwitchCoordinator = WorkspaceSwitchCoordinator()
     let cloudWorkspaceSelection: CloudWorkspaceSelectionState
     /// Shared by the inline Cloud sidebar and any Cloud tool pane in this

@@ -1974,6 +1974,11 @@
 		7657BE6E69D9F4E6DAE62072 /* CurrentWorkQueryServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAE3881629F4AAF8553CF302 /* CurrentWorkQueryServiceTests.swift */; };
 		513FF6AFB6D63DEBD363D289 /* CurrentWorkReducer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C860B4F547303C9178D9AE11 /* CurrentWorkReducer.swift */; };
 		A229999BB6C8A757F54AB35F /* CurrentWorkReducerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE4672716DA1806FE100CC7D /* CurrentWorkReducerTests.swift */; };
+		099B2D092555057908DC43DE /* CustomSidebarAgentBindingIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABA87878BB3B0376764246D2 /* CustomSidebarAgentBindingIndex.swift */; };
+		62BA793553B7DD9B84A6DAE5 /* CustomSidebarDataContextReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC7B0E76E312DED86EBBB1CB /* CustomSidebarDataContextReader.swift */; };
+		8F3BF229E8CF1DCFACCC03C3 /* CustomSidebarDataContextStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66C19FDB343E41B524EFCFD5 /* CustomSidebarDataContextStore.swift */; };
+		54F9C96AE9FFC015A4997E6F /* CustomSidebarDataContextStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A52B6340E510C067A5A53D7E /* CustomSidebarDataContextStoreTests.swift */; };
+		D0389C36C4A791C41C1C2F2D /* CustomSidebarOwnedDataContextReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8FDFA075DDCB40F68ADEC29 /* CustomSidebarOwnedDataContextReader.swift */; };
 		C57B00080000000000000001 /* CustomSidebarPaneDataContextCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = C57B00080000000000000002 /* CustomSidebarPaneDataContextCache.swift */; };
 		C57B00010000000000000001 /* CustomSidebarPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C57B00010000000000000002 /* CustomSidebarPanel.swift */; };
 		C57B00090000000000000001 /* CustomSidebarPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C57B00090000000000000002 /* CustomSidebarPanelView.swift */; };
@@ -2837,6 +2842,7 @@
 		A1122301A1B2C3D4E5F60718 /* NewWorkspaceButtonHitAreaUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1122302A1B2C3D4E5F60718 /* NewWorkspaceButtonHitAreaUITests.swift */; };
 		C0DE77060000000000000003 /* NewWorkspaceMenuModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0DE77060000000000000004 /* NewWorkspaceMenuModel.swift */; };
 		A5FB1400 /* NewWorkspaceMenuModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5FB1401 /* NewWorkspaceMenuModelTests.swift */; };
+		37A174A34EEFDF658E4721F4 /* Notification+CustomSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A2A1B93E19148C3A58743D6 /* Notification+CustomSidebar.swift */; };
 		734F49D37E543DD01C2F4FEF /* NotificationAndMenuBarTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2C075029771815DD5DA1332 /* NotificationAndMenuBarTests.swift */; };
 		C06552010000000000000003 /* NotificationBurstCoalescer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C06552010000000000000004 /* NotificationBurstCoalescer.swift */; };
 		7490C00D7490C00D7490C00D /* NotificationCacheMemoryPressureResponder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7490D00D7490D00D7490D00D /* NotificationCacheMemoryPressureResponder.swift */; };
@@ -6688,6 +6694,11 @@
 		BAE3881629F4AAF8553CF302 /* CurrentWorkQueryServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CurrentWorkQueryServiceTests.swift"; sourceTree = "<group>"; };
 		C860B4F547303C9178D9AE11 /* CurrentWorkReducer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CurrentWorkReducer.swift"; sourceTree = "<group>"; };
 		DE4672716DA1806FE100CC7D /* CurrentWorkReducerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CurrentWorkReducerTests.swift"; sourceTree = "<group>"; };
+		ABA87878BB3B0376764246D2 /* CustomSidebarAgentBindingIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomSidebarAgentBindingIndex.swift; sourceTree = "<group>"; };
+		CC7B0E76E312DED86EBBB1CB /* CustomSidebarDataContextReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomSidebarDataContextReader.swift; sourceTree = "<group>"; };
+		66C19FDB343E41B524EFCFD5 /* CustomSidebarDataContextStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomSidebarDataContextStore.swift; sourceTree = "<group>"; };
+		A52B6340E510C067A5A53D7E /* CustomSidebarDataContextStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CustomSidebarDataContextStoreTests.swift"; sourceTree = "<group>"; };
+		E8FDFA075DDCB40F68ADEC29 /* CustomSidebarOwnedDataContextReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomSidebarOwnedDataContextReader.swift; sourceTree = "<group>"; };
 		C57B00080000000000000002 /* CustomSidebarPaneDataContextCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Panels/CustomSidebarPaneDataContextCache.swift; sourceTree = "<group>"; };
 		C57B00010000000000000002 /* CustomSidebarPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Panels/CustomSidebarPanel.swift; sourceTree = "<group>"; };
 		C57B00090000000000000002 /* CustomSidebarPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Panels/CustomSidebarPanelView.swift; sourceTree = "<group>"; };
@@ -7538,6 +7549,7 @@
 		A1122302A1B2C3D4E5F60718 /* NewWorkspaceButtonHitAreaUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewWorkspaceButtonHitAreaUITests.swift; sourceTree = "<group>"; };
 		C0DE77060000000000000004 /* NewWorkspaceMenuModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewWorkspaceMenuModel.swift; sourceTree = "<group>"; };
 		A5FB1401 /* NewWorkspaceMenuModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewWorkspaceMenuModelTests.swift; sourceTree = "<group>"; };
+		3A2A1B93E19148C3A58743D6 /* Notification+CustomSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Notification+CustomSidebar.swift"; sourceTree = "<group>"; };
 		D2C075029771815DD5DA1332 /* NotificationAndMenuBarTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationAndMenuBarTests.swift; sourceTree = "<group>"; };
 		C06552010000000000000004 /* NotificationBurstCoalescer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationBurstCoalescer.swift; sourceTree = "<group>"; };
 		7490D00D7490D00D7490D00D /* NotificationCacheMemoryPressureResponder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App/NotificationCacheMemoryPressureResponder.swift; sourceTree = "<group>"; };
@@ -12713,6 +12725,11 @@
 				17A22999A4C0E113B255C2E7 /* NotificationsPopoverView.swift */,
 				067ED4C318664E11B67921F3 /* AppDelegate+NotificationsPopoverDigits.swift */,
 				5B872B009CD110DB75518746 /* CmuxSettingsFileStore+CanvasSection.swift */,
+				ABA87878BB3B0376764246D2 /* CustomSidebarAgentBindingIndex.swift */,
+				CC7B0E76E312DED86EBBB1CB /* CustomSidebarDataContextReader.swift */,
+				66C19FDB343E41B524EFCFD5 /* CustomSidebarDataContextStore.swift */,
+				E8FDFA075DDCB40F68ADEC29 /* CustomSidebarOwnedDataContextReader.swift */,
+				3A2A1B93E19148C3A58743D6 /* Notification+CustomSidebar.swift */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -14371,6 +14388,7 @@
 				DD478E70D2FE6862FA56B57E /* CanvasSettingsFileTests.swift */,
 				B24DB4915A72D8503BCCF30E /* SettingsFileIntegerRangeTests.swift */,
 				60CF2B9F0E4EBF8D5A35817D /* RemoteTmuxMirrorFilePreviewTests.swift */,
+				A52B6340E510C067A5A53D7E /* CustomSidebarDataContextStoreTests.swift */,
 			);
 			path = cmuxTests;
 			sourceTree = "<group>";
@@ -16111,6 +16129,10 @@
 				4968BF255B858F36FB675B22 /* CurrentWorkPalettePresentation.swift in Sources */,
 				A83CEB14BF353C5152590A0E /* CurrentWorkQueryService.swift in Sources */,
 				513FF6AFB6D63DEBD363D289 /* CurrentWorkReducer.swift in Sources */,
+				099B2D092555057908DC43DE /* CustomSidebarAgentBindingIndex.swift in Sources */,
+				62BA793553B7DD9B84A6DAE5 /* CustomSidebarDataContextReader.swift in Sources */,
+				8F3BF229E8CF1DCFACCC03C3 /* CustomSidebarDataContextStore.swift in Sources */,
+				D0389C36C4A791C41C1C2F2D /* CustomSidebarOwnedDataContextReader.swift in Sources */,
 				C57B00080000000000000001 /* CustomSidebarPaneDataContextCache.swift in Sources */,
 				C57B00010000000000000001 /* CustomSidebarPanel.swift in Sources */,
 				C57B00090000000000000001 /* CustomSidebarPanelView.swift in Sources */,
@@ -16662,6 +16684,7 @@
 				9D7E898A080AA8345EEEAD95 /* NewMachineSheetDataCache.swift in Sources */,
 				548D90758DB3CF890BFDC603 /* NewMachineSheetPresenter.swift in Sources */,
 				C0DE77060000000000000003 /* NewWorkspaceMenuModel.swift in Sources */,
+				37A174A34EEFDF658E4721F4 /* Notification+CustomSidebar.swift in Sources */,
 				C06552010000000000000003 /* NotificationBurstCoalescer.swift in Sources */,
 				7490C00D7490C00D7490C00D /* NotificationCacheMemoryPressureResponder.swift in Sources */,
 				A11E00010000000000000001 /* NotificationDebugEmitter.swift in Sources */,
@@ -18991,6 +19014,7 @@
 				46FF4C2573735348394EB428 /* CurrentWorkCommandPaletteTests.swift in Sources */,
 				7657BE6E69D9F4E6DAE62072 /* CurrentWorkQueryServiceTests.swift in Sources */,
 				A229999BB6C8A757F54AB35F /* CurrentWorkReducerTests.swift in Sources */,
+				54F9C96AE9FFC015A4997E6F /* CustomSidebarDataContextStoreTests.swift in Sources */,
 				DEBDADADADADADADAD000003 /* DebugDogfoodCredentialResolverTests.swift in Sources */,
 				C0DE31410000000000000103 /* DebugEventLogSerializedAppendTests.swift in Sources */,
 				917300000000000000000001 /* DeferredActionReplacementStackTests.swift in Sources */,

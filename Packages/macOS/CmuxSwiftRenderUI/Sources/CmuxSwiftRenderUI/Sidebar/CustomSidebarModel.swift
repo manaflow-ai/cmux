@@ -61,6 +61,10 @@ public final class CustomSidebarModel {
     /// Bumps when the loaded source changes, so the view's render trigger
     /// re-fires on file reload even when the data context is unchanged.
     public private(set) var sourceRevision = 0
+    /// Dependencies belong to the displayed successful source, including while
+    /// a broken hot reload leaves that source on screen.
+    public private(set) var readsClock = false
+    private var lastGoodSwiftSource: String?
 
     /// Creates a model for `fileURL` rendering through `interpreter`.
     public init(
@@ -83,15 +87,34 @@ public final class CustomSidebarModel {
     /// Drive this from the view's `.task(id:)` so it re-runs on each data-
     /// context change and on source reload; cancellation (a newer trigger
     /// superseding this one) discards the stale result instead of publishing it.
-    public func renderSwift(dataContext: [String: SwiftValue]) async {
-        guard case let .swiftSource(source) = state else { return }
-        let node = await interpreter.render(source: source, state: dataContext)
-        if Task.isCancelled { return }
-        // Last-good sticky: a broken mid-edit save (nil node) keeps the
-        // previous working render instead of flashing the error state; the
-        // error still shows when there was never a good render.
-        if node != nil || swiftRender == nil {
+    public func renderSwift(
+        dataContext: [String: SwiftValue],
+        now: Date = Date(),
+        calendar: Calendar = .current,
+        clockOnly: Bool = false
+    ) async {
+        guard case let .swiftSource(source) = state else {
+            readsClock = false
+            return
+        }
+        var renderState = dataContext
+        renderState["clock"] = SwiftValue.sidebarClock(now: now, calendar: calendar)
+        // Clock ticks re-evaluate the displayed source, not a rejected edit.
+        let candidate = clockOnly ? (lastGoodSwiftSource ?? source) : source
+        var result = await interpreter.renderWithDependencies(source: candidate, state: renderState)
+        guard !Task.isCancelled else { return }
+        var displayedSource = candidate
+        if result.node == nil, let goodSource = lastGoodSwiftSource, goodSource != candidate {
+            result = await interpreter.renderWithDependencies(source: goodSource, state: renderState)
+            guard !Task.isCancelled else { return }
+            displayedSource = goodSource
+        }
+        if let node = result.node {
             swiftRender = node
+            lastGoodSwiftSource = displayedSource
+            readsClock = result.readsClock
+        } else if swiftRender == nil {
+            readsClock = false
         }
         hasRenderedSwift = true
     }

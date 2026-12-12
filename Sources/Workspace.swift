@@ -2847,6 +2847,7 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
     let createdAt = Date()
     private var automaticTitleMutationDepth = 0
     private let sidebarTitleDidChangeSubject = CurrentValueSubject<UInt64, Never>(0)
+    private var customSidebarChangeObservers: [UUID: AsyncStream<Void>.Continuation] = [:]
     @Published var title: String {
         didSet {
             // Combine's @Published publisher emits from willSet. The sidebar
@@ -2869,6 +2870,31 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
     /// previous value.
     var sidebarTitleDidChangePublisher: AnyPublisher<UInt64, Never> {
         sidebarTitleDidChangeSubject.eraseToAnyPublisher()
+    }
+
+    /// Typed owner event for custom-sidebar snapshots. Consumers read the
+    /// committed workspace state after this event, so label and selection
+    /// changes cannot be lost behind a willSet-only bridge.
+    func customSidebarChanges() -> AsyncStream<Void> {
+        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            let id = UUID()
+            customSidebarChangeObservers[id] = continuation
+            continuation.onTermination = { [weak self] _ in
+                Task { @MainActor in self?.customSidebarChangeObservers[id] = nil }
+            }
+        }
+    }
+
+    private func publishCustomSidebarChange() {
+        var terminatedIDs: [UUID] = []
+        for (id, continuation) in customSidebarChangeObservers {
+            if case .terminated = continuation.yield(()) {
+                terminatedIDs.append(id)
+            }
+        }
+        for id in terminatedIDs {
+            customSidebarChangeObservers[id] = nil
+        }
     }
 
     /// Performs an automatic title write without invalidating the immediate
@@ -5785,6 +5811,7 @@ final class Workspace: Identifiable, ObservableObject, FilePreviewTabMetadataHos
         let next: String? = trimmed.isEmpty ? nil : trimmed
         guard panelAutomationLabels[panelId] != next else { return }
         panelAutomationLabels[panelId] = next
+        publishCustomSidebarChange()
         _ = applyFocusedPanelTitle(panelId: panelId)
         guard let tabId = surfaceIdFromPanelId(panelId) else { return }
         let baseTitle = panelTitles[panelId] ?? panel.displayTitle
@@ -14139,6 +14166,8 @@ extension Workspace: BonsplitDelegate {
         defer {
             isApplyingTabSelection = false
             pendingTabSelection = nil
+            publishCustomSidebarChange()
+            NotificationCenter.default.post(name: .customSidebarWorkspaceDataDidChange, object: self)
         }
 
         var iterations = 0

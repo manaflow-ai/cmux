@@ -13,8 +13,12 @@ public struct InterpreterResponse: Codable, Sendable {
     /// The interpreted view tree, or `nil` if nothing supported was found.
     public let node: RenderNode?
 
-    public init(id: UInt64, node: RenderNode?) {
+    /// Actual external state reads; optional for compatibility with old workers.
+    public let readDataKeys: Set<String>?
+
+    public init(id: UInt64, node: RenderNode?, readDataKeys: Set<String>? = nil) {
         self.id = id
         self.node = node
+        self.readDataKeys = readDataKeys
     }
 }

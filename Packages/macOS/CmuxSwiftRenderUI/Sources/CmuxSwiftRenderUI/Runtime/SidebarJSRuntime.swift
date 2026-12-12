@@ -26,6 +26,11 @@ public final class SidebarJSRuntime {
     /// Set when the program threw (load, data update, or event). The host view
     /// shows this instead of the scene.
     public private(set) var errorMessage: String?
+    /// Actual getter calls in this source revision, including untracked reads.
+    @ObservationIgnored public private(set) var readDataKeys = Set<String>()
+    /// Data keys with live reactive consumers after the last JS entry point.
+    @ObservationIgnored public private(set) var activeDataKeys = Set<String>()
+    @ObservationIgnored var onDataDependenciesChanged: (() -> Void)?
     /// Runs captured commands (cmux/openURL/log) on the host command surface.
     @ObservationIgnored public var dispatch: SidebarActionDispatch = .noop
 
@@ -49,8 +54,11 @@ public final class SidebarJSRuntime {
     /// Loads the prelude and runs `source`. Returns false (and sets
     /// ``errorMessage``) when the program fails to produce a scene root.
     @discardableResult
-    public func start(source: String) -> Bool {
+    public func start(source: String, initialData: [String: SwiftValue] = [:]) -> Bool {
         errorMessage = nil
+        readDataKeys = []
+        activeDataKeys = []
+        defer { collectDataDependencies() }
         guard let context = JSContext() else {
             errorMessage = "JavaScriptCore context could not be created."
             return false
@@ -100,6 +108,11 @@ public final class SidebarJSRuntime {
         }
         context.evaluateScript(prelude, withSourceURL: URL(fileURLWithPath: "SidebarRuntime.js"))
         if errorMessage != nil { return false }
+        // Seed before authored source so first reads, including clock.time,
+        // never observe an artificial undefined value.
+        for (key, value) in initialData {
+            updateData(key: key, value: value)
+        }
         context.evaluateScript(source, withSourceURL: URL(fileURLWithPath: "sidebar.js"))
         if errorMessage != nil { return false }
         if store.rootId == nil, errorMessage == nil {
@@ -111,6 +124,7 @@ public final class SidebarJSRuntime {
     /// Pushes one changed data key into the runtime. JSON-encodes `value`
     /// through the plain-JSON reading of ``SwiftValue``.
     public func updateData(key: String, value: SwiftValue) {
+        defer { collectDataDependencies() }
         guard let context else { return }
         guard let json = Self.jsonString(value) else { return }
         context.objectForKeyedSubscript("__setData")?
@@ -131,6 +145,17 @@ public final class SidebarJSRuntime {
         defer { if activates { userActivationDepth -= 1 } }
         context.objectForKeyedSubscript("__dispatch")?
             .call(withArguments: [nodeId, event, json])
+        collectDataDependencies()
+    }
+
+    private func collectDataDependencies() {
+        guard let dependencies = context?.objectForKeyedSubscript("__dataDependencies")?
+            .call(withArguments: [])?.toDictionary() else { return }
+        readDataKeys = Set(dependencies["read"] as? [String] ?? [])
+        let active = Set(dependencies["active"] as? [String] ?? [])
+        guard active != activeDataKeys else { return }
+        activeDataKeys = active
+        onDataDependenciesChanged?()
     }
 
     // MARK: - Clipboard
@@ -256,13 +281,15 @@ public final class SidebarJSRuntime {
         }
         context.evaluateScript(prelude, withSourceURL: URL(fileURLWithPath: "SidebarRuntime.js"))
         if let message = box.message { return message }
-        context.evaluateScript(source, withSourceURL: URL(fileURLWithPath: "sidebar.js"))
-        if let message = box.message { return message }
-        for (key, value) in state {
+        var initialData = state
+        initialData["clock"] = SwiftValue.sidebarClock()
+        for (key, value) in initialData {
             guard let json = jsonString(value) else { continue }
             context.objectForKeyedSubscript("__setData")?.call(withArguments: [key, json])
             if let message = box.message { return message }
         }
+        context.evaluateScript(source, withSourceURL: URL(fileURLWithPath: "sidebar.js"))
+        if let message = box.message { return message }
         if !box.sawRoot {
             return "The sidebar program did not call sidebar(fn) with a view."
         }

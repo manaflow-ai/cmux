@@ -43,7 +43,7 @@
       for (const eff of Array.from(subscribers)) pendingEffects.add(eff);
       scheduleRun();
     };
-    return [read, write];
+    return [read, write, subscribers];
   }
 
   function createEffect(fn) {
@@ -446,7 +446,8 @@
   // ---------------------------------------------------------------------
   // Host data and actions
   // ---------------------------------------------------------------------
-  const dataSignals = new Map(); // key -> [read, write]
+  const dataSignals = new Map(); // key -> [read, write, subscribers]
+  const readDataKeys = new Set();
 
   function dataSignal(key) {
     let sig = dataSignals.get(key);
@@ -460,7 +461,10 @@
   g.data = new Proxy({}, {
     get(_t, key) {
       if (typeof key !== "string") return undefined;
-      return () => dataSignal(key)[0]();
+      return () => {
+        readDataKeys.add(key);
+        return dataSignal(key)[0]();
+      };
     },
   });
 
@@ -492,6 +496,16 @@
   // ---------------------------------------------------------------------
   // Host entry points
   // ---------------------------------------------------------------------
+  // Report actual getter calls separately from live reactive subscribers.
+  // Reading a getter property without invoking it is neither. Branch cleanup
+  // and keyed-row disposal remove subscriptions before this snapshot is read.
+  g.__dataDependencies = () => ({
+    read: Array.from(readDataKeys),
+    active: Array.from(dataSignals)
+      .filter(([, signal]) => signal[2].size > 0)
+      .map(([key]) => key),
+  });
+
   g.__setData = (key, json) => {
     dataSignal(key)[1](JSON.parse(json));
     runPending();

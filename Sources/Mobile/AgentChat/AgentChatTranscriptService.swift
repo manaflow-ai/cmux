@@ -46,6 +46,8 @@ final class AgentChatTranscriptService {
     private var sidebarLiveRevision: UInt64 = 0
     private var sidebarHistoryRevision: UInt64 = 0
     private var sidebarChangeObservers: [UUID: AsyncStream<SidebarRevisionSnapshot>.Continuation] = [:]
+    private var customSidebarRevision: UInt64 = 0
+    private var customSidebarChangeObservers: [UUID: AsyncStream<UInt64>.Continuation] = [:]
 
     var sidebarRevisionSnapshot: SidebarRevisionSnapshot {
         SidebarRevisionSnapshot(
@@ -65,6 +67,43 @@ final class AgentChatTranscriptService {
             continuation.onTermination = { [weak self] _ in
                 Task { @MainActor in self?.sidebarChangeObservers[id] = nil }
             }
+        }
+    }
+
+    /// Full registry-record observation for custom sidebar snapshots, including
+    /// lastActivityAt. Existing sidebar projections intentionally omit activity.
+    /// This does not subscribe to transcript tokens or renderer updates.
+    func customSidebarChanges() -> AsyncStream<UInt64> {
+        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            guard !didShutdown else {
+                continuation.finish()
+                return
+            }
+            let id = UUID()
+            customSidebarChangeObservers[id] = continuation
+            continuation.yield(customSidebarRevision)
+            continuation.onTermination = { [weak self] _ in
+                Task { @MainActor in self?.customSidebarChangeObservers[id] = nil }
+            }
+        }
+    }
+
+    /// Monotonic revision for the records consumed by custom-sidebar
+    /// snapshots. The store uses it to retain its binding index across
+    /// unrelated workspace refreshes.
+    var customSidebarRecordRevision: UInt64 { customSidebarRevision }
+
+    private func publishCustomSidebarChange() {
+        guard !didShutdown else { return }
+        customSidebarRevision &+= 1
+        var terminatedIDs: [UUID] = []
+        for (id, continuation) in customSidebarChangeObservers {
+            if case .terminated = continuation.yield(customSidebarRevision) {
+                terminatedIDs.append(id)
+            }
+        }
+        for id in terminatedIDs {
+            customSidebarChangeObservers[id] = nil
         }
     }
 
@@ -172,6 +211,11 @@ final class AgentChatTranscriptService {
         let observers = Array(sidebarChangeObservers.values)
         sidebarChangeObservers.removeAll()
         for continuation in observers {
+            continuation.finish()
+        }
+        let customObservers = Array(customSidebarChangeObservers.values)
+        customSidebarChangeObservers.removeAll()
+        for continuation in customObservers {
             continuation.finish()
         }
     }
@@ -640,6 +684,7 @@ final class AgentChatTranscriptService {
         let liveProjectionChanged = Self.sidebarProjectionChangedMeaningfully(previous: previous, current: record)
         let historyChanged = record.state == .ended && (stateChanged || transcriptBecameAvailable)
         publishSidebarChange(liveChanged: liveProjectionChanged, historyChanged: historyChanged)
+        publishCustomSidebarChange()
         if transcriptBecameAvailable {
             fallbackResolutionCoordinator.cancel(sessionID: record.sessionID)
             failedResolutions.remove(record.sessionID)
@@ -680,6 +725,7 @@ final class AgentChatTranscriptService {
 
     private func handleRecordRemoval(_ record: AgentChatSessionRecord) {
         publishSidebarChange(liveChanged: true, historyChanged: false)
+        publishCustomSidebarChange()
         fallbackResolutionCoordinator.cancel(sessionID: record.sessionID)
         endProseTurn(sessionID: record.sessionID)
         latestTranscriptSeqBySessionID[record.sessionID] = nil

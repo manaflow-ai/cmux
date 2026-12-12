@@ -13,4 +13,8 @@ public struct InProcessSidebarInterpreter: SidebarInterpreting {
     public func render(source: String, state: [String: SwiftValue]) async -> RenderNode? {
         interpreter.evaluate(source, state: state)
     }
+
+    public func renderWithDependencies(source: String, state: [String: SwiftValue]) async -> SidebarRenderResult {
+        interpreter.evaluateWithDependencies(source, state: state)
+    }
 }

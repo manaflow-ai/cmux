@@ -42,7 +42,7 @@ public final class RenderInterpreterRunner {
             cachedSource = request.source
             cachedProgram = program
         }
-        let node = interpreter.evaluate(program, state: request.state)
-        return InterpreterResponse(id: request.id, node: node)
+        let result = interpreter.evaluateWithDependencies(program, state: request.state)
+        return InterpreterResponse(id: request.id, node: result.node, readDataKeys: result.readDataKeys)
     }
 }

@@ -23,7 +23,7 @@ public struct JSSidebarHostView: View {
     private let dataContext: [String: SwiftValue]
     private let dispatch: SidebarActionDispatch
 
-    @State private var engine = JSSidebarEngine()
+    @State private var engine: JSSidebarEngine
 
     /// Creates the host for one JS sidebar program.
     ///
@@ -32,10 +32,16 @@ public struct JSSidebarHostView: View {
     ///   - dataContext: Live, read-only values exposed to the program as
     ///     `data.<key>()` signals.
     ///   - dispatch: Runs `cmux(...)`/`openURL(...)` actions on the host.
-    public init(source: String, dataContext: [String: SwiftValue], dispatch: SidebarActionDispatch) {
+    public init(
+        source: String,
+        dataContext: [String: SwiftValue],
+        dispatch: SidebarActionDispatch,
+        clock: any Clock<Duration> = ContinuousClock()
+    ) {
         self.source = source
         self.dataContext = dataContext
         self.dispatch = dispatch
+        _engine = State(initialValue: JSSidebarEngine(clock: clock))
     }
 
     public var body: some View {
@@ -54,6 +60,8 @@ public struct JSSidebarHostView: View {
                 Color.clear.frame(height: 1)
             }
         }
+        .onAppear { engine.resumeClock() }
+        .onDisappear { engine.stopClock() }
         .onChange(of: SyncTrigger(source: source, dataContext: dataContext), initial: true) { _, trigger in
             engine.sync(source: trigger.source, dataContext: trigger.dataContext, dispatch: dispatch)
         }
@@ -94,6 +102,17 @@ final class JSSidebarEngine {
     private var runtime: SidebarJSRuntime?
     private var lastSource: String?
     private var lastData: [String: SwiftValue] = [:]
+    @ObservationIgnored private var clockTask: Task<Void, Never>?
+    @ObservationIgnored private var clockEnabled = true
+    private let clock: any Clock<Duration>
+
+    init(clock: any Clock<Duration> = ContinuousClock()) {
+        self.clock = clock
+    }
+
+    deinit { clockTask?.cancel() }
+
+    var isClockRunning: Bool { clockTask != nil }
 
     var errorMessage: String? { runtime?.errorMessage }
     var rootId: String? { runtime?.store.rootId }
@@ -123,26 +142,77 @@ final class JSSidebarEngine {
     }
 
     func sync(source: String, dataContext: [String: SwiftValue], dispatch: SidebarActionDispatch) {
+        // Clocks belong to this renderer. Host data must never overwrite the
+        // local clock or reintroduce a once-per-second workspace projection.
+        let hostData = dataContext.filter { $0.key != "clock" }
         if source != lastSource || runtime == nil {
             lastSource = source
-            lastData = [:]
-            let runtime = SidebarJSRuntime()
-            runtime.dispatch = dispatch
-            self.runtime = runtime
-            runtime.start(source: source)
-        } else {
-            runtime?.dispatch = dispatch
+            let candidate = SidebarJSRuntime()
+            candidate.dispatch = dispatch
+            candidate.onDataDependenciesChanged = { [weak self, weak candidate] in
+                guard let self, let candidate, self.runtime === candidate else { return }
+                self.updateClockScheduling()
+            }
+            var initialData = hostData
+            initialData["clock"] = SwiftValue.sidebarClock()
+            if candidate.start(source: source, initialData: initialData) || runtime?.store.rootId == nil {
+                runtime = candidate
+                lastData = hostData
+            }
+            // An invalid save keeps the previous working runtime and its
+            // subscriptions, but it must still receive fresh workspace data.
         }
+        runtime?.dispatch = dispatch
         guard let runtime, runtime.errorMessage == nil else {
-            // Do NOT record the skipped keys as delivered: after a recoverable
-            // runtime exception the scene is still alive, and marking the data
-            // sent here would starve it forever (the next sync would diff
-            // against values the runtime never received).
+            updateClockScheduling()
             return
         }
-        for (key, value) in dataContext where lastData[key] != value {
+        for (key, value) in hostData where lastData[key] != value {
             runtime.updateData(key: key, value: value)
         }
-        lastData = dataContext
+        for key in lastData.keys where hostData[key] == nil {
+            runtime.updateData(key: key, value: .null)
+        }
+        lastData = hostData
+        updateClockScheduling()
+    }
+
+    func resumeClock() {
+        clockEnabled = true
+        // A hidden renderer may have paused for minutes. Refresh only its
+        // clock signal on remount; workspace data comes from the normal sync.
+        tickClock()
+        updateClockScheduling()
+    }
+
+    func stopClock() {
+        clockEnabled = false
+        clockTask?.cancel()
+        clockTask = nil
+    }
+
+    /// Updates exactly one signal; no source evaluation or workspace sync.
+    func tickClock(now: Date = Date(), calendar: Calendar = .current) {
+        guard let runtime, runtime.errorMessage == nil,
+              runtime.activeDataKeys.contains("clock") else { return }
+        runtime.updateData(key: "clock", value: SwiftValue.sidebarClock(now: now, calendar: calendar))
+    }
+
+    private func updateClockScheduling() {
+        guard clockEnabled, let runtime, runtime.errorMessage == nil,
+              runtime.activeDataKeys.contains("clock") else {
+            clockTask?.cancel()
+            clockTask = nil
+            return
+        }
+        guard clockTask == nil else { return }
+        let clock = clock
+        clockTask = Task { @MainActor [weak self, clock] in
+            while !Task.isCancelled {
+                do { try await clock.sleep(for: .seconds(1)) }
+                catch { return }
+                self?.tickClock()
+            }
+        }
     }
 }
