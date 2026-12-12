@@ -1082,7 +1082,11 @@ BUILD_GATE="needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE && 
 # prefix only adds conjuncts, so the build_only exclusion still holds.
 # #80049: an rc-dry/** run signs and publishes nothing; the signer and publish-nightly lead with that conjunct.
 NOT_RC_DRY="needs.decide.outputs.rc_dry_run != 'true'"
-SIGN_FALLBACK="!cancelled() && $NOT_RC_DRY && needs.decide.result == 'success' && needs.build-nightly-app.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.prepare-nightly-variant.result == 'success'"
+# #80729: an RC with no optional variants signs from the primary preparation alone (one more alternative inside its own
+# parentheses). #77825: a manual nightly-next source must be admitted first (one more top-level conjunct, after the gate).
+PREPARED="(needs.prepare-nightly-variant.result == 'success' || (needs.decide.outputs.track == 'rc' && needs.decide.outputs.optional_variants == '' && needs.prepare-nightly-variant-primary.result == 'success' && needs.prepare-nightly-variant.result == 'skipped'))"
+MANUAL_ADMITTED="(needs.decide.outputs.manual_source_admission != 'true' || needs.admit-manual-nightly-next-source.result == 'success' && needs.admit-manual-nightly-next-source.outputs.attempt != '' && needs.admit-manual-nightly-next-source.outputs.published != 'true')"
+SIGN_FALLBACK="!cancelled() && $NOT_RC_DRY && needs.decide.result == 'success' && needs.build-nightly-app.result == 'success' && needs.resolve-nightly-cmux-tui-client.result == 'success' && $PREPARED"
 # The build jobs and prepare start with !cancelled() and their own needs' success, so a timed-out
 # continue-on-error pick-nightly-build-runner cannot skip a started build (2026-11-12); these are
 # only more conjuncts, so the build_only exclusion still holds.
@@ -1096,7 +1100,7 @@ PREPARE_NEEDS_OK="\"!cancelled() && needs.decide.result == 'success' && needs.bu
 if [ "$(job_if build-nightly-app)" != "    if: $APP_NEEDS_OK && needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE && $NOT_PUBLISHED && $NOT_SUPERSEDED && $NOT_CONTINUE && $NOT_ONE_JOB && $VERIFY_XCODE\"" ] \
   || [ "$(job_if build-nightly-ghostty-cli-helper)" != "    if: $HELPER_NEEDS_OK && needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE && needs.decide.outputs.build_only != 'true' && $NOT_PUBLISHED && $NOT_SUPERSEDED && $NOT_CONTINUE && $NOT_ONE_JOB\"" ] \
   || [ "$(job_if prepare-nightly-variant-primary)" != "    if: $PREPARE_NEEDS_OK && $BUILD_GATE\"" ] \
-  || [ "$(job_if build-sign-notarize-nightly)" != "    if: \"$SIGN_FALLBACK && $BUILD_GATE\"" ] \
+  || [ "$(job_if build-sign-notarize-nightly)" != "    if: \"$SIGN_FALLBACK && $BUILD_GATE && $MANUAL_ADMITTED\"" ] \
   || [ "$(job_if resolve-nightly-cmux-tui-client)" != "    if: needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE" ] \
   || [ "    if: $APP_NEEDS_OK && needs.decide.outputs.should_build == 'true' && $PUBLISH_SCHEDULE && $NOT_PUBLISHED && $NOT_SUPERSEDED && $NOT_CONTINUE && $NOT_ONE_JOB && $VERIFY_XCODE\"" != "$(job_if build-nightly-app)" ] \
   || [ "$(job_if publish-nightly)" != "    if: \"always() && !cancelled() && $NOT_RC_DRY && needs.decide.result == 'success' && needs.decide.outputs.should_build == 'true' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && $PUBLISH_SCHEDULE && $NOT_PUBLISHED && needs.decide.outputs.no_publish != 'true' && ((needs.build-sign-notarize-nightly.result == 'success' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && needs.verify-signed-nightly.result == 'success' && needs.verify-final-dmg-nightly.result == 'success') || (needs.recover-nightly-next-notarization.outputs.accepted == 'true' && needs.verify-recovered-nightly-next.result == 'success') || needs.republish-nightly-next.result == 'success') && $MATRIX_PASS\"" ]; then
