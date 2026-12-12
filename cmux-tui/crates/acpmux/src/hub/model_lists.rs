@@ -270,8 +270,23 @@ impl ModelLists {
         // whole left an updated Antigravity's new levels unseen until a restart (Leo, 2026-12-10:
         // "it seemed to cache a previous version of the agy harness and didnt show reasoning
         // levels").
-        if !replace_efforts && let Some(old) = old {
-            list.efforts = merge_efforts(&old.efforts, list.efforts, old.binary == list.binary);
+        if let Some(old) = old {
+            if !replace_efforts {
+                list.efforts = merge_efforts(&old.efforts, list.efforts, old.binary == list.binary);
+            } else if old.binary == list.binary {
+                // `availableModels` can omit level suffixes for models whose levels were learned
+                // via `option_efforts` on another session of the same binary (e.g. `gemini-pro-agent`).
+                // Keep previously learned levels for models still listed when the new report named none.
+                let listed: HashSet<&str> = list.models.iter().map(|(id, _)| id.as_str()).collect();
+                for (model, levels) in &old.efforts {
+                    if !levels.is_empty()
+                        && listed.contains(model.as_str())
+                        && list.efforts.get(model).is_none_or(Vec::is_empty)
+                    {
+                        list.efforts.insert(model.clone(), levels.clone());
+                    }
+                }
+            }
         }
         let changed =
             old.is_none_or(|old| old.models != list.models || old.efforts != list.efforts);

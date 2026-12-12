@@ -348,6 +348,16 @@ class SysCrateCoverageTests(unittest.TestCase):
         for name in ("_free", "_dlopen", "_dlsym", "_sysctlbyname", "_pthread_main_np", "_and", "_linker"):
             self.assertNotIn(name, held)
 
+    def test_iokit_holds_the_systemconfiguration_names_the_sdk_iokit_exports(self) -> None:
+        # 2026-12-11, run 48705444087: the SDK's IOKit.tbd exports SCDynamicStore*/SCPreferences* too, and ld64 binds a
+        # name to the first dylib that exports it, so the Mac-built acpmux imports _SCDynamicStoreCopyValue "(from IOKit)"
+        # while cmux-tui takes it from SystemConfiguration. The stub check then failed "IOKit.tbd missing 1".
+        iokit = stubs.read_stub(ROOT / "scripts/ci/macos-stubs/IOKit.tbd")[1]
+        sc = stubs.read_stub(ROOT / "scripts/ci/macos-stubs/SystemConfiguration.tbd")[1]
+        for name in ("_SCDynamicStoreCopyValue", "_SCDynamicStoreCreate", "_SCPreferencesCreate"):
+            self.assertIn(name, iokit)
+            self.assertIn(name, sc)
+
 
 # Every other locked crates.io package: lock-scan.txt records what each declares against an Apple framework, and
 # the stubs hold those names. #54956's keychain search came through a crate the source-extern test above could not

@@ -57,6 +57,11 @@ jobs:
     environment:
       name: cmux-next-cloud-journey
       deployment: false
+    permissions:
+      contents: read
+    # Not on a packed cmux-ctl-linux-x64 slot: that slot submits by OIDC on the controller's public route, which admits
+    # only listed ci-step scripts and carries no sign-in delivery, so this scripts/measure step with --sign-in agent is
+    # refused there ("script is not a ci-step script", as chat-move readback run 48891418363 was).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
     timeout-minutes: 300
     steps:
