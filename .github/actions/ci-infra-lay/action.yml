@@ -43,9 +43,11 @@ runs:
         mirrors=(/var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/nonexistent}/cmux.git")
         # An anonymous ls-remote waits 30-107 s behind GitHub's rate limit; the run's own token answers in about 1 s.
         auth=()
-        [ -n "${LAY_TOKEN:-}" ] && auth=(-c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$LAY_TOKEN" | base64 | tr -d '\n')")
+        # actions/checkout leaves its own extraheader in the workspace repo; a second AUTHORIZATION header makes
+        # GitHub answer 400 (exit 128), so the empty value clears the list before ours.
+        [ -n "${LAY_TOKEN:-}" ] && auth=(-c "http.https://github.com/.extraheader=" -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$LAY_TOKEN" | base64 | tr -d '\n')")
         if [[ "$LAY_PIN" =~ ^[0-9a-f]{40}$ ]]; then sha=$LAY_PIN
-        else sha=$(timeout 20 git "${auth[@]}" ls-remote "$url" refs/heads/ci-infra/stable 2>/dev/null | cut -f1); fi
+        else sha=$(timeout 20 git "${auth[@]}" ls-remote "$url" refs/heads/ci-infra/stable 2>/dev/null | cut -f1 || true); fi
         [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || soft "ci-infra/stable did not resolve"
         cache="${CMUX_CI_INFRA_CACHE:-$HOME/.cache/cmux-ci-infra}/$sha"
         if [ ! -f "$cache/.done" ]; then
