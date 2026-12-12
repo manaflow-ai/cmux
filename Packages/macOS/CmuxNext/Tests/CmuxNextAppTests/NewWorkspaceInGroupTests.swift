@@ -55,9 +55,10 @@ import Testing
         }
     }
 
-    @Test func theDefaultPlacementPutsANewWorkspaceAtTheTopOfTheCurrentGroup() throws {
+    @Test func theDefaultPlacementPutsANewWorkspaceRightBelowTheCurrentOneInItsGroup() throws {
         let placed = try Self.placed(CmuxConfigSnapshot.newWorkspacePlacementDefault, from: "d")
-        #expect(placed.group == ["n", "c", "d", "e"])
+        #expect(placed.group == ["c", "d", "n", "e"])
+        #expect(placed.loose == ["a", "f"])
     }
 
     @Test func afterCurrentFromAGroupMemberGoesRightBelowItInThatGroup() throws {

@@ -4,11 +4,11 @@ public import CmuxNextDesign
 /// sidebar when its entry point names no place (Cmd-N, the palette, the
 /// sidebar's +, `cmux workspace new`, Home, a tab moved to a new workspace,
 /// a link or an agent opening one).
-/// `top` (the default; the daemon and the Chief place a new workspace by the
+/// `top` (the daemon and the Chief place a new workspace by the
 /// same rule): first in the group of the workspace the window shows when that
 /// one is in a group, else first below Pinned and Home (Lawrence 2026-11-12:
 /// "by default all new workspaces should go to the top").
-/// `afterCurrent`: right after the workspace the
+/// `afterCurrent` (the default since 2026-12-09): right after the workspace the
 /// window shows, inside its group when it has one, and where that one was when
 /// it closes during the create; from a group's own + with none of its members
 /// shown, last in that group; top when that workspace is pinned, Home, or on
@@ -29,7 +29,8 @@ public nonisolated enum NewWorkspacePlacement: String, Hashable, Sendable, CaseI
 /// The workspace list's shape (Lawrence 2026-10-08, cx-plf5): new workspaces
 /// first (`workspaces.newPlacement`; #23014 made it afterCurrent on 2026-10-20,
 /// back to top the same day at Lawrence's ask, afterCurrent again on 2026-11-06
-/// at Leo's, and top again on 2026-11-12 at Lawrence's) and one list without computer
+/// at Leo's, top again on 2026-11-12 at Lawrence's, and afterCurrent again on
+/// 2026-12-09: Cmd-N makes the new workspace right after the focused row) and one list without computer
 /// headers unless `sidebar.groupByComputer` is on
 /// (`SidebarSectionsPreferences.groupsByComputer`). A workspace the user
 /// never named takes its front tab's name unless `workspaces.autoName` is

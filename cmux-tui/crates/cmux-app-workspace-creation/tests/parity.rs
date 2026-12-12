@@ -407,6 +407,27 @@ fn slot(placement: NewWorkspacePlacement) -> DefaultSlot {
     }
 }
 
+/// A rule that names no placement is After Current, the default of the settings schema's own row (the app's
+/// Swift default is generated from that row).
+#[test]
+fn the_default_placement_is_after_current_as_in_the_settings_schema() {
+    let source: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../schemas/settings/source/general.json"))
+            .expect("the settings source parses");
+    let row = source["lists"]
+        .as_array()
+        .expect("lists")
+        .iter()
+        .flat_map(|list| list["rows"].as_array().expect("rows"))
+        .find(|row| row["key"] == "workspaces.newPlacement")
+        .expect("the row of workspaces.newPlacement");
+    assert_eq!(row["default"], json!("afterCurrent"));
+    assert_eq!(serde_json::to_value(NewWorkspacePlacement::default()).unwrap(), row["default"]);
+    let unnamed: DefaultSlot = serde_json::from_value(json!({})).unwrap();
+    assert_eq!(unnamed.placement, NewWorkspacePlacement::AfterCurrent);
+    assert!(unnamed.places_after_current());
+}
+
 #[test]
 fn anchored_drops_current_except_after_current() {
     let top = slot(NewWorkspacePlacement::Top);

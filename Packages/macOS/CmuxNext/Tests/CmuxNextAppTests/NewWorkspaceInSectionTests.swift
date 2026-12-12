@@ -61,9 +61,9 @@ import Testing
         #expect(try Self.placed(.bottom, home: false) == nil)
     }
 
-    /// With no setting a new workspace goes first, below Pinned and Home (Lawrence 2026-11-12: "by default
-    /// all new workspaces should go to the top").
-    @Test func theDefaultIsTop() {
-        #expect(CmuxConfigSnapshot.newWorkspacePlacementDefault == .top)
+    /// With no setting a new workspace goes right after the workspace the window shows (2026-12-09; it was
+    /// `top` from 2026-11-12).
+    @Test func theDefaultIsAfterCurrent() {
+        #expect(CmuxConfigSnapshot.newWorkspacePlacementDefault == .afterCurrent)
     }
 }

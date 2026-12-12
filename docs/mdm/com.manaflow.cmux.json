@@ -8775,7 +8775,7 @@
       "type" : "number"
     },
     "workspaces.newPlacement" : {
-      "default" : "top",
+      "default" : "afterCurrent",
       "description" : "New Workspace Position",
       "enum" : [
         "top",

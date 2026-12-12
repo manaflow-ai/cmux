@@ -1,0 +1,16 @@
+{
+  "caption": "Press Cmd-N in a workspace: the new one opens right below it, not at the top of the list.",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Launch", "wait": 3},
+    {"title": "Billing API", "cmux": ["action", "run", "newTab", "--arg", "name=Billing API", "--arg", "command=sleep 600", "--arg", "focus=false"], "wait": 1},
+    {"title": "Onboarding flow", "cmux": ["action", "run", "newTab", "--arg", "name=Onboarding flow", "--arg", "command=sleep 600", "--arg", "focus=false"], "wait": 1},
+    {"title": "Release notes", "cmux": ["action", "run", "newTab", "--arg", "name=Release notes", "--arg", "command=sleep 600", "--arg", "focus=false"], "wait": 1},
+    {"title": "Search index", "cmux": ["action", "run", "newTab", "--arg", "name=Search index", "--arg", "command=sleep 600", "--arg", "focus=false"], "wait": 1},
+    {"title": "Select the first", "cmux": ["action", "run", "workspace.selectFirst"], "wait": 0.5},
+    {"title": "Select the second", "cmux": ["action", "run", "nextSidebarTab"], "wait": 2, "clip": true},
+    {"title": "New Workspace: it opens right below the selected row", "cmux": ["action", "run", "newTab", "--arg", "name=Design review", "--arg", "command=sleep 600"], "wait": 3, "clip": true},
+    {"title": "End", "wait": 0.3}
+  ],
+  "crop": [0, 0, 0.185, 0.33]
+}
