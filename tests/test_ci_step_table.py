@@ -119,6 +119,17 @@ class ControllerLandGatesTest(unittest.TestCase):
     def test_docs_change_routes_nothing(self) -> None:
         self.assertEqual(ci_steps.controller_land_gates(ci_steps.load(), ["docs/x.md"]), [])
 
+    def test_webviews_change_runs_the_webviews_checks_before_land(self) -> None:
+        # Dec 8-10: #76215 (a :hover reveal in envQuickSection.css), #77774 (one in chief-editor.css) and #76935 (an
+        # unbounded `files.map` in QueuedImages.tsx) merged with no ready-to-land label. webviews-checks was push tier,
+        # so these label-free land gates left it out, and the fast gates defer it on a pull request: the check never
+        # ran on any of them, and nine webviews checks read red on feat-cmux-next. A webviews change must start it here.
+        table = ci_steps.load()
+        for path in ("webviews/src/agent-session/acpmux/cloudOptions/envQuickSection.css",
+                     "webviews/src/pages/home-channels/chief-editor.css",
+                     "webviews/src/agent-session/acpmux/QueuedImages.tsx"):
+            with self.subTest(path=path):
+                self.assertIn("webviews-checks", ci_steps.controller_land_gates(table, [path]))
 
     def test_runner_label_change_runs_the_runner_set_test_before_land(self) -> None:
         # cmux#80765 changed 21 workflows' runs-on labels and tests/test_ci_runner_set.py and merged with that test red:
@@ -756,7 +767,7 @@ class NightlyGateTest(unittest.TestCase):
         step = ci_steps.load(ci_steps.TABLE).steps["webviews-checks"]
         self.assertIn("--base", step.run)
         self.assertIn("--skip typecheck", step.run)
-        self.assertEqual(step.tier, "push", "a full-tier head's ci-web react-apps-check runs them; no second run")
+        self.assertEqual(step.tier, "pr", "the label-free land gates run it at every landing head (controller_land_gates)")
 
     def test_hook_tests_keep_their_gate_without_spending_the_typecheck_timeout(self) -> None:
         table = ci_steps.load()
@@ -1973,7 +1984,7 @@ class SetupTest(unittest.TestCase):
     def test_the_tables_tool_steps_are_push_tier_and_the_workflow_runs_the_pr_tier(self) -> None:
         # web-tests-affected (cmux#63314) is the one pull request tier step with a tool: it runs only the web tests a
         # change reaches, so it exists for the pull request tier; a push runs every web test in the push-tier shards.
-        pr_tier_tool_steps = {"web-tests-affected", "memory-per-item", "vm-image-pins", "api-compat-surface"}  # #62594: the per-PR memory A/B; vm-image-pins: a land_gate (cmux#65143); api-compat-surface: the snapshot check on the PR that changes the schema (cmux#66085)
+        pr_tier_tool_steps = {"web-tests-affected", "memory-per-item", "vm-image-pins", "api-compat-surface", "webviews-checks"}  # #62594: the per-PR memory A/B; vm-image-pins: a land_gate (cmux#65143); api-compat-surface: the snapshot check on the PR that changes the schema (cmux#66085)
         for step in ci_steps.load().steps.values():
             if step.job == "linux" and step.needs:
                 self.assertEqual(step.tier, "pr" if step.name in pr_tier_tool_steps else "push", step.name)
