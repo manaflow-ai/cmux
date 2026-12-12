@@ -17,13 +17,14 @@ import {
   isContinuationFooter,
   hasReplyActions,
   rowPropsWindow,
+  SINCE_DIVIDER,
 } from "../model";
 import { RowFrameCache } from "../conversation/rowFrameCache";
 import { settledRowHeight } from "../conversation/settledRowSkip";
 import { type ReferenceScope } from "../conversation/bareReferences";
 import { BACKGROUND_TURN } from "../conversation/backgroundTurns";
 import { isEditRow } from "../turnChanges/sessionRows";
-import { THINKING, WORKED } from "../conversation/turns";
+import { DATE, THINKING, WORKED } from "../conversation/turns";
 import { type Folds } from "../conversation/viewFolds";
 import { SUBAGENT_DONE, SUBAGENT_STARTED, SUBAGENT_ROW, isRunGroup } from "../subagents/subagentRows";
 import { SUBAGENTS } from "../subagents/subagentFold";
@@ -65,6 +66,32 @@ const isStepAt = (rows: readonly AcpmuxRow[], index: number) => {
   const row = rows[index];
   return isStepRow(row) || (row?.below === true && isLiveStep(row, prevDrawnRow(rows, index)));
 };
+
+/// Index of `target` (from `prevDrawnRow` / `nextDrawnRow`) scanning from `index`; O(skipped rows).
+const prevDrawnIndex = (rows: readonly AcpmuxRow[], index: number, target: AcpmuxRow | undefined): number => {
+  if (!target) return -1;
+  for (let i = index - 1; i >= 0; i -= 1) if (rows[i] === target) return i;
+  return -1;
+};
+const nextDrawnIndex = (rows: readonly AcpmuxRow[], index: number, target: AcpmuxRow | undefined): number => {
+  if (!target) return -1;
+  for (let i = index + 1; i < rows.length; i += 1) if (rows[i] === target) return i;
+  return -1;
+};
+
+/// Gap spanned by a zero-height overlay divider (`DATE`, or `SINCE_DIVIDER` without a recap):
+/// the gap above the next row with height > 0, so consecutive zero-height dividers share the same
+/// gap instead of reading 0 from each other.
+function overlayGapBelow(
+  rows: readonly AcpmuxRow[],
+  index: number,
+  geometry: { gapAt(index: number): number; heightAt(index: number): number },
+): number {
+  for (let next = index + 1; next < rows.length; next += 1) {
+    if (geometry.heightAt(next) > 0) return geometry.gapAt(next);
+  }
+  return 0;
+}
 
 /// The rows array is immutable. Keep the control list by that array and start index so a divider
 /// drag does not rescan every settled row under an open Worked-for disclosure on every frame.
@@ -234,7 +261,12 @@ export function drawRowFrames(
       inputs.index = absoluteIndex;
       inputs.top = geometry.topAt(absoluteIndex);
       inputs.intrinsicHeight = settledRowHeight(view.skipSettledRows, row, absoluteIndex, view.settledBefore, geometry);
-      inputs.gapBelow = absoluteIndex + 1 < rows.length ? geometry.gapAt(absoluteIndex + 1) : 0;
+      const isZeroHeightOverlay = row.kind === DATE || (row.kind === SINCE_DIVIDER && !row.since?.recap);
+      inputs.gapBelow = isZeroHeightOverlay
+        ? overlayGapBelow(rows, absoluteIndex, geometry)
+        : absoluteIndex + 1 < rows.length
+          ? geometry.gapAt(absoluteIndex + 1)
+          : 0;
       inputs.expanded = isExpanded;
       inputs.active = view.activeRowId === row.id;
       inputs.selected = view.selectedRows.has(absoluteIndex);
@@ -265,6 +297,8 @@ export function drawRowFrames(
       const Component = view.registry[kind] ?? NoticeRow;
       const controls = opensDisclosure ? disclosureControls(rows, absoluteIndex + 1) : undefined;
       const stepHere = isStepAt(rows, absoluteIndex);
+      const prevIdx = stepHere ? prevDrawnIndex(rows, absoluteIndex, prev) : -1;
+      const nextIdx = stepHere ? nextDrawnIndex(rows, absoluteIndex, next) : -1;
       const element = (
         <RowFrame
           // Session-list metadata can arrive after cached rows paint. It must not change their keys
@@ -273,8 +307,8 @@ export function drawRowFrames(
           key={`${view.frameKey}:${frameId}`}
           row={row}
           kind={kind}
-          joinsPrevious={(stepHere && isStepAt(rows, absoluteIndex - 1)) || isLiveStep(row, prev)}
-          joinsNext={stepHere && isStepAt(rows, absoluteIndex + 1)}
+          joinsPrevious={(stepHere && prevIdx >= 0 && isStepAt(rows, prevIdx)) || isLiveStep(row, prev)}
+          joinsNext={stepHere && nextIdx >= 0 && isStepAt(rows, nextIdx)}
           opensTurn={opensBackgroundTurn(row, prev)}
           beforeFooter={isBeforeFooter(row, next)}
           beforeIndicator={next !== undefined && rowMark(row) === MARK_PROMPT && rowMark(next) === MARK_INDICATOR}
