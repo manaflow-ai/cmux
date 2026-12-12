@@ -10,6 +10,8 @@ asks the router itself, so the two never keep two lists.
 """
 from __future__ import annotations
 
+import os
+import importlib
 import importlib.util
 import subprocess
 import sys
@@ -27,9 +29,14 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("hot_verify_under_test", ROOT / "scripts/cmux-next/hot-verify.py")
-hv = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(hv)
+hv = sys.modules.get('hot_verify')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+if hv is None:
+    hv = sys.modules.get('hot_verify')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+    if hv is None:
+        _hv_spec = importlib.util.spec_from_file_location('hot_verify', ROOT / "scripts/cmux-next/hot-verify.py")
+        hv = importlib.util.module_from_spec(_hv_spec)
+        sys.modules['hot_verify'] = hv
+        _hv_spec.loader.exec_module(hv)
 
 SCHEMA = "schemas/settings/source/machines.json"
 RUST = "cmux-tui/crates/acpmux/src/lib.rs"
