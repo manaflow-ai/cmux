@@ -41,6 +41,17 @@ class NoWorker(unittest.TestCase):
                    "CI_CACHE_R2_BUCKET": "b"}
             return subprocess.run(["bash", "-c", run_step_script()], env=env, capture_output=True, text=True, timeout=60)
 
+    def test_new_measurement_has_a_bench_fallback_deadline(self):
+        p = self.run_with_client('printf "%s\\n" "$@"\n')
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        args = p.stdout.splitlines()
+        self.assertEqual(args[0], "run")
+        for flag in ("--measurement", "--detach", "--report-check"):
+            self.assertIn(flag, args)
+        for flag, value in (("--class", "exclusive"), ("--label", "bench"), ("--deadline", "10m")):
+            self.assertIn(flag, args)
+            self.assertEqual(args[args.index(flag) + 1], value)
+
     def test_a_no_worker_refusal_fails_the_step_with_an_infra_annotation(self):
         p = self.run_with_client(f'echo "{REFUSAL}" >&2; exit 1\n')
         self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)

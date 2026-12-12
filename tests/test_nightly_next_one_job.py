@@ -115,6 +115,18 @@ class NightlyNextOneJobTests(unittest.TestCase):
         # The pipelined build-then-sign hand-off is gone (plans/nightly-one-job.md): nothing else reads oneJob.
         self.assertNotIn("const pipeline", script)
 
+    def test_arm64_path_does_not_inherit_the_multiarch_release_plan(self) -> None:
+        for name in (JOB, "nightly-next-prebuild", "nightly-next-build", "nightly-next-hedge"):
+            with self.subTest(job=name):
+                job = self.jobs[name]
+                env = job["env"]
+                self.assertEqual(env["NIGHTLY_VARIANT"], "arm64")
+                self.assertEqual(env["NIGHTLY_COMPILE_ARCHS"], "arm64")
+                self.assertEqual(env["NIGHTLY_FEEDS"], "appcast-arm64.xml")
+                self.assertNotEqual(env["NIGHTLY_LEGACY_VARIANT"], "arm64")
+                step = next(s for s in job["steps"] if s.get("name") == "Point the signing steps at the build products")
+                self.assertEqual(json.loads(step["env"]["VARIANTS"]), ["arm64"])
+
     def test_it_runs_on_the_one_job_label(self) -> None:
         runs_on = one_line(self.job.get("runs-on"))
         # A current-attempt pin must retain the trusted signer label. A stale or missing pin leaves the
@@ -813,8 +825,8 @@ echo provenance > "$2.ref"
         # The source archive's own condition, after it passed (it blocks), never its soft outcome.
         archive = steps[names.index("Build the cmux-next source archive")]
         self.assertNotIn("continue-on-error", archive)
-        # The marker is narrower than the archive (it only applies to nightly-next, not RC), but it must
-        # still wait for the successful archive step and the same warm-cache prerequisites.
+        # The marker waits for the successful archive step and follows its track/fast_build prerequisites
+        # (#77506 widened the mark to include rc alongside nightly-next).
         self.assertEqual(
             one_line(steps[mark].get("if")),
             "success() && inputs.nightly_next_unsigned_run == '' && "
