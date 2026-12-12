@@ -67,6 +67,11 @@ MAX_FILES = 300  # GitHub's compare lists at most 300 files
 MIN_RUN = 370
 # How long one dispatched run may take to post its result: successful runs took up to 826s on 2026-11-09.
 TIMEOUT = 1200
+# How long the gate follows a dispatched run that GitHub still reports queued or in progress past --timeout, by its
+# run id. 2026-12-12: #81679's dispatched run 49024509948 posted success after 24 minutes, but the gate refused at
+# 1200s ("posted no result"), so the merge was retried and dispatched again. A run that is still going is waited on.
+RUN_CAP = 3600
+ACTIVE = ("queued", "in_progress", "waiting", "pending", "requested")
 NO_VERDICT = "no verdict"  # a pending fast-gates status whose gates job was cancelled or timed out
 # One `gh api` call. A busy machine's gh wrapper can spend over a minute before gh sends a call, so a 60 s bound with
 # no retry refused merges after 20 minutes of waiting on one slow read or dispatch (2026-12-12: five refusals in
@@ -173,6 +178,24 @@ class Api:
             run_id = None
         return run_id if isinstance(run_id, int) and run_id > 0 else None
 
+    def inflight(self, number: str) -> int | None:
+        """The newest queued or in-progress fast-gates run for pull request NUMBER, else None.
+
+        2026-12-12: two gate loops for #81507 (a merge retry and an orphan of the attempt before it) each dispatched,
+        each dispatch cancelled the other's run through the workflow's per-PR concurrency group, each read its run as
+        stopped and dispatched again: 13 cancelled runs in 17 minutes, none finished. A run already going for the
+        pull request is followed, not cancelled by a new one.
+        """
+        data = self.json(f"repos/{self.repo}/actions/workflows/{WORKFLOW}/runs?event=workflow_dispatch&per_page=50",
+                         "--jq", "{runs: [.workflow_runs[] | {id, status, display_title}]}")
+        title = f"pr={number}"
+        for item in data.get("runs") or []:
+            if (isinstance(item, dict) and item.get("status") in ACTIVE
+                    and str(item.get("display_title") or "").split()[-1:] == [title]
+                    and isinstance(item.get("id"), int)):
+                return item["id"]
+        return None
+
     def mergeable(self, number: str) -> str:
         """CONFLICTING (mergeable false, or mergeable_state dirty), UNKNOWN (not computed yet) or MERGEABLE."""
         data = self.json(f"repos/{self.repo}/pulls/{number}", "--jq", "{mergeable, mergeable_state}")
@@ -241,12 +264,14 @@ def conflicts(api: Api, number: str) -> str:
 def gate(api: Api, number: str, sha: str, branch: str, timeout: float, interval: float,
          clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep,
          check_only: bool = False, budget: float | None = None, rerun: bool = False,
-         min_run: float = MIN_RUN) -> tuple[str, float]:
+         min_run: float = MIN_RUN, run_cap: float | None = None) -> tuple[str, float]:
     """(what was checked, seconds waited), or Refused.
 
     timeout bounds each dispatched run (no result within it refuses); budget (default: timeout) bounds the whole
     loop. The first run always gets its full timeout, unless rerun (gh-merge-green already dispatched one in this
     merge); any other run is dispatched only with min_run of the budget left, and waits no longer than its end.
+    A run GitHub still reports queued or in progress at its timeout is followed by run id up to run_cap seconds
+    (none: timeout). A run already going for the pull request is followed instead of dispatching another.
     """
     started = clock()
     budget = timeout if budget is None else max(budget, 0.0)
@@ -286,12 +311,18 @@ def gate(api: Api, number: str, sha: str, branch: str, timeout: float, interval:
         # run also stops at the end of the budget.
         by_budget = not first and started + budget < run_started + timeout
         limit = started + budget if by_budget else run_started + timeout
-        run_id = api.dispatch(number, branch)
+        hard = limit if by_budget else run_started + max(timeout, run_cap or 0)
+        run_id = api.inflight(number)
+        if run_id is not None:
+            print(f"note: {WORKFLOW} run {run_id} is already going for #{number}; following it instead of "
+                  "dispatching another (a new one would cancel it)", file=sys.stderr)
+        else:
+            run_id = api.dispatch(number, branch)
         if run_id is None:
             # Without it a stop or a whole-run cancel of this run cannot be told from another run's: fail closed.
             raise Refused(f"{why}; dispatched {WORKFLOW}, but GitHub's answer named no workflow_run_id, so the gate "
                           "cannot follow its run; retry (a status that run posts counts then)")
-        kind, status = _result(api, sha, before, run_id, limit, interval, clock, sleep)
+        kind, status = _result(api, sha, before, run_id, limit, interval, clock, sleep, hard)
         if kind is None and by_budget:
             raise Refused(f"{why}; the wait budget of {int(budget)}s (what gh-merge-green --wait left) ran out "
                           f"before dispatched run {runs} of {WORKFLOW} posted its result; retry once it reports, "
@@ -326,8 +357,10 @@ def _new(status: dict | None, seen: tuple) -> bool:
 
 
 def _result(api: Api, sha: str, before: dict | None, run_id: int, limit: float, interval: float,
-            clock: Callable[[], float], sleep: Callable[[float], None]) -> tuple[str | None, dict | None]:
-    """("result", status), ("stopped", status or None), or (None, None) after LIMIT.
+            clock: Callable[[], float], sleep: Callable[[float], None],
+            hard: float | None = None) -> tuple[str | None, dict | None]:
+    """("result", status), ("stopped", status or None), or (None, None) after LIMIT (after HARD while RUN_ID is
+    still queued or in progress).
 
     A result is the first non-pending status on SHA other than BEFORE. A stopped run is a new pending status
     with no verdict from RUN_ID, or RUN_ID completed with no new status (a whole-run cancel skips the post job).
@@ -343,13 +376,14 @@ def _result(api: Api, sha: str, before: dict | None, run_id: int, limit: float, 
             ours = str(status.get("target_url") or "").endswith(f"/actions/runs/{run_id}")
             if NO_VERDICT in (status.get("description") or "") and ours:
                 return "stopped", status
-        if (api.run(run_id).get("status") or "") == "completed":
+        state = api.run(run_id).get("status") or ""
+        if state == "completed":
             # The post job writes before the run completes: a status still missing now never comes.
             status = api.status(sha)
             if _new(status, seen) and (status.get("state") or "") != "pending":
                 return "result", status
             return "stopped", status if _new(status, seen) else None
-        if clock() > limit:
+        if clock() > limit and not (hard is not None and clock() <= hard and state in ACTIVE):
             return None, None
 
 
@@ -361,6 +395,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base", default=BRANCH)
     parser.add_argument("--timeout", type=float, default=TIMEOUT)
     parser.add_argument("--budget", type=float, default=None)
+    parser.add_argument("--run-cap", type=float, default=RUN_CAP,
+                        help="follow a dispatched run still queued or in progress past --timeout up to this long")
     parser.add_argument("--rerun", action="store_true",
                         help="a run was dispatched earlier in this merge: no run gets a timeout past the budget")
     parser.add_argument("--interval", type=float, default=20)
@@ -374,7 +410,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     try:
         checked, waited = gate(Api(args.repo), args.number, args.sha, args.base, args.timeout, args.interval,
-                               check_only=args.check_only, budget=args.budget, rerun=args.rerun)
+                               check_only=args.check_only, budget=args.budget, rerun=args.rerun,
+                               run_cap=args.run_cap)
     except RateLimited as error:
         print(f"rate-limited: {error}", file=sys.stderr)
         return 3
