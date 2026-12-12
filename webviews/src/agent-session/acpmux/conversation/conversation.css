@@ -54,6 +54,9 @@
      (--page-edge, #20121). model.ts transcriptColumn mirrors it. */
   --cv-font-size: 14px;
   --cv-line-height: 22.75px;
+  /* A font pack's interface weight (chatDisplay.ts `--cv-ui-weight`): the text that draws at the
+     normal weight takes it; bold, headings and controls with a weight of their own keep it. */
+  font-weight: var(--cv-ui-weight, normal);
   /* CSS px grow with the page zoom. Divide the caps by the effective zoom so the column's
      on-screen measure remains the same when Interface Scale or Agent Chat Zoom changes. */
   --cv-ui-scale: var(--cmux-ui-scale, 1);
@@ -1495,9 +1498,11 @@ img.cv-user__image {
 .cv-md.cv-reply {
   font-family: var(--cv-reply-font, var(--cv-font));
   letter-spacing: var(--cv-reply-tracking, var(--cv-tracking, var(--instrument-type-chat-tracking, 0px)));
+  /* A pack's reply weight (chatDisplay.ts `--cv-reply-weight`), else its interface weight. */
+  font-weight: var(--cv-reply-weight, var(--cv-ui-weight, normal));
 }
 /* A transcript look's reply size (chatDisplay.ts `--cv-reply-font-size`, `reply.fontSize`; Claude's
-   replies read a size up from its chrome): the chat's size and line rebound inside the reply, so its
+   replies read a size up from its chrome), times a font pack's reply scale: the chat's size and line rebound inside the reply, so its
    paragraphs, lists and headings follow; code keeps its own sizes. model.ts measures replies with
    the same numbers (ChatMetrics `reply`). */
 :root[data-transcript-reply-size] .cv-md.cv-reply {

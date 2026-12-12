@@ -102,6 +102,14 @@ export interface ChatDisplay {
   uiFamily: string | null;
   /// A font pack's family for agent reply prose (PROSE_FAMILY_KEY); wins over `font` there only; null for none.
   proseFamily: string | null;
+  /// A font pack's weight for the chat's text that draws at the normal weight (UI_WEIGHT_KEY, 100 to
+  /// 900), or null for the face's normal. Bold, headings and controls with a weight keep theirs.
+  uiWeight: number | null;
+  /// The weight of the agent's reply prose (PROSE_WEIGHT_KEY), or null to follow `uiWeight`.
+  proseWeight: number | null;
+  /// The reply prose's size as a share of `fontSize` (PROSE_SCALE_KEY, 0.8 to 1.4), or null for 1:
+  /// a pack matches its face's x-height to a reference with it. Code, tables and chrome keep theirs.
+  proseScale: number | null;
   fontSize: number;
   /// Unitless, times `fontSize`.
   lineHeight: number;
@@ -246,6 +254,18 @@ const PICKED_KEYS = [MODEL_CHIP_ICON_KEY, QUEUEING_KEY, MODEL_PICKER_ORDER_KEY] 
 export const UI_FAMILY_KEY = "agentPane.display.font.uiFamily";
 export const PROSE_FAMILY_KEY = "agentPane.display.font.proseFamily";
 export { CHAT_FONT_FACES_KEY };
+/// A font pack's weights and reply size (Swift AgentPaneDisplaySettingsSchema has the same rows), not
+/// in CHAT_DISPLAY either. A pack's face differs from the reference look it copies in stroke and
+/// x-height, so the pack sets the interface weight (`--cv-ui-weight`, conversation.css `:root`), the
+/// reply prose's weight (`--cv-reply-weight`) and the reply prose's size as a share of the chat's
+/// (`--cv-reply-font-size`, `.cv-reply`). The Claude look: its sans at 430, replies at 1.095, for the
+/// reference's 0.540 em x-height.
+export const UI_WEIGHT_KEY = "agentPane.display.font.uiWeight";
+export const PROSE_WEIGHT_KEY = "agentPane.display.font.proseWeight";
+export const PROSE_SCALE_KEY = "agentPane.display.font.proseScale";
+/// What the page clamps a pack's values to.
+export const FONT_WEIGHT_RANGE = { min: 100, max: 900 } as const;
+export const PROSE_SCALE_RANGE = { min: 0.8, max: 1.4 } as const;
 
 /// Settings > Agent Chat > Chat Detail (chatDetail.ts, conversation/chatDetailChoice.ts): the detail level of a chat without its own.
 /// The old Presentation and Transcript View keys still read (defaultDetailOf). Not in ChatDisplay: a switch doesn't re-measure rows.
@@ -294,6 +314,9 @@ export const DEFAULT_CHAT_DISPLAY: ChatDisplay = {
   uiFont: DEFAULT_CHAT_UI_FONT,
   uiFamily: null,
   proseFamily: null,
+  uiWeight: null,
+  proseWeight: null,
+  proseScale: null,
   fontSize: CHAT_DISPLAY.fontSize.fallback,
   lineHeight: CHAT_DISPLAY.lineHeight.fallback,
   codeFamily: null,
@@ -344,7 +367,20 @@ function transcriptWidth(value: unknown): number | null {
   }
 }
 
-/// A font family name safe for a CSS value: no quotes, braces or semicolons.
+/// A font weight: a whole number clamped to FONT_WEIGHT_RANGE; anything but a finite number is
+/// none (the face's normal).
+const weight = (value: unknown): number | null => {
+  const clamped = number(value, FONT_WEIGHT_RANGE);
+  return clamped === null ? null : Math.round(clamped);
+};
+/// The reply prose's scale, clamped to PROSE_SCALE_RANGE in thousandths; exactly 1 is no scale.
+const proseScale = (value: unknown): number | null => {
+  const clamped = number(value, PROSE_SCALE_RANGE);
+  if (clamped === null) return null;
+  const rounded = Math.round(clamped * 1000) / 1000;
+  return rounded === 1 ? null : rounded;
+};
+/// A font family name safe to put in a CSS value: no quotes, braces or semicolons.
 const family = (value: unknown): string | null => {
   if (typeof value !== "string") return null;
   const trimmed = value.trim();
@@ -390,6 +426,9 @@ export function resolveChatDisplay(raw: unknown): ChatDisplay {
     uiFont: isChatUiFont(values[CHAT_UI_FONT_KEY]) ? values[CHAT_UI_FONT_KEY] : DEFAULT_CHAT_UI_FONT,
     uiFamily: family(values[UI_FAMILY_KEY]),
     proseFamily: family(values[PROSE_FAMILY_KEY]),
+    uiWeight: weight(values[UI_WEIGHT_KEY]),
+    proseWeight: weight(values[PROSE_WEIGHT_KEY]),
+    proseScale: proseScale(values[PROSE_SCALE_KEY]),
     fontSize:
       number(values[CHAT_DISPLAY.fontSize.key], CHAT_DISPLAY.fontSize) ??
       lookFallback.fontSize ??
@@ -427,12 +466,14 @@ export interface PartMetrics {
 export interface ChatMetrics {
   /// The canvas font the estimator measures prose with.
   measureFont: string;
-  /// Canvas font of agent replies: `measureFont` unless a pack's prose family or the look's reply face or size is set.
+  /// Canvas font of agent replies: `measureFont` unless a pack's prose family, weight or scale, or the look's reply face or size, is set.
   replyMeasureFont: string;
   /// Reply and prompt canvas font and line: the chat's unless the look sets its own (`reply.*`, `userMessage.font*`). model.ts measures each row kind with its own.
   reply: PartMetrics;
   prompt: PartMetrics;
   lineHeight: number;
+  /// A reply's prose size in px: the look's reply size (else the drawn size) times the pack's scale, in quarter pixels.
+  replyFontSize: number;
   inlineCodeSize: number;
   blockCodeSize: number;
   /// A code block line (20px at 12px code).
@@ -475,19 +516,26 @@ export function chatMetrics(display: ChatDisplay, density: number = densityTextS
         ? chatUiMeasureStack(display.uiFont, display.uiFamily)
         : MEASURE_STACKS[face];
   const sized = (size: number | null) => (size === null ? fontSize : drawnSize(size, density));
-  const replySize = sized(display.replyFontSize);
+  // The look's reply size (else the chat's) times a pack's scale, in quarter pixels as the drawn size is, so the canvas and the page round alike.
+  const lookReplySize = sized(display.replyFontSize);
+  const replySize =
+    display.proseScale === null ? lookReplySize : Math.round(lookReplySize * display.proseScale * 4) / 4;
+  // The canvas font shorthand takes a weight first; none is the face's normal, as before.
+  const uiWeight = display.uiWeight === null ? "" : `${display.uiWeight} `;
+  const replyWeight = display.proseWeight === null ? uiWeight : `${display.proseWeight} `;
   const replyStack = faceStack(display.replyFont);
-  const replyMeasureFont = `${replySize}px ${prose ? `${prose}, ${replyStack}` : replyStack}`;
+  const replyMeasureFont = `${replyWeight}${replySize}px ${prose ? `${prose}, ${replyStack}` : replyStack}`;
   const promptSize = sized(display.promptFontSize);
   return {
-    measureFont: `${fontSize}px ${stack}`,
+    measureFont: `${uiWeight}${fontSize}px ${stack}`,
     replyMeasureFont,
     reply: { measureFont: replyMeasureFont, lineHeight: round(replySize * display.lineHeight) },
     prompt: {
-      measureFont: `${promptSize}px ${faceStack(display.promptFont)}`,
+      measureFont: `${uiWeight}${promptSize}px ${faceStack(display.promptFont)}`,
       lineHeight: round(promptSize * display.lineHeight),
     },
     lineHeight: round(fontSize * display.lineHeight),
+    replyFontSize: replySize,
     inlineCodeSize: round(inline),
     blockCodeSize: round(block),
     codeLineHeight: round((block * 20) / 12),
@@ -532,8 +580,12 @@ export function chatDisplayVariables(
     // Designed spacing, as for a pack's interface family, whatever the Interface Font tracks.
     "--cv-reply-tracking": display.proseFamily || (display.replyFont && display.replyFont !== "system") ? "0px" : null,
     // The reply's own size and line (conversation.css `:root[data-transcript-reply-size] .cv-reply`).
-    "--cv-reply-font-size": display.replyFontSize === null ? null : `${drawnSize(display.replyFontSize, density)}px`,
-    "--cv-reply-line-height": display.replyFontSize === null ? null : `${metrics.reply.lineHeight}px`,
+    // A pack's scale multiplies it (the look's size, else the chat's).
+    "--cv-reply-font-size": replySetApart(display) ? `${metrics.replyFontSize}px` : null,
+    "--cv-reply-line-height": replySetApart(display) ? `${metrics.reply.lineHeight}px` : null,
+    // A pack's weights: the page's root (conversation.css `:root`), and the reply's over it.
+    "--cv-ui-weight": display.uiWeight === null ? null : String(display.uiWeight),
+    "--cv-reply-weight": display.proseWeight === null ? null : String(display.proseWeight),
     // Prompt face, size and line (conversation.css `.cv-user__bubble`).
     "--cv-prompt-font": display.promptFont ? FONT_STACKS[display.promptFont] : null,
     "--cv-prompt-tracking": display.promptFont && display.promptFont !== "system" ? "0px" : null,
@@ -631,10 +683,13 @@ export function applyChatDisplay(
   }
 }
 
+/// Whether the reply draws at its own size: the look sets one or a pack scales it.
+const replySetApart = (display: ChatDisplay): boolean => display.replyFontSize !== null || display.proseScale !== null;
+
 /// Root attributes that rebind the chat's type in the reply or prompt (conversation.css `:root[data-transcript-reply-size] .cv-md.cv-reply`, `data-transcript-prompt-*`), each only while the look sets that part apart; cmux sets none.
 export function chatPartAttributes(display: ChatDisplay): Record<string, string | null> {
   return {
-    "data-transcript-reply-size": display.replyFontSize === null ? null : "",
+    "data-transcript-reply-size": replySetApart(display) ? "" : null,
     "data-transcript-prompt-font": display.promptFont === null ? null : display.promptFont,
     "data-transcript-prompt-size": display.promptFontSize === null ? null : "",
   };
