@@ -76,6 +76,7 @@ mod server;
 mod settings;
 mod share;
 mod sidebar;
+mod sidebar_card_sim;
 mod sidebar_priority;
 mod sidebar_section;
 mod stash;
@@ -173,6 +174,7 @@ pub static GROUPS: &[&[Action]] = &[
     bookmark::ACTIONS,
     sidebar_section::ACTIONS,
     sidebar_priority::ACTIONS,
+    sidebar_card_sim::ACTIONS,
     joined_machine::ACTIONS,
     app_store::ACTIONS,
     automations::ACTIONS,
