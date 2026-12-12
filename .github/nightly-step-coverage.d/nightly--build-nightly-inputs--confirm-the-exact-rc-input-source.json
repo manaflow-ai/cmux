@@ -1,7 +1,0 @@
-{
-  "workflow": "nightly.yml",
-  "job": "build-nightly-inputs",
-  "step": "Confirm the exact RC input source",
-  "plumbing": true,
-  "note": "Only suppresses the source transport after verifying the checked-out HEAD against the resolved build commit"
-}
