@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextControl
+import CmuxNextDebugSettings
 import CmuxNextSettings
 
 // DEBUG and bench builds: `debug.tunables` (the Debug Settings window and tunable store, DebugTunables) and
@@ -21,6 +22,16 @@ extension AppControl {
             // The host pressure popover for captures (its level is the `hostPressure.force` tunable).
             .mainActor("debug.host_pressure") { call in
                 .value(HostPressureIndicatorView.debug(call.params))
+            },
+        ])
+        #endif
+        #if DEBUG
+        // `debug.dev_knobs {preset?, set?: {key: value}, hud?, reload?}` (DEV builds only): drives the dev knobs as the
+        // page does, then answers their state (`DevKnobsService.controlJSON`).
+        service?.router.register([
+            .mainActor("debug.dev_knobs") { [weak services] call in
+                guard let services else { return .value(.null) }
+                return .value(DevKnobsControl.handle(call.params, knobs: services.debugSettings.devKnobs))
             },
         ])
         #endif

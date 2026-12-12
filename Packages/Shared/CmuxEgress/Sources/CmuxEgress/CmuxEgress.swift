@@ -154,13 +154,34 @@ public struct CmuxEgress {
         delegateQueue: OperationQueue? = nil
     ) -> URLSession {
         let copy = (configuration.copy() as? URLSessionConfiguration) ?? configuration
-        copy.protocolClasses = [gateClass(site: site)] + (copy.protocolClasses ?? [])
+        var classes: [AnyClass] = [gateClass(site: site)]
+        #if DEBUG && canImport(ObjectiveC)
+        if let name = state.withLock({ $0.debugProtocolClassName }), let shaper = NSClassFromString(name) { classes.append(shaper) }
+        #endif
+        copy.protocolClasses = classes + (copy.protocolClasses ?? [])
         return URLSession(
             configuration: copy,
             delegate: delegate,
             delegateQueue: delegateQueue
         )
     }
+
+    #if DEBUG && canImport(ObjectiveC)
+    /// A Debug compile only (the app's DEV build): a URLProtocol class every session made after this call runs
+    /// after the gate, so a request the gate refuses never reaches it, and the object its instances read their
+    /// shape from (URLSession makes them, with no way to hand them one). The app's dev knobs (Debug Settings >
+    /// Dev Knobs) shape its own requests this way: offline, added latency, dropped requests. NIGHTLY and Release
+    /// have neither. Kept in the gate's one state, so the process holds no second copy of it.
+    public static func setDebugShaper(_ shaper: (any Sendable)?, protocolClassName: String?) {
+        state.withLock {
+            $0.debugShaper = shaper
+            $0.debugProtocolClassName = protocolClassName
+        }
+    }
+
+    /// What ``setDebugShaper(_:protocolClassName:)`` set; nil without one.
+    public static var debugShaper: (any Sendable)? { state.withLock { $0.debugShaper } }
+    #endif
 
     /// A gated stand-in for `URLSession.shared`: the default configuration, so the shared cookie and cache storage,
     /// one session per site.
@@ -299,6 +320,10 @@ public struct CmuxEgress {
         var named: Set<String> = CmuxEgress.namedByEnvironment(ProcessInfo.processInfo.environment)
         var seen: Set<String> = []
         var shared: [String: URLSession] = [:]
+        #if DEBUG && canImport(ObjectiveC)
+        var debugShaper: (any Sendable)?
+        var debugProtocolClassName: String?
+        #endif
     }
 
     private static let state = OSAllocatedUnfairLock(initialState: Values())

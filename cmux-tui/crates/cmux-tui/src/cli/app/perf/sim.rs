@@ -442,8 +442,10 @@ struct Sim<'a> {
     churn_terminals: usize,
 }
 
+/// A signal, or its parent gone: the Dev Knobs start it from the app for a day
+/// (`--seconds 86400`), and an app that crashed must not leave it churning.
 fn interrupted() -> bool {
-    crate::shutdown_requested()
+    crate::shutdown_requested() || crate::cli::dev::parent_gone()
 }
 
 impl Sim<'_> {
@@ -789,6 +791,8 @@ pub(super) fn panes(topology: &Value, workspace: &str) -> Vec<(String, Vec<(Stri
 }
 
 pub(super) fn run(global: &GlobalArgs, args: &SimArgs) -> i32 {
+    // Names the parent that `interrupted` watches.
+    let _ = crate::cli::dev::parent_gone();
     std::thread::scope(|scope| run_in(scope, global, args))
 }
 

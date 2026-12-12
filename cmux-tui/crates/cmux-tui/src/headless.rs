@@ -74,6 +74,15 @@ where
     // running (dev_orphan_exit.rs).
     #[cfg(unix)]
     let orphan_exit = dev_orphan_exit::start_for_owner(mux);
+    // DEV builds only: the Dev Knobs' injected daemon faults (`dev.faults`,
+    // cmux-tui-core server/dev_faults.rs) take effect. Another build answers
+    // `dev.faults.set` with a refusal.
+    #[cfg(unix)]
+    if dev_orphan_exit::is_dev_build(
+        std::env::current_exe().ok().and_then(|exe| dev_orphan_exit::bundle_id_of(&exe)).as_deref(),
+    ) {
+        cmux_tui_core::dev_faults_gate::allow();
+    }
     // Other sessions' terminal hosts that no live daemon owns end after a
     // grace, off the restore (cmux-tui-core mux/unowned_hosts.rs).
     let unowned_hosts = mux.start_unowned_host_reaper();

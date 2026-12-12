@@ -2035,7 +2035,6 @@ fn write_atomic_synced(path: &Path, bytes: &[u8]) -> Result<()> {
         #[cfg(test)]
         startup_seams::sync(tmp);
         // The fault harness's slow disk (`cmux-fault` `disk.rs`) slows these syncs too.
-        #[cfg(debug_assertions)]
         crate::store::disk_fault::sync();
         file.sync_all().with_context(|| format!("sync {}", tmp.display()))
     })?;

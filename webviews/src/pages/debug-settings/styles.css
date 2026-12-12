@@ -459,6 +459,259 @@
   flex: 0 0 auto;
 }
 
+/* Dev knobs (DEV builds): the preset bar above every selection, the knob rows' wired badge and
+   problems, the helper processes and the floating HUD. */
+/* A fieldset for its grouping, without a fieldset's frame. */
+.ds-presets {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.ds-presets[data-vertical="true"] {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.ds-presets-label {
+  margin-inline-end: 4px;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: var(--page-text-3);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+
+.ds-preset {
+  padding: 2px 10px;
+  border: 1px solid var(--page-separator);
+  border-radius: var(--ds-radius-control);
+  background: transparent;
+  color: var(--page-text-2);
+  font: inherit;
+  font-size: var(--text-caption);
+  letter-spacing: var(--text-caption--letter-spacing);
+  white-space: nowrap;
+  text-align: center;
+  cursor: default;
+}
+
+.ds-preset:hover {
+  background: var(--page-hover);
+}
+
+.ds-preset[aria-pressed="true"],
+.ds-preset-custom {
+  background: var(--page-selection);
+  border-color: var(--page-text-3);
+  color: var(--page-text);
+}
+
+.ds-badge {
+  padding: 0 5px;
+  border: 1px solid var(--page-separator);
+  border-radius: var(--ds-radius-md);
+  font-size: var(--text-caption);
+  font-weight: 400;
+  color: var(--page-text-3);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+
+.ds-badge[data-wired="partial"] {
+  color: var(--page-text-2);
+  border-style: dashed;
+}
+
+.ds-badge[data-wired="stub"] {
+  color: var(--cmux-app-danger, light-dark(rgba(196, 43, 28, 1), rgba(255, 105, 97, 1)));
+  border-style: dashed;
+}
+
+.ds-row-problem {
+  padding-inline-start: var(--ds-space-fixed-3);
+  font-size: var(--text-caption);
+  color: var(--cmux-app-danger, light-dark(rgba(196, 43, 28, 1), rgba(255, 105, 97, 1)));
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+
+.ds-knobs-summary {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-bottom: var(--ds-space-fixed-3);
+}
+
+.ds-knobs-summary .ds-row-key {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-inline-start: 0;
+  overflow-wrap: anywhere;
+}
+
+.ds-knobs-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: var(--ds-space-fixed-3);
+}
+
+.ds-knobs-messages .ds-row-problem {
+  padding-inline-start: 0;
+}
+
+.ds-knobs-note {
+  font-size: var(--text-caption);
+  color: var(--page-text-2);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+
+.ds-text-field {
+  width: 160px;
+  padding: 2px 6px;
+  border: 1px solid var(--page-separator);
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  user-select: text;
+}
+
+.ds-flags {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.ds-flag {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-fixed-2);
+}
+
+.ds-flag-name {
+  font-family: ui-monospace, monospace;
+  font-size: var(--text-caption);
+  color: var(--page-text-2);
+  user-select: text;
+}
+
+.ds-processes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ds-process {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ds-process-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--page-separator);
+}
+
+.ds-process[data-status="running"] .ds-process-dot {
+  background: var(--page-text);
+}
+
+.ds-process[data-status="error"] {
+  color: var(--cmux-app-danger, light-dark(rgba(196, 43, 28, 1), rgba(255, 105, 97, 1)));
+}
+
+.ds-process[data-status="error"] .ds-process-dot {
+  background: currentColor;
+}
+
+.ds-process[data-status="error"] .ds-process-state {
+  color: inherit;
+}
+
+.ds-process-title {
+  flex: 0 0 auto;
+}
+
+.ds-process-state {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--page-text-2);
+  letter-spacing: var(--text-caption--letter-spacing);
+}
+
+.ds-processes[data-compact="true"] .ds-process-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--text-caption);
+}
+
+/* The HUD: the page in a small always-on-top panel, one column, no sidebar. */
+.ds-hud {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-fixed-3);
+  height: 100vh;
+  box-sizing: border-box;
+  overflow-y: auto;
+  padding: var(--ds-space-fixed-3);
+  font-size: var(--text-body);
+  color: var(--page-text);
+  letter-spacing: var(--text-body--letter-spacing);
+}
+
+.ds-hud-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ds-hud-title {
+  flex: 1 1 auto;
+  font-weight: 600;
+}
+
+.ds-hud .ds-preset {
+  padding-block: 4px;
+  font-size: var(--text-body);
+}
+
+.ds-hud-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ds-hud-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ds-hud-toggle-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 /* A narrow pane (cx-bbe2): the label and help take the row's width, the control and its default
    sit below them, and the reset stays at the row's end. */
 @media (max-width: 760px) {

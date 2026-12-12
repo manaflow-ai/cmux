@@ -1,35 +1,36 @@
 import AppKit
 import CmuxNextCompat
-import CmuxNextControl
-import CmuxNextDesign
+public import CmuxNextControl
+public import CmuxNextDesign
 import CmuxNextPages
-import CmuxNextSettings
+public import CmuxNextSettings
 
 /// Debug Settings > Hangs: the toggle for the main-thread watchdog's hang files
 /// (``HangEpisodeRecorder``) and the list of recent ones on the Debug Settings page. English
 /// developer text, as every Debug Settings section (plans/cmux-next/debug-settings.md).
-enum HangFileTunables {
-    nonisolated static let section = TunableSection(id: "hangs", title: "Hangs", symbol: "exclamationmark.triangle", order: 100)
+public struct HangFileTunables {
+    public init() {}
+    public nonisolated static let section = TunableSection(id: "hangs", title: "Hangs", symbol: "exclamationmark.triangle", order: 100)
 
     /// On (the default): a main thread blocked for 2 s writes its stack to
     /// `~/Library/Logs/<bundle id>/hangs`, one file per hang. Release and RC never activate the
     /// tunable store, so they keep it on too.
-    nonisolated static let enabled = Tunable<Bool>.toggle(
+    public nonisolated static let enabled = Tunable<Bool>.toggle(
         "diagnostics.hangFiles", section, "Write a file for each main-thread hang",
         help: "When the main thread is blocked for 2 seconds, the watchdog writes its stack to ~/Library/Logs/<bundle id>/hangs (the newest 20 files are kept) and finishes the file with the duration once the app answers again. The list below shows them.",
         default: true, code: "HangFileTunables.enabled")
 
-    static var all: [TunableDescriptor] { [enabled.descriptor] }
+    public static var all: [TunableDescriptor] { [enabled.descriptor] }
 
     /// The recorder the watchdog writes through, in this app's log folder.
-    static func recorder(bundleID: String?) -> HangEpisodeRecorder {
+    public static func recorder(bundleID: String?) -> HangEpisodeRecorder {
         HangEpisodeRecorder(directory: HangEpisodeRecorder.defaultDirectory(bundleID: bundleID),
                             isEnabled: { enabled.value })
     }
 
     /// The page's `hangs` object: the card's text and the recent hangs, newest first. A lock
     /// and at most 20 entries; no file is read.
-    static func pageJSON(_ recorder: HangEpisodeRecorder?) -> JSONValue {
+    public static func pageJSON(_ recorder: HangEpisodeRecorder?) -> JSONValue {
         let items: [JSONValue] = (recorder?.entries ?? []).map { entry in
             let seconds = String(format: "%.1f s", entry.duration / .seconds(1))
             return [
@@ -50,7 +51,7 @@ enum HangFileTunables {
 
     /// `cmux.debug.tunables.hangs.reveal {path?}`: the file (one of the listed ones), else the folder.
     @MainActor
-    static func reveal(_ recorder: HangEpisodeRecorder?, path: String?) throws {
+    public static func reveal(_ recorder: HangEpisodeRecorder?, path: String?) throws {
         guard let recorder else { throw PageError.invalidParams("hang files are off in this build") }
         guard let path else { return NSWorkspace.shared.revealInBackground([recorder.directory]) }
         // A listed file that is still a regular file in the hang folder (one lstat; never a symlink's target).
@@ -61,7 +62,7 @@ enum HangFileTunables {
     }
 
     /// `cmux.debug.tunables.hangs.copy {path}`: the file's text (`{text}`); the page copies it.
-    static func text(_ recorder: HangEpisodeRecorder?, path: String?) async throws -> JSONValue {
+    public static func text(_ recorder: HangEpisodeRecorder?, path: String?) async throws -> JSONValue {
         guard let recorder, let path, let entry = recorder.entries.first(where: { $0.url.path == path }) else {
             throw PageError.invalidParams("not a listed hang file")
         }

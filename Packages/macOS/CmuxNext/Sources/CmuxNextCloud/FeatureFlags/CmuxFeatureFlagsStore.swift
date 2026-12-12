@@ -32,7 +32,27 @@ public final class CmuxFeatureFlagsStore {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let cacheKey: String
     @ObservationIgnored let installID: String
-    @ObservationIgnored let localOverrides: [String: CmuxEvaluatedFlag.Value]
+    /// `CMUX_FEATURE_FLAGS`, read at init.
+    @ObservationIgnored let environmentOverrides: [String: CmuxEvaluatedFlag.Value]
+    #if DEBUG
+    /// A Debug compile only: Debug Settings > Dev Knobs' Flag Overrides (`flags.overrides`), above
+    /// `CMUX_FEATURE_FLAGS`. A change tells the update hooks, as a fresh remote snapshot does.
+    public var devOverrides: [String: Bool] = [:] {
+        didSet {
+            guard devOverrides != oldValue else { return }
+            for hook in onUpdateHooks.values { hook() }
+        }
+    }
+
+    /// The overrides every read honors: `CMUX_FEATURE_FLAGS`, then the dev knobs' on top.
+    var localOverrides: [String: CmuxEvaluatedFlag.Value] {
+        guard !devOverrides.isEmpty else { return environmentOverrides }
+        return environmentOverrides.merging(devOverrides.mapValues { .bool($0) }) { _, dev in dev }
+    }
+    #else
+    /// The overrides every read honors: `CMUX_FEATURE_FLAGS`.
+    var localOverrides: [String: CmuxEvaluatedFlag.Value] { environmentOverrides }
+    #endif
     @ObservationIgnored let transport: CmuxFeatureFlagsTransport
     @ObservationIgnored private var reportedExposures: Set<String> = []
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
@@ -63,7 +83,7 @@ public final class CmuxFeatureFlagsStore {
         self.defaults = defaults
         self.cacheKey = Self.cacheDefaultsKeyPrefix + channel
         self.transport = transport
-        self.localOverrides = Self.parseOverrides(environment[Self.envOverrideKey])
+        self.environmentOverrides = Self.parseOverrides(environment[Self.envOverrideKey])
 
         if let existing = defaults.string(forKey: Self.installIDDefaultsKey), !existing.isEmpty {
             self.installID = existing

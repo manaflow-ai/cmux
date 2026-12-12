@@ -3,6 +3,12 @@
 public struct BuiltInButtonActions {
     public init() {}
     public struct Entry: Sendable, Hashable {
+        public init(configID: String, actionID: String, symbol: String) {
+            self.configID = configID
+            self.actionID = actionID
+            self.symbol = symbol
+        }
+
         /// Canonical config ID, used as the button id.
         public var configID: String
         /// Catalog action the button runs.
@@ -27,6 +33,7 @@ public struct BuiltInButtonActions {
             Entry(configID: "cmux.newAgentChat", actionID: "palette.newAgentChat", symbol: "message"),
             Entry(configID: "cmux.newCloudWorkspace", actionID: "newCloudWorkspace", symbol: "cloud.fill"),
             Entry(configID: "cmux.newCloudMachine", actionID: "newCloudMachine", symbol: "cloud"),
+            Entry(configID: "cmux.newSimulator", actionID: "palette.newSimulatorPane", symbol: "iphone"),
             Entry(configID: "cmux.mobileconnect", actionID: "palette.mobileConnect", symbol: "iphone"),
         ]
         return Dictionary(uniqueKeysWithValues: list.map { ($0.configID, $0) })
@@ -43,6 +50,7 @@ public struct BuiltInButtonActions {
             "cmux.newAgentChat": ["cmux.newAgentChat", "cmux.agentChat", "newAgentChat", "new-agent-chat", "agentChat"],
             "cmux.newCloudWorkspace": ["cmux.newCloudWorkspace", "newCloudWorkspace"],
             "cmux.newCloudMachine": ["cmux.newCloudMachine", "newCloudMachine"],
+            "cmux.newSimulator": ["cmux.newSimulator", "newSimulator", "new-simulator", "simulator"],
             "cmux.mobileconnect": ["cmux.mobileconnect", "cmux.mobileConnect", "mobileConnect", "mobileconnect",
                                    "cmux.connectPhone", "connectPhone"],
         ]
@@ -56,6 +64,5 @@ public struct BuiltInButtonActions {
     /// Old built-ins cmux-next has no action for yet (reported, not shown).
     nonisolated static let unsupported: Set<String> = [
         "cmux.cloudvm", "cmux.cloudVM", "cloudVM", "cloudvm", "cmux.newCloudVM", "cmux.startCloudVM",
-        "cmux.newSimulator", "newSimulator", "new-simulator", "simulator",
     ]
 }
