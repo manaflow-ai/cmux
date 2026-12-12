@@ -213,6 +213,63 @@ class RowKeyVersionTracker {
   }
 }
 
+/// Tracks the first row index whose trailing gap may have changed and a monotonic token for
+/// `useChatVirtualizer` in O(changed suffix) via `keptPrefix`, keeping streamed tokens O(1).
+class RowGapScanTracker {
+  private sessionId: string | undefined;
+  private prevRows: readonly AcpmuxRow[] = [];
+  private prevWidth = 0;
+  private prevLook: unknown = undefined;
+  private prevScale: unknown = undefined;
+  private prevRough = false;
+  private version = 0;
+
+  scanOf(
+    sessionId: string | undefined,
+    rows: readonly AcpmuxRow[],
+    heights: Float64Array,
+    width: number,
+    look: unknown,
+    scale: unknown,
+    rough: boolean | undefined,
+  ): { token: number; start: number } {
+    const prev = this.prevRows;
+    const nextRough = Boolean(rough);
+    let start: number;
+    if (
+      this.sessionId !== sessionId ||
+      this.prevWidth !== width ||
+      this.prevLook !== look ||
+      this.prevScale !== scale ||
+      this.prevRough !== nextRough
+    ) {
+      start = 0;
+      this.version += 1;
+    } else if (prev === rows) {
+      start = rows.length;
+    } else {
+      const firstDiff = keptPrefix(prev, rows);
+      if (firstDiff === rows.length && prev.length === rows.length) {
+        start = rows.length;
+      } else {
+        // A change at `firstDiff` can change the trailing gap of the previous drawn row
+        // (skipping any zero-height overlay dividers such as DATE or recap-less SINCE_DIVIDER).
+        let back = Math.min(firstDiff, rows.length) - 1;
+        while (back > 0 && heights[back] === 0) back -= 1;
+        start = Math.max(0, back);
+        this.version += 1;
+      }
+    }
+    this.sessionId = sessionId;
+    this.prevRows = rows;
+    this.prevWidth = width;
+    this.prevLook = look;
+    this.prevScale = scale;
+    this.prevRough = nextRough;
+    return { token: this.version, start };
+  }
+}
+
 type ItemSizeChange = { index: number; size: number };
 
 /// Finds changed stable-key rows whose estimated size can leave an offscreen itemSizeCache entry
@@ -854,11 +911,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const placedLayoutRef = useRef<PlacedLayout>(EMPTY_PLACED_LAYOUT);
 
-  // The gap under each measured row, by its key (`getRowKey`: chat and row id), as its cached size holds it (`measureRowElement`):
-  // TanStack Virtual keeps the row's box plus that gap as one size, so a gap that changes while the
-  // box keeps its height is re-measured (the re-gap effect below).
-  const [measuredGaps] = useState(() => new Map<string, number>());
-
   const measureRowElement = useCallback(
     (element: Element) => {
       const rawIndex = element.getAttribute("data-index");
@@ -883,21 +935,19 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       if (body === undefined) {
         body = index >= 0 && index < estimate.heights.length ? estimate.heights[index]! : 56;
       }
-      const gapBelow = index >= 0 && index + 1 < estimateGaps.length ? estimateGaps[index + 1]! : 0;
-      const measuredId = element.getAttribute("data-row-id");
-      if (measuredId !== null) measuredGaps.set(`${sessionId ?? ""}:${measuredId}`, gapBelow);
-      return body + gapBelow;
+      return body;
     },
-    [estimate.heights, estimateGaps, measuredGaps, sessionId],
+    [estimate.heights],
   );
 
   const estimateRowSize = useCallback(
-    (index: number) => {
-      const body = index >= 0 && index < estimate.heights.length ? estimate.heights[index]! : 56;
-      const gapBelow = index >= 0 && index + 1 < estimateGaps.length ? estimateGaps[index + 1]! : 0;
-      return body + gapBelow;
-    },
-    [estimate.heights, estimateGaps],
+    (index: number) => (index >= 0 && index < estimate.heights.length ? estimate.heights[index]! : 56),
+    [estimate.heights],
+  );
+
+  const getRowGap = useCallback(
+    (index: number) => (index >= 0 && index + 1 < estimateGaps.length ? estimateGaps[index + 1]! : 0),
+    [estimateGaps],
   );
 
   const getRowKey = useCallback((index: number) => `${sessionId ?? ""}:${rows[index]?.id ?? index}`, [sessionId, rows]);
@@ -926,6 +976,16 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const [rowKeyTracker] = useState(() => new RowKeyVersionTracker());
   const itemKeyVersion = rowKeyTracker.versionOf(sessionId, rows);
+  const [rowGapTracker] = useState(() => new RowGapScanTracker());
+  const gapScan = rowGapTracker.scanOf(
+    sessionId,
+    rows,
+    estimate.heights,
+    rowWidth,
+    chatLook,
+    chatScale,
+    estimate.rough,
+  );
   const [rowSizeTracker] = useState(() => new RowSizeChangeTracker());
   const itemSizeChanges = rowSizeTracker.changesOf(sessionId, rows, estimate.heights, estimateGaps, estimate.rough);
 
@@ -937,6 +997,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     estimateSize: estimateRowSize,
     getItemKey: getRowKey,
     itemKeyVersion,
+    getItemGap: getRowGap,
+    itemGapToken: gapScan.token,
+    itemGapScanStart: gapScan.start,
     measureElement: measureRowElement,
     followOnAppend: following && sendTopRoom === 0 && !pendingScroll && !canLoadNewer ? "auto" : false,
     // Setting `-1` when not following disables TanStack Virtual's `wasAtEnd` resize adjustment so
@@ -1201,32 +1264,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     if (!el || el.clientHeight <= 0 || draggingThumbRef.current || userScrollIntent(el).isScrollbarDragging()) return;
     restoreReadingAnchor(el);
   }, [released, pendingScroll, rows.length, placedLayout, totalSize, box.width, box.height, restoreReadingAnchor]);
-
-  // A mounted row whose gap below changed while its own box did not, so no ResizeObserver entry
-  // comes: a row appended under it, a box under it that went (a failed turn's card and footer, a
-  // recap), the row under it changing kind (the live line, a turn another agent's message opened).
-  // Its cached size still held the old gap and every row under it stood that far off, a blank band
-  // that stayed until something else resized the row (Leo, 2026-12-12: "this thing sometimes has a
-  // gap for no reason and then it goes back down... this layout shift neesd to be fixed").
-  // Re-measure it in the same commit, before paint.
-  useLayoutEffect(() => {
-    const host = thread.current;
-    if (!host) return;
-    for (const item of virtualItems) {
-      const id = rows[item.index]?.id;
-      if (id === undefined) continue;
-      const had = measuredGaps.get(`${sessionId ?? ""}:${id}`);
-      const want = item.index + 1 < estimateGaps.length ? estimateGaps[item.index + 1]! : 0;
-      if (had === undefined || had === want) continue;
-      const node = host.querySelector<HTMLElement>(`.acpmux-row[data-index="${item.index}"]`);
-      if (node && node.getAttribute("data-row-id") === id) virtualApi.remeasureElement(node);
-    }
-    // Ids of rows long gone: keep the map near the mounted window.
-    if (measuredGaps.size > Math.max(512, virtualItems.length * 8)) {
-      const mounted = new Set(virtualItems.map((item) => `${sessionId ?? ""}:${rows[item.index]?.id}`));
-      for (const key of measuredGaps.keys()) if (!mounted.has(key)) measuredGaps.delete(key);
-    }
-  }, [rows, estimateGaps, virtualItems, measuredGaps, virtualApi, sessionId]);
 
   const currentAnchor = useCallback((): ScrollAnchor | null => {
     const el = scroller.current;
