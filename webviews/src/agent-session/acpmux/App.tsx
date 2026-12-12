@@ -2863,10 +2863,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const manager = drivingUntil !== undefined && drivingExpired !== drivingUntil ? chatManager : undefined;
   // The Chief whose prompts this chat draws "Sent from" (conversation/sentFrom.ts).
   const chatChief = useMemo(() => chiefOf(shownSessionId, snapshot.sessions), [shownSessionId, snapshot.sessions]);
-  const freshAgents = useMemo(
-    () => [...subagentsIn(snapshot.rows, snapshot.subagentViews).values()],
+  const freshAgentMap = useMemo(
+    () => subagentsIn(snapshot.rows, snapshot.subagentViews),
     [snapshot.rows, snapshot.subagentViews],
   );
+  const freshAgents = useMemo(() => [...freshAgentMap.values()], [freshAgentMap]);
   /// A subagent's pane tab name (subagentPanes.ts subagentTabTitle): its own, else its task, else "Subagent".
   const subagentTitle = (id: string) =>
     subagentTabTitle(
@@ -13275,6 +13276,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     backgroundPanel,
     backgroundList,
     backgroundListing: listedSubagents.loading,
+    backgroundAgents: freshAgentMap,
     clientEpoch,
     backgroundFocus,
     stopSubagent,
