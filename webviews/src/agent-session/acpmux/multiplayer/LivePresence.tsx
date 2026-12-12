@@ -3,19 +3,9 @@
 // listener rebuilds the whole pane). The direct client sets it (direct.ts `presence`) with the chat
 // it is for, and it draws only over that chat: during a switch the next chat attaches before the
 // pane shows it. A snapshot's own `presence` (a gallery fixture) draws while no client has set one.
-import { useSyncExternalStore, memo } from "react";
+import { memo } from "react";
 import { PresenceStack, TypingLine } from "./Faces";
-import type { ChatPresence } from "./participants";
-import { shownPresence } from "./livePresenceModel";
-type Props = { sessionId?: string; fallback?: ChatPresence };
-
-const useShown = ({ sessionId, fallback }: Props) => {
-  const shown = useSyncExternalStore(shownPresence.subscribe, shownPresence.get, shownPresence.get);
-  if (!shown) return fallback;
-  return shown.sessionId === sessionId ? shown.presence : undefined;
-};
-
-export const useHasLivePresence = (props: Props): boolean => Boolean(useShown(props)?.viewing?.length);
+import { useShown, type Props } from "./useLivePresence";
 
 /// Who else has the chat open, in the header.
 function LivePresenceStackView(props: Props) {
