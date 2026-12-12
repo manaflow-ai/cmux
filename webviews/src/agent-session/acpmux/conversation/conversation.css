@@ -1383,8 +1383,11 @@ img.cv-user__image {
   white-space: pre;
   content: attr(data-age-widest);
 }
-/* At the end of another agent's message line its age comes straight before Copy. */
-.cv-received-actions .cv-user__time {
+/* At the end of another agent's message line its age comes straight before Copy. With nothing after
+   it (most received lines: `more` is only a waiting steer's actions) it keeps no room for one, so the
+   age ends on the line's right edge as a sent line's status does (Leo, 2026-12-01: "why is there this
+   extra space on the right of things?"). */
+.cv-received-actions .cv-user__time:not(:last-child) {
   padding-inline-end: calc(var(--ds-space-3) - var(--cv-action-inset));
 }
 .cv-user__dot {
@@ -5600,7 +5603,10 @@ button.cv-video-frames__frame:focus-visible {
   min-height: 0;
   color: var(--cv-text);
   /* The hover plate keeps its inset while the sender's mark stays in the shared icon column. */
-  margin-inline-start: calc(-1 * var(--ds-space-1));
+  /* Both ends overhang by the padding, so the words start and end on the column's edges, as a sent
+     line's do: with only the start pulled out, the end (the hover row's age) stopped 4px short. */
+  width: calc(100% + 2 * var(--ds-space-1));
+  margin-inline: calc(-1 * var(--ds-space-1));
   padding-inline: var(--ds-space-1);
   border-radius: 6px;
   white-space: nowrap;
