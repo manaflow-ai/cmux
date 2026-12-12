@@ -50,18 +50,35 @@ while [ $# -gt 0 ]; do
   esac
 done
 if [ "$mode" = shoot ] && [ -z "$scenes" ] && [ "$gallery" = 0 ]; then
-  echo "ui-shell-shoot: give --scene NAME[,NAME] (or --list, --build-all)" >&2
+  echo "ui-shell-shoot: give --scene NAME[,NAME] (or --list-products, --list, --build-all)" >&2
   exit 64
 fi
 
 # The checked-out package is the source of truth, including when the CI script is an overlay.
 list_products() {
-  python3 "$scene_check" --json | python3 -c '
-import json, sys
-for product in json.load(sys.stdin):
-    if product != "cmux-ui-gallery":
+  python3 - "$package/Package.swift" <<'PY'
+import re
+import sys
+
+manifest = open(sys.argv[1], encoding="utf-8").read()
+products = re.findall(
+    r'\.executable\s*\(\s*name\s*:\s*"([^"]+)"\s*,\s*targets\s*:\s*\[\s*"([^"]+)"',
+    manifest,
+)
+targets = {
+    name: body
+    for name, body in re.findall(
+        r'\.executableTarget\s*\(\s*name\s*:\s*"([^"]+)"(.*?)\bpath\s*:\s*"[^"]+"',
+        manifest,
+        re.DOTALL,
+    )
+}
+for product, target in products:
+    if product == "cmux-ui-layer-watch":
+        continue
+    if target == "UiGallery" or '"UiShellShootKit"' in targets.get(target, ""):
         print(product)
-'
+PY
 }
 if [ "$mode" = products ]; then
   list_products
@@ -99,9 +116,6 @@ else
     if [ -n "$product" ]; then HOST_PRODUCTS+=("$product"); fi
   done < <(printf '%s\n' "$product_names")
   products=("${HOST_PRODUCTS[@]}")
-  # --build-all is the hosts' only compile before a merge: the gallery (every host's scenes in one app, not a host)
-  # builds too, else a break in Sources/UiGallery reached feat-cmux-next unbuilt (cmux#77487, 2026-12-10).
-  if [ "$mode" = build ]; then products+=(cmux-ui-gallery); fi
 fi
 
 # swift build's compiler errors and its last lines: `tail -n 5` alone kept only "Failed frontend command" and hid the
