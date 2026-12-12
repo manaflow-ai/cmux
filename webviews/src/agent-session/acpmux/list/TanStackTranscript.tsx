@@ -1404,6 +1404,19 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
     const el = scroller.current;
     if (!el) return;
+
+    const alreadyPositioned = positionedSessionRef.current === sessionId;
+    const applied = appliedOpenAtRef.current;
+    const needsOpenAt =
+      Boolean(openAt) &&
+      !readerActedRef.current &&
+      (!applied ||
+        applied.sessionId !== sessionId ||
+        applied.rowId !== openAt?.rowId ||
+        applied.offset !== openAt?.offset);
+    // Once a session has its initial position, ordinary row/layout updates do not need to
+    // measure the scroller. Keep the late-anchor path below for an openAt that changed.
+    if (alreadyPositioned && !needsOpenAt) return;
     if (el.clientHeight <= 0 && el.ownerDocument.visibilityState === "hidden") return;
 
     const viewH = el.clientHeight > 0 ? el.clientHeight : box.height;
@@ -1457,16 +1470,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       return true;
     };
 
-    if (positionedSessionRef.current === sessionId) {
-      const applied = appliedOpenAtRef.current;
-      if (
-        openAt &&
-        !readerActedRef.current &&
-        (!applied ||
-          applied.sessionId !== sessionId ||
-          applied.rowId !== openAt.rowId ||
-          applied.offset !== openAt.offset)
-      ) {
+    if (alreadyPositioned) {
+      if (needsOpenAt && openAt) {
         if (applyOpenAt(openAt)) {
           scheduleVisibleReport();
           checkOlder(false, false);
