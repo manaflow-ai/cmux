@@ -306,7 +306,12 @@ class DedicatedBuilder(unittest.TestCase):
         # Swift packages from R2 (280-320 s) and compiled cold. No builder label is needed any more.
         nightly_only = 'cmux7s-mac-mini-glaeda-nightly-only-3'
         self.assertTrue(state.nightly_only(nightly_only))
+        self.assertTrue(state.nightly_only('ultra2-glaeda-nightly-only-xl-1'))
+        self.assertTrue(state.nightly_only('ultra1-glaeda-nightly-only-xl-3'))
+        self.assertTrue(state.keeps_state('ultra2-glaeda-nightly-only-xl-1'))
+        self.assertTrue(state.dedicated('ultra2-glaeda-nightly-only-xl-1'))
         self.assertFalse(state.nightly_only('cmux15-glaeda-nightly-only-'))
+        self.assertFalse(state.nightly_only('ultra2-glaeda-nightly-only-xl-'))
         self.assertTrue(state.keeps_state(nightly_only))
         self.assertTrue(state.dedicated(nightly_only))
         self.assertFalse(state.dedicated('blacksmith-6vcpu-macos-26-x'))
@@ -341,6 +346,23 @@ class DedicatedBuilder(unittest.TestCase):
         self.assertIn('CMUX_NIGHTLY_HOST_BUILD_ROOT=1', github_env.read_text())
         self.assertIn('CMUX_NEXT_NOTICES_CACHE=', github_env.read_text())
 
+    def test_prepare_offers_the_host_build_root_to_rc_xl_builder_slot(self):
+        """RC builds routed to glaeda-nightly-only-xl-builder (ultra2-glaeda-nightly-only-xl-K)
+        get warm kept state and the RC host build root instead of compiling cold."""
+        github_env = self.root / 'env-rc'
+        github_env.write_text('')
+        self.outputs.write_text('')
+        environ = git_fixture_env.fixture_env({'RUNNER_NAME': 'ultra2-glaeda-nightly-only-xl-3', 'GITHUB_ENV': str(github_env),
+                   'GITHUB_WORKSPACE': str(self.workspace), 'HOME': str(self.home)})
+        with mock.patch.dict(os.environ, environ), mock.patch.object(state, 'toolchain_identity',
+                                                                   return_value='Xcode 27.2'):
+            self.assertEqual(state.main(['nightly_build_state.py', 'prepare', 'rc']), 0)
+        self.assertIn('mode=clean', self.outputs.read_text())
+        self.assertIn('CMUX_NIGHTLY_HOST_BUILD_ROOT=1', github_env.read_text())
+        self.assertIn('CMUX_NEXT_NOTICES_CACHE=', github_env.read_text())
+        self.assertTrue((self.workspace / 'build-universal').is_symlink())
+        self.assertIn('rc-ultra2-glaeda-nightly-only-xl-3', str((self.workspace / 'build-universal').resolve()))
+
     def test_kept_package_state_is_not_sanitized_away(self):
         """The warm builder skips the R2 package restore, so its kept workspace-state.json names this
         workspace; deleting it made xcodebuild re-fetch every package (up to 222 s, run 41439348303)."""
@@ -368,6 +390,7 @@ class FlaggedBuilder(DedicatedBuilder):
     # By runner name only; the flag keeps state on any name and never offers the host build root (below).
     test_only_the_dedicated_builder_keeps_derived_data = None
     test_prepare_offers_the_host_build_root_to_a_plain_nightly_only_slot = None
+    test_prepare_offers_the_host_build_root_to_rc_xl_builder_slot = None
 
     def test_its_fallback_tree_never_prints_a_release_build_line(self):
         """Run 48480828372 printed "NEXT Release build: clean DerivedData (no earlier build on this builder)" for this

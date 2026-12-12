@@ -790,6 +790,49 @@ class HandoffContract(unittest.TestCase):
                 self.assertEqual(pb.check_handoff(copy, RUN, self.SOURCE, manifest["sha256"])["sha256"],
                                  manifest["sha256"])
 
+    def test_stage_direct_archive_logs_skip_and_miss_reasons(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _, manifest = self.packed(root)
+            env = {
+                "GITHUB_REPOSITORY": "manaflow-ai/cmux",
+                "GITHUB_RUN_ATTEMPT": "1",
+                "PREBUILT_APP_SHA256": manifest["sha256"],
+                "PREBUILT_APP_SOURCE_SHA": self.SOURCE,
+                "PREBUILT_APP_MANIFEST": base64.urlsafe_b64encode(json.dumps(manifest).encode()).decode(),
+                "NIGHTLY_PREBUILD_RELAY": "off",
+            }
+            fake_cache = types.SimpleNamespace(
+                Identity=lambda **values: types.SimpleNamespace(**values),
+                configured_existing_store=lambda: None,
+                materialize_nightly=lambda *args: False,
+            )
+            with patch.dict(os.environ, env):
+                fake_peer = types.SimpleNamespace(
+                    LAN_FETCH_HELPER=Path("/Library/Application Support/glaeda/bin/glaeda-lan-fetch"),
+                    lan_helper=lambda: None,
+                )
+                out = io.StringIO()
+                with (
+                    patch.dict(sys.modules, {"node_product_cache": fake_cache, "peer_product_source": fake_peer}),
+                    contextlib.redirect_stdout(out),
+                ):
+                    self.assertIsNone(pb.stage_direct_archive(root / "downloads", RUN))
+                self.assertIn("direct LAN handoff skipped", out.getvalue())
+                self.assertIn("glaeda-lan-fetch", out.getvalue())
+
+                fake_peer_miss = types.SimpleNamespace(
+                    lan_helper=lambda: Path("/root/glaeda-lan-fetch"),
+                    lan_fetch_exact=lambda *_args: {"hit": False, "lan_status": "miss", "lan_seconds": 0.4},
+                )
+                out = io.StringIO()
+                with (
+                    patch.dict(sys.modules, {"node_product_cache": fake_cache, "peer_product_source": fake_peer_miss}),
+                    contextlib.redirect_stdout(out),
+                ):
+                    self.assertIsNone(pb.stage_direct_archive(root / "downloads", RUN))
+                self.assertIn("direct LAN handoff miss (miss in 0.4 s)", out.getvalue())
+
     def test_receiver_does_not_seed_without_exact_producer_digest(self):
         with tempfile.TemporaryDirectory() as tmp:
             out, manifest = self.packed(Path(tmp))

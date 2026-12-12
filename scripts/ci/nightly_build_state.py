@@ -143,8 +143,8 @@ def owned(runner: str) -> bool:
 
 
 def nightly_only(runner: str) -> bool:
-    """A runner of the dedicated nightly-only M4 Pro minis (<member>-glaeda-nightly-only-K)."""
-    return re.fullmatch(r'[a-zA-Z0-9._-]+-glaeda-nightly-only-[0-9]+', runner) is not None
+    """A runner of the dedicated nightly-only Macs (<member>-glaeda-nightly-only[-xl]-K)."""
+    return re.fullmatch(r'[a-zA-Z0-9._-]+-glaeda-nightly-only-(?:xl-)?[0-9]+', runner) is not None
 
 
 def dedicated(runner: str) -> bool:

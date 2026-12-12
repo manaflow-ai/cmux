@@ -904,9 +904,14 @@ def stage_direct_archive(workdir: Path, run_id: str) -> Path | None:
             if not local:
                 helper = peer.lan_helper()
                 if helper is None:
+                    helper_path = getattr(peer, "LAN_FETCH_HELPER", None)
+                    detail = f"no trusted LAN helper at {helper_path}" if helper_path else "no trusted LAN helper on this runner"
+                    print(f"::notice title=nightly prebuild::direct LAN handoff skipped ({detail})")
                     return None
                 result = peer.lan_fetch_exact(identity, destination, helper)
                 if not result.get("hit"):
+                    print(f"::notice title=nightly prebuild::direct LAN handoff miss "
+                          f"({result.get('lan_status') or 'miss'} in {result.get('lan_seconds', 0)} s)")
                     return None
             source = destination / "app-host-products.tar.gz"
             if not source.is_file():
@@ -920,7 +925,9 @@ def stage_direct_archive(workdir: Path, run_id: str) -> Path | None:
                 print(f"::notice title=nightly prebuild::direct LAN handoff hit from {result.get('lan_peer') or 'peer'} "
                       f"({result.get('bytes_transferred', 0)} bytes in {result.get('lan_seconds', 0)} s)")
             return download
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError) as error:
+        print(f"::warning title=nightly prebuild::direct LAN handoff unavailable ({type(error).__name__}: {error})",
+              file=sys.stderr)
         return None
 
 

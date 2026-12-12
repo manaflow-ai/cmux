@@ -11,7 +11,7 @@ set -euo pipefail
 # unchanged.
 identity="$(xcodebuild -version)"
 case "${RUNNER_NAME:-}" in
-  *-glaeda | *-glaeda-[0-9]*)
+  *-glaeda | *-glaeda-*)
     identity="$identity"$'\n'"owned-workspace:$GITHUB_WORKSPACE"
     if [ "${CACHE_KEY_TRACK}" = nightly-next ] || [ "${CACHE_KEY_TRACK}" = rc ]; then identity="$identity"$'\n'"track:nightly-next"; fi
     ;;
