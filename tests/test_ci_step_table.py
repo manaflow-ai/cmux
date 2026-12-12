@@ -129,7 +129,6 @@ class ControllerLandGatesTest(unittest.TestCase):
             "tests/test_ci_no_github_token_polling.py",
             "scripts/ci/nightly_golden.py",
             ".github/ci-infra.manifest",
-            ".github/ci-infra.pin",
         ):
             with self.subTest(path=path):
                 self.assertIn(step, ci_steps.controller_land_gates(table, [path]))
@@ -320,6 +319,41 @@ class EgressScanGuardsTest(unittest.TestCase):
     def test_an_unrelated_change_does_not_route_it(self) -> None:
         t = ci_steps.load()
         self.assertNotIn("egress-scan-guards", ci_steps.nightly_gate_steps(t, ["docs/handbook/x.md", "ci/README.md"]))
+
+
+class LiveRefStepsTest(unittest.TestCase):
+    """A workflow change runs the ci-stable live_ref_steps.py --check on its pull request and landing head
+    (live-ref-steps, land_gate). cmux#78083 (2026-12-11 03:15Z) added nightly.yml's nightly-handoff-gate job with a
+    checkout and no live-ref step: ci-guards.yml's preflight check is in a group a feat-cmux-next pull request skips,
+    so it merged green, and cmux-infra's main guard (the same check) went red on every main commit, holding ci-stable."""
+
+    CULPRITS = {"#78083": [".github/workflows/nightly.yml"]}
+    CHECK = "live_ref_steps.py --check .github/workflows/*.yml"
+
+    def test_each_culprit_routes_it_on_the_pull_request_and_its_landing_head(self) -> None:
+        t = ci_steps.load()
+        for pr, paths in self.CULPRITS.items():
+            with self.subTest(pr=pr):
+                self.assertIn("live-ref-steps", ci_steps.route(t, paths, pr_scope=True, tier="pr")["linux"])
+                self.assertIn("live-ref-steps", ci_steps.nightly_gate_steps(t, paths))
+
+    def test_it_runs_the_ci_guards_check_through_new_red_only(self) -> None:
+        step = ci_steps.load().steps["live-ref-steps"]
+        self.assertTrue(step.blocks)
+        self.assertIn("new_red_only.sh", step.run)
+        self.assertIn(self.CHECK, step.run)
+        # The step and ci-guards.yml's preflight run one command, so neither drifts from cmux-infra's main guard.
+        self.assertIn(self.CHECK, (ROOT / ".github/workflows/ci-guards.yml").read_text(encoding="utf-8"))
+
+    def test_checked_in_scripts_skip_the_remote_overlay_detector(self) -> None:
+        step = ci_steps.load().steps["live-ref-steps"]
+        exact_remote_anchor = r"grep -Eq '^[[:space:]]*-[[:space:]]*[*&]ci-infra-scripts[[:space:]]*$' .github/workflows/nightly.yml"
+        self.assertIn(exact_remote_anchor, step.run)
+        self.assertIn("ci-stable live-ref check is not applicable", step.run)
+
+    def test_an_unrelated_change_does_not_route_it(self) -> None:
+        t = ci_steps.load()
+        self.assertNotIn("live-ref-steps", ci_steps.route(t, ["docs/x.md"], pr_scope=True, tier="pr").get("linux", []))
 
 
 class RegistryRowGuardsTest(unittest.TestCase):
@@ -887,7 +921,7 @@ PIPELINE_NEVER_ON_A_PULL_REQUEST = ("ios", "ios-macos")
 # adds the label. Unset, the expression reads as PIPELINE_LAND_TIER.
 PIPELINE_LINUX_LAND_TIER = PIPELINE_LAND_TIER.replace(
     "contains(github.event.pull_request.labels.*.name, 'ready-to-land') ||",
-    "(contains(github.event.pull_request.labels.*.name, 'ready-to-land') && ((format('{0}', vars.CI_PR_LINUX_AT_LAND) != '1' && format('{0}', vars.CI_PR_FULL_AT_LAND) != '1') || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) ||", 1)
+    "(contains(github.event.pull_request.labels.*.name, 'ready-to-land') && ((format('{0}', vars.CI_PR_LINUX_AT_LAND) != '1' && format('{0}', vars.CI_PR_FULL_AT_LAND) != '1') || (github.event.action == 'labeled' && github.event.label.name == 'ready-to-land'))) || inputs.only != '' ||", 1)
 # CI_PR_FULL_AT_LAND=1 gives the rest of the heavy set (web-browser, ios, mac) the same one-shot rule.
 # Unset, it reads as PIPELINE_LAND_TIER.
 PIPELINE_HEAVY_LAND_TIER = PIPELINE_LAND_TIER.replace(
@@ -3867,6 +3901,14 @@ class CrateResults(unittest.TestCase):
     }
     ARGS = ["-p", "a", "-p", "b", "--lib", "--test", "ta", "--test", "tb"]
 
+    def setUp(self):
+        # ci_steps.audited runs AUDIT_PERCENT of hits anyway, rolled on the key. A crate key carries ci/steps.toml's
+        # step fields, so an unrelated edit there moves it, and one key in twenty lands in the audit and runs. The
+        # reuse tests pin no audit; test_an_audited_hit_runs_and_posts_as_an_audit patches its own on top.
+        patcher = mock.patch.object(crate_results.ci_steps, "audited", lambda key, env: False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def repo(self, changes: dict[str, str] | None = None) -> Path:
         root = Path(tempfile.mkdtemp())
         self.addCleanup(subprocess.run, ["rm", "-rf", str(root)])
@@ -3916,7 +3958,9 @@ class CrateResults(unittest.TestCase):
 
     def test_a_crate_whose_key_passed_before_does_not_run(self):
         keys = self.keys()
-        runs, state, out = self.plan(CrateStore({"crate.a": keys["a"]}))
+        # The ordinary cache-hit contract is independent of the production audit sample.
+        with mock.patch.object(crate_results.ci_steps, "audited", return_value=False):
+            runs, state, out = self.plan(CrateStore({"crate.a": keys["a"]}))
         self.assertEqual(runs, ["-p", "b", "--lib", "--test", "tb"])
         self.assertIn("a reused", out)
         store = CrateStore()
@@ -3925,7 +3969,9 @@ class CrateResults(unittest.TestCase):
 
     def test_every_crate_reused_runs_nothing(self):
         keys = self.keys()
-        runs, state, _ = self.plan(CrateStore({"crate.a": keys["a"], "crate.b": keys["b"]}))
+        # The ordinary cache-hit contract is independent of the production audit sample.
+        with mock.patch.object(crate_results.ci_steps, "audited", return_value=False):
+            runs, state, _ = self.plan(CrateStore({"crate.a": keys["a"], "crate.b": keys["b"]}))
         self.assertEqual(runs, [])
         store = CrateStore()
         crate_results.post(state, {}, store=store)
