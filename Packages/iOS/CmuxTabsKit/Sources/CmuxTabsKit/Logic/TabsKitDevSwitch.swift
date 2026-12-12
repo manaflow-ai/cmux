@@ -51,6 +51,12 @@ enum TabsKitDevSwitch {
     static let settlesPageInsets = pageInsets == "settled" || pageInsets == "placed"
     static let waitsForWindow = pageInsets == "placed"
 
+    /// `on`: a live page beside the one on screen stops following its stream change by change
+    /// (`TabsKitContentContext.isOffScreen`), and a tab's dock still keeps its wait when the tab's
+    /// title changes (`QuickSlidePreviewStore.sync`). `off` (the default, and always in a release
+    /// build): both are as they were before the switch.
+    static let hiddenPauseKey = "devswitch.tabs.hiddenPause"
+
     static let on = "on"
     static let off = "off"
 

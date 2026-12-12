@@ -61,6 +61,7 @@ extension DevSwitches {
         .debugCaretTrace,
         .chatIndicator,
         .chatRowText,
+        .tabsHiddenPause,
         .workspacesDeflate,
         .workspacesOmitEmpty,
         .workspacesSlim,
@@ -99,5 +100,6 @@ extension DevSwitches {
         .chatTailPicture,
         .chatHostedWarm,
         .chatSendSwap,
+        .terminalDeflateStream,
     ]
 }

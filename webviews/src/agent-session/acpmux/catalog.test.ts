@@ -6,6 +6,7 @@ test("runtime catalog changes are wired alongside harness invalidation", () => {
   const invalidated: unknown[] = [];
   let catalogChanges = 0;
   const queryClient = {
+    cancelQueries: () => Promise.resolve(),
     invalidateQueries: (options: unknown) => {
       invalidated.push(options);
       return Promise.resolve();

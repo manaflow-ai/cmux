@@ -4,7 +4,9 @@ import Foundation
 import os
 
 /// Reads the process: footprint, headroom before the memory limit, CPU time, thermal state, Low
-/// Power Mode, free disk space. Each reading is one system call or a property read.
+/// Power Mode, free disk space. Each reading is one system call or a property read, except free
+/// disk space: that is file-system work, read away from the main thread, and a sample carries the
+/// last reading that ended.
 ///
 /// Required-reason APIs: the monotonic clock is the one the manifest already declares for timing
 /// within the app (`SystemBootTime` 35F9.1). Free disk space is read only when `includesDiskSpace`
@@ -12,19 +14,30 @@ import os
 /// telemetry, so App Store builds leave it out (docs/OBSERVABILITY.md, "Resources").
 @MainActor
 public final class SystemResourceProbe {
-    private static let mebibyte = 1_048_576.0
+    private nonisolated static let mebibyte = 1_048_576.0
     /// Free space is read at most this often: it is the dearest reading, and it changes slowly.
     private static let diskInterval: Double = 300
 
     private let origin = ContinuousClock.now
     private let memoryWarnings: @MainActor () -> Int
     private let includesDiskSpace: Bool
+    private let readDiskFreeMB: @Sendable () -> Double?
     private var lastDiskRead: Double?
     private var diskFreeMB: Double?
+    /// The free-space reading under way or last made; `diskFreeMB` has its value once it ends.
+    private(set) var diskRead: Task<Void, Never>?
 
-    public init(memoryWarnings: @escaping @MainActor () -> Int, includesDiskSpace: Bool) {
+    public convenience init(memoryWarnings: @escaping @MainActor () -> Int, includesDiskSpace: Bool) {
+        self.init(memoryWarnings: memoryWarnings, includesDiskSpace: includesDiskSpace,
+                  readDiskFreeMB: { SystemResourceProbe.systemDiskFreeMB() })
+    }
+
+    /// - Parameter readDiskFreeMB: the free-space reading, in MiB (the system's; a test passes its own to see where it runs).
+    init(memoryWarnings: @escaping @MainActor () -> Int, includesDiskSpace: Bool,
+         readDiskFreeMB: @escaping @Sendable () -> Double?) {
         self.memoryWarnings = memoryWarnings
         self.includesDiskSpace = includesDiskSpace
+        self.readDiskFreeMB = readDiskFreeMB
     }
 
     public func sample() -> ResourceSample {
@@ -45,37 +58,27 @@ public final class SystemResourceProbe {
     private func diskFree(at uptime: Double) -> Double? {
         if let lastDiskRead, uptime - lastDiskRead < Self.diskInterval { return diskFreeMB }
         lastDiskRead = uptime
-        if Self.readsDiskAway {
-            // Read away from the main thread; this sample carries the reading before it (none the
-            // first time), the next one this.
-            Task.detached(priority: .utility) { [weak self] in
-                let read = Self.readDiskFreeMB()
-                await MainActor.run { self?.diskFreeMB = read }
+        // Read away from the main thread: it held it 37 to 57 ms each time on an iPhone 16 Plus
+        // (2026-12-11). This sample carries the reading before it (none the first time), the next
+        // one this.
+        diskRead = Task.detached(priority: .utility) { [weak self, readDiskFreeMB] in
+            let read = readDiskFreeMB()
+            await MainActor.run {
+                // A reading that ends after a later one began is dropped: the later one is the value.
+                guard let self, self.lastDiskRead == uptime else { return }
+                self.diskFreeMB = read
             }
-            return diskFreeMB
         }
-        diskFreeMB = Self.readDiskFreeMB()
         return diskFreeMB
     }
 
-    /// `devswitch.resources.diskRead` at `away` (read once a launch; a DEBUG launch forces it with
-    /// `CMUX_MOBILE_REST_FIX=disk` or `all`): the free-space reading is taken away from the main
-    /// thread. It is file-system work (the volume's capacity for important usage asks the system's
-    /// cache-delete service), and it ran on the main thread each time the app came to the front and
-    /// every five minutes after: two holds of 40 and 49 ms on an iPhone 16 Plus (2026-12-11).
-    static let readsDiskAway: Bool = {
-        #if DEBUG
-        let forced = (ProcessInfo.processInfo.environment["CMUX_MOBILE_REST_FIX"] ?? "").split(separator: ",")
-        if forced.contains("disk") || forced.contains("all") { return true }
-        #endif
-        return UserDefaults.standard.string(forKey: "devswitch.resources.diskRead") == "away"
-    }()
-
-    private nonisolated static func readDiskFreeMB() -> Double? {
+    /// The home volume's capacity for important usage, in MiB. File-system work: the system asks its
+    /// cache-delete service how much it could free.
+    nonisolated static func systemDiskFreeMB() -> Double? {
         let home = URL(fileURLWithPath: NSHomeDirectory())
         let bytes = try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
             .volumeAvailableCapacityForImportantUsage
-        return bytes.map { Double($0) / 1_048_576.0 }
+        return bytes.map { Double($0) / mebibyte }
     }
 
     private static func seconds(_ duration: Duration) -> Double {
