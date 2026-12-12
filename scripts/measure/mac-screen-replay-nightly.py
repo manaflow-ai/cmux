@@ -113,6 +113,29 @@ def tail(proc: subprocess.CompletedProcess, limit: int = 300) -> str:
     return " ".join(parts).replace("\n", " ") or "no output"
 
 
+def open_screen_tab(cli_run) -> tuple[subprocess.CompletedProcess, bool]:
+    """Open the viewer, creating a window if the private app has no focused tab yet."""
+    tab = cli_run("tab", "new-mac-screen", "--json")
+    recovered = False
+    if tab.returncode != 0:
+        try:
+            error = json.loads(tab.stderr)
+        except ValueError:
+            error = {}
+        data = error.get("data") if isinstance(error, dict) and error.get("code") == "unavailable" else None
+        if (isinstance(data, dict) and data.get("not_run") is True
+                and data.get("state") == "rejected" and data.get("action") == "macScreen.open"
+                and data.get("reason") == "Click a tab first, then try again."):
+            window = cli_run("app", "new-window", "--json")
+            if window.returncode != 0:
+                raise RuntimeError(f"app new-window exited {window.returncode} after macScreen.open was rejected: {tail(window)}")
+            tab = cli_run("tab", "new-mac-screen", "--json")
+            recovered = True
+    if tab.returncode != 0:
+        raise RuntimeError(f"tab new-mac-screen exited {tab.returncode}: {tail(tab)}")
+    return tab, recovered
+
+
 def tab_from(stdout: str) -> str | None:
     """The tab `tab new-mac-screen --json` names, if it names one.
 
@@ -266,9 +289,10 @@ def main() -> int:
                 time.sleep(1)
         if owned_pid is None:
             raise RuntimeError("NIGHTLY did not identify its exact private app path within 90 seconds")
-        tab = subprocess.run([cli, "tab", "new-mac-screen", "--json"], env=cli_env, capture_output=True, text=True, timeout=30)
-        if tab.returncode != 0:
-            raise RuntimeError(f"tab new-mac-screen exited {tab.returncode}: {tail(tab)}")
+        def cli_run(*argv):
+            return subprocess.run([cli, *argv], env=cli_env, capture_output=True, text=True, timeout=30)
+
+        tab, recovered = open_screen_tab(cli_run)
         tab_id = tab_from(tab.stdout)
         mode = args.get("window", "default")
         zoom = None
@@ -286,8 +310,6 @@ def main() -> int:
             # (screen-share-replay.sh, cmuxs, cmux13s and cmux11s Macs, 2026-11-29). Wake the display, select the
             # tab by its store id, and replay into a tab that has a window; with none, open a window of its own
             # and a fresh Screen Sharing tab in it (screen-share-replay.sh's retry, which this script lacked).
-            def cli_run(*argv):
-                return subprocess.run([cli, *argv], env=cli_env, capture_output=True, text=True, timeout=30)
             first = {k: report.get(k) for k in ("error", "frames_presented", "window_on_primary_display")}
             screens = cli_run("app", "mac-screens", "--json")
             first["tabs"] = diag(screens.stdout)
@@ -309,7 +331,7 @@ def main() -> int:
             if not (report.get("ok") is True and isinstance(report.get("decode_present_ms"), dict)):
                 retry["tabs"] = diag(cli_run("app", "mac-screens", "--json").stdout)
             report.setdefault("retry", retry)
-        report.setdefault("tab_open", {"exit": tab.returncode, "out": tail(tab)})
+        report.setdefault("tab_open", {"exit": tab.returncode, "out": tail(tab), "opened_window": recovered})
         screens = subprocess.run([cli, "app", "mac-screens", "--json"], env=cli_env, capture_output=True, text=True,
                                  timeout=30)
         report["window"] = {"mode": mode, "zoom": zoom, "frames": window_frames(screens.stdout)}
