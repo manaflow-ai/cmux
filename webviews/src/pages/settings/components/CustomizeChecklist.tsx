@@ -39,9 +39,9 @@ import { managedOf, managedText, valueOf } from "../store";
 import { t } from "../strings";
 import { copyTextResult } from "../../../agent-session/acpmux/conversation/clipboard";
 
-/** How the checklist draws (gallery `settings.customize-checklist`). `rows`, the shipped one, is a
- * dense list: switch, title, one help line. `chips` is a wrap of pill toggles (title only); `menu`
- * is a menu-like list with a check mark and no help line. */
+/** How the checklist draws (gallery `settings.customize-checklist`). `menu`, the shipped one, is a
+ * menu-like list with a check mark and no secondary help line. `rows` is the denser diagnostic view
+ * with a switch, title and help line. `chips` is a wrap of pill toggles (title only). */
 export type ChecklistLayout = "rows" | "chips" | "menu";
 
 const GROUP_TITLE: Record<ChecklistGroupId, string> = {
@@ -160,6 +160,10 @@ export function CustomizeChecklistCard() {
       onToggle={onToggle}
       onTurnAllOff={(group) => void onTurnAllOff(group)}
       refusal={refusal}
+      // Leo, 2026-12-04: settings should feel like Apple iMessage profiles, without random little
+      // texts. The menu presentation keeps each choice scannable while detail remains available in
+      // the gallery and search results.
+      layout="menu"
       standup={standup.data ?? null}
     />
   );
