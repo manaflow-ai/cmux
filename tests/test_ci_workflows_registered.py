@@ -40,6 +40,9 @@ REGISTERED = frozenset({
     "cmux-tui-testbox-warmup.yml", "cmux-tui.yml", "fast-checks.yml",
     # GitHub lists it (GET /actions/workflows/cmux-tui-linux-bench.yml: id 449461478, active, 2026-12-11), so its dispatch cannot 404.
     "cmux-tui-linux-bench.yml",
+    # cmux#81340 left it workflow_call + workflow_dispatch; GitHub lists it (GET /actions/workflows/nightly-sim.yml:
+    # id 447975682, active, 2026-12-12), registered by its earlier pull_request runs, so its dispatch cannot 404.
+    "nightly-sim.yml",
     "first-user-journey-ios.yml", "first-user-journey-web.yml", "fixit-handoff.yml", "fleet-compile-check.yml",
     "fleet-test-compile.yml", "gallery-health.yml", "ios-app-store.yml", "ios-appstore-upload.yml",
     "ios-screenshots.yml", "ios-streamed-validate.yml", "iroh-release-gate.yml",
