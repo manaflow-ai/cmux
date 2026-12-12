@@ -24,6 +24,39 @@ import Testing
         #expect(rows.map { $0.item?.title ?? "—" } == ["Settings…", "—", "Sign Out"])
     }
 
+    @Test func identityHeaderViewIsHostedInGlassMenuAndArrowMovesToRows() throws {
+        let menu = NSMenu()
+        let headerItem = NSMenuItem()
+        let field = MenuNameField(name: "api", placeholder: "Name") { _ in }
+        let header = MenuIdentityHeaderView(field: field, strip: nil)
+        headerItem.view = header
+        menu.addItem(headerItem)
+        menu.addItem(.separator())
+        let pin = menu.addItem(withTitle: "Pin Workspace", action: nil, keyEquivalent: "")
+        pin.isEnabled = true
+
+        let rows = GlassMenuRow.rows(of: menu)
+        #expect(rows.count == 3)
+        #expect(rows.first?.item?.view === header)
+
+        let list = GlassMenuListView()
+        list.load(rows)
+        #expect(list.identityHeader === header)
+        #expect(header.usesGlassMenuInsets)
+        let expectedInset = MenuMetrics.highlightInset
+        let expectedRadius = Metrics.cornerRadius(nestedIn: GlassMenuMaterial.menuCornerRadius, inset: expectedInset)
+        #expect(header.glassMenuLayout?.boxInset == expectedInset)
+        #expect(header.glassMenuLayout?.boxRadius == expectedRadius)
+        header.frame = NSRect(x: 0, y: 0, width: 260, height: header.fittingSize.height)
+        header.layoutSubtreeIfNeeded()
+        #expect(header.fieldBox.minX == expectedInset)
+        #expect(header.fieldBox.maxY == header.bounds.height, "field box sits at top of header so card top inset equals side inset")
+        #expect(list.fittingMenuSize().height >= header.fittingSize.height + GlassMenuMaterial.rowHeight)
+
+        list.moveFromHeader(by: 1)
+        #expect(list.highlightedIndex == 2)
+    }
+
     @Test func shortcutsReadAsTheMenuDrawsThem() {
         let settings = NSMenuItem(title: "Settings…", action: nil, keyEquivalent: ",")
         #expect(GlassMenuRow.shortcut(settings) == "⌘,")
@@ -164,6 +197,25 @@ import Testing
         #expect(workRow.isInteractive)
         list.highlightFirst()
         #expect(list.highlightedIndex == 2, "arrow/initial highlight skips the non-interactive header")
+    }
+
+    @Test func closeFiresOnCloseSynchronously() {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Action", action: nil, keyEquivalent: "")
+        let glass = GlassMenu(menu: menu)
+        var closed = false
+        glass.onClose = { closed = true }
+        glass.close()
+        #expect(closed, "onClose fires synchronously so replacement menus cannot have their state clobbered on the next run-loop turn")
+    }
+
+    @Test func popUpOnOffscreenViewReturnsFalseWithoutInvokingOnClose() {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Open", action: nil, keyEquivalent: "")
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 40, height: 24))
+        var closed = false
+        #expect(!GlassMenu.popUp(menu, from: view, onClose: { closed = true }))
+        #expect(!closed, "a failed popUp leaves cleanup to the caller/fallback without double-firing onClose")
     }
 }
 

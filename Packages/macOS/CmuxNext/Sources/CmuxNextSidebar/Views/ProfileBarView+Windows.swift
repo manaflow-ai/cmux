@@ -137,15 +137,23 @@ extension ProfileBarView {
         menuOpenIndex = index
         setHovered(index)
         onMenuOpenChange?(true)
-        defer {
+        let finish: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
             menuOpenIndex = nil
             onMenuOpenChange?(false)
             setHovered(isPointerInside ? interactionIndex(at: convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)) : nil)
         }
         let slot = rects[index]
-        if let presentMenu { return presentMenu(menu, slot) }
-        let gap = PopupPlacement.defaultGap
+        if let presentMenu {
+            defer { finish() }
+            return presentMenu(menu, slot)
+        }
         let opensAbove = window.map { convert(slot, to: nil).midY < $0.contentLayoutRect.midY } ?? true
+        if GlassMenu.popUp(menu, at: slot, in: self, preferred: opensAbove ? .above : .below, onClose: finish) {
+            return
+        }
+        defer { finish() }
+        let gap = PopupPlacement.defaultGap
         let y = opensAbove ? slot.minY - gap - menu.size.height : slot.maxY + gap
         menu.popUp(positioning: nil, at: NSPoint(x: slot.minX, y: y), in: self)
     }

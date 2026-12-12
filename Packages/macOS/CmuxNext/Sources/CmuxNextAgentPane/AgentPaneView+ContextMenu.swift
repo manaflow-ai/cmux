@@ -250,59 +250,46 @@ extension AgentPaneView {
     /// same items, under the button (`anchor`, CSS px in the page's viewport), or above it with no
     /// room below.
     private func popUpMessageMenu(target: AgentPaneMessageTarget?, anchor: CGRect, popupID: String?) {
-        // NSMenu.popUp returns on selection or cancellation. Early refusals also release the opener.
-        defer { reportMessageMenuClosed(popupID) }
         let view: NSView = page?.focusView ?? webView
-        guard let target, view.window != nil else { return }
-        let menu = NSMenu()
-        fillContextMenu(menu, target: target, selection: nil)
-        guard !menu.items.isEmpty else { return }
-        popUp(menu, from: anchor, in: view)
+        guard let target, view.window != nil else { return reportMessageMenuClosed(popupID) }
+        let menu = NSMenu(); fillContextMenu(menu, target: target, selection: nil)
+        guard !menu.items.isEmpty else { return reportMessageMenuClosed(popupID) }
+        popUp(menu, from: anchor, in: view, popupID: popupID)
     }
 
-    /// Opens `menu` from the page's button at `anchor` (CSS px in the page's viewport) in `view`:
-    /// under it, or above it when the window has no room below (`AgentPaneContextMenu.popUpOrigin`).
-    private func popUp(_ menu: NSMenu, from anchor: CGRect, in view: NSView) {
-        guard let window = view.window else { return }
-        // View points per CSS px, as the page host (`uiScale` times its zoom) or the pane's WebKit view shows it.
-        let zoom: CGFloat = page.map { CGFloat(Double(DesignSettings.shared.uiScale) * $0.additionalZoom) }
-            ?? webView.pageZoom * webView.magnification
-        // The page's viewport runs down from the view's top.
+    private func popUp(_ menu: NSMenu, from anchor: CGRect, in view: NSView, popupID: String? = nil) {
+        guard let window = view.window else { return reportMessageMenuClosed(popupID) }
+        let zoom: CGFloat = page.map { CGFloat(Double(DesignSettings.shared.uiScale) * $0.additionalZoom) } ?? webView.pageZoom * webView.magnification
         let top = anchor.minY * zoom, height = anchor.height * zoom
-        let local = CGRect(x: anchor.minX * zoom, y: view.isFlipped ? top : view.bounds.height - top - height,
-                           width: anchor.width * zoom, height: height)
-        let button = window.convertToScreen(view.convert(local, to: nil))
-        // The display holding the button, not the window's main one: a window across two displays
-        // would clamp the menu onto the other display, away from its button.
-        let origin = AgentPaneContextMenu.popUpOrigin(
-            button: button, size: menu.drawnSize, visible: PopupPlacement.screen(for: button, fallback: window)?.visibleFrame,
-            window: window.convertToScreen(window.contentLayoutRect))
-        menu.popUp(positioning: nil, at: view.convert(window.convertPoint(fromScreen: origin), from: nil), in: view)
+        let local = CGRect(x: anchor.minX * zoom, y: view.isFlipped ? top : view.bounds.height - top - height, width: anchor.width * zoom, height: height)
+        GlassMenu.popUpOrFallback(menu, at: local, in: view, preferred: .below, onClose: { [weak self] in self?.reportMessageMenuClosed(popupID) }) {
+            let button = window.convertToScreen(view.convert(local, to: nil))
+            let origin = AgentPaneContextMenu.popUpOrigin(button: button, size: menu.drawnSize, visible: PopupPlacement.screen(for: button, fallback: window)?.visibleFrame, window: window.convertToScreen(window.contentLayoutRect))
+            menu.popUp(positioning: nil, at: view.convert(window.convertPoint(fromScreen: origin), from: nil), in: view)
+        }
     }
 
-    /// The page lit the opener of the menu `popupID` names (`messageMenu.ts`); it goes dark now.
     private func reportMessageMenuClosed(_ popupID: String?) {
         guard let popupID, let data = try? JSONEncoder().encode(popupID) else { return }
-        let id = String(decoding: data, as: UTF8.self)
-        evaluateScript("window.dispatchEvent(new CustomEvent('cmux-message-menu-closed', {detail: \(id)}))")
+        evaluateScript("window.dispatchEvent(new CustomEvent('cmux-message-menu-closed', {detail: \(String(decoding: data, as: UTF8.self))}))")
     }
 
     func popUpForkMenu(through seq: Int? = nil, anchor: CGRect? = nil, popupID: String? = nil) {
-        // NSMenu.popUp returns on selection or cancellation. Early refusals also release the opener.
-        defer { reportMessageMenuClosed(popupID) }
         let view: NSView = page?.focusView ?? webView
-        guard let window = view.window else { return }
+        guard let window = view.window else { return reportMessageMenuClosed(popupID) }
         let menu = AgentForkMenu.menu { [weak self] destination in
-            var params = ["placement": destination.rawValue]
-            if let seq { params["throughSeq"] = String(seq) }
+            var params = ["placement": destination.rawValue]; if let seq { params["throughSeq"] = String(seq) }
             self?.runMessageAction(seq == nil ? "chat.forkTo" : "chat.fork", params)
         }
         menu.themeRows(in: themeScope.fullStrength)
         guard let anchor else {
-            menu.popUpAtPointer(view.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil), in: view)
+            let pt = view.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+            GlassMenu.popUpOrFallback(menu, at: CGRect(origin: pt, size: .zero), in: view, preferred: .below, onClose: { [weak self] in self?.reportMessageMenuClosed(popupID) }) {
+                menu.popUpAtPointer(pt, in: view)
+            }
             return
         }
-        popUp(menu, from: anchor, in: view)
+        popUp(menu, from: anchor, in: view, popupID: popupID)
     }
 
     /// The pane's menu for `target` and `selection` in `menu`, which holds WebKit's items (none for More).

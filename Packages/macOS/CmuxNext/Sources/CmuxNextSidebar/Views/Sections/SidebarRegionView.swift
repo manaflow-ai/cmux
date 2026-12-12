@@ -525,11 +525,11 @@ final class SidebarRegionView: NSView {
         // The ⋮ opens the workspace's own menu, the one its list row's ⋮ opens, under itself (a regular chat's menu;
         // its Pin row reads Unpin while it is pinned). Another item's ⋮ keeps its item menu.
         view.onMore = { [weak self, weak view] in
-            guard let view, let button = view.hoverMore else { return }
-            guard let menu = self?.contextMenuProvider?(view.moreMenuTarget(item: id)) else { return }
+            guard let view, let button = view.hoverMore, let menu = self?.contextMenuProvider?(view.moreMenuTarget(item: id)) else { return }
             view.showsMenu = true
-            defer { view.showsMenu = false }
-            _ = menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.isFlipped ? button.bounds.maxY : 0), in: button)
+            GlassMenu.popUpOrFallback(menu, from: button, preferred: .below, trailing: true, onClose: { [weak view] in view?.showsMenu = false }) {
+                _ = menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.isFlipped ? button.bounds.maxY : 0), in: button)
+            }
         }
         // A pinned workspace tile's hover Unpin runs the same Pin/Unpin Workspace as its menu (David Beyer 2026-11-20).
         view.isPinned = { [weak self, weak view] in

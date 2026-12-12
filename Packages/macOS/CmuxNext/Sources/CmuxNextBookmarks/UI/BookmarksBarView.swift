@@ -188,6 +188,7 @@ public final class BookmarksBarView: NSView {
     private func popUp(_ folderMenu: BookmarkFolderMenu, below view: NSView) {
         menus = [folderMenu]
         folderMenu.menuNeedsUpdate(folderMenu.menu)
+        if GlassMenu.popUp(folderMenu.menu, from: view, preferred: .below) { return }
         folderMenu.menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: view, gap: PopupPlacement.defaultGap), in: view)
     }
 

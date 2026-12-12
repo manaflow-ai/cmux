@@ -48,7 +48,7 @@ pub static ACTIONS: &[Action] = &[
         category: "workspace",
         symbol: "chevron.up.chevron.down",
         surfaces: PALETTE | KEYBOARD,
-        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceGroup", "organize", 4).label(t("Localizable", "menu.group.toggleCollapsed", "Collapse/Expand Group"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Exempt("familyMember")), context_menus: &[Placement::at("workspaceGroup", "identity", 5).label(t("Localizable", "menu.group.toggleCollapsed", "Collapse/Expand Group"))], ..SurfacePlan::DEFAULT },
         targets: &["workspace-group"],
         cli_name: "workspace-group toggle-collapse",
         ..Action::DEFAULT
@@ -335,7 +335,7 @@ pub static ACTIONS: &[Action] = &[
         keywords: &["group", "remove"],
         category: "workspace",
         symbol: "xmark.square",
-        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "close", 501).label(t("Localizable", "menu.group.closeAll", "Close All in Group"))], ..SurfacePlan::DEFAULT },
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("workspaceGroup", "close", 502).label(t("Localizable", "menu.group.closeAll", "Close All in Group"))], ..SurfacePlan::DEFAULT },
         arguments: &[args::CONFIRM.optional()],
         targets: &["workspace-group"],
         cli_name: "workspace-group close-workspaces",

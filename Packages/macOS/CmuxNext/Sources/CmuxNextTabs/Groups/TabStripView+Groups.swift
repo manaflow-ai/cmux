@@ -188,8 +188,10 @@ extension TabStripView {
         guard let menu = contextMenuProvider?(.group(group)), !menu.items.isEmpty, let chip = groups.chips[group] else { return }
         let frame = tabsClip.convert(chip.frame, to: self)
         menuTracking.begin(menu)
-        menu.popUp(positioning: nil, at: CGPoint(x: frame.minX, y: isFlipped ? frame.maxY + 2 : frame.minY - 2), in: self)
-        menuTracking.end()
+        let origin = CGPoint(x: frame.minX, y: isFlipped ? frame.maxY + 2 : frame.minY - 2)
+        GlassMenu.popUpOrFallback(menu, at: frame, in: self, preferred: .below, onClose: { [weak self] in self?.menuTracking.end() }) {
+            menu.popUp(positioning: nil, at: origin, in: self)
+        }
     }
 
     /// Click-and-hold on a chip opens the editor.

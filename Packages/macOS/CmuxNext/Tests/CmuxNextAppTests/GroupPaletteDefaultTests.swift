@@ -117,45 +117,35 @@ import Testing
 
     static func hasDisplay() -> Bool { !NSScreen.screens.isEmpty }
 
-    /// The header's more button opens the group editor (cx-rcby): the name, the color
-    /// dots and Lawrence's rows in order; a right-click on the header opens it too.
+    /// The header's more button opens the same unified group menu as a right-click, not the
+    /// separate React group editor popup.
     @Test(.enabled("the editor bubble is a window on screen") { await Self.hasDisplay() })
-    func theMoreButtonOpensTheGroupEditorWithItsRowsInOrder() throws {
+    func theMoreButtonOpensTheUnifiedGroupMenu() throws {
         let (sidebar, ids) = try Self.sidebar([.red])
-        var menuAsked = false
-        sidebar.contextMenuProvider = { _ in menuAsked = true; return nil }
+        var asked: [SidebarContextTarget] = []
+        let menu = NSMenu(title: "group")
+        menu.addItem(withTitle: "New Workspace in Group", action: nil, keyEquivalent: "")
+        sidebar.contextMenuProvider = { target in asked.append(target); return menu }
+        var presented: NSMenu?
+        sidebar.list.menuPresenter = { menu, _, _ in presented = menu }
         let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 240, height: 600), styleMask: [.titled],
                               backing: .buffered, defer: false)
         defer { window.closeAfterTest() }
         window.isReleasedWhenClosed = false
         defer { SidebarMenuAnchorTests.close(sidebar, window) }
         window.contentView?.addSubview(sidebar)
-        window.orderFrontRegardless()
-        try #require(window.screen != nil)
         sidebar.list.reload(animated: false)
         sidebar.layoutSubtreeIfNeeded()
         let header = try #require(sidebar.list.rowViews[.group(ids[0])] as? GroupHeaderRowView)
         header.isHovered = true
         header.layoutSubtreeIfNeeded()
 
-        // The button's own action, not performClick: on macOS 27 performClick spins a nested event
-        // loop and queues blocks that stop the current run loop, and one can run after that loop
-        // ended and stop the test helper's main run loop, which exits the run with status 0.
         let more = header.moreButton
         #expect(more.sendAction(more.action, to: more.target), "the more button has no action")
 
-        #expect(!menuAsked, "the more button showed the right-click menu")
-        #expect(sidebar.list.groupEditor.shownGroup == ids[0], "the more button did not open the group editor")
-        let rows = sidebar.list.groupEditor.shownItems.flatMap(\.self)
-        // No More Group Actions row (Lawrence 2026-10-20): a right-click shows the flat menu, and
-        // the editor offers Pin and Move to Top itself.
-        #expect(rows.map(\.id) == ["workspaceGroup.newWorkspace", "workspaceGroup.moveToNewWindow", "workspaceGroup.closeWorkspaces",
-                                   "workspaceGroup.togglePin", "workspaceGroup.moveToTop", "sidebar.group.sort",
-                                   "workspaceGroup.ungroup", "workspaceGroup.delete"])
-        #expect(rows.map(\.title) == ["New Workspace in Group", "Move to New Window", "Close All in Group",
-                                      "Pin Group", "Move to Top", "Sort", "Ungroup", "Delete Group"])
-        // The Sort row reads the group's sort where a row shows its shortcut: Manual until one is picked.
-        #expect(rows.first { $0.id == "sidebar.group.sort" }?.shortcut == "Manual")
+        #expect(asked == [.group(ids[0])], "the more button did not request the group menu")
+        #expect(presented === menu, "the more button did not present the group menu")
+        #expect(sidebar.list.groupEditor.shownGroup == nil, "the more button opened the separate group editor")
     }
 
     /// A right-click on a group header shows the group's flat menu at once (Lawrence 2026-10-20:

@@ -284,7 +284,7 @@ final class SidebarListView: NSView {
     /// Opens a menu a row's button asked for at `anchor` (the button's frame in `view`):
     /// under the button, on the anchor's edge. Tests inject a recorder (popUp tracks modally).
     var menuPresenter: (NSMenu, PopupAnchor, NSView) -> Void = { menu, anchor, view in
-        _ = menu.popUp(positioning: nil, at: anchor.menuOrigin(size: menu.size, flipped: view.isFlipped), in: view)
+        GlassMenu.popUpOrFallback(menu, at: anchor.rect, in: view, preferred: .below, trailing: anchor.edge == .trailing) { _ = menu.popUp(positioning: nil, at: anchor.menuOrigin(size: menu.size, flipped: view.isFlipped), in: view) }
     }
     init(model: SidebarModel) {
         self.model = model

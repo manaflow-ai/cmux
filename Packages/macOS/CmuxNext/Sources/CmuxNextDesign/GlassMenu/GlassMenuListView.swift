@@ -31,6 +31,12 @@ final class GlassMenuListView: NSView {
 
     /// The theme file's menu look (``MenuLook``), set before each ``load(_:)``; standard is today's grid.
     var look = MenuLook.standard
+    /// The menu's theme scope, passed to any hosted ``MenuIdentityHeaderView``.
+    var scope: ThemeScope?
+    /// Hosted identity header (name field + color swatches) when the menu carries one.
+    private(set) var identityHeader: MenuIdentityHeaderView?
+    /// Back-reference to the owning ``GlassMenu`` so active menus are discovered from window child panels.
+    weak var owner: GlassMenu?
     /// Presentation style (`standard` vs Helium-style `browserMore` with full-bleed separators and wider rhythm).
     var chromeStyle: GlassMenu.ChromeStyle = .standard
     /// Whether this list draws a child submenu (keeps submenus snug instead of forcing the root's 303 pt width).
@@ -86,8 +92,9 @@ final class GlassMenuListView: NSView {
     func load(_ rows: [GlassMenuRow]) {
         self.rows = rows
         highlighted = nil
+        identityHeader = nil
         views.forEach { $0.removeFromSuperview() }
-        let iconColumn = rows.contains { $0.item?.image != nil }
+        let iconColumn = rows.contains { $0.item?.view == nil && $0.item?.image != nil }
         views = rows.enumerated().map { index, row in
             guard let item = row.item else {
                 if chromeStyle == .browserMore {
@@ -96,6 +103,20 @@ final class GlassMenuListView: NSView {
                 }
                 return GlassMenuSeparatorView(inset: look.resolvedPadding, inkShare: look.separator.inkShare)
             }
+            if let header = item.view as? MenuIdentityHeaderView {
+                let inset = horizontalInset
+                header.glassMenuLayout = MenuIdentityHeaderView.GlassMenuLayout(
+                    boxInset: inset,
+                    boxRadius: resolvedHighlightRadius(inset: inset),
+                    contentInset: MenuMetrics.separatorInset
+                )
+                if let scope { header.adoptMenuScope(scope) }
+                header.onCloseMenu = { [weak self] in self?.onCancel() }
+                header.onArrowOut = { [weak self] direction in self?.moveFromHeader(by: direction) }
+                header.onFocusField = { [weak self] in self?.highlight(nil) }
+                identityHeader = header
+                return header
+            }
             let view = makeRow(item, iconColumn: iconColumn)
             view.onActivate = { [weak self] in self?.onPick(index) }
             view.onHover = { [weak self] in self?.onHoverRow(index) }
@@ -103,6 +124,21 @@ final class GlassMenuListView: NSView {
         }
         views.forEach(addSubview)
         setAccessibilityRole(.menu)
+    }
+
+    /// Moves focus out of an identity header's name field onto the first or last interactive row.
+    func moveFromHeader(by direction: Int) {
+        window?.makeFirstResponder(self)
+        highlight(step(from: nil, by: direction))
+    }
+
+    /// Corner radius concentric with the menu card's outer corner at `inset`.
+    private func resolvedHighlightRadius(inset: CGFloat) -> CGFloat {
+        let defaultPanelRadius = chromeStyle == .browserMore
+            ? (GlassMenuMaterial.cornerRadius == 0 ? 0 : GlassMenu.browserMoreCornerRadius)
+            : GlassMenuMaterial.menuCornerRadius
+        let panelRadius = look.cornerRadius ?? defaultPanelRadius
+        return look.highlightRadius ?? Metrics.cornerRadius(nestedIn: panelRadius, inset: inset)
     }
 
     private func makeRow(_ item: NSMenuItem, iconColumn: Bool) -> PopupRowView {
@@ -125,14 +161,9 @@ final class GlassMenuListView: NSView {
         layout.hoverFills = false
         // The pill is concentric with the panel (outer radius minus padding) unless `.browserMore`
         // (full-bleed edge-to-edge highlight matching Helium) or a theme file's menu look sets it.
-        let defaultPanelRadius = chromeStyle == .browserMore
-            ? (GlassMenuMaterial.cornerRadius == 0 ? 0 : GlassMenu.browserMoreCornerRadius)
-            : GlassMenuMaterial.menuCornerRadius
-        let panelRadius = look.cornerRadius ?? defaultPanelRadius
-        let defaultFillRadius: CGFloat = chromeStyle == .browserMore
+        layout.fillRadius = chromeStyle == .browserMore && look.highlightRadius == nil
             ? 0
-            : Metrics.cornerRadius(nestedIn: panelRadius, inset: inset)
-        layout.fillRadius = look.highlightRadius ?? defaultFillRadius
+            : resolvedHighlightRadius(inset: inset)
         if let stepper = item as? GlassMenuStepperItem {
             let row = GlassMenuStepperRowView(stepper, leading: iconColumn ? icon(item.image) : nil, layout: layout)
             row.onNewValue = { [weak self, weak row] value in
@@ -218,8 +249,15 @@ final class GlassMenuListView: NSView {
         var height = vPad * 2
         for view in views {
             let size = view.fittingSize
-            if !(view is GlassMenuSeparatorView) { width = max(width, size.width + hInset * 2) }
-            height += view is GlassMenuSeparatorView ? sepHeight : max(size.height, rowHeight)
+            if let header = view as? MenuIdentityHeaderView {
+                width = max(width, header.fittingSize.width)
+                height += header.fittingSize.height
+            } else if view is GlassMenuSeparatorView {
+                height += sepHeight
+            } else {
+                width = max(width, size.width + hInset * 2)
+                height += max(size.height, rowHeight)
+            }
         }
         return CGSize(width: min(width, effectiveMaxWidth).rounded(.up), height: height.rounded(.up))
     }
@@ -230,6 +268,12 @@ final class GlassMenuListView: NSView {
         let sepHeight = activeSeparatorHeight
         var y = verticalPadding
         for view in views {
+            if let header = view as? MenuIdentityHeaderView {
+                let height = header.fittingSize.height
+                header.frame = CGRect(x: 0, y: y, width: bounds.width, height: height)
+                y += height
+                continue
+            }
             let isSeparator = view is GlassMenuSeparatorView
             let height = isSeparator ? sepHeight : max(view.fittingSize.height, rowHeight)
             let fullBleed = isSeparator && chromeStyle == .browserMore
@@ -285,7 +329,7 @@ final class GlassMenuListView: NSView {
         guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
               let characters = event.characters, characters.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) })
         else { return false }
-        let titles = rows.map { row in row.item.flatMap { $0.isEnabled && !Self.isSectionHeader($0) ? $0.title : nil } }
+        let titles = rows.map { row in row.item.flatMap { $0.view == nil && $0.isEnabled && !Self.isSectionHeader($0) ? $0.title : nil } }
         guard let index = typeSelect.pick(characters, at: event.timestamp, titles: titles, current: highlighted) else { return false }
         onTypeSelect(index)
         return true
@@ -297,7 +341,7 @@ final class GlassMenuListView: NSView {
         var next = index ?? (direction > 0 ? -1 : rows.count)
         for _ in rows.indices {
             next = (next + direction + rows.count) % rows.count
-            if let item = rows[next].item, item.isEnabled, !Self.isSectionHeader(item) { return next }
+            if let item = rows[next].item, item.view == nil, item.isEnabled, !Self.isSectionHeader(item) { return next }
         }
         return nil
     }
@@ -319,9 +363,13 @@ final class GlassMenuListView: NSView {
     override func cancelOperation(_ sender: Any?) { onCancel() }
 
     /// A shortcut pressed while the menu is open runs its row, as it does in an open `NSMenu`
-    /// (⌘, opens Settings), instead of going nowhere.
+    /// (⌘, opens Settings), instead of going nowhere — except while editing an identity header's
+    /// name field so standard text-editing shortcuts (⌘A/⌘C/⌘V/⌘X/⌘Z) reach the field editor.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        onKeyEquivalent(event) || super.performKeyEquivalent(with: event)
+        if let header = identityHeader, let responder = window?.firstResponder as? NSView, responder.isDescendant(of: header) {
+            return super.performKeyEquivalent(with: event)
+        }
+        return onKeyEquivalent(event) || super.performKeyEquivalent(with: event)
     }
 
 }

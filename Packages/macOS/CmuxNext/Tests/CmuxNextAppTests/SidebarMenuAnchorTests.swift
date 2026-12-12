@@ -47,22 +47,23 @@ import Testing
     }
 
     @Test(arguments: widths)
-    func theMoreButtonOpensTheGroupEditorUnderTheButton(width: CGFloat) throws {
-        let (sidebar, id, window) = try Self.sidebar(width: width)
+    func theMoreButtonOpensTheGroupMenuUnderTheButton(width: CGFloat) throws {
+        let (sidebar, id, window) = try Self.sidebar(width: width, menu: { _ in Self.wideMenu() })
         defer { Self.close(sidebar, window) }
+        var shown: (NSMenu, PopupAnchor, NSView)?
+        sidebar.list.menuPresenter = { shown = ($0, $1, $2) }
         let header = try #require(sidebar.list.rowViews[.group(id)] as? GroupHeaderRowView)
         header.isHovered = true
         header.layoutSubtreeIfNeeded()
         let more = header.moreButton
         #expect(more.sendAction(more.action, to: more.target), "the more button has no action")
-        #expect(sidebar.list.groupEditor.shownGroup == id)
 
-        let button = try Self.screenRect(of: more.frame, in: header)
-        let card = try Self.card(sidebar)
-        // Trailing-aligned with the button, and just under it.
-        #expect(abs(card.maxX - button.maxX) <= 1, "width \(width): card \(card) is not on the button \(button)'s trailing edge")
-        #expect(card.maxY <= button.minY + 0.5 && button.minY - card.maxY <= 12,
-                "width \(width): card \(card) is not just under the button \(button)")
+        let (menu, anchor, view) = try #require(shown, "the more button opened no menu")
+        #expect(view === header)
+        let frame = Self.menuFrame(menu, anchor, view)
+        let button = more.frame
+        #expect(abs(frame.maxX - button.maxX) <= 1, "width \(width): menu \(frame) is not on the button \(button)'s trailing edge")
+        #expect(frame.minY >= button.maxY && frame.minY - button.maxY <= 8, "width \(width): menu \(frame) is not just under \(button)")
     }
 
     /// Sidebar sweep 2026-10-21: in a window wider than a narrow sidebar, the editor under the
@@ -78,7 +79,7 @@ import Testing
         header.isHovered = true
         header.layoutSubtreeIfNeeded()
         let more = header.moreButton
-        #expect(more.sendAction(more.action, to: more.target), "the more button has no action")
+        sidebar.list.groupEditing.open(id, from: .moreButton)
 
         let content = window.convertToScreen(window.contentLayoutRect)
         let button = try Self.screenRect(of: more.frame, in: header)

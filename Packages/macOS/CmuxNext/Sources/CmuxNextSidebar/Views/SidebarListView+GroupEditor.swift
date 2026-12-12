@@ -168,7 +168,21 @@ struct SidebarGroupEditing {
         guard let view = list.rowViews[.group(id)] as? GroupHeaderRowView else {
             // A group drawn as its one row: on that row's trailing edge.
             guard let row = list.displayed.groupRow(id), let view = list.rowViews[row.key] else { return }
+            if let window = view.window, window.isVisible {
+                let anchor = window.convertToScreen(view.convert(view.bounds, to: nil))
+                _ = GlassMenu(menu: menu).show(at: anchor, in: window, preferred: .below, trailing: true,
+                                               scope: view.themeScope.fullStrength)
+                return
+            }
             return list.menuPresenter(menu, PopupAnchor(rect: view.bounds, edge: .trailing), view)
+        }
+        if let window = view.window, window.isVisible {
+            view.isEditing = true
+            if !GlassMenu.popUp(menu, at: view.moreButton.frame, in: view, preferred: .below, trailing: true,
+                                toggleAnchor: view.moreButton, onClose: { [weak view] in view?.isEditing = false }) {
+                view.isEditing = false
+            }
+            return
         }
         list.menuPresenter(menu, PopupAnchor(rect: view.moreButton.frame, edge: .trailing), view)
     }

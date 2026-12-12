@@ -131,6 +131,7 @@ extension TabStripView {
     // MARK: - Clicks
 
     public override func mouseDown(with event: NSEvent) {
+        newTabMenuPressHeld = false // a menu a subview's press opened sent the strip no release
         hoverCards.dismiss(.action)
         let point = convert(event.locationInWindow, from: nil)
         // A press before the strip's model sync (right after a close) catches up first.
@@ -193,6 +194,7 @@ extension TabStripView {
 
     public override func mouseDragged(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        if newTabMenuPressHeld { return trackNewTabMenuPress(event) }
         if let id = pressedCloseID {
             cells[id]?.isClosePressed = isInCloseButton(id, point) || arrivingCloseTab(at: point) == id
             return
@@ -232,6 +234,12 @@ extension TabStripView {
 
     public override func mouseUp(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
+        if newTabMenuPressHeld {
+            newTabMenuPressHeld = false
+            trackNewTabMenuPress(event)
+            endNewTabPress(at: point)
+            return
+        }
         if let id = pressedCloseID {
             pressedCloseID = nil
             cells[id]?.isClosePressed = false
@@ -285,13 +293,14 @@ extension TabStripView {
     private func contextMenu(for event: NSEvent) -> NSMenu? {
         hoverCards.dismiss(.action)
         let point = convert(event.locationInWindow, from: nil)
+        // A right click keeps the native menu: only left-click menus are glass (Lawrence, 2026-12-08).
         if isInNewTabMenuButton(point) {
-            showNewTabMenu(anchor: newTabMenuButton)
+            showNewTabMenu(anchor: newTabMenuButton, native: true)
             return nil
         }
         if isInNewTabButton(point) {
             // Anchored under the button, like the press-and-hold menu.
-            showNewTabMenu()
+            showNewTabMenu(native: true)
             return nil
         }
         if let group = chipGroup(at: point) {
@@ -332,21 +341,28 @@ extension TabStripView {
     }
 
     /// One menu builder for the adjacent chooser, hold/right-click and press-menu strips.
-    func showNewTabMenu(anchor: NSView? = nil) {
+    func showNewTabMenu(anchor: NSView? = nil, native: Bool = false) {
         guard let menu = contextMenuProvider?(.newTabButton), !menu.items.isEmpty else { return }
         hoverCards.dismiss(.action)
-        let anchor = anchor ?? newTabButton
-        let fromChooser = anchor === newTabMenuButton
-        // Runs last (defers run in reverse): a ⌄ shown only on hover hides again once the menu and its light are gone.
-        defer { updateChooserReveal() }
+        let anchor = anchor ?? newTabButton, fromChooser = anchor === newTabMenuButton
+        let finish = { [weak self] in
+            self?.menuTracking.end(); if fromChooser { self?.newTabMenuButton.isHighlighted = false }; self?.updateChooserReveal()
+        }
         if fromChooser { newTabMenuButton.isHighlighted = true }
-        defer { if fromChooser { newTabMenuButton.isHighlighted = false } }
         let origin = CmuxPopoverAnchor.menuPoint(for: anchor, in: self, gap: 2)
-        // Only the control that opened the menu stays lit: the + for hold/right-click, the chooser for its own press.
         menuTracking.begin(menu, fromNewTabButton: !fromChooser)
         updateChooserReveal()
-        presentNewTabMenu(menu, origin, self)
-        menuTracking.end()
+        if let presentNewTabMenu { presentNewTabMenu(menu, origin, self); finish(); return }
+        if native { menu.popUp(positioning: nil, at: origin, in: self); finish(); return }
+        GlassMenu.popUpOrFallback(menu, from: anchor, preferred: .below, onClose: finish) {
+            menu.popUp(positioning: nil, at: origin, in: self)
+        }
+        // Opened by a press (the ⌄, a press-menu +, a hold on +) still held: it picks on release.
+        newTabMenuPressHeld = NSEvent.pressedMouseButtons & 1 != 0
+    }
+
+    private func trackNewTabMenuPress(_ event: NSEvent) {
+        _ = GlassMenu.trackPress(event, anchoredTo: newTabMenuButton) || GlassMenu.trackPress(event, anchoredTo: newTabButton)
     }
 
     /// Closes a tab once (a tab the model dropped is closing already). Mouse closes enter

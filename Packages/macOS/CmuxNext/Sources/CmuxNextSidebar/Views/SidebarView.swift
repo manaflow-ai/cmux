@@ -345,10 +345,7 @@ public final class SidebarView: NSView {
         newWorkspaceOptionsButton.symbolPointSize = { SidebarStyle.toolbarMenuChevronPointSize }
         // The chooser opens under the whole split button, from the +'s leading edge, as a
         // toolbar menu item's does.
-        newWorkspaceOptionsButton.presentMenu = { [weak self] menu, button in
-            let anchor: NSView = self?.newButton ?? button
-            menu.popUp(positioning: nil, at: CmuxPopoverAnchor.menuPoint(in: anchor, gap: PopupPlacement.defaultGap), in: anchor)
-        }
+        newWorkspaceOptionsButton.menuAnchorView = newButton
         newWorkspaceOptionsButton.pressMenu = { [weak self] in self?.list.contextMenuProvider?(.newButton) }
         newWorkspaceOptionsButton.target = self
         newWorkspaceOptionsButton.action = #selector(openNewWorkspaceOptions)

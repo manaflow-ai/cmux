@@ -148,10 +148,10 @@ fn rust_menus_match_the_swift_export() {
             continue;
         };
         rust_names.push(name.to_owned());
-        // ESSENTIALS-redesigned menus (`workspaceRow`, `tab`, `pane`) intentionally dropped
-        // `More ▸` and inlined `Copy Link` ahead of the Swift export re-pin; their exact shape is
-        // pinned by `menu_redesign_guardrail.rs` and the tests below.
-        if ["workspaceRow", "tab", "pane"].contains(&menu.context) {
+        // Redesigned menus (`workspaceRow`, `workspaceGroup`, `tab`, `pane`) intentionally updated
+        // their sections ahead of the Swift export re-pin; their exact shape is pinned by
+        // `menu_redesign_guardrail.rs` and the tests below.
+        if ["workspaceRow", "workspaceGroup", "tab", "pane"].contains(&menu.context) {
             continue;
         }
         let old = without(&exported(&exported_menu["entries"]), &hidden);
