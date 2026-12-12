@@ -370,7 +370,7 @@
         },
         {
           "key": "ui.haptics.dragReorder",
-          "note": "Off (the default): dragging to reorder items does not play trackpad ticks. On: dragging to reorder items (sidebar workspaces, pinned rows, tabs, spaces, model picker and other reorderable lists) plays a light trackpad tick as items shift.",
+          "note": "On (the default): dragging to reorder items (sidebar workspaces, pinned rows, tabs, spaces, model picker and other reorderable lists) plays a light trackpad tick as items shift. Off: no drag-reorder ticks.",
           "title": {
             "key": "settings.ui.haptics.dragReorder",
             "text": "Drag-to-Reorder Haptics"
@@ -381,7 +381,7 @@
           },
           "kind": "toggle",
           "swift_owner": "DragReorderHapticsSetting",
-          "default": false,
+          "default": true,
           "keywords": [
             "haptic",
             "haptics",
