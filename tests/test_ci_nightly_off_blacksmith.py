@@ -79,8 +79,8 @@ FLEET_ROUTE = re.compile(r"vars\.CI_NIGHTLY_ONLY_RUNNER|vars\.CI_NIGHTLY_NEXT_BU
 # Blacksmith Linux alone fails test_no_new_nightly_job_rides_blacksmith_linux_alone.
 BLACKSMITH_LINUX_ONLY_DEBT: frozenset[str] = frozenset()
 
-# Secret-free late bookkeeping and advisory verdicts have no fresh fleet lease.
-# Only these centrally declared light jobs may bootstrap on hosted Linux.
+# These publication controls run on the nightly-only pool. The failure reporter
+# uses the bot App to file incidents, so it needs the routing environment.
 PUBLICATION_POOL_JOBS = (
     "visual-gate-nightly-verdict", "report-visual-gate-nightly",
     "report-nightly-failure",
@@ -408,7 +408,12 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                 else:
                     runs_on = runs_on_text(job, name)
                 self.assertNotIn("needs.pick-nightly-build-runner.outputs.", runs_on)
-                self.assertIsNone(workflow_jobs.resolve(jobs[name]).environment)
+                environment = workflow_jobs.resolve(job).environment
+                if name == "report-nightly-failure":
+                    self.assertEqual(environment, {"name": "ci-routing-agent", "deployment": False})
+                    self.assertEqual(workflow_jobs.secret_names(job) - {"GITHUB_TOKEN"}, {"CMUX_BOT_APP_KEY"})
+                else:
+                    self.assertIsNone(environment)
 
     def test_no_job_takes_a_mac_only_while_the_overflow_switch_is_on(self) -> None:
         """The overflow switch never sends a job to a macOS label it would not take otherwise.

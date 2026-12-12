@@ -48,6 +48,9 @@ jobs:
   pass:
     needs: ci-infra-overlay
     if: ${{ github.repository == 'manaflow-ai/cmux' && vars.CMUX_TUI_TREE_LOOP != 'off' }}
+    environment:
+      name: ci-routing-agent
+      deployment: false
     runs-on: cmux-need-xl
     timeout-minutes: 90
     permissions:

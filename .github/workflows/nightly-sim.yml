@@ -13,6 +13,10 @@ on:
   # its tests, the cmux-infra overlay and origin-net.sh), drafts included.
   workflow_call:
   workflow_dispatch:
+  # Register this workflow for dispatch without running the simulation a second time.
+  push:
+    branches: [feat-cmux-next]
+    paths: [.github/workflows/nightly-sim.yml]
 
 env:
   # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
@@ -30,6 +34,7 @@ jobs:
   # ci-stable; this job uploads it, so the lay step below runs ci-stable, not cmux's own copy.
   # Guard: tests/test_ci_infra_overlay_steps.py.
   ci-infra-overlay:
+    if: github.event_name != 'push'
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: nightly-sim

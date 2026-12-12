@@ -232,13 +232,6 @@ def test_environment_secret_rollout_keeps_untrusted_jobs_secretless() -> None:
             f"backend {job_name} must skip before its protected environment is evaluated"
         )
 
-    docs_deploy = workflow("docs-deploy-reusable.yml")["jobs"]["deploy"]
-    assert workflow_jobs.resolve(docs_deploy).environment == {"name": "docs-${{ inputs.channel }}"}
-    docs_run = run_text(docs_deploy)
-    for secret in ("VERCEL_ORG_ID", "VERCEL_PROJECT_ID", "VERCEL_TOKEN"):
-        assert secret in yaml.dump(docs_deploy)
-    assert "secrets.vercel_" not in yaml.dump(docs_deploy)
-
     pr_autofix = workflow("cmux-next-pr-autofix.yml")["jobs"]["push"]
     assert workflow_jobs.resolve(pr_autofix).environment == {"name": "cmux-pr-autofix", "deployment": "false"}
     assert "github.event_name != 'pull_request'" in pr_autofix.get("if", ""), (

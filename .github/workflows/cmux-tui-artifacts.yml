@@ -1922,6 +1922,9 @@ jobs:
     # The trunk run's own one-job label, never plain cmux-linux behind the bulk backlog
     # (tests/test_ci_nightly_jobs_own_label.py), as mark-tree-commits routes; it mostly waits, so no XL slot.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/release-next' || startsWith(github.ref, 'refs/heads/rc/')) && 'cmux-need-secret-nightly' || 'cmux-linux' }}
+    environment:
+      name: ci-routing-agent
+      deployment: false
     timeout-minutes: 45
     permissions:
       actions: write # this attempt's jobs; cancel the run on a stalled leg

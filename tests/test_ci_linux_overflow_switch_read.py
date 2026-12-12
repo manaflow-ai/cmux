@@ -152,7 +152,6 @@ REMAINING: dict[str, int] = {
     "cmux-vm-secrets-seal.yml": 3,
     "cmux-vm.yml": 20,
     "device-hub.yml": 2,
-    "docs-deploy-reusable.yml": 1,
     "executor-journey.yml": 1,
     "feature-flag-review-drift.yml": 1,
     "first-user-journey-ios.yml": 1,

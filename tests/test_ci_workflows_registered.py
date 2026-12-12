@@ -55,8 +55,6 @@ UNREGISTERED = frozenset({
     "cmux-next-pr-pipeline-mac-batch.yml", "cmux-next-tooling-tests-batch.yml",
     "cmux-web-layer-fork.yml", 
     "ios-asc-subscription-records.yml", "ios-testflight.yml",
-    # #74735 one-shot key handoff; test_ci_signing_owned_mac.py requires workflow_dispatch only.
-    "signer-key-handoff.yml",
 })
 
 
