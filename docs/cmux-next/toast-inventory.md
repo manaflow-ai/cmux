@@ -205,7 +205,6 @@ action.
 | same ← AppServices+AgentShareHost.swift:25 | Agent share notice | message | untagged | no | no |
 | same ← AgentHandlers.swift:100 | Git repository action announce | message | untagged | no | no |
 | S/CmuxNextImportCards/ClassicImportPrompt.swift:56 ← OnboardingHandlers.swift:199 | Classic import result | summary | untagged | Import Again | sometimes |
-| S/CmuxNextImportCards/ConductorImport.swift:214 ← :61/71/83/150/152/154 | Conductor import result | `conductorImport.toast.*` | untagged | no | no |
 | S/CmuxNextImportCards/MoveToAutoCloudImport.swift:217 ← :122/126/142/157/160 | Move-to-AutoCloud import result | moved / allMoved / nothing / unfinished / failed | untagged | no | no |
 | S/CmuxNextCookieImport/CookieImportService.swift:129 | Cookie import done | `cookieImport.toast.done` | untagged | no | no |
 | S/CmuxNextApp/Onboarding/BrowserImportConflictOffer.swift:15 | Password import conflicts | `PasswordCSVStrings.conflicts(n)` | untagged | Replace | yes |
