@@ -197,3 +197,31 @@ test("a send waiting for a selected harness starts only in that new chat", async
     client.close();
   }
 });
+
+test("a first send joins a HarnessSwitch start instead of starting a second chat", async () => {
+  const fixture = await startFixture(false);
+  const { client, daemon, requests } = fixture;
+  let released = false;
+  try {
+    const start = client.startSession("claude", "/tmp/shared-start");
+    const requested = await fixture.requested;
+    const send = client.send("use the selected harness");
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(requests.filter((request) => request.method === "session/new")).toHaveLength(1);
+
+    fixture.resolveStart(await daemon.answer(requested.method, requested.params));
+    const session = await start;
+    await send;
+    expect(session).toBeDefined();
+    expect(
+      requests.filter((request) => request.method === "session/prompt").map((request) => request.params.sessionId),
+    ).toEqual([session]);
+    released = true;
+  } finally {
+    if (!released) {
+      fixture.resolveStart(await daemon.answer("session/new", { cwd: "/tmp/shared-start" }));
+    }
+    client.close();
+  }
+});

@@ -12803,6 +12803,8 @@ export class AcpmuxDirectClient {
   }
   /** A pending `create`: Sends wait and go to the new chat, not the one shown. */
   private creating?: Promise<string | undefined>;
+  /** A HarnessSwitch-owned start: first sends must join it instead of starting a second chat. */
+  private starting?: Promise<string | undefined>;
 
   /// Uploads big attachments (sendUploads.ts).
   uploadForSend?: (chips: ComposerAttachment[], prompt: SendPrompt) => Promise<SendUploadResult>;
@@ -12832,11 +12834,11 @@ export class AcpmuxDirectClient {
   async ensureSession(keepHold?: { key?: number }): Promise<string | undefined> {
     if (this.missingSession && !this.selectedSessionId) throw new Error(translate("error.notOpen"));
     // Never misroute a refused start to the prior chat or default harness.
-    if (this.creating || !this.selectedSessionId) {
+    if (this.creating || this.starting || !this.selectedSessionId) {
       const generation = this.selectionGeneration;
       if (this.heldStartMode?.generation !== generation) this.heldStartMode = undefined;
       // A refused peer start stays sessionless; next Send retries it, not local.
-      const sessionId = await (this.creating ??
+      const sessionId = await (this.creating ?? this.starting ??
         this.create(
           this.host.harness,
           this.host.peer ? this.host.cwd : undefined,
@@ -15642,7 +15644,7 @@ export class AcpmuxDirectClient {
   }
   /// `session/new` without showing it: a harness switch starts the session behind the pane's chat
   /// and shows it once ready (harnessSwitch.ts). `again` re-runs the caller's step after a Trust answer.
-  async startSession(
+  private async startSessionImpl(
     harness?: string,
     cwd?: string,
     peer?: string,
@@ -15734,6 +15736,36 @@ export class AcpmuxDirectClient {
       };
     }
     return result?.sessionId ? String(result.sessionId) : undefined;
+  }
+
+  async startSession(
+    harness?: string,
+    cwd?: string,
+    peer?: string,
+    again?: () => void,
+    noProject = false,
+    model?: string,
+    declined?: () => void,
+    restricted = false,
+    cloudRegistryId?: string,
+  ): Promise<string | undefined> {
+    const started = this.startSessionImpl(
+      harness,
+      cwd,
+      peer,
+      again,
+      noProject,
+      model,
+      declined,
+      restricted,
+      cloudRegistryId,
+    );
+    const tracked = started.finally(() => {
+      if (this.starting === tracked) this.starting = undefined;
+    });
+    tracked.catch(() => undefined);
+    this.starting = tracked;
+    return started;
   }
   /// Fences delayed Trust answers/replays when selection changes before the next snapshot paints.
   get trustGeneration(): number {
