@@ -1284,3 +1284,48 @@ async fn muse_acp_picker_matches_the_models_and_passes_the_picked_level_at_launc
     crate::hub::muse_effort::options(&meta, &mut options);
     assert_eq!(options, original);
 }
+
+/// A chat start's refusal that lands while a probe failure decides (between its read of
+/// `confirmed` and its write) survives: the two are one step under the retry lock. The hook runs
+/// inside that step and starts the refusal on another thread; were the step split, the refusal
+/// would finish inside the gap and the probe would erase it.
+fn a_refusal_racing_a_probe_failure_survives(failures_before: usize) {
+    use super::super::probe_retry::{ProbeKind, TestHook};
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let hub = hub(&["acme-acp"]);
+        let hour = std::time::Duration::from_secs(3600);
+        for _ in 0..failures_before {
+            hub.probe_failed_after("acme", "timed out".into(), ProbeKind::Acp, [hour; 2]).await;
+        }
+        let writer_hub = hub.clone();
+        let writer = Arc::new(std::sync::Mutex::new(None));
+        let slot = writer.clone();
+        hub.probe_retries.lock().unwrap().hook = Some(TestHook(Box::new(move || {
+            let (done, finished) = std::sync::mpsc::channel();
+            let thread = std::thread::spawn(move || {
+                writer_hub.confirm_refusal("acme", "Authentication required".into());
+                let _ = done.send(());
+            });
+            // Split step: the refusal finishes here. One step: it waits for the lock.
+            let _ = finished.recv_timeout(std::time::Duration::from_millis(300));
+            *slot.lock().unwrap() = Some(thread);
+        })));
+        hub.probe_failed_after("acme", "timed out".into(), ProbeKind::Acp, [hour; 2]).await;
+        writer.lock().unwrap().take().expect("the hook ran").join().unwrap();
+        let row = acme_row(&hub).await;
+        assert_eq!(row["probeError"], json!("Authentication required"), "{row}");
+        assert_eq!(row["probeErrorConfirmed"], json!(true), "{row}");
+        assert!(row.get("probeChecking").is_none(), "{row}");
+    });
+}
+
+#[test]
+fn a_refusal_racing_a_retried_probe_failure_survives() {
+    a_refusal_racing_a_probe_failure_survives(0);
+}
+
+#[test]
+fn a_refusal_racing_a_probe_failure_past_its_tries_survives() {
+    a_refusal_racing_a_probe_failure_survives(super::super::probe_retry::PROBE_RETRY_DELAYS.len());
+}

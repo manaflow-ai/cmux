@@ -470,8 +470,7 @@ impl Hub {
         }
         let changed = self.model_lists.put_live(&harness, models, binary, written);
         if changed {
-            self.probe_errors.lock().unwrap_or_else(PoisonError::into_inner).remove(&harness);
-            self.probe_retries.lock().unwrap_or_else(PoisonError::into_inner).answered(&harness);
+            self.probe_answered(&harness);
             self.announce_harnesses().await;
         } else {
             self.clear_probe_error(&harness).await;

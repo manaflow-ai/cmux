@@ -62,6 +62,20 @@ pub(crate) struct ProbeRetries {
     tokens: HashMap<String, u64>,
     /// Harnesses whose chat start was refused (sign-in, auth): stands until an answer.
     confirmed: std::collections::HashSet<String>,
+    /// Test only: runs inside a probe failure's check-and-write step, retry lock held.
+    #[cfg(all(test, acpmux_tests_hub))]
+    pub(crate) hook: Option<TestHook>,
+}
+
+/// A closure a test runs between a probe failure's read of `confirmed` and its write.
+#[cfg(all(test, acpmux_tests_hub))]
+pub(crate) struct TestHook(pub(crate) Box<dyn FnOnce() + Send>);
+
+#[cfg(all(test, acpmux_tests_hub))]
+impl std::fmt::Debug for TestHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TestHook")
+    }
 }
 
 impl ProbeRetries {
@@ -94,6 +108,14 @@ impl ProbeRetries {
     /// Whether the retry holding `token` is still `harness`'s latest (no answer, no newer retry).
     pub(crate) fn current(&self, harness: &str, token: u64) -> bool {
         self.tokens.get(harness) == Some(&token)
+    }
+
+    /// The point between a probe failure's check and its write (a test's interleaving hook).
+    fn between_check_and_write(&mut self) {
+        #[cfg(all(test, acpmux_tests_hub))]
+        if let Some(TestHook(hook)) = self.hook.take() {
+            hook();
+        }
     }
 
     fn supersede(&mut self, harness: &str) -> u64 {
@@ -166,9 +188,28 @@ impl Hub {
             self.probe_retries.lock().unwrap_or_else(PoisonError::into_inner).failed(harness);
         match next {
             // A confirmed chat-start refusal keeps its own reason: a probe that ran out of tries
-            // never replaces "Authentication required" with a timeout.
-            AfterFailure::Stands if self.probe_error_confirmed(harness) => {}
-            AfterFailure::Stands => self.record_probe_error(harness, reason).await,
+            // never replaces "Authentication required" with a timeout. Every read and write of
+            // `confirmed` and `probe_errors` together holds the retry lock (lock order:
+            // `probe_retries`, then `probe_errors`), so no refusal lands between check and write.
+            AfterFailure::Stands => {
+                let changed = {
+                    let mut retries =
+                        self.probe_retries.lock().unwrap_or_else(PoisonError::into_inner);
+                    let confirmed = retries.confirmed(harness);
+                    retries.between_check_and_write();
+                    !confirmed
+                        && self
+                            .probe_errors
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .insert(harness.to_owned(), reason.clone())
+                            .as_deref()
+                            != Some(reason.as_str())
+                };
+                if changed {
+                    self.announce_harnesses().await;
+                }
+            }
             AfterFailure::Retry(tries) => {
                 let wait = delays[tries];
                 tracing::info!(agent = %harness, error = %reason, ?wait, "model probe failed; trying again");
@@ -176,14 +217,22 @@ impl Hub {
                 // unavailable while the retry runs, and only an answer clears it. Otherwise the
                 // harness reads as checking now: open pickers re-read and stop showing any older
                 // reason (a stale probeError) for it.
-                let confirmed = self.probe_error_confirmed(harness);
-                let stale = !confirmed
-                    && self
-                        .probe_errors
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .remove(harness)
-                        .is_some();
+                // Checked and removed in one step under the retry lock: a refusal confirmed between
+                // the two would otherwise be erased and published as checking.
+                let (confirmed, stale) = {
+                    let mut retries =
+                        self.probe_retries.lock().unwrap_or_else(PoisonError::into_inner);
+                    let confirmed = retries.confirmed(harness);
+                    retries.between_check_and_write();
+                    let stale = !confirmed
+                        && self
+                            .probe_errors
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .remove(harness)
+                            .is_some();
+                    (confirmed, stale)
+                };
                 if !confirmed && (stale || tries == 0) {
                     self.announce_harnesses().await;
                 }
@@ -214,15 +263,56 @@ impl Hub {
     /// A chat start of `harness` was refused (sign-in, auth): recorded at once and confirmed, so no
     /// later probe failure or timeout turns it into checking; only an answer clears it.
     pub(super) async fn record_start_refusal(&self, harness: &str, error: String) {
-        self.probe_retries.lock().unwrap_or_else(PoisonError::into_inner).confirm(harness);
-        self.record_probe_error(harness, error).await;
+        // Confirmed and written under the retry lock, so a probe failure deciding at the same
+        // moment sees both or neither (lock order: `probe_retries`, then `probe_errors`).
+        if self.confirm_refusal(harness, error) {
+            self.announce_harnesses().await;
+        }
     }
 
+    /// The refusal's one locked step: confirmed and its reason written together. Whether the
+    /// reason changed.
+    pub(crate) fn confirm_refusal(&self, harness: &str, error: String) -> bool {
+        let mut retries = self.probe_retries.lock().unwrap_or_else(PoisonError::into_inner);
+        retries.confirm(harness);
+        self.probe_errors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(harness.to_owned(), error.clone())
+            .as_deref()
+            != Some(error.as_str())
+    }
+
+    /// `harness` answered (a probe listed, a chat started): its streak, confirmation and reason end
+    /// in one locked step. Whether it was checking, and whether a reason was removed.
+    pub(crate) fn probe_answered(&self, harness: &str) -> (bool, bool) {
+        let mut retries = self.probe_retries.lock().unwrap_or_else(PoisonError::into_inner);
+        let checking = retries.answered(harness);
+        let removed = self
+            .probe_errors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(harness)
+            .is_some();
+        (checking, removed)
+    }
+
+    /// `harness`'s probe state as one consistent read: its reason, whether a chat-start refusal
+    /// confirmed it, and whether a retry is in flight.
+    pub(crate) fn probe_view(&self, harness: &str) -> (Option<String>, bool, bool) {
+        let retries = self.probe_retries.lock().unwrap_or_else(PoisonError::into_inner);
+        let reason =
+            self.probe_errors.lock().unwrap_or_else(PoisonError::into_inner).get(harness).cloned();
+        (reason, retries.confirmed(harness), retries.checking(harness))
+    }
+
+    #[cfg(all(test, acpmux_tests_hub))]
     /// Whether `harness`'s `probeError` is a confirmed chat-start refusal (`probeErrorConfirmed`).
     pub(crate) fn probe_error_confirmed(&self, harness: &str) -> bool {
         self.probe_retries.lock().unwrap_or_else(PoisonError::into_inner).confirmed(harness)
     }
 
+    #[cfg(all(test, acpmux_tests_hub))]
     /// Whether `harness` is between a failed probe and its retry (`probeChecking`).
     pub(crate) fn probe_checking(&self, harness: &str) -> bool {
         self.probe_retries.lock().unwrap_or_else(PoisonError::into_inner).checking(harness)

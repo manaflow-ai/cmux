@@ -422,13 +422,14 @@ impl Hub {
             if let Some(top) = top {
                 entry.set("topModels", json!(top));
             }
-            if let Some(reason) = probe_errors.get(name) {
+            let (probe_error, confirmed, checking) = self.probe_view(name);
+            if let Some(reason) = probe_error {
                 entry.set("probeError", json!(reason));
-                if self.probe_error_confirmed(name) {
+                if confirmed {
                     // A chat start was refused (sign-in): it stands until an answer, never checking.
                     entry.set("probeErrorConfirmed", json!(true));
                 }
-            } else if self.probe_checking(name) {
+            } else if checking {
                 // A failed probe is being retried (`probe_retry.rs`): unknown, not unavailable.
                 entry.set("probeChecking", json!(true));
             }
