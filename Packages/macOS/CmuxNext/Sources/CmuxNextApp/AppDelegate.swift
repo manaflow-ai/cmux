@@ -245,7 +245,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DebugTimings.markLaunch("frame.commit_start"); CATransaction.setMainCompletion { [weak self] in
                 DebugTimings.markLaunch("first_window_frame_committed")
                 TerminalLaunchFrames.closeLaunches() // the terminals that asked by now are this frame's
-                DebugTimings.markLaunch("first_frame.open_start"); self?.firstFrame.open(); DebugTimings.markLaunch("first_frame.open_done")
+                ImmersiveOnboardingController.afterSplashIntro(of: services?.onboarding.immersiveController, upTo: 1200) { [weak self] in DebugTimings.markLaunch("first_frame.open_start"); self?.firstFrame.open(); DebugTimings.markLaunch("first_frame.open_done") }
             }
         }
         // At idle after the first terminal frame: the palette's command model, the icon catalog (off the main actor), then the hover card. The native palette panel is made on first open. The icon picker and
