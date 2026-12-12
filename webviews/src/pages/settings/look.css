@@ -4073,7 +4073,6 @@
   color: var(--polish-muted);
   font: inherit;
   font-size: var(--text-detail);
-  cursor: pointer;
   transition: color var(--cmux-motion-micro) var(--look-ease);
 }
 
@@ -4195,7 +4194,6 @@
   color: color-mix(in srgb, var(--polish-ink) 86%, transparent);
   font: inherit;
   text-align: start;
-  cursor: pointer;
   min-width: 0;
   transition:
     background-color var(--cmux-motion-micro) var(--look-ease),
@@ -4302,7 +4300,6 @@
   color: color-mix(in srgb, var(--polish-ink) 86%, transparent);
   font: inherit;
   text-align: start;
-  cursor: pointer;
   min-width: 0;
   transition:
     background-color var(--cmux-motion-micro) var(--look-ease),
@@ -5085,10 +5082,6 @@
     background: var(--polish-hover);
     color: var(--polish-ink);
   }
-}
-
-:root[data-settings-look="refined"] .settings .search-clear:active {
-  transform: scale(0.96);
 }
 
 /* Linear-style grouped sidebar search results: [Icon] Section with indented child settings. */

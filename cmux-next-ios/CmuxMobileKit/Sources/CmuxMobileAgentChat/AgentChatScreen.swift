@@ -1253,7 +1253,7 @@ struct UserBubble: View {
                 .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
                 .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.cmuxPressLine)
         .accessibilityIdentifier("chat.prompt.more")
     }
 
