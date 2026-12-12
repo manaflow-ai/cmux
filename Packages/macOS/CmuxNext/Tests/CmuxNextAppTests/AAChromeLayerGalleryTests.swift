@@ -62,7 +62,7 @@ import Testing
                 let scale = CGFloat(shot.width) / root.bounds.width
                 let bytes = try #require(ctx.data).assumingMemoryBound(to: UInt8.self)
                 var pixels: [String: String] = [:]
-                for (region, point) in ChromeLayerColorTests.points(root) {
+                for (region, point) in try ChromeLayerColorTests.points(root) {
                     // The context's rows run top down in memory; a non-flipped root's y runs bottom up.
                     let x = Int((point.x * scale).rounded(.down))
                     let yFromTop = root.isFlipped ? point.y : root.bounds.height - point.y
