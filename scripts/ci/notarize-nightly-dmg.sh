@@ -211,7 +211,18 @@ package_signed_dmg() {
   # app and codesign --verify failed with Permission denied. Modes are not
   # part of the signature, so this keeps the seal.
   chmod -R u+rwX,go+rX,go-w "$app"
-  "$CREATE_DMG_TOOL" --no-code-sign "$app" "$work"
+  # hdiutil inside create-dmg can fail once on its own: nightly-next run
+  # 48981756705 (2026-12-12) lost a notarized build to `hdiutil create ...
+  # -fs APFS: create failed - Directory not empty` on the DMG around the
+  # stapled app, the same step that had passed 5 minutes earlier in that job
+  # (1 of 12 failed nightlies, none of the green ones). Ask once more on an
+  # emptied work dir before the build is thrown away.
+  if ! "$CREATE_DMG_TOOL" --no-code-sign "$app" "$work"; then
+    echo "::warning title=nightly DMG::create-dmg failed once for $app; trying again on an empty work dir"
+    find "$work" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+    sleep 5
+    "$CREATE_DMG_TOOL" --no-code-sign "$app" "$work"
+  fi
   created="$(find "$work" -maxdepth 1 -name '*.dmg' -print -quit)"
   if [ -z "$created" ]; then
     echo "Failed to locate created DMG for $app" >&2

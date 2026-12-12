@@ -148,6 +148,34 @@ class ReportedContexts(unittest.TestCase):
         )
         self.assertTrue(found.ok(), found.report())
 
+    def test_a_rate_limit_that_names_its_end_is_waited_out_not_failed(self) -> None:
+        # cmux#79672 run 48976409048: one 403 "API rate limit exceeded for installation" failed the PR's check.
+        client = checks.GitHub("example/repo", None)
+        answers = [
+            (403, b'{"message": "API rate limit exceeded for installation."}',
+             {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1060"}),
+            (200, b'{"check_runs": []}', {}),
+        ]
+        slept = []
+        real = checks.gh_http.request
+
+        def fake(request, seconds, **kwargs):
+            return real(request, seconds, sleep=slept.append, now=lambda: 1000.0, log=lambda line: None, **kwargs)
+
+        with mock.patch.object(checks.gh_http.deadline_http, "request",
+                               side_effect=lambda *a, **k: (answers[0][0], answers[0][1],
+                                                            checks.gh_http.deadline_http.Headers(answers.pop(0)[2]))), \
+                mock.patch.object(checks.gh_http, "request", side_effect=fake):
+            self.assertEqual(client.get("/repos/example/repo/commits/x/check-runs?per_page=100"), {"check_runs": []})
+        self.assertEqual(len(slept), 1)
+        self.assertGreater(slept[0], 0)
+
+    def test_a_permission_403_is_still_a_failure(self) -> None:
+        client = checks.GitHub("example/repo", None)
+        with mock.patch.object(checks.gh_http, "request", return_value=(403, b'{"message": "Resource not accessible"}', {})):
+            with self.assertRaises(checks.DriftCheckError):
+                client.get("/repos/example/repo/rules/branches/main")
+
     def test_merged_sample_can_follow_a_page_of_unmerged_closures(self) -> None:
         client = checks.GitHub("example/repo", None)
         with mock.patch.object(client, "get", side_effect=[

@@ -95,7 +95,6 @@ LEGACY = {
     "published_in_comments.py": 1,
     "r2-canary-cloudflare.py": 1,
     "receipt_signed.py": 2,
-    "required_status_checks.py": 1,
     "screen_sharing_helper_release.py": 1,
     "seed_derived_data.py": 1,
     "side_lane_placement.py": 1,
@@ -122,6 +121,7 @@ GH_HTTP_READERS = (
     "nightly_next_hedge_verdict.py",
     "pr_red_checks_comment.py",
     "proof_record.py",
+    "required_status_checks.py",
     "tooling_reuse.py",
 )
 # Files that name api.github.com and call deadline_http.request themselves (one try per read), per file, on

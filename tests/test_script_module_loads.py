@@ -328,7 +328,10 @@ def sharing_test_files(root: Path = ROOT, *, analysis=None) -> list[str]:
     modules = {p.stem for p in [*root.glob("scripts/**/*.py"), *root.glob("tests/*.py")]}
     shared = {rel for stem, files in importers.items() if stem in modules and len(files) >= 2 for rel in files}
     shared |= {rel for stem in importers if stem in loaders for rel in importers[stem] | loaders[stem]}
-    return sorted(rel for rel in shared if (root / rel).is_file())
+    # A private copy (tests/git_fixture_env.py) is loaded unregistered in each test file that uses it, so the tests
+    # that load it cover its imports. Imported by name here, the driver itself would register it, and every test's
+    # private copy would then read as a second module object of one file.
+    return sorted(rel for rel in shared if (root / rel).is_file() and Path(rel).stem not in PRIVATE_COPIES)
 
 
 # Run in a fresh interpreter: imports each test module in the given order, then reports any repository file that
@@ -550,6 +553,7 @@ class ScriptModuleLoadTests(unittest.TestCase):
                     "tests/test_ci_guard_check_isolation.py", "scripts/cmux-next/tests/test_build_names.py")
         for rel in required:
             self.assertIn(rel, shared)
+        self.assertEqual([rel for rel in shared if Path(rel).stem in PRIVATE_COPIES], [])
         # The two orders are two fresh interpreters that share nothing: run them at once (each was over a minute).
         orders = (shared, list(reversed(shared)))
         with concurrent.futures.ThreadPoolExecutor(len(orders)) as pool:

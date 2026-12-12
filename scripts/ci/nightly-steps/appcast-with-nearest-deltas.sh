@@ -168,8 +168,9 @@ if prebuild_matches; then
   export SPARKLE_PREBUILT_DELTAS_DIR="$prebuilt/deltas"
   echo "Taking the bases and deltas the keyless prebuild made for $NIGHTLY_BUILD"
 else
-  # The release push fires on the first feed write. Include ready deltas then;
-  # when they are unavailable, publish the full archive and let the tail build them.
+  # With a finished prebuild the item goes out with its deltas (only the signing is left, ~26 s): the release
+  # push fires on the feed's first write, so a delta added after the feed never reaches a pushed Mac
+  # (ask-1f1e9b8ec5). Without one, full-only, and the deltas follow the feed.
   if [ "$mode" = publication ] && [ "${NIGHTLY_NEXT_DELTAS_AFTER_FEED:-}" = true ]; then
     echo "Publishing $NIGHTLY_BUILD full-only; its deltas follow the feed (after-feed mode)"
     full_only

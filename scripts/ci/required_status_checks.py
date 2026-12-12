@@ -51,8 +51,13 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_http  # noqa: E402  (a 403 rate limit, 429, 5xx or network error is asked again)
+
 
 API = "https://api.github.com"
+# How long one read may wait out a rate limit that names its end (the job's timeout-minutes is 10).
+RATE_LIMIT_WAIT_S = 420.0
 BRANCH = "main"
 
 # A mirror of the `required_status_checks` rule on BRANCH. Regenerate with:
@@ -331,13 +336,19 @@ class GitHub:
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
         request = urllib.request.Request(API + path, headers=headers, method="GET")
+        # Through gh_http: cmux#79672's PR run (48976409048) went red on one 403 "API rate limit exceeded for
+        # installation" that reset 5 min later. A rate limit that names its end is waited out within
+        # RATE_LIMIT_WAIT_S (the job's timeout-minutes is 10); only a refusal that outlasts it is a failure.
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                return json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as error:
-            body = error.read().decode("utf-8", "replace")[:300]
-            raise DriftCheckError(f"GET {path} failed with HTTP {error.code}: {body}") from error
-        except (urllib.error.URLError, json.JSONDecodeError, TimeoutError) as error:
+            status, body, _ = gh_http.request(request, 30, rate_budget_s=RATE_LIMIT_WAIT_S)
+        except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as error:
+            raise DriftCheckError(f"GET {path} failed: {error}") from error
+        if status >= 400:
+            text = body.decode("utf-8", "replace")[:300]
+            raise DriftCheckError(f"GET {path} failed with HTTP {status}: {text}")
+        try:
+            return json.loads(body.decode("utf-8"))
+        except json.JSONDecodeError as error:
             raise DriftCheckError(f"GET {path} failed: {error}") from error
 
     def branch_rules(self, branch: str) -> Any:
