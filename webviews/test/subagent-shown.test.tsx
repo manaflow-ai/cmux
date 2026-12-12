@@ -17,7 +17,8 @@ Object.assign(scope, replacements);
 const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { useShownSubagent } = await import("../src/agent-session/acpmux/subagents/subagentShown");
-const { agentTone } = await import("../src/agent-session/acpmux/subagents/agentTones");
+const { agentTone, hashTone, pinAgentTone, resetAgentTones } =
+  await import("../src/agent-session/acpmux/subagents/agentTones");
 const { workflowPaneId } = await import("../src/agent-session/acpmux/summary/workflowTranscript");
 const { BACKGROUND_PANE } = await import("../src/agent-session/acpmux/backgroundTasks/backgroundPane");
 
@@ -39,6 +40,7 @@ afterEach(async () => {
   if (root) await act(async () => root!.unmount());
   root = undefined;
   calls.length = 0;
+  resetAgentTones();
 });
 afterAll(async () => {
   await teardownDom(saved, { window: dom.window, scope });
@@ -80,4 +82,14 @@ test("the parent and Background tasks panes do not publish subagent identity", a
   await show({ ownPane: false, id: "agent-1", title: "Reviewer" });
   await show({ ownPane: false, id: BACKGROUND_PANE, title: "Background tasks" });
   expect(calls).toHaveLength(0);
+});
+
+test("a pinned tone from the parent chat is reported by chat.subagentShown", async () => {
+  const pinnedTone = (hashTone("agent-pinned") + 3) % 5;
+  pinAgentTone("agent-pinned", pinnedTone);
+  await show({ ownPane: true, id: "agent-pinned", title: "NIGHTLY hand-off" });
+  expect(calls.at(-1)).toEqual({
+    method: "chat.subagentShown",
+    params: { subagent: "agent-pinned", title: "NIGHTLY hand-off", tone: pinnedTone },
+  });
 });
