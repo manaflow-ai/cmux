@@ -606,6 +606,27 @@ class NightlyGateTest(unittest.TestCase):
         start, why, (jobs, only) = self.landing(["docs/x.md"])
         self.assertNotIn("web-typecheck", only)
 
+    def test_a_landing_head_checks_each_swift_acpmux_protocol_input(self) -> None:
+        # #70486 changed the Swift wire reply without touching the protocol or allowlist. The
+        # post-merge contract check failed until #71746. Exercise the affected landing tier.
+        for path in (
+            "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/RemoteAcpmuxWire.swift",
+            "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
+            "cmux-tui/crates/cmux-agent-pane-policy/policy.json",
+            "scripts/cmux-next/gen-agent-pane-policy-swift.py",
+            "scripts/ci/check-swift-acpmux-protocol.py",
+            "scripts/ci/swift-acpmux-protocol-allowlist.txt",
+            "tests/test_check_swift_acpmux_protocol.py",
+        ):
+            with self.subTest(path=path):
+                start, _, (jobs, only) = self.landing([path])
+                self.assertIn("pr-pipeline.yml", start)
+                self.assertIn("linux", jobs)
+                self.assertIn("swift-acpmux-protocol", only)
+
+        _, _, (_, only) = self.landing(["Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/README.md"])
+        self.assertNotIn("swift-acpmux-protocol", only)
+
     def test_a_workflow_change_runs_the_workflow_shape_guards_on_the_pr_and_the_landing_head(self) -> None:
         # cmux#58713 (a repeated env block), #57363 and a runs-on without its JIT label each went red only on the
         # feat-cmux-next push: ci-guards.yml's ci group, which reads every workflow, never ran on the pull request.

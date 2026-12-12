@@ -1018,13 +1018,16 @@ exit "$rc"
 
 # acpmux's wire contract is cmux-tui/crates/acpmux/spec/acpmux-protocol.json; the app's Swift side
 # names acpmux methods and param keys by hand. swift-acpmux-protocol.yml keeps its post-merge batch run.
+# Keep this check in the affected landing tier. #70486 changed RemoteAcpmuxWire.swift without changing
+# a named protocol input, and the mismatch first failed in the post-merge batch (#71746).
 [step.swift-acpmux-protocol]
 job = "linux"
+land_gate = true
 timeout = 300
 title = "Swift acpmux calls are in the protocol"
 about = "every acpmux method and param key the Swift app names is in the acpmux protocol, or in the allowlist with its reason"
 inputs = [
-  "Packages/macOS/CmuxNext/Sources/**",
+  "Packages/macOS/CmuxNext/Sources/**/*.swift",
   "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
   "cmux-tui/crates/cmux-agent-pane-policy/policy.json",
   "scripts/cmux-next/gen-agent-pane-policy-swift.py",
