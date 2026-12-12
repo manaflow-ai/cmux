@@ -2008,6 +2008,38 @@
   background-repeat: no-repeat;
 }
 
+/* The Background card's options under the shelf (Switch Automatically, Change Picture, each
+   display's rows, Fill or Fit, Your Images): part of the shelf's card, not a card inside it. */
+:root[data-settings-look="refined"] .settings .backdrop-options {
+  padding-top: var(--look-px-13);
+  background-image: linear-gradient(var(--look-line), var(--look-line));
+  background-position: center top;
+  background-size: 100% 1px;
+  background-repeat: no-repeat;
+}
+
+:root[data-settings-look="refined"] .settings .backdrop-options > :not(.rows) {
+  padding-inline: var(--look-row-pad-x);
+}
+
+:root[data-settings-look="refined"] .settings .backdrop-options > .wallpaper-switch {
+  margin-top: 0;
+}
+
+:root[data-settings-look="refined"] .settings .backdrop-options > .rows {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+:root[data-settings-look="refined"] .settings .backdrop-options + .row {
+  background-image: linear-gradient(var(--look-line), var(--look-line));
+  background-position: center top;
+  background-size: 100% 1px;
+  background-repeat: no-repeat;
+}
+
 :root[data-settings-look="refined"] .settings .bg-shelf-head {
   display: flex;
   align-items: baseline;

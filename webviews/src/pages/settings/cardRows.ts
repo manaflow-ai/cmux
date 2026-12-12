@@ -42,6 +42,9 @@ export const BACKGROUND_OPACITY_KEY = "appearance.backgroundOpacity";
 export const MATERIAL_KEY = "appearance.backgroundBlur";
 /** `appearance.backgroundRotation`: how often a shuffle turns, shown in the card while one is chosen. */
 export const ROTATION_KEY = "appearance.backgroundRotation";
+/** Each display's own background and rotation (`appearance.displayBackgrounds`,
+ * `appearance.displayBackgroundRotations`), drawn under the Background shelf with Switch Automatically. */
+export const DISPLAY_ROWS = ["appearance.displayBackgrounds", "appearance.displayBackgroundRotations"] as const;
 /** The rows the background picker draws, left out of their group while it shows. */
 export const BACKDROP_ROWS: ReadonlySet<string> = new Set([
   BACKGROUND_KEY,
@@ -54,6 +57,7 @@ export const BACKDROP_ROWS: ReadonlySet<string> = new Set([
   SCHEDULE_KEY,
   DYNAMIC_KEY,
   LOCATION_KEY,
+  ...DISPLAY_ROWS,
 ]);
 
 /** Whether the background picker draws (the host lists the art); its rows show in their group otherwise. */

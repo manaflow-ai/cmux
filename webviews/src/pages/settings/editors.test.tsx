@@ -139,6 +139,8 @@ describe("editors", () => {
         for (const row of category.groups.flatMap((group) => group.rows)) {
           if (phase1Keys.has(row.key)) continue;
           if (phase1Widgets?.has("backgroundShelf") && row.key === "appearance.background") continue;
+          // The Background card's options under the shelf draw Change Picture and each display's rows.
+          if (phase1Widgets?.has("backgroundShelf") && BACKDROP_ROWS.has(row.key)) continue;
           if (
             phase1Widgets?.has("textSize") &&
             (row.key === "appearance.metrics.chromeFontSize" || row.key === "appearance.density")

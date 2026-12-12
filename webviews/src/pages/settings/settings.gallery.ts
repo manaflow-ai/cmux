@@ -789,6 +789,57 @@ Object.assign(variants, {
     steps: [wait('[data-card="backdrop"]')],
     note: "Change Background… opens Appearance on its background picker: the art, Material and Opacity, for a workspace.",
   }),
+  "background-options-off": variant("appearance", {
+    focus: "appearance.backgroundRotation",
+    options: { values: { "appearance.background": "starryNight" } },
+    host: {
+      ...host,
+      backdrops: [{ id: "starryNight", title: "Sample night", attribution: "Gallery sample thumbnail" }],
+    },
+    steps: [wait('[data-card="backdrop-options"]')],
+    note: "Background under the shelf: Switch Automatically off, Change Picture inactive, each display's rows (lost in #71825 and #41237, back).",
+  }),
+  "background-options-rotate": variant("appearance", {
+    focus: "appearance.backgroundRotation",
+    options: { values: { "appearance.background": "daily", "appearance.backgroundRotation": 45 } },
+    host: {
+      ...host,
+      backdrops: [{ id: "starryNight", title: "Sample night", attribution: "Gallery sample thumbnail" }],
+    },
+    steps: [wait('[data-card="backdrop-options"]')],
+    note: "Rotate: Shuffle Paintings or Choose Folder…, Change Picture every 45 minutes (custom).",
+  }),
+  "background-options-time-of-day": variant("appearance", {
+    focus: "appearance.background",
+    options: {
+      values: {
+        "appearance.background": "schedule",
+        "appearance.backgroundSchedule": { "07:00": "starryNight", "19:00": "none" },
+      },
+    },
+    host: {
+      ...host,
+      backdrops: [{ id: "starryNight", title: "Sample night", attribution: "Gallery sample thumbnail" }],
+    },
+    steps: [wait('[data-card="backdrop-options"]')],
+    note: "Time of Day: each picture from its time until the next.",
+  }),
+  "background-options-per-display": variant("appearance", {
+    focus: "appearance.displayBackgrounds",
+    options: {
+      values: {
+        "appearance.background": "starryNight",
+        "appearance.displayBackgrounds": { "Built-in Retina Display": "starryNight" },
+        "appearance.displayBackgroundRotations": { "Built-in Retina Display": "hourly" },
+      },
+    },
+    host: {
+      ...host,
+      backdrops: [{ id: "starryNight", title: "Sample night", attribution: "Gallery sample thumbnail" }],
+    },
+    steps: [wait('[data-card="backdrop-options"]')],
+    note: "Each display its own background and rotation.",
+  }),
   "appearance-density": variant("appearance", {
     focus: "card.density",
     options: { values: { "appearance.density": "cozy" } },

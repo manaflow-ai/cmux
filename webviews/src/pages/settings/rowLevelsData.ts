@@ -44,12 +44,9 @@ export const ROW_LEVELS: {
     "appearance.colorTransition.bezierY2": "hidden",
     "appearance.colorTransition.colorSpace": "hidden",
     "appearance.colorTransition.reduceMotion": "hidden",
-    "appearance.backgroundRotation": "hidden",
     "appearance.paneBackgrounds": "hidden",
     "appearance.inactiveWindowDim": "hidden",
     "appearance.wallpaperTint": "hidden",
-    "appearance.displayBackgrounds": "hidden",
-    "appearance.displayBackgroundRotations": "hidden",
     // What each background mode last showed: the Background card keeps it, nothing edits it by hand.
     "appearance.backgroundMemory": "hidden",
     // Written by the Background card's placement preview and Adjust Background…, not a row.
