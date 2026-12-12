@@ -280,6 +280,7 @@ export type PaneSnapshotArgs = {
   setNewSession: React.Dispatch<React.SetStateAction<boolean>>;
   setHandshaken: React.Dispatch<React.SetStateAction<boolean>>;
   handshakenRef: React.RefObject<boolean>;
+  submitsReadyRef: React.RefObject<boolean>;
   reconnectingRef: React.RefObject<boolean>;
   setAwaitsChat: React.Dispatch<React.SetStateAction<boolean>>;
   pendingSubmits: React.RefObject<(() => void)[]>;
@@ -482,6 +483,7 @@ export function paneSnapshotEffect({
   setNewSession,
   setHandshaken,
   handshakenRef,
+  submitsReadyRef,
   reconnectingRef,
   setAwaitsChat,
   pendingSubmits,
@@ -1395,8 +1397,6 @@ export function paneSnapshotEffect({
       if (host.sandboxState === true) void sandbox.read();
       handshakenRef.current = true;
       reconnectingRef.current = false;
-      // Submits made on the New Tab page before acpmux answered go now, in order.
-      for (const run of pendingSubmits.current.splice(0)) run();
       if (
         !onboardingPinned &&
         ((host.newSession && !host.sessionId) ||
@@ -1516,6 +1516,8 @@ export function paneSnapshotEffect({
         paneSends.noAcpmux = true;
         setHostError(undefined);
         setHostErrorShown(false);
+        submitsReadyRef.current = true;
+        for (const run of pendingSubmits.current.splice(0)) run();
         return;
       }
       paneSends.noAcpmux = false;
@@ -1594,6 +1596,7 @@ export function paneSnapshotEffect({
           catalogClientId.current += 1;
           chrome.clientLost();
           directClient.current = undefined;
+          submitsReadyRef.current = false;
           delete window.cmuxAcpmuxActions;
           // A send made until the next client connects waits for it (sendWhenReady.ts `pageClientLink`).
           pageClientLink.lost();
@@ -3338,6 +3341,10 @@ export function paneSnapshotEffect({
       // (heldModePick.ts). It waits for the gesture handler above so its session/set_mode carries
       // the gesture ticket.
       flushHeldModePick();
+      // Submits made on the New Tab page before acpmux connected go now, in order, once
+      // `window.cmuxAcpmuxActions` and `harnessSwitch.connect` are installed.
+      submitsReadyRef.current = true;
+      for (const run of pendingSubmits.current.splice(0)) run();
       // A pending chat's access chip asks this client the mode acpmux starts it in.
       setStartModeSource((harness, cwd) => client.startMode(harness, cwd));
       // Asked again at dispatch, after a send's uploads (direct.ts `sendHold`, CMUX-682).
