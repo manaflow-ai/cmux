@@ -31,6 +31,9 @@ fn exported(rows: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// The app's `ActionID.paletteOnly` (ActionID+PaletteOnly.swift): no menu row, palette only.
+const PALETTE_ONLY: &[&str] = &["macScreen.open"];
+
 const MARKERS: &str = "tests/awaiting-repin";
 
 fn marked(list: &str) -> Vec<String> {
@@ -96,7 +99,11 @@ fn rust_menus_match_the_swift_export() {
     let surfaces = surfaces();
     let swift = surfaces["context_menus"].as_object().expect("context_menus");
     let menus = context_menus::menus();
-    let hidden = awaiting_repin();
+    let mut hidden = awaiting_repin();
+    // Palette-only actions keep their rows in these trees, and the app hides them where it
+    // renders a menu (`ActionRegistry+Menus`), but the Swift export never wrote them
+    // (`ContextMenuCatalog`, ``ActionID/paletteOnly``, #76650): the rule, not the data, hides them.
+    hidden.extend(PALETTE_ONLY.iter().map(|id| (*id).to_owned()));
     let mut rust_names = Vec::new();
     for menu in &menus {
         if menu.entries.is_empty() {

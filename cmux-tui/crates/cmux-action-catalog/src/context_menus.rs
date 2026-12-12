@@ -64,18 +64,10 @@ struct Row {
     index: usize,
 }
 
-/// Actions that keep their placements but never show a menu row: the command palette offers them
-/// instead. The app's `ActionID.paletteOnly` (#76650) lists the same ids, and its
-/// `ContextMenuCatalog` skips them the same way.
-pub const PALETTE_ONLY: &[&str] = &["macScreen.open"];
-
-/// Every placement of every action, by menu, in catalog order, less the [`PALETTE_ONLY`] ones.
+/// Every placement of every action, by menu, in catalog order.
 fn rows() -> BTreeMap<&'static str, Vec<Row>> {
     let mut rows: BTreeMap<&'static str, Vec<Row>> = BTreeMap::new();
     for (index, action) in crate::actions().enumerate() {
-        if PALETTE_ONLY.contains(&action.id) {
-            continue;
-        }
         for placement in action.surface_plan.context_menus {
             rows.entry(placement.context).or_default().push(Row {
                 id: action.id,
