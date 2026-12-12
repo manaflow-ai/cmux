@@ -400,8 +400,9 @@ def test_tree_request_keys_each_revision_in_its_blobless_sparse_checkout() -> No
         (source / "scripts" / "ci").mkdir(parents=True)
         (source / "scripts" / "cmux-next").mkdir(parents=True)
         (source / "cmux-tui").mkdir()
-        (source / "scripts" / "ci" / "cmux_tui_tree_key.py").write_text(
-            (ROOT / "scripts" / "ci" / "cmux_tui_tree_key.py").read_text())
+        for script in ("cmux_tui_tree_key.py", "ci_process_tree.py"):
+            path = Path("scripts/ci") / script
+            (source / path).write_bytes((ROOT / path).read_bytes())
         (source / "scripts" / "cmux-next" / "build-layout-reducer-ffi.sh").write_text("#!/bin/sh\n")
         (source / "cmux-tui" / "Cargo.toml").write_text("[workspace]\n")
         inputs = source / "scripts" / "cmux-next" / "cmux-tui-tree-inputs.txt"
@@ -1260,7 +1261,8 @@ def test_package_workflow_uses_no_shared_build_cache() -> None:
             assert action != "actions/cache" and not action.startswith("actions/cache/"), name
 
     # The reviewed MinGW sysroot is shared only through the secret-backed R2
-    # store. PRs may read it anonymously; only successful branch pushes may save.
+    # store. PRs may read it anonymously. Only successful branch pushes that
+    # built the sysroot may save it.
     windows = jobs["cross-build-windows"]
     assert windows["env"]["CI_CACHE_R2_BUCKET"] == "cmux-ci-cache-next"
     assert windows["environment"] == (
@@ -1280,7 +1282,8 @@ def test_package_workflow_uses_no_shared_build_cache() -> None:
     assert "AWS_ACCESS_KEY_ID" not in restore.get("env", {})
     assert "AWS_SECRET_ACCESS_KEY" not in restore.get("env", {})
     assert save.get("if") == (
-        "${{ success() && github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push' }}"
+        "${{ steps.stored.outputs.hit != 'true' && "
+        "(success() && github.ref == 'refs/heads/feat-cmux-next' && github.event_name == 'push') }}"
     )
     assert save["env"]["AWS_ACCESS_KEY_ID"] == "${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}"
     assert save["env"]["AWS_SECRET_ACCESS_KEY"] == "${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}"
@@ -1905,8 +1908,13 @@ def test_adopted_manifest_check_requires_what_publish_requires():
 
     def artifact_args(text: str, step: str) -> list[str]:
         body = text.split(f"- name: {step}", 1)[1].split("\n      - ", 1)[0]
-        call = body.split("--manifest-file assets/cmux-tui/manifest.json", 1)[1].split("--artifact-directory", 1)[0]
-        return re.findall(r"--(?:require|forbid)-artifact [\w.-]+", call)
+        calls = body.replace("\\\n", " ").split("verify_published_manifest.py")[1:]
+        local_checks = [
+            line for line in (call.splitlines()[0] for call in calls)
+            if re.search(r"--artifact-directory assets/cmux-tui(?:\s|$)", line)
+        ]
+        assert len(local_checks) == 1, f"{step} must verify one local cmux-tui manifest"
+        return re.findall(r"--(?:require|forbid)-artifact [\w.-]+", local_checks[0])
 
     published = artifact_args(workflow_job(artifacts, "publish"), "Verify Unix manifests before upload")
     adopted = artifact_args(workflow_job(artifacts, "adopt-commit-manifest"), "Verify the prepared manifest")
