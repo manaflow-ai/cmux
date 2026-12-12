@@ -60,3 +60,4 @@ cmux-mobile-link = { workspace = true, features = ["testing"] }
 cmux-rd-core.workspace = true
 cmux-rd-engine.workspace = true
 tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }

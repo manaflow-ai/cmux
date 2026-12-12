@@ -36,11 +36,22 @@
 //!   `sessionChangedDelta`): the next patch builds on exactly that row;
 //! - anything that is not a row.
 //!
+//! While the phone reads its Workspaces list, rows wait for it (2026-12-11, `list_first.rs`). A
+//! phone that linked 6 s after the Mac app restarted got a row for 365 of its 366 chats in the
+//! minute it read the list, and the list had 17 KB/s of the link: 67.6 s for a list that took
+//! 6.6 s two minutes later. A channel told to hold ([`RowPace::hold_for_list`]) keeps every row
+//! that would wait its interval anyway, first rows included, until the list is whole
+//! ([`RowPace::list_settled`]), and then lets them go spread out ([`RELEASE_BYTES`] per
+//! [`RELEASE_STEP`]), each chat's newest row only. The open chat, and anything a person reads as
+//! news, still goes at once. To a phone that takes row patches the same holds for a chat's rows
+//! and its `_acpmux/session_patch`es, kept whole and in order (a patch builds on the row before
+//! it): a change of such a chat that may not wait takes the chat's held ones out ahead of it.
+//!
 //! It needs nothing from acpmux, so every phone in the field gets it from a Mac with this host.
 //! A phone that wants every row opens the channel with `args.rowPaceMs = 0`; another number is
 //! the interval.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -53,6 +64,13 @@ const MOST: Duration = Duration::from_secs(30);
 const HELD_BYTES_MOST: usize = 2 << 20;
 /// How acpmux starts every row notice (acpmux `server/outbound.rs`): what is not one is never parsed.
 const ROW_PREFIX: &str = r#"{"jsonrpc":"2.0","method":"_acpmux/session_changed""#;
+/// How acpmux starts a row's patch (`server/outbound_hidden.rs`).
+const PATCH_PREFIX: &str = r#"{"jsonrpc":"2.0","method":"_acpmux/session_patch""#;
+/// Past this many bytes held for the list, the hold ends (a Mac with thousands of chats).
+const LIST_HELD_BYTES_MOST: usize = 8 << 20;
+/// After the list is whole, the rows held for it go this many bytes of text per step.
+pub const RELEASE_BYTES: usize = 16 << 10;
+pub const RELEASE_STEP: Duration = Duration::from_millis(250);
 
 /// Whether a row of this kind only refreshes what a list shows of the chat, so the next row of
 /// the chat can stand in for it. Every other kind goes at once.
@@ -115,6 +133,30 @@ pub struct Stats {
     /// How often the phone said which chats are open, and how many it named last.
     pub told: u64,
     pub open: u64,
+    /// Rows and patches kept back while the phone read its Workspaces list, and their bytes.
+    pub list_held: u64,
+    pub list_held_bytes: u64,
+}
+
+/// A row or a patch of a chat whose rows build on each other (`rowSeq`), as a row notice's head.
+struct SeqHead {
+    chat: String,
+    id: String,
+    /// Only refreshes the row, and changes nothing a person reads of the chat.
+    quiet: bool,
+}
+
+/// One kept for the list, whole: it goes out as it came, after the ones before it.
+struct Queued {
+    chat: String,
+    text: String,
+}
+
+/// One on its way out at `due`, after the ones ahead of it.
+struct Ready {
+    due: Instant,
+    chat: String,
+    text: String,
 }
 
 struct Held {
@@ -145,6 +187,16 @@ pub struct RowPace {
     sent: HashMap<String, Instant>,
     held: HashMap<String, Held>,
     held_bytes: usize,
+    /// The phone reads its Workspaces list: rows wait for it ([`Self::hold_for_list`]).
+    for_list: bool,
+    /// Rows and patches that build on each other, kept for the list in the order they came.
+    queued: VecDeque<Queued>,
+    queued_bytes: usize,
+    /// What goes at its time, in order: the queue after the list, a chat's kept ones ahead of
+    /// a change of it that may not wait.
+    ready: VecDeque<Ready>,
+    /// Until when the rows kept for the list go spread out: "too much held" waits for it.
+    spread_until: Option<Instant>,
     stats: Stats,
 }
 
@@ -158,8 +210,136 @@ impl RowPace {
             sent: HashMap::new(),
             held: HashMap::new(),
             held_bytes: 0,
+            for_list: false,
+            queued: VecDeque::new(),
+            queued_bytes: 0,
+            ready: VecDeque::new(),
+            spread_until: None,
             stats: Stats::default(),
         }
+    }
+
+    /// The phone is reading its Workspaces list on this link: until [`Self::list_settled`], a
+    /// row that only refreshes a chat that is not open waits, its chat's first one too. Nothing
+    /// for a channel that sends every row (`rowPaceMs: 0`).
+    pub fn hold_for_list(&mut self) {
+        self.for_list = !self.every.is_zero();
+    }
+
+    /// Whether rows wait for the list now.
+    pub fn holds_for_list(&self) -> bool {
+        self.for_list
+    }
+
+    /// The list is whole (or nothing waits for it any more): what was kept goes, spread out from
+    /// `now`, each chat's newest row only and what builds on each other in the order it came.
+    pub fn list_settled(&mut self, now: Instant) {
+        if !self.for_list {
+            return;
+        }
+        self.for_list = false;
+        let mut at = now;
+        let mut step = 0usize;
+        let mut spread = |bytes: usize| {
+            if step > 0 && step + bytes > RELEASE_BYTES {
+                at += RELEASE_STEP;
+                step = 0;
+            }
+            step += bytes;
+            at
+        };
+        for Queued { chat, text } in std::mem::take(&mut self.queued) {
+            let due = spread(text.len());
+            self.ready.push_back(Ready { due, chat, text });
+        }
+        self.queued_bytes = 0;
+        // Each chat's kept row, in an order that does not change from run to run.
+        let mut chats: Vec<String> = self.held.keys().cloned().collect();
+        chats.sort();
+        for chat in chats {
+            if let Some(held) = self.held.get_mut(&chat) {
+                held.due = spread(held.text.len());
+            }
+        }
+        self.spread_until = Some(at);
+    }
+
+    /// Whether everything held goes now: too much of it, and not the list's rows on their way.
+    fn too_much(&self, now: Instant) -> bool {
+        self.held_bytes > HELD_BYTES_MOST
+            && self.ready.is_empty()
+            && self.spread_until.is_none_or(|until| now >= until)
+    }
+
+    fn kept_for_list(&mut self, bytes: usize) {
+        self.stats.list_held += 1;
+        self.stats.list_held_bytes += bytes as u64;
+    }
+
+    /// Whether a row or patch of `chat` is kept for the list or on its way out.
+    fn keeps(&self, chat: &str, id: &str) -> bool {
+        self.queued.iter().any(|kept| kept.chat == chat || kept.chat == id)
+            || self.ready.iter().any(|kept| kept.chat == chat || kept.chat == id)
+    }
+
+    /// `chat`'s kept rows and patches go at `now`, in the order they came and ahead of every
+    /// other chat's, then `last` (a change of the chat that may not wait).
+    fn release(&mut self, chat: &str, id: &str, last: Option<String>, now: Instant) {
+        if !self.keeps(chat, id) {
+            if let Some(text) = last {
+                self.ready.push_front(Ready { due: now, chat: chat.to_owned(), text });
+            }
+            return;
+        }
+        let mut first = VecDeque::new();
+        let mut rest = VecDeque::with_capacity(self.ready.len());
+        for kept in std::mem::take(&mut self.ready) {
+            if kept.chat == chat || kept.chat == id {
+                first.push_back(Ready { due: now, ..kept });
+            } else {
+                rest.push_back(kept);
+            }
+        }
+        let mut queued = VecDeque::with_capacity(self.queued.len());
+        for kept in std::mem::take(&mut self.queued) {
+            if kept.chat == chat || kept.chat == id {
+                self.queued_bytes = self.queued_bytes.saturating_sub(kept.text.len());
+                first.push_back(Ready { due: now, chat: kept.chat, text: kept.text });
+            } else {
+                queued.push_back(kept);
+            }
+        }
+        self.queued = queued;
+        if let Some(text) = last {
+            first.push_back(Ready { due: now, chat: chat.to_owned(), text });
+        }
+        // Ahead of the rest, after any that are due now already (another chat's, released before).
+        let ahead = rest.iter().take_while(|kept| kept.due <= now).count();
+        let tail = rest.split_off(ahead);
+        rest.extend(first);
+        rest.extend(tail);
+        self.ready = rest;
+    }
+
+    /// A row or patch that builds on the one before it, while rows wait for the list: kept, or
+    /// `Some` to send now. One that may not wait goes after its chat's kept ones ([`Self::flush`]).
+    fn take_seq(&mut self, head: SeqHead, text: String, now: Instant) -> Option<String> {
+        let chats = self.open.as_ref().unwrap_or(&self.attached);
+        let open = chats.contains(&head.chat) || chats.contains(&head.id);
+        if head.quiet && !open {
+            self.kept_for_list(text.len());
+            self.queued_bytes += text.len();
+            self.queued.push_back(Queued { chat: head.chat, text });
+            if self.queued_bytes + self.held_bytes > LIST_HELD_BYTES_MOST {
+                self.list_settled(now);
+            }
+            return None;
+        }
+        if !self.keeps(&head.chat, &head.id) {
+            return Some(text);
+        }
+        self.release(&head.chat, &head.id, Some(text), now);
+        None
     }
 
     /// The pace of a channel opened with `args`: its `rowPaceMs`, else `CMUX_MOBILE_ROW_PACE_MS`,
@@ -197,6 +377,8 @@ impl RowPace {
             match request.get("method").and_then(Value::as_str) {
                 Some("_acpmux/attach") => {
                     self.attached.insert(session.to_owned());
+                    // What builds on each other goes now, ahead of the attach's reply.
+                    self.release(session, session, None, Instant::now());
                     // Its row held from before the attach is older than the attach's reply.
                     if let Some(held) = self.held.remove(session) {
                         self.held_bytes = self.held_bytes.saturating_sub(held.text.len());
@@ -232,8 +414,25 @@ impl RowPace {
             .take(OPEN_MOST)
             .map(str::to_owned)
             .collect();
-        for held in self.held.iter_mut().filter(|(chat, _)| open.contains(*chat)).map(|(_, held)| held) {
-            held.due = now;
+        if self.for_list {
+            // A chat opened while rows wait for the list: its row goes now, not with the rest.
+            let mut chats: Vec<&String> = open.iter().filter(|chat| self.held.contains_key(*chat)).collect();
+            chats.sort();
+            for chat in chats {
+                let Some(held) = self.held.remove(chat) else { continue };
+                self.held_bytes = self.held_bytes.saturating_sub(held.text.len());
+                self.sending(held.text.len());
+                self.shown(chat, held.attention);
+                self.sent.insert(chat.clone(), now);
+                self.ready.push_front(Ready { due: now, chat: chat.clone(), text: held.text });
+            }
+        } else {
+            for held in self.held.iter_mut().filter(|(chat, _)| open.contains(*chat)).map(|(_, held)| held) {
+                held.due = now;
+            }
+        }
+        for chat in &open {
+            self.release(chat, chat, None, now);
         }
         self.stats.told += 1;
         self.stats.open = open.len() as u64;
@@ -272,10 +471,31 @@ impl RowPace {
     /// A message from acpmux for the phone: `Some` to send it now, `None` when it is a row that
     /// waits for its chat's interval ([`Self::flush`] gives it back).
     pub fn take(&mut self, text: String, now: Instant) -> Option<String> {
-        if self.every.is_zero() || !text.starts_with(ROW_PREFIX) {
+        if self.every.is_zero() {
             return Some(text);
         }
-        let Some(head) = row_of(&text) else { return Some(text) };
+        let row = text.starts_with(ROW_PREFIX);
+        // Something is kept: for the list, or on its way out since the list was whole.
+        let keeping = self.for_list || !self.ready.is_empty();
+        if !(row || keeping && text.starts_with(PATCH_PREFIX)) {
+            return Some(text);
+        }
+        let Some(head) = row.then(|| row_of(&text)).flatten() else {
+            // A row a patch builds on, or a patch: never replaced, and kept only for the list.
+            if !keeping {
+                return Some(text);
+            }
+            let Some(head) = seq_of(&text) else { return Some(text) };
+            if self.for_list {
+                return self.take_seq(head, text, now);
+            }
+            // The list is whole and the chat's kept ones are on their way: after them, now.
+            if self.keeps(&head.chat, &head.id) {
+                self.release(&head.chat, &head.id, Some(text), now);
+                return None;
+            }
+            return Some(text);
+        };
         // The open chat is a realtime stream; so is anything a person would read as news.
         let news = self.shown.get(&head.chat).is_some_and(|shown| *shown != head.attention);
         let waits = held_kind(&head.kind) && !news && !self.is_open(&head);
@@ -299,6 +519,16 @@ impl RowPace {
             return None;
         }
         let every = self.every;
+        if self.for_list {
+            // Its chat's first row too: the list has the link until it is whole.
+            self.kept_for_list(text.len());
+            self.held_bytes += text.len();
+            self.held.insert(chat, Held { due: now, text, attention });
+            if self.queued_bytes + self.held_bytes > LIST_HELD_BYTES_MOST {
+                self.list_settled(now);
+            }
+            return None;
+        }
         match self.sent.get(&chat) {
             Some(last) if now.saturating_duration_since(*last) < every => {
                 self.held_bytes += text.len();
@@ -316,15 +546,30 @@ impl RowPace {
 
     /// When the next held row is due: now when too much is held.
     pub fn due(&self, now: Instant) -> Option<Instant> {
-        if self.held_bytes > HELD_BYTES_MOST {
+        let ready = self.ready.front().map(|kept| kept.due);
+        if self.for_list {
+            // The rows kept for the list wait for it, however many.
+            return ready;
+        }
+        if self.too_much(now) {
             return Some(now);
         }
-        self.held.values().map(|held| held.due).min()
+        self.held.values().map(|held| held.due).chain(ready).min()
     }
 
     /// The held rows that are due, oldest first (all of them when too much is held).
     pub fn flush(&mut self, now: Instant) -> Vec<String> {
-        let all = self.held_bytes > HELD_BYTES_MOST;
+        let mut out = Vec::new();
+        // In the order they came: one that is not due yet holds the ones after it.
+        while self.ready.front().is_some_and(|kept| kept.due <= now) {
+            if let Some(kept) = self.ready.pop_front() {
+                out.push(kept.text);
+            }
+        }
+        if self.for_list {
+            return out;
+        }
+        let all = self.too_much(now);
         let mut due: Vec<(Instant, String)> = self
             .held
             .iter()
@@ -332,7 +577,7 @@ impl RowPace {
             .map(|(chat, held)| (held.due, chat.clone()))
             .collect();
         due.sort();
-        let mut out = Vec::with_capacity(due.len());
+        out.reserve(due.len());
         for (_, chat) in due {
             let Some(held) = self.held.remove(&chat) else { continue };
             self.held_bytes = self.held_bytes.saturating_sub(held.text.len());
@@ -367,6 +612,38 @@ fn row_of(text: &str) -> Option<RowHead> {
         kind,
         attention: attention(params.get("session")),
     })
+}
+
+/// The head of a row or patch that carries `rowSeq`: its chat, and whether it may wait.
+fn seq_of(text: &str) -> Option<SeqHead> {
+    let value = serde_json::from_str::<Value>(text).ok()?;
+    let params = value.get("params")?;
+    params.get("rowSeq")?;
+    let id = params.get("sessionId").and_then(Value::as_str);
+    let chat = params.get("qualifiedSessionId").and_then(Value::as_str).or(id)?.to_owned();
+    let kind = params.get("kind").and_then(Value::as_str).unwrap_or_default();
+    // A whole row says what a person reads of the chat, and what was shown before is not known
+    // for a chat heard for the first time: only a row that reads as at rest waits. A patch waits
+    // unless it touches one of those fields.
+    let quiet = held_kind(kind)
+        && match (params.get("session"), params.get("patch")) {
+            (Some(session), _) => at_rest(session),
+            (None, Some(patch)) => !["status", "indicator", "pendingPermissions", "lastTurn"]
+                .iter()
+                .any(|field| patch.get(field).is_some()),
+            (None, None) => false,
+        };
+    Some(SeqHead { id: id.unwrap_or(&chat).to_owned(), chat, quiet })
+}
+
+/// Whether a whole row reads as a chat nothing is asked of: no pending ask.
+fn at_rest(session: &Value) -> bool {
+    match session.get("pendingPermissions") {
+        None | Some(Value::Null) => true,
+        Some(Value::Number(count)) => count.as_u64() == Some(0),
+        Some(Value::Array(asks)) => asks.is_empty(),
+        Some(_) => false,
+    }
 }
 
 #[cfg(test)]
@@ -709,5 +986,190 @@ mod tests {
         }
         assert_eq!(pace.due(start), Some(start));
         assert_eq!(pace.flush(start).len(), 400);
+    }
+
+    /// A row or a patch of a chat whose rows build on each other.
+    fn based(chat: &str, kind: &str, n: u64, asks: u64) -> String {
+        serde_json::json!({"jsonrpc":"2.0","method":"_acpmux/session_changed","params":{"sessionId":chat,"kind":kind,"seq":n,"rowSeq":n,
+            "session":{"sessionId":chat,"status":"idle","pendingPermissions":asks,"preview":format!("word {n}")}}})
+        .to_string()
+    }
+
+    fn patch(chat: &str, kind: &str, n: u64, patch: Value) -> String {
+        serde_json::json!({"jsonrpc":"2.0","method":"_acpmux/session_patch","params":{"sessionId":chat,"kind":kind,"seq":n,"rowSeq":n,
+            "baseRowSeq":n - 1,"patch":patch}})
+        .to_string()
+    }
+
+    fn chat_of(text: &str) -> String {
+        serde_json::from_str::<Value>(text).unwrap()["params"]["sessionId"].as_str().unwrap().to_owned()
+    }
+
+    /// Everything the pace lets go from `from` on, with when, until nothing is due.
+    fn drain(pace: &mut RowPace, from: Instant) -> Vec<(Duration, String)> {
+        let mut out = Vec::new();
+        let mut now = from;
+        while let Some(due) = pace.due(now) {
+            now = now.max(due);
+            out.extend(pace.flush(now).into_iter().map(|text| (now - from, text)));
+        }
+        out
+    }
+
+    #[test]
+    fn rows_wait_for_the_list_and_then_go_spread_out_newest_only() {
+        // A Mac app restart: acpmux says a row for each of 366 chats, some twice, to a phone that
+        // has no chat open and reads its Workspaces list (an older phone: rows without `rowSeq`).
+        let mut pace = RowPace::new(EVERY);
+        pace.hold_for_list();
+        let start = Instant::now();
+        let pad = "x".repeat(4000);
+        let big = |chat: &str, seq: u64| {
+            format!(
+                r#"{{"jsonrpc":"2.0","method":"_acpmux/session_changed","params":{{"sessionId":"{chat}","kind":"row","seq":{seq},"pad":"{pad}"}}}}"#
+            )
+        };
+        for i in 0..366u64 {
+            let now = start + Duration::from_millis(i * 10);
+            assert!(pace.take(big(&format!("c{i:03}"), i), now).is_none(), "a chat's first row waits too");
+            if i.is_multiple_of(3) {
+                assert!(pace.take(big(&format!("c{i:03}"), 1000 + i), now).is_none());
+            }
+        }
+        // However long the list takes, nothing goes and nothing is due.
+        let long = start + Duration::from_secs(60);
+        assert_eq!(pace.due(long), None);
+        assert!(pace.flush(long).is_empty());
+        assert_eq!(pace.stats().sent, 0);
+        assert_eq!(pace.stats().list_held, 366);
+        // The list is whole: each chat's newest row, no more than RELEASE_BYTES a step.
+        pace.list_settled(long);
+        assert!(!pace.holds_for_list());
+        let sent = drain(&mut pace, long);
+        assert_eq!(sent.len(), 366, "one row a chat, none lost");
+        for (i, (_, text)) in sent.iter().enumerate() {
+            let i = i as u64;
+            assert_eq!(chat_of(text), format!("c{i:03}"));
+            assert_eq!(seq(text), if i.is_multiple_of(3) { 1000 + i } else { i }, "the newest of the chat");
+        }
+        let mut steps: HashMap<Duration, usize> = HashMap::new();
+        for (at, text) in &sent {
+            *steps.entry(*at).or_default() += text.len();
+        }
+        assert!(steps.len() > 50, "spread over steps, not one burst: {}", steps.len());
+        assert!(steps.values().all(|bytes| *bytes <= RELEASE_BYTES), "{steps:?}");
+        assert!(steps.keys().all(|at| at.as_millis() % RELEASE_STEP.as_millis() == 0));
+        // After that the channel paces as it always did: a first change goes at once.
+        let after = long + Duration::from_secs(120);
+        assert!(pace.take(big("c000", 5000), after).is_some());
+        assert!(pace.take(big("c000", 5001), after).is_none());
+    }
+
+    #[test]
+    fn the_open_chat_and_news_do_not_wait_for_the_list() {
+        let mut pace = RowPace::new(EVERY);
+        pace.hold_for_list();
+        let start = Instant::now();
+        attach(&mut pace, "open");
+        for (n, kind) in HELD_KINDS.iter().enumerate() {
+            let n = n as u64;
+            assert_eq!(pace.take(row("open", kind, n), start).as_deref().map(seq), Some(n), "{kind}");
+        }
+        // A chat that is not open: its refresh waits, what a person must see does not, and the
+        // refresh it replaced never follows.
+        assert!(pace.take(state("b", "row", 1, "running", 0, "t1"), start).is_none());
+        let asks = pace.take(state("b", "permission_request", 2, "running", 1, "t1"), start);
+        assert_eq!(asks.as_deref().map(seq), Some(2));
+        assert!(pace.take(state("b", "row", 3, "running", 1, "t1"), start).is_none());
+        let done = pace.take(state("b", "row", 4, "idle", 0, "t1"), start);
+        assert_eq!(done.as_deref().map(seq), Some(4), "news of a chat whose last row is known");
+        for kind in ["turn_result", "created", "user_message", "turn_error"] {
+            assert!(pace.take(row("c", kind, 9), start).is_some(), "{kind}");
+        }
+        // A chat the phone opens while the list is read gets its kept row then.
+        assert!(pace.take(row("d", "row", 1), start).is_none());
+        assert!(pace.take(row("e", "row", 1), start).is_none());
+        let now = start + Duration::from_secs(1);
+        assert!(open(&mut pace, &["d"], now).is_some());
+        assert_eq!(pace.due(now), Some(now));
+        let sent = pace.flush(now);
+        assert_eq!(sent.iter().map(|t| chat_of(t)).collect::<Vec<_>>(), ["d"]);
+        assert_eq!(pace.due(now), None, "e still waits for the list");
+        pace.list_settled(now);
+        assert_eq!(drain(&mut pace, now).iter().map(|(_, t)| chat_of(t)).collect::<Vec<_>>(), ["e"]);
+    }
+
+    #[test]
+    fn rows_that_build_on_each_other_wait_whole_and_in_order() {
+        // A phone that takes row patches: each row and patch must arrive, in the order it came.
+        let mut pace = RowPace::new(EVERY);
+        pace.hold_for_list();
+        let start = Instant::now();
+        assert!(pace.take(based("a", "row", 1, 0), start).is_none());
+        assert!(pace.take(based("b", "row", 1, 0), start).is_none());
+        assert!(pace.take(patch("a", "row", 2, serde_json::json!({"preview":"two"})), start).is_none());
+        assert!(pace.take(patch("b", "usage_stats", 2, serde_json::json!({"usage":{}})), start).is_none());
+        assert_eq!(pace.due(start + Duration::from_secs(30)), None);
+        // b asks the user something: its kept row and patch go first, then the ask; a's wait on.
+        let ask = patch("b", "permission_request", 3, serde_json::json!({"pendingPermissions":1}));
+        assert!(pace.take(ask, start).is_none());
+        let sent = pace.flush(start);
+        assert_eq!(
+            sent.iter().map(|t| (chat_of(t), seq(t))).collect::<Vec<_>>(),
+            [("b".to_owned(), 1), ("b".to_owned(), 2), ("b".to_owned(), 3)]
+        );
+        assert_eq!(pace.due(start), None);
+        // With nothing of b kept, its next change that may not wait goes at once.
+        let turn = patch("b", "row", 4, serde_json::json!({"status":"idle"}));
+        assert!(pace.take(turn, start).is_some());
+        // A whole row with a pending ask does not wait either; one of a chat never heard does.
+        assert!(pace.take(based("c", "row", 1, 2), start).is_some());
+        // The phone opens a: its kept ones go now, and it is realtime from then on.
+        attach(&mut pace, "a");
+        let now = Instant::now();
+        let sent = pace.flush(now);
+        assert_eq!(
+            sent.iter().map(|t| (chat_of(t), seq(t))).collect::<Vec<_>>(),
+            [("a".to_owned(), 1), ("a".to_owned(), 2)]
+        );
+        assert!(pace.take(patch("a", "row", 3, serde_json::json!({"preview":"three"})), now).is_some());
+        // The list is whole: what is left goes in order, and a patch that comes while a chat's
+        // kept ones are on their way goes after them.
+        assert!(pace.take(based("d", "row", 1, 0), now).is_none());
+        assert!(pace.take(based("e", "row", 1, 0), now).is_none());
+        pace.list_settled(now);
+        assert!(pace.take(patch("e", "row", 2, serde_json::json!({"preview":"two"})), now).is_none());
+        let sent = drain(&mut pace, now);
+        assert_eq!(
+            sent.iter().map(|(_, t)| (chat_of(t), seq(t))).collect::<Vec<_>>(),
+            [("d".to_owned(), 1), ("e".to_owned(), 1), ("e".to_owned(), 2)]
+        );
+        // Nothing kept any more: rows and patches pass as they always did.
+        assert!(pace.take(based("d", "row", 2, 0), now).is_some());
+        assert!(pace.take(patch("d", "row", 3, serde_json::json!({})), now).is_some());
+        assert_eq!(pace.stats().list_held, 6);
+    }
+
+    #[test]
+    fn too_much_kept_for_the_list_ends_the_hold_and_zero_never_holds() {
+        let mut pace = RowPace::new(EVERY);
+        pace.hold_for_list();
+        let start = Instant::now();
+        let pad = "x".repeat(64 << 10);
+        let mut n = 0;
+        while pace.holds_for_list() {
+            n += 1;
+            assert!(n < 1000);
+            let text = format!(
+                r#"{{"jsonrpc":"2.0","method":"_acpmux/session_changed","params":{{"sessionId":"c{n}","kind":"row","seq":{n},"pad":"{pad}"}}}}"#
+            );
+            assert!(pace.take(text, start).is_none());
+        }
+        assert!(n * (64 << 10) >= LIST_HELD_BYTES_MOST);
+        assert_eq!(drain(&mut pace, start).len(), n, "none lost");
+        let mut every = RowPace::new(Duration::ZERO);
+        every.hold_for_list();
+        assert!(!every.holds_for_list());
+        assert!(every.take(row("a", "row", 1), start).is_some());
     }
 }

@@ -679,6 +679,10 @@ async fn daemon(
     let policy = daemon_line_policy(machine, &peer.device_id, config.agent_tab_host.clone());
     // The workspace list's channel reads large lines (a page of rows, a whole tree) as compressed
     // envelopes when the phone asks (`link_deflate.rs`): the bytes that cost a slow link time.
+    // A phone's channel on a stream of its own may be the one its Workspaces list is read on
+    // (`list_first.rs`): the link's chat rows wait while it reads.
+    let own_stream = sender.on_input_stream() || sender.lane() == cmux_mobile_link::Lane::List;
+    let list_gate = (!machine && own_stream).then(|| crate::list_first::gate(&peer.session_id));
     // A terminal's channel asks for one deflate stream over all its lines instead
     // (cmux-mobile-link `stream_deflate.rs`): its lines are small and alike.
     let framing = DaemonFraming::asked(args);
@@ -694,6 +698,7 @@ async fn daemon(
         receiver,
         peer.session_exposure.clone(),
         framing,
+        list_gate,
     )
     .await
 }
@@ -733,6 +738,7 @@ async fn chief(
         receiver,
         None,
         DaemonFraming::Text,
+        None,
     )
     .await
 }
@@ -753,6 +759,7 @@ async fn splice(
     mut receiver: ChannelReceiver,
     exposure: Option<tokio::sync::watch::Receiver<crate::control::SessionExposure>>,
     mut framing: DaemonFraming,
+    list_gate: Option<Arc<crate::list_first::Gate>>,
 ) -> Result<(), Refusal> {
     // The daemon lane: a new terminal opens in its pane's folder (with_pane_folder).
     let terminal_folders =
@@ -898,6 +905,9 @@ async fn splice(
         }
     });
 
+    // This channel's reads of the Workspaces list (`list_first.rs`), gone with the channel.
+    let list_read = list_gate.map(|gate| Arc::new(crate::list_first::Read::new(gate)));
+    let list_asked = list_read.clone();
     // Phone → daemon, filtered.
     let refusals = lines_tx;
     let releases = Arc::clone(&pending);
@@ -960,6 +970,10 @@ async fn splice(
                 }
                 if line.iter().all(u8::is_ascii_whitespace) {
                     continue;
+                }
+                // The list is being read on this channel, until the phone has its last page.
+                if let Some(read) = &list_asked {
+                    read.heard(&line);
                 }
                 let refused = marked.refusal(&line).await;
                 if let Some(answer) =
@@ -1067,11 +1081,17 @@ async fn splice(
             line = lines_rx.recv() => match line {
                 Some(line) => {
                     let Some(line) = exposed_daemon_line(line, exposure.as_ref()) else { continue };
+                    // The list's last page, once the phone has it, ends what waits for the list.
+                    let last_page = list_read.as_ref().filter(|read| read.last_page(&line)).cloned();
                     let Some(frame) = framing.frame(line).await else {
                         ended = "the line compressor failed";
                         break;
                     };
-                    if sender.send(frame).await.is_err() {
+                    let sent = sender.send(frame).await;
+                    if let Some(read) = last_page {
+                        read.last_page_sent(crate::list_first::LAST_PAGE_WAIT);
+                    }
+                    if sent.is_err() {
                         ended = "the phone's channel is gone";
                         // The phone is gone (its close frame, a removed phone). Its
                         // close reaches the phone-to-daemon task, which releases its
@@ -1457,6 +1477,21 @@ async fn acpmux(
     let mut asked = crate::chat_traffic::Asked::default();
     // The other chats' rows go at a low rate (`acpmux_row_pace.rs`).
     let mut rows = crate::acpmux_row_pace::RowPace::for_channel(args);
+    // A phone that reads its Workspaces list on this link gets the list first: the rows of chats
+    // it has not open wait for it (`list_first.rs`). A machine peer reads no such list.
+    let list_gate =
+        (!machine && crate::list_first::asked(args)).then(|| crate::list_first::gate(&peer.session_id));
+    if list_gate.is_some() {
+        rows.hold_for_list();
+    }
+    let held_for_list = std::time::Instant::now();
+    let list_settled = async {
+        match list_gate {
+            Some(gate) => gate.settled(crate::list_first::GRACE, crate::list_first::MOST).await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::pin!(list_settled);
     let mut listening = !as_phone;
     let mut exposure = peer.session_exposure.clone();
     let mut bound_sessions = HashSet::<String>::new();
@@ -1553,6 +1588,18 @@ async fn acpmux(
                 }
                 _ => break,
             },
+            // The list is whole, or nothing waits for it any more: the rows kept for it go.
+            () = &mut list_settled, if rows.holds_for_list() => {
+                let kept = rows.stats();
+                tracing::info!(
+                    phone = %peer.device_id,
+                    held_ms = held_for_list.elapsed().as_millis() as u64,
+                    rows = kept.list_held,
+                    bytes = kept.list_held_bytes,
+                    "acpmux rows waited for the Workspaces list"
+                );
+                rows.list_settled(std::time::Instant::now());
+            }
             // A held row's interval ended.
             _ = async {
                 match rows.due(std::time::Instant::now()) {
@@ -1618,7 +1665,7 @@ async fn acpmux(
     }
     let _ = ws_sink.close().await;
     let paced = rows.stats();
-    if paced.replaced > 0 || paced.told > 0 {
+    if paced.replaced > 0 || paced.told > 0 || paced.list_held > 0 {
         tracing::info!(
             phone = %peer.device_id,
             every_ms = rows.every().as_millis() as u64,
@@ -1628,6 +1675,8 @@ async fn acpmux(
             rows_replaced_bytes = paced.replaced_bytes,
             open_told = paced.told,
             open_last = paced.open,
+            list_held = paced.list_held,
+            list_held_bytes = paced.list_held_bytes,
             "acpmux channel closed: the rows of chats not open on the phone went at a low rate"
         );
     }
