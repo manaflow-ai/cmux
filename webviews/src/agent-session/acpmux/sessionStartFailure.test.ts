@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { settleReact } from "../../../test/support/domTeardown";
+import { FolderContinuation } from "./folderContinuation";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
@@ -197,3 +198,46 @@ test("a send waiting for a selected harness starts only in that new chat", async
     client.close();
   }
 });
+
+for (const outcome of ["opened", "refused", "left"] as const) {
+  test(`a first send waits for folder recovery when the recovery is ${outcome}`, async () => {
+    const fixture = await startFixture(false);
+    const { client, requests } = fixture;
+    const recovery = new FolderContinuation();
+    client.pendingPaneStart = () => recovery.pendingSession();
+    try {
+      const start = recovery.run({
+        start: () => client.startSession("claude", undefined, undefined, undefined, true),
+        current: () => true,
+        copyText: () => undefined,
+        select: async (id) => (await client.select(id)) === id,
+        clearFolder: () => undefined,
+        discard: (id) => client.discard(id),
+      });
+      const requested = await fixture.requested;
+      const send = client.send("use the selected harness");
+      const settled = Promise.allSettled([start, send]);
+      if (outcome === "left") {
+        recovery.invalidate();
+        await client.select(fixture.previousSession!);
+      }
+      if (outcome === "refused") fixture.rejectStart(new Error("selected harness failed to start"));
+      else fixture.resolveStart(await fixture.answer(requested.method, requested.params));
+
+      const [opened, sent] = await settled;
+      const prompts = requests.filter((request) => request.method === "session/prompt");
+      expect(requests.filter((request) => request.method === "session/new")).toHaveLength(1);
+      if (outcome === "opened") {
+        expect(sent.status).toBe("fulfilled");
+        expect(client.selectedSession).toBeDefined();
+        expect(prompts.map((request) => request.params.sessionId)).toEqual([client.selectedSession]);
+        expect(opened).toEqual({ status: "fulfilled", value: client.selectedSession });
+      } else {
+        expect(sent.status).toBe("rejected");
+        expect(prompts).toEqual([]);
+      }
+    } finally {
+      client.close();
+    }
+  });
+}

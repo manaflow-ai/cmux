@@ -12820,11 +12820,26 @@ export class AcpmuxDirectClient {
     return this.host.harness;
   }
 
+  /// A start owned by the pane. Resolves after that owner attaches the chat.
+  pendingPaneStart?: () => Promise<string | undefined> | undefined;
+
   async ensureSession(keepHold?: { key?: number }): Promise<string | undefined> {
     if (this.missingSession && !this.selectedSessionId) throw new Error(translate("error.notOpen"));
     // Never misroute a refused start to the prior chat or default harness.
     if (this.creating || !this.selectedSessionId) {
       const generation = this.selectionGeneration;
+      const paneStart = this.creating ? undefined : this.pendingPaneStart?.();
+      if (paneStart) {
+        const sessionId = await paneStart;
+        if (
+          sessionId &&
+          !this.closed &&
+          this.selectionGeneration === generation + 1 &&
+          this.selectedSessionId === sessionId
+        )
+          return sessionId;
+        throw startCancelled();
+      }
       if (this.heldStartMode?.generation !== generation) this.heldStartMode = undefined;
       // A refused peer start stays sessionless; next Send retries it, not local.
       const sessionId = await (this.creating ??
