@@ -481,20 +481,45 @@ final class ConversationPhotoViewerController: UIViewController, UIScrollViewDel
                 dragReleaseVelocity = pan.velocity(in: view)
                 dismiss(animated: true)
             } else {
-                let start = dragStart
-                UIView.animateUnlessReduceMotion(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0) {
-                    if let start { self.imageView.center = start }
-                    self.imageView.transform = .identity
-                    self.presentationProgress = 1
-                } completion: { _ in
-                    self.dragStart = nil
-                    self.setNeedsStatusBarAppearanceUpdate()
-                    self.hidesSource?(false)
-                }
+                springBack(velocity: pan.velocity(in: view))
             }
         default:
             break
         }
+    }
+
+    /// A drag let go too early: the media springs back to full screen on the
+    /// close's spring with the finger's velocity, as in Messages; the shrink
+    /// and the veil come back with it. Reduce Motion: it is back at once.
+    private func springBack(velocity: CGPoint) {
+        guard let start = dragStart else { return }
+        let offset = CGPoint(x: imageView.center.x - start.x, y: imageView.center.y - start.y)
+        let shrink = 1 - imageView.transform.a
+        let faded = 1 - presentationProgress
+        let land = { [weak self] in
+            guard let self else { return }
+            self.imageView.center = start
+            self.imageView.transform = .identity
+            self.presentationProgress = 1
+            self.dragStart = nil
+            self.setNeedsStatusBarAppearanceUpdate()
+            self.hidesSource?(false)
+        }
+        guard !UIView.reducesMotion else { return land() }
+        view.isUserInteractionEnabled = false
+        let driver = ConversationPhotoFlightDriver(duration: ConversationPhotoFlight.cancelSettleTime, step: { [weak self] t in
+            guard let self else { return }
+            let left = ConversationPhotoFlight.cancelOffset(offset, velocity: velocity, at: t)
+            let share = ConversationPhotoFlight.cancelRemaining(at: t)
+            self.imageView.center = CGPoint(x: start.x + left.x, y: start.y + left.y)
+            let scale = 1 - shrink * share
+            self.imageView.transform = CGAffineTransform(scaleX: scale, y: scale)
+            self.presentationProgress = 1 - faded * share
+        }, completion: { [weak self] in
+            self?.view.isUserInteractionEnabled = true
+            land()
+        })
+        driver.start()
     }
 
     private func closeThen(_ action: (() -> Void)?) {

@@ -74,8 +74,8 @@ final class ChiefMediaOpenUITests: XCTestCase {
         for dark in [false, true] {
             let name = "video-\(dark ? "dark" : "light")"
             let app = launch(.video, dark: dark)
+            // The row reads its video's length to VoiceOver (the bubble no longer draws it): launch waited for it.
             let row = app.cells["conversation.message.msg_local_10"]
-            try require(row.label.contains("Video, 0:03"), "the row reads its video's length to VoiceOver", app)
             let resting = row.frame
             // The poster is there (the play button draws over it).
             pause(1.5)
@@ -183,11 +183,19 @@ final class ChiefMediaOpenUITests: XCTestCase {
             let name = "loading-video-\(dark ? "dark" : "light")"
             let app = launch(.video, dark: dark, extra: ["-cmux-conversation-media-load-delay", "15"])
             let row = app.cells["conversation.message.msg_local_10"]
-            let waiting = row.frame
-            pause(0.5)
-            step(app, "\(name)-0-waiting")
-            pause(0.35)
-            step(app, "\(name)-1-waiting")
+            pause(0.6)
+            // The video's tile: the row under its words (the row's lower two thirds).
+            let waiting = row.frame.divided(atDistance: row.frame.height / 3, from: .minYEdge).remainder
+            var shots: [XCUIScreenshot] = []
+            for index in 0..<6 {
+                shots.append(XCUIScreen.main.screenshot())
+                if index == 1 { step(app, "\(name)-0-waiting") }
+                if index == 3 { step(app, "\(name)-1-waiting") }
+                pause(0.22)
+            }
+            let moves = zip(shots, shots.dropFirst()).map { difference($0, $1, in: waiting) }
+            note("\(name)-band", "frame-to-frame differences in the tile while loading: \(moves.map { String(format: "%.2f", $0) }.joined(separator: " "))")
+            XCTAssertGreaterThan(moves.max() ?? -1, 0.1, "the band sweeps under the play button (\(moves))")
             try require(waitForPicture(in: waiting, name: name), "the poster in the tile", app)
             pause(0.6)
             step(app, "\(name)-2-arrived")
@@ -210,6 +218,12 @@ final class ChiefMediaOpenUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.textViews["conversation.composer.text"].waitForExistence(timeout: 30), "Chief's composer\n\(app.debugDescription)")
         XCTAssertTrue(app.cells[scene.lastRow].waitForExistence(timeout: 30), "the scene's last message\n\(app.debugDescription)")
+        if scene == .video {
+            // A relaunch shows the transcript it kept first (another scene's, or the recording as a
+            // link); the scene is there once the row reads as a video.
+            let video = app.cells.matching(NSPredicate(format: "identifier == 'conversation.message.msg_local_10' AND label CONTAINS 'Video, 0:03'")).firstMatch
+            XCTAssertTrue(video.waitForExistence(timeout: 30), "the recording's row, as a video\n\(app.debugDescription)")
+        }
         return app
     }
 
@@ -278,18 +292,20 @@ final class ChiefMediaOpenUITests: XCTestCase {
 
     // MARK: Helpers
 
-    /// Waits for the picture to replace the loading tile in `rect`: a change far larger than the
-    /// band's own (a sweep changes the tile by a few gray levels; a picture by tens).
+    /// Waits for the picture to replace the loading tile in `rect`: a change larger than the band
+    /// makes (a sweep changes the tile by up to 8 gray levels, and passes) that then holds still.
     @MainActor
     private func waitForPicture(in rect: CGRect, name: String) -> Bool {
         let before = XCUIScreen.main.screenshot()
         var trace: [String] = []
         defer { note("\(name)-arrival", "difference from the loading tile, every half second: \(trace.joined(separator: " "))") }
+        var last = 0.0
         for _ in 0..<120 {
             pause(0.5)
             let change = difference(before, XCUIScreen.main.screenshot(), in: rect)
             trace.append(String(format: "%.1f", change))
-            if change > 25 { return true }
+            if change > 12, abs(change - last) < 1 { return true }
+            last = change
         }
         return false
     }

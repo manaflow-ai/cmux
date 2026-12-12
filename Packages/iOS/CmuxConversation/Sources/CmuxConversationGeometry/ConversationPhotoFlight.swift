@@ -98,8 +98,8 @@ public enum ConversationPhotoFlight {
     }
 
     /// How far a critically damped spring still is from its end at `t`, when
-    /// it started `remaining` away moving at `velocity` (points per second,
-    /// positive away from the end's side it started on).
+    /// it started `remaining` away (signed) and that distance was changing by
+    /// `velocity` a second (the finger's own velocity on that axis).
     public static func remaining(_ remaining: CGFloat, velocity: CGFloat, omega: Double, at t: Double) -> CGFloat {
         guard t > 0 else { return remaining }
         let speed = min(maxReleaseSpeed, max(-maxReleaseSpeed, velocity))
@@ -118,6 +118,25 @@ public enum ConversationPhotoFlight {
         let height = max(1, from.height + (to.height - from.height) * size)
         return CGRect(x: x - width / 2, y: y - height / 2, width: width, height: height)
     }
+
+    /// A drag let go too early springs back to full screen on the close's
+    /// own spring, keeping the finger's velocity: `offset` is how far the
+    /// media's center is from rest. On the recording a video let go 54 pt
+    /// down while moving up 480 pt a second is 42 pt away 1.5 frames later,
+    /// 26 pt at 3.5, 15 pt at 5.5, 8 pt at 7.5 and 2 pt at 12.5.
+    public static func cancelOffset(_ offset: CGPoint, velocity: CGPoint, at t: Double) -> CGPoint {
+        guard t < cancelSettleTime else { return .zero }
+        return CGPoint(x: remaining(offset.x, velocity: velocity.x, omega: closeOmega, at: t),
+                       y: remaining(offset.y, velocity: velocity.y, omega: closeOmega, at: t))
+    }
+
+    /// The share of a cancelled drag's shrink and fade still to undo at `t`.
+    public static func cancelRemaining(at t: Double) -> CGFloat {
+        guard t < cancelSettleTime else { return 0 }
+        return remaining(1, velocity: 0, omega: closeOmega, at: t)
+    }
+
+    public static var cancelSettleTime: Double { settleTime(omega: closeOmega) }
 
     // MARK: Opacity
 

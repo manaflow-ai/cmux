@@ -186,6 +186,31 @@ import Testing
         #expect(wild == capped)
     }
 
+    /// A drag let go too early (54 pt down, the finger moving back up 480 pt
+    /// a second): frames after the lift against how far the video's center
+    /// still is from rest. It comes back without passing its place.
+    @Test func cancelledDragSpringsBackWithTheFingersVelocity() {
+        let measured: [(frame: Double, left: CGFloat)] = [(1.5, 42), (3.5, 26), (5.5, 15), (7.5, 8), (9.5, 5), (12.5, 2)]
+        for point in measured {
+            let ours = ConversationPhotoFlight.cancelOffset(CGPoint(x: 0, y: 54), velocity: CGPoint(x: 0, y: -480), at: point.frame / 60)
+            #expect(abs(ours.y - point.left) < 4, "frame \(point.frame): \(ours.y) against \(point.left)")
+            #expect(ours.x == 0)
+        }
+        var last: CGFloat = 54
+        for frame in 0...30 {
+            let y = ConversationPhotoFlight.cancelOffset(CGPoint(x: 0, y: 54), velocity: CGPoint(x: 0, y: -480), at: Double(frame) / 60).y
+            #expect(y <= last + 0.001 && y >= -0.001)
+            last = y
+        }
+        #expect(ConversationPhotoFlight.cancelOffset(CGPoint(x: 20, y: 54), velocity: .zero, at: 0) == CGPoint(x: 20, y: 54))
+        #expect(ConversationPhotoFlight.cancelOffset(CGPoint(x: 20, y: 54), velocity: CGPoint(x: 300, y: 900), at: ConversationPhotoFlight.cancelSettleTime) == .zero)
+        // The shrink and the veil come back on the same spring, from rest.
+        #expect(ConversationPhotoFlight.cancelRemaining(at: 0) == 1)
+        #expect(abs(ConversationPhotoFlight.cancelRemaining(at: 0.1) - 0.41) < 0.02)
+        #expect(ConversationPhotoFlight.cancelRemaining(at: ConversationPhotoFlight.cancelSettleTime) == 0)
+        #expect(ConversationPhotoFlight.cancelSettleTime < 0.5)
+    }
+
     /// The veil's spring is the old close spring: the transcript's text is
     /// back to 42% at 4.5 frames, 70 to 76% at 8.5 and 87 to 91% at 12.5.
     @Test func closingVeilFollowsTheCloseSpring() {
