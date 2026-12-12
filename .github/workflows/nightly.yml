@@ -4257,6 +4257,7 @@ jobs:
         if: *shared-if-12
         env:
           NIGHTLY_BUILD: *same-nightly-build-42
+          CMUX_FINAL_DMG_KEEP_MOUNT: "1"
         run: bash .publish-tooling/scripts/ci/nightly-steps/verify-final-dmg.sh
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-verify-final-dmg-nightly-2.md
@@ -4291,6 +4292,9 @@ jobs:
           BUDGET_VARIANT: &same-budget-variant-75 ${{ vars.CMUX_NEXT_CEF_ON_DEMAND == '1' && 'arm64-cef-on-demand' || 'arm64' }}
           GH_DOWNLOAD_TOKEN: ${{ github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh
+      - name: Detach the final DMG
+        if: always()
+        run: bash .publish-tooling/scripts/ci/nightly-steps/final-dmg-mount.sh detach
 
       - name: Upload tested DMG digests
         id: upload-tested-dmg-digests
@@ -7426,7 +7430,7 @@ jobs:
         env:
           CMUX_STAPLE_APP_IN_DMG: "true"
           CMUX_FINAL_DMG_KEEP_MOUNT: "1"
-        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" final-dmg && bash "$PUBLISH_TOOLING/ci/nightly-steps/verify-final-dmg.sh"
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" final-dmg-verify-start
       - name: Check whether this attempt skipped the macOS matrix DMG wait
         id: matrix-dmg-consumer
         if: ${{ !env.LEFT_SLOT }}
@@ -7439,7 +7443,7 @@ jobs:
           if python3 -I "$PUBLISH_TOOLING/ci/macos_matrix_gate.py" artifact-consumer-skipped --job 'macos-matrix-nightly dmg wait'; then
             echo 'skipped=true' >> "$GITHUB_OUTPUT"
           fi
-      # macos-matrix-nightly checks it while this job goes on.
+      # macos-matrix-nightly checks it while this job goes on (and the verify above runs during the upload).
       - name: Hand the final DMG to the macOS matrix job
         if: ${{ !env.LEFT_SLOT && steps.matrix-dmg-consumer.outputs.skipped != 'true' }}
         id: final-dmg-matrix-upload
@@ -7464,6 +7468,9 @@ jobs:
           BUDGET_VARIANT: *same-budget-variant-75
           GH_DOWNLOAD_TOKEN: ${{ github.token }}
         run: python3 "$PUBLISH_TOOLING/ci/background_build.py" start --state "$RUNNER_TEMP/nightly-helper-builds" size-budget -- bash "$PUBLISH_TOOLING/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh"
+      - name: Finish verifying the final DMG
+        if: ${{ !env.LEFT_SLOT }}
+        run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" final-dmg-verify-join
       - name: Launch smoke from a fresh home
         if: ${{ !env.LEFT_SLOT }}
         timeout-minutes: 12

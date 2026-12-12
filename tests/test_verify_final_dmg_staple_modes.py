@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / "scripts/ci/_vendor"))
 import yaml  # noqa: E402
 
 STEP = "Verify final DMG artifact"
+JOIN_RUN = 'bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" final-dmg-verify-join'
 APP = "cmux NIGHTLY.app"
 PREFIX = "cmux-nightly-next-macos"
 
@@ -71,7 +72,8 @@ def run(*, app_stapled: bool, staple_mode: str | None, **env_over) -> tuple[int,
     with tempfile.TemporaryDirectory() as d:
         ws, bin_ = Path(d) / "ws", Path(d) / "bin"
         for rel in ("scripts/ci/nightly-steps/one-job.sh", "scripts/ci/nightly-steps/verify-final-dmg.sh",
-                    "scripts/ci/nightly-steps/final-dmg-mount.sh", "scripts/ci/verify-dmg-artifact.sh"):
+                    "scripts/ci/nightly-steps/final-dmg-mount.sh", "scripts/ci/verify-dmg-artifact.sh",
+                    "scripts/ci/background_build.py"):
             if (ROOT / rel).is_file():
                 put(ws / rel, (ROOT / rel).read_text())
         for lib in (ROOT / "scripts/ci/lib").glob("*.sh"):
@@ -97,8 +99,10 @@ def run(*, app_stapled: bool, staple_mode: str | None, **env_over) -> tuple[int,
         if staple_mode is not None:
             env["CMUX_STAPLE_APP_IN_DMG"] = staple_mode
         env.update({k: str(v) for k, v in env_over.items()})
-        p = subprocess.run(["bash", "-e", "-c", s["run"]], cwd=ws, env=env, capture_output=True, text=True, timeout=60)
-        return p.returncode, p.stdout + p.stderr
+        # The step may only start the verify in the background (final-dmg-verify-start); its join step then reports it.
+        script = s["run"] + ("\n" + JOIN_RUN if "final-dmg-verify-start" in s["run"] else "")
+        p = subprocess.run(["bash", "-e", "-c", script], cwd=ws, env=env, capture_output=True, text=True, timeout=60)
+        return p.returncode, p.stdout + p.stderr  # join prints the background log
 
 
 class VerifyFinalDmgStapleModes(unittest.TestCase):
