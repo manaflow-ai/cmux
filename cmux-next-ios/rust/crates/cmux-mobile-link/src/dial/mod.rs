@@ -248,7 +248,20 @@ pub struct DialOptions {
     /// Where the dial or answer records its steps (`offer_sent`,
     /// `ice_connected`, `dtls_connected`, `channel_open`, ...).
     pub timeline: crate::Timeline,
+    /// Dial side: the caller gave this dial up ([`DialCancel`]). [`connect`] then ends at once
+    /// with [`DialError::Cancelled`] and tells the Mac (`bye`), so the Mac's answer ends too
+    /// instead of bringing up a link nobody will use.
+    pub cancel: DialCancel,
 }
+
+/// Gives a dial up from outside ([`DialOptions::cancel`]). Clones share one state.
+///
+/// The app starts a second dial beside a link it keeps (a probe went unanswered) or beside a
+/// dial in flight (the network changed), and whichever is up first is the link. The other dial
+/// used to run on: the Mac answered it and brought a link up, and the phone closed that link
+/// the moment it landed (2026-12-11, one phone, 44 minutes: 11 links closed within a second of
+/// `link up`, 9 of them such dials, landing 0.7 to 17.8 s after the phone had dropped them).
+pub type DialCancel = tokio_util::sync::CancellationToken;
 
 /// Settings > Transport > Ultra Mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -307,6 +320,7 @@ impl Default for DialOptions {
             timeout: Duration::from_secs(25),
             answer_timeout: Duration::from_secs(8),
             timeline: crate::Timeline::new(),
+            cancel: DialCancel::new(),
         }
     }
 }
@@ -498,6 +512,9 @@ pub enum DialError {
     /// (PROTOCOL.md "When no path works"): the network blocks the link.
     #[error("no path to the peer: {0}")]
     Blocked(Box<diagnosis::PathFailures>),
+    /// The caller gave the dial up ([`DialOptions::cancel`]).
+    #[error("cancelled")]
+    Cancelled,
 }
 
 pub type DialFuture<'a> = Pin<Box<dyn Future<Output = Result<Dialed, DialError>> + Send + 'a>>;
