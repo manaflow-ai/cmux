@@ -17,7 +17,11 @@ This guard refuses:
 - an overlay outside the nested checkout where a step runs scripts/ci;
 - an overlay job that is not a bare call of ci-infra-overlay.yml, or a fetch there whose ref a pull request could
   pick: only ci-stable or vars.CI_INFRA_PIN;
-- CI_INFRA_DEPLOY_KEY (or the retired CI_INFRA_READ_TOKEN) in any job but ci-infra-overlay.
+- CI_INFRA_DEPLOY_KEY (or the retired CI_INFRA_READ_TOKEN) in any job but ci-infra-overlay;
+- a workflow that lays ci-stable and also starts on an event of its own (push, dispatch, schedule, workflow_run)
+  with no ci-infra-overlay job that every laying job needs: on that event no caller uploads the overlay, so its lay
+  steps download 0 artifacts and the jobs test against cmux's own stale scripts/ci and tests (cmux-next-guards.yml's
+  push runs, 48765936146 at 2027d3497b). A workflow_call with secrets does not make it only called.
 """
 from __future__ import annotations
 
@@ -83,15 +87,39 @@ def only_called(doc: dict) -> bool:
     return len(on) == 1 or bool(isinstance(call, dict) and call.get("secrets"))
 
 
+def own_events(doc: dict) -> set[str]:
+    """The events a workflow starts on by itself: every trigger but workflow_call."""
+    on = doc.get("on", doc.get(True)) or {}
+    return set([on] if isinstance(on, str) else on) - {"workflow_call"}
+
+
+# Workflows that lay ci-stable and start on an event of their own, yet some laying job does not need a
+# ci-infra-overlay job of the workflow's own. Each is a follow-up; the set only shrinks (one that is wired fails the
+# test below until it leaves the set).
+OWN_EVENT_UNWIRED = {
+    "cloud-ops-served-by-platform.yml", "cloud-vm-image-bake.yml", "cloud-vm-image-qcow2.yml",
+    "cmux-next-fast-gates.yml", "cmux-tui-spec.yml", "ios-review-gate.yml", "mobile-old-phones.yml",
+    "nightly-next-health.yml", "nightly-next-rollback.yml",
+}
+
+
+def own_event_findings(name: str, text: str) -> list[str]:
+    """findings() for a workflow that starts on its own event, judged as if nothing ever called it."""
+    doc = yaml.safe_load(text)
+    if LAY not in text or not own_events(doc):
+        return []
+    return [f for f in findings(name, text, set(), called=False) if f"does not need {JOB}" in f]
+
+
 def cmux_tree(step: dict) -> bool:
     text = str(step)
     repo = str((step.get("with") or {}).get("repository", "")) if isinstance(step.get("with"), dict) else ""
     return bool(TREE_RE.search(text)) and repo in ("", "manaflow-ai/cmux", "${{ github.repository }}")
 
 
-def findings(name: str, text: str, reads: set[str]) -> list[str]:
+def findings(name: str, text: str, reads: set[str], called: bool | None = None) -> list[str]:
     doc = yaml.safe_load(text)
-    called = only_called(doc)
+    called = only_called(doc) if called is None else called
     out = []
     jobs = {k: j for k, j in (doc.get("jobs") or {}).items() if isinstance(j, dict)}
 
@@ -199,6 +227,40 @@ class OverlaySteps(unittest.TestCase):
             with self.subTest(finding=finding):
                 self.fail(f"{GUARD} RFD 0284 overlay: run cmux-infra cmux/artifact_overlay_steps.py on this "
                           f"checkout: {finding}")
+
+    def test_a_workflow_starting_on_its_own_event_has_its_own_overlay_job(self) -> None:
+        unwired = {}
+        for p in sorted(WORKFLOWS.glob("*.y*ml")):
+            if p.name not in EXEMPT | {REUSABLE}:
+                got = own_event_findings(p.name, p.read_text())
+                if got:
+                    unwired[p.name] = got
+        new = {k: v for k, v in unwired.items() if k not in OWN_EVENT_UNWIRED}
+        self.assertEqual(new, {}, f"{GUARD} RFD 0284 overlay: these start on an event of their own, where no caller "
+                         f"uploads ci-stable; add a {JOB} job (a bare call of {REUSABLE}) and make every laying job "
+                         "need it:\n  " + "\n  ".join(f for v in new.values() for f in v))
+        self.assertEqual(OWN_EVENT_UNWIRED - set(unwired), set(), f"{GUARD} wired now: drop it from OWN_EVENT_UNWIRED")
+
+    def test_the_own_event_guard_sees_a_callee_with_a_push_trigger(self) -> None:
+        wf = f"""on:
+  workflow_call:
+    secrets:
+      T:
+        required: false
+  push:
+jobs:
+  build:
+    steps:
+      - uses: actions/checkout@abc
+      - name: "{LAY}"
+        uses: actions/download-artifact@x
+"""
+        self.assertEqual(findings("w.yml", wf, {"scripts/ci"}), [])
+        self.assertIn(f"does not need {JOB}", own_event_findings("w.yml", wf)[0])
+        wired = wf.replace("jobs:\n", f"jobs:\n  {JOB}:\n    uses: ./.github/workflows/{REUSABLE}\n") \
+            .replace("    steps:", f"    needs: {JOB}\n    steps:")
+        self.assertEqual(own_event_findings("w.yml", wired), [])
+        self.assertEqual(own_event_findings("w.yml", wf.replace("  push:\n", "")), [])
 
     def test_the_guard_sees_a_missing_lay_step_and_a_stray_token(self) -> None:
         wf = """on: push
