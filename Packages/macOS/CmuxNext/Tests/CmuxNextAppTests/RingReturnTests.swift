@@ -57,16 +57,16 @@ import Testing
     }
 
     @Test func theCardsSwitchCarriesTheGoBackButtonOrTheWaitLine() throws {
-        let back = try #require(UpdaterService.switchState(ring: .nightly, way: .goBack(Self.kept("300")),
-                                                          installedVersion: "1.0.0-nightly.500") as? [String: Any])
+        let back = try #require(UpdaterService.channelsPage(tracks: [], prs: [:], installedVersion: "1.0.0-nightly.500",
+                                                           way: .goBack(Self.kept("300")))["switch"] as? [String: Any])
         #expect(back["build"] as? String == "300")
         #expect(back["action"] as? String == "Go Back to Nightly")
         #expect(back["detail"] as? String == "Restarts once into 1.0.0-nightly.300, kept on this Mac. Settings and sessions stay.")
-        let waits = try #require(UpdaterService.switchState(ring: .nightly, way: .waits,
-                                                           installedVersion: "1.0.0-nightly.500") as? [String: Any])
+        let waits = try #require(UpdaterService.channelsPage(tracks: [], prs: [:], installedVersion: "1.0.0-nightly.500",
+                                                            way: .waits)["switch"] as? [String: Any])
         #expect(waits["action"] is NSNull)
         #expect(waits["detail"] as? String == "This Mac stays on 1.0.0-nightly.500 until Nightly reaches a newer build.")
-        #expect(UpdaterService.switchState(ring: .nightly, way: .none, installedVersion: "1") is NSNull)
+        #expect(UpdaterService.channelsPage(tracks: [], prs: [:], installedVersion: "1")["switch"] is NSNull)
     }
 
     struct StaticFeed: AppcastFetching {
