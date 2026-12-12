@@ -20,11 +20,50 @@ enum BrowserPageScripts {
         const raw = \(literal(selector));
         const ref = raw.replace(/^@/, '');
         \(deepQuery)
-        const el = /^e\\d+$/.test(ref) ? cmuxDeep(document, '[data-cmux-ref="' + ref + '"]', 0) : (document.querySelector(raw) || cmuxDeep(document, raw, 0));
-        if (!el) { return { error: 'Element not found: ' + raw }; }
+        \(locators)
+        const el = cmuxResolve(raw, ref);
+        if (!el) { return { error: 'Element not found: ' + raw + '. A selector is CSS, text=Label, role=button[name="Save"], or an eN ref from `cmux browser TAB snapshot` (a ref follows its element across DOM changes, then re-resolves by role and name).' }; }
         \(measure)
         """
     }
+
+
+    /// Playwright-style locators beside CSS: `text=Label` (substring, case-insensitive; `text="Label"` exact),
+    /// `role=button[name="Save"]` (name substring; `name="Save" exact` for the whole name), and an `eN` ref that,
+    /// once its element left the DOM, re-resolves from the role and name the snapshot recorded
+    /// (`window.__cmuxRefInfo`). A visible match wins; for text, the deepest element wins.
+    static let locators = #"""
+        const cmuxAll = (root, out, depth) => { if (depth > 8) return out; for (const n of root.querySelectorAll('*')) { out.push(n);
+          if (n.shadowRoot) cmuxAll(n.shadowRoot, out, depth + 1);
+          if (n.tagName === 'IFRAME' || n.tagName === 'FRAME') { let d = null; try { d = n.contentDocument; } catch (_) {} if (d) cmuxAll(d, out, depth + 1); } } return out; };
+        const cmuxSq = (s) => String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+        const cmuxShown = (e) => { try { const r = e.getBoundingClientRect(); if (!r.width && !r.height) return false; const s = e.ownerDocument.defaultView.getComputedStyle(e); return s.visibility !== 'hidden' && s.display !== 'none'; } catch (_) { return false; } };
+        const cmuxPick = (list) => list.find(cmuxShown) || list[0] || null;
+        const cmuxHas = (hay, needle, exact) => exact ? hay === needle : hay.toLowerCase().includes(needle.toLowerCase());
+        const cmuxRoleOf = (e) => { const r = e.getAttribute('role'); if (r) return r.split(/\s+/)[0]; const t = e.tagName;
+          if (t === 'INPUT') { const ty = (e.type || 'text').toLowerCase(); return ty === 'checkbox' ? 'checkbox' : ty === 'radio' ? 'radio' : (ty === 'button' || ty === 'submit' || ty === 'reset' || ty === 'image') ? 'button' : ty === 'search' ? 'searchbox' : ty === 'range' ? 'slider' : ty === 'number' ? 'spinbutton' : 'textbox'; }
+          return ({ A: 'link', BUTTON: 'button', TEXTAREA: 'textbox', SELECT: 'combobox', IMG: 'img', SUMMARY: 'button', OPTION: 'option', H1: 'heading', H2: 'heading', H3: 'heading', H4: 'heading', H5: 'heading', H6: 'heading', LI: 'listitem' })[t] || (e.isContentEditable ? 'textbox' : ''); };
+        const cmuxNameOf = (e) => { const lb = e.getAttribute('aria-labelledby'); if (lb) { const s = lb.split(/\s+/).map((id) => { const n = e.ownerDocument.getElementById(id); return n ? n.textContent : ''; }).join(' '); if (cmuxSq(s)) return cmuxSq(s); }
+          const al = cmuxSq(e.getAttribute('aria-label')); if (al) return al;
+          if (e.labels && e.labels.length) { const s = cmuxSq(Array.from(e.labels).map((l) => l.textContent).join(' ')); if (s) return s; }
+          if (e.tagName === 'INPUT' && /^(button|submit|reset)$/i.test(e.type)) return cmuxSq(e.value);
+          if (e.tagName === 'IMG') return cmuxSq(e.getAttribute('alt'));
+          const tx = cmuxSq(e.textContent); if (tx && tx.length <= 200) return tx;
+          return cmuxSq(e.getAttribute('title') || e.getAttribute('placeholder')); };
+        const cmuxByText = (arg) => { const q = /^"([\s\S]*)"$/.exec(arg) || /^'([\s\S]*)'$/.exec(arg); const needle = cmuxSq(q ? q[1] : arg); if (!needle) return null;
+          const hits = cmuxAll(document, [], 0).filter((e) => !/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|HEAD|META|LINK|TITLE)$/.test(e.tagName) && cmuxHas(cmuxSq(e.textContent), needle, !!q));
+          return cmuxPick(hits.filter((e) => !hits.some((o) => o !== e && e.contains(o)))); };
+        const cmuxByRoleName = (role, name, exact) => cmuxPick(cmuxAll(document, [], 0).filter((e) => cmuxRoleOf(e) === role && (!name || cmuxHas(cmuxNameOf(e), name, exact))));
+        const cmuxByRole = (arg) => { const m = /^([A-Za-z-]+)(?:\[name=(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|([^\]\s]*))\s*(exact)?\])?$/.exec(cmuxSq(arg)); if (!m) return null;
+          const name = m[2] != null ? m[2].replace(/\\(.)/g, '$1') : (m[3] != null ? m[3] : (m[4] || '')); return cmuxByRoleName(m[1].toLowerCase(), cmuxSq(name), !!m[5]); };
+        const cmuxResolve = (raw, ref) => {
+          if (/^e\d+$/.test(ref)) { const hit = cmuxDeep(document, '[data-cmux-ref="' + ref + '"]', 0); if (hit) return hit;
+            const info = (window.__cmuxRefInfo || {})[ref]; return info && info.role ? cmuxByRoleName(info.role, info.name, false) : null; }
+          let m;
+          if ((m = /^text=([\s\S]*)$/.exec(raw))) return cmuxByText(m[1]);
+          if ((m = /^role=([\s\S]*)$/.exec(raw))) return cmuxByRole(m[1]);
+          return document.querySelector(raw) || cmuxDeep(document, raw, 0); };
+        """#
 
     /// `cmuxDeep(root, sel, depth)`: the first match in `root`, then in open
     /// shadow roots and same-origin frames below it. A snapshot ref inside a
@@ -61,7 +100,15 @@ enum BrowserPageScripts {
     static let thrownKey = "__cmuxEvalError"
 
     static func click(_ selector: String, _ text: String?) -> String {
-        wrap(find(selector) + "el.scrollIntoView({block: 'center'}); const at = cmuxAt(el); el.click(); return { value: true, at };")
+        // Press, focus, release, click: a widget that opens on mousedown or closes on blur sees the order a
+        // person's click makes, and the focus stays on the clicked field for the `type` that follows.
+        wrap(inputHelpers + find(selector) + """
+        el.scrollIntoView({ block: 'center' }); const at = cmuxAt(el); const c = center(el);
+        pointer(el, 'pointerdown', c, 1); mouse(el, 'mousedown', c, 1, 1);
+        try { (el.closest('input,textarea,select,button,a,[tabindex],[contenteditable]') || el).focus({ preventScroll: true }); } catch (_) {}
+        pointer(el, 'pointerup', c, 0); mouse(el, 'mouseup', c, 0, 1);
+        el.click(); return { value: true, at };
+        """)
     }
 
     static func focus(_ selector: String, _ text: String?) -> String {
@@ -90,6 +137,76 @@ enum BrowserPageScripts {
         return { value: true, at: cmuxAt(el) };
         """)
     }
+
+
+    /// Focuses the element and puts the caret at its end; answers its rect. What a keyed `type` starts from.
+    static func focusForTyping(_ selector: String) -> String {
+        wrap(find(selector) + """
+        el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const at = cmuxAt(el);
+        if (el.disabled || el.readOnly) { return { error: 'Element takes no text: ' + raw, code: 'not_editable' }; }
+        try { el.focus({ preventScroll: true }); } catch (_) { el.focus(); }
+        try { if (typeof el.setSelectionRange === 'function' && el.type !== 'number' && el.type !== 'email') { const n = (el.value || '').length; el.setSelectionRange(n, n); }
+          else if (el.isContentEditable) { const d = el.ownerDocument, s = d.defaultView.getSelection(), r = d.createRange(); r.selectNodeContents(el); r.collapse(false); s.removeAllRanges(); s.addRange(r); } } catch (_) {}
+        return { value: true, at };
+        """)
+    }
+
+    /// The page-event fallback of a keyed `type` (a tab with no window, so no native input): per character
+    /// keydown, keypress, beforeinput, the edit, input, keyup on the focused element.
+    static func typeEvents(_ text: String) -> String {
+        wrap("""
+        let el = document.activeElement; while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+        while (el && el.tagName === 'IFRAME') { let d = null; try { d = el.contentDocument; } catch (_) {} if (!d || !d.activeElement) break; el = d.activeElement; }
+        if (!el || el === document.body) { return { error: 'No focused element to type into', code: 'not_editable' }; }
+        const W = (el.ownerDocument && el.ownerDocument.defaultView) || window;
+        const proto = el instanceof W.HTMLTextAreaElement ? W.HTMLTextAreaElement.prototype : W.HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(proto, 'value');
+        for (const ch of Array.from(\(literal(text)))) {
+          const key = ch === '\\n' ? 'Enter' : ch;
+          const init = { key, bubbles: true, cancelable: true, composed: true, view: W };
+          if (!el.dispatchEvent(new KeyboardEvent('keydown', init))) { el.dispatchEvent(new KeyboardEvent('keyup', init)); continue; }
+          el.dispatchEvent(new KeyboardEvent('keypress', init));
+          if (ch !== '\\n') {
+            if (!el.dispatchEvent(new InputEvent('beforeinput', { data: ch, inputType: 'insertText', bubbles: true, cancelable: true, composed: true }))) { el.dispatchEvent(new KeyboardEvent('keyup', init)); continue; }
+            if (el.isContentEditable) { el.ownerDocument.execCommand('insertText', false, ch); }
+            else if (setter && setter.set && (el instanceof W.HTMLInputElement || el instanceof W.HTMLTextAreaElement)) { setter.set.call(el, (el.value || '') + ch); }
+            else { el.value = (el.value || '') + ch; }
+            el.dispatchEvent(new InputEvent('input', { data: ch, inputType: 'insertText', bubbles: true, composed: true }));
+          }
+          el.dispatchEvent(new KeyboardEvent('keyup', init));
+        }
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return { value: true };
+        """)
+    }
+
+    /// Marks a field filled with a stored key, so a page capture hides it.
+    static func markSecret(_ selector: String) -> String {
+        wrap(find(selector) + "el.setAttribute('data-cmux-secret', '1'); return { value: true };")
+    }
+
+    /// Hides what an agent's capture must not show: password, one-time-code and card fields, a field filled
+    /// with a stored key, and every frame the page cannot see into (its fields cannot be told apart).
+    static let captureMask = wrap("""
+        const css = 'input[type=password],input[autocomplete~=one-time-code],input[autocomplete^=cc-],[data-cmux-secret]{visibility:hidden!important}';
+        const docs = [document];
+        for (let i = 0; i < docs.length && i < 64; i++) { const d = docs[i];
+          let s = d.getElementById('cmux-capture-mask'); if (!s) { s = d.createElement('style'); s.id = 'cmux-capture-mask'; (d.head || d.documentElement).appendChild(s); }
+          s.textContent = css;
+          for (const f of d.querySelectorAll('iframe,frame')) { let inner = null; try { inner = f.contentDocument; } catch (_) {}
+            if (inner) { docs.push(inner); } else { f.setAttribute('data-cmux-capture-hidden', f.style.visibility || ' '); f.style.setProperty('visibility', 'hidden', 'important'); } } }
+        return true;
+        """)
+
+    static let captureUnmask = wrap("""
+        const docs = [document];
+        for (let i = 0; i < docs.length && i < 64; i++) { const d = docs[i];
+          const s = d.getElementById('cmux-capture-mask'); if (s) s.remove();
+          for (const f of d.querySelectorAll('iframe,frame')) { let inner = null; try { inner = f.contentDocument; } catch (_) {}
+            if (inner) { docs.push(inner); }
+            const was = f.getAttribute('data-cmux-capture-hidden'); if (was !== null) { f.removeAttribute('data-cmux-capture-hidden'); if (was.trim()) f.style.visibility = was; else f.style.removeProperty('visibility'); } } }
+        return true;
+        """)
 
     static func text(_ selector: String, _ text: String?) -> String {
         wrap(find(selector) + "return { value: el.innerText ?? el.textContent ?? '' };")

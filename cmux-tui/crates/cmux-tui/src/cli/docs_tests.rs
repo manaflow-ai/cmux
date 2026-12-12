@@ -34,7 +34,11 @@ fn showing_work_to_the_user_finds_its_guide() {
     for query in ["show the user", "status", "open a chat"] {
         assert_eq!(guides(query).len(), 1, "{query}");
     }
-    assert!(guides("browser navigate").is_empty());
+    assert!(
+        guides("browser navigate")
+            .iter()
+            .all(|guide| guide.topic != "Show your work to the user without moving their focus")
+    );
     let operations = catalog()["operations"].as_object().unwrap();
     for op in [
         "workspace.open_url",
@@ -101,4 +105,16 @@ fn docs_search_preserves_json_output_mode() {
     .unwrap();
     assert_eq!(plan.request, Request::Search("browser navigate".to_owned()));
     assert_eq!(plan.output, OutputMode::Json);
+}
+
+/// An agent with no context that searches for the tab a person linked finds how to drive it first.
+#[test]
+fn driving_a_linked_browser_tab_finds_its_guide() {
+    for query in ["browser", "linked tab", "click page", "screenshot"] {
+        let found = guides(query);
+        assert!(
+            found.iter().any(|guide| guide.text.contains("cmux browser tab_ID snapshot")),
+            "{query}"
+        );
+    }
 }
