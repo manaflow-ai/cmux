@@ -147,9 +147,9 @@ fn the_key_is_on_only_for_a_literal_true() {
     assert!(!key_on(&labs(json!({"autoCloud": false}))));
     assert!(!key_on(&labs(json!({"autoCloud": "true"}))));
     assert!(!key_on(&json!({})));
-    // The labs.autoCloud flag off (the default): AutoCloud is off whatever cloud.autoCloud says.
-    assert!(!key_on(&json!({"cloud": {"autoCloud": true}})));
-    assert!(!key_on(&json!({"labs.autoCloud": false, "cloud.autoCloud": true})));
+    // The legacy labs.autoCloud flag no longer gates the shipped Cloud placement.
+    assert!(key_on(&json!({"cloud": {"autoCloud": true}})));
+    assert!(key_on(&json!({"labs.autoCloud": false, "cloud.autoCloud": true})));
 }
 
 #[derive(Default)]
