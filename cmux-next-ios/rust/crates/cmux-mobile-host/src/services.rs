@@ -1542,6 +1542,9 @@ async fn acpmux(
                         (false, Some(lean)) => lean,
                         _ => text,
                     };
+                    // A phone's follow of its chat list goes on only while it may see what it
+                    // saw when it read the list (`acpmux_list_follow.rs`).
+                    let text = crate::acpmux_list_follow::request(&text, &peer.device_id, &latest).unwrap_or(text);
                     asked.note(&text);
                     rows.note_request(&text);
                     if ws_sink.send(Message::Text(text.into())).await.is_err() {
