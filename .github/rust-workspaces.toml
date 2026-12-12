@@ -69,10 +69,6 @@ root = "first-party-apps/cloud/server"
 run = true
 
 [[workspace]]
-root = "samples/apps/ssh-terminal/server"
-run = true
-
-[[workspace]]
 root = "services/iroh-relay-minter"
 run = true
 
