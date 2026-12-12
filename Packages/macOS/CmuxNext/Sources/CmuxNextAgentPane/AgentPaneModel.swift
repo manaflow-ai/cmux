@@ -551,7 +551,7 @@ public final class AgentPaneModel {
     @discardableResult
     public func adoptSpareSession(_ session: String?, seed: AgentPaneSeedSource? = nil) -> Bool {
         guard sessionId == nil, newTab != nil, hasHandshake, !userTouched, !remoteChat, !neverPooled else { return false }
-        (sessionId, self.seed, seedAdoptionPaint.phase) = (session, seed ?? self.seed, session == nil ? .pending : .none)
+        (sessionId, self.seed, seedAdoptionPaint.phase) = (session, seed ?? self.seed, .atAdoption(ofSession: session))
         if let session { transport.sessions.add(session) }
         newTab = nil
         // The spare's start folder was no tab's; the chat's folder comes with its session.
