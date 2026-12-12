@@ -198,7 +198,7 @@ extension AgentTabStore {
             guard let services else { return nil }
             // A page beside a chat of another machine shows that machine's folders (cx-k21v).
             // (A chat of this Mac keeps the plain page, as before.)
-            let tab = beside.flatMap { services.locateTab($0.key, onMachine: $0.machine)?.0 }.flatMap { services.machines.daemon(forTab: $0).isLocal ? nil : $0 }
+            let tab = beside.flatMap { services.locateTab($0.key, onMachine: $0.machine)?.0 }.flatMap { tab -> TabModel? in let own = services.machines.daemon(forTab: tab); if !own.isLocal { return tab }; if case .machine(let machine, _, _) = services.remoteTerminals.origin(of: tab, home: own), !machine.daemon.isLocal { return tab }; return nil } // a host's reference tab in a workspace of This Mac (D3) counts as that host's
             // Without the palette's actions: they fill in after the page shows (``NewTabPage/fillPaletteActions(_:)``).
             var page = NewTabPage.page(services, selected: tab, paletteActions: false)
             page.cwd = cwd ?? page.cwd
