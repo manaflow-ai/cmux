@@ -7499,7 +7499,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I "$PUBLISH_TOOLING/ci/macos_matrix_gate.py" await-job --job macos-matrix-nightly --marker "macOS matrix passed" --hold-minutes 180 --daily
       # The size budget is advisory and runs beside the smoke; the stray-process refusal below counts a still-running
-      # helper as a leftover and failed the job (run 49006096952 on cmux15-glaeda: the previous-DMG download was slow,
+      # helper as a leftover and failed the job (run 49006096952 on a fleet Mac: the previous-DMG download was slow,
       # smoke cannot-run, then 5 processes of size-budget refused). Join it (bounded), stop it if it overruns.
       - name: Finish the bundle size budget before the stray-process check
         if: ${{ !cancelled() && !env.LEFT_SLOT }}
