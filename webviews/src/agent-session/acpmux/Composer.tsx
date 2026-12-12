@@ -155,7 +155,7 @@ import { useQueueing } from "./queueing";
 import { followUpSteers, returnQueues } from "./followUpMode";
 import { useMenuPressGuard } from "./menuPressGuard";
 import { setScrollToBottomOnSend, useComposerSettings } from "./composerSettings";
-import { lookRowInBox } from "./composerLook";
+import { lookRowInBox, useComposerAttachLeads } from "./composerLook";
 import { useComposerLookWithV2 } from "./composerV2";
 import { useEscapeStop } from "./escapeStop";
 import { usePromptHistory } from "./composer/promptHistory";
@@ -1142,6 +1142,7 @@ function ComposerFrame({
   }, [vimKeys]);
   // Claude's look draws desktop's draft-sensitive ↵ slot before the mic; Codex's draws ↑ after it, always present so the mic never steps (composerLook.ts; Leo 2026-11-04: "our codex style composer should look like codex's/chatgpt's").
   const look = useComposerLookWithV2();
+  const attachLeads = useComposerAttachLeads();
   const buttonsVisible = useExperimentSwitch("composerButtonsVisible");
   const quietActions = plainFooter && !lookRowInBox(look);
   /// Set while the host hasn't taken the held prompt: Enter sends no copy.
@@ -3497,6 +3498,8 @@ function ComposerFrame({
       // Gallery previews can stage the former Codex layout. Studio's look (Settings, opt-in) is that in-box layout plus its own sheet (composerLook.css data-composer-variant).
       data-composer-look={lookRowInBox(look) ? "codex" : undefined}
       data-composer-variant={look === "studio" ? "studio" : undefined}
+      // Codex's composer (agentPane.composerLook "codex"): Studio's row with the attach + leading it (composerLook.css).
+      data-composer-attach={look === "studio" && attachLeads ? "leading" : undefined}
       // The box draws the compact grid in both looks (ComposerBox.tsx, composerLocation.css).
       data-composer-grid=""
       data-composer-buttons-visible={buttonsVisible || undefined}
@@ -3832,8 +3835,8 @@ function ComposerFrame({
               leading
             ) : (
               <ComposerPlusMenu
-                // Studio look draws the reference's paperclip before Send (composerLook.css).
-                glyph={look === "studio" ? "paperclip" : "plus"}
+                // Studio look draws the reference's paperclip before Send (composerLook.css); Codex's (attachLeads) a + on the left.
+                glyph={look === "studio" && !attachLeads ? "paperclip" : "plus"}
                 planning={planning}
                 entries={plusEntries}
                 onCommand={(action, modeId) => {

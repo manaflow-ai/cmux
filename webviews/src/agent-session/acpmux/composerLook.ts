@@ -30,10 +30,24 @@ function subscribe(listener: () => void) {
   };
 }
 
-/// The look Settings sets (`agentPane.composerLook`): only "studio" draws another look; "auto"
-/// keeps the app's own.
+/// The look Settings sets (`agentPane.composerLook`): "studio" and "codex" draw Studio's look (codex
+/// only moves its attach button, ``useComposerAttachLeads``); "auto" keeps the app's own.
 function settingLook(): ComposerLook | undefined {
-  return composerSettingsSnapshot().composerLook === "studio" ? "studio" : undefined;
+  const setting = composerSettingsSnapshot().composerLook;
+  return setting === "studio" || setting === "codex" ? "studio" : undefined;
+}
+
+/// Whether Studio's attach button is a + leading the row on the left instead of its paperclip by Send
+/// (`agentPane.composerLook` "codex", CMUX-642 composer parity: the Codex app draws + on the left and no
+/// paperclip). Only with Settings' look in a chat; a staged preview and the New Tab page keep Studio's.
+export function useComposerAttachLeads(): boolean {
+  const onNewTab = useContext(OnNewTab);
+  const leads = useSyncExternalStore(subscribe, attachLeads, attachLeads);
+  return !onNewTab && leads;
+}
+
+function attachLeads(): boolean {
+  return previewLook === undefined && composerSettingsSnapshot().composerLook === "codex";
 }
 
 function current(): ComposerLook {

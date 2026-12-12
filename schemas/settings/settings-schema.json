@@ -144866,7 +144866,8 @@
     {
       "accepts" : [
         "auto",
-        "studio"
+        "studio",
+        "codex"
       ],
       "agent_refusal" : null,
       "agent_settable" : true,
@@ -144884,6 +144885,13 @@
             "text" : "Studio"
           },
           "value" : "studio"
+        },
+        {
+          "title" : {
+            "key" : null,
+            "text" : "Codex"
+          },
+          "value" : "codex"
         }
       ],
       "consumers" : [

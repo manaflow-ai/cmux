@@ -249,6 +249,20 @@
   grid-column: 4;
   align-items: center;
 }
+/* Codex's composer (agentPane.composerLook "codex", data-composer-attach="leading"; CMUX-642 parity): the
+   same row with the attach + leading it on the left, then the chips, then Send; no paperclip (Composer.tsx
+   draws the + glyph). The + takes the first column and the chips move one to the right. */
+.acpmux-composer[data-composer-look="codex"][data-composer-variant="studio"][data-composer-attach="leading"] > .acpmux-composer-box[data-composer-grid] {
+  grid-template-columns: max-content max-content minmax(0, 1fr) max-content;
+}
+.acpmux-composer[data-composer-look="codex"][data-composer-variant="studio"][data-composer-attach="leading"] > .acpmux-composer-box > .acpmux-chrome-area > .acpmux-composer-foot {
+  grid-column: 2 / 4;
+  margin-inline-start: var(--grid-half-step);
+}
+.acpmux-composer[data-composer-look="codex"][data-composer-variant="studio"][data-composer-attach="leading"] .acpmux-composer-inner > :not(.acpmux-composer-actions) {
+  grid-column: 1;
+  margin-inline: calc(var(--acpmux-codex-prompt-side) - var(--ds-space-fixed-2)) 0;
+}
 /* The chips in the reference's order: model, effort, access; the access chip ends the left group. */
 .acpmux-composer[data-composer-look="codex"][data-composer-variant="studio"] .acpmux-composer-foot .acpmux-model {
   order: -5;
