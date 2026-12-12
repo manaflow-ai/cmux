@@ -301,7 +301,9 @@ PARTS = [
      "harness": [f"scripts/cmux-next/{m}" for m in (
          "memory-agents-cron.py", "bench_memory.py", "chat_renderer_crash.py", "diff_tab_cells.py", "macos_libs.py",
          "safe_log.py", "state_wait.py", "thread_wakes.py", "vmmap_regions.py")],
-     "run_seconds": 2700},  # 1800 s for the bench (with its settled samples), plus a cold bench build (800 s) when this part runs first
+     # 1800 s for the bench, plus 1140 s since the two settled windows run 600 s (memory-agents-cron GOAL_WINDOW_S) for
+     # 30 s, plus a cold bench build (800 s) when this part runs first
+     "run_seconds": 3900},
     # Terminal throughput (scripts/cmux-next/terminal-throughput-bench.py): a 200 MB burst through a NEXT terminal and
     # through standalone Ghostty on the same host, MB/s each and NEXT/Ghostty. Reporting only (REPORT_ONLY_ROW_RE): the
     # CMUX-571 goal terminal-throughput reads terminal.throughput.ratio. One step runs both terminals. NEXT runs in the

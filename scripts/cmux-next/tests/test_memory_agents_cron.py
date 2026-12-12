@@ -191,9 +191,10 @@ class SettledPhaseTests(unittest.TestCase):
         import json
         import tempfile
         with tempfile.TemporaryDirectory() as folder:
-            def bench(cmd, cwd):
+            def bench(cmd, cwd, env=None):
                 raw = cmd[cmd.index("--out") + 1]
                 self.assertEqual(cmd[cmd.index("--settled-at") + 1], "150")
+                self.assertEqual(env["CMUX_BENCH_FS_USAGE"], "1")
                 with open(raw, "w") as f:
                     json.dump({"samples": [EMPTY, SETTLED_EMPTY, TEN, SETTLED_TEN]}, f)
                 return mock.Mock(returncode=0)
@@ -215,7 +216,7 @@ class SettledPhaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             report_path = os.path.join(folder, "memory-agents.json")
 
-            def bench(cmd, cwd):
+            def bench(cmd, cwd, **_):
                 raw = cmd[cmd.index("--out") + 1]
                 self.assertEqual(raw, os.path.join(folder, "memory-agents.raw.json"))
                 with open(raw, "w") as f:
@@ -265,7 +266,7 @@ class ChatCountTests(unittest.TestCase):
         import tempfile
         short = dict(TEN, workspaces=7, pane_failures=3)
         with tempfile.TemporaryDirectory() as folder:
-            def bench(cmd, cwd):
+            def bench(cmd, cwd, **_):
                 with open(cmd[cmd.index("--out") + 1], "w") as f:
                     json.dump({"samples": [EMPTY, short]}, f)
                 return mock.Mock(returncode=0)
@@ -294,7 +295,7 @@ class GateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             calls = []
 
-            def bench(cmd, cwd):
+            def bench(cmd, cwd, **_):
                 calls.append(cmd)
                 with open(cmd[cmd.index("--out") + 1], "w") as f:
                     json.dump(report, f)
@@ -379,7 +380,7 @@ class AppVmTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             raw = {"samples": [dict(EMPTY, app_vm={"vmmap": {"rc": 0, "lines": ["MALLOC_SMALL 40M"]}}), TEN]}
 
-            def fake_run(cmd, cwd=None):
+            def fake_run(cmd, cwd=None, **_):
                 with open(cmd[cmd.index("--out") + 1], "w") as f:
                     json.dump(raw, f)
                 return mock.Mock(returncode=0)
@@ -468,9 +469,9 @@ class DomSummaryTests(unittest.TestCase):
         self.assertIn("error", bm.dom_facts_of({"result": {"value": "not json"}}))
 
 
-def windowed(s, disk, gpu):
-    """A copy of sample s measured over 30 s, with disk MB/h per kind and the window's GPU reading."""
-    out = dict(s, measure_s=30, kinds={k: dict(v, disk_write_mb_per_h=disk.get(k, 0.0)) for k, v in s["kinds"].items()})
+def windowed(s, disk, gpu, seconds=600):
+    """A copy of sample s measured over `seconds` (the goal's window), with disk MB/h per kind and its GPU reading."""
+    out = dict(s, measure_s=seconds, kinds={k: dict(v, disk_write_mb_per_h=disk.get(k, 0.0)) for k, v in s["kinds"].items()})
     out["disk_write_unmeasured_pids"] = []
     process_keys = {"app", *disk}
     out["processes"] = [
@@ -548,9 +549,10 @@ class IdleGpuDiskTests(unittest.TestCase):
         self.assertAlmostEqual(got[cron.DISK_ROW]["p95"], 0.5, places=3)
         self.assertEqual(got[cron.DISK_ROW]["window"], "settled-11")
         self.assertEqual(got[cron.IDLE_COVERAGE_ROW]["p95"], 2)
+        self.assertEqual(got[cron.IDLE_WINDOW_ROW]["p95"], cron.GOAL_WINDOW_S, "NOW scores only windows this long")
 
     def test_partial_capture_keeps_diagnostics_without_goal_values(self):
-        for missing in ("settled-11", "pane", "gpu", "disk", "pid", "engine", "baseline", "empty"):
+        for missing in ("settled-11", "pane", "gpu", "disk", "pid", "engine", "baseline", "empty", "short"):
             with self.subTest(missing=missing):
                 report = self.settled_report()
                 full = windowed(dict(SETTLED_TEN, label="settled-11", workspaces=11), {"app": 0.4}, 0.5)
@@ -568,11 +570,14 @@ class IdleGpuDiskTests(unittest.TestCase):
                     report["samples"][0]["kinds"] = {"app": {}}
                 if missing == "baseline":
                     report["gpu_no_app"]["samples"] = 0
+                if missing == "short":  # a 30 s window resolves one 64 KiB flush as 7.9 MB/h, 7.9x the target
+                    full["measure_s"] = 30
                 if missing == "empty":
                     report["samples"][2]["workspaces"] = 2
                 names = {row["name"] for row in cron.idle_rows(report)}
                 self.assertIn(cron.BREAKDOWN_PREFIX + "gpu_device_pct_raw", names)
-                self.assertTrue(names.isdisjoint({cron.GPU_ROW, cron.DISK_ROW, cron.IDLE_COVERAGE_ROW}))
+                self.assertTrue(names.isdisjoint({cron.GPU_ROW, cron.DISK_ROW, cron.IDLE_COVERAGE_ROW,
+                                                  cron.IDLE_WINDOW_ROW}))
 
     def test_the_launch_writes_stay_as_a_report_only_row(self):
         got = {r["name"]: r for r in cron.idle_rows(self.settled_report())}
@@ -603,6 +608,14 @@ class IdleGpuDiskTests(unittest.TestCase):
         for name in got:
             if ".disk_write_mb_per_h." in name or ".logical_write_mb_per_h." in name:
                 self.assertTrue(perf_cron.REPORT_ONLY_ROW_RE.match(name), name)
+
+    def test_the_settled_windows_get_the_goal_window(self):
+        import argparse
+        ns = argparse.Namespace(app="/A.app", agents="10", settle="20", measure="30", settled_at="150", no_app_vm=False,
+                                app_vm_stacks=None, settled_measure=str(cron.GOAL_WINDOW_S))
+        cmd = cron.bench_cmd(ns, "/r.json")
+        self.assertEqual(cmd[cmd.index("--settled-measure") + 1], "600")
+        self.assertEqual(cmd[cmd.index("--measure") + 1], "30", "the --settle windows keep their own")
 
     def test_the_part_asks_for_gpu_counters(self):
         import argparse
@@ -637,7 +650,7 @@ class EngineTests(unittest.TestCase):
         import json
         import tempfile
         with tempfile.TemporaryDirectory() as folder:
-            def bench(cmd, cwd):
+            def bench(cmd, cwd, **_):
                 with open(cmd[cmd.index("--out") + 1], "w") as f:
                     json.dump({"samples": [self.WEBKIT_EMPTY, self.WEBKIT_TEN]}, f)
                 return mock.Mock(returncode=0)
@@ -695,6 +708,13 @@ class ReleaseAppTests(unittest.TestCase):
             report = json.load(open(out))
             self.assertEqual(report["rows"], [])
             self.assertIn("Debug", " ".join(report["incomplete"]))
+
+
+class WriterTraceTests(unittest.TestCase):
+    def test_the_bench_traces_each_windows_writers_unless_told_not_to(self):
+        self.assertEqual(cron.bench_env({"PATH": "/bin"})["CMUX_BENCH_FS_USAGE"], "1")
+        self.assertEqual(cron.bench_env({"PATH": "/bin"})["PATH"], "/bin")
+        self.assertEqual(cron.bench_env({"CMUX_BENCH_FS_USAGE": "0"})["CMUX_BENCH_FS_USAGE"], "0")
 
 
 if __name__ == "__main__":
