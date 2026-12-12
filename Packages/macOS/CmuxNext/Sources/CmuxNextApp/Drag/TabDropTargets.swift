@@ -15,8 +15,8 @@ import CmuxNextTabs
 final class SidebarTabDropTarget: TabDropTargetProviding {
     private weak var bridge: SidebarBridge?
     private var active = false
-    /// Machine of the dragged tabs or workspaces; drops stay on it.
-    var sourceMachine: MachineID = .local
+    /// What the drag brings: the machine of its tabs or workspaces (drops stay on it), and the workspaces it carries.
+    var source = SidebarDragSource()
     /// The last sidebar drop this target proposed, in sidebar terms, so a
     /// drag that moves its whole workspace reuses the row-drag reorder path.
     private(set) var lastDrop: SidebarTabDrop?
@@ -30,8 +30,8 @@ final class SidebarTabDropTarget: TabDropTargetProviding {
     /// between two rows opens only after `DragTunables.sidebarSlotDwell`; workspace and screen
     /// drags open it at once.
     func hit(screenPoint: CGPoint, slotDwell: CFTimeInterval = 0, wholeGroup: Bool = false) -> SidebarTabDropHit? {
-        guard let bridge, let hit = bridge.container.sidebarView.tabDragUpdate(screenPoint: screenPoint, sourceMachine: sourceMachine,
-                                                                                slotDwell: slotDwell, wholeGroup: wholeGroup) else {
+        guard let bridge, let hit = bridge.container.sidebarView.tabDragUpdate(screenPoint: screenPoint, sourceMachine: source.machine,
+                                                                                slotDwell: slotDwell, wholeGroup: wholeGroup, carried: source.carried) else {
             return nil
         }
         active = true
@@ -43,7 +43,7 @@ final class SidebarTabDropTarget: TabDropTargetProviding {
         guard let hit = hit(screenPoint: screenPoint, slotDwell: DragTunables.sidebarSlotDwell.value) else {
             // A row that refuses the tab still previews, with why (tab-dnd).
             lastDrop = nil
-            guard let refusal = bridge.container.sidebarView.tabDragRefusal(screenPoint: screenPoint, sourceMachine: sourceMachine) else {
+            guard let refusal = bridge.container.sidebarView.tabDragRefusal(screenPoint: screenPoint, sourceMachine: source.machine) else {
                 return nil
             }
             active = true

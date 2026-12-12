@@ -24,6 +24,8 @@ extension SidebarListViewComponents {
         var slot: (drop: SidebarTabDrop, since: CFTimeInterval)?
         /// When the slot under a resting pointer opens its gap; nil when none is pending.
         var slotDeadline: CFTimeInterval?
+        /// The workspaces the app's workspace drag carries over the list, with the document's answer for them; nil for a tab.
+        var carried: SidebarCarriedDrop?
         init(windowPoint: NSPoint, sourceMachine: MachineID?) {
             self.windowPoint = windowPoint
             self.sourceMachine = sourceMachine
@@ -35,9 +37,11 @@ extension SidebarListViewComponents {
     /// the slot between two rows opens its new-workspace gap only after the
     /// pointer has stayed in it this long; before that the row under the
     /// pointer takes the tab, so a hand crossing the slot on its way to the
-    /// row does not slide the row away from under it (cx-8g6ez).
-    func externalDragMoved(windowPoint: NSPoint, sourceMachine: MachineID?,
-                           slotDwell: CFTimeInterval = 0, wholeGroup: Bool = false) -> (SidebarTabDrop, NSRect)? {
+    /// row does not slide the row away from under it (cx-8g6ez). `carried`: the
+    /// workspaces a workspace drag carries, kept for the drag (nil keeps them):
+    /// a slot the document's drop table refuses them is no proposal.
+    func externalDragMoved(windowPoint: NSPoint, sourceMachine: MachineID?, slotDwell: CFTimeInterval = 0, wholeGroup: Bool = false,
+                           carried: SidebarCarriedDrop? = nil) -> (SidebarTabDrop, NSRect)? {
         guard drag == nil, !model.isFiltering else { return nil }
         let point = convert(windowPoint, from: nil)
         guard visibleRect.contains(point) else {
@@ -48,6 +52,7 @@ extension SidebarListViewComponents {
         external.windowPoint = windowPoint
         external.sourceMachine = sourceMachine
         external.slotDwell = slotDwell
+        if let carried { external.carried = carried }
         if self.external == nil {
             self.external = external
             setHovered(nil)
@@ -61,6 +66,8 @@ extension SidebarListViewComponents {
                 if external.groupBlocks == nil { external.groupBlocks = SidebarGroupDragPlan.blocks(of: base.rows) }
                 proposal = SidebarGroupDragPlan.externalDrop(at: baseY, in: external.groupBlocks ?? [])
             }
+            // The document's drop table refuses the carried workspaces this place: no gap opens and no drop goes there.
+            if let slot = proposal, external.carried?.refuses(slot, model: model) == true { proposal = nil }
             external.slotDeadline = nil
             if slotDwell > 0, let slot = proposal, case .newWorkspace = slot {
                 let now = CACurrentMediaTime()

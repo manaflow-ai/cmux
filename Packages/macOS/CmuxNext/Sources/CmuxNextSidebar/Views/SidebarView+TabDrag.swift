@@ -39,8 +39,10 @@ extension SidebarViewComponents {
     /// - Parameter sourceMachine: the tab's daemon; drops stay on that machine.
     /// - Parameter slotDwell: how long the pointer rests between two rows before that slot opens
     ///   a new-workspace gap; before that the row under the pointer takes the tab.
-    public func tabDragUpdate(screenPoint: CGPoint, sourceMachine: MachineID?,
-                              slotDwell: CFTimeInterval = 0, wholeGroup: Bool = false) -> SidebarTabDropHit? {
+    /// - Parameter carried: the workspaces a workspace drag carries; a place the sidebar document's drop table
+    ///   refuses them shows no gap and no outline and is no hit (`SidebarCarriedDrop`).
+    public func tabDragUpdate(screenPoint: CGPoint, sourceMachine: MachineID?, slotDwell: CFTimeInterval = 0, wholeGroup: Bool = false,
+                              carried: SidebarCarriedDrop? = nil) -> SidebarTabDropHit? {
         guard let window, model.presentation != .hidden, !isHiddenOrHasHiddenAncestor else { return nil }
         let windowPoint = window.convertPoint(fromScreen: screenPoint)
         let local = convert(windowPoint, from: nil)
@@ -57,15 +59,20 @@ extension SidebarViewComponents {
             list.externalDragExited()
             let machine = sourceMachine ?? .local
             let index = model.section(.machine(machine))?.nodes.count ?? 0
+            let drop = SidebarTabDrop.newWorkspace(section: .machine(machine), group: nil, index: index)
+            // The end of that list is a place like any other: refused to the carried workspaces, the button takes nothing.
+            if carried?.refuses(drop, model: model) == true {
+                hideDropOutline()
+                return nil
+            }
             showDropOutline(convert(newButton.frame, to: nil), refused: false)
-            return SidebarTabDropHit(
-                drop: .newWorkspace(section: .machine(machine), group: nil, index: index),
-                highlightFrame: window.convertToScreen(convert(newButton.frame, to: nil))
-            )
+            return SidebarTabDropHit(drop: drop, highlightFrame: window.convertToScreen(convert(newButton.frame, to: nil)))
         }
         guard let nearest = nearestListPoint(windowPoint),
               let (drop, rect) = list.externalDragMoved(windowPoint: nearest, sourceMachine: sourceMachine,
-                                                        slotDwell: slotDwell, wholeGroup: wholeGroup) else {
+                                                        slotDwell: slotDwell, wholeGroup: wholeGroup, carried: carried) else {
+            // No drop here: the outline of the last one does not stay.
+            hideDropOutline()
             return nil
         }
         showDropOutline(list.convert(rect, to: nil), refused: false)
