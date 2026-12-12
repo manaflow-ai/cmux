@@ -78,6 +78,8 @@ int (*g_set_transparent_background)(int, int) = nullptr;
 CefRefPtr<CefBrowser> g_browser;
 bool g_creating = false;
 bool g_closing = false;
+bool g_loading = false;
+uint64_t g_load_generation = 0;
 NSWindow* g_window = nil;
 NSView* g_parent = nil;
 NSRect g_screen_rect = NSZeroRect;
@@ -112,6 +114,8 @@ void CloseHost() {
   if (g_closing) return;
   g_closing = true;
   if (g_browser) {
+    g_loading = false;
+    ++g_load_generation;
     g_browser->GetHost()->CloseBrowser(true);  // OnBeforeClose quits the loop
   } else {
     CefQuitMessageLoop();
@@ -119,6 +123,17 @@ void CloseHost() {
 }
 
 void TryHosting();
+
+void ScheduleOpaqueAfterLoad(int browser_id) {
+  const uint64_t generation = g_load_generation;
+  CefPostTask(TID_UI, base::BindOnce([browser_id, generation]() {
+    if (g_loading || generation != g_load_generation || !g_browser ||
+        g_browser->GetIdentifier() != browser_id || !g_set_transparent_background) {
+      return;
+    }
+    g_set_transparent_background(browser_id, 0);
+  }));
+}
 
 // Asks again at the end of this turn: the fork refuses while Chromium has
 // no compositor view in the page window yet, and calling it inside the
@@ -204,11 +219,9 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
   void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
     g_browser = browser;
     g_creating = false;
-    // Keep Chromium's pre-first-paint canvas see-through. The helper window
-    // is transparent, so the pane's existing blank ground stays visible until
-    // the document paints its own background. This is the same fork behavior
-    // used by the in-process CEF path and avoids exposing Chromium's white
-    // default during startup and navigation.
+    // Keep the initial canvas see-through until the first main-frame load
+    // completes. The pane's existing blank ground stays visible while the
+    // helper is waiting for its first document paint.
     if (g_set_transparent_background) {
       g_set_transparent_background(browser->GetIdentifier(), 1);
     }
@@ -234,12 +247,23 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
   void OnTitleChange(CefRefPtr<CefBrowser>, const CefString& title) override {
     SendText(cmux_host::kTitle, title.ToString());
   }
-  void OnLoadingStateChange(CefRefPtr<CefBrowser>, bool, bool, bool) override {
-    // The transparent canvas stays enabled after the first paint and across
-    // later navigations. A page that does not provide its own background then
-    // keeps the pane's existing ground instead of snapping to Chromium white
-    // when a slow load completes.
+  void OnLoadingStateChange(CefRefPtr<CefBrowser> browser, bool is_loading, bool, bool) override {
+    g_loading = is_loading;
+    if (is_loading) {
+      ++g_load_generation;
+      if (g_set_transparent_background) {
+        g_set_transparent_background(browser->GetIdentifier(), 1);
+      }
+    } else {
+      // Let Chromium present the committed document before restoring its
+      // normal page background. The generation check drops this callback if
+      // another navigation starts first.
+      ScheduleOpaqueAfterLoad(browser->GetIdentifier());
+    }
     ScheduleHosting();
+  }
+  void OnLoadEnd(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int) override {
+    if (frame->IsMain()) ScheduleOpaqueAfterLoad(browser->GetIdentifier());
   }
   void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus status, int, const CefString&) override {
     cmux_host::Header h;
