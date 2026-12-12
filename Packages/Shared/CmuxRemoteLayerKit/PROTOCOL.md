@@ -402,3 +402,19 @@ Development builds of cmux carry it inside the app and open it with `remoteLayer
 | Accessibility tree (SDK) | 2,000 nodes |
 | Panes per listening helper (SDK) | One at a time |
 | Listen socket path | Must fit `sockaddr_un.sun_path` (103 bytes) |
+
+### What a helper's view can't use yet
+
+cmux shows one context: the helper's window's. Anything AppKit puts in a window of its own is outside the pane. Menus
+work: they open as windows of the helper's at the pane's place on screen, and cmux sends them the person's keys (see
+[Keyboard and text input](#keyboard-and-text-input)). So do the input method's candidate windows. These are not
+supported yet; don't use them in a helper's view:
+
+| What | Why |
+| --- | --- |
+| Alerts and modal panels (`NSAlert`, `runModal`) | They open as windows of their own, centered on the helper's hidden window rather than the pane, and the pane does not show them. |
+| Sheets (`beginSheet`) | They attach to the helper's hidden window, which is the size of the screen, and the pane does not show them. |
+| Popovers (`NSPopover`) | They open as windows of their own; whether they land at the view and take input is untested. |
+| Tooltips (`toolTip`) | AppKit shows them from the real pointer, which never enters the helper's window. |
+
+Show such content inside the view instead (an inline panel, a banner, `report(_:fatal:)` for errors).
