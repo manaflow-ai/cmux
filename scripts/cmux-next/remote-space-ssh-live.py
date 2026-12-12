@@ -113,6 +113,8 @@ parser.add_argument("--lanes", choices=("all", "reconnect", "chat", "r15"), defa
                     help="reconnect: only the setup (T1-T4) and R1-R16; chat: the steps C1-C8 stand on, judging C1-C8 and T8-T11; "
                     "r15: the setup and R15 alone, --r15-loop times, ending at the first FAIL")
 parser.add_argument("--r15-loop", type=int, default=20, help="with --lanes r15: how many host daemon restarts (default 20)")
+parser.add_argument("--r15-relaunch", action="store_true",
+                    help="with --lanes r15: R14's relaunch (host connected) before each restart, the full run's order")
 parser.add_argument("--host-session", help="the host's cmux-tui session this run uses (default: rs-proof-<tag>): another run "
                     "against the same host, on its own session, never adds to this run's workspace counts")
 opts = parser.parse_args()
@@ -2459,6 +2461,9 @@ try:
         loop = []
         for i in range(opts.r15_loop):
             results.pop(("reconnect", "R15"), None)
+            if opts.r15_relaunch:  # the full run's order: R15 restarts the daemon of an app R14 just relaunched
+                results.pop(("reconnect", "R14"), None)
+                relaunch_connected()
             daemon_restart()
             verdict = results.get(("reconnect", "R15"), ("UNVERIFIED",))[0]
             loop.append(verdict)
