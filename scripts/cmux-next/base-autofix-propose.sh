@@ -76,7 +76,7 @@ if [[ -z "$number" ]]; then
   }
   number="${url##*/}"
 else
-  with_pr_token gh pr edit "$number" --repo "$GITHUB_REPOSITORY" --add-label "$label" >/dev/null 2>&1 \
+  with_pr_token gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$number/labels" -f "labels[]=$label" --silent >/dev/null 2>&1 \
     || echo "::warning title=Base autofix proposal::could not label #$number $label" >&2
 fi
 echo "Its pull request #$number holds the repair for review."
