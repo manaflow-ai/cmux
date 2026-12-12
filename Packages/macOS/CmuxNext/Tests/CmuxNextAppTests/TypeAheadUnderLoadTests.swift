@@ -1,4 +1,5 @@
 import CmuxNextFocus
+import CmuxNextFocusUI
 @testable import CmuxNextApp
 import Testing
 
@@ -44,8 +45,39 @@ struct TypeAheadUnderLoadTests {
         #expect(queue.take(surface: "page", now: start + .seconds(5)) == "y")
     }
 
-    /// The router's wait outlasts a busy machine's page start.
+    /// Every hold and the park wait as long as the queue: none ends before the page it waits for reports ready.
     @Test func theHoldsAndTheParkWaitAsLong() {
+        let router = KeyRouter(registry: ActionRegistry())
         #expect(KeyRouter.typeAheadWait >= .seconds(8))
+        #expect(router.parkedTyping.park.limit == KeyRouter.typeAheadWait)
+        #expect(router.newTabInputCoordinator.holdLimit == KeyRouter.typeAheadWait)
+        #expect(router.newTabInputCoordinator.incomingHoldLimit == KeyRouter.typeAheadWait + .seconds(2))
+        #expect(router.creationInputCoordinator.holdLimit == KeyRouter.typeAheadWait)
+        #expect(router.typeAhead == TypeAheadQueue(maxAge: KeyRouter.typeAheadWait))
+    }
+
+    /// `ls` then Return typed into a page that reports ready after 5 s arrive in order: Return waits behind the text
+    /// (the tail has no timer of its own) and runs once the text landed.
+    @Test func returnBehindASlowPageRunsAfterItsText() {
+        let start = ContinuousClock.now
+        var queue = TypeAheadQueue(maxAge: KeyRouter.typeAheadWait)
+        var tail = TypeAheadTail<String>()
+        var typed: [String] = []
+        queue.append("ls", surface: "page", now: start)
+        tail.hold("return", surface: "page", delivering: false)
+        if let text = queue.take(surface: "page", now: start + .seconds(5)) {
+            typed.append(text)
+            tail.textWasTaken(surface: "page")
+        }
+        typed += tail.settle(surface: "page")
+        #expect(typed == ["ls", "return"])
+    }
+
+    /// The bound is the queue's, not the wire's: a queue compares equal to a fresh one with the same bound after ops.
+    @Test func theBoundDoesNotChangeEquality() {
+        var queue = TypeAheadQueue(maxAge: KeyRouter.typeAheadWait)
+        queue.append("x", surface: "page", now: .now)
+        queue.drop()
+        #expect(queue == TypeAheadQueue(maxAge: KeyRouter.typeAheadWait))
     }
 }

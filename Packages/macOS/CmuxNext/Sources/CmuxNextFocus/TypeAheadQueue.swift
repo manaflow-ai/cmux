@@ -113,6 +113,8 @@ public nonisolated struct TypeAheadQueue: Equatable {
     private mutating func apply(_ op: Op) -> Response? {
         guard let response = run(op) else { return nil }
         wire = response.queue
+        // The bound lives in `maxAgeNs` alone: two queues with one bound compare equal after any op.
+        wire.maxAgeNs = nil
         return response
     }
 

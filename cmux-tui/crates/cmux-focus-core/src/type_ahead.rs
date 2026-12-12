@@ -98,6 +98,15 @@ mod max_age_tests {
     }
 
     #[test]
+    fn a_drop_keeps_the_max_age() {
+        let mut queue = TypeAheadQueue { max_age_ns: Some(8 * S), ..TypeAheadQueue::default() };
+        queue.append("x", "page", S);
+        queue.drop_all();
+        queue.append("ls", "page", S);
+        assert_eq!(queue.take("page", S + 5 * S).as_deref(), Some("ls"));
+    }
+
+    #[test]
     fn the_default_max_age_is_unchanged() {
         let mut queue = TypeAheadQueue::default();
         queue.append("ls", "page", S);
