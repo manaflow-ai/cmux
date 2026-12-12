@@ -456,8 +456,15 @@ impl ReadyDaemon {
         if !matches!(self.child.try_wait(), Ok(None)) {
             return false;
         }
-        // SAFETY: the pid of the child this test spawned and has not reaped.
-        unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
+        #[cfg(unix)]
+        {
+            // SAFETY: the pid of the child this test spawned and has not reaped.
+            unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = self.child.kill();
+        }
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         while std::time::Instant::now() < deadline {
             if !matches!(self.child.try_wait(), Ok(None)) {

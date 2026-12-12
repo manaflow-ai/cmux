@@ -31,7 +31,7 @@ env:
 
 jobs:
   ci-infra-overlay:
-    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ (((github.event.action != 'labeled' && github.event.action != 'unlabeled') && (vars.CI_CONTROLLER_DOCS_FALLBACK_GATE != '1' || github.event.pull_request.changed_files > 300)) || (contains(fromJSON('["full-ci","dev-build"]'), github.event.label.name) && (github.event.action == 'labeled' || github.event.pull_request.changed_files > 300))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: docs-only-fallback
@@ -62,6 +62,7 @@ jobs:
           fetch-depth: 2
           filter: blob:none
           sparse-checkout: |
+            scripts/ci/
             scripts/ci/docs_only_paths.py
             scripts/ci/workflow_paths_cover_inputs.py
             scripts/ci/gh_expressions.py
