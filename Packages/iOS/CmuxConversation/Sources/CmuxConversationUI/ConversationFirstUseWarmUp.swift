@@ -27,6 +27,12 @@ enum ConversationFirstUseWarmUp {
             // The audio clock's monospaced digits (a font with a feature
             // setting, built and shaped the first time).
             _ = ("0:00" as NSString).size(withAttributes: [.font: AudioBubbleLayout.durationFont])
+            // A format's first argument: the runtime looks up what a Swift
+            // String is as a C argument once per process, by reading every
+            // conformance record the app links (284 ms of main thread on the
+            // iOS 27.2 simulator, 2026-12-12, in the update that showed the
+            // first typing indicator, whose label is a format).
+            _ = String(format: "%@ %d", "warm", 1)
         }
     }
 

@@ -52,8 +52,8 @@ public struct ChiefBenchPhase: Codable, Sendable {
     /// (`ChiefBenchStackSampler.takeFrame()`).
     public var cpuHarnessMs = 0.0
     /// The phase's response: its frames up to the first one that shows something moved (rows,
-    /// the offset, the composer, an update; in a phase that opens the conversation, the first
-    /// frame that shows it), at most the phase's first second. Their main-thread time (ms),
+    /// the offset, the composer, an update; in a phase that opens the conversation, the frame
+    /// that shows it with its commit, `ChiefBenchOpenResponse`), at most the phase's first second. Their main-thread time (ms),
     /// the part of it past a 60 Hz frame's budget, and how many of them went past it. What
     /// answers a tap can take more than one turn (the keyboard's: the turn that takes focus,
     /// then the system's turn that builds the keyboard), and nothing moves until the last.
@@ -171,6 +171,14 @@ public struct ChiefBenchPhase: Codable, Sendable {
     /// its rebuild, build, diff, apply and batch).
     public var sectionsMs: [String: Double] = [:]
     public var sectionCalls: [String: Int] = [:]
+    /// What the app's other pages did while the phase ran (`ListApplyProbe`'s counts: the
+    /// Workspaces page's body passes, its list's, its rows' model builds). Chief is the screen in
+    /// every phase, so a page under another tab has nothing to update for: each count is work
+    /// inside a frame of the conversation.
+    public var otherPages: [String: Int] = [:]
+    /// The body passes among them: the Workspaces screen's, its list's, its rows' and each row's.
+    public var otherPageBodies = 0
+    static let otherPageBodyNames = ["ws.screen.body", "ws.list.body", "ws.rows.body", "ws.row.body"]
 }
 
 /// Records phases for ``ChiefBenchRunner``: one display-link listener while a phase is open.
@@ -192,6 +200,8 @@ final class ChiefBenchRecorder {
     var kept: () -> Int = { 0 }
     private var sectionSeconds: [String: Double] = [:]
     private var sectionCalls: [String: Int] = [:]
+    /// Whether the list probe kept counts before the phase began (the performance monitor's).
+    private var probeTallied = false
     /// The sections' time since the last frame, for a traced phase's lines (`sec`).
     private var frameSections: [String: Double] = [:]
 
@@ -244,7 +254,8 @@ final class ChiefBenchRecorder {
         var coast: [CGFloat?] = [nil, nil]
         var loadingSince: CFTimeInterval?
         var frameIndex = 0
-        var openSeen = false
+        /// When an open's response ends (`ChiefBenchOpenResponse`).
+        var openResponse = ChiefBenchOpenResponse()
         /// The rows a scroll to the top of what is loaded left on screen (`ChiefBenchTopRest`).
         var topRest = ChiefBenchTopRest()
     }
@@ -262,6 +273,9 @@ final class ChiefBenchRecorder {
         sectionSeconds = [:]
         sectionCalls = [:]
         frameSections = [:]
+        probeTallied = ListApplyProbe.shared.tallying
+        ListApplyProbe.shared.tallying = true
+        _ = ListApplyProbe.shared.takeCounts()
         ConversationBenchSections.record = { [weak self] name, seconds in
             self?.sectionSeconds[name, default: 0] += seconds
             self?.sectionCalls[name, default: 0] += 1
@@ -294,6 +308,9 @@ final class ChiefBenchRecorder {
         }
         phase.sectionsMs = sectionSeconds.mapValues { Self.round($0 * 1000) }
         phase.sectionCalls = sectionCalls
+        phase.otherPages = ListApplyProbe.shared.takeCounts()
+        phase.otherPageBodies = ChiefBenchPhase.otherPageBodyNames.reduce(0) { $0 + (phase.otherPages[$1] ?? 0) }
+        ListApplyProbe.shared.tallying = probeTallied
         phase.seconds = Self.round(CACurrentMediaTime() - open.started, 3)
         let stats = FrameIntervalStats(label: phase.name, intervals: open.intervals, expected: open.expected)
         phase.frames = stats.frames
@@ -487,9 +504,9 @@ final class ChiefBenchRecorder {
         // On screen: the tab keeps the conversation it showed before, laid out, while another
         // tab is up, and that one is not open yet.
         let opens = (openRequestedAt ?? 0) >= open.started
-        if !open.openSeen, controller.viewIfLoaded?.window != nil, frame.hasPositioned, !frame.rows.isEmpty,
-           let requested = openRequestedAt, requested >= open.started {
-            open.openSeen = true
+        if let requested = openRequestedAt, requested >= open.started,
+           open.openResponse.frame(timestamp: tick.timestamp, requested: requested,
+                                   onScreen: controller.viewIfLoaded?.window != nil && frame.hasPositioned && !frame.rows.isEmpty) {
             open.phase.openMs = Self.round((tick.timestamp - requested) * 1000)
         }
         if frame.showsLoadingRow { open.phase.edgeFrames += 1 }
@@ -561,7 +578,8 @@ final class ChiefBenchRecorder {
         }
         open.previous = tops
         // The response ends with the first frame that shows something moved: in a phase that
-        // opens the conversation, the first frame that shows it.
+        // opens the conversation, the frame that shows it, its commit included
+        // (`ChiefBenchOpenResponse`).
         let wasLead = open.leadOpen
         var moved = open.updatedThisFrame || abs(frame.offsetY - open.previousOffset) > 0.01
         if !deltas.isEmpty, max(abs(low), abs(high)) > 0.01 { moved = true }
@@ -569,7 +587,7 @@ final class ChiefBenchRecorder {
         // The first frame that shows the conversation has nothing before it to have moved from.
         if open.previousComposer == nil { moved = false }
         lead(&open, counted: counted,
-             ended: (opens ? open.openSeen : moved) || tick.timestamp - open.started > Self.leadLimitSeconds)
+             ended: (opens ? open.openResponse.ended : moved) || tick.timestamp - open.started > Self.leadLimitSeconds)
         open.previousComposer = frame.composerTop
         open.previousOffset = frame.offsetY
         open.previousVisible = frame.visibleFraction

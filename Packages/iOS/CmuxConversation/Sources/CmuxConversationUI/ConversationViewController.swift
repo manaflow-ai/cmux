@@ -2058,7 +2058,7 @@ public final class ConversationViewController: UIViewController {
     /// avatar to the message's (mass 2, stiffness 370, damping 40) while the
     /// message's own avatar stays hidden, so the sender never doubles or fades.
     private func flyTypingAvatar(from start: CGRect, initials: String, to cell: MessageCell) {
-        guard !cell.avatar.isHidden, let indexPath = collectionView.indexPath(for: cell),
+        guard cell.avatarIfLoaded?.isHidden == false, let indexPath = collectionView.indexPath(for: cell),
               let rowFrame = layout.frame(at: indexPath.item) else { return }
         // Reduce Motion: no flying copy; the message's own avatar shows in place.
         guard !UIView.reducesMotion else { return }

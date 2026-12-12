@@ -512,10 +512,30 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
         guard other !== pan, let otherView = other.view, otherView.isDescendant(of: contentController.view) else { return false }
         var responder: UIResponder? = otherView
         while let current = responder, current !== self {
-            if let sharing = current as? any TeamDrawerSwipeSharing { return sharing.takesRightwardDrags(other) }
+            if let sharing = Self.swipeSharing(current) { return sharing.takesRightwardDrags(other) }
             responder = current.next
         }
         return false
+    }
+
+    /// Whether each responder class shares the swipe, asked of the Swift runtime once per class.
+    /// The walk runs when a touch begins, for every pair the drawer's pan is asked about, and it
+    /// cast each responder on the way up (cells, the transcript, hosting views, controllers) to
+    /// a protocol nearly none of them adopt. The runtime answers such a cast from a cache of
+    /// misses that it drops whenever a library loads, and then searches every conformance in the
+    /// app again, once per class: 18 ms in the first frame of a fling on the iOS 27.2 simulator
+    /// (2026-12-12).
+    private static var sharesSwipe: [ObjectIdentifier: Bool] = [:]
+    /// How many classes were asked (tests).
+    private(set) static var swipeSharingLookups = 0
+
+    private static func swipeSharing(_ responder: UIResponder) -> (any TeamDrawerSwipeSharing)? {
+        let kind = ObjectIdentifier(type(of: responder))
+        if let shares = sharesSwipe[kind] { return shares ? (responder as? any TeamDrawerSwipeSharing) : nil }
+        swipeSharingLookups += 1
+        let sharing = responder as? any TeamDrawerSwipeSharing
+        sharesSwipe[kind] = sharing != nil
+        return sharing
     }
 
     /// Vertical scroll views may start alongside the pan; once the pan wins

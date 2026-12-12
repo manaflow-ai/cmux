@@ -112,6 +112,23 @@ class NoLateFrames(unittest.TestCase):
         self.assertEqual(bench.check(pooled("history", "fling-older", {"cpuLateHeld": 0.0, "cpuLateFramesHeld": 0})), [])
 
 
+class OtherPages(unittest.TestCase):
+    """What the pages under other tabs did while a phase ran is listed: the worst of the runs."""
+
+    def run_of(self, bodies: int) -> dict:
+        return {"scenario": "reading", "phases": [{"name": "stream-flinging", "otherPageBodies": bodies,
+                                                    "otherPages": {"ws.list.body": bodies, "ws.apply": bodies}}]}
+
+    def test_the_table_lists_the_worst_run(self):
+        pooled = bench.pool([self.run_of(0), self.run_of(2), self.run_of(0)])
+        self.assertEqual(pooled["phases"][("reading", "stream-flinging")]["otherPageBodies"], 2)
+        table = bench.markdown(["head"], {"head": pooled})
+        self.assertIn("other pages' bodies", table.split("\n")[0])
+
+    def test_a_pass_is_listed_and_misses_no_target(self):
+        self.assertEqual(bench.check(bench.pool([self.run_of(2)])), [])
+
+
 class TopTap(unittest.TestCase):
     """After a status-bar tap's scroll is at the top of what is loaded, nothing may move."""
 

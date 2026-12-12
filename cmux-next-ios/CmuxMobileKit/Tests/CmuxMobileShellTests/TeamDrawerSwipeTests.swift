@@ -72,6 +72,24 @@ import UIKit
         }
     }
 
+    /// The walk up from a recognizer's view asks each responder class once whether it shares the
+    /// swipe. It cast every responder on every touch, and each miss can cost a search of every
+    /// conformance in the app (18 ms in the first frame of a fling, 2026-12-12).
+    @Test func eachResponderClassIsAskedOnce() throws {
+        let content = SharingController()
+        let (drawer, window) = container(content: content)
+        defer { window.isHidden = true }
+        let pan = try drawerPan(drawer)
+        #expect(drawer.gestureRecognizer(pan, shouldRequireFailureOf: content.own))
+        #expect(!drawer.gestureRecognizer(pan, shouldRequireFailureOf: content.other))
+        let asked = SidebarContainerViewController.swipeSharingLookups
+        for _ in 0..<5 {
+            #expect(drawer.gestureRecognizer(pan, shouldRequireFailureOf: content.own))
+            #expect(!drawer.gestureRecognizer(pan, shouldRequireFailureOf: content.other))
+        }
+        #expect(SidebarContainerViewController.swipeSharingLookups == asked, "a class already asked was asked again")
+    }
+
     /// From the edge strip the content's reply swipe waits for the drawer to fail: an edge swipe over a
     /// message opens Teams.
     @Test func fromTheEdgeTheDrawerGoesFirst() throws {

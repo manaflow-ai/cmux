@@ -430,7 +430,7 @@ extension MessageCell {
     func setFlightHidden(_ hidden: Bool) {
         contentView.alpha = 1
         let alpha: CGFloat = hidden ? 0 : 1
-        let flown: [UIView] = [bubble, textLabel, emojiLabel, footerLabel] + imageViews
+        let flown: [UIView] = [bubble, textLabel, footerLabel] + [emojiLabelIfLoaded].compactMap { $0 } + imageViews
         for view in flown {
             view.alpha = alpha
         }
