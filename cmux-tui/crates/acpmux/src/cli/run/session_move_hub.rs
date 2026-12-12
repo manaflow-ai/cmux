@@ -426,16 +426,19 @@ async fn steps(
     .await?;
     let commit_ms = elapsed_ms(timing.started);
     let mut timings = timing.value(commit_ms);
-    // The freeze ended; the move ends once the target's heartbeat lists the chat, so `HOST/NAME`
-    // resolves the moment this returns (a target that listed it before answering says no
-    // `listPending`). A failed ask leaves the next timed heartbeat to list it.
+    // The freeze ended. Give the target a chance to list the chat so `HOST/NAME` can resolve.
+    // On timeout the next heartbeat can still list it.
     if moved.get("listPending") == Some(&Value::Bool(true)) {
         let ask = json!({"listed": field(&sent, "transferId"), "daemonId": daemon});
         let listed = src.request("_acpmux/transfer_hub", ask).await;
         if let Some(out) = timings.as_object_mut() {
             out.insert("listedAfterMs".into(), json!(elapsed_ms(timing.started)));
-            if let Some(ms) = listed.as_ref().ok().and_then(|l| l.get("listedMs")) {
-                out.insert("listedMs".into(), ms.clone());
+            if let Ok(listed) = listed {
+                for key in ["listingAcknowledged", "listedMs"] {
+                    if let Some(value) = listed.get(key) {
+                        out.insert(key.into(), value.clone());
+                    }
+                }
             }
         }
     }
@@ -568,6 +571,7 @@ impl Timing {
                 "pagesMs",
                 "finishMs",
                 "finishSteps",
+                "listingAcknowledged",
                 "listedMs",
                 "guardMs",
                 "folderMs",
