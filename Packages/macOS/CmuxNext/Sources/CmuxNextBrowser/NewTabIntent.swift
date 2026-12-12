@@ -51,7 +51,7 @@ public nonisolated enum NewTabIntent: Equatable, Sendable {
     public static func url(for text: String, home: URL?) -> URL? {
         if let page = ChromiumInternalURL(typed: text) { return page.url }
         if text == "~" || text.hasPrefix("~/"), home == nil { return nil }
-        if looksLikeFileName(text) || isSlashCommand(text) { return nil }
+        if looksLikeFileName(text) || isSlashCommand(text) || proseAfterAddress(text) { return nil }
         let resolver = BrowserURLResolver(homeDirectory: home ?? URL(filePath: "/"))
         return resolver.url(for: text)
     }
@@ -64,6 +64,74 @@ public nonisolated enum NewTabIntent: Equatable, Sendable {
         guard text.first == "/", let space = text.firstIndex(where: \.isWhitespace) else { return false }
         let word = text[text.index(after: text.startIndex)..<space]
         return !word.isEmpty && !word.contains("/")
+    }
+
+    /// Words a sentence has and a file or folder name almost never does
+    /// (`newTabIntent.ts` `PROSE_WORDS`, the same list).
+    static let proseWords: Set<String> = [
+        "a", "all", "an", "and", "are", "but", "can", "could", "do", "does", "fix", "for", "from", "get",
+        "help", "how", "i", "if", "is", "it", "me", "my", "not", "of", "or", "please", "should", "so",
+        "the", "this", "to", "we", "what", "when", "why", "with", "would", "you", "your",
+    ]
+
+    /// `~/.local/bin/yab help me get rid of all but the first space`,
+    /// `https://github.com/a/b fix this`: an address (a path, an `http(s)` or
+    /// `file` URL's path) with a sentence after its first space, which is a
+    /// prompt, never the sentence URL-encoded into one address (user
+    /// 2026-12-04). What follows the space is more of the name when it is one
+    /// word (`https://example.com/a path`), holds a later folder
+    /// (`~/My Folder/x`), only words that start with a capital or digit
+    /// (`Application Support`), or ends in a file extension; a flag,
+    /// a shell operator or a sentence word makes it prose. `newTabIntent.ts`
+    /// `proseAfterAddress` is the same rule.
+    public static func proseAfterAddress(_ input: String) -> Bool {
+        let text = input.filter { !"\n\r\t".contains($0) }
+        guard let path = spacedPath(text), let space = path.firstIndex(where: \.isWhitespace) else { return false }
+        let words = path[space...].split(whereSeparator: \.isWhitespace)
+        guard let last = words.last else { return false }
+        if words.contains(where: isFlagOrOperator) { return true }
+        if words.contains(where: isProseWord) { return true }
+        if words.count == 1 || words.contains(where: { $0.contains("/") }) { return false }
+        if words.allSatisfy({ !($0.first?.isLowercase ?? false) }) { return false }
+        return !hasExtension(last)
+    }
+
+    /// All of a path, or an `http(s)`/`file` URL's path up to its query or
+    /// fragment; nil for other text.
+    private static func spacedPath(_ text: String) -> Substring? {
+        if text.hasPrefix("/") || text.hasPrefix("~/") { return text[...] }
+        guard let delimiter = text.range(of: "://") else { return nil }
+        let scheme = text[..<delimiter.lowerBound].lowercased()
+        guard ["http", "https", "file"].contains(scheme) else { return nil }
+        let afterHost = text[delimiter.upperBound...]
+        guard let pathStart = afterHost.firstIndex(where: { "/?#".contains($0) }), afterHost[pathStart] == "/" else { return nil }
+        let path = afterHost[pathStart...]
+        return path.firstIndex(where: { "?#".contains($0) }).map { path[..<$0] } ?? path
+    }
+
+    /// `the`, `Fix`, `me,`: a sentence word, any case, trailing punctuation aside.
+    private static func isProseWord(_ word: Substring) -> Bool {
+        var bare = word.lowercased()
+        while let last = bare.last, ".,!?:;".contains(last) { bare.removeLast() }
+        return proseWords.contains(bare)
+    }
+
+    /// `-x`, `--help`, `|`, `&&`, `>`, `;`.
+    private static func isFlagOrOperator(_ word: Substring) -> Bool {
+        if word.count <= 2, word.allSatisfy({ "|&<>;".contains($0) }) { return true }
+        let flag = word.drop(while: { $0 == "-" })
+        let dashes = word.count - flag.count
+        return (1...2).contains(dashes) && (flag.first.map { $0.isLetter || $0.isNumber } ?? false)
+    }
+
+    /// `Notes.txt`, `PM.mp4`: a dot, then up to 8 letters and digits with a letter.
+    private static func hasExtension(_ word: Substring) -> Bool {
+        guard let dot = word.lastIndex(of: ".") else { return false }
+        let ext = word[word.index(after: dot)...]
+        let digits = ext.prefix(while: \.isNumber)
+        let rest = ext.dropFirst(digits.count)
+        guard let first = rest.first, first.isLetter else { return false }
+        return rest.count <= 8 && rest.allSatisfy { $0.isLetter || $0.isNumber }
     }
 
     /// `node.js`, `readme.md`: one token, no port, no path, no `www.`,

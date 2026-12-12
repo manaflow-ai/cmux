@@ -356,6 +356,60 @@ async function typedSuggestions(
   }
 }
 
+/// The suggestion order for each input class (new-tab-suggestion-ranking.test.ts has the table). User
+/// 2026-12-04: `~/.local/bin/yab help me get rid of all but the first space` offered the whole sentence as
+/// one `file:///…yab%20help%20me…` link above Ask.
+const RANK_INPUTS: Record<string, { text: string; note: string }> = {
+  "path-then-sentence": {
+    text: "~/.local/bin/yab help me get rid of all but the first space",
+    note: "A path, then a sentence: Ask leads; the path alone is a row under it. Never the sentence as one file link.",
+  },
+  "path-alone": { text: "~/.local/bin/yab", note: "A path alone: Open it leads, Ask second." },
+  "path-spaced-name": {
+    text: "~/Library/Application Support",
+    note: "A path whose name has a space: still one folder to open, above Ask.",
+  },
+  "path-with-flag": {
+    text: "~/.local/bin/yab --help",
+    note: "A program's full path with a flag: Run in Terminal leads, Ask, then the program's file.",
+  },
+  "url-alone": { text: "https://github.com/manaflow-ai/cmux", note: "A URL alone: Open it leads, Ask second." },
+  "url-then-sentence": {
+    text: "https://github.com/manaflow-ai/cmux fix the failing check",
+    note: "A URL, then a sentence: Ask leads, the URL under it, the web search last.",
+  },
+  "domain-alone": { text: "github.com", note: "A bare domain: Open https://github.com leads, Ask second." },
+  "domain-then-sentence": {
+    text: "github.com is down",
+    note: "A bare domain, then a sentence: Ask leads, the domain under it.",
+  },
+  "shell-command": { text: "cd ~/fun", note: "A shell command: Run in Terminal leads, Ask second." },
+  "slash-command": { text: "/model opus", note: "A slash command: Ask only, no file at the disk's root." },
+  mention: { text: "@computer-use fix the build", note: "An @mention: Ask only." },
+  question: { text: "why does the upload test flake?", note: "A question: Ask leads, the web search last." },
+};
+
+function rankVariants() {
+  return Object.fromEntries(
+    Object.entries(RANK_INPUTS).map(([name, { text, note }]) => [
+      `rank-${name}`,
+      {
+        note,
+        ready: newTab({ projects: [CWD] }),
+        snapshot: noChat(manySessions(3)),
+        play: async (ctx: PlayContext) => {
+          await typePrompt(ctx, text);
+          await ctx.waitFor(
+            () =>
+              ctx.document.querySelector<MarkdownFieldElement>(".nt-field")?.acpmuxMarkdownField?.plainText() ===
+                text && ctx.document.querySelector(".nt-popover .nt-row") !== null,
+          );
+        },
+      },
+    ]),
+  );
+}
+
 /// The prompt for the chip's agent leads as the Ask row (Lucas 2026-11-23): highlighted, with no ↩ keycap
 /// (its name says what Return does), and Send keeps the prompt's arrow.
 function askRowProblem(document: Document): string | undefined {
@@ -1215,6 +1269,7 @@ export default agentPaneEntry({
         if (problem) throw new Error(problem);
       },
     },
+    ...rankVariants(),
     "typed-tab-match": {
       note: "Text that matches open tabs, workspaces and visited pages: the Release workspace first (its exact name, Return's), Ask, then those rows (with their favicons, a glyph while one loads) and the web search in the popover; Down to the last row scrolls to it (dogfood 2026-10-08).",
       ready: newTab({

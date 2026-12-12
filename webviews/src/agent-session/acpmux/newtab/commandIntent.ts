@@ -307,6 +307,9 @@ export function commandLikeness(
   const shaped = operator || flag || (!prose && words.length <= 3 && rest.some((word) => PATH.test(word)));
   // `./build.sh`, `../bin/x`: a path run as a program. A bare `/path` is an address (newTabIntent).
   if (first.startsWith("./") || first.startsWith("../")) return "command";
+  // `~/.local/bin/yab --help`, `/usr/bin/env -i ls`: a program's full path with flags or a pipe. With
+  // words only (`~/.local/bin/yab help me …`) it is a prompt that names the program.
+  if (/^(~|\/[^/\s]+)\//.test(first) && rest.length > 0 && (operator || flag) && !prose) return "command";
   // An agent's name with a folder ("codex ~/fun/cmux") starts that agent there (launchRows.ts).
   if (AGENT_COMMANDS.has(first) || context.agents?.includes(first)) {
     if (operator || flag) return "command";
