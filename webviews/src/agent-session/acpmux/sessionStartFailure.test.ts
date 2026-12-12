@@ -8,9 +8,7 @@ import type { AcpmuxSnapshot } from "./model";
 
 const dom = new JSDOM("<!doctype html>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
-const saved = new Map(
-  ["window", "document"].map((key) => [key, Object.getOwnPropertyDescriptor(scope, key)]),
-);
+const saved = new Map(["window", "document"].map((key) => [key, Object.getOwnPropertyDescriptor(scope, key)]));
 
 beforeAll(() => {
   scope.window = dom.window;
@@ -57,15 +55,10 @@ async function startFixture(
       return pending;
     }
     if (method === "initialize" && remote) {
-      const result = (await answer(method, params)) as {
-        _meta: { acpmux: Record<string, unknown> };
-      };
+      const result = (await answer(method, params)) as { _meta: { acpmux: Record<string, unknown> } };
       return {
         ...result,
-        _meta: {
-          ...result._meta,
-          acpmux: { ...result._meta.acpmux, origin: "remote", extensions: [] },
-        },
+        _meta: { ...result._meta, acpmux: { ...result._meta.acpmux, origin: "remote", extensions: [] } },
       };
     }
     return answer(method, params);
@@ -99,8 +92,7 @@ test("a canceled start's late Trust refusal cannot replace the newer start's ret
       data: { reason: "trust.pending", cwd },
     });
   daemon.answer = async (method, params) => {
-    if (method === "session/new" && params.cwd === "/tmp/newer-start" && !trusted)
-      throw refusal("/tmp/newer-start");
+    if (method === "session/new" && params.cwd === "/tmp/newer-start" && !trusted) throw refusal("/tmp/newer-start");
     return answer(method, params);
   };
   const routed: string[] = [];
@@ -130,12 +122,8 @@ test("a canceled start's late Trust refusal cannot replace the newer start's ret
     // The retry started the newer folder's session. Read its folder from the daemon's listing: the
     // mock's new session carries its seeded "This Mac" host (acpmux itself sends none), and
     // shownSession() names a folder only for a session with no host.
-    const listed = (await daemon.answer("_acpmux/watch", {})) as {
-      sessions: { sessionId: string; cwd?: string }[];
-    };
-    expect(listed.sessions.find((session) => session.sessionId === started)?.cwd).toBe(
-      "/tmp/newer-start",
-    );
+    const listed = (await daemon.answer("_acpmux/watch", {})) as { sessions: { sessionId: string; cwd?: string }[] };
+    expect(listed.sessions.find((session) => session.sessionId === started)?.cwd).toBe("/tmp/newer-start");
   } finally {
     client.close();
   }
@@ -158,15 +146,11 @@ test("a retained New Tab start rejects Trust refusal when this remote origin can
         data: { reason: "trust.pending", cwd: "/tmp/remote-trust" },
       }),
     );
-    expect(((await refused) as Error | undefined)?.message).toBe(
-      "Trust must be answered on the host",
-    );
+    expect(((await refused) as Error | undefined)?.message).toBe("Trust must be answered on the host");
     expect(client.shownSession()).toBeUndefined();
     expect(requests.filter((request) => request.method === "session/prompt")).toEqual([]);
     // Once the host has answered, an explicit retry must be able to start again.
-    expect(
-      await client.create("claude", undefined, undefined, true, undefined, true),
-    ).toBeDefined();
+    expect(await client.create("claude", undefined, undefined, true, undefined, true)).toBeDefined();
   } finally {
     client.close();
   }
@@ -185,17 +169,14 @@ for (const previous of [false, true]) {
             ? client.ensureSession().then(() => client.send("use the selected harness"))
             : client.send("use the selected harness");
           const settled = Promise.allSettled([start, send]);
-          if (failure === "rejected")
-            fixture.rejectStart(new Error("selected harness failed to start"));
+          if (failure === "rejected") fixture.rejectStart(new Error("selected harness failed to start"));
           else fixture.resolveStart({});
           const [created, sent] = await settled;
           expect(created.status).toBe(failure === "rejected" ? "rejected" : "fulfilled");
           expect(sent.status).toBe("rejected");
           expect(requests.filter((request) => request.method === "session/new")).toHaveLength(1);
           expect(requests.filter((request) => request.method === "session/prompt")).toEqual([]);
-          expect(client.shownSession()?.sessionId).toBe(
-            previous ? fixture.previousSession : undefined,
-          );
+          expect(client.shownSession()?.sessionId).toBe(previous ? fixture.previousSession : undefined);
         } finally {
           client.close();
         }
@@ -218,9 +199,7 @@ test("a send waiting for a selected harness starts only in that new chat", async
     expect(session).toBeDefined();
     expect(session).not.toBe(fixture.previousSession);
     expect(
-      requests
-        .filter((request) => request.method === "session/prompt")
-        .map((request) => request.params.sessionId),
+      requests.filter((request) => request.method === "session/prompt").map((request) => request.params.sessionId),
     ).toEqual([session]);
   } finally {
     client.close();
@@ -266,9 +245,7 @@ for (const [previous, outcome] of [
         expect(sent.status).toBe("fulfilled");
         expect(client.selectedSession).toBeDefined();
         expect(client.selectedSession).not.toBe(fixture.previousSession);
-        expect(prompts.map((request) => request.params.sessionId)).toEqual([
-          client.selectedSession,
-        ]);
+        expect(prompts.map((request) => request.params.sessionId)).toEqual([client.selectedSession]);
         expect(opened).toEqual({ status: "fulfilled", value: client.selectedSession });
         expect(ready).toEqual(opened);
       } else {
