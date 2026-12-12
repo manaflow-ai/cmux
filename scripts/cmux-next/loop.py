@@ -2997,6 +2997,10 @@ SNAPSHOT_CAP_GB = float(os.environ.get("LOOP_DERIVED_SNAPSHOT_CAP_GB", "16"))
 INACTIVE_SEAT_KEEP_H = float(os.environ.get("LOOP_INACTIVE_DERIVED_KEEP_H", "24"))
 TRY_KEEP_H = float(os.environ.get("LOOP_TRY_KEEP_H", "24"))
 PROFILE_CAP_GB = float(os.environ.get("LOOP_PROFILE_CAP_GB", "12"))
+# Xcode's build database keeps a key set per configured target hash and never drops the old ones: a slot Mac,
+# 2026-12-12, dd-live's build.db at 5.7 GB (191,327 keys), grown by a link flag that changed per symbol set
+# (live-code/build.sh now alternates two names). Over the cap, XCBuildData goes; the next build plans again.
+BUILD_DB_CAP_GB = float(os.environ.get("LOOP_BUILD_DB_CAP_GB", "2"))
 SIDE_ROOT = Path.home() / "Library/Application Support/cmux-side"
 ALARM_LOG = Path.home() / "Library/Caches/cmux-warm/disk-alarm.jsonl"
 # The floor gates only the start of a keep-warm build; one build can then grow the slot by tens of GiB, and a
@@ -3239,6 +3243,22 @@ def trim_snapshots(p, report: list) -> None:
             drop(copies[-1], f"base snapshot over {SNAPSHOT_CAP_GB:g} GiB", report)
 
 
+def trim_build_db(seat: Path, report: list, cap_gb: float | None = None) -> None:
+    """A seat's XCBuildData goes when its build.db is over LOOP_BUILD_DB_CAP_GB and no build runs."""
+    cap = (BUILD_DB_CAP_GB if cap_gb is None else cap_gb) * GIB
+    xcb = seat / "Build/Intermediates.noindex/XCBuildData"
+    try:
+        size = (xcb / "build.db").stat().st_size
+    except OSError:
+        return
+    if size <= cap:
+        return
+    if builds_running() or held(xcb):
+        report.append({"path": str(xcb), "skipped": "a build is running"})
+        return
+    drop(xcb, f"build.db {size / GIB:.1f} GiB, over {cap / GIB:g} GiB", report)
+
+
 def trim_cas(report: list) -> None:
     """A slot's compilation CAS over LOOP_CAS_CAP_GB is dropped whole while no build runs (an llvmcas store is
     one database; removing single files from it corrupts it). The slot refills it on its next build. The older
@@ -3343,6 +3363,8 @@ def trim_disk(slots: list) -> dict:
                         inactive.stat().st_mtime < time.time() - INACTIVE_SEAT_KEEP_H * 3600 and
                         not held(inactive)):
                     drop(inactive, f"inactive DerivedData over {INACTIVE_SEAT_KEEP_H:g} h old", report)
+            for seat in (p["dd"], p["dd_debug"]):
+                trim_build_db(seat, report)
             if not held(p["cargo"]):
                 budget_profile(p, report)
                 trim_cargo(p, report)
