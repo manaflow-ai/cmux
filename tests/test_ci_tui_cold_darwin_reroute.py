@@ -66,6 +66,13 @@ class ColdDarwinReroute(unittest.TestCase):
             self.assertEqual(done.returncode != 0, stops, (load, threshold, done.stdout))
             self.assertIn("crowded: " if stops else "room: ", done.stdout)
 
+    def test_the_host_load_is_divided_by_the_host_cores_not_the_pinned_ones(self) -> None:
+        # nproc inside a pinned runner unit counts its AllowedCPUs; /proc/loadavg counts the whole host.
+        names = [step.get("name", "") for step in build_steps()]
+        run = build_steps()[names.index(STEP)]["run"]
+        self.assertIn("getconf _NPROCESSORS_ONLN", run)
+        self.assertNotIn("$(nproc)", run)
+
     def test_only_the_main_build_asks_for_it_and_the_fallback_never_does(self) -> None:
         jobs = load(ARTIFACTS)["jobs"]
         self.assertIn("cold_darwin_reroute", jobs["build"]["with"])
