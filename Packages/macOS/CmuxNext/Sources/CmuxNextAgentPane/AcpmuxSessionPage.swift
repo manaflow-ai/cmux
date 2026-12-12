@@ -63,6 +63,7 @@ public nonisolated struct AcpmuxSessionPage: Sendable {
     /// Cross-session search across this Mac's acpmux store (open, closed and evicted chats) and
     /// connected peers (`_acpmux/session_search {allSessions: true}`).
     @concurrent public func searchAll(query: String, limit: Int = 50, perSession: Int = 1, timeoutMs: Int = 3_000,
+                                      // timeout: a search answers while the user types; past 5 s the palette shows the other results instead of waiting.
                                       deadline: Duration = .seconds(5)) async throws -> [SearchHit] {
         let params: [String: any Sendable] = [
             "allSessions": true,
