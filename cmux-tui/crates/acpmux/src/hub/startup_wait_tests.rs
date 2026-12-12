@@ -169,3 +169,40 @@ fn the_error_says_what_each_phase_is_doing() {
     let store = super::startup::startup_wait_error("loading-store", wait);
     assert!(store.message.contains("session index"), "{}", store.message);
 }
+
+#[tokio::test(start_paused = true)]
+async fn deferred_peer_start_keeps_an_explicit_reconnect() {
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Memory;
+    cfg.peers
+        .insert("box".into(), serde_json::from_value(json!({"url": "ws://127.0.0.1:1"})).unwrap());
+    let store = crate::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
+    let hub = Hub::build(cfg, store, Mailbox::memory(), true, true, None, false);
+    hub.reconnect_peer_with("box", false, true).await.unwrap();
+    let reconnect = hub.peer("box").unwrap();
+    hub.start_saved_peers().await;
+    assert!(
+        Arc::ptr_eq(&reconnect, &hub.peer("box").unwrap()),
+        "deferred startup replaced an explicit dial with an idle peer"
+    );
+    hub.begin_shutdown();
+}
+
+#[tokio::test]
+async fn deferred_peer_start_resumes_only_the_interrupted_handshake_once() {
+    let dir = cmux_unix_socket::short_test_dir("acpmux-peer-restart");
+    let first = Hub::started_lazily_for_test(dir.path(), 2).await;
+    first.reconnect_peer_with("m0", false, true).await.unwrap();
+    first.peer("m0").unwrap().open_link_for_tests();
+    first.note_pending_dials(dir.path());
+    first.begin_shutdown();
+    drop(first);
+    let second = Hub::started_lazily_for_test(dir.path(), 2).await;
+    assert!(!second.peer("m0").unwrap().idle_parked(), "the handshake was abandoned");
+    assert!(second.peer("m1").unwrap().idle_parked());
+    second.begin_shutdown();
+    drop(second);
+    let third = Hub::started_lazily_for_test(dir.path(), 2).await;
+    assert!(third.peer("m0").unwrap().idle_parked(), "the handoff was replayed");
+    third.begin_shutdown();
+}

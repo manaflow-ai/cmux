@@ -741,6 +741,16 @@ impl Peer {
         })
     }
 
+    /// A stale credential ended admission and the next dial has a replacement to present.
+    pub(crate) fn has_refreshed_peer_token(&self) -> bool {
+        self.served_as().as_deref() == Some("remote")
+            && self
+                .read_tokens
+                .get()
+                .and_then(|(_, peer)| peer)
+                .is_some_and(|fresh| self.presented.lock_or_recover().as_ref() != Some(&fresh))
+    }
+
     /// How the peer said at its last handshake that it serves this daemon: `peer`, `remote`
     /// (as a Web client), or None from a peer too old to say.
     pub fn served_as(&self) -> Option<String> {
