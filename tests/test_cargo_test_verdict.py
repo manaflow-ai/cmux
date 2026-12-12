@@ -1,6 +1,7 @@
 """scripts/ci/cargo_test_verdict.py: a red pull request `cargo test` run passes only when each failing test is a
 flake (it passed run again alone) or fails on the merge base too; a crash, a cut-short binary, a compile error or a
 test the base passes is the change's own red."""
+import os
 import importlib.util
 import posixpath
 import re
@@ -15,9 +16,8 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import gh_expressions  # noqa: E402
 
 SCRIPT = ROOT / "scripts/ci/cargo_test_verdict.py"
-spec = importlib.util.spec_from_file_location("cargo_test_verdict", SCRIPT)
-verdict = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(verdict)
+sys.path.insert(0, os.path.dirname(str(SCRIPT)))
+import cargo_test_verdict as verdict  # by name: one module object per file (tests/test_script_module_loads.py)
 
 JOB = "acpmux tests"
 

@@ -241,3 +241,44 @@ fn a_gateway_launchers_codex_cli_runs_through_the_launcher() {
         args(&["/opt/gw/sr2", "codex", "login", "status"])
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn copilot_login_checks_a_new_session_before_reporting_success() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("copilot");
+    crate::test_exec::write_executable(
+        &path,
+        r#"#!/bin/sh
+[ "$1" = "--acp" ] || exit 2
+read -r init
+echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+read -r new
+case "$new" in *session/new*) ;; *) exit 3 ;; esac
+if [ "$SIGNED_IN" = yes ]; then
+    echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"test"}}'
+else
+    echo '{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Sign in required"}}'
+fi
+"#,
+    );
+    let bin = path.to_str().unwrap();
+    for (signed_in, exit, expected) in [
+        ("yes", 0, "copilot: signed in"),
+        ("no", 0, "still not signed in"),
+        ("yes", 1, "stopped before it finished"),
+    ] {
+        let mut cfg = Config::default();
+        let profile = acp(&[bin, "--acp"], &[("SIGNED_IN", signed_in)]);
+        cfg.harnesses.insert("copilot".into(), profile);
+        let terminal = |argv: &[String], env: &BTreeMap<String, String>| {
+            assert_eq!(argv, [bin, "login"]);
+            assert_eq!(env["SIGNED_IN"], signed_in);
+            Ok(exit)
+        };
+        let outcome = login(&cfg, "copilot", None, Duration::from_secs(5), &terminal).await;
+        assert_eq!(outcome.is_ok(), exit == 0 && signed_in == "yes");
+        let message = outcome.unwrap_or_else(|e| e.to_string());
+        assert!(message.contains(expected), "{message}");
+    }
+}

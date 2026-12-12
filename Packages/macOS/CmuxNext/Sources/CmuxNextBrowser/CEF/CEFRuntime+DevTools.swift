@@ -53,7 +53,12 @@ extension CEFRuntime {
             sent = sendDevTools(browser, method: method, encodedParams: text)
             devToolsOrder.leave(ticket, of: browser)
         }
-        return try await result(of: sent, method: method, timeout: timeout)
+        // The shim can return to the caller before the task reaches `result`.
+        // Keep a marker across that turn so a callback that arrives immediately
+        // after `devToolsCall` is retained instead of being mistaken for a
+        // synchronous answer after `sendDevTools` has restored its table.
+        if let sent, sent.answered == nil { unawaitedDevTools[sent.key] = .some(nil) }
+        return try await awaitedResult(of: sent, method: method, timeout: timeout)
     }
 
     /// Calls `declaration` with `texts` as its one array argument in `browser`'s main frame, as a process message to

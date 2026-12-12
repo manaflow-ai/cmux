@@ -31,6 +31,9 @@ import Testing
 }
 #endif
 
+import Testing
+@testable import CmuxAgentCursor
+
 @Suite struct CodexGlideTests {
     @Test func straightNoOvershootAndSettlesFast() {
         let plan = GlideMotion().codexPlan(fromX: 0, fromY: 0, toX: 300, toY: 0, endHeading: 0)

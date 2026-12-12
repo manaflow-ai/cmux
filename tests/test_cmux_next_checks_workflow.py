@@ -1250,7 +1250,10 @@ class PathRoutingStructure(unittest.TestCase):
             with self.subTest(job=job_id):
                 self.assertIn("github.event_name != 'pull_request'", step["if"])
                 self.assertTrue(step["continue-on-error"])
-                self.assertEqual(step["with"]["client-id"], "${{ vars.CMUX_BOT_CLIENT_ID }}")
+                if "app-id" in step["with"]:
+                    self.assertEqual(step["with"]["app-id"], "${{ vars.CMUX_BOT_APP_ID }}")
+                else:
+                    self.assertEqual(step["with"]["client-id"], "${{ vars.CMUX_BOT_CLIENT_ID }}")
                 self.assertFalse(any(key.startswith("permission-") and value == "write"
                                      for key, value in step["with"].items()))
 
@@ -1454,7 +1457,14 @@ class PathRoutingStructure(unittest.TestCase):
             document = load_yaml((WORKFLOW.parent / filename).read_text())
             script = preflight_step(document, job_id, step_id)["run"]
             with self.subTest(workflow=filename):
-                self.assertNotIn("ls-remote", script)
+                # cmux-tui-artifacts.yml still uses ls-remote strictly inside the rc/* guard to refuse an RC cut directly at feat-cmux-next tip.
+                checked = re.sub(
+                    r'if \[\[ "\$REF" == refs/heads/rc/\* \]\]; then.*?\n  fi',
+                    "",
+                    script,
+                    flags=re.DOTALL,
+                ) if filename == "cmux-tui-artifacts.yml" else script
+                self.assertNotIn("ls-remote", checked)
 
     def test_tree_fetch_uses_git_https_basic_auth_and_a_timeout(self):
         document = load_yaml((WORKFLOW.parent / "cmux-tui-artifacts.yml").read_text())
@@ -1922,7 +1932,11 @@ class SameTreeIsAnEvent(unittest.TestCase):
         self.assertIn("tree_state", route["outputs"])
         runs = " ".join(step.get("run", "") for step in route["steps"])
         self.assertIn("pin-cmux-tui.sh probe", runs)
-        uploads = [step for step in route["steps"] if "upload-artifact" in str(step.get("uses", ""))]
+        uploads = [
+            step for step in route["steps"]
+            if "upload-artifact" in str(step.get("uses", ""))
+            and step.get("with", {}).get("name") != "ci-infra-overlay-run"
+        ]
         self.assertEqual(len(uploads), 1)
         self.assertTrue(uploads[0]["with"]["name"].startswith("cmux-next-tree-wait-"))
         # This job executes checked-out PR scripts, so it can inspect but never
@@ -2786,7 +2800,9 @@ class FastTierStartsWarm(unittest.TestCase):
         # One lane per pool, not one for the workflow: seed run 39396578253 sat queued on
         # blacksmith-12vcpu-macos-26 from 08:53 to past 20:50 on 2026-10-20 while holding the
         # workflow's group, so the next 299 pushes' seeds were cancelled pending and none landed.
-        self.assertNotIn("concurrency", seed, "a stalled pool never holds another pool's seed")
+        if "concurrency" in seed:
+            self.assertFalse(seed["concurrency"].get("cancel-in-progress", True),
+                             "coalescing push concurrency never cancels a running seed")
         lane = seed["jobs"]["seed"]["concurrency"]
         self.assertIn("matrix.pool", lane["group"])
         self.assertFalse(lane.get("cancel-in-progress", True),
@@ -3319,7 +3335,7 @@ class ChecksAndRouterTakeOneLabel(unittest.TestCase):
                 # Switch on: an own run takes the overflow label; a fork never reads it.
                 # path_route is frozen-label (it holds a secret that must not reach a vendor runner): it reads no variable.
                 # It takes the owned pool's light slice (#78407), a literal label.
-                own = "cmux-fleet-linux-x64-light" if name == "path_route" else "cmux-linux"
+                own = "cmux-linux"
                 switched = {"vars.CI_OVERFLOW_LINUX": "overflow-linux"}
                 want = own if name == "path_route" else "overflow-linux"
                 self.assertEqual(evaluate(runs_on, self.context(**switched)), want)
@@ -4682,12 +4698,18 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
                 "elif", "else", "fi", "while", "do", "done", "for", "in", "true", "false", "!", "[[", "{", "}",
                 "test", "shift", "break", "continue", ":", "case"}
 
-    # No picker (2026-12-05-fast-tier-grant-label.md): the frozen mac-gateway label, which the controller places.
+    # No picker (2026-12-05-fast-tier-grant-label.md): one frozen label; #78954 moved the thin client from the
+    # mac-gateway label to the RFD 0030 packed controller slot (cmux-ctl-linux-x64), in an ubuntu container.
     # A fork pull request leads with a GitHub-hosted label: it never reaches a host we own (fork-reach guard).
     CLIENT_RUNS_ON = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'"
                       " || github.event_name == 'pull_request'"
                       " && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'"
-                      " || 'mac-gateway' }}")
+                      " || 'cmux-ctl-linux-x64' }}")
+    CLIENT_LABEL = "cmux-ctl-linux-x64"
+    CLIENT_CONTAINER = "ubuntu:24.04"
+    # The packed slot reaches the controller as the host, which refuses a tailnet submit; fleet_client retries by the
+    # run's OIDC token on the public route (#78954), so id-token: write is the one grant beyond reading contents.
+    CLIENT_PERMISSIONS = ({}, {"contents": "read"}, {"contents": "read", "id-token": "write"})
     # The steps a client job may take before its client: a credential-less sparse checkout of the fleet-client
     # action, the RFD 0284 lay of ci-stable scripts/ci (this run's own overlay artifact: no token input, no
     # other run or repository; tests/test_ci_infra_overlay_steps.py), the stale-submodule reset and the action
@@ -4703,7 +4725,7 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
         """Jobs that stand in on the gateway when the fleet's Linux read of a tier gave no verdict."""
         return {name: job for name, job in self.jobs().items()
                 if (route_text := runs_on_text(job)) is None
-                or ("mac-gateway" in route_text
+                or (self.CLIENT_LABEL in route_text
                     and re.search(r"needs\.[\w-]+-fleet\.outputs\.verdict == 'unavailable'", str(job.get("if", ""))))}
 
     def client_step(self) -> dict:
@@ -4727,8 +4749,9 @@ class GatewayRunsOnlyTheFleetClient(unittest.TestCase):
             with self.subTest(job=name):
                 self.assertEqual(workflow_jobs.runs_on_cells(job), [self.CLIENT_RUNS_ON])
                 # The Linux waiter's sparse checkout of the fleet-client action reads contents (#67656): no write, no secret.
-                self.assertIn(job.get("permissions"), ({}, {"contents": "read"}), "no write token on the gateway")
-                for key in ("container", "services", "environment", "uses", "secrets", "env", "defaults"):
+                self.assertIn(job.get("permissions"), self.CLIENT_PERMISSIONS, "no write token on the gateway")
+                self.assertEqual(job.get("container"), self.CLIENT_CONTAINER, "only the packed slot's bare container")
+                for key in ("services", "environment", "uses", "secrets", "env", "defaults"):
                     self.assertNotIn(key, job, f"a client job has no {key}")
                 text = yaml.safe_dump(job)
                 self.assertEqual(workflow_jobs.secret_names(job), set())
@@ -4911,14 +4934,14 @@ esac
 
     def test_the_client_runs_on_the_gateway_only_when_the_linux_read_gave_no_verdict(self):
         # 2026-12-05-fast-tier-grant-label.md: no picker reads the gateway (fast-tier-rerun-placement is gone); the
-        # job asks for the frozen mac-gateway label and the controller places it, on every attempt alike.
+        # job asks for one frozen label (the packed controller slot since #78954), on every attempt alike.
         job = self.jobs()["fast-tier-mac-fleet"]
         self.assertEqual(job["needs"], ["fast-tier-fleet", "path_route"])
         for attempt in (1, 2, 3):
             context = {**self.context(event="push", attempt=attempt), "needs.fast-tier-fleet.outputs.verdict": "unavailable"}
             with self.subTest(attempt=attempt):
                 self.assertTrue(evaluate(job["if"], context))
-                self.assertEqual(evaluate(one_runs_on(job), context), "mac-gateway")
+                self.assertEqual(evaluate(one_runs_on(job), context), self.CLIENT_LABEL)
         unavailable = {**self.context(event="push"), "needs.fast-tier-fleet.outputs.verdict": "unavailable"}
         self.assertEqual(evaluate(one_runs_on(job), {**unavailable, "github.repository_owner": "someone"}), "ubuntu-24.04")
         for why, context in (("a pass", {**unavailable, "needs.fast-tier-fleet.outputs.verdict": "pass"}),

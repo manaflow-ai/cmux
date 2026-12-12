@@ -146,6 +146,11 @@ RELEASE_JOBS_FORK_GATED = {
     "manaflow-ai/cmux's nightly-next ref (an owner-only job), on the nightly JIT runner behind the owner fork branch",
     "release-unadopted-nightly-next-source": "frees that lease when nightly-next-one did not adopt it; runs only when "
     "admit-nightly-next-source ran this attempt (owner-only), on the nightly JIT runner behind the owner fork branch",
+    "admit-manual-nightly-next-source": "reserves a manual publish's build source lease under release-next (#77825); "
+    "runs only when decide's manual_source_admission holds, i.e. a dispatch on manaflow-ai/cmux's nightly-next ref "
+    "(owner-only), on the nightly JIT runner behind the owner fork branch",
+    "release-manual-nightly-next-source": "frees that manual lease after split publication; runs only when "
+    "admit-manual-nightly-next-source reserved one, on the nightly JIT runner behind the owner fork branch",
 }
 
 
@@ -244,8 +249,9 @@ OUTSIDER_SPILL_LABEL = r"nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+"
 OUTSIDER_JIT_LINE = re.compile(r"^\s*runs-on:\s*(?:" + "|".join(
     re.escape("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || ") + body + re.escape(" }}")
     for label in OUTSIDER_JIT_LABELS
-    for body in (re.escape(f"'{label}'"),
-                 re.escape(f"github.run_attempt == 1 && '{label}' || '") + OUTSIDER_SPILL_LABEL + "'"))
+    for rung in (re.escape(f"github.run_attempt == 1 && '{label}' || '") + OUTSIDER_SPILL_LABEL + "'",)
+    # The rung bare or in one pair of parentheses (merge-freeze.yml, #80171): the same two literals either way.
+    for body in (re.escape(f"'{label}'"), rung, r"\(" + rung + r"\)"))
     + r")\s*(?:#.*)?$")
 
 
@@ -1101,8 +1107,35 @@ def workflow_run_gate_errors(name: str, text: str) -> list[str]:
     ]
 
 
-def fork_exercised_workflows(roots: list[Path] | None = None) -> list[Path]:
-    """PR workflows plus every local reusable workflow reachable from them."""
+def local_calls_by_job(text: str) -> list[tuple[str, str]]:
+    """(job id, called local workflow file) for each job-level `uses: ./.github/workflows/X`."""
+    calls: list[tuple[str, str]] = []
+    job = None
+    in_jobs = False
+    for line in text.splitlines():
+        if re.match(r"^jobs:\s*(?:#.*)?$", line):
+            in_jobs = True
+            continue
+        if not in_jobs:
+            continue
+        if line and not line.startswith(" ") and not line.startswith("#"):
+            break
+        header = re.match(r"^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$", line)
+        if header:
+            job = header.group(1)
+            continue
+        call = re.match(r"^    uses:\s+\./\.github/workflows/([A-Za-z0-9_.-]+\.ya?ml)", line)
+        if call and job is not None:
+            calls.append((job, call.group(1)))
+    return calls
+
+
+def fork_exercised_workflows(roots: list[Path] | None = None, skip_same_repository_calls: bool = False) -> list[Path]:
+    """PR workflows plus every local reusable workflow reachable from them.
+
+    With `skip_same_repository_calls` (the outsider walk), a call from a job whose `if` holds SAME_REPOSITORY_GATE is
+    not followed: a fork's pull_request_target run never starts that job, so the called workflow never runs for it.
+    """
     pending = list(pull_request_workflows() if roots is None else roots)
     seen: set[Path] = set()
     while pending:
@@ -1111,7 +1144,12 @@ def fork_exercised_workflows(roots: list[Path] | None = None) -> list[Path]:
             continue
         seen.add(path)
         text = path.read_text(encoding="utf-8")
-        for name in LOCAL_WORKFLOW_CALL.findall(text):
+        names = LOCAL_WORKFLOW_CALL.findall(text)
+        if skip_same_repository_calls:
+            conditions = job_conditions(text)
+            names = [name for job, name in local_calls_by_job(text)
+                     if SAME_REPOSITORY_GATE not in conditions.get(job, "")]
+        for name in names:
             called = WORKFLOWS / name
             if called.is_file() and called not in seen:
                 pending.append(called)
@@ -1694,9 +1732,37 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         # for a fork head either.
         ungated = [path for path in roots if not every_job_gated(path.read_text(encoding="utf-8"), SAME_REPOSITORY_GATE)]
         errors: list[str] = []
-        for path in fork_exercised_workflows(ungated):
+        for path in fork_exercised_workflows(ungated, skip_same_repository_calls=True):
             errors.extend(outsider_runner_errors(path.name, path.read_text(encoding="utf-8")))
         self.assertEqual(errors, [], "\n" + "\n".join(errors))
+
+    def test_outsider_walk_skips_only_a_call_its_job_gates_to_the_same_repository(self) -> None:
+        """A reusable workflow reached only through a same-repository-gated caller job is not fork-exercised; one
+        more ungated caller job in the same file brings it back, and the parenthesized re-run rung still names only
+        the JIT label and a Namespace literal."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            gate = "${{ " + SAME_REPOSITORY_GATE + " }}"
+            called = WORKFLOWS / "ci-infra-overlay.yml"
+            gated = root / "gated.yml"
+            gated.write_text("on:\n  pull_request_target:\njobs:\n  overlay:\n    if: " + gate + "\n"
+                             "    uses: ./.github/workflows/ci-infra-overlay.yml\n"
+                             "  other:\n    if: github.event_name != 'pull_request_target'\n"
+                             "    runs-on: ubuntu-24.04\n", encoding="utf-8")
+            self.assertNotIn(called, fork_exercised_workflows([gated], skip_same_repository_calls=True))
+            self.assertIn(called, fork_exercised_workflows([gated]))
+            both = root / "both.yml"
+            both.write_text(gated.read_text(encoding="utf-8")
+                            + "  again:\n    uses: ./.github/workflows/ci-infra-overlay.yml\n", encoding="utf-8")
+            self.assertIn(called, fork_exercised_workflows([both], skip_same_repository_calls=True))
+        owner = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+        self.assertTrue(OUTSIDER_JIT_LINE.match(
+            f"    runs-on: {owner}(github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16') }}}}"))
+        for bad in ("(github.run_attempt == 1 && 'cmux-need-secret' || 'cmux-linux')",
+                    "(github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16'",
+                    "(github.run_attempt == 1 && 'cmux-need-secret' || vars.X)"):
+            with self.subTest(line=bad):
+                self.assertFalse(OUTSIDER_JIT_LINE.match(f"    runs-on: {owner}{bad} }}}}"))
 
     def test_outsider_runner_check_rejects_variables_and_self_hosted_labels(self) -> None:
         text = (
@@ -1807,7 +1873,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         self.assertLessEqual({"CLA Assistant", "CLA policy guard", "backend migrations applied", "web / Web status"},
                              set(by_branch["main"]))
         self.assertIn(job_lists_routing.THIS_BRANCH, by_branch)
-        # A main context a job here still reports stays required here; one whose reporter is gone does not.
+        # A retired context a job here reports again is required here again; one whose reporter is gone is not.
         reporter = "on: pull_request\njobs:\n  cla:\n    name: CLA Assistant\n    runs-on: ubuntu-24.04\n    steps: []\n"
         texts = dict(workflow_texts())
         self.assertNotIn("CLA Assistant", required_checks(texts))

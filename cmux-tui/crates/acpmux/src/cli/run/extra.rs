@@ -140,7 +140,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             }
             Ok(())
         }
-        Command::Kill { session, purge, now, condition, close } => {
+        Command::Kill { session, purge, now, all_hosts, condition, close } => {
             let client = connect(true).await?;
             // An older daemon would ignore the condition and stop a busy session.
             if condition.if_idle && !client.daemon_lists(crate::hub::stop_if_idle::FEATURE) {
@@ -153,6 +153,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                 .into());
             }
             let id = crate::resolve::control_id(&client, &session).await?;
+            if purge && !all_hosts {
+                crate::resolve::refuse_shared_purge(&client, &session, &id).await?;
+            }
             let mut params = json!({"sessionId": id, "purge": purge});
             // A delete keeps the chat 7 days, restorable, unless `--now` (`hub/soft_delete.rs`).
             // An older daemon ignores `grace` and deletes at once; the line below says which.
