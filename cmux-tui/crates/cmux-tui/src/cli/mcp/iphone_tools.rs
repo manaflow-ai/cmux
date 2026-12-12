@@ -538,7 +538,7 @@ pub(super) fn phone_failure(tool: &str, failure: CallFailure) -> Value {
             || lower.contains("iphone use is off") =>
         {
             let message = if raw.is_empty() { "iPhone Use refused this call." } else { raw.as_str() };
-            (code.clone(), first_sentence(message, "Tell the person; do not retry."))
+            (code, first_sentence(message, "Tell the person; do not retry."))
         }
         () if code == "not_found"
             || code == "action.not_found"
@@ -581,7 +581,7 @@ pub(super) fn phone_failure(tool: &str, failure: CallFailure) -> Value {
             "ip.not_ready".into(),
             "The iPhone is not ready. Ask the person to unlock it and keep it connected.".into(),
         ),
-        () => (code.clone(), first_sentence(&raw, "Call ip_status to see what the phone takes.")),
+        () => (code, first_sentence(&raw, "Call ip_status to see what the phone takes.")),
     };
     let mut error = json!({"code": code, "message": message, "retryable": false, "details": {}});
     if !raw.is_empty() {
@@ -795,7 +795,7 @@ impl<B: Backend> Server<B> {
             let outcome = self.ip_batch_step(step, arguments);
             match outcome {
                 Ok(value) => {
-                    results.push(json!({"step": index, "status": "done", "result": value}))
+                    results.push(json!({"step": index, "status": "done", "result": value}));
                 }
                 Err(error) => {
                     results.push(json!({"step": index, "status": "failed", "error": error}));
