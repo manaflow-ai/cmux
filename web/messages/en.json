@@ -8051,5 +8051,15 @@
     "linkErrorNoMarker": "No manifest at the root of {repo}: add cmux-app.json (a plugin), cmux-theme.json, cmux-snippet.json or cmux-setup.json, then press Link again.",
     "linkErrorNotOwner": "{repo} is not one cmux can see through your GitHub connection, or it is private.",
     "linkErrorUnavailable": "The extension registry could not be reached. Try again in a minute."
+  },
+  "connected": {
+    "title": "You're signed in to {app}",
+    "titleGeneric": "You're signed in",
+    "errorTitle": "Couldn't sign in to {app}",
+    "errorTitleGeneric": "Sign-in didn't finish",
+    "body": "Head back to cmux to keep going.",
+    "errorBody": "Go back to cmux and try again.",
+    "button": "Back to cmux",
+    "closeHint": "You can close this tab."
   }
 }
