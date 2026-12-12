@@ -18410,8 +18410,9 @@ export class AcpmuxDirectClient {
   }
   /// Cursors of `turn-window-v1` replies (direct/turnWindow.ts), for the chat open now.
   private turnWindowCursors = new TurnWindowCursors();
-  /// Whether older pages read whole-turn windows: the daemon offers `turn-window-v1` (#71241). An older
-  /// daemon without it keeps the `beforeSeq` page and the whole-chat scrollbar (snapshot `turnWindowHistory`).
+  /// Whether older pages read whole-turn windows: the optional `boundedChatWindow` setting must be on and
+  /// the daemon must offer `turn-window-v1` (#71241). Without either, the `beforeSeq` page and whole-chat
+  /// scrollbar remain (snapshot `turnWindowHistory`).
   private pagesByTurnWindow(): boolean {
     return composerSettingsSnapshot().boundedChatWindow && this.capabilities?.has(TURN_WINDOW_CAPABILITY) === true;
   }
