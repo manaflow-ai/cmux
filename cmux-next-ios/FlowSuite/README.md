@@ -17,7 +17,8 @@ python3 -I cmux-next-ios/FlowSuite/select_flows.py --base origin/feat-cmux-next 
 python3 -I cmux-next-ios/FlowSuite/test_select_flows.py      # includes --check
 ```
 
-Each `--sim-args` line is the arguments for one simulator run. `scripts/ci/ios-sim-run` takes `cmux-ci run`'s
+Each `--sim-args` line gives the arguments for one simulator run. For large selections, the planner adds shards
+to keep each `only=` and `ui=` argument within the fleet limit of 2,048 bytes. `scripts/ci/ios-sim-run` takes `cmux-ci run`'s
 flags, runs the step on a warm ios-live slot (no fleet queue) and falls back to the fleet when no slot is free:
 
 ```bash

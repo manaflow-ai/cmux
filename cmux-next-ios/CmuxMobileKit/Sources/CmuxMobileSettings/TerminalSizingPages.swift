@@ -47,6 +47,7 @@ struct HostSizePolicyEditor: View {
 
     private func names(_ info: HostSizePolicyInfo) -> TerminalSizingPresentation {
         var names = presentation ?? TerminalSizingPresentation(state: nil, selfParticipant: nil, macParticipants: [], thisDeviceID: nil)
+        names.thisDeviceIsPad = CmuxMobileDevice.isPad
         names.macParticipants.formUnion(info.macParticipants)
         if names.thisDeviceID == nil { names.thisDeviceID = model.thisDeviceID }
         return names
@@ -199,7 +200,8 @@ public struct TerminalConnectedDevicesSheet: View {
 
     private var presentation: TerminalSizingPresentation {
         TerminalSizingPresentation(state: live.state, selfParticipant: live.selfParticipant,
-                                   macParticipants: model.info?.macParticipants ?? [], thisDeviceID: model.thisDeviceID)
+                                   macParticipants: model.info?.macParticipants ?? [], thisDeviceID: model.thisDeviceID,
+                                   thisDeviceIsPad: CmuxMobileDevice.isPad)
     }
 
     public var body: some View {

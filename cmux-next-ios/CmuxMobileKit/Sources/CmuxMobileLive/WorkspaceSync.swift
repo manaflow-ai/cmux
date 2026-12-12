@@ -506,7 +506,7 @@ public final class WorkspaceSync {
     /// What a `daemon` channel of the Workspaces list declares in `set-client-info`.
     nonisolated static func clientInfo(deviceID: String, deviceName: String) -> [String: Any] {
         [
-            "name": deviceName, "kind": "ios", "device_kind": "iphone", "device_name": deviceName, "device_id": deviceID,
+            "name": deviceName, "kind": "ios", "device_kind": DeviceInstanceName.deviceKind, "device_name": deviceName, "device_id": deviceID,
             // `page-tabs-v1`: the Mac's page tabs read as their page (a phone tab is a simulator tab).
             // `list-workspaces-omit-empty-v1`: the list's rows come without their null, false, [] and
             // {} fields (about half a tab's bytes), each read here as the value it left out

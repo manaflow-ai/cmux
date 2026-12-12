@@ -195,8 +195,8 @@ public final class BrowserTabModel: BrowserTabState {
                 let name = target.lastPathComponent
                 let reason = error is MacHTMLUnavailable ? "" : UserFacingError.message(error, fallback: "")
                 self.refuse(target, detail: reason.isEmpty
-                    ? String(localized: "This iPhone couldn't read \(name) from the Mac. The mirrored page can show it.")
-                    : String(localized: "This iPhone couldn't read \(name) from the Mac: \(reason) The mirrored page can show it."))
+                    ? String(localized: "This \(CmuxMobileDevice.name) couldn't read \(name) from the Mac. The mirrored page can show it.")
+                    : String(localized: "This \(CmuxMobileDevice.name) couldn't read \(name) from the Mac: \(reason) The mirrored page can show it."))
             }
         }
     }
@@ -453,7 +453,7 @@ final class MacAddressGuard: NSObject, WKNavigationDelegate {
             let sameOrigin = source.map { Self.sameOrigin($0, target) } ?? false
             let open = model.loopbackIsOpen?(target) ?? false
             guard own || open || sameOrigin || [.linkActivated, .backForward].contains(action.navigationType) else {
-                model.refuse(target, detail: String(localized: "A page tried to open \(WorkspaceTabsSource.addressLabel(target)). Type it in the address bar to open it on this iPhone, or mirror it from the Mac."))
+                model.refuse(target, detail: String(localized: "A page tried to open \(WorkspaceTabsSource.addressLabel(target)). Type it in the address bar to open it on this \(CmuxMobileDevice.name), or mirror it from the Mac."))
                 decisionHandler(.cancel)
                 return
             }

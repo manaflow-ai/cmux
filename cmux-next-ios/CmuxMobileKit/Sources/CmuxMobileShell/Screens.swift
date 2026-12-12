@@ -197,10 +197,9 @@ struct WorkspacesScreen: View {
         let open = shell.workspacesPath.last
         // As in the stack: a page code shows over the open one is built again in place.
         let page = shell.workspacePage
-        // A workspace can close while the split is unmounted. Do not present a blank
-        // detail without a way to reach the list when the iPad window expands again.
-        let needsList = open == nil && UIDevice.current.userInterfaceIdiom == .pad
-        return NavigationSplitView(columnVisibility: needsList ? .constant(.all) : $columns) {
+        // Keep the same two-way binding when the last detail disappears. Replacing it
+        // with a constant while the sidebar is hidden loses the reveal transition.
+        return NavigationSplitView(columnVisibility: $columns) {
             list(selected: open?.id) { shell.workspacesPath = [$0] }
                 .toolbar {
                     SidebarToolbarItem(sidebar: shell.sidebar)
@@ -241,8 +240,8 @@ struct WorkspacesScreen: View {
         // the fold ended on the list (about 1 fold in 10). The collapse also left the list's bar
         // buttons, empty, in the cover display's floating bar. Kept regular, it never collapses.
         .environment(\.horizontalSizeClass, .regular)
-        // The next selection should keep the newly revealed list on screen.
-        .onChange(of: open == nil, initial: needsList) { _, empty in
+        // A workspace can also close in a narrow iPad stack while this split is unmounted.
+        .onChange(of: open == nil, initial: UIDevice.current.userInterfaceIdiom == .pad) { _, empty in
             if empty, columns == .detailOnly { columns = .all }
         }
     }

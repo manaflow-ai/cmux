@@ -12,6 +12,26 @@ public struct DeviceInstanceName: Sendable, Equatable {
     /// The Info.plist key that carries the build's label (empty for the App Store build).
     public static let infoKey = "CmuxMobileInstanceLabel"
 
+    /// An off-main workspace channel and the terminal must describe the same hardware,
+    /// even while an iPad window is narrow or iPhone Duo is unfolded.
+    static let modelIdentifier: String = {
+        #if targetEnvironment(simulator)
+        return ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] ?? "Simulator"
+        #else
+        var system = utsname()
+        uname(&system)
+        return withUnsafeBytes(of: &system.machine) { raw in
+            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        #endif
+    }()
+
+    static func deviceKind(for model: String) -> String {
+        model.hasPrefix("iPad") ? "ipad" : "iphone"
+    }
+
+    static let deviceKind = deviceKind(for: modelIdentifier)
+
     /// The phone's own name (`UIDevice.name`).
     public let device: String
     /// The build's label; nil for the App Store build.

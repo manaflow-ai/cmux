@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 public import CmuxDeviceHub
 import enum CmuxMobileModel.UserFacingError
 public import Foundation
@@ -49,9 +50,9 @@ public final class ScreenSharingService {
             if listed { return .listed }
             if let listError { return .failed(listError) }
             switch connection {
-            case .replaced: return .failed(String(localized: "Another connection of this iPhone took over."))
-            case .removed: return .failed(String(localized: "This iPhone was removed from your devices."))
-            case .signedOut: return .failed(String(localized: "This iPhone is signed out of your devices."))
+            case .replaced: return .failed(String(localized: "Another connection of this \(CmuxMobileDevice.name) took over."))
+            case .removed: return .failed(String(localized: "This \(CmuxMobileDevice.name) was removed from your devices."))
+            case .signedOut: return .failed(String(localized: "This \(CmuxMobileDevice.name) is signed out of your devices."))
             case .disconnected, .connecting, .connected, .reconnecting: return .finding
             }
         }

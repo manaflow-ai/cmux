@@ -130,6 +130,23 @@ class SelectTests(unittest.TestCase):
             self.assertIn(suite, joined)
         self.assertTrue(all(line.startswith("test ") for line in lines))
 
+    def test_large_window_layout_selection_fits_each_fleet_argument(self):
+        for count, ui_count in ((127, 69), (1, 160)):
+            with self.subTest(kit=count, ui=ui_count):
+                kit = [f"CmuxMobileWorkspacesTests/WorkspaceLayout{i}Tests" for i in range(count)]
+                ui = [f"AdaptiveWorkspace{i}UITests" for i in range(ui_count)]
+                lines = fs.sim_args(dict(ios=True, kit=kit, ui=ui, pair_e2e=["reconnect-drops=10,60"]), 2)
+                self.assertEqual(lines.pop(), "pair-e2e reconnect-drops=10,60")
+                self.assertGreater(len(lines), 2)
+                seen = {"only": [], "ui": []}
+                for line in lines:
+                    for arg in line.split()[1:]:
+                        self.assertLessEqual(len(arg.encode()), 2048)
+                        key, selectors = arg.split("=")
+                        seen[key].extend(selectors.split(","))
+                self.assertCountEqual(seen["only"], kit)
+                self.assertCountEqual(seen["ui"], ui)
+
     def test_glob(self):
         self.assertTrue(fs.matches("a/b/c.swift", ["a/**"]))
         self.assertTrue(fs.matches("a/c.md", ["a/**/*.md"]))

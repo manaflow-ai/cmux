@@ -172,7 +172,11 @@ import UIKit
             firstController(UISplitViewController.self, in: host)?.displayMode
         }
         if startsSelected {
-            try await settle(window) { mode() == .secondaryOnly }
+            // UIKit reports secondaryOnly before SwiftUI has mounted the detail.
+            // Close a workspace that has actually appeared, as a remote close does.
+            let selected = try #require(shell.workspacesPath.last?.id)
+            try await settle(window) { mode() == .secondaryOnly && shell.store.workspaceOnScreen == selected }
+            try #require(shell.store.workspaceOnScreen == selected)
             try #require(mode() == .secondaryOnly)
             shell.workspacesPath = []
         }

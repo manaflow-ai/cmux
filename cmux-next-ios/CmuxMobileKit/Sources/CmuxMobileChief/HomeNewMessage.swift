@@ -59,7 +59,7 @@ public final class HomeNewMessage {
             case let .cloudChief(agent, conversation):
                 guard sources.cloudConversation(CloudConversationRoute(conversationID: conversation, title: entry.contact.name,
                                                                        chief: agent)) != nil else {
-                    throw HomeNewMessageDirectory.refusal(String(localized: "Sign in to message people from your iPhone."))
+                    throw HomeNewMessageDirectory.refusal(String(localized: "Sign in to message people from your \(CmuxMobileDevice.name)."))
                 }
             case .chief, .teammate, .agentTab, .address:
                 break
