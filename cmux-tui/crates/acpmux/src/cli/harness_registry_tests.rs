@@ -18,6 +18,15 @@ fn add_writes_a_loadable_profile_once() {
         loaded.profiles["github-copilot-cli"].0.argv,
         vec!["/u/bin/npx".to_owned(), "-y".into(), "@github/copilot@1.0.93".into(), "--acp".into()]
     );
+    let (profile, meta) = &loaded.profiles["github-copilot-cli"];
+    let subject = crate::harness_health::Subject::of(&id, profile, meta.auth.as_ref()).unwrap();
+    assert!(subject.copilot_cli);
+    assert_eq!(subject.family, "github-copilot-cli");
+    assert_eq!(
+        registry::copilot_login_argv(&id, &profile.argv).unwrap(),
+        ["/u/bin/npx", "-y", "@github/copilot@1.0.93", "login"]
+    );
+    assert_eq!(subject.login.as_deref(), Some("cmux harness login github-copilot-cli"));
     assert!(add(&reg, "github-copilot-cli", false, &sources, &npx).is_err());
     assert!(add(&reg, "github-copilot-cli", true, &sources, &npx).is_ok());
     // Known agents keep acpmux's ids.
