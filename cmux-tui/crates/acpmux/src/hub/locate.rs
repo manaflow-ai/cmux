@@ -626,10 +626,15 @@ fn by_link<'a>(
     link: &AgentLink,
     own: &str,
 ) -> Result<Vec<&'a Value>, RpcError> {
+    // The app's tab rows mint a link under the tab's harness (`claude-opus`), acpmux's own rows
+    // under its family (`claude`): either names the session (cmux-tui-core `tab_agent.rs`).
+    let names = |s: &Value| {
+        family_of(s) == link.harness || s["harness"].as_str() == Some(link.harness.as_str())
+    };
     let mut found: Vec<&Value> = summaries
         .iter()
         .filter(|s| s["agentSessionId"].as_str() == Some(link.session.as_str()))
-        .filter(|s| family_of(s) == link.harness)
+        .filter(|s| names(s))
         .collect();
     // A sender may issue a link before its harness assigns a native ID.
     // Keep those links usable after that ID arrives. Native IDs win collisions.
@@ -640,7 +645,7 @@ fn by_link<'a>(
                 .as_str()
                 .and_then(|peer| id.strip_prefix(peer)?.strip_prefix('/'))
                 .unwrap_or(id);
-            bare == link.session && family_of(s) == link.harness
+            bare == link.session && names(s)
         }));
     }
     let on_hint =

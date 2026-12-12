@@ -20,6 +20,19 @@ fn ids(found: &[&Value]) -> Vec<String> {
     found.iter().map(|s| s["sessionId"].as_str().unwrap().to_owned()).collect()
 }
 
+/// A tab row's link names the harness profile (`claude-opus`), not the family.
+#[test]
+fn workspace_roster_links_minted_under_the_harness_resolve() {
+    let rows = vec![json!({"sessionId":"m9","family":"claude","harness":"claude-opus",
+        "agentSessionId":"n9"})];
+    for text in
+        ["cmux://agent/claude-opus/n9", "cmux://agent/claude/n9", "cmux://agent/claude-opus/m9"]
+    {
+        assert_eq!(ids(&by_link(&rows, &link(text), "local").unwrap()), ["m9"], "{text}");
+    }
+    assert!(by_link(&rows, &link("cmux://agent/codex/n9"), "local").map_or(true, |f| f.is_empty()));
+}
+
 #[test]
 fn workspace_roster_reply_links_survive_native_id_assignment() {
     let mut rows = rows();

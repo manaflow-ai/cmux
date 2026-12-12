@@ -127,11 +127,15 @@ impl Snapshot {
         let mut tabs = Vec::with_capacity(self.tabs.len());
         let mut resident = None;
         for row in &self.tabs {
-            let ws = field(row, "pane_id")
+            // A tab mid-move can name a pane the snapshot has not placed yet: leave it out
+            // rather than fail the whole roster.
+            let Some(ws) = field(row, "pane_id")
                 .and_then(|pane| screen_of.get(pane))
                 .and_then(|screen| workspace_of.get(screen))
                 .copied()
-                .context("cmux snapshot contains a tab with no workspace")?;
+            else {
+                continue;
+            };
             let mut view = project(row, &["id", "pane_id", "name", "content_kind", "content_id"]);
             if let Some(id) = field(row, "agent_session") {
                 view.insert("agent_session".into(), json!(id));

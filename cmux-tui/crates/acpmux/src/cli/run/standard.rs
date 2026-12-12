@@ -506,21 +506,6 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             {
                 meta.set(crate::hub::admission_redirect::FIELD, json!(1));
             }
-            // Only the local foreground TUI occupies this terminal. Background
-            // workers and peer starts must not claim the shell's tab.
-            if promptless
-                && !args.detach
-                && !json_out
-                && !agent
-                && !placed
-                && host.is_none()
-                && meta.get(crate::hub::admission_redirect::FIELD).is_none()
-                && client.daemon_lists("workspace-roster-v1")
-                && let Some((workspace, key, id)) =
-                    crate::session_env::terminal_placement(crate::tool_env::var)
-            {
-                meta.set("env", json!({"CMUX_WORKSPACE_ID":workspace, (key):id}));
-            }
             // This create's key (`hub/create_key.rs`): sent again with it after a restart, it
             // gets the session the first one made, or makes it, never a second one.
             meta.set(crate::hub::create_key::FIELD, json!(uuid::Uuid::now_v7().to_string()));
