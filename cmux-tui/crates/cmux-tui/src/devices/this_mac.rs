@@ -90,6 +90,10 @@ pub(crate) fn ensure(hub: &str, access: &str, acp: &mut Acp<'_>) -> ThisMac {
             &format!("this Mac is joined to another cmux hub than {hub}"),
             "add the machine through that hub (--platform), or leave it here (`cmux acp machine leave`) and add it again",
         ),
+        "teamPinned" => blocked(
+            "this Mac is pinned to its fleet team (the team pin in acpmux's home, machine-join.team-pin.json), so a sign-in in another team does not join it",
+            "sign in as a member of that team, or remove the pin if this Mac has left the fleet, then add the machine again",
+        ),
         "ownRelay" => blocked(
             "this Mac's mesh relay is one set up by hand, so the add did not replace it",
             "point that relay at this hub, or remove it from acpmux's config.json, then add the machine again",
