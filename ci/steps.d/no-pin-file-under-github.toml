@@ -1,6 +1,6 @@
 # tests/test_no_pin_file_under_github.py reads every tracked file (git grep --cached over the tree), so a change
 # anywhere can red it, but it ran on a pull request only when that pull request edited the test ('Changed test files
-# run'), and no land gate routed it. cmux#81537 added a .github/ci-infra.pin mention at tests/test_ci_change_areas.py:2912,
+# run'), and no land gate routed it. cmux#81537 added a mention of the deleted ci-infra pin file at tests/test_ci_change_areas.py:2912,
 # merged green, and redded the base for every lane until cmux#81570. It now routes on every change (inputs ["**"],
 # pr_scope = false, #57511) and, as a land gate, on the landing head too, so a base that moved under the pull request
 # is judged before the merge. One git ls-files and one git grep: about a second.
