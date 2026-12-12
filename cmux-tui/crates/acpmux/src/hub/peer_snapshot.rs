@@ -686,6 +686,11 @@ struct Kept {
     written: Option<u64>,
     /// The `since` the hook last took ([`Written`]); this run's only.
     told_since: u64,
+    /// The highest record seq the file this run last wrote holds (0: none), and the bytes of its
+    /// last whole write: a write that only adds newer records appends (`disk::append`) while the
+    /// file stays within twice that.
+    file_max: u64,
+    whole: u64,
 }
 
 impl Kept {
@@ -710,6 +715,8 @@ impl Kept {
             fresh_link: None,
             told_since: 0,
             written: None,
+            file_max: 0,
+            whole: 0,
         }
     }
 }
@@ -749,6 +756,12 @@ enum Fate {
 struct Store {
     root: PathBuf,
     write: Writer,
+    append: disk::Appender,
+    /// The buffers every write encodes into, kept: a write does not grow new ones each time.
+    buf: Vec<u8>,
+    tail: Vec<u8>,
+    /// Writes that appended rather than wrote whole (tests read it).
+    appends: u64,
     scanned: bool,
     scan_retry: Option<(Instant, Duration)>,
     copies: HashMap<Key, Kept>,
@@ -824,6 +837,10 @@ impl Store {
         Self {
             root,
             write: crate::config::write_atomic,
+            append: disk::append_synced,
+            buf: Vec::new(),
+            tail: Vec::new(),
+            appends: 0,
             scanned: false,
             scan_retry: None,
             copies: HashMap::new(),
@@ -1819,46 +1836,12 @@ impl Store {
         }
         let Some(c) = self.copies.get_mut(key) else { return Ok(()) };
         let Some(records) = &c.records else { return Ok(()) };
-        let bytes = disk::encode_with(&c.head, records, &mut c.lines);
-        let (hash, last) = (disk::content_hash(&c.head, &bytes), (c.written, c.disk));
-        // Its head line as `encode` wrote it, not serialized again; an empty one did not serialize.
-        let head = match bytes.iter().position(|b| *b == b'\n') {
-            Some(0) | None => u64::MAX,
-            Some(len) => len as u64,
-        };
-        if !disk::head_fits(head) || bytes.len() as u64 > FILE_BYTES {
-            // Its head (its row) is past what a copy may hold, as a restart reads it: not kept.
-            tracing::warn!(peer = %key.0, session = %key.1, "peer snapshot past its bound; not kept");
-            self.remove(key);
+        let mut bytes = std::mem::take(&mut self.buf);
+        let changed = disk::encode_into(&c.head, records, &mut c.lines, &mut bytes);
+        let wrote = self.write_encoded(key, &bytes, changed);
+        self.buf = bytes;
+        if !wrote? {
             return Ok(());
-        }
-        if !self.evict_disk(Some(key), bytes.len() as u64) {
-            anyhow::bail!("no room within the peer snapshots' total bound");
-        }
-        // The same content as the file this run wrote, but for its capture time: nothing on
-        // disk is touched (no temporary file, no rename), while that file is still there whole
-        // (a stat, no read; a file gone or cut from under the store is written again).
-        let path = disk::path(&self.root, key);
-        let size = bytes.len() as u64;
-        let same = last == (Some(hash), size)
-            && path.as_deref().is_some_and(|p| {
-                std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file() && m.len() == size)
-            });
-        let written = if same {
-            last.1
-        } else {
-            let written = disk::write(self.write, &self.root, key, &bytes)?;
-            self.bytes_written += written;
-            if let Some(path) = path {
-                // The write took the place of a file whose removal was refused.
-                self.dead.remove(&path);
-            }
-            written
-        };
-        if let Some(c) = self.copies.get_mut(key) {
-            c.disk = written;
-            c.written = Some(hash);
-            (c.due, c.retry, c.failures) = (None, None, 0);
         }
         if crate::hub::journal_restore::rules_of_a088() {
             // a088585e: told after the write, kept as told whatever the outbox's save did.
@@ -1870,6 +1853,105 @@ impl Store {
         }
         self.trim_memory(None);
         Ok(())
+    }
+
+    /// Puts `bytes`, `key`'s copy encoded whole (`changed`: what that encoding changed), on disk:
+    /// nothing when the file this run wrote holds the same but for its capture time, an append
+    /// of its new records and head when it only gained records past the file's, else the whole
+    /// copy. Answers false when the copy was not kept (past its bound).
+    fn write_encoded(
+        &mut self,
+        key: &Key,
+        bytes: &[u8],
+        changed: disk::Changed,
+    ) -> anyhow::Result<bool> {
+        let Some(c) = self.copies.get(key) else { return Ok(false) };
+        let (hash, last) = (disk::content_hash(&c.head, bytes), (c.written, c.disk));
+        let (file_max, whole, first_seq) = (c.file_max, c.whole, c.head.first_seq);
+        let new_max = c.lines.keys().next_back().copied().unwrap_or(0);
+        // Its head line as `encode` wrote it, not serialized again; an empty one did not serialize.
+        let head = match bytes.iter().position(|b| *b == b'\n') {
+            Some(0) | None => u64::MAX,
+            Some(len) => len as u64,
+        };
+        if !disk::head_fits(head) || bytes.len() as u64 > FILE_BYTES {
+            // Its head (its row) is past what a copy may hold, as a restart reads it: not kept.
+            tracing::warn!(peer = %key.0, session = %key.1, "peer snapshot past its bound; not kept");
+            self.remove(key);
+            return Ok(false);
+        }
+        // The file as this run left it is still there whole (a stat, no read; a file gone, cut
+        // or grown from under the store is written again).
+        let path = disk::path(&self.root, key);
+        let on_disk = |size: u64| {
+            path.as_deref().is_some_and(|p| {
+                std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file() && m.len() == size)
+            })
+        };
+        if last.0 == Some(hash) && on_disk(last.1) {
+            // The same content as the file this run wrote, but for its capture time: nothing on
+            // disk is touched (no temporary file, no rename).
+            self.wrote(key, hash, last.1, None);
+            return Ok(true);
+        }
+        let appendable = last.0.is_some()
+            && file_max > 0
+            && changed.new_from.is_none_or(|s| s > file_max)
+            && changed.dropped_to.is_none_or(|s| s < first_seq);
+        if appendable {
+            let mut tail = std::mem::take(&mut self.tail);
+            disk::encode_append(
+                &bytes[..=head as usize],
+                &self.copies[key].lines,
+                file_max,
+                &mut tail,
+            );
+            let total = last.1 + tail.len() as u64;
+            let fits = total <= whole.saturating_mul(2).max(bytes.len() as u64)
+                && total <= FILE_BYTES
+                && self.evict_disk(Some(key), total);
+            let appended = fits
+                && disk::append(self.append, &self.root, key, last.1, &tail)
+                    .inspect_err(|e| {
+                        tracing::debug!(peer = %key.0, session = %key.1, "peer snapshot: append refused ({e:#}); written whole");
+                    })
+                    .is_ok();
+            let grew = tail.len() as u64;
+            self.tail = tail;
+            if appended {
+                self.bytes_written += grew;
+                self.appends += 1;
+                self.wrote(key, hash, total, Some((new_max, None)));
+                return Ok(true);
+            }
+        }
+        if !self.evict_disk(Some(key), bytes.len() as u64) {
+            anyhow::bail!("no room within the peer snapshots' total bound");
+        }
+        let written = disk::write(self.write, &self.root, key, bytes)?;
+        self.bytes_written += written;
+        if let Some(path) = path {
+            // The write took the place of a file whose removal was refused.
+            self.dead.remove(&path);
+        }
+        self.wrote(key, hash, written, Some((new_max, Some(written))));
+        Ok(true)
+    }
+
+    /// `key`'s file is `size` bytes holding content `hash`; `file`: the highest seq it holds now
+    /// and, for a whole write, its bytes (None: unchanged).
+    fn wrote(&mut self, key: &Key, hash: u64, size: u64, file: Option<(u64, Option<u64>)>) {
+        if let Some(c) = self.copies.get_mut(key) {
+            c.disk = size;
+            c.written = Some(hash);
+            if let Some((max, whole)) = file {
+                c.file_max = max;
+                if let Some(whole) = whole {
+                    c.whole = whole;
+                }
+            }
+            (c.due, c.retry, c.failures) = (None, None, 0);
+        }
     }
 
     /// Tells the hook ([`Written`]) the records of prompts' lives `key`'s copy took since it last
@@ -2124,7 +2206,7 @@ impl Hub {
 mod clear;
 pub(crate) use clear::clear_offline;
 mod read;
-mod warm;
+pub(super) mod warm;
 
 #[cfg(test)]
 #[path = "peer_snapshot_tests.rs"]
