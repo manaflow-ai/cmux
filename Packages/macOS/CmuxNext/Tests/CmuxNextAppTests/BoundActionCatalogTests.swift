@@ -48,20 +48,12 @@ struct BoundActionCatalogTests {
         "phone.allowBluetooth",
     ]
 
-    /// Known-held: the catalog dropped `toggleReactGrab` (React Grab is part of Annotate Page) and
-    /// manaflow-ai/cmux#76910 drops its bind in BrowserHandlers.swift, but Leo holds #76910 (#77507). Until
-    /// it lands this one bind is the only miss allowed here; `everyBoundActionIsInTheCatalog` fails once
-    /// the bind is gone, so this set comes out with #76910.
-    static let heldForPR76910: Set<ActionID> = ["toggleReactGrab"]
-
     @Test func everyBoundActionIsInTheCatalog() {
         _ = NSApplication.shared
         let services = AppServices(environment: AppEnvironment.current([:]))
         AppActions.bind(services)
         let uncatalogued = services.registry.uncataloguedBindings
-        #expect(Self.heldForPR76910.allSatisfy { uncatalogued.contains($0) },
-                "#76910 landed: delete heldForPR76910, its bind is gone")
-        let missing = uncatalogued.filter { !Self.awaitingRepin.contains($0) && !Self.heldForPR76910.contains($0) }
+        let missing = uncatalogued.filter { !Self.awaitingRepin.contains($0) }
         #expect(missing.isEmpty, """
             handlers bound to ids the catalog does not have (a typo, or an action the pinned app \
             FFI lacks: re-pin first, docs/ci/app-ffi-release.md): \(missing.map(\.rawValue))

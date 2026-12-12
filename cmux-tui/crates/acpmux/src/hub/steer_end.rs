@@ -406,7 +406,10 @@ impl Hub {
             if agent_message && super::cancel::is_stopping(session, turn_id) {
                 stop_held.store(true, std::sync::atomic::Ordering::SeqCst);
                 true
-            } else if trigger || session.turn().is_some_and(|t| t.trigger) {
+            } else if trigger
+                || session.turn().is_some_and(|t| t.trigger)
+                || (agent_message && session.rate_hold.limited())
+            {
                 true
             } else if inbox_notice {
                 super::inbox::notice_held(session)
@@ -437,8 +440,6 @@ impl Hub {
             Some(&held as &(dyn Fn() -> bool + Send + Sync)),
             || {
                 written.notify_one();
-                // A question it carries is answered by this turn (`question_replies.rs`).
-                self.question_reply_in_turn(session, &prompt_id, turn_id);
                 if inbox_notice {
                     self.inbox_prompt_written(session, &prompt_id);
                 }

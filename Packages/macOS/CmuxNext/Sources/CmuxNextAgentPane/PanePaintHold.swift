@@ -236,6 +236,17 @@ public final class PanePaintHold {
         return true
     }
 
+    /// Defers `body` until the kept view stops showing, or until the incoming view paints when this hold has no kept view.
+    /// The window's attention ring uses this so a cold workspace cannot release onto an empty content frame.
+    @discardableResult
+    public func releaseAfterHoldOrFirstPaint(of view: NSView & PaneFirstPaintGated, _ body: @escaping () -> Void) -> Bool {
+        if let kept, kept !== view {
+            return afterHold(of: kept, body)
+        }
+        view.whenFirstPainted(body)
+        return true
+    }
+
     /// A newer swap that waits too takes over: the incoming view, which never
     /// showed, leaves through `remove`, and ``kept`` stays on screen for the
     /// next hold (no empty frame between two pages that have not painted).
@@ -270,6 +281,13 @@ public final class PanePaintHold {
     }
 
     /// Cancels an active hold on teardown without invoking callbacks, freeing timers and view refs.
+    ///
+    /// The incoming view can live on in another container: Cmd-N's stand-in pane holds its New Tab page until it
+    /// paints, the daemon's pane takes the page over in the same window while the hold still has it clear, and the
+    /// stand-in's teardown cancels the hold a frame later. Chromium heard "hidden" while the view was clear, and an
+    /// alpha change tells a child window nothing: the new workspace showed its address row over an empty pane, with
+    /// no composer, until a workspace switch. So the cancel tells Chromium again, as ``end(_:)`` and
+    /// ``handOff(remove:)`` do.
     public func cancel() {
         token &+= 1; holding = false; deadline.cancel()
         release = nil; ended = nil; afterEnd = []
@@ -277,7 +295,11 @@ public final class PanePaintHold {
         #if DEBUG || CMUX_BENCH_HOOKS
         journalEnd("cancel", incoming: incoming)
         #endif
-        incoming?.alphaValue = 1; outgoing = nil; incoming = nil
+        if let incoming {
+            incoming.alphaValue = 1
+            PageWebView.syncChromiumVisibility(in: incoming)
+        }
+        outgoing = nil; incoming = nil
     }
 
     /// Ends the hold (only hold `token`, when given): the outgoing view goes

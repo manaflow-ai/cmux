@@ -14,12 +14,18 @@ sees the count before NOW does:
   overflow provider, the same kind of switch: unset, the job runs where it did; tests/test_ci_namespace_overflow_read.py);
 - `fromJSON(inputs.X)` reads a workflow input, `fromJSON(needs.J.outputs.X)` a job's output and `fromJSON('[...]')`
   a literal list, none of them a variable;
-- a value naming only macOS labels is not Linux;
+- a value naming only macOS labels is not Linux. For the Nightly decision job, NEXT selects a literal
+  Linux label before Classic and RC can read the Mac reservation;
 - `runs-on: ${{ matrix.KEY }}` is read once per value KEY takes in the job's `strategy:`.
 
-REMAINING lists the files that still have such lines on this branch and how many. It only shrinks: a new
-line fails, and a count that drops must drop here too. On 2026-11-29 a squash from a stale base
-(#66565) put four repair-job variables back and nothing failed; this test fails on that.
+tests/runs-on-reads-variable.d/WORKFLOW.count holds the number of such lines WORKFLOW still has on this branch,
+with `#` lines saying why. The count must match exactly: a new line fails, and a count that drops must drop in that
+file too. On 2026-11-29 a squash from a stale base (#66565) put four repair-job variables back and nothing failed;
+this test fails on that.
+
+One file per workflow, not one dict here (RFD 0212, one file per entry): the dict was a conflict magnet. cmux#77565,
+#77506 and #79871 each conflicted on it at 8412b51ec0f9, and a merge kept `"helm-chart.yml": 1` twice. Two PRs
+now conflict here only when they change the same workflow's count.
 """
 
 from __future__ import annotations
@@ -69,30 +75,32 @@ OVERFLOW_SWITCH = re.compile(
     r"|\|\|\s*github\.run_attempt\s*>\s*1\s*&&\s*\(vars\.CI_GATE_LINUX\s*\|\|\s*fromJSON\(vars\.RUNNER_POOLS\)\.linux_4\)"
     r"\s*\|\|\s*'cmux-lane-host-linux'\s*}}\s*(?:\s#.*)?$")
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
+NIGHTLY_MAC_RESERVATION = re.compile(
+    r"(?:&[\w-]+\s+)?\${{\s*github\.ref\s*==\s*'refs/heads/nightly-next'\s*&&\s*'cmux-need-xl'\s*\|\|\s*"
+    r"vars\.CI_NIGHTLY_ONLY_RUNNER\s*\|\|\s*'glaeda-nightly-only-m4pro'\s*}}",
+    re.I,
+)
 RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")
 MATRIX_REF = re.compile(r"\bmatrix\.([A-Za-z_][\w-]*)")
 WRAPPED = re.compile(r"^\$\{\{\s*(.*?)\s*}}$", re.S)
 
-# file -> Linux runs-on values that still read a variable on this branch. Only shrinks.
-REMAINING: dict[str, int] = {
-    # cmux#79940 (coordinator order: "Give nightly-pr-build.yml's jobs a label only the nightly uses"): the tip push's
-    # coalesce and route take cmux-linux-nightly; CI_NIGHTLY_LINUX_RUNNER switches that label back without a PR.
-    "nightly-pr-build.yml": 2,
-    # Existing workflow switches on the current feat-cmux-next base; these are the measured baseline counts.
-    "helm-chart.yml": 1,
-    # swift-canary and fast-tier: Mac pickers whose skip arm names cmux-linux; fast-tier-mac-fleet: the
-    # CI_FAST_TIER_FLEET_MAC_ON_LINUX switch.
-    "cmux-next.yml": 2,
-    # perf-cron: CMUX_NEXT_PERF_CRON_LINUX_RUNNER picks the bench VM, which needs its host to itself (owned-pool-unfit).
-    "cmux-next-perf-budgets.yml": 1,
-    # A pull_request_target control-plane job that needs a VM destroyed after one job: main's literal Blacksmith
-    # label fails tests/test_ci_same_repo_linux_owned_first.py here, and cmux-linux is persistent.
-    "language-boundaries.yml": 1,
-    # Operator switches (CI_NIGHTLY_MINI, CI_NIGHTLY_MINI_PUBLISHER) on credentialed nightly jobs.
-    "nightly.yml": 3,
-    # Already on feat-cmux-next when cmux#77433 ran this test (red on the base); recorded so a new line still fails.
-    "helm-chart.yml": 1,
-}
+REMAINING_DIR = Path(__file__).resolve().parent / "runs-on-reads-variable.d"
+
+
+def load_remaining(directory: Path = REMAINING_DIR) -> dict[str, int]:
+    """WORKFLOW -> count, from each WORKFLOW.count: `#` lines are the why, the one other line the count."""
+    out: dict[str, int] = {}
+    for path in sorted(directory.glob("*.count")):
+        body = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()]
+        counts = [line for line in body if line and not line.startswith("#")]
+        if len(counts) != 1 or not counts[0].isdigit():
+            raise ValueError(f"{path}: want `#` lines and one count, got {counts!r}")
+        out[path.name.removesuffix(".count")] = int(counts[0])
+    return out
+
+
+# file -> Linux runs-on values that still read a variable on this branch (tests/runs-on-reads-variable.d).
+REMAINING: dict[str, int] = load_remaining()
 
 
 def _indent(line: str) -> int:
@@ -189,6 +197,9 @@ def runs_on_values(text: str):
 
 def is_linux(value: str) -> bool:
     rest = FORK_GUARD.sub("", value)
+    if NIGHTLY_MAC_RESERVATION.fullmatch(rest):
+        # The branch catches every NEXT attempt. The runner label policy confines the variable to the Mac reservation.
+        return False
     if LINUX.search(rest):
         return True
     if MAC.search(rest):
@@ -210,12 +221,28 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
     def test_no_new_linux_runs_on_reads_a_variable(self) -> None:
         grown = {name: count for name, count in linux_variable_lines().items() if count > REMAINING.get(name, 0)}
         self.assertEqual(grown, {}, "these Linux runs-on read a repository variable: name a label, or the "
-                         "overflow switch tail `|| vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}` (goal linux-pickers-gone)")
+                         "overflow switch tail `|| vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}` (goal linux-pickers-gone); "
+                         "counts: tests/runs-on-reads-variable.d/WORKFLOW.count")
 
     def test_remaining_only_shrinks(self) -> None:
         found = linux_variable_lines()
         stale = {name: (count, found.get(name, 0)) for name, count in REMAINING.items() if found.get(name, 0) < count}
-        self.assertEqual(stale, {}, "these files read fewer variables now: lower REMAINING to match")
+        self.assertEqual(stale, {}, "these files read fewer variables now: lower their count in "
+                         "tests/runs-on-reads-variable.d/WORKFLOW.count to match (delete it at 0)")
+
+    def test_each_count_file_names_a_workflow_and_a_line(self) -> None:
+        workflows = {path.name for path in WORKFLOWS.glob("*.y*ml")}
+        self.assertEqual(sorted(set(REMAINING) - workflows), [], "a count file for a workflow that is gone: delete it")
+        self.assertEqual(sorted(name for name, count in REMAINING.items() if count == 0), [],
+                         "a count of 0: delete the file")
+        stray = sorted(p.name for p in REMAINING_DIR.iterdir() if not p.name.endswith(".count"))
+        self.assertEqual(stray, [], "tests/runs-on-reads-variable.d holds only WORKFLOW.count files")
+
+    def test_the_counts_live_one_file_per_workflow(self) -> None:
+        # RFD 0212: a shared dict of counts conflicted on every concurrent runs-on PR (cmux#77565, #77506, #79871).
+        source = Path(__file__).read_text(encoding="utf-8")
+        self.assertIsNone(re.search(r"^\s+\"[\w.-]+\.ya?ml\":\s*\d+,", source, re.M),
+                          "keep counts in tests/runs-on-reads-variable.d/WORKFLOW.count, not in this file")
 
     def test_the_rules_see_what_they_claim(self) -> None:
         fork = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
@@ -248,6 +275,14 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
         self.assertFalse(is_linux(fork + "vars.MACOS_RUNNER_26 || 'cmux-mac' }}"))
         self.assertTrue(is_linux(fork + "vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}"))
         self.assertGreater(sum(linux_variable_lines().values()), 0)
+
+    def test_nightly_decide_can_read_only_the_mac_reservation(self) -> None:
+        route = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+                 "github.ref == 'refs/heads/nightly-next' && 'cmux-need-xl' || "
+                 "vars.CI_NIGHTLY_ONLY_RUNNER || 'glaeda-nightly-only-m4pro' }}")
+        self.assertFalse(is_linux(route))
+        self.assertTrue(is_linux(route.replace("'cmux-need-xl'", "vars.LINUX_RUNNER || 'cmux-need-xl'")))
+        self.assertTrue(is_linux(route.replace("vars.CI_NIGHTLY_ONLY_RUNNER", "vars.LINUX_RUNNER")))
 
     def test_the_linux_split_reads_only_ahead_of_the_switch_tail(self) -> None:
         fork = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "

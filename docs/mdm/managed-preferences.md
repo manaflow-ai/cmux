@@ -783,7 +783,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `browser.verificationAutofill.accounts` | array | `[]` |  | Email Accounts for Codes. Codes come only from these addresses. Mail is read on this Mac, never stored or sent. |
 | `home.server` | string | `"hosted"` | `hosted` | Server. Self-hosted: a Tailscale MagicDNS address, such as http://mini.tail1234.ts.net:7320. Also accepts a dictionary {"selfHosted": "http(s)://host[:port]"} in a raw profile. |
 | `home.chiefBubbleStyle` | string | `"imessage"` | `imessage`, `theme` | Bubble Style. iMessage: blue and gray. Theme: your theme's colors. |
-| `home.feedInChief` | boolean | `true` |  | Show the Feed in Chief. Feed notices show among the Chief's messages. The Chief does not read them. |
+| `home.feedInChief` | boolean | `false` |  | Show the Feed in Chief. Feed notices show among the Chief's messages. The Chief does not read them. |
 | `home.bubbleColors.sent` | string |  |  | My Bubble Color. Right-click a chat and choose Chat Colors to set its own. |
 | `home.bubbleColors.sentText` | string |  |  | My Text Color. Right-click a chat and choose Chat Colors to set its own. |
 | `home.bubbleColors.received` | string |  |  | Their Bubble Color. Right-click a chat and choose Chat Colors to set its own. |
@@ -875,7 +875,6 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `labs.previousBuild` | boolean | `false` |  | Go Back to Previous Build. Show the build cmux kept before the last update on the Updates card, with a button to go back to it. |
 | `labs.autoCloud` | boolean | `false` |  | AutoCloud. Offer Auto as a place for chats: it runs each chat on this Mac or in the Cloud. |
 | `labs.teamCompute` | boolean | `false` |  | Team Compute. Show your team's compute allotment and each member's use in Settings > Cloud. |
-| `labs.hostsSidebar` | boolean | `true` |  | Hosts Sidebar. Shows your machines in the sidebar with Add Host and per-host terminal actions. |
 | `labs.connectionsUpcoming` | boolean | `false` |  | Upcoming Connections. Lists Slack and Google in Connections before they can be connected. |
 | `experiments.appFontChrome` | boolean | `false` |  | App Font in Native Chrome. The sidebar, tabs and titlebar draw in the App Font too. Some text changes after cmux restarts. |
 | `experiments.glassToolbarGroups` | boolean | `false` |  | Glass Toolbar Groups. The chat header's buttons become round glass buttons, with related actions sharing one glass capsule, a search chip and shortcut keycaps. |

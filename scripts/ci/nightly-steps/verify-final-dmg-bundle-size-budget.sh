@@ -17,10 +17,8 @@ release="final-dmg/${CHANNEL_DMG_PREFIX}-${NIGHTLY_VARIANT}.dmg"
 # The job's one mount of the final DMG (final-dmg-mount.sh) when it has one: this runs beside the launch smoke, and
 # its own attach of the same image beside the smoke's was refused ("attach failed - Resource busy", run 47706480801).
 #
-# nightly-next-one joins it after the feed (one-job.sh size-budget-join), so it outlives that mount: the delta wait
-# detaches it before the keyed appcast step attaches the same file. With the mount up, it reads an APFS clone of the
-# DMG (no copy; a different file, so neither attach is refused) attached with no second checksum pass: the verify
-# step checked these bytes.
+# When that mount is still up, read an APFS clone of the DMG to avoid a competing attach of the same file.
+# The verify step already checked those bytes.
 app=""
 if [ -n "${CMUX_FINAL_DMG_MOUNT:-}" ] && [ -f "$release" ]; then
   clone_dir="$RUNNER_TEMP/bundle-size-dmg"
@@ -48,15 +46,23 @@ fi
 budget=scripts/cmux-next/bundle-size-budget.json
 # The tool from this workflow's commit: an older build commit's copy has no `summary`.
 tool="$(dirname "$0")/../../cmux-next/bundle-size.py"
-# The DMG the feed serves now is the previous nightly (this one is not published yet): its size
-# is the change's baseline. Public download, headers only; none (a fork, no network) skips it.
-# The Macs get 403 on anonymous release downloads: with the job's token (GH_DOWNLOAD_TOKEN from the step)
-# the size and the DMG come through the API (scripts/ci/github-release-download.sh), else as before.
-previous_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TRACK}/${CHANNEL_DMG_PREFIX}-${NIGHTLY_VARIANT}.dmg"
 release_tools="$(dirname "$0")/.."
-previous="$(python3 -I "$release_tools/github_release_asset.py" --size "$previous_url" 2>/dev/null || true)"
-[ -n "$previous" ] || previous="$(curl -sfIL --max-time 20 "$previous_url" 2>/dev/null \
-  | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n }' || true)"
+if [ -n "${BUNDLE_SIZE_PUBLISHED_FEED:-}" ]; then
+  # The local appcast records the predecessor from the successful R2 write.
+  previous_url=""
+  previous=""
+  read -r previous_url previous < <(python3 -I "$release_tools/publish-nightly-next-r2.py" previous-nightly-dmg \
+    --feed "$BUNDLE_SIZE_PUBLISHED_FEED" --build "$NIGHTLY_BUILD" \
+    --dmg-prefix "${CHANNEL_DMG_PREFIX}-${NIGHTLY_VARIANT}") || true
+else
+  # The pre-publication size check uses the current GitHub release asset.
+  previous_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TRACK}/${CHANNEL_DMG_PREFIX}-${NIGHTLY_VARIANT}.dmg"
+  previous="$(python3 -I "$release_tools/github_release_asset.py" --size "$previous_url" 2>/dev/null || true)"
+fi
+if [ -n "$previous_url" ] && [ -z "$previous" ]; then
+  previous="$(curl -sfIL --max-time 20 --proto '=https' "$previous_url" 2>/dev/null \
+    | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n }' || true)"
+fi
 # No array: macOS /bin/bash 3.2 under `set -u` fails on an empty one.
 case "$previous" in ''|*[!0-9]*) previous_arg="" ;; *) previous_arg="--previous-dmg-bytes=$previous" ;; esac
 # Size and change on every run, at the top of the run's summary: an over-budget DMG went
@@ -84,8 +90,7 @@ print("::notice title=Bundle size breakdown::" + json.dumps(keep, separators=(",
 ' "$RUNNER_TEMP/bundle-size-breakdown.json" || true
 fi
 # The 20 biggest growers and shrinkers against the previous nightly, per file and per component, so growth
-# cannot creep back while the app is cut. The previous nightly is the DMG the feed serves now (the same
-# public download as `previous` above: no API call, nothing stored); its app is read for file sizes only.
+# cannot creep back while the app is cut. Read the same DMG used for the size comparison.
 # A report, never a gate: every failure, a slow download included, leaves this empty and the step as it was.
 growers_md="$RUNNER_TEMP/bundle-size-growers.md"
 rm -f "$growers_md"
@@ -98,10 +103,10 @@ if [ -n "$previous_arg" ] && [ "$SECONDS" -lt 120 ]; then
     new="$RUNNER_TEMP/bundle-size-files.json.gz"
     mkdir -p "$prev_mnt"
     trap 'hdiutil detach "$prev_mnt" -force >/dev/null 2>&1; rm -f "$prev_dmg"' EXIT
-    if [ -f "$release_tools/github-release-download.sh" ]; then
+    if [ -z "${BUNDLE_SIZE_PUBLISHED_FEED:-}" ] && [ -f "$release_tools/github-release-download.sh" ]; then
       bash "$release_tools/github-release-download.sh" "$previous_url" "$prev_dmg" --max-time 100 2>/dev/null || exit 0
     else
-      curl -sfL --max-time 100 -o "$prev_dmg" "$previous_url" || exit 0
+      curl -sfL --max-time 100 -o "$prev_dmg" --proto '=https' "$previous_url" || exit 0
     fi
     hdiutil attach -nobrowse -readonly -mountpoint "$prev_mnt" "$prev_dmg" >/dev/null 2>&1 || exit 0
     prev_app="$(find "$prev_mnt" -maxdepth 1 -name '*.app' -print -quit)"

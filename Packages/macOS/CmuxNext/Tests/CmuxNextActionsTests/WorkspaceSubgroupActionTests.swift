@@ -23,8 +23,9 @@ import Testing
         #expect(!name.isRequired)
     }
 
-    /// In the group menu's Options folder: the menu's top level holds 12 rows (ActionSurfaceParityTests).
-    @Test func theGroupMenuOffersNewSubgroup() {
+    /// The menu redesign (a6787f360cb, #76346) trimmed New Subgroup from the group menu: it is a palette, CLI
+    /// and MCP command whose catalog row names the trim (`pointerMenuTrim`).
+    @Test func newSubgroupIsTrimmedFromTheGroupMenu() throws {
         func ids(_ entries: [ContextMenuEntry]) -> [ActionID] {
             entries.flatMap { entry -> [ActionID] in
                 switch entry {
@@ -34,6 +35,10 @@ import Testing
                 }
             }
         }
-        #expect(ids(ContextMenuCatalog.shared.entries(for: .workspaceGroup)).contains("workspaceGroup.newSubgroup"))
+        #expect(!ids(ContextMenuCatalog.shared.entries(for: .workspaceGroup)).contains("workspaceGroup.newSubgroup"))
+        let action = try #require(ActionCatalog.all.first { $0.id == "workspaceGroup.newSubgroup" })
+        #expect(action.surfacePlan.contextMenus.isEmpty)
+        #expect(action.surfacePlan.contextMenuExemption == .pointerMenuTrim)
+        #expect(action.surfacePlan.palette.isOffered)
     }
 }

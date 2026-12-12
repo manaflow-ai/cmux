@@ -243,6 +243,7 @@ def is_macos(job: str) -> bool:
     if "matrix." in target:
         matrix = re.search(r"^    strategy:\n((?:      .*\n?|\s*\n)+)", job, re.M)
         target += matrix.group(1) if matrix else ""
+    target = re.sub(r"fromJSON\(vars\.CI_LINUX_SPLIT[^)]*\)\[[^\]]+\]", "", target)
     return "macos" in target.lower()
 
 

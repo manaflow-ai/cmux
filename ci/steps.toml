@@ -372,6 +372,7 @@ inputs = [
   "scripts/ci/react-apps-check-fleet.sh",
   "scripts/ci/pr_router.json",
   "scripts/ci/pr_router.py",
+  "scripts/ci/pr_merge_diff.py",
   "scripts/ci/workflow_paths_cover_inputs.py",
   "scripts/cmux-next/web-bundle-key.py",
   "scripts/cmux-next/build-web-bundles.sh",
@@ -605,7 +606,13 @@ status=0
 # no_shallow_dev_fetch red at base 6dc02c050769 failed every .github change's land gates).
 for p in "${pids[@]}"; do
   t="${p#*:}"
-  wait "${p%%:*}" && continue
+  if wait "${p%%:*}"; then
+    # Successful guard output is normally quiet; retain actionable size warnings.
+    if [[ "$t" == workflow_file_size ]]; then
+      grep "^::warning::" "$CI_TOOLS/shape-$t.log" || true
+    fi
+    continue
+  fi
   if [[ "$t" == fallbacks ]]; then
     status=1; echo "::error title=workflow shape guard red::$t"; cat "$CI_TOOLS/shape-$t.log"; continue
   fi
@@ -668,6 +675,10 @@ python3 -I scripts/ci/workflow_twins.py --other-dir "$repo"
 # once green on feat-cmux-next (#64401); test_ci_fork_runner_routing.py (115 s) stays out of this 120 s step.
 [step.workflow-runner-guards]
 job = "linux"
+# land_gate: a landing head runs it. cmux#80765 changed 21 workflows' runs-on and tests/test_ci_runner_set.py, landed
+# with that test red (this step never started on its landing head; python-tests-reading-changes dropped the file past
+# its budget), and every feat-cmux-next lane saw the red (tests/test_ci_step_table.py ControllerLandGatesTest).
+land_gate = true
 # 22 s on the pool (11-28), the main tip fetched at depth 1.
 timeout = 120
 title = "Workflow runner guards (owned-pool rescue, main twins, runner set)"
@@ -681,6 +692,10 @@ inputs = [
   "tests/test_ci_paid_queue_pin.py",
   "tests/workflow_jobs.py",
   "tests/git_fixture_env.py",
+  # What test_ci_runner_set.py imports and reads besides the workflows.
+  "scripts/ci/owned_linux_spill.py",
+  "tests/fork_pool.py",
+  ".github/runners.json",
 ]
 run = '''
 status=0
@@ -1246,6 +1261,7 @@ inputs = [
   "ci/run",
   "scripts/ci/ci_steps.py",
   "scripts/ci/pr_router.py",
+  "scripts/ci/pr_merge_diff.py",
   "tests/test_ci_step_table.py",
 ]
 run = 'python3 tests/test_ci_step_table.py'
@@ -3802,6 +3818,7 @@ inputs = [
   "cmux-tui/crates/acpmux/tests/hub_carrier_cases/*",
   "cmux-tui/crates/acpmux/tests/hub_integration/*",
   "cmux-tui/crates/acpmux/tests/lane_reports/*",
+  "cmux-tui/crates/acpmux/tests/mobile_link_conditions/*",
   "cmux-tui/crates/acpmux/tests/peer_integration/*",
   "cmux-tui/crates/acpmux/tests/request_stack/*",
   "cmux-tui/crates/acpmux/tests/sim/*",
@@ -3841,6 +3858,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/data/*",
   "cmux-tui/crates/cmux-tui-core/examples/*",
   "cmux-tui/crates/cmux-tui-core/src/*",
+  "cmux-tui/crates/cmux-tui-core/src/activity_stream/*",
   "cmux-tui/crates/cmux-tui-core/src/apps/*",
   "cmux-tui/crates/cmux-tui-core/src/apps/testdata/store-signed/*",
   "cmux-tui/crates/cmux-tui-core/src/apps/testdata/store-signed/hello/*",
@@ -4026,7 +4044,10 @@ inputs = [
   "cmux-tui/crates/cmux-tui/src/cli/agent_names/*",
   "cmux-tui/crates/cmux-tui/src/cli/agent_start/*",
   "cmux-tui/crates/cmux-tui/src/cli/agents/*",
+  "cmux-tui/crates/cmux-tui/src/cli/agents/chat/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/*",
+  "cmux-tui/crates/cmux-tui/src/cli/app/perf/*",
+  "cmux-tui/crates/cmux-tui/src/cli/app/perf/captures/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/health/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/join/*",
   "cmux-tui/crates/cmux-tui/src/cli/app/live/*",

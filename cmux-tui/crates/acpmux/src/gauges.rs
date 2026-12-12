@@ -106,6 +106,8 @@ impl Gauges {
             "workerLag": worker_lag().status(),
             "carrier": carrier::global().status(),
             "hookAnswers": hook_answers().status(),
+            "hookProviders": hook_providers().status(),
+            "hookOwned": hook_owned().status(),
             "promptLegs": prompt_legs().status(),
         })
     }
@@ -501,6 +503,42 @@ impl HookAnswers {
             fields.insert("misses".into(), json!(self.misses()));
         }
         status
+    }
+}
+
+/// `gauges.hookProviders`: the callbacks the daemon relays to the person's registered hook
+/// providers (`hook_providers.rs`): each answer's wall time, and `misses`, the calls whose
+/// provider could not be reached, answered late or answered with an error.
+pub fn hook_providers() -> &'static HookAnswers {
+    static PROVIDERS: OnceLock<HookAnswers> = OnceLock::new();
+    PROVIDERS.get_or_init(HookAnswers::default)
+}
+
+/// `gauges.hookOwned`: the Claude Code launches that left hook entries a provider owns out of
+/// their user settings (`hook_owned_settings.rs`), and how many entries.
+pub fn hook_owned() -> &'static HookOwned {
+    static OWNED: OnceLock<HookOwned> = OnceLock::new();
+    OWNED.get_or_init(HookOwned::default)
+}
+
+#[derive(Default)]
+pub struct HookOwned {
+    launches: AtomicU64,
+    entries: AtomicU64,
+}
+
+impl HookOwned {
+    /// A launch that left `entries` owned hook entries out of its user settings.
+    pub fn left_out(&self, entries: usize) {
+        self.launches.fetch_add(1, Ordering::Relaxed);
+        self.entries.fetch_add(entries as u64, Ordering::Relaxed);
+    }
+
+    fn status(&self) -> Value {
+        json!({
+            "launches": self.launches.load(Ordering::Relaxed),
+            "entries": self.entries.load(Ordering::Relaxed),
+        })
     }
 }
 

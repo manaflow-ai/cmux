@@ -9381,14 +9381,6 @@
           "group": "Labs"
         },
         {
-          "key": "labs.hostsSidebar",
-          "title": "Hosts Sidebar",
-          "help": "Shows your machines in the sidebar with Add Host and per-host terminal actions.",
-          "kind": "toggle",
-          "default": true,
-          "group": "Labs"
-        },
-        {
           "key": "labs.liveCode",
           "title": "Live Code",
           "help": "Swift changes you compile apply to the running app. Takes effect after cmux restarts.",

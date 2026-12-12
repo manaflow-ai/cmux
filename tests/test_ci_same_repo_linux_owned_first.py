@@ -55,6 +55,9 @@ VARIABLES = {"LINUX_RUNNER": ["blacksmith-4vcpu-ubuntu-2404"], "CI_CLOUD_OVERFLO
 
 # (workflow, job) -> why its attempt-1 route may still reach Blacksmith Linux for a same-repository run.
 ALLOWED: dict[tuple[str, str], str] = {
+    ("ci-infra-overlay.yml", "fetch-public"): (
+        "reads the 2 vCPU pool only while the gate switch (vars.CI_GATE_LINUX) already points at Blacksmith: a "
+        "secret-free git fetch and upload every pull request waits on, at the smallest size"),
     ("cloudflare-relay.yml", "cloudflare-relay"): (
         "`cargo install worker-build` builds openssl-sys, and the owned Linux image has no OpenSSL headers and no "
         "sudo to add them (docs: root-step-on-a-no-sudo-runner); it moves once the image carries them"),
