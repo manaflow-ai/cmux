@@ -236,6 +236,7 @@ fi
 # head's app compile reads them (app_compile_land, last block).
 route_native="$(grep -E '^native=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2- || true)"
 route_mac_release="$(grep -E '^mac_release=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2- || true)"
+route_daemon="$(grep -E '^daemon=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2- || true)"
 # A draft head, a ready head without ready-to-land (the land rule), or a base merge into a PR idle 24 h runs
 # the cheap tier: no Mac tier, and no cargo fast tier (set again after its route below; a later line of an
 # output wins). scripts/ci/head_tier.py decides.
@@ -321,4 +322,14 @@ if [[ "$EVENT_NAME" == pull_request && "${PR_BASE_REF:-}" == feat-cmux-next && "
   && "${route_native:-}" == true && "${route_mac_release:-}" == true ]]; then
   echo "app_compile_land=true" >> "$GITHUB_OUTPUT"
   echo "- land head: the build fleet's app compile runs here (the route reached native and mac_release), so a missing target dependency or import is caught before the merge." >> "$GITHUB_STEP_SUMMARY"
+fi
+# The land head's daemon tests. The PR fast tier above defers them to the feat-cmux-next push run, so a PR that
+# changed a daemon default or contract merged unrun and broke the base job five times (cmux#56679, #57557, #54418,
+# #55157, #49712; #70118's test target did not compile). Leo, 2026-11-30: "we need to just chew thru this queue.
+# like, by any means." A ready-to-land head whose route reached the daemon tier (CmuxNextDaemon sources and tests,
+# cmux-tui/spec/sdk-schema.json, the cmux-tui crates the daemon-test map names) runs the daemon-test job here.
+if [[ "$EVENT_NAME" == pull_request && "${PR_BASE_REF:-}" == feat-cmux-next && ",$labels," == *,ready-to-land,* \
+  && "${route_daemon:-}" == true ]]; then
+  printf 'daemon=true\ndaemon_land=true\n' >> "$GITHUB_OUTPUT"
+  echo "- land head: the daemon tests run here (the route reached the daemon tier), so a changed daemon default or contract is caught before the merge." >> "$GITHUB_STEP_SUMMARY"
 fi
