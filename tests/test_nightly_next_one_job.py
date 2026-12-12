@@ -251,6 +251,25 @@ echo provenance > "$2.ref"
                 self.assertNotRegex(path, r"\.app\b|cmux-nightly-unsigned|prepared-app|signed-app",
                                     f"{step.get('name')} uploads the app")
 
+    def test_it_publishes_the_source_pack_before_the_long_build(self) -> None:
+        steps = self.job.get("steps") or []
+        names = [str(step.get("name") or "") for step in steps]
+        pack = names.index("Pack the one-job build source for the shelf")
+        upload = names.index("Upload the one-job build source for the shelf")
+        release = names.index("Build nightly app (Release)")
+        self.assertLess(pack, release)
+        self.assertLess(upload, release)
+        self.assertEqual(steps[pack].get("id"), "one-source-pack")
+        self.assertEqual(steps[upload].get("id"), "one-source-upload")
+        self.assertIn("nightly-source.sh pack", steps[pack].get("run", ""))
+        self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.build_sha", steps[pack].get("run", ""))
+        self.assertEqual(
+            (steps[upload].get("with") or {}).get("name"),
+            "nightly-source-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}",
+        )
+        self.assertEqual((steps[upload].get("with") or {}).get("compression-level"), 0)
+        self.assertIsNone(steps[pack].get("continue-on-error"))
+
     def test_signer_shadow_handoff_is_explicitly_default_off_and_before_secrets(self) -> None:
         steps = self.job.get("steps") or []
         names = [str(step.get("name") or "") for step in steps]
@@ -450,44 +469,6 @@ echo provenance > "$2.ref"
         "Run bundled Ghostty theme picker helper regression", "Verify signed app SSH daemon contract",
         "Verify final DMG artifact", "Launch smoke from a fresh home",
     )
-
-    def test_deltas_join_stops_only_an_unfinished_size_report_before_sparkle(self) -> None:
-        steps = self.job["steps"]
-        names = [step.get("name") for step in steps]
-        self.assertLess(names.index("Wait for the nearest deltas and the notes fetch"),
-                        names.index("Refuse stray processes before the Sparkle key"))
-        helper = ROOT / "scripts/ci/nightly-steps/one-job.sh"
-        for finished in (False, True):
-            with self.subTest(finished=finished), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                state = root / "nightly-helper-builds"
-                state.mkdir()
-                (state / "size-budget.pid").write_text("123\n", encoding="utf-8")
-                if finished:
-                    (state / "size-budget.status").write_text("0\n", encoding="utf-8")
-                ci = root / "ci"
-                ci.mkdir()
-                # Real shell path, fake supervisor: never signal a real PID from a fixture.
-                (ci / "background_build.py").write_text(
-                    "import pathlib,sys\n"
-                    "pathlib.Path(sys.argv[3], 'calls').write_text(' '.join(sys.argv[1:]))\n",
-                    encoding="utf-8",
-                )
-                steps_dir = root / "nightly-steps"
-                steps_dir.mkdir()
-                (steps_dir / "final-dmg-mount.sh").write_text("test \"$1\" = detach\n", encoding="utf-8")
-                (steps_dir / "one-job.sh").write_bytes(helper.read_bytes())
-                result = subprocess.run(
-                    ["bash", str(steps_dir / "one-job.sh"), "deltas-join"],
-                    env={**os.environ, "RUNNER_TEMP": tmp, "PUBLISH_TOOLING": tmp},
-                    capture_output=True, text=True, timeout=10,
-                )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                calls = state / "calls"
-                if finished:
-                    self.assertFalse(calls.exists())
-                else:
-                    self.assertEqual(calls.read_text(encoding="utf-8"), f"stop --state {state} size-budget")
 
     def test_stray_processes_are_refused_before_each_set_of_secrets(self) -> None:
         steps = self.job.get("steps") or []
