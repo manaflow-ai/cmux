@@ -89,3 +89,43 @@ mod home_is_accounts_tests {
         assert!(same_home(Some(Path::new("/nonexistent-a")), Some(Path::new("/nonexistent-a"))));
     }
 }
+
+/// The account's home to use instead of `$HOME` when `$HOME` is another account's folder: one owned by
+/// another uid, on a process that is not root. An app restarted by a privileged updater can inherit
+/// `HOME=/var/root`; its daemon then reads every per-user file there (permission denied), and every Codex chat
+/// fails to start with "Codex broker unavailable" until the daemon is restarted by hand. A scratch home a test or
+/// script owns is this account's and is kept (see [`home_is_accounts`]).
+#[cfg(unix)]
+pub(crate) fn foreign_home_replacement() -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::MetadataExt as _;
+    let env = std::env::var_os("HOME").filter(|h| !h.is_empty()).map(std::path::PathBuf::from);
+    let owner = env.as_deref().and_then(|home| std::fs::metadata(home).ok()).map(|meta| meta.uid());
+    // SAFETY: getuid has no preconditions.
+    let uid = unsafe { libc::getuid() };
+    home_owner_is_foreign(owner, uid).then(account_home).flatten()
+}
+
+/// Whether a `$HOME` owned by OWNER (None: unset or unreadable) is another account's for a process of UID.
+/// Root may sit in any home; an unreadable or unset home is left to the caller's other checks.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) fn home_owner_is_foreign(owner: Option<u32>, uid: u32) -> bool {
+    uid != 0 && owner.is_some_and(|owner| owner != uid)
+}
+
+#[cfg(test)]
+mod foreign_home_tests {
+    use super::home_owner_is_foreign;
+
+    #[test]
+    fn a_home_another_uid_owns_is_foreign_for_a_user_process() {
+        assert!(home_owner_is_foreign(Some(0), 501)); // HOME=/var/root on a user process
+        assert!(home_owner_is_foreign(Some(502), 501));
+    }
+
+    #[test]
+    fn own_root_and_unknown_homes_are_kept() {
+        assert!(!home_owner_is_foreign(Some(501), 501)); // the account's own or a scratch home it made
+        assert!(!home_owner_is_foreign(Some(501), 0)); // root may sit anywhere
+        assert!(!home_owner_is_foreign(None, 501)); // unset or unreadable: nothing to compare
+    }
+}
