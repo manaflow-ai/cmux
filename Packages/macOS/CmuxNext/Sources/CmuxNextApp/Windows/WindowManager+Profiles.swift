@@ -20,7 +20,7 @@ extension WindowManager {
     /// workspaces no open window showing that profile holds, else a new
     /// workspace created in it: a person's a chat (the New Tab page, David Beyer 2026-11-20), automation's a terminal.
     func switchProfile(_ profile: ProfileID, in state: WindowState, keepingHomes: Bool = false, opensNewTabPage: Bool = ActionRunScope.isPersonsAction(), acrossInstances: Bool = false) {
-        guard profile != state.profileID else { return }
+        guard profile != state.profileID else { return }; if services.remoteSpaces.coordinator.hostForgotten(profile) { return services.registry.refuse(RemoteStrings.spaceComputerRemoved) } // D3: never entered, by any window or instance, nor its workspaces adopted
         // An incognito space lives in its incognito window (spaces-overhaul-DESIGN.md rule 2): switching another
         // window to it shows that window instead, and an incognito space's window never shows a normal space.
         if incognitoSpaces[state.id] != nil { return services.registry.refuse(RefusalStrings.incognitoMismatch) }
@@ -45,7 +45,7 @@ extension WindowManager {
         // Workspaces of the space that another open window owns show here too, as the same workspaces (a shared space):
         // the window never makes a new one beside them. They are listed once the window is in the space (`spaceDidChange`).
         if visible.isEmpty { visible = sharedWorkspaces(in: profile, for: state.id, registry: registry.value) }
-        guard !visible.isEmpty, !services.remoteSpaces.coordinator.hostForgotten(profile) else { if services.remoteSpaces.coordinator.hostForgotten(profile) { return services.registry.refuse(RemoteStrings.spaceComputerRemoved) } // its computer was removed: never entered, even with a workspace of This Mac moved there (D3: it shows none; no wait would end)
+        guard !visible.isEmpty else { // a removed host's Space was refused at the top (D3)
             // Nothing to show there yet: the window enters the profile with a new workspace on the space's computer
             // (no empty window, REWRITE.md round 1; a Remote Space whose host connects waits for it, `RemoteSpaceWindows`).
             // It is claimed in this turn, so the window waits there for it (#31502) and the switch shows it once mirrored. A host's Space selects nothing meanwhile, so the previous Space's workspace leaves the screen now (D3).

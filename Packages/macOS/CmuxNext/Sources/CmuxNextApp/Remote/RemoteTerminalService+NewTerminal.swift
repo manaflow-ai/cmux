@@ -87,7 +87,7 @@ extension RemoteTerminalService {
             guard MacScreenPages.pairingLinkRefusal(for: request.text) == nil, (request.profile == nil || profile.map(services.browserProfiles.isKnown) == true) else { return false }
             return openBrowser(url, engine: BrowserEngineTag.engine(for: url), besides: source, in: pane, profile: profile) { [weak pane] _ in pane?.close([StripTabID(key)]) }
         }
-        if request.kind == .agent || request.kind == .terminal, request.cloudTerminal == nil, case .unknown = origin(of: source, home: pane.daemon) { services.registry.refuse(RemoteStrings.computerUnknown); return true }
+        if request.kind == .agent || request.kind == .terminal, request.cloudTerminal == nil { switch origin(of: source, home: pane.daemon) { case .unknown: services.registry.refuse(RemoteStrings.computerUnknown); return true; case .notConnected(let name): services.registry.refuse(RemoteStrings.notConnected(name)); return true; default: break } } // a host's page whose host is not connected never opens on This Mac (D3)
         if request.kind == .agent, case .machine = origin(of: source, home: pane.daemon) {
             guard let place = chatPlace(besides: source, home: pane.daemon, asks: true) else { return true }
             let seed = AgentPaneSeedSource(AgentPaneSeed(cwd: place.folder, prompt: request.text.isEmpty ? nil : request.text))

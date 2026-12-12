@@ -331,8 +331,11 @@ fn forget_session_unpins_other_sessions_workspaces_from_its_space() {
         json!({"cmd":"put-session","session_id":"remote-1","transport":{"kind":"ssh","host":"build-box"}}),
     )
     .unwrap();
-    run(&mux, json!({"cmd":"update-profile","profile":"prof_host","default_session_id":"Remote-1"}))
-        .unwrap();
+    run(
+        &mux,
+        json!({"cmd":"update-profile","profile":"prof_host","default_session_id":"Remote-1"}),
+    )
+    .unwrap();
     for (key, profile) in [("moved", "prof_host"), ("kept", "prof_mine")] {
         run(&mux, json!({"cmd":"pin-workspace","session_id":"this-mac","workspace_key":key,"profile":profile}))
             .unwrap();

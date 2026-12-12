@@ -1495,7 +1495,7 @@ def d3_page_pick():
         decoy_before, mark = len(gets(S["decoy_log"])), time.time()
         # The page's folder chip: a page beside a host terminal shows the host's folder, never This Mac's (run 10: "fun",
         # with This Mac's Trust card, and the typed address never reached the field).
-        page_folder = chat("query", tab=page_tab["id"], selector=".acpmux-trust-card, [class*='folder']").get("elements")
+        page_folder = chat("query", tab=page_tab["id"], selector=".acpmux-trust-fold, [class*='folder']").get("elements")
         browsers = {t["id"] for t in all_tabs() if t.get("kind") == "browser"}
         typed = [rpc("debug.key", {"key": c, "window": S.get("main_window")} if S.get("main_window") else {"key": c}).get("error") for c in [*url, "return"]]
         typed = [e for e in typed if e]
@@ -2026,12 +2026,14 @@ def offline():
 
 
 def room_ids():
-    """The ids of every Space the app's daemon has (`cmux room list --json`)."""
+    """The ids of every Space the app's daemon has (`cmux room list --json`); None when the CLI could not list them."""
     code, out, _ = cli(["room", "list", "--json"])
     try:
-        rows = json.loads(out) if code == 0 else []
+        rows = json.loads(out) if code == 0 else None
     except ValueError:
-        rows = []
+        rows = None
+    if rows is None:
+        return None
     rows = (rows.get("rooms") or rows.get("profiles") or []) if isinstance(rows, dict) else rows
     return {r.get("id") for r in rows if isinstance(r, dict)}
 
@@ -2213,7 +2215,7 @@ def removed_host():
     for a Space of This Mac that shows a workspace, W2 does the same or closes with its last workspace, W3 goes to the
     Default Space (W3 closing: UNVERIFIED), and the workspaces of This Mac moved into C are listed in the sidebar of a
     window in a Space of This Mac (the Forget unpins them from C); no window selects or draws one of This Mac in A, B or C; a switch into A, and W3's
-    into C (which holds its workspace of This Mac), is refused. Then the
+    into C unless the app deleted C with its ended instance, is refused (no window opens in C). Then the
     app quits keeping its sessions and launches: no open window is in A, B or C, W1 (W2 and W3 unless closed) is back, and a
     switch into A is still refused. Last, the host comes back through the product's own add path (`remote.connect`, as T1), never a
     hand edit of keys or known hosts. The CLI's credential is a local terminal's: an earlier relaunch can end that
@@ -2323,9 +2325,9 @@ def removed_host():
     # Round 19: W3's instance keeps no Space of This Mac (S3, now empty, is deleted), so after the Forget W3 must go to the
     # Default Space, and the workspaces of This Mac moved into C must show there (the Forget unpins them from C).
     evidence["s3_deleted"] = str(act("space.delete", {"space": s3}, focus=False))[:160]
-    if not wait(lambda: s3 not in room_ids(), "S3 deleted", 20):
+    if not wait(lambda: (lambda ids: ids is not None and s3 not in ids)(room_ids()), "S3 deleted", 20):
         return record("reconnect", "R16", "UNVERIFIED", why="S3 (W3's first Space, emptied) could not be deleted", **evidence)
-    moved_keys = [(workspaces().get(w) or {}).get("key") or w for w in s3_workspaces]
+    moved_keys = list(s3_workspaces)  # debug.windows rows name store keys, as the sidebar's `workspace(<key>)` rows do
     bring_to_front(w1)
     forgot = act("remote.forget", {"confirm": True}, target={"kind": "machine", "id": row.get("id")}, focus=False)
     gone = wait(lambda: machine() is None, "the host's machine row gone after the Forget", 30)
@@ -2350,7 +2352,7 @@ def removed_host():
     # The moved workspaces of This Mac: each listed in the sidebar of a window in a Space of This Mac (never hidden).
     def moved_listed():
         shown = {r.get("window"): {str(x.get("key")) for x in r.get("rows") or []} for r in rpc("debug.sidebar_rows").get("windows") or []}
-        here = [w for w, x in last.items() if x["space"] not in (a, b, c)]
+        here = [x.get("id") for x in rpc("debug.windows").get("windows") or [] if x.get("space") not in (a, b, c)]
         return [k for k in moved_keys if not any(f"workspace({k})" in shown.get(w, set()) for w in here)] or None
     missing = None if wait(lambda: moved_listed() is None or None, "the moved workspaces of This Mac listed in a Space of This Mac", 15) else moved_listed()
     evidence.update(moved_keys=moved_keys, moved_not_listed=missing)
@@ -2360,10 +2362,17 @@ def removed_host():
     refused = act("space.switch", {"space": a}, target={"kind": "window", "id": w1})
     entered = drawn_samples(a, 5.0, windows=[w1])
     evidence.update(refusal=str(refused)[:300], refused=removed_text in json.dumps(refused), entered_after_refusal=[x for x in entered if x["space"] == a][:3])
-    if not w3_closed:  # C still holds W3's workspace of This Mac, and shows none: W3's switch into C is refused as well
+    # W3's switch back into C is refused as well, and no window of any instance opens in C. With W3 in the Default
+    # Space, C's instance has no window left and the app may delete C (an ended instance's Space with no pins or
+    # follows): then there is no C to enter.
+    c_ids = room_ids()
+    evidence["c_deleted"] = c_ids is not None and c not in c_ids
+    if not w3_closed and not evidence["c_deleted"]:
+        before_c = set(window_ids())
         refused_c = act("space.switch", {"space": c}, target={"kind": "window", "id": w3})
         evidence.update(refusal_c=str(refused_c)[:300], refused_c=removed_text in json.dumps(refused_c),
-                        entered_c=[x for x in drawn_samples(c, 5.0, windows=[w3]) if x["space"] == c][:3])
+                        entered_c=[x for x in drawn_samples(c, 5.0, windows=window_ids()) if x["space"] == c][:3],
+                        new_windows_c=sorted(set(window_ids()) - before_c))
     why = relaunch("app-relaunch-removed.log", [w1, w2, w3])
     if why:
         evidence["relaunch"] = why
