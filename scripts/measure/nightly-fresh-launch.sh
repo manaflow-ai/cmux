@@ -82,9 +82,10 @@ main() {
 # base launch kept for its terminals held that socket, and the head's `server ensure` refused it as another state
 # dir's, so no head launch ever connected (cmux#47182's A/B, 2026-11-20: head never seeded, front null, 0/19 attached).
 build_dmg() {
-  local out="$1" name="$2" config="$3" app configuration=(--release)
+  local out="$1" name="$2" config="$3" app configuration=(--release) identity=()
   [[ "$config" == bench ]] && configuration=(--config bench)
   [[ "$config" == debug ]] && configuration=(--config debug) # launch-ready.sh layout=movequit: DEBUG's debug.* commands
+  [[ "${4:-}" != real-keychain ]] || identity=(--bundle-id "com.cmuxterm.launch-ready.nflab-$name")
   # Every phase before reload.sh is as quiet as the build (its output goes to the log), and a cold one (a submodule
   # clone, an acpmux built on this host) ran past the controller's 45-minute silent limit before the first progress
   # line (the font-smoothing A/B, step 606ea6ca, 2026-11-27, stopped with no "NFL acpmux base" line). measure_quiet
@@ -131,7 +132,8 @@ build_dmg() {
   fi
   local started=$SECONDS
   measure_quiet "NFL build $name" "$out/build-$name.log" \
-    env ${acpmux[@]+"${acpmux[@]}"} CMUX_DERIVED_DATA="$(measure_arm_derived_data "$name")" CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "nflab-$name" --no-global-cli-links "${configuration[@]}"
+    env ${acpmux[@]+"${acpmux[@]}"} CMUX_DERIVED_DATA="$(measure_arm_derived_data "$name")" CMUX_DEV_BACKEND_MODE=local \
+    ./scripts/reload.sh --tag "nflab-$name" --no-global-cli-links "${configuration[@]}" ${identity[@]+"${identity[@]}"}
   [[ "$overlaid" == 0 ]] || git checkout --quiet -- "$phase"
   app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/build-$name.log" | tail -n 1)"
   if [[ -z "$app" || ! -d "$app" ]]; then

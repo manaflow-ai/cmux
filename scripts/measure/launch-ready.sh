@@ -50,6 +50,9 @@
 #                Chromium not started at launch (AppDelegate starts it only for the chromium engine). After each launch
 #                launch-ready-cef.py adds Chromium's start from the app's log (cef.ready, cef.initialize_start,
 #                cef.initialize_dur, cef.load_dur, cef.map_dur, cef_started): a release build serves no debug.cef.
+#   keychain=real  with dmg=build front=chat: use a disposable login keychain per arm. Give each tagged Release
+#                bundle a bench identity that selects the real CEF keychain path. Require Chromium's own item
+#                after seeding and a successful real-path lookup in every measured relaunch.
 #   late=MS      a third side, late: its own copy of the head's DMG and its own home, interleaved after head, whose measured
 #                launches wait MS ms (0 to 10000) between the previous launch's quit and their open request. It tells a
 #                head cost that comes from overlapping the quit before it from one the head pays anyway. Default 0.
@@ -161,7 +164,7 @@ main() {
   # Each side's control socket (SIDE.sock). A socket path must fit sun_path (104 bytes with its NUL), and on a fleet
   # worker "$out/home-SIDE/app.sock" is 112: the app bound no socket there and stress3's seed never got an answer.
   LR_SOCKETS="$(mktemp -d /tmp/lr.XXXXXX)" && chmod 0777 "$LR_SOCKETS" || exit 3
-  LR_ASIDE="" LR_GUEST=0 LR_GUEST_APPS=""
+  LR_ASIDE="" LR_GUEST=0 LR_GUEST_APPS="" LR_KEYCHAIN=""
   trap 'rm -rf "$LR_SOCKETS"; guest_forget; defaults_restore "$out" || exit 4' EXIT
   for arg in "$@"; do
     case "$arg" in
@@ -187,6 +190,7 @@ main() {
       workspaces=*) workspaces="${arg#workspaces=}" ;;
       windows=*) windows="${arg#windows=}" ;;
       engines=*) engines="${arg#engines=}" ;;
+      keychain=real) LR_KEYCHAIN=real-keychain ;;
       labs=*) labs="${arg#labs=}" ;;
       preflight_wait=*) preflight_wait="${arg#preflight_wait=}" ;;
       preflight=0|preflight=1) preflight="${arg#preflight=}" ;;
@@ -232,6 +236,7 @@ main() {
   other_args_ok "$other" "$dmg" "$session" "$engines" "$late" || exit 2
   [[ "$LR_PURGE" == 0 || "$copy" == fresh ]] || { echo "purge=1 takes copy=fresh" >&2; exit 2; }
   guest_args_ok "$dmg" "$copy" "$late" "$engines" "$profile" || exit 2
+  keychain_args_ok "$dmg" "$copy" "$late" "$floor" || exit 2
   [[ "$floor" == 0 || ( "$LR_CASE" != update && "$copy" == same && "$LR_GUEST" == 0 ) ]] \
     || { echo "floor=1 takes no case=update, copy=fresh or guest=1 (the floor app is built here, not copied from a DMG)" >&2; exit 2; }
   if [[ "$LR_SNAPSHOT" == unknown ]]; then LR_FRONT=tab; fi # the workspace closed is the priming launch's front tab's
@@ -306,12 +311,12 @@ main() {
     fi
     if [[ -n "$base" ]]; then
       git -c advice.detachedHead=false checkout --quiet --detach "$base" || exit 3
-      build_dmg "$out" base "$config"; rc=$?
+      build_dmg "$out" base "$config" "$LR_KEYCHAIN"; rc=$?
       [[ $rc == 0 ]] || { git -c advice.detachedHead=false checkout --quiet --detach "$here"; exit "$rc"; }
       sides=(base head)
     fi
     git -c advice.detachedHead=false checkout --quiet --detach "$head" || exit 3
-    build_dmg "$out" head "$config"; rc=$?
+    build_dmg "$out" head "$config" "$LR_KEYCHAIN"; rc=$?
     git -c advice.detachedHead=false checkout --quiet --detach "$here" || exit 3
     [[ $rc == 0 ]] || exit "$rc"
   else
@@ -365,12 +370,21 @@ main() {
     [[ -f "$info" ]] || { echo "LR-FAIL $side $(basename "$found") has no Contents/Info.plist"; exit 3; }
     echo "LR app $side $(basename "$found") $(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$info" 2>/dev/null)"
     sign_line "$side" "$out/$side/$(basename "$found")"
+    if [[ -n "$LR_KEYCHAIN" ]]; then
+      local bundle
+      bundle="$(plutil -extract CFBundleIdentifier raw -o - "$info")" || exit 3
+      [[ "$bundle" == "com.cmuxterm.launch-ready.nflab-$side" ]] \
+        || { echo "LR-FAIL $side unexpected keychain benchmark identity: $bundle"; exit 3; }
+      mkdir -p "$out/home-$side" && chmod 0777 "$out/home-$side" || exit 3
+      keychain_command "$out" "$side" setup || exit 3
+    fi
     defaults_aside "$out" "$out/$side/$(basename "$found")" || { echo "LR-FAIL $side defaults not set aside"; exit 3; }
     if [[ "$LR_CASE" == update && "$side" == base ]]; then continue; fi # the old copy: launched at head's path below
     if [[ "$LR_CASE" == update ]]; then old_copy "$out" "$side" || rc=1; fi
     if [[ "$side" == floor ]]; then probe "$out" "$side" prime 10 0 || rc=1; continue; fi # no cmux front, session or snapshot
     if [[ -n "$LR_FRONT" ]]; then front_prime "$out" "$side" || rc=1; else probe "$out" "$side" prime 10 0 || rc=1; fi
     if [[ "$session" == stress3 ]]; then seed "$out" "$side" || rc=1; fi
+    if [[ -n "$LR_KEYCHAIN" ]]; then keychain_command "$out" "$side" verify "$bundle" || exit 3; fi
     if [[ "$LR_SNAPSHOT" == unknown ]]; then unknown_seed "$out" "$side" || rc=1; fi
   done
   if [[ "$LR_CASE" == update ]]; then sides=(head); fi
@@ -408,7 +422,7 @@ main() {
   # Each case's expectation, LR-REOPENED, LR-SURFACE and LR-SURFACE-DIFF: launch-ready-summary.py.
   python3 -I "$out/summary.py" "$out/runs.jsonl" --state "$LR_STATE" --case "$LR_CASE" --daemon "$LR_DAEMON" \
     --snapshot "$LR_SNAPSHOT" --front "$LR_FRONT" --keys "$LR_KEYS" --out "$out"
-  tar -czf "$out.tgz" -C "$out" --exclude '*.dmg' --exclude '*.zip' --exclude '*.app' --exclude '*.trace' . 2>/dev/null && mv "$out.tgz" "$out/report.tgz"
+  tar -czf "$out.tgz" -C "$out" --exclude '*.dmg' --exclude '*.zip' --exclude '*.app' --exclude '*.trace' --exclude '*/Library/Keychains' . 2>/dev/null && mv "$out.tgz" "$out/report.tgz"
   exit "$rc"
 }
 
@@ -615,8 +629,10 @@ probe() {
     local withlog
     withlog="$(python3 -I "$out/applog.py" "$applog" "${line#LR-RUN }" 2>>"$out/applog.err")" && [[ -n "$withlog" ]] && line="LR-RUN $withlog"
   fi
-  # engines=: Chromium's start, from the app's log, added to the row's marks (launch-ready-cef.py).
-  if [[ -n "$engines" && -f "$out/home-$side/cmux-next.json" ]]; then
+  # Chromium's start and keychain outcome from this process's own log.
+  local require_keychain=0
+  if [[ -n "${LR_KEYCHAIN:-}" && "$label" == run* ]]; then require_keychain=1; fi
+  if [[ "$require_keychain" == 1 || ( -n "$engines" && -f "$out/home-$side/cmux-next.json" ) ]]; then
     local withcef
     withcef="$(echo "${line#LR-RUN }" | python3 -I "$out/cef.py" 2>>"$out/cef.log")" && [[ -n "$withcef" ]] && line="LR-RUN $withcef"
   fi
@@ -628,7 +644,24 @@ probe() {
     python3 -I "$out/profile.py" "$trace" "${line#LR-RUN }" "$side" 2>>"$out/xctrace.log" || echo "LR-PROFILE $side no profile (xctrace.log)"
   fi
   [[ -z "$cross" ]] || { echo "LR-CROSS-ARM $side $label $cross"; return 1; }
+  if [[ "$require_keychain" == 1 ]] && ! python3 -I -c 'import json,sys; r=json.load(sys.stdin); sys.exit(not (r.get("cef_started") and r.get("cef_keychain_outcome") == "ownItemExists"))' <<<"${line#LR-RUN }"; then
+    echo "LR-FAIL $side $label no warm real-keychain receipt (expected CEF ready and ownItemExists)"
+    return 1
+  fi
   [[ "$line" != *'"error"'* ]]
+}
+
+keychain_args_ok() {
+  [[ -n "${LR_KEYCHAIN:-}" ]] || return 0
+  [[ "$1" == build && "$2" == same && "$3" == 0 && "$4" == 0 && "$LR_STATE" == kept && -z "$LR_CASE" && "$LR_FRONT" == chat && "$LR_SNAPSHOT" == own && "$LR_LAYOUT" != movequit ]] \
+    || { echo "keychain=real takes dmg=build front=chat with a kept home and the same app copy per arm" >&2; return 1; }
+}
+
+# The keychain belongs to the same Aqua user and HOME/CFFIXED_USER_HOME that launch-ready.swift uses.
+keychain_command() {
+  local out="$1" side="$2" action="$3"
+  shift 3
+  GITHUB_WORKSPACE="$PWD" scripts/ci/frame-pacing/console-session.sh python3 -I "$out/cef.py" "$action" "$out/home-$side/h" "$@"
 }
 
 # probe_mode LABEL [SIDE]: the probe's last argument. The other side (other=) is plain: not cmux. keys=1 types into a measured launch (runN: keys) and opens no terminal;
