@@ -1601,8 +1601,14 @@ export type AcpmuxSnapshot = {
   /// starts on the same pick.
   cloudPicker?: true;
   /// Composer only, with `startsOnCloud`: permission mode for the Cloud start (cloudModePick.ts),
-  /// carried by the send (`CloudStart.mode`).
+  /// carried by the send (`CloudStart.mode`). With `cloudChat`: the mode the start this page shows
+  /// carried, while its card shows.
   cloudStartMode?: string;
+  /// Composer only: this page shows a Cloud chat that no longer starts from here: a Cloud start sent
+  /// from it (its card shows, before and after the page moves to the machine) or a chat on a Cloud
+  /// machine (the handshake named one). Until its agent reports modes, the Mode chip names the mode
+  /// the start carried (ComposerPickers `cloudAttached`), never the bare "Mode" placeholder.
+  cloudChat?: true;
   /// acpmux reconnects a failed Claude Code MCP server: `initialize` lists
   /// `_acpmux/mcp/reconnect` (older acpmux lacks it), so Session Info's Connectors offer Reconnect.
   reconnectsMcp?: boolean;

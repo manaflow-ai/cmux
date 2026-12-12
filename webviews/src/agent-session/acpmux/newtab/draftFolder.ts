@@ -42,9 +42,15 @@ export function withCloudStartPick(snapshot: AcpmuxSnapshot, pick: CloudStartPic
   } as AcpmuxSnapshot;
 }
 
-/// The agent and model a Cloud start sent, and what the chat under it named then (`over`: its own summary, before
-/// the start's pick covered it).
-export type CloudStartPick = { harness: string; model?: string; over?: { harness?: string; model?: string } };
+/// The agent, model and permission mode a Cloud start sent, and what the chat under it named then (`over`: its own
+/// summary, before the start's pick covered it).
+export type CloudStartPick = {
+  harness: string;
+  model?: string;
+  /// The permission mode the send carried (`CloudStart.mode`); none: the machine's start mode.
+  mode?: string;
+  over?: { harness?: string; model?: string };
+};
 
 /// retry-prompt-ok: a Cloud start's Retry sends the prompt again (a paid model request on a Cloud machine).
 /// The pick a Cloud start shows on the composer, so the chip names it and a Retry sends it again. While the start
