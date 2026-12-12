@@ -68,6 +68,7 @@ import { orderSections } from "./nativeSessionInfoModel";
 import { useAutoCloudLab, useSessionInfoHiddenSections } from "../../chatDisplay";
 import { useCloudV2Place } from "../../cloudV2Place";
 import { useLiveSummary } from "../../liveSummary";
+import { machineCardHasDetails } from "../../machineCardModel";
 import { useMachineCard, useMachineName } from "../../useMachineCard";
 import { refreshCloudMachines, useCloudMachines } from "../../cloudMachines";
 import { useMachineRefresh } from "../../environmentPickerModel";
@@ -366,17 +367,19 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
     () => cloudV2Machine(summary, t, machineNow.name ?? "", listedMachines),
     [summary, t, machineNow.name, listedMachines],
   );
+  const machineHookName = useMachineName(machineNow.kind, machineNow.name).name;
+  const machineTitle = v2Machine?.name || machineHookName;
   const cardComputer = useMemo(
     () =>
       machineNow.kind === "cloud" && machineNow.name
         ? {
             id: machineNow.name,
-            label: v2Machine?.name || machineNow.name,
+            label: machineTitle ?? machineNow.name,
             kind: "cloud",
             ...(v2Machine ? { cloudMachine: v2Machine, noReadings: true } : {}),
           }
         : undefined,
-    [machineNow.kind, machineNow.name, v2Machine],
+    [machineNow.kind, machineNow.name, machineTitle, v2Machine],
   );
   const machineCard = useMachineCard(cardComputer, cardComputer !== undefined);
   // The machine row's menu: the composer chip's (MachineChip.tsx), from the same `pane.tabState` state and actions.
@@ -388,8 +391,6 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
     useAutoCloudLab(),
     isCloudV2Chat(summary) ? { onBridge: true, moved: summary?.cloudV2?.moved } : undefined,
   );
-  const machineHookName = useMachineName(machineNow.kind, machineNow.name).name;
-  const machineTitle = v2Machine?.name || machineHookName;
   const sessionForMenu = summary?.sessionId;
   const machineMenu = useMemo(() => {
     // The row offers no move for now (environmentSectionModel.ts `SESSION_INFO_MACHINE_MOVES`).
@@ -444,7 +445,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
           ...(machineMenu ? { machineMenu } : {}),
           ...(machineTitle ? { machineTitle } : {}),
           ...(v2Machine?.id ? { machineHelp: v2Machine.id } : {}),
-          ...(machineCard.model
+          ...(machineCard.model && machineCardHasDetails(machineCard.model, Boolean(machineCard.wake))
             ? { machineCard: { model: machineCard.model, ...(machineCard.wake ? { wake: machineCard.wake } : {}) } }
             : {}),
           // The Cloud chat's environment and repositories are cmux Cloud's: none while it is off by release flag.

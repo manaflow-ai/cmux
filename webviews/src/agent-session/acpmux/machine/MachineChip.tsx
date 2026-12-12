@@ -41,7 +41,7 @@ import {
   machinePlaceModes,
   machinePlaceOpen,
 } from "../hybrid/machinePlace";
-import { MACHINE_KIND_LABELS } from "../session-info/environmentSectionModel";
+import { MACHINE_KIND_LABELS, machineKindTrailing } from "../session-info/environmentSectionModel";
 import { ChevronIcon } from "../ComposerPickers";
 import { EnvironmentIcon } from "../EnvironmentPicker";
 import type { OffloadKind, OffloadReasons } from "../environments";
@@ -307,8 +307,13 @@ export function MachineChipView({
   const showHead = !chooserOn || cardSaysMore;
   const choiceLabel = (mode: HybridPin) =>
     chooser === "thisMac" && mode === "local" ? t("place.thisMac") : t(MACHINE_PLACE_KEYS[mode]);
-  // The row's end word: a move's state, else the chat's place when it offers the choices, else the machine's kind.
-  const end = word ?? (choices && modes.length > 0 ? choiceLabel(choices.pin) : t(MACHINE_KIND_LABELS[where.kind]));
+  // The row's end word: a move's state, else the chat's place when it offers the choices, else the machine's kind
+  // (omitted when it would repeat the shown machine name, e.g. "Cloud  Cloud").
+  const end =
+    word ??
+    (choices && modes.length > 0
+      ? choiceLabel(choices.pin)
+      : machineKindTrailing(name, t(MACHINE_KIND_LABELS[where.kind])));
   return (
     <Menu
       onOpenChange={(open) => {
@@ -330,9 +335,11 @@ export function MachineChipView({
             {state === "ready" ? <EnvironmentIcon kind={where.kind} name={name} /> : <StateDot state={state} />}
           </span>
           <span className="acpmux-session-info-row__name">{name}</span>
-          <span className="acpmux-session-info-row__end" data-machine-kind={where.kind}>
-            {end}
-          </span>
+          {end && (
+            <span className="acpmux-session-info-row__end" data-machine-kind={where.kind}>
+              {end}
+            </span>
+          )}
           <ChevronIcon />
         </MenuButton>
       ) : (

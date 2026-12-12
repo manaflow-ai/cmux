@@ -946,6 +946,11 @@ button.acpmux-session-info-port:hover,
   white-space: normal;
   overflow-wrap: anywhere;
 }
+/* Session Info's Cloud machine card sits right under the machine row: align its specs/status flush with
+   the machine row's label on the left and trailing kind word on the right (no repeated machine name). */
+.acpmux-session-info-machine-card > .acpmux-machine-card {
+  padding: 0 var(--grid-gap) var(--ds-space-1) calc(var(--grid-gap) * 2 + var(--grid-icon-box));
+}
 .acpmux-session-info-link {
   padding: 0 2px;
   border: 0;

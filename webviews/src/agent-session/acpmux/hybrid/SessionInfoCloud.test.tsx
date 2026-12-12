@@ -6,6 +6,7 @@ import { JSDOM } from "jsdom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { translate } from "../i18n";
 import { EnvironmentSection } from "../session-info/EnvironmentSection";
+import { setCloudMachinesForTest, setCloudMachinesForTestAccount } from "../cloudMachines";
 import { MOVES } from "../place/fixtures";
 import { isRawMachineId, machineDisplayName } from "../machineCardText";
 import { machineMenuEntries } from "../machine/sessionMachineMoves";
@@ -110,7 +111,7 @@ test("the segmented look offers Local, AutoCloud and Cloud in that order, the pi
 
 test("the stacked look keeps the kind word on the row and puts the choices on a line under it", () => {
   const doc = machineRow("local", "stacked");
-  expect(doc.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(translate("place.local"));
+  expect(doc.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(translate("place.thisMac"));
   expect(doc.querySelector(".acpmux-machine-place-line [role='radiogroup']")).not.toBeNull();
 });
 
@@ -353,4 +354,167 @@ test("the shipped machine row is no dropdown: the machine's name and This Mac or
   expect(onCloud.querySelector('[data-menu="Machine"]')).toBeNull();
   expect(onCloud.querySelector("[data-machine] .acpmux-session-info-row__name")?.textContent).toBe("swift-otter");
   expect(onCloud.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(translate("composer.cloud"));
+});
+
+// https://github.com/manaflow-ai/cmux/issues/77326: the Cloud machine card under the machine row never repeats the
+// machine name, omits empty cards with no specs/status, and omits redundant trailing kind words across Cloud, SSH
+// and Local states.
+test("Cloud machine card shows specs and state without duplicating the machine name", () => {
+  setCloudMachinesForTestAccount(true);
+  setCloudMachinesForTest([
+    {
+      id: "m_31",
+      name: "machine-31",
+      stage: "ready",
+      size: { cpu: 2, memoryMb: 4096, diskMb: 20480 },
+    },
+  ]);
+  try {
+    const doc = new JSDOM(
+      renderToStaticMarkup(
+        <EnvironmentSection
+          summary={{
+            sessionId: "s",
+            harness: "cloud-v2",
+            hostKind: "cloud",
+            host: "Cloud",
+            cwd: "/root/atlas",
+            cloudV2: {
+              machineId: "m_31",
+              status: "ready",
+              size: { id: "sm", vcpu: 2, memGiB: 4, diskGiB: 20 },
+            },
+          }}
+          machineName="Studio Mac"
+        />,
+      ),
+    ).window.document;
+    expect(doc.querySelector("[data-machine] .acpmux-session-info-row__name")?.textContent).toBe("machine-31");
+    expect(doc.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(translate("composer.cloud"));
+    const card = doc.querySelector('[data-testid="session-info-machine-card"]');
+    expect(card).not.toBeNull();
+    expect(card?.querySelector(".acpmux-machine-card-name")).toBeNull();
+    expect(card?.querySelector(".acpmux-machine-card-specs")?.textContent).toBe(
+      [
+        translate("machineCard.specCpu", { n: "2" }),
+        translate("machineCard.specMemory", { n: "4" }),
+        translate("machineCard.specDisk", { n: "20" }),
+      ].join(" · "),
+    );
+    expect(card?.querySelector(".acpmux-machine-card-status")?.textContent).toBe(translate("machineCard.awake"));
+    expect(card?.textContent).not.toContain("machine-31");
+    const fullText = doc.querySelector('[data-section="environment"]')?.textContent ?? "";
+    expect(fullText.split("machine-31").length - 1).toBe(1);
+  } finally {
+    setCloudMachinesForTest([]);
+    setCloudMachinesForTestAccount(false);
+  }
+});
+
+test("asleep Cloud machine without specs shows status and Wake without repeating the machine name", () => {
+  setCloudMachinesForTestAccount(true);
+  setCloudMachinesForTest([{ id: "m_2", name: "swift-otter", stage: "paused" }]);
+  try {
+    const doc = new JSDOM(
+      renderToStaticMarkup(
+        <EnvironmentSection
+          summary={{ sessionId: "s", hostKind: "cloud", host: "swift-otter", cwd: "/root/atlas" }}
+          machineName="Studio Mac"
+        />,
+      ),
+    ).window.document;
+    expect(doc.querySelector("[data-machine] .acpmux-session-info-row__name")?.textContent).toBe("swift-otter");
+    const card = doc.querySelector('[data-testid="session-info-machine-card"]');
+    expect(card).not.toBeNull();
+    expect(card?.querySelector(".acpmux-machine-card-name")).toBeNull();
+    expect(card?.querySelector(".acpmux-machine-card-specs")).toBeNull();
+    expect(card?.querySelector(".acpmux-machine-card-status")?.textContent).toBe(translate("machineCard.asleep"));
+    expect(card?.querySelector('[data-action="machine-wake"]')?.textContent).toBe(translate("machineCard.wake"));
+    expect(card?.textContent).not.toContain("swift-otter");
+  } finally {
+    setCloudMachinesForTest([]);
+    setCloudMachinesForTestAccount(false);
+  }
+});
+
+test("deduplicated machine rows across Cloud (unknown record and raw id), SSH and Local", () => {
+  setCloudMachinesForTest([]);
+  setCloudMachinesForTestAccount(false);
+  // Cloud with no account record yet: no redundant empty machine card below the row.
+  const cloudNoRecord = new JSDOM(
+    renderToStaticMarkup(
+      <EnvironmentSection
+        summary={{ sessionId: "s", hostKind: "cloud", host: "swift-otter", cwd: "/root/atlas" }}
+        machineName="Studio Mac"
+      />,
+    ),
+  ).window.document;
+  expect(cloudNoRecord.querySelector("[data-machine] .acpmux-session-info-row__name")?.textContent).toBe("swift-otter");
+  expect(cloudNoRecord.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(
+    translate("composer.cloud"),
+  );
+  expect(cloudNoRecord.querySelector('[data-testid="session-info-machine-card"]')).toBeNull();
+
+  // Cloud raw id falling back to "Cloud": never renders "Cloud" twice on the row, and omits empty card.
+  const cloudRaw = new JSDOM(
+    renderToStaticMarkup(
+      <EnvironmentSection
+        summary={{ sessionId: "s", hostKind: "cloud", host: "chat-9e1847ba4db343bc", cwd: "/root/atlas" }}
+        machineName="Studio Mac"
+      />,
+    ),
+  ).window.document;
+  expect(cloudRaw.querySelector("[data-machine] .acpmux-session-info-row__name")?.textContent).toBe(
+    translate("place.cloud"),
+  );
+  expect(cloudRaw.querySelector("[data-machine] [data-machine-kind]")).toBeNull();
+  expect(cloudRaw.querySelector('[data-testid="session-info-machine-card"]')).toBeNull();
+
+  // SSH: machine name + SSH, no machine card; if host literally equals "SSH", omit duplicate kind word.
+  const ssh = new JSDOM(
+    renderToStaticMarkup(
+      <EnvironmentSection
+        summary={{ sessionId: "s", peer: "build-box", cwd: "/srv/atlas" }}
+        peerKinds={{ "build-box": "ssh" }}
+        machineName="Studio Mac"
+      />,
+    ),
+  ).window.document;
+  expect(ssh.querySelector("[data-machine] .acpmux-session-info-row__name")?.textContent).toBe("build-box");
+  expect(ssh.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(translate("composer.envSSH"));
+  expect(ssh.querySelector('[data-testid="session-info-machine-card"]')).toBeNull();
+
+  const sshDup = new JSDOM(
+    renderToStaticMarkup(
+      <EnvironmentSection
+        summary={{ sessionId: "s", peer: translate("composer.envSSH"), cwd: "/srv/atlas" }}
+        peerKinds={{ [translate("composer.envSSH")]: "ssh" }}
+        machineName="Studio Mac"
+      />,
+    ),
+  ).window.document;
+  expect(sshDup.querySelector("[data-machine] [data-machine-kind]")).toBeNull();
+
+  // Local: machine name + This Mac, no machine card; if machineName equals "This Mac", omit duplicate kind word.
+  const local = new JSDOM(
+    renderToStaticMarkup(
+      <EnvironmentSection
+        summary={{ sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" }}
+        machineName="Studio Mac"
+      />,
+    ),
+  ).window.document;
+  expect(local.querySelector("[data-machine] .acpmux-session-info-row__name")?.textContent).toBe("Studio Mac");
+  expect(local.querySelector("[data-machine] [data-machine-kind]")?.textContent).toBe(translate("place.thisMac"));
+  expect(local.querySelector('[data-testid="session-info-machine-card"]')).toBeNull();
+
+  const localDup = new JSDOM(
+    renderToStaticMarkup(
+      <EnvironmentSection
+        summary={{ sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" }}
+        machineName={translate("place.thisMac")}
+      />,
+    ),
+  ).window.document;
+  expect(localDup.querySelector("[data-machine] [data-machine-kind]")).toBeNull();
 });

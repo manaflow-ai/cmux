@@ -30,6 +30,13 @@ export const SESSION_INFO_MACHINE_WORDS: Readonly<Record<"local" | "ssh" | "clou
   cloud: "composer.cloud",
 };
 
+/// The trailing kind word beside the machine's name (This Mac, SSH or Cloud), omitted when the shown name is already
+/// that same word (e.g. a Cloud machine whose raw id falls back to "Cloud"), so the row never reads "Cloud  Cloud".
+export function machineKindTrailing(shownName: string | undefined, kindWord: string): string | undefined {
+  if (!shownName) return kindWord;
+  return shownName.trim().toLowerCase() === kindWord.trim().toLowerCase() ? undefined : kindWord;
+}
+
 /// Whether Session Info's machine row offers moving the chat (the composer chip's menu, Local, AutoCloud and Cloud).
 /// Off for now (https://github.com/manaflow-ai/cmux/issues/76198): the row says where the chat runs and is no
 /// dropdown. A move already under way still shows its line, Cancel and Retry under the row.

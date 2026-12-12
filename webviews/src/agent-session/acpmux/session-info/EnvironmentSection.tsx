@@ -32,9 +32,12 @@ import {
   REMOTE_CONTROL_ICON,
   SESSION_INFO_MACHINE_MOVES,
   SESSION_INFO_MACHINE_WORDS,
+  machineKindTrailing,
 } from "./environmentSectionModel";
 import { SCREEN_SHARING_LABELS, screenSharingKind, useScreenSharing } from "./screenSharing";
 import { WithFacts } from "../chips/FactsHoverCard";
+import { MachineCard } from "../MachineCard";
+import { machineCardHasDetails } from "../machineCardModel";
 import { useMachineCard, useMachineName } from "../useMachineCard";
 import { refreshCloudMachines, useCloudMachines } from "../cloudMachines";
 import { useMachineRefresh } from "../environmentPickerModel";
@@ -190,10 +193,7 @@ export function EnvironmentSection({
     () => cloudV2Machine(summary, t, machine.name ?? "", listed),
     [summary, t, machine.name, listed],
   );
-  const screenSharing = useScreenSharing(
-    summary?.sessionId,
-    v2Chat ? undefined : screenSharingKind(machine),
-  );
+  const screenSharing = useScreenSharing(summary?.sessionId, v2Chat ? undefined : screenSharingKind(machine));
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -232,7 +232,13 @@ export function EnvironmentSection({
         : undefined,
     [machine.kind, machine.name, shownName, v2Machine],
   );
-  const { card: machineCardView } = useMachineCard(cloudComputer, cloudComputer !== undefined);
+  const { card: machineCardView, model: machineCardModel } = useMachineCard(cloudComputer, cloudComputer !== undefined);
+  const showMachineCardBody = machineCardHasDetails(machineCardModel, false);
+  const showMachineCard =
+    machineCardView !== undefined &&
+    machineCardModel !== undefined &&
+    (showMachineCardBody || machineCardView.actions.length > 0);
+  const trailingKind = machineKindTrailing(shownName, t(SESSION_INFO_MACHINE_WORDS[machine.kind]));
   // The cloud rows that stand in Remote Control's place: Keep Running, or Runs On while the machine row offers no
   // choices. The machine row's choices alone leave Remote Control where it is until its slider replaces it.
   const cloudRows = cloud && (cloud.setLit || (machineMoves && !cloud.modes?.length)) ? cloud : undefined;
@@ -333,9 +339,11 @@ export function EnvironmentSection({
             {placeInline ? (
               <MachinePlace control={machinePlace} look={machinePlaceLook} />
             ) : (
-              <span className="acpmux-session-info-row__end" data-machine-kind={machine.kind}>
-                {t(SESSION_INFO_MACHINE_WORDS[machine.kind])}
-              </span>
+              trailingKind && (
+                <span className="acpmux-session-info-row__end" data-machine-kind={machine.kind}>
+                  {trailingKind}
+                </span>
+              )
             )}
           </>
         )}
@@ -368,9 +376,10 @@ export function EnvironmentSection({
       {/* Leo, 2026-12-04: "why do we show all this in progress stuff? we dont need them we just need it to work fast... let's have only the context menu selection thing and put it in session info only". The menu row's end word is
           the move's status (Copying, Failed) and its menu has Cancel and Retry: no step line under it. */}
       {cloud && <MachinePlaceStatus control={cloud} moveLine={!rowMenuSession} gateLine={machineMoves} />}
-      {machineCardView && (
+      {showMachineCard && (
         <li className="acpmux-session-info-machine-card" data-testid="session-info-machine-card">
-          {machineCardView.header}
+          {/* The machine row above already names the machine (https://github.com/manaflow-ai/cmux/issues/77326). */}
+          {showMachineCardBody && <MachineCard model={machineCardModel} showName={false} />}
           {machineCardView.actions.map((action) => (
             <Button
               key={action.id}

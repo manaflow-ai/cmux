@@ -15,7 +15,11 @@ import { homePath } from "../../sessionList";
 import { chatProject } from "../chatFolders";
 import { machineHue } from "../../machineColor";
 import type { ProjectRowLook } from "../EnvironmentSection";
-import { SESSION_INFO_MACHINE_MOVES, SESSION_INFO_MACHINE_WORDS } from "../environmentSectionModel";
+import {
+  SESSION_INFO_MACHINE_MOVES,
+  SESSION_INFO_MACHINE_WORDS,
+  machineKindTrailing,
+} from "../environmentSectionModel";
 import { chatMachine, type ChatPlace } from "../../chatMachine";
 import type { AttachedCloudRepo, PendingCloudRepo } from "../cloudRepositoryPickerModel";
 import type { NativeInfoRect } from "./model";
@@ -131,18 +135,27 @@ function machineAreaRows(
   if (card) {
     const { model } = card;
     const specs = machineSpecsText(model.specs, t);
-    rows.push({
-      id: "machine-card",
-      symbol: "cpu",
-      title: specs ?? model.name,
-      indent: 1,
-      ...(model.status ? { trailing: machineStatusWord(model.status, t) } : {}),
-      ...(model.status === "awake"
+    const statusWord = model.status ? machineStatusWord(model.status, t) : undefined;
+    const tone =
+      model.status === "awake"
         ? { tone: "done" as const }
         : model.status === "failed"
           ? { tone: "failed" as const }
-          : {}),
-    });
+          : {};
+    // The machine row above already names the machine (https://github.com/manaflow-ai/cmux/issues/77326):
+    // show specs and/or status here, never repeat `model.name`, and omit the row when there is neither.
+    const cardTitle = specs ?? statusWord;
+    if (cardTitle) {
+      rows.push({
+        id: "machine-card",
+        symbol: "cpu",
+        title: cardTitle,
+        indent: 1,
+        ...(model.status === "starting" ? { working: true } : {}),
+        ...(specs && statusWord ? { trailing: statusWord } : {}),
+        ...tone,
+      });
+    }
     const usage = model.usage;
     if (usage.kind === "readings") {
       if (usage.load)
@@ -227,17 +240,19 @@ export function environmentSection(
         }
       : undefined;
   // The composer chip's menu on the row, when the page built it; else the place choices alone.
-  const machineMenu = moves && input.machineMenu?.length
-    ? {
-        menu: input.machineMenu.map((entry) => ({
-          label: entry.label,
-          action: actions.add(`environment.machine:${entry.id}`, entry.run),
-          ...(entry.disabled ? { disabled: true } : {}),
-        })),
-        menuLabel: t("place.label"),
-      }
-    : undefined;
+  const machineMenu =
+    moves && input.machineMenu?.length
+      ? {
+          menu: input.machineMenu.map((entry) => ({
+            label: entry.label,
+            action: actions.add(`environment.machine:${entry.id}`, entry.run),
+            ...(entry.disabled ? { disabled: true } : {}),
+          })),
+          menuLabel: t("place.label"),
+        }
+      : undefined;
   const title = input.machineTitle ?? machine.name;
+  const trailingKind = machineKindTrailing(title, t(SESSION_INFO_MACHINE_WORDS[machine.kind]));
   rows.push({
     id: "machine",
     symbol: MACHINE_SYMBOLS[machine.kind],
@@ -248,7 +263,7 @@ export function environmentSection(
         ? { help: machine.name }
         : {}),
     // Where it runs, plainly: This Mac, SSH or Cloud (https://github.com/manaflow-ai/cmux/issues/76198).
-    trailing: t(SESSION_INFO_MACHINE_WORDS[machine.kind]),
+    ...(trailingKind ? { trailing: trailingKind } : {}),
     ...machinePlace,
     ...machineMenu,
     ...(machine.kind !== "local" && machine.name ? { symbolColor: machineHue(machine.name) } : {}),

@@ -20,30 +20,43 @@ import "./machineCard.css";
 
 /// The card itself, from its model. No control of its own: its rows are the picker's (keyboard and
 /// pointer as every other row), so it is a labelled group of text and meters.
-export function MachineCard({ model }: { model: MachineCardModel }) {
+/// `showName` defaults to true (composer popovers); Session Info passes false because its own
+/// machine header row right above the card already names the machine.
+export function MachineCard({ model, showName = true }: { model: MachineCardModel; showName?: boolean }) {
   const t = useT();
   const specs = machineSpecsText(model.specs, t);
   const { usage } = model;
+  const showTitle = showName || specs !== undefined;
+  const showHead = showTitle || model.status !== undefined;
   return (
-    <section className="acpmux-machine-card" aria-label={t("machineCard.label")} data-status={model.status}>
-      <div className="acpmux-machine-card-head">
-        <div className="acpmux-machine-card-title">
-          <span className="acpmux-machine-card-name">{model.name}</span>
-          {specs && <span className="acpmux-machine-card-specs">{specs}</span>}
-        </div>
-        {model.status && (
-          <span className="acpmux-machine-card-status" data-status={model.status}>
-            <span className="acpmux-machine-card-mark" aria-hidden="true">
-              {model.status === "starting" ? (
-                <WaitSpinner size={12} loading className="acpmux-machine-card-spinner" />
-              ) : (
-                <span className="acpmux-machine-card-dot" />
-              )}
+    <section
+      className="acpmux-machine-card"
+      aria-label={t("machineCard.label")}
+      data-status={model.status}
+      data-headless={showName ? undefined : ""}
+    >
+      {showHead && (
+        <div className="acpmux-machine-card-head">
+          {showTitle && (
+            <div className="acpmux-machine-card-title">
+              {showName && <span className="acpmux-machine-card-name">{model.name}</span>}
+              {specs && <span className="acpmux-machine-card-specs">{specs}</span>}
+            </div>
+          )}
+          {model.status && (
+            <span className="acpmux-machine-card-status" data-status={model.status}>
+              <span className="acpmux-machine-card-mark" aria-hidden="true">
+                {model.status === "starting" ? (
+                  <WaitSpinner size={12} loading className="acpmux-machine-card-spinner" />
+                ) : (
+                  <span className="acpmux-machine-card-dot" />
+                )}
+              </span>
+              {machineStatusWord(model.status, t)}
             </span>
-            {machineStatusWord(model.status, t)}
-          </span>
-        )}
-      </div>
+          )}
+        </div>
+      )}
       {usage.kind === "readings" && (
         <ul className="acpmux-plan-usage-rows acpmux-machine-card-usage">
           {usage.load && (

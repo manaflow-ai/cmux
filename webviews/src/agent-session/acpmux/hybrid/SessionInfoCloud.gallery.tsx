@@ -7,6 +7,7 @@
 // The sidebar's rows are native (CmuxNextSidebar), so the mark here is a sketch of them for
 // choosing a look; the Swift row follows the pick.
 import { useLayoutEffect, useState } from "react";
+import { setCloudMachinesForTest, setCloudMachinesForTestAccount } from "../cloudMachines";
 import { setHeaderState } from "../header/headerState";
 import { componentEntry } from "../../../gallery/format";
 import { EnvironmentSection } from "../session-info/EnvironmentSection";
@@ -35,6 +36,8 @@ type Props =
       move?: keyof typeof MOVES;
       /// A Cloud chat whose machine's name is a raw id: the row shows "Cloud", the id only in the tooltip.
       cloudRaw?: boolean;
+      /// A Cloud v2 chat with a listed machine record (name, specs, Awake) for the deduplicated card.
+      cloudV2?: boolean;
       /// The machine row menu's chooser look.
       chooser?: MachineChooserLook;
       /// The shipped row: no move offered (environmentSectionModel.ts `SESSION_INFO_MACHINE_MOVES`).
@@ -58,6 +61,7 @@ function Info({
   blocked,
   move,
   cloudRaw,
+  cloudV2,
   fixed,
   chooser,
 }: Extract<Props, { stage: "info" }>) {
@@ -67,9 +71,23 @@ function Info({
     setHeaderState({
       place: move ? { mode: "local", at: "local", move: { ...MOVES[move], session: "hybrid-gallery" } } : undefined,
       // The move the app offers this chat now (`pane.tabState`'s `moves`), as it does in the app.
-      moves: [cloudRaw ? "cloudBringBack" : "cloudMove"],
+      moves: [cloudRaw || cloudV2 ? "cloudBringBack" : "cloudMove"],
     });
-  }, [move, cloudRaw]);
+    if (cloudV2) {
+      setCloudMachinesForTestAccount(true);
+      setCloudMachinesForTest([
+        {
+          id: "m_31",
+          name: "machine-31",
+          stage: "ready",
+          size: { cpu: 2, memoryMb: 4096, diskMb: 20480 },
+        },
+      ]);
+    } else {
+      setCloudMachinesForTest([]);
+    }
+    return () => setCloudMachinesForTest([]);
+  }, [move, cloudRaw, cloudV2]);
   return (
     <div className="acpmux-shell" style={{ height: "100%" }}>
       <SessionInfoPanel width={300} placement="overlay">
@@ -77,9 +95,21 @@ function Info({
           machineMoves={!fixed}
           summary={{
             sessionId: "hybrid-gallery",
-            ...(cloudRaw
-              ? { hostKind: "cloud" as const, host: "chat-9e1847ba4db343bc", cwd: "/root/atlas" }
-              : { hostKind: "local" as const, cwd: "/Users/demo/Projects/atlas" }),
+            ...(cloudV2
+              ? {
+                  harness: "cloud-v2",
+                  hostKind: "cloud" as const,
+                  host: "Cloud",
+                  cwd: "/root/atlas",
+                  cloudV2: {
+                    machineId: "m_31",
+                    status: "ready" as const,
+                    size: { id: "sm", vcpu: 2, memGiB: 4, diskGiB: 20 },
+                  },
+                }
+              : cloudRaw
+                ? { hostKind: "cloud" as const, host: "chat-9e1847ba4db343bc", cwd: "/root/atlas" }
+                : { hostKind: "local" as const, cwd: "/Users/demo/Projects/atlas" }),
             branch: "feat/live-view",
           }}
           machineName="Studio Mac"
@@ -162,10 +192,18 @@ export default componentEntry<Props>({
     // https://github.com/manaflow-ai/cmux/issues/76198: moving a chat between this Mac and Cloud is off for now.
     "machine-fixed-local": {
       note: "Shipped: the row names this Mac and says This Mac at its end. No dropdown, no Runs On; Remote Control keeps its row.",
-      props: { stage: "info", look: "where", state: "off", machinePlace: "menu", pin: "local", noKeep: true, fixed: true },
+      props: {
+        stage: "info",
+        look: "where",
+        state: "off",
+        machinePlace: "menu",
+        pin: "local",
+        noKeep: true,
+        fixed: true,
+      },
     },
     "machine-fixed-cloud": {
-      note: "Shipped on a Cloud chat: the machine's name, Cloud at the row's end, its card (size, state) under it. No dropdown.",
+      note: "Shipped on a Cloud chat: the machine's name once on the row with Cloud at its end, specs and Awake directly under it without repeating the name.",
       props: {
         stage: "info",
         look: "where",
@@ -173,7 +211,7 @@ export default componentEntry<Props>({
         machinePlace: "menu",
         pin: "cloud",
         noKeep: true,
-        cloudRaw: true,
+        cloudV2: true,
         fixed: true,
       },
     },
