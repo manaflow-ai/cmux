@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Every background helper a nightly job starts is joined or stopped before the job's next stray-process fence.
+
+`background_build.py start` runs a helper in its own process group beside the steps after it. The fences
+(`refuse_stray_processes.py`, before the Sparkle, notary and publication keys) refuse any process of the job that
+outlived its step, by design. A helper that a later step joins only after a fence fails the job whenever it is
+still running when the fence looks: run 49012428062 (2026-12-12) refused the Sparkle key because the advisory
+size budget, started beside the launch smoke, was still downloading the previous DMG (5 processes:
+background_build.py _supervise, verify-final-dmg-bundle-size-budget.sh, github-release-download.sh, curl).
+
+This reads each job's steps in order, with the step scripts they call (one-job.sh by its case arm), and checks
+that no helper is started and left unjoined when a fence runs. A join (even a bounded one) or a stop counts:
+both leave nothing running past the step.
+"""
+
+from __future__ import annotations
+
+import re
+import unittest
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = ROOT / ".github/workflows/nightly.yml"
+STEPS_DIR = ROOT / "scripts/ci/nightly-steps"
+
+FENCE = "refuse_stray_processes.py"
+# `python3 ".../background_build.py" start --state DIR NAME -- ...`, `"$background_build" join --state DIR NAME`,
+# `... stop --state DIR [NAME]`. The name stays on the subcommand's line.
+HELPER = re.compile(r"background_build\S*[ \t]+(start|join|stop)[ \t]+--state[ \t]+\S+(?:[ \t]+(\"?\$?\{?[A-Za-z_][\w-]*\}?\"?))?")
+STEP_SCRIPT = re.compile(
+    r"(?:scripts/ci/|\$PUBLISH_TOOLING/ci/|\$\{PUBLISH_TOOLING\}/ci/|\$s\b)"
+    r"(?:nightly-steps/)?([\w.-]+\.sh)\"?(?:[ \t]+\"?([A-Za-z][\w-]*)\"?)?"
+)
+FOR_LOOP = re.compile(r"for[ \t]+(\w+)[ \t]+in[ \t]+([^;\n]+);")
+
+
+def case_arm(text: str, arm: str) -> str | None:
+    match = re.search(rf"^[ \t]*{re.escape(arm)}\)[ \t]*$(.*?)^[ \t]*;;", text, re.M | re.S)
+    return match.group(1) if match else None
+
+
+def step_text(run: str) -> str:
+    """The step's run block, then the body of each nightly-steps script it calls (only the arm it names)."""
+    parts = [run]
+    for script, arm in STEP_SCRIPT.findall(run):
+        path = STEPS_DIR / script
+        if not path.is_file():
+            continue
+        text = path.read_text()
+        parts.append(case_arm(text, arm) or text if arm else text)
+    return "\n".join(parts)
+
+
+def helper_calls(text: str) -> list[tuple[str, set[str] | None]]:
+    """(verb, names) in order; names None for a stop of every helper."""
+    loops = {var: set(words.split()) for var, words in FOR_LOOP.findall(text)}
+    calls = []
+    for verb, raw in HELPER.findall(text):
+        name = raw.strip('"')
+        if not name or name in ("--", "\\"):
+            calls.append((verb, None if verb == "stop" else set()))
+        elif name.startswith("$"):
+            var = name.strip("${}")
+            calls.append((verb, loops.get(var, set())))
+        else:
+            calls.append((verb, {name}))
+    return calls
+
+
+def unjoined_at_fences(job: dict) -> list[tuple[int, str, set[str]]]:
+    live: set[str] = set()
+    found = []
+    for index, step in enumerate(job.get("steps") or []):
+        run = step.get("run") or ""
+        if FENCE in run:
+            if live:
+                found.append((index, step.get("name", f"step {index}"), set(live)))
+            continue
+        for verb, names in helper_calls(step_text(run)):
+            if verb == "start":
+                live |= names or set()
+            elif names is None:
+                live.clear()
+            else:
+                live -= names
+    return found
+
+
+class HelpersJoinedBeforeStrayFenceTests(unittest.TestCase):
+    def test_no_helper_runs_into_a_stray_process_fence(self):
+        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        fenced = [name for name, job in jobs.items() if FENCE in str(job.get("steps"))]
+        self.assertIn("nightly-next-one", fenced)
+        for name in fenced:
+            with self.subTest(job=name):
+                self.assertEqual(unjoined_at_fences(jobs[name]), [],
+                                 "a background_build.py helper is still running at a stray-process fence; "
+                                 "join or stop it in a step before the fence")
+
+    def test_the_size_budget_is_joined_before_the_sparkle_fence(self):
+        steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["nightly-next-one"]["steps"]
+        names = [s.get("name") for s in steps]
+        start = names.index("Start the bundle size budget")
+        fence = names.index("Refuse stray processes before the Sparkle key")
+        joins = [i for i, s in enumerate(steps)
+                 if start < i < fence and ("size-budget" in (s.get("run") or "")) and "join" in (s.get("run") or "")]
+        self.assertTrue(joins, "the size budget must be joined before the Sparkle fence (run 49012428062)")
+
+    def test_the_lint_sees_a_helper_left_running(self):
+        job = {"steps": [
+            {"name": "start", "run": 'python3 "$X/background_build.py" start --state "$S" slow -- bash slow.sh'},
+            {"name": "fence", "run": f'python3 "$X/{FENCE}"'},
+            {"name": "late join", "run": 'python3 "$X/background_build.py" join --state "$S" slow'},
+        ]}
+        self.assertEqual(unjoined_at_fences(job), [(1, "fence", {"slow"})])
+        job["steps"].insert(1, {"name": "join", "run": 'python3 "$X/background_build.py" join --state "$S" slow --timeout 9 \\\n'
+                                                      '  || python3 "$X/background_build.py" stop --state "$S" slow'})
+        self.assertEqual(unjoined_at_fences(job), [])
+        # A stop of every helper clears them all; a looped join clears the loop's names.
+        self.assertEqual(helper_calls('background_build.py stop --state "$S"\nfi'), [("stop", None)])
+        self.assertEqual(helper_calls('for name in a b; do\n  background_build.py join --state "$S" "$name"\ndone'),
+                         [("join", {"a", "b"})])
+
+
+if __name__ == "__main__":
+    unittest.main()
