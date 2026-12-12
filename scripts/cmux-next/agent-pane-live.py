@@ -31,6 +31,7 @@ _parser.add_argument("stage", nargs="?", default="run")
 _parser.add_argument("--job", required=True)
 _parser.add_argument("--tag", required=True)
 _parser.add_argument("--quick", type=int, default=3, help="run stage: switches right after the one before, no pool wait")
+_parser.add_argument("--showcase", action="store_true", help="launch the deterministic mock daemon for load and scroll probes")
 _opts = _parser.parse_args()
 STAGE = _opts.stage
 JOB = _opts.job
@@ -165,6 +166,8 @@ env = dict(os.environ)
 env.update({"CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_NEXT_TEST_WINDOW_SCREEN": "last",
             "CMUX_NEXT_CONFIG_FILE": config, "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1200,800",
             "ACPMUX_HOME": HOME_ACP, "ACPMUX_SOCKET": ACP_SOCKET})
+if _opts.showcase:
+    env["CMUX_NEXT_SHOWCASE"] = "1"
 if os.environ.get("CMUX_LIVE_TYPE_KEYS") == "1":
     # Real typed keys (an --needs input job owns the GUI session): under CMUX_NEXT_NO_ACTIVATE the
     # app's keyboard guard counts posted CGEvents as synthetic, not user input, and hands the
@@ -705,6 +708,87 @@ print("typed", text.count, "front:", NSWorkspace.shared.frontmostApplication?.pr
         say("probe state", json.dumps(state())[:600])
         say("probe status", json.dumps({k: v for k, v in acp("_acpmux/status").get("result", {}).items() if k in ("sessions", "liveAgents", "pool", "defaultHarness", "peers")}))
         raise SystemExit(0)
+    if STAGE == "scroll-anchor":
+        # Native CEF proof for chats-flat-at-any-length. The page's nativePosts debug seam is
+        # deliberately read around each transition, so an acknowledgement is evidence of the
+        # real chat.scrollAnchor bridge, not merely the page's in-memory scroll position.
+        def long_pane(action, **params):
+            params = {k: v for k, v in params.items() if v is not None}
+            result = rpc("debug.agent_pane", dict(params, action=action), timeout=180)
+            if isinstance(result, dict) and isinstance(result.get("result"), str):
+                try:
+                    result = dict(result, result=json.loads(result["result"]))
+                except ValueError:
+                    pass
+            return result
+
+        engine = pane("engine", pane=PANE)
+        say("SCROLL engine", json.dumps(engine))
+        seeded = long_pane("load_seed", pane=PANE, turns=20_000)
+        say("SCROLL load_seed", json.dumps(seeded)[:1200])
+        sid = (state() or {}).get("sessionId")
+        if not sid:
+            raise SystemExit("scroll-anchor: seeded chat has no session id")
+        pane("native_posts", pane=PANE)
+        fling = pane("fling", pane=PANE, seconds=1, wait=True, distance_px=1200)
+        time.sleep(0.5)
+        anchor_posts = pane("native_posts", pane=PANE)
+        scrolled = state() or {}
+        say("SCROLL fling", json.dumps(fling)[:1000])
+        say("SCROLL anchor posts", json.dumps(anchor_posts))
+        say("SCROLL scrolled state", json.dumps({k: scrolled.get(k) for k in ("sessionId", "scrollTop", "scrollHeight", "rows")}))
+        restored_before = pane("native_posts", pane=PANE)
+        pane("new_chat", pane=PANE, harness="codex")
+        restored_select = pane("select_session", pane=PANE, session=sid)
+        restored = wait(lambda: (lambda value: value if value and value.get("sessionId") == sid and
+                                  isinstance(value.get("scrollTop"), (int, float)) else None)(state()), 45, 0.25)
+        say("SCROLL select", json.dumps(restored_select)[:800])
+        say("SCROLL restored state", json.dumps({k: restored.get(k) if restored else None for k in ("sessionId", "scrollTop", "scrollHeight", "rows")}))
+        restored_posts = pane("native_posts", pane=PANE)
+
+        listed = rpc("renderers.list", {"interval_ms": 0}, timeout=30)
+        pages = [p for p in (listed.get("pages") or []) if isinstance(p, dict) and
+                 str(p.get("url", "")).startswith("cmux-page://") and not p.get("hidden")]
+        page = max(pages, key=lambda value: int(value.get("browser") or 0)) if pages else None
+        profile = rpc("renderers.profile", {"browser": page.get("browser"), "seconds": 1}, timeout=50) if page else {"error": "no shown cmux page"}
+        say("SCROLL renderers.list", json.dumps(listed)[:1800])
+        say("SCROLL renderers.profile", json.dumps(profile)[:1800])
+
+        hidden_reply = rpc("action.run", {"action": "showHideAllWindows", "args": {"hidden": True},
+                                          "focus": False, "origin": "script"}, timeout=30)
+        hidden_seconds = float(os.environ.get("CMUX_SCROLL_ANCHOR_HIDDEN_SECONDS", "18"))
+        say("SCROLL hide", json.dumps(hidden_reply), "seconds", hidden_seconds)
+        time.sleep(hidden_seconds)
+        shown_reply = rpc("action.run", {"action": "showHideAllWindows", "args": {"hidden": False},
+                                         "focus": False, "origin": "script"}, timeout=30)
+        visible = wait(lambda: state() if state() and (state() or {}).get("sessionId") == sid else None, 45, 0.5)
+        hidden_posts = pane("native_posts", pane=PANE)
+        log_text = ""
+        if os.path.exists(app_log.name):
+            with open(app_log.name, errors="replace") as stream:
+                log_text = stream.read()
+        rebuild_lines = [line for line in log_text.splitlines() if "cmux.hiddenRebuild" in line]
+        say("SCROLL show", json.dumps(shown_reply), "visible", json.dumps({k: visible.get(k) if visible else None for k in ("sessionId", "scrollTop", "scrollHeight")}))
+        say("SCROLL hidden posts", json.dumps(hidden_posts), "rebuild lines", json.dumps(rebuild_lines[-8:]))
+        report["scroll_anchor"] = {
+            "engine": engine,
+            "seed": seeded,
+            "fling": fling,
+            "scrolled": {k: scrolled.get(k) for k in ("sessionId", "scrollTop", "scrollHeight", "rows")},
+            "anchor_posts": anchor_posts,
+            "anchor_acknowledged": (anchor_posts or {}).get("chat.scrollAnchor", 0) > 0,
+            "restored_select": restored_select,
+            "restored": {k: restored.get(k) if restored else None for k in ("sessionId", "scrollTop", "scrollHeight", "rows")},
+            "restored_posts": restored_posts,
+            "renderers": listed,
+            "profile": profile,
+            "hidden_seconds": hidden_seconds,
+            "hidden_posts": hidden_posts,
+            "hidden_rebuild_lines": rebuild_lines[-8:],
+            "hidden_rebuild_observed": bool(rebuild_lines) or (hidden_posts or {}).get("chat.scrollAnchor.get", 0) > 0,
+        }
+        ok = engine.get("engine") == "cef" and report["scroll_anchor"]["anchor_acknowledged"] and bool(restored)
+        raise SystemExit(0 if ok else 1)
     # Step 2: harness switches.
     harnesses = ["claude", "codex"]
     t_first = time.time()
