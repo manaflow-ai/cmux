@@ -24,7 +24,7 @@ import Testing
         design.densityTokens = .compact
         design.chromeStyle = .shell
         var paneChrome = design.paneChrome
-        paneChrome.cornerRadius = radius.map(CGFloat.init)
+        paneChrome.cornerRadius = radius.map { CGFloat($0) }
         design.setPaneChrome(paneChrome)
     }
 
