@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import CmuxNextRemoteLocalhost
+import CmuxNextRemoteLocalhostService
 
 /// What the Cloud browser's page says when a tunnel through the Cloud v2 bridge's proxy does not open.
 ///
@@ -41,6 +42,15 @@ nonisolated struct CloudProxyRefusalTests {
         let linkDown = page(.linkDown)
         #expect(Set([refused, unavailable, linkDown]).count == 3)
         #expect(!linkDown.isEmpty)
+    }
+
+    /// rs-int-18 run 1 (T9): a host's open that timed out on a stalled link read "cmux-sshtest refused the connection".
+    /// A timeout of the machine's daemon is its own failure, and its page never says refused.
+    @Test func aTimedOutOpenIsNotARefusal() {
+        #expect(DaemonLoopbackOpener.failure(.timedOut) == .timedOut)
+        let timedOut = ProxyErrorPage(host: "localhost", port: 3000, machine: "host", failure: .timedOut).detail
+        #expect(!timedOut.lowercased().contains("refused"))
+        #expect(timedOut != ProxyErrorPage(host: "localhost", port: 3000, machine: "host", failure: .other("x")).detail)
     }
 
     @Test func aProxyThatIsNotRunningIsLinkDownNotAMachineThatIsGone() async {

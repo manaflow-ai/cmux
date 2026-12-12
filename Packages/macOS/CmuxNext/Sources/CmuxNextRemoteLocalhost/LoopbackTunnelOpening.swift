@@ -14,6 +14,8 @@ public enum LoopbackTunnelFailure: Error, Sendable, Equatable {
     case unavailable(String)
     /// The process on this Mac that carries the tunnel is not running; the machine was not asked.
     case linkDown
+    /// The machine did not answer the open in time (its link stalled): not a refusal.
+    case timedOut
     case other(String)
 }
 

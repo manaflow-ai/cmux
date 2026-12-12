@@ -25,7 +25,8 @@ public struct DaemonLoopbackOpener: LoopbackTunnelOpening {
         case .deniedPort: .portNotAllowed
         case .refused: .refused
         case .unavailable(let detail): .unavailable(detail)
-        case .timedOut, .limit, .deniedHost, .other: .other(error.description)
+        case .timedOut: .timedOut
+        case .limit, .deniedHost, .other: .other(error.description)
         }
     }
 }

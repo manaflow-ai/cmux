@@ -38,6 +38,10 @@ enum Strings {
                bundle: .localizedModule)
     }
 
+    static func errorTimedOut(_ machine: String) -> String {
+        String(localized: "remoteLocalhost.error.timedOut", defaultValue: "\(machine) did not answer in time. Reload to try again.", bundle: .localizedModule)
+    }
+
     static func errorOther(_ machine: String) -> String {
         String(localized: "remoteLocalhost.error.other", defaultValue: "\(machine) refused the connection.", bundle: .localizedModule)
     }
