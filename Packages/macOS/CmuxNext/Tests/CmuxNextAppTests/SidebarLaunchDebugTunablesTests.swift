@@ -2,19 +2,76 @@ import AppKit
 import CmuxNextAgentActivity
 @testable import CmuxNextAgentLanes
 @testable import CmuxNextApp
+import CmuxNextCompat
 @testable import CmuxNextDesign
+import CmuxNextDesignTokens
 @testable import CmuxNextSidebar
 import CmuxNextTestSupport
 @testable import CmuxNextUpdater
 import Foundation
+import Observation
 import Testing
 
 /// On an update and restart (`LaunchShell` does not cover the window with a cached screenshot),
-/// sidebar startup feeds must settle synchronously before the first frame commits rather than
-/// mutating on a later async `Task` turn and thrashing the sidebar layout.
+/// every debug tunable override and sidebar startup feed must settle synchronously before the first
+/// frame commits. Previously `DebugSettingsService.start()` activated `TunableStore.shared` via an
+/// asynchronous detached read while `followTopItems`, `SidebarCardFeed.start` (for `updateCard` and
+/// `noticeCard`), `followAvailableUpdate`, and `SidebarPriorityFeed` all waited for an async `Task`
+/// turn — painting frame 1 with defaults/missing chrome and then thrashing the sidebar layout a turn
+/// later.
 @MainActor
 @Suite(.serialized, .closesItsWindows)
 struct SidebarLaunchDebugTunablesTests {
+    @Test func debugSettingsLaunchReadAppliesSavedSidebarTunablesBeforeFirstFrame() async throws {
+        _ = NSApplication.shared
+        let file = FileManager.default.temporaryDirectory
+            .appending(path: "sidebar-launch-tunables-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let payload = """
+        {
+          "version": 1,
+          "values": {
+            "sidebar.workspacesAsTabs": true,
+            "sidebar.groupByStatus": true,
+            "sidebar.rowTitle": "focusedTab"
+          }
+        }
+        """
+        try Data(payload.utf8).write(to: file)
+
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        let read = try #require(await DebugSettingsService.startLaunchRead(
+            launch: services.environment.launch,
+            environment: [DebugSettingsService.fileOverrideKey: file.path],
+            devTools: true
+        ).value)
+
+        // Isolated store so this test never mutates `TunableStore.shared` or leaks a writer to a temp file.
+        let store = TunableStore()
+        services.debugSettings.start(launch: read, store: store, applyProcessSideEffects: false)
+
+        // Synchronous check in the launch turn, before any window paints:
+        #expect(SidebarTunables.workspacesAsTabs.value(in: store) == true,
+                "sidebar.workspacesAsTabs was still at its default before the first frame")
+        #expect(SidebarTunables.groupByStatus.value(in: store) == true,
+                "sidebar.groupByStatus was still at its default before the first frame")
+        #expect(SidebarTunables.rowTitle.value(in: store) == .focusedTab,
+                "sidebar.rowTitle was still at its default before the first frame")
+
+        // Zero post-first-frame tunable mutations after activation.
+        let mutations = CmuxNextCompat.Atomic<Int>(0)
+        withObservationTracking {
+            _ = SidebarTunables.workspacesAsTabs.value(in: store)
+            _ = SidebarTunables.groupByStatus.value(in: store)
+            _ = SidebarTunables.rowTitle.value(in: store)
+        } onChange: {
+            mutations.wrappingAdd(1, ordering: .relaxed)
+        }
+        for _ in 0..<20 { await Task.yield() }
+        #expect(mutations.load(ordering: .relaxed) == 0,
+                "a late tunable load mutated observers after the first frame")
+    }
+
     @Test func followTopItemsWritesNavItemsSynchronouslyBeforeFirstFrame() {
         let previousNav = DesignSettings.shared.sidebarSections.nav
         DesignSettings.shared.sidebarSections.nav = [SidebarNavRow(action: "newSurface", title: "New Terminal")]

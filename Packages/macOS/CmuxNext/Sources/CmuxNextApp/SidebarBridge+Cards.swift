@@ -52,27 +52,20 @@ enum SidebarCardFeed {
     }
 
     static func start(model: SidebarModel, updater: UpdaterService, registry: ActionRegistry? = nil, asks: SidebarAsks? = nil, restoring: (@MainActor @Sendable () -> String?)? = nil) -> Task<Void, Never> {
-        model.updatedCard = updatedCard(updater) // before the window's first frame (relaunch layout shifts)
-        return Task {
-            for await (card, updated, notice) in ObservationStream({ () -> (SidebarUpdateCard?, SidebarUpdatedCard?, SidebarNoticeCard?) in
-                (updateCard(updater), updatedCard(updater), asks?.card ?? restoring?().map { SidebarNoticeCard.restoring($0) } ?? noticeCard(updater, registry: registry))
-            }) {
-                if model.updateCard != card { model.updateCard = card }
-                if model.updatedCard != updated { model.updatedCard = updated }
-                if model.noticeCard != notice { model.noticeCard = notice }
-            }
-        }
+        let (initial, later) = ObservationStream.current { (updateCard(updater), updatedCard(updater), asks?.card ?? restoring?().map { SidebarNoticeCard.restoring($0) } ?? noticeCard(updater, registry: registry)) }
+        applyCards(initial, to: model)
+        return Task { for await next in later { applyCards(next, to: model) } }
+    }
+
+    private static func applyCards(_ next: (SidebarUpdateCard?, SidebarUpdatedCard?, SidebarNoticeCard?), to model: SidebarModel) {
+        if model.updateCard != next.0 { model.updateCard = next.0 }; if model.updatedCard != next.1 { model.updatedCard = next.1 }; if model.noticeCard != next.2 { model.noticeCard = next.2 }
     }
 
     /// The sidebar footer's quiet Update Available button (``UpdaterService/availableButton``) on `view`
     /// until the task is cancelled (the window's sidebar bridge owns it).
     static func followAvailableUpdate(_ view: SidebarView, updater: UpdaterService) -> Task<Void, Never> {
-        // task-owner: the sidebar bridge (cancelled with the cards); event-driven (Observation).
-        Task { [weak view] in
-            for await button in ObservationStream({ updater.availableButton }) {
-                view?.showUpdateAvailable(button?.label)
-            }
-        }
+        let (initial, later) = ObservationStream.current { updater.availableButton }; view.showUpdateAvailable(initial?.label)
+        return Task { [weak view] in for await button in later { view?.showUpdateAvailable(button?.label) } }
     }
 
     /// The bottom-left cards' intents (UPDATE-CARD, BOTTOM-LEFT-CARDS K1): the
