@@ -14,7 +14,7 @@ import { useCloudPlanSubscribe, type CloudPlanSubscribeStore } from "./cloudPlan
 import { useT } from "./i18n";
 
 /// The public plans page See all plans opens (pages/cloud/ops.ts PLANS_URL).
-export const CLOUD_PLANS_URL = "https://cmux.com/pricing";
+export const CLOUD_PLANS_URL = "https://cmux.com/next/pricing";
 
 function defaultOpenURL(url: string) {
   void callChipHost("browser.openIn", { url, browserId: "cmux" });

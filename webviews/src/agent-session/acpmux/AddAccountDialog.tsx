@@ -133,6 +133,14 @@ function CloseIcon() {
 export const CLAUDE_TOKEN_KIND = "claude-token";
 
 const TOKEN_PLACEHOLDER = "sk-ant-oat01-…";
+/** What a family's API key starts with, as the key field's placeholder. */
+const KEY_PLACEHOLDERS: Record<string, string> = {
+  claude: "sk-ant-api03-…",
+  codex: "sk-proj-…",
+  antigravity: "AIza…",
+  gemini: "AIza…",
+  grok: "xai-…",
+};
 
 /** The families whose CLI keeps its login in a folder a second account can have its own copy of. */
 const BRANDS: Record<string, { brand: StringKey; cli: StringKey }> = {
@@ -366,6 +374,7 @@ export function AddAccountPanel({
       sending.current = false;
       setPendingState(false);
       setError(
+        // retry-prompt-ok: saving again submits the account credentials again: the person chooses
         t("environment.saveFailed", { reason: failure instanceof Error ? failure.message : t("picker.accountFailed") }),
       );
       return;
@@ -375,6 +384,7 @@ export function AddAccountPanel({
         () => onAdded(account.id),
         (failure: unknown) => {
           setError(
+            // retry-prompt-ok: saving again submits the account credentials again: the person chooses
             t("environment.saveFailed", {
               reason: failure instanceof Error ? failure.message : t("picker.accountFailed"),
             }),
@@ -587,22 +597,25 @@ export function AddAccountPanel({
             {way === "key" && (
               <label className="acpmux-add-account-field">
                 <span className="acpmux-add-account-field-head">
-                  <span>{t("picker.accountSecret")}</span>
+                  <span>{t("turn.signIn.keyLabel")}</span>
                   {inline && <span className="acpmux-add-account-field-opt">Keychain</span>}
                 </span>
+                {/* The key itself: the app puts it in the Keychain and acpmux gets only its reference. */}
                 <input
                   name="secret"
-                  aria-label={t("picker.accountSecret")}
+                  type="password"
+                  aria-label={t("turn.signIn.keyLabel")}
                   value={secret}
-                  placeholder="keychain:NAME"
+                  placeholder={KEY_PLACEHOLDERS[family] ?? "API key"}
                   required
                   maxLength={4096}
                   disabled={pending}
                   autoComplete="off"
                   spellCheck={false}
+                  data-1p-ignore=""
+                  data-lpignore="true"
                   onChange={(event) => setSecret(event.target.value)}
                 />
-                <small>{t("picker.accountSecretHint")}</small>
               </label>
             )}
             {way === "token" && (

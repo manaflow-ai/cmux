@@ -587,6 +587,7 @@ pub fn remote_script(
     command: &str,
     run_id: &str,
 ) -> Result<String, String> {
+    let no_patch = patch.is_empty();
     let patch = compressed_patch(patch)?;
     let end = format!("CMUX_PATCH_{}", run_id.replace('-', "_"));
     let short = plan.base.get(..12).unwrap_or(&plan.base);
@@ -663,9 +664,9 @@ else
 fi
 "#,
     );
-    if !patch.is_empty() {
+    if !no_patch {
         s.push_str(&format!(
-            "patch_file=\"$work/.cmux-patch-$run\"\nbase64_decode <<'{end}' | gzip -dc >\"$patch_file\"\ngit -C \"$work\" apply --whitespace=nowarn --binary \"$patch_file\"\nrm -f -- \"$patch_file\"\n{patch}\n{end}\n",
+            "patch_file=\"$work/.cmux-patch-$run\"\nbase64_decode <<'{end}' | gzip -dc >\"$patch_file\"\n{patch}\n{end}\ngit -C \"$work\" apply --whitespace=nowarn --binary \"$patch_file\"\nrm -f -- \"$patch_file\"\n",
         ));
     }
     // Only the files the base doesn't have: checkout restores the rest.

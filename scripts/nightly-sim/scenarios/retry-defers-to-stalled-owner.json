@@ -1,0 +1,61 @@
+{
+ "name": "retry-defers-to-stalled-owner",
+ "description": "Replay of de443f6260e0 on 2026-12-10 (minute 0 = 07:46Z): push run 48498576049 is building in nightly-next-one (past its leave step) and fails at minute 78 when its cmux-tui tree never publishes. Loop retry 48501260228 (minute 18) read it building and ended green with nothing built while the feed held 5357e4a7e. Now the retry waits for the owner, then fails red naming it: a green run either published its commit or names the run that did.",
+ "commits": [
+  "5357e4a7e8d4c65ba9d919fd6254a32bd464ff5c",
+  "de443f6260e015f82d4fdbc9f5c9358c32d7969e"
+ ],
+ "state": {
+  "published_sha": "5357e4a7e8d4c65ba9d919fd6254a32bd464ff5c"
+ },
+ "refs": {
+  "heads/nightly-next": "de443f6260e015f82d4fdbc9f5c9358c32d7969e",
+  "heads/feat-cmux-next": "de443f6260e015f82d4fdbc9f5c9358c32d7969e"
+ },
+ "runs": [
+  {
+   "id": "push-de443f6",
+   "event": "push",
+   "ref": "refs/heads/nightly-next",
+   "sha": "de443f6260e015f82d4fdbc9f5c9358c32d7969e",
+   "at": 0,
+   "run_id": 48498576049,
+   "jobs": {
+    "nightly-next-one": {
+     "duration": 78
+    }
+   },
+   "steps": {
+    "nightly-next-one": {
+     "Require the cmux-tui client build-nightly-app bundled": {
+      "outcome": "failure",
+      "exit": 1,
+      "message": "tree 521fe17ddc503a33089bee8e55fb3fc536acc6b4 is not published, no candidate manifest is uploaded, and no cmux-tui artifacts run that builds it is making progress"
+     }
+    }
+   }
+  },
+  {
+   "id": "retry2-de443f6",
+   "event": "workflow_dispatch",
+   "ref": "refs/heads/nightly-next",
+   "sha": "de443f6260e015f82d4fdbc9f5c9358c32d7969e",
+   "at": 18,
+   "run_id": 48501260228,
+   "inputs": {
+    "nightly_next_loop_retry": "2"
+   }
+  }
+ ],
+ "expect": {
+  "runs": {
+   "retry2-de443f6": {
+    "conclusion": "failure",
+    "published": false,
+    "why_contains": [
+     "still building"
+    ]
+   }
+  }
+ }
+}
