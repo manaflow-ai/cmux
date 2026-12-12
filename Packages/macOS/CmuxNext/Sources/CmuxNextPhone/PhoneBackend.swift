@@ -75,6 +75,8 @@ public enum PhoneError: Error, Sendable, Hashable, CustomStringConvertible {
     case iPhoneUseDenied(code: String, message: String)
     /// The person pressed Stop on the phone: agents may not act on it until they allow it again.
     case stoppedByPerson
+    /// iPhone Mirroring paused because the phone is unlocked and in use; it resumes once the phone is locked.
+    case mirroringPaused
 
     /// A refusal with no reason given.
     static var iPhoneUseRefused: PhoneError {
@@ -111,6 +113,7 @@ public enum PhoneError: Error, Sendable, Hashable, CustomStringConvertible {
         case .stoppedByPerson:
             "the person stopped agents on this phone; it takes no agent actions until they allow it again in its tab"
         case .timedOut(let what): "the iPhone stopped answering (\(what))"
+        case .mirroringPaused: "iPhone Mirroring paused because the iPhone is unlocked and in use; lock the iPhone to mirror it"
         }
     }
 }

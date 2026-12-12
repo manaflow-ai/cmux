@@ -23,7 +23,8 @@ public struct MirroringHostCall: MirroringHosting {
     }
 }
 
-/// What the helper refused, by its code (`mirroring_not_running`, `mirroring_no_window`, `permission`, ...).
+/// What the helper refused, by its code (`mirroring_not_running`, `mirroring_no_window`, `mirroring_in_use`,
+/// `mirroring_not_connected`, `permission`, ...).
 public struct MirroringHostError: Error, Sendable, Hashable, CustomStringConvertible {
     public var code: String
     public var message: String
@@ -39,7 +40,8 @@ public struct MirroringHostError: Error, Sendable, Hashable, CustomStringConvert
     /// A refusal as the daemon passes it on ("<code>: <message>", sometimes inside a longer text); a
     /// text with no code reads as ``unavailable``.
     public static func parse(_ text: String) -> MirroringHostError {
-        let codes = ["mirroring_not_running", "mirroring_no_window", "permission", "bad_request", "failed",
+        let codes = ["mirroring_not_running", "mirroring_no_window", "mirroring_in_use", "mirroring_not_connected",
+                     "permission", "bad_request", "failed",
                      "worker_unavailable", "unknown_method", "origin.forbidden"]
         for code in codes {
             if let range = text.range(of: code + ": ") {
@@ -60,6 +62,11 @@ public struct MirroringHostError: Error, Sendable, Hashable, CustomStringConvert
 /// iPhone) and approved on the phone; the window does not say which phone it shows once connected. The
 /// driver is ready for `mirroredPhone` only (the UDID the person set up; nil: whichever phone is
 /// connected, which suits a Mac with one iPhone).
+///
+/// iPhone Mirroring that is not running is ready: the first screenshot or action asks the helper to start it
+/// hidden and in the background (never fronted) and waits for its window (the helper's `launch`, woken by the
+/// app's own accessibility notifications). Whether it is set up with a phone shows only in its window, so a
+/// Mac that never set it up reads as needing setup once it has run.
 public struct MirroringIPhoneDriver: IPhoneDeviceDriver {
     public var kind: IPhoneDriverKind { .mirroring }
     let host: any MirroringHosting
@@ -97,7 +104,7 @@ public struct MirroringIPhoneDriver: IPhoneDeviceDriver {
         if let mirrored = await mirroredPhone(), mirrored != udid { return .unavailable(MirroringStrings.otherPhone) }
         do {
             let window = try await state()
-            return window.connected ? .ready : .needsSetup(MirroringStrings.connect)
+            return window.connected ? .ready : .needsSetup(Self.step(for: window.prompt))
         } catch let error as MirroringHostError {
             return Self.readiness(for: error)
         } catch {
@@ -108,15 +115,40 @@ public struct MirroringIPhoneDriver: IPhoneDeviceDriver {
     /// The step a person takes for a helper refusal (the detail stays in the logs).
     static func readiness(for error: MirroringHostError) -> IPhoneDriverReadiness {
         switch error.code {
-        case "mirroring_not_running", "mirroring_no_window": .needsSetup(MirroringStrings.open)
+        // Not running: ready to start (the first call launches it hidden). Running with no window: open it.
+        case "mirroring_not_running": .ready
+        case "mirroring_no_window": .needsSetup(MirroringStrings.open)
+        case "mirroring_in_use": .needsSetup(MirroringStrings.lockPhone)
+        case "mirroring_not_connected": .needsSetup(MirroringStrings.connect)
         case "permission": .needsSetup(MirroringStrings.permission)
         case MirroringHostError.unavailable, "unknown_method", "worker_unavailable": .unavailable(MirroringStrings.helperOff)
         default: .needsSetup(MirroringStrings.open)
         }
     }
 
+    /// The person's step for a window that shows a prompt, not the phone (`prompt_kind`).
+    static func step(for prompt: String?) -> String {
+        prompt == "in_use" ? MirroringStrings.lockPhone : MirroringStrings.connect
+    }
+
+    /// What an action or screenshot throws for a helper refusal: one sentence for the person (PhoneErrorCopy).
+    static func phoneError(for error: MirroringHostError) -> PhoneError {
+        switch error.code {
+        case "mirroring_in_use": .mirroringPaused
+        case "mirroring_not_running", "mirroring_no_window": .driverNotReady(kind: .mirroring, why: .needsSetup(MirroringStrings.open))
+        default: .driverNotReady(kind: .mirroring, why: readiness(for: error))
+        }
+    }
+
+    /// What an action throws for a window that shows no phone.
+    static func notConnected(_ prompt: String?) -> PhoneError {
+        prompt == "in_use" ? .mirroringPaused : .driverNotReady(kind: .mirroring, why: .needsSetup(MirroringStrings.connect))
+    }
+
     public func screenshot(_ udid: String, to file: URL) async throws {
-        let answer = try await call(["op": "screenshot", "path": file.path, "crop": true])
+        let answer = try await live(["op": "screenshot", "path": file.path, "crop": true])
+        // A paused mirror shows its prompt, not the phone: say how to resume it. Other prompts are the picture.
+        if answer["prompt_kind"] as? String == "in_use" { throw PhoneError.mirroringPaused }
         guard let window = Self.size(answer["frame"]) else { throw PhoneError.unreadable(what: "the iPhone Mirroring window") }
         remember(window: window, opaque: Self.rect(answer["content"]), known: await knownScreen(udid))
     }
@@ -145,7 +177,7 @@ public struct MirroringIPhoneDriver: IPhoneDeviceDriver {
     /// Posts `steps` (window points) to iPhone Mirroring. Double taps, long presses, drags and keys use
     /// ``MirroringGesturePlan`` and come here until PhoneInput carries them.
     public func perform(_ steps: [MirroringStep]) async throws {
-        _ = try await call(["op": "perform", "steps": steps.map(\.fields)])
+        _ = try await live(["op": "perform", "steps": steps.map(\.fields)])
     }
 
     /// The gesture plan for the phone's current geometry.
@@ -157,9 +189,9 @@ public struct MirroringIPhoneDriver: IPhoneDeviceDriver {
 
     /// The mirrored screen's geometry: measured once per window size (a capture finds the opaque screen).
     public func geometry(_ udid: String) async throws -> MirroringGeometry {
-        let window = try await state()
+        let window = try await liveWindow()
         if let cached = cache.value, cached.window == window.size { return cached.geometry }
-        let answer = try await call(["op": "window", "content": true])
+        let answer = try await live(["op": "window", "content": true])
         return remember(window: Self.size(answer["frame"]) ?? window.size, opaque: Self.rect(answer["content"]),
                         known: await knownScreen(udid))
     }
@@ -174,12 +206,62 @@ public struct MirroringIPhoneDriver: IPhoneDeviceDriver {
     struct WindowState: Sendable, Hashable {
         var size: PhonePoint
         var connected: Bool
+        /// What the window's prompt asks (`in_use`, `unlock`, `connect`, `unknown`; nil from an older helper).
+        var prompt: String?
     }
 
+    /// The window as it is; never starts iPhone Mirroring (readiness only looks).
     func state() async throws -> WindowState {
-        let answer = try await call(["op": "window"])
-        guard let size = Self.size(answer["frame"]) else { throw PhoneError.unreadable(what: "the iPhone Mirroring window") }
-        return WindowState(size: size, connected: answer["connected"] as? Bool ?? false)
+        try Self.windowState(try await call(["op": "window"]))
+    }
+
+    /// The window showing the phone, starting iPhone Mirroring first when it is not running. Throws the
+    /// person's step (a ``PhoneError``) when no phone shows.
+    func liveWindow() async throws -> WindowState {
+        let window: WindowState
+        do { window = try Self.windowState(try await call(["op": "window"])) } catch let error as MirroringHostError where Self.notRunning(error) {
+            window = try await launch()
+        } catch let error as MirroringHostError {
+            throw Self.phoneError(for: error)
+        }
+        guard window.connected else { throw Self.notConnected(window.prompt) }
+        return window
+    }
+
+    /// Asks the helper to start iPhone Mirroring hidden and answer once its window has settled.
+    private func launch() async throws -> WindowState {
+        do {
+            let answer = try await call(["op": "launch", "wait_ms": Self.launchWaitMilliseconds])
+            // A helper from before the wait answers `{launched}` only: look at the window once.
+            if answer["frame"] == nil { return try Self.windowState(try await call(["op": "window"])) }
+            return try Self.windowState(answer)
+        } catch let error as MirroringHostError {
+            throw Self.phoneError(for: error)
+        }
+    }
+
+    /// How long the helper waits for a started iPhone Mirroring's window to show the phone.
+    static let launchWaitMilliseconds = 12_000
+
+    /// `request` to the helper; when iPhone Mirroring is not running, starts it and asks once more.
+    /// Refusals become the person's step (``phoneError(for:)``).
+    private func live(_ request: [String: Any]) async throws -> [String: Any] {
+        do {
+            return try await call(request)
+        } catch let error as MirroringHostError where Self.notRunning(error) {
+            let window = try await launch()
+            guard window.connected else { throw Self.notConnected(window.prompt) }
+            do { return try await call(request) } catch let error as MirroringHostError { throw Self.phoneError(for: error) }
+        } catch let error as MirroringHostError {
+            throw Self.phoneError(for: error)
+        }
+    }
+
+    static func notRunning(_ error: MirroringHostError) -> Bool { error.code == "mirroring_not_running" }
+
+    static func windowState(_ answer: [String: Any]) throws -> WindowState {
+        guard let size = size(answer["frame"]) else { throw PhoneError.unreadable(what: "the iPhone Mirroring window") }
+        return WindowState(size: size, connected: answer["connected"] as? Bool ?? false, prompt: answer["prompt_kind"] as? String)
     }
 
     // MARK: Wire

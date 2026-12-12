@@ -8,6 +8,10 @@ struct MirroringStrings {
     static var connect: String {
         t("phone.mirroring.connect", "Unlock this iPhone and connect it in iPhone Mirroring.")
     }
+    /// The phone is unlocked and in use, so iPhone Mirroring paused (the phone tab's error and the driver's step).
+    static var lockPhone: String {
+        t("phone.mirroring.lockPhone", "Lock the iPhone to mirror it.")
+    }
     static var otherPhone: String {
         t("phone.mirroring.otherPhone", "iPhone Mirroring is set up with another iPhone. Choose this one in System Settings > Desktop & Dock.")
     }

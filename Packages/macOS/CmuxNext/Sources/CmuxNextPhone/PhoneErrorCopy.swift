@@ -35,6 +35,7 @@ enum PhoneErrorCopy {
         case .driverNotReady(_, .unavailable): return PhoneStrings.errorUnsupported
         case .iPhoneUseDenied, .stoppedByPerson: return PhoneStrings.errorAgentRefused
         case .timedOut: return PhoneStrings.errorReachPhone
+        case .mirroringPaused: return MirroringStrings.lockPhone
         case .notRecording, .alreadyRecording, .unreadable: return PhoneStrings.errorGeneric
         }
     }
