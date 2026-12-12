@@ -925,7 +925,7 @@ class WorkflowShape(unittest.TestCase):
         # Its import closure at the base, followed from its imports (a hand list missed fleet_config.py).
         self.assertIn('blob = subprocess.run(["git", "show", f"{base}:scripts/ci/{name}"], capture_output=True)', body)
         self.assertIn('python3 -I - "$BASE" "$verifier" <<\'PY\'', body)
-        self.assertIn("for file in ci_receipt.py deadline_http.py cmux_next_fast_gates.py; do", body)
+        self.assertIn('todo, seen = ["ci_receipt.py", "cmux_next_fast_gates.py"], set()', body)
         self.assertIn('verifier="$RUNNER_TEMP/', body)
         self.assertIn('python3 -I "$verifier/ci_receipt.py" verify fast-gates', body)
         self.assertNotRegex(body, r"python3 (-I )?scripts/")
