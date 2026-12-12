@@ -555,3 +555,48 @@ fn an_idle_session_whose_lane_failed_holds_no_lane() {
     assert!(!lane_failed(&asking));
     assert!(!idle_dead_lane(SessionStatus::Ready, || lane_failed(&asking)));
 }
+
+/// Admission counts real load, not every resident harness (`residency::parked`): a chat done for
+/// hours, or waiting hours on a person's answer, takes no lane, as a hibernated one takes none; a
+/// chat used lately, one with a turn running, or one with something queued still does. Before,
+/// One Mac refused every new session with 41 counted against a cap of 16, most of them done
+/// for 7 to 20 hours and one waiting on a permission for 77 hours (2026-12-12).
+#[tokio::test]
+async fn a_chat_done_or_waiting_for_hours_does_not_count_toward_the_cap() {
+    let fake = crate::manifest_path("/tests/fake_agent.py");
+    let mut cfg: crate::config::Config = serde_json::from_value(json!({
+        "harnesses": {"fake": {"argv": ["python3", fake]}},
+        "defaultHarness": "fake",
+    }))
+    .unwrap();
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let chat = || async {
+        let req = NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() };
+        hub.new_session(req).await.unwrap()
+    };
+    let (fresh, done, asking, asked_now) = (chat().await, chat().await, chat().await, chat().await);
+    let now = crate::store::now_ms();
+    let hours_ago = now - 3 * 3_600_000;
+    for (s, ended) in
+        [(&fresh, now), (&done, hours_ago), (&asking, hours_ago), (&asked_now, hours_ago)]
+    {
+        hub.set_status(s, NotWaiting::Ready);
+        s.edit_meta_for_test(|m| {
+            m.last_turn = Some(json!({"endedAt": ended, "status": "completed"}));
+        });
+    }
+    // Waiting on the person's answer: one for hours, one since now.
+    for (s, since) in [(&asking, hours_ago), (&asked_now, now)] {
+        s.meta.lock().unwrap().status = SessionStatus::Waiting;
+        s.input_since.store(since, Ordering::SeqCst);
+    }
+    let none = std::collections::HashSet::new();
+    assert_eq!(
+        hub.live_sessions(&[], &none).0,
+        2,
+        "the chat used now and the one asked now; never the one done for hours or waiting for hours"
+    );
+    hub.shutdown_all().await;
+}
