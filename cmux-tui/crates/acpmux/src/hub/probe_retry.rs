@@ -145,6 +145,9 @@ impl Hub {
         let next =
             self.probe_retries.lock().unwrap_or_else(PoisonError::into_inner).failed(harness);
         match next {
+            // A confirmed chat-start refusal keeps its own reason: a probe that ran out of tries
+            // never replaces "Authentication required" with a timeout.
+            AfterFailure::Stands if self.probe_error_confirmed(harness) => {}
             AfterFailure::Stands => self.record_probe_error(harness, reason).await,
             AfterFailure::Retry(tries) => {
                 let wait = delays[tries];

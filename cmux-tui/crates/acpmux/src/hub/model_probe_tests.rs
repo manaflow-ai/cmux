@@ -1186,9 +1186,16 @@ async fn a_confirmed_auth_error_stays_unavailable_through_a_probe_timeout() {
     assert_eq!(row["probeError"], json!("Authentication required"));
     assert_eq!(row["probeErrorConfirmed"], json!(true));
     assert!(row.get("probeChecking").is_none(), "{row}");
-    hub.probe_failed_after("acme", "network".into(), ProbeKind::Acp, [hour; 2]).await;
-    assert_eq!(acme_row(&hub).await["probeError"], json!("Authentication required"));
+    // Past every retry, the sign-in reason still stands, not the probe's timeout.
+    for _ in 0..=super::super::probe_retry::PROBE_RETRY_DELAYS.len() {
+        hub.probe_failed_after("acme", "timed out".into(), ProbeKind::Acp, [hour; 2]).await;
+        let row = acme_row(&hub).await;
+        assert_eq!(row["probeError"], json!("Authentication required"));
+        assert_eq!(row["probeErrorConfirmed"], json!(true));
+        assert!(row.get("probeChecking").is_none(), "{row}");
+    }
 
+    // A successful probe (or a chat that starts: both call clear_probe_error) clears it.
     hub.clear_probe_error("acme").await;
     let row = acme_row(&hub).await;
     assert!(row.get("probeError").is_none() && row.get("probeChecking").is_none(), "{row}");
