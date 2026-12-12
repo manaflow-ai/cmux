@@ -33,8 +33,21 @@ extension TabStripView: TabDropTargetProviding {
         hidePhantom()
     }
 
+    /// A drop committed here still waits for its tab: the strip does not list `id` yet (`pendingDrop`).
+    public func awaitsDrop(of id: TabID) -> Bool { pendingDrop?.id == id }
+
+    /// The tab of a drop committed here stands in the strip: its own cell took the drop's start.
+    public func showsDropped(_ id: TabID) -> Bool { pendingDrop?.id != id && cells[id] != nil && !dying.contains(id) }
+
     @discardableResult
     public func dropEnded(committed: TabDropProposal?) -> (@MainActor (Bool) -> Void)? {
+        dropEnded(committed: committed, card: nil)
+    }
+
+    /// `dropEnded(committed:)` for a tab whose drag card stands at `card` on screen at the release: the tab takes over
+    /// from there (`commitPhantom(tabID:from:)`).
+    @discardableResult
+    public func dropEnded(committed: TabDropProposal?, card: CGRect?) -> (@MainActor (Bool) -> Void)? {
         let payload = groups.dropPayload
         groups.dropPayload = nil
         guard let committed, case .strip(let stripID, _, _) = committed.kind, stripID == model.stripID, let payload else {
@@ -47,7 +60,8 @@ extension TabStripView: TabDropTargetProviding {
         // drop changed and keeps an unrelated pending reorder or regroup.
         let before = (order: orderOverride, membership: groups.membershipOverride)
         switch payload {
-        case .tab(let id, _, _): commitPhantom(tabID: TabID(id))
+        case .tab(let id, _, _):
+            commitPhantom(tabID: TabID(id), from: card.flatMap { card in window.map { tabsClip.convert($0.convertFromScreen(card), from: nil) } })
         case .tabGroup(let id, _, _, _): commitGroupPhantom(groupID: TabGroupID(id))
         }
         let after = (order: orderOverride, membership: groups.membershipOverride)

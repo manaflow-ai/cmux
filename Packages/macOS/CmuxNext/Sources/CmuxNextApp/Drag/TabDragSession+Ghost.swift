@@ -50,7 +50,7 @@ extension TabDragSession {
             moving = true
         }
         current.ghost.render(current.motion)
-        guard !moving else { return true }
+        guard !moving, !(current === landing && current.ghost.awaitsStrip(ended: current.lifecycle.isEnded)) else { return true }
         if current === landing { finishLanding() }
         return false
     }
@@ -110,15 +110,15 @@ extension TabDragSession {
             moveSourceWorkspace(outcome, drag: drag)
             land(drag, at: drag.source.screenFrame, cardness: 0, opacity: 0, scale: 1)
         default:
-            drag.settleDrop = winner?.provider.dropEnded(committed: winner?.proposal)
+            let hand = TabDropHandOver(drag.source.payload, on: winner?.provider, slot: winner?.proposal.ghostFrame, outcome: outcome, ghost: drag.ghost, motion: drag.motion)
+            drag.settleDrop = if let hand { hand.begin(winner?.proposal) } else { winner?.provider.dropEnded(committed: winner?.proposal) }
             guard let transaction = drag.lifecycle.beginCommit() else { return land(drag, at: drag.motion.targetRect, cardness: 0, opacity: 0, scale: 1) }
             execute(outcome, drag: drag, transaction: transaction)
+            if let hand, let opacity = hand.take(drag.ghost, sync: { paneController(stripID: hand.stripID)?.syncStripFromStore() }) { return land(drag, at: hand.card, cardness: 0, opacity: opacity, scale: 1) }
             if let slot = winner?.proposal.ghostFrame {
                 land(drag, at: slot, cardness: 0, opacity: 1, scale: 1)
             } else {
-                let target = winner?.proposal.highlightFrame ?? drag.motion.targetRect
-                let tab = drag.motion.targetRect
-                land(drag, at: CGRect(x: target.midX - tab.width / 2, y: target.midY - tab.height / 2, width: tab.width, height: tab.height),
+                land(drag, at: TabDragGeometry.centered(drag.motion.targetRect, on: winner?.proposal.highlightFrame),
                      cardness: 1, opacity: 0, scale: DragTunables.ghostLandScale.value)
             }
         }

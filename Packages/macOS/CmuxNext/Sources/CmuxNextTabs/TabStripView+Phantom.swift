@@ -30,9 +30,18 @@ extension TabStripView {
     /// phantom's geometry instead of growing in, and a tab this strip handed
     /// off reappears at the drop index at once (optimistic reorder).
     public func commitPhantom(tabID: TabID) {
+        commitPhantom(tabID: tabID, from: nil)
+    }
+
+    /// `card`: where the drag's card of the tab stands at the release, in the tabs' clip (nil: no card). The arriving
+    /// tab then starts at the card's left edge and width, not at the gap's. The card is the tab's own picture at the
+    /// width it had in its old strip: let go beside the gap, or over a slot of another width, a start at the gap showed
+    /// one tab at two places and two widths, the card on its way to the gap and the tab under it on its way from there.
+    func commitPhantom(tabID: TabID, from card: CGRect?) {
         phantomPoint = nil
         guard let index = dropPlaceholderIndex, let slot = result.slot(Self.placeholderID) else { return }
-        pendingDrop = (tabID, slot.x, slot.width)
+        let card = card.flatMap { $0.width > 0 ? $0 : nil }
+        pendingDrop = (tabID, card.map { scrollMapping.contentX($0.minX, isPinned: false) } ?? slot.x, card?.width ?? slot.width)
         if detachedID == tabID {
             detachedID = nil
             var ids = displayed.map(\.id)
