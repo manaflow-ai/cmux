@@ -42,7 +42,6 @@ extension CmuxConfigSnapshot {
             (Self.agentCustomizationPath, \.agentCustomization, Self.agentCustomizationDefault),
             (Self.teamComputePath, \.teamCompute, Self.teamComputeDefault),
             (Self.commentThreadsPath, \.commentThreads, Self.commentThreadsDefault),
-            (Self.hostsSidebarPath, \.hostsSidebar, Self.hostsSidebarDefault),
             (HomeChannelsSetting.configPath, \.homeChannelsEnabled, HomeChannelsSetting.fallback),
             (HomeFeedRowsSetting.configPath, \.homeFeedInChief, HomeFeedRowsSetting.fallback),
             (ChiefDockSetting.sidePanelPath, \.chiefDockSidePanel, ChiefDockSetting.sidePanelDefault),
