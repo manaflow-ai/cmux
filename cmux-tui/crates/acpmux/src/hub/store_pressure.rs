@@ -219,6 +219,53 @@ impl PressureClock {
     }
 }
 
+/// The file in the acpmux home that keeps [`PressureClock`] across daemon starts.
+pub(super) const CLOCK_FILE: &str = "store-pressure-clock.json";
+
+impl PressureClock {
+    /// The clock as it goes to disk at `now` (`now_ms` the same moment in ms since the epoch):
+    /// the last measurement as a wall-clock time, and the stuck count.
+    pub(super) fn saved(&self, now: std::time::Instant, now_ms: u64) -> Value {
+        let last_ms = self.last.map(|at| {
+            let ago =
+                u64::try_from(now.saturating_duration_since(at).as_millis()).unwrap_or(u64::MAX);
+            now_ms.saturating_sub(ago)
+        });
+        json!({"lastMs": last_ms, "stillOver": self.still_over, "stuck": self.stuck})
+    }
+
+    /// The clock [`Self::saved`] wrote, read back at `now` (`now_ms`). A time in the future (a
+    /// clock set back) counts as now; anything unreadable is a fresh clock.
+    pub(super) fn restored(saved: &Value, now: std::time::Instant, now_ms: u64) -> Self {
+        let mut clock = Self::default();
+        let Some(last_ms) = saved["lastMs"].as_u64() else { return clock };
+        let ago = std::time::Duration::from_millis(now_ms.saturating_sub(last_ms));
+        clock.last = Some(now.checked_sub(ago).unwrap_or(now));
+        clock.still_over = saved["stillOver"].as_bool().unwrap_or(false);
+        clock.stuck = saved["stuck"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+        clock
+    }
+
+    /// The clock in `path`, or a fresh one.
+    pub(super) fn load(path: &std::path::Path) -> Self {
+        let saved = std::fs::read(path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .unwrap_or(Value::Null);
+        Self::restored(&saved, std::time::Instant::now(), now_ms())
+    }
+
+    /// Writes the clock to `path` (a temp file renamed over it). A failed write is logged once
+    /// per call and changes nothing else: the next start measures at once, as before.
+    pub(super) fn save(&self, path: &std::path::Path) {
+        let text = self.saved(std::time::Instant::now(), now_ms()).to_string();
+        let tmp = path.with_extension("json.tmp");
+        if let Err(e) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, path)) {
+            tracing::warn!("store pressure: keep the pass clock: {e}");
+        }
+    }
+}
+
 /// Whether a pass's report (`store_pressure_pass`) freed anything: a chat archived, or the store
 /// smaller after than before.
 pub(super) fn pass_freed(report: &Value) -> bool {
@@ -260,6 +307,12 @@ impl Hub {
     /// The store's sessions folder, when it has one on disk.
     fn store_root(&self) -> Option<PathBuf> {
         self.store.session_path("_").and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+    }
+
+    /// Where [`PressureClock`] is kept: beside the sessions folder, so each store (and each
+    /// test's) has its own. None for a store with no folder.
+    pub(super) fn pressure_clock_path(&self) -> Option<PathBuf> {
+        Some(self.store_root()?.parent()?.join(CLOCK_FILE))
     }
 
     /// Measures the store now (blocking: a `statvfs` and, with a cap, a walk). None for a store
