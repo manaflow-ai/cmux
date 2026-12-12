@@ -7316,27 +7316,9 @@ jobs:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
           ref: ${{ github.sha }}
           mode: start
-      - name: Upload unsigned app for signer shadow
-        if: *same-if-40
-        id: signer-shadow-upload
-        continue-on-error: true
-        uses: *a-upload
-        with:
-          name: cmux-nightly-prepared-app-shadow-${{ github.run_id }}
-          path: *same-path-50
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 1  # retention-class: handoff
-      - name: Retry unsigned app upload for signer shadow
-        if: "!cancelled() && steps.signer-shadow-upload.outcome == 'failure' && (vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT)"
-        uses: *a-upload
-        with:
-          name: cmux-nightly-prepared-app-shadow-${{ github.run_id }}
-          path: *same-path-50
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 1  # retention-class: handoff
-          overwrite: true
+      # No GitHub artifact copy of the unsigned app: the shadow reads the fleet store copy the step above puts
+      # (sign-shadow-submit.sh artifact-put), and nothing downloaded cmux-nightly-prepared-app-shadow-*. That upload
+      # held every NIGHTLY 4-5 min (run 49023447807, 2026-12-12: 21:08:41-21:13:06Z) before signing.
       - name: Finish the webview checks before any signing secret
         if: ${{ !env.LEFT_SLOT }}
         id: webview-checks
