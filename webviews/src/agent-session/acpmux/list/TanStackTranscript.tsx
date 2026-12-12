@@ -2493,7 +2493,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       return projectWindow(virtualizer.measurementsCache, rows, openAt, contentStart, totalSize, box.height).range;
     }
     const visible = rangesOfVirtualItems(virtualItems);
-    const scrollTop = virtualizer.scrollOffset ?? scroller.current?.scrollTop ?? 0;
+    const scrollTop = (virtualizer.scrollOffset ?? scroller.current?.scrollTop ?? 0) - contentStart;
     const recentDelta = performance.now() - scrollLeadRef.current.at <= 120 ? scrollLeadRef.current.delta : 0;
     const warm = scrollWarmWindow(placedLayout.geometry, scrollTop, box.height, recentDelta);
     return mergeMountedRanges([...visible, warm]);
