@@ -154,7 +154,8 @@ production.
   at `manaflow.ai` (exactly that domain; not `cmux.com`, not a subdomain, not the agent accounts). The phone and
   the Mac's phone host ask `GET /v1/diagnostics/timeline` and record nothing until it says `granted`; the service
   refuses a `timeline_event` from anyone else (`not_allowed`) whatever the client believes. Production keeps the
-  route off until the Worker var `TIMELINE_ENABLED` is `true`.
+  route off unless the Worker var `TIMELINE_ENABLED` is `true`; it is `true` there since 2026-12-11 (Aziz's
+  decision; `"false"` in `wrangler.jsonc` and a production deploy turns it off again).
 - **Off switch.** Settings → Developer → Session Timeline → Record Session Timeline. A build without a Developer
   section (TestFlight, App Store) draws that section, with this one row, for granted accounts only. Off stops it
   and deletes what the iPhone kept and what waited to be sent.
@@ -554,8 +555,8 @@ shapes.
 **Team only.** Everything this section adds (the `ws_list_*` samples, the `workspace_list_fetch` record, and the
 `wg_handshake`, `daemon_channel_open` and `first_daemon_response` ops below) is sent only while the session timeline
 is on for the account (`SessionTimeline.isOn`: a verified manaflow.ai account the service granted, and the person's
-switch). Production grants no one until its Worker runs with `TIMELINE_ENABLED`, so a phone on production sends none
-of it. Opening it to every telemetry-on build is a separate, explicit decision: drop the `team` gate at the three
+switch). Production grants only those accounts (its Worker runs with `TIMELINE_ENABLED` since 2026-12-11), so every
+other phone on production sends none of it. Opening it to every telemetry-on build is a separate, explicit decision: drop the `team` gate at the three
 call sites.
 
 - **`ttu` latency samples**, sent the moment a load ends, keyed by the row shape (`full`, `omit`, `slim`, with `_z`
