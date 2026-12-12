@@ -41,8 +41,6 @@ ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
         2, "debt: `sudo apt-get install ffmpeg`, reached only when ffmpeg is missing"),
     ("cmux-next-media.yml", "whats-new-clips"): (
         2, "debt: `sudo apt-get install webp ffmpeg` fails on an owned secret runner unless the packages are baked"),
-    ("cmux-tui-spec.yml", "acpmux-tests"): (
-        1, "debt: `sudo sysctl` for unprivileged user namespaces"),
     ("fast-checks.yml", "checks"): (
         4, "debt: two `sudo apt-get` for clang; `sudo fuser`/`sudo lsof` are diagnostics under `|| true`"),
 }
@@ -87,6 +85,14 @@ class OwnedLinuxSecretJobsNoSudo(unittest.TestCase):
         errors += ratchet({script: count for script, (count, _) in scripts.items()}, SCRIPTS,
                           lambda script: f"{script} (run by {' '.join(scripts.get(script, (0, ('-', '-')))[1])})", fix)
         self.assertEqual(errors, [], "\n".join(errors))
+
+    def test_sandbox_jobs_probe_user_namespaces_without_changing_host_policy(self) -> None:
+        for workflow, job_id in (("cmux-tui-spec.yml", "acpmux-tests"), ("cmux-tui-sdks.yml", "code-mode")):
+            with self.subTest(workflow=workflow, job=job_id):
+                job = workflow_jobs.jobs(workflow_jobs.document(WORKFLOWS / workflow))[job_id]
+                commands = "\n".join(step.get("run", "") for step in job["steps"])
+                self.assertIn("bwrap --unshare-all --ro-bind / / true", commands)
+                self.assertNotIn("apparmor_restrict_unprivileged_userns", commands)
 
     def test_machine_join_is_counted_when_it_names_the_owned_label(self) -> None:
         # The job that went red: back on cmux-need-secret it must fail this test.

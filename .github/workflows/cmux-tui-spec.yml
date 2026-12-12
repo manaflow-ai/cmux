@@ -1037,23 +1037,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
-      # As cmux-tui.yml's Linux test job: acpmux's sandbox tests need bubblewrap.
-      - name: Install bubblewrap
+      - name: Verify bubblewrap user namespaces
         if: ${{ steps.tree.outputs.hit != 'true' }}
         run: |
           bash scripts/ci/apt-ensure.sh bubblewrap
-          # Ubuntu 24.04 (the pool runners) refuses unprivileged user namespaces to unconfined
-          # programs, so bwrap cannot start and the four linux_sandbox::bwrap tests fail on every
-          # run, base included (as cmux-tui-sdks.yml).
-          # Only when the host still restricts them: an owned elastic runner host already
-          # has 0 and gives its runner user no sudo, so an unconditional sudo failed the job.
-          # Not every owned host has 0 (2026-12-11: one still has 1 and no sysctl.d entry), and
-          # there this sudo asks for a password and the job fails (runs 48816414727, 48829066328).
-          # The value is a host security setting: it is set on the host, never from this job.
-          userns=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
-          if [ -e "$userns" ] && [ "$(cat "$userns")" != 0 ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
+          # The runner image grants bwrap userns via its scoped AppArmor profile.
+          bwrap --unshare-all --ro-bind / / true
           echo "ACPMUX_REQUIRE_BWRAP=1" >> "$GITHUB_ENV"
 
       - name: Set up pinned Rust
