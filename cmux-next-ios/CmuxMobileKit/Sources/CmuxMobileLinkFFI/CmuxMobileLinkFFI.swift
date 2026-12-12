@@ -1329,6 +1329,162 @@ public func FfiConverterTypeChannelHandle_lower(_ value: ChannelHandle) -> UInt6
 
 
 /**
+ * Gives one dial up ([`connect_cancellable`]). The app makes one per dial and calls `cancel`
+ * when it no longer wants that dial's link: another dial landed first, the link kept beside
+ * it answered, the Mac or the transport changed. A Swift task's cancellation does not reach a
+ * Rust future, so without this the dial ran on, the Mac brought its link up, and the phone
+ * closed it when it landed (`cmux_mobile_link::DialCancel`).
+ */
+public protocol DialCancelProtocol: AnyObject, Sendable {
+    
+    /**
+     * Ends the dial now: its `connect_cancellable` fails with `Refused { code: "cancelled" }`
+     * and the Mac is told, so its answer ends too. Safe to call more than once, before the dial
+     * starts, or after it ended (then it does nothing: a link already returned stays open).
+     */
+    func cancel() 
+    
+    func isCancelled()  -> Bool
+    
+}
+/**
+ * Gives one dial up ([`connect_cancellable`]). The app makes one per dial and calls `cancel`
+ * when it no longer wants that dial's link: another dial landed first, the link kept beside
+ * it answered, the Mac or the transport changed. A Swift task's cancellation does not reach a
+ * Rust future, so without this the dial ran on, the Mac brought its link up, and the phone
+ * closed it when it landed (`cmux_mobile_link::DialCancel`).
+ */
+open class DialCancel: DialCancelProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_cmux_mobile_link_ffi_fn_clone_dialcancel(self.handle, $0) }
+    }
+public convenience init() {
+    let handle =
+        try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_constructor_dialcancel_new($0
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_cmux_mobile_link_ffi_fn_free_dialcancel(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * Ends the dial now: its `connect_cancellable` fails with `Refused { code: "cancelled" }`
+     * and the Mac is told, so its answer ends too. Safe to call more than once, before the dial
+     * starts, or after it ended (then it does nothing: a link already returned stays open).
+     */
+open func cancel()  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_dialcancel_cancel(
+            self.uniffiCloneHandle(),$0
+    )
+}
+}
+    
+open func isCancelled() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_dialcancel_is_cancelled(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDialCancel: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = DialCancel
+
+    public static func lift(_ handle: UInt64) throws -> DialCancel {
+        return DialCancel(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: DialCancel) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DialCancel {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: DialCancel, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDialCancel_lift(_ handle: UInt64) throws -> DialCancel {
+    return try FfiConverterTypeDialCancel.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDialCancel_lower(_ value: DialCancel) -> UInt64 {
+    return FfiConverterTypeDialCancel.lower(value)
+}
+
+
+
+
+
+
+/**
  * A connected link to one Mac.
  */
 public protocol LinkHandleProtocol: AnyObject, Sendable {
@@ -8849,6 +9005,23 @@ public func connect(baseUrl: String, token: String, teamId: String, deviceId: St
         )
 }
 /**
+ * `connect_with_options` for a dial the app may give up: `cancel.cancel()` ends it.
+ */
+public func connectCancellable(baseUrl: String, token: String, teamId: String, deviceId: String, macDeviceId: String, transport: Transport, options: ConnectOptions, observer: LinkObserver?, cancel: DialCancel)async throws  -> LinkHandle  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cmux_mobile_link_ffi_fn_func_connect_cancellable(FfiConverterString.lower(baseUrl),FfiConverterString.lower(token),FfiConverterString.lower(teamId),FfiConverterString.lower(deviceId),FfiConverterString.lower(macDeviceId),FfiConverterTypeTransport_lower(transport),FfiConverterTypeConnectOptions_lower(options),FfiConverterOptionTypeLinkObserver.lower(observer),FfiConverterTypeDialCancel_lower(cancel)
+                )
+            },
+            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_u64,
+            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_u64,
+            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterTypeLinkHandle_lift,
+            errorHandler: FfiConverterTypeCmuxMobileError_lift
+        )
+}
+/**
  * `connect` with `options` (relay only).
  */
 public func connectWithOptions(baseUrl: String, token: String, teamId: String, deviceId: String, macDeviceId: String, transport: Transport, options: ConnectOptions, observer: LinkObserver?)async throws  -> LinkHandle  {
@@ -9199,6 +9372,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_func_connect() != 15050) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_connect_cancellable() != 54962) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_connect_with_options() != 39046) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -9281,6 +9457,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_channelhandle_send() != 33874) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_dialcancel_cancel() != 55989) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_dialcancel_is_cancelled() != 14023) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_close() != 25269) {
@@ -9500,6 +9682,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_workspacesliststore_value() != 44673) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_constructor_dialcancel_new() != 17136) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_constructor_sendoutbox_new() != 26746) {
