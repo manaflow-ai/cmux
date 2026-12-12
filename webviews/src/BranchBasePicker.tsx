@@ -1,5 +1,6 @@
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { LastKnown } from "./lastKnown";
+// web-live timing probe (throwaway)
 import { createPortal } from "react-dom";
 import { VirtualList } from "./ui/VirtualList";
 import "./ui/popupSurface.css";
