@@ -82,3 +82,24 @@ fn nullable_results_are_marked_and_nulling_one_breaks_readers() {
     assert!(surface["response:x/get"]["/data/label"].nullable);
     assert!(surface.contains_key("event:x/changed"));
 }
+
+#[test]
+fn an_enum_with_a_catch_all_value_stays_an_enum() {
+    // schemars writes `#[serde(other)] Other` beside the named values as `oneOf[enum, const]`
+    // (HereDeviceKind, #67458): the same string enum on the wire, with the same values.
+    let mut old = ir(p(json!({})), r());
+    old["types"]["R"]["properties"]["state"]["enum"] = json!(["on", "off", "other"]);
+    let mut new = old.clone();
+    new["types"]["R"]["properties"]["state"] = json!({ "oneOf": [
+        { "enum": ["on", "off"], "type": "string" },
+        { "const": "other", "type": "string" }
+    ]});
+    assert_eq!(breaks(&old, &new), Vec::<String>::new());
+    // A value the union drops is still a break, and a union with a non-literal variant stays a union.
+    new["types"]["R"]["properties"]["state"]["oneOf"][0]["enum"] = json!(["on"]);
+    let got = breaks(&old, &new);
+    assert!(got.iter().any(|b| b.contains("/data/state: values removed: off")), "{got:?}");
+    new["types"]["R"]["properties"]["state"]["oneOf"][1] = json!({ "type": "integer" });
+    let got = breaks(&old, &new);
+    assert!(got.iter().any(|b| b.contains("/data/state: type enum -> untagged_union")), "{got:?}");
+}
