@@ -163,6 +163,55 @@ struct TimingRequest {
     held: Option<u64>,
 }
 
+/// `gh_lease_backend_team`: the backend team a lend names (none signed out, or managed with no team).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamReply {
+    pub team: Option<String>,
+}
+
+/// `gh_lease_own_token`: whether the install's own token serves the team.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServesReply {
+    pub serves: bool,
+}
+
+/// `gh_lease_token_fits`: whether a fetched token is of this user and team.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FitsReply {
+    pub fits: bool,
+}
+
+/// `gh_lease_expires_at`: the lease's expiry in Unix milliseconds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExpiresReply {
+    pub expires_at_ms: u64,
+}
+
+/// `gh_lease_account_changed`: whether the account changed, and the account now last.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountReply {
+    pub changed: bool,
+    pub last: Claims,
+}
+
+/// `gh_lease_renew_wait`, `gh_lease_retry_delay`, `gh_lease_account_seq`, `gh_lease_stale_seq`:
+/// each sets the fields it decides.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimingReply {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_secs: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failures: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seq: Option<u64>,
+}
+
 pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
     let request = &if request.is_null() { json!({}) } else { request.clone() };
     match name {
@@ -174,7 +223,7 @@ pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
                 r.stack_team_id.as_deref(),
                 r.managed,
             );
-            Ok(json!({ "team": team }))
+            reply(&TeamReply { team })
         }
         "gh_lease_claims" => {
             let r: TokenRequest = parse(request)?;
@@ -183,7 +232,7 @@ pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         "gh_lease_own_token" => {
             let r: TokenRequest = parse(request)?;
             let serves = r.team.as_deref().is_some_and(|team| own_token_serves(&r.token, team));
-            Ok(json!({ "serves": serves }))
+            reply(&ServesReply { serves })
         }
         "gh_lease_token_fits" => {
             let r: TokenRequest = parse(request)?;
@@ -191,32 +240,42 @@ pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
                 (Some(user), Some(team)) => token_fits(&r.token, user, team),
                 _ => false,
             };
-            Ok(json!({ "fits": fits }))
+            reply(&FitsReply { fits })
         }
         "gh_lease_expires_at" => {
             let r: TokenRequest = parse(request)?;
-            Ok(json!({ "expiresAtMs": expires_at_ms(&r.token, r.now_ms) }))
+            reply(&ExpiresReply { expires_at_ms: expires_at_ms(&r.token, r.now_ms) })
         }
         "gh_lease_account_changed" => {
             let r: AccountRequest = parse(request)?;
             let changed = account_changed(r.last.as_ref(), r.user.as_deref(), r.team.as_deref());
-            Ok(json!({ "changed": changed, "last": Claims { user: r.user, team: r.team } }))
+            reply(&AccountReply { changed, last: Claims { user: r.user, team: r.team } })
         }
         "gh_lease_renew_wait" => {
             let r: TimingRequest = parse(request)?;
-            Ok(json!({ "waitSecs": renew_wait_secs(r.expires_at_ms, r.now_ms) }))
+            reply(&TimingReply {
+                wait_secs: Some(renew_wait_secs(r.expires_at_ms, r.now_ms)),
+                ..TimingReply::default()
+            })
         }
         "gh_lease_retry_delay" => {
             let r: TimingRequest = parse(request)?;
-            Ok(json!({ "waitSecs": retry_delay_secs(r.failures), "failures": r.failures + 1 }))
+            reply(&TimingReply {
+                wait_secs: Some(retry_delay_secs(r.failures) as f64),
+                failures: Some(r.failures + 1),
+                seq: None,
+            })
         }
         "gh_lease_account_seq" => {
             let r: TimingRequest = parse(request)?;
-            Ok(json!({ "seq": account_seq(r.seq, r.now_ms) }))
+            reply(&TimingReply {
+                seq: Some(account_seq(r.seq, r.now_ms)),
+                ..TimingReply::default()
+            })
         }
         "gh_lease_stale_seq" => {
             let r: TimingRequest = parse(request)?;
-            Ok(json!({ "seq": stale_seq(r.seq, r.held) }))
+            reply(&TimingReply { seq: Some(stale_seq(r.seq, r.held)), ..TimingReply::default() })
         }
         "gh_lease_rules" => Ok(json!({
             "renewMarginSecs": RENEW_MARGIN_SECS,
