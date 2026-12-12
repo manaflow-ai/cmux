@@ -12,11 +12,16 @@ Usage: model-picker-focus-live.py --job <cmux-ci job id> --tag <the build's tag>
 import argparse, glob, json, os, plistlib, re, socket, subprocess, sys, time
 import tempfile
 
+from live_build import fetch_build
+
 parser = argparse.ArgumentParser()
 parser.add_argument("--job", required=True)
 parser.add_argument("--tag", required=True)
 opts = parser.parse_args()
-OUT = os.environ.get("NX_ARTIFACTS") or "/tmp/model-picker-focus"
+OUT = os.environ.get("NX_ARTIFACTS") or (
+    os.path.join(os.path.expanduser("~"), "model-picker-focus") if os.environ.get("CMUX_CI_STEP_KEY")
+    else "/tmp/model-picker-focus"
+)
 os.makedirs(OUT, exist_ok=True)
 LOG = open(os.path.join(OUT, "live.log"), "a")
 
@@ -30,8 +35,7 @@ def say(*parts):
 
 zip_path = os.path.join(OUT, "app.zip")
 if not os.path.exists(zip_path):
-    subprocess.run([os.path.expanduser("~/.local/bin/cmux-ci"), "artifact", opts.job, zip_path], check=True,
-                   env=dict(os.environ, CMUX_CI_CONTROLLER="http://100.89.225.106:18765"))
+    fetch_build(opts.job, zip_path)
 app_dir = os.path.join(OUT, "app")
 if not os.path.isdir(app_dir):
     subprocess.run(["ditto", "-x", "-k", zip_path, app_dir], check=True)

@@ -94,6 +94,31 @@ class Fetch(unittest.TestCase):
         self.assertIn("::error title=fleet client::", r.stderr)
         self.assertIn("sha256 mismatch", r.stderr)
 
+    def test_live_build_fetches_with_an_empty_worker_home(self):
+        client = b"""import os, pathlib, sys
+assert sys.argv[1:3] == ['artifact', 'exact-build']
+assert os.environ['CMUX_CI_CONTROLLER'].startswith('http://127.0.0.1:')
+pathlib.Path(sys.argv[3]).write_bytes(b'exact-build archive')
+"""
+        with tempfile.TemporaryDirectory() as home:
+            srv, url = serve({"ci-client.py": client})
+            dest = Path(home) / "app.zip"
+            try:
+                env = git_fixture_env.fixture_env({
+                    "HOME": home, "PATH": "/usr/bin:/bin", "CMUX_CI_STEP_KEY": "isolated",
+                    "CMUX_CI_CONTROLLER": url,
+                })
+                script = "import sys; sys.path.insert(0, sys.argv[1]); from live_build import fetch_build; fetch_build('exact-build', sys.argv[2])"
+                result = subprocess.run(
+                    [sys.executable, "-I", "-c", script, str(ROOT / "scripts/cmux-next"), str(dest)],
+                    env=env, capture_output=True, text=True, timeout=60,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(dest.read_bytes(), b"exact-build archive")
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
     def test_no_route_is_exit_7_and_keeps_the_address_out(self):
         url = f"http://127.0.0.1:{closed_port()}"
         r = run("fetch", str(self.tmp / "c"), url, "--tries", "2", "--sleep", "0")
