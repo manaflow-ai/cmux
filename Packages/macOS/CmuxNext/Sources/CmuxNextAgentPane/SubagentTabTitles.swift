@@ -50,13 +50,70 @@ public final class SubagentTabTitles {
     /// Gives tab `tab`, a new pane on subagent `agent` of `session`, that subagent's name, when one
     /// was recorded. `isOpen` drops the names of tabs that closed.
     public func bind(_ agent: String, of session: String, toTab tab: String, isOpen: (String) -> Bool = { _ in true }) {
+        compact(keeping: isOpen)
+        tabs[tab] = names[Self.key(session, agent)]
+        tabTones[tab] = tones[Self.key(session, agent)]
+        tabMarks[tab] = marks[Self.key(session, agent)]
+    }
+
+    /// Drops bound entries for closed tabs without overwriting live tab state.
+    public func compact(keeping isOpen: (String) -> Bool) {
         tabs.compact(keeping: isOpen)
         tabTones.compact(keeping: isOpen)
         tabFacts.compact(keeping: isOpen)
         tabMarks.compact(keeping: isOpen)
-        tabs[tab] = names[Self.key(session, agent)]
-        tabTones[tab] = tones[Self.key(session, agent)]
-        tabMarks[tab] = marks[Self.key(session, agent)]
+    }
+
+    /// Binds a subagent reveal (`subagent:<id>`) on a provisional tab before `store.intend`, so frame 0
+    /// shows the subagent's title, tone, and icon rather than its parent chat's.
+    public func bind(reveal: String?, of session: String?, toTab tab: String) {
+        guard let session, let subagent = AgentPaneShownSubagent(reveal: reveal, session: session)?.subagent else { return }
+        bind(subagent, of: session, toTab: tab)
+    }
+
+    /// Binds `agent` to `tab` only when `tab` holds no title or tone yet (avoiding clobbering live
+    /// `chat.subagentShown` updates), always compacting closed tabs.
+    public func bindIfUnbound(_ agent: String, of session: String, toTab tab: String, isOpen: (String) -> Bool = { _ in true }) {
+        if tabs[tab] == nil, tabTones[tab] == nil {
+            bind(agent, of: session, toTab: tab, isOpen: isOpen)
+        } else {
+            compact(keeping: isOpen)
+        }
+    }
+
+    /// Moves a provisional tab's bound title, tone, mark, and facts to the daemon tab that replaced it
+    /// (`AgentTabStore.rekey`), preserving any live state already reported on `real`.
+    public func rekey(_ key: String, to real: String) {
+        guard key != real else { return }
+        if let title = tabs[key] {
+            tabs[key] = nil
+            if tabs[real] == nil { tabs[real] = title }
+        }
+        if let tone = tabTones[key] {
+            tabTones[key] = nil
+            if tabTones[real] == nil { tabTones[real] = tone }
+        }
+        if let mark = tabMarks[key] {
+            tabMarks[key] = nil
+            if tabMarks[real] == nil { tabMarks[real] = mark }
+        }
+        if let facts = tabFacts[key] {
+            tabFacts[key] = nil
+            if tabFacts[real] == nil { tabFacts[real] = facts }
+        }
+    }
+
+    /// Drops any bound state for tab `tab` (a closed tab or a refused provisional tab).
+    public func clear(_ tab: String) {
+        tabs[tab] = nil
+        tabTones[tab] = nil
+        tabMarks[tab] = nil
+        tabFacts[tab] = nil
+    }
+
+    /// The parent-assigned tone recorded for subagent `agent` of session `session`, if any.
+    public func tone(of agent: String, of session: String) -> Int? {
+        tones[Self.key(session, agent)]
     }
 
     /// Tab `tab` now shows a subagent named `title`, or (nil or blank) its chat again: a subagent pane
