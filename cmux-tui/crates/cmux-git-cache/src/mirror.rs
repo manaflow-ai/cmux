@@ -119,6 +119,10 @@ fn isolated(mut cmd: Command) -> Command {
     cmd.env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
+        // A served read never lazily fetches a missing object from a promisor remote (git 2.45+):
+        // upload-pack answers from what the mirror holds, and a want it lacks fails fast and goes
+        // upstream instead of hanging a clone on a fetch per object (Prism, 2026-12-06).
+        .env("GIT_NO_LAZY_FETCH", "1")
         .env_remove("GIT_ASKPASS")
         .env_remove("SSH_ASKPASS")
         .env_remove("GIT_CONFIG_PARAMETERS")
@@ -1595,6 +1599,16 @@ fn pack_sizes(dir: &Path) -> Vec<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_git_runs_with_lazy_fetch_off() {
+        let out = isolated(Command::new("sh"))
+            .args(["-c", "printf %s \"$GIT_NO_LAZY_FETCH\""])
+            .stdout(Stdio::piped())
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "1");
+    }
 
     #[test]
     fn dir_is_per_tenant_and_safe() {
