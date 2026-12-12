@@ -242,7 +242,13 @@ def run_checks() -> None:
                 ref = "${{ needs.published-build.outputs.resolve_build_sha }}"
             check(checkout.get("ref") == ref, f"{name} must pin its tooling checkout to {ref}")
             sparse = checkout.get("sparse-checkout", checkout.get("sparse", ""))
-            check(set(sparse.split()) == expected_paths, f"{name} must check out its expected tooling paths: {sorted(set(sparse.split()))}")
+            # The named tooling paths, plus the import closure of the scripts the job runs: a file under scripts/
+            # that tests/test_ci_standalone_files.py --fix writes into the list. Never another path (the build tree).
+            paths = set(sparse.split())
+            closure = {path for path in paths - expected_paths
+                       if path.lstrip("/").startswith("scripts/") and not path.endswith("/") and "*" not in path}
+            check(paths - closure == expected_paths,
+                  f"{name} must check out its expected tooling paths: {sorted(paths - closure)}")
     exempt = {"early-nightly-webviews", "build-live-code-variant", "sign-live-code-variant","republish-nightly-next", "attest-nightly-remote-daemon", "decide", "runner-preflight", RESOLVE, "route-visual-gate-nightly", "visual-gate-nightly-verdict", "refresh-compilation-cache", "refresh-test-compilation-cache", "probe-nightly-tag-permission",
               "find-nightly-next-recovery", "recover-nightly-next-notarization", "verify-recovered-nightly-next",
               "sign-nightly-identity-legacy", "verify-nightly-identity-legacy", "verify-nightly-identity-legacy-pool",
