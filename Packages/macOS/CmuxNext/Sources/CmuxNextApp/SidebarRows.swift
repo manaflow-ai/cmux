@@ -99,7 +99,7 @@ final class SidebarRows {
         if let fixture { return model.setSections(fixture) }
         #endif
         var sections = PendingWorkspaceRow.adding(self.creating.rows, to: edits.applying(to: self.live), home: self.creating.home,
-                                                   catchingUp: layoutCatchingUp)
+                                                   catchingUp: layoutCatchingUp, document: model.docDrag)
         edits.applyFolds(to: &sections)
         // Manual order only (Leo 2026-10-20): a row state shows as a badge; attention order is the Priority view's.
         model.setSections(sections)
