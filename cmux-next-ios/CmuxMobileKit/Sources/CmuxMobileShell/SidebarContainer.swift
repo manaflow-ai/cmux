@@ -523,8 +523,8 @@ final class SidebarContainerViewController: UIViewController, UIGestureRecognize
     /// cast each responder on the way up (cells, the transcript, hosting views, controllers) to
     /// a protocol nearly none of them adopt. The runtime answers such a cast from a cache of
     /// misses that it drops whenever a library loads, and then searches every conformance in the
-    /// app again, once per class: 18 ms in the first frame of a fling on the iOS 27.2 simulator
-    /// (2026-12-12).
+    /// app again, once per class: an 18.0 ms first frame of a fling had 2 of its 5 kept samples
+    /// in that search (iOS 27.2 simulator, 2026-12-12).
     private static var sharesSwipe: [ObjectIdentifier: Bool] = [:]
     /// How many classes were asked (tests).
     private(set) static var swipeSharingLookups = 0

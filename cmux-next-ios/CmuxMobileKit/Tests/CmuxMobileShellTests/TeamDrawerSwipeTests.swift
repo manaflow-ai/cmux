@@ -74,7 +74,7 @@ import UIKit
 
     /// The walk up from a recognizer's view asks each responder class once whether it shares the
     /// swipe. It cast every responder on every touch, and each miss can cost a search of every
-    /// conformance in the app (18 ms in the first frame of a fling, 2026-12-12).
+    /// conformance in the app (part of an 18.0 ms first frame of a fling, 2026-12-12).
     @Test func eachResponderClassIsAskedOnce() throws {
         let content = SharingController()
         let (drawer, window) = container(content: content)

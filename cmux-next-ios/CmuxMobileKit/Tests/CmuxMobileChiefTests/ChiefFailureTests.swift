@@ -369,7 +369,7 @@ final class ScriptedChiefMac: @unchecked Sendable {
         // The connection, the send, the failed reply and the ack each ran the session's refresh:
         // the backend was asked once whether it keeps failed turns, not once per store event
         // (the cast searched every conformance in the app each time the runtime's cache of
-        // misses was dropped: 12 ms inside one frame of a fling, 2026-12-12).
+        // misses was dropped: most of a 21.1 ms frame of a fling, 2026-12-12).
         #expect(session.failureSourceLookups == 1)
     }
 }

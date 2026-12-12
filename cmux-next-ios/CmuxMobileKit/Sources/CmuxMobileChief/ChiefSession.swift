@@ -92,8 +92,8 @@ public final class ChiefSession {
     /// The backend's log of failed turns, asked for once per backend. `refresh()` runs for every
     /// store event and asked each time with a cast to a protocol most backends do not adopt. The
     /// Swift runtime answers such a cast from a cache of misses that it drops whenever a library
-    /// loads, and then searches every conformance in the app again: 12 ms inside one frame of a
-    /// fling on the iOS 27.2 simulator (2026-12-12).
+    /// loads, and then searches every conformance in the app again: one frame of a fling took
+    /// 21.1 ms with 8 of its 9 kept samples in that search (iOS 27.2 simulator, 2026-12-12).
     @ObservationIgnored private var failureSource: (of: ObjectIdentifier, source: (any ChiefFailureSource)?)?
     /// How many times a backend was asked whether it keeps failed turns (tests).
     @ObservationIgnored private(set) var failureSourceLookups = 0
