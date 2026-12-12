@@ -1,12 +1,15 @@
 // Browser import (plans/cmux-next/browser.md, "Cookie import"): writes the
 // cookies of one source browser profile into the CefCookieManager of a cmux
 // profile's request context. The cookie values pass through memory only;
-// nothing here logs them. Replies once with the number written and the
-// number the cookie store rejected.
+// nothing here logs them. A cookie the profile already holds with a later
+// creation time than the source's is left as it is (cookie_import_freshness.h).
+// Replies once with the number written, the number the cookie store rejected
+// and the number kept because cmux's was newer.
 
 #include <atomic>
 #include <cstdlib>
 
+#include "cookie_import_freshness.h"
 #include "cookie_import_routing.h"
 #include "include/cef_cookie.h"
 #include "include/cef_parser.h"
@@ -30,11 +33,17 @@ class CookieTally : public CefBaseRefCounted {
     }
     if (--remaining_ == 0) Finish();
   }
+  // cmux holds a newer copy of this cookie: nothing is written.
+  void Kept() {
+    ++kept_;
+    if (--remaining_ == 0) Finish();
+  }
   void Finish() {
     if (finished_) return;
     finished_ = true;
     Emit(CMUX_SHIM_REPLY, 0, reply_, written_, 0,
-         "{\"written\":" + std::to_string(written_) + ",\"rejected\":" + std::to_string(rejected_) + "}");
+         "{\"written\":" + std::to_string(written_) + ",\"rejected\":" + std::to_string(rejected_) +
+         ",\"kept\":" + std::to_string(kept_) + "}");
   }
 
  private:
@@ -42,6 +51,7 @@ class CookieTally : public CefBaseRefCounted {
   int remaining_;
   int written_ = 0;
   int rejected_ = 0;
+  int kept_ = 0;
   bool finished_ = false;
   IMPLEMENT_REFCOUNTING(CookieTally);
 };
@@ -81,8 +91,9 @@ class WriteWhenReady : public CefCompletionCallback {
         list_(list),
         reply_(reply) {}
 
-  void OnComplete() override {
-    CefRefPtr<CefCookieManager> manager = context_->GetCookieManager(nullptr);
+  void OnComplete() override;  // after HeldCookies
+
+  void Write(CefRefPtr<CefCookieManager> manager, const DestinationCookies& held) {
     const int count = static_cast<int>(list_->GetSize());
     CefRefPtr<CookieTally> tally = new CookieTally(reply_, count);
     if (!manager || count == 0) {
@@ -151,6 +162,12 @@ class WriteWhenReady : public CefCompletionCallback {
         }
         continue;
       }
+      // Partitioned writes above are not compared: CEF lists no partition key.
+      if (held.KeepsNewer(entry->GetString("name").ToString(), entry->GetString("domain").ToString(),
+                          entry->GetString("path").ToString(), Microseconds(entry, "creation"))) {
+        tally->Kept();
+        continue;
+      }
       CefCookie cookie;
       CefString(&cookie.name) = entry->GetString("name");
       CefString(&cookie.value) = entry->GetString("value");
@@ -175,6 +192,54 @@ class WriteWhenReady : public CefCompletionCallback {
   int reply_;
   IMPLEMENT_REFCOUNTING(WriteWhenReady);
 };
+
+// Collects the profile's cookies of the import's sites (CEF calls Visit on the
+// UI thread), then writes once: at the last cookie, or when CEF releases the
+// visitor without one (an empty store), or at once when the visit did not start.
+class HeldCookies : public CefCookieVisitor {
+ public:
+  HeldCookies(CefRefPtr<WriteWhenReady> writer, CefRefPtr<CefCookieManager> manager, DestinationCookies held)
+      : writer_(writer), manager_(manager), held_(std::move(held)) {}
+  ~HeldCookies() override { Finish(); }
+
+  bool Visit(const CefCookie& cookie, int count, int total, bool& delete_cookie) override {
+    delete_cookie = false;
+    held_.Add(CefString(&cookie.name).ToString(), CefString(&cookie.domain).ToString(),
+              CefString(&cookie.path).ToString(), cookie.creation.val);
+    if (count + 1 >= total) Finish();
+    return true;
+  }
+
+  void Finish() {
+    if (!writer_) return;
+    CefRefPtr<WriteWhenReady> writer = writer_;
+    writer_ = nullptr;
+    writer->Write(manager_, held_);
+  }
+
+ private:
+  CefRefPtr<WriteWhenReady> writer_;
+  CefRefPtr<CefCookieManager> manager_;
+  DestinationCookies held_;
+  IMPLEMENT_REFCOUNTING(HeldCookies);
+};
+
+void WriteWhenReady::OnComplete() {
+  CefRefPtr<CefCookieManager> manager = context_->GetCookieManager(nullptr);
+  if (!manager || list_->GetSize() == 0) {
+    Write(manager, DestinationCookies({}));
+    return;
+  }
+  // What the profile holds for the import's sites first: a cookie set in cmux
+  // after the source's copy is never replaced by it.
+  std::unordered_set<std::string> sites;
+  for (size_t i = 0; i < list_->GetSize(); ++i) {
+    CefRefPtr<CefDictionaryValue> entry = list_->GetDictionary(i);
+    if (entry) sites.insert(CookieSite(entry->GetString("domain").ToString()));
+  }
+  CefRefPtr<HeldCookies> held = new HeldCookies(this, manager, DestinationCookies(std::move(sites)));
+  if (!manager->VisitAllCookies(held)) held->Finish();
+}
 
 }  // namespace
 
