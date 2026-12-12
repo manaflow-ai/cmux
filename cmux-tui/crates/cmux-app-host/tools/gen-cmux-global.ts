@@ -255,16 +255,16 @@ export function loadEvents(scopes: Record<string, { scope: string; class: string
   const out: Record<string, { docs: string; reads: string; scope: string }> = {}
   for (const name of Object.keys(file.events).sort()) {
     const { docs, reads, readsParams, scope } = file.events[name]!
-    const family = name.match(/^([a-z][a-z0-9_]*)\.changed$/)?.[1]
-    if (!family) throw new Error(`events.json: ${name} is not <family>.changed`)
+    const family = name.match(/^([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*)\.changed$/)?.[1]
+    if (!family && name !== "terminal.input") throw new Error(`events.json: ${name} is not <family>.changed or terminal.input`)
     const known = scopes[reads]
     if (!known) throw new Error(`events.json: ${name} reads ${reads}, which apps cannot call`)
     // A host op that reads (integration.request as a GET) is a read once readsParams say so.
     const reading = known.class === "read" || (known.class === "runtime" && readsParams !== undefined && String(readsParams.method ?? "GET").toUpperCase() === "GET")
     if (!reading) throw new Error(`events.json: ${name} reads ${reads}, which is not a read (${known.class})`)
     // A scope with a <placeholder> needs the stream's own narrowed scope, which must fit it.
-    if (known.scope.includes("<") !== (scope !== undefined)) throw new Error(`events.json: ${name} must name its scope exactly when ${reads}'s scope (${known.scope}) has a placeholder`)
-    if (scope !== undefined && !new RegExp(`^${known.scope.replace(/<[a-z]+>/g, "[^:]+")}(:read)?$`).test(scope)) throw new Error(`events.json: ${name} says ${scope}, which ${reads}'s scope ${known.scope} does not fit`)
+    if (name !== "terminal.input" && known.scope.includes("<") !== (scope !== undefined)) throw new Error(`events.json: ${name} must name its scope exactly when ${reads}'s scope (${known.scope}) has a placeholder`)
+    if (scope !== undefined && name !== "terminal.input" && !new RegExp(`^${known.scope.replace(/<[a-z]+>/g, "[^:]+")}(:read)?$`).test(scope)) throw new Error(`events.json: ${name} says ${scope}, which ${reads}'s scope ${known.scope} does not fit`)
     out[name] = { docs, reads, scope: scope ?? known.scope }
   }
   return out
@@ -293,6 +293,9 @@ export function generate(): Record<string, string> {
     // A notice in the app's own toast presenter, one slot per app (ToastAppOps in CmuxNextApps). Local and
     // non-network, so no grant: scope `none` is always held.
     "toast.show": { scope: "none", class: "mutation" },
+    "signal.publish": { scope: "none", class: "mutation" },
+    "signal.read": { scope: "none", class: "read" },
+    "signal.sources.list": { scope: "none", class: "read" },
     "integration.request": { scope: "integration:<provider>", class: "runtime" },
     // Mac-side app ops (AppHostCapabilities in CmuxNextApp, served over the provider channel).
     "coderouter.status": { scope: "coderouter:read", class: "read" },
@@ -308,13 +311,20 @@ export function generate(): Record<string, string> {
     // The pages of the browser tabs the Mac app draws (BrowserPageAppOps in CmuxNextApp, the app's
     // `browser.page.*` page service). `eval` runs a script in the page the person sees, so it takes
     // browser:execute (sensitive), the scope of input to the daemon's own browsers.
+    "page.read": { scope: "page:read", class: "read" },
+    "page.hints": { scope: "page:write", class: "mutation" },
+    "page.follow": { scope: "page:write", class: "mutation" },
     "browser.page.eval": { scope: "browser:execute", class: "mutation" },
     "browser.page.state": { scope: "browser:read", class: "read" },
     "browser.page.back": { scope: "browser:write", class: "mutation" },
     "browser.page.forward": { scope: "browser:write", class: "mutation" },
     "browser.page.reload": { scope: "browser:write", class: "mutation" },
     "browser.page.navigate": { scope: "browser:write", class: "mutation" },
-    "browser.page.new_tab": { scope: "browser:write", class: "mutation" }
+    "browser.page.new_tab": { scope: "browser:write", class: "mutation" },
+    "media.get": { scope: "media:read", class: "read" },
+    "media.control": { scope: "media:control", class: "mutation" },
+    "system_calendar.events": { scope: "system_calendar:read", class: "read" },
+    "system_calendar.request_access": { scope: "system_calendar:read", class: "mutation" }
   }
   Object.assign(scopes, hostOps)
   const signals = loadSignals(scopes, types)
