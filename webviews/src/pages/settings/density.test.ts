@@ -16,16 +16,16 @@ test("Compact draws Helium's 28 pt rows at Default's proportions", () => {
     tabStripHeight: 33,
     itemCornerRadius: 8,
     iconSize: 15,
-    body: 12.6,
-    caption: 11.25,
+    body: 14.4,
+    caption: 12.6,
     inset: 5.5,
   });
-  expect(PRESETS[1]).toMatchObject({ level: 0.15, spacing: 0.9, fontSize: 12.6 });
+  expect(PRESETS[1]).toMatchObject({ level: 0.15, spacing: 0.9, fontSize: 14.4 });
 });
 
 test("rows and text scale with one factor from Ultra-compact to Spacious (as the app's)", () => {
   expect(PRESETS.map((preset) => resolve(preset).sidebarRowHeight)).toEqual([24, 28, 30, 32, 36]);
-  expect(PRESETS.map((preset) => resolve(preset).body)).toEqual([11.2, 12.6, 14, 15.4, 16.8]);
+  expect(PRESETS.map((preset) => resolve(preset).body)).toEqual([12.8, 14.4, 16, 17.6, 19.2]);
   expect(PRESETS.map((preset) => preset.spacing)).toEqual([0.8, 0.9, 1, 1.1, 1.2]);
 });
 
@@ -63,7 +63,7 @@ test("a custom density round-trips and passes the settings check", () => {
 });
 
 // Austin 2026-11-05: five densities in this order, Default (id cozy) in the middle; Lucas 2026-11-13: its
-// rows are 30 pt and its text the ChatGPT app's 14 pt; Comfortable and Spacious above it.
+// rows are 30 pt and its text the Codex app's 16 pt; Comfortable and Spacious above it.
 // The previews draw what the app draws (Swift TabsFollowRowsTests): tabs as tall as the rows, and a strip that
 // grows with them. Default's strip is its 30 pt tab and its 5 pt strip padding (Lucas 2026-11-20, Chrome's tab top),
 // Comfortable's and Spacious's that padding times 1.1 and 1.2 (5.5 pt, and 6.5 pt for Spacious's half-point bar).
@@ -77,10 +77,10 @@ test("every preset's tabs and strip are the app's", () => {
 test("Default is the Codex-size middle density, and sizes grow in order", () => {
   expect(PRESETS.map((preset) => preset.id)).toEqual(["ultraCompact", "compact", "cozy", "comfortable", "spacious"]);
   const sizes = PRESETS.map((preset) => resolve(preset));
-  expect(sizes[2]!.body).toBe(14);
+  expect(sizes[2]!.body).toBe(16);
   expect(sizes[2]!.sidebarRowHeight).toBe(30);
   expect(sizes[2]).toMatchObject({ tabHeight: 30, tabStripHeight: 40, itemCornerRadius: 9 });
-  expect(sizes[1]).toMatchObject({ body: 12.6, sidebarRowHeight: 28 });
+  expect(sizes[1]).toMatchObject({ body: 14.4, sidebarRowHeight: 28 });
   for (let index = 1; index < sizes.length; index += 1) {
     expect(sizes[index]!.body).toBeGreaterThanOrEqual(sizes[index - 1]!.body);
     expect(sizes[index]!.sidebarRowHeight).toBeGreaterThanOrEqual(sizes[index - 1]!.sidebarRowHeight);
@@ -96,7 +96,7 @@ test("duplicate makes a unique id and remembers its built-in", () => {
     name: "Default Copy",
     level: 0.5,
     spacing: 1,
-    fontSize: 14,
+    fontSize: 16,
     tokens: PRESETS[2]!.tokens,
     basedOn: "cozy",
   });
@@ -125,8 +125,8 @@ test("duplicating and exporting a preset preserves the native chrome and compose
       expect(density.basedOn).toBe(base.id);
       expect(density.tokens?.densityScale).toBe(factor);
       expect(density.tokens?.composerZoom).toBe(factor);
-      expect(density.tokens?.tabTitleSize).toBeCloseTo(14 * factor);
-      expect(density.tokens?.sidebarTitleSize).toBeCloseTo(14 * factor);
+      expect(density.tokens?.tabTitleSize).toBeCloseTo(16 * factor);
+      expect(density.tokens?.sidebarTitleSize).toBeCloseTo(16 * factor);
       // Helium's 28 pt bar at Compact; Default's is Chrome's 34.
       expect(density.tokens?.omnibarHeight).toBe(factor === 1 ? 34 : Math.round((28 / 0.9) * factor * 2) / 2);
       // Default's capitals are 11 pt, Compact's 10, with the smoothing's 0.31 pt.

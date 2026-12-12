@@ -60,7 +60,7 @@ import Testing
         design.densityTokens = DensityPreset.cozy.tokens
         #expect(Typography.pageScale == 1)
         design.densityTokens = DensityPreset.spacious.tokens
-        // Over Default's 14 pt body (the ChatGPT app's, Lucas 2026-11-13).
+        // Over Default's 16 pt body (the ChatGPT app's, Lucas 2026-11-13).
         #expect(abs(Typography.pageScale - DensityPreset.spacious.tokens.bodySize / DensityPreset.cozy.tokens.bodySize) < 0.0001)
         #expect(Typography.pageScale > 1)
         #expect(design.interfaceScaleScript().contains("--cmux-interface-scale', '\(Typography.pageScale)'"))
@@ -88,7 +88,7 @@ import Testing
         }
         #expect(sizes[2] == 1)
         #expect(texts[2] == 1)
-        // Ultra-compact and Compact share their 20 pt rows; Default and Comfortable share 14 pt text (Lucas 2026-11-13).
+        // Ultra-compact and Compact share their 20 pt rows; Default and Comfortable share 16 pt text (Lucas 2026-11-13).
         #expect(sizes == sizes.sorted() && sizes[0] < sizes[2] && sizes[2] < sizes[4])
         #expect(texts == texts.sorted() && texts[0] < texts[1] && texts[1] < texts[2] && texts[3] < texts[4])
         #expect(sizes[1] < 1 && texts[1] < 1)

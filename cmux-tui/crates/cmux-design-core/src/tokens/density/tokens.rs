@@ -385,8 +385,8 @@ pub fn reference_values() -> BTreeMap<String, f64> {
         ("browserRowHeight", 30.0),
         ("browserRowGap", 3.0),
         ("tabStripHeight", 36.0),
-        ("tabTitleSize", 14.0),
-        ("sidebarTitleSize", 14.0),
+        ("tabTitleSize", 16.0),
+        ("sidebarTitleSize", 16.0),
         ("chatEditorMin", 35.0),
         ("sidebarContentInset", 7.0),
         ("sidebarLineBoxBaseline", 1.0),
@@ -426,11 +426,11 @@ pub fn reference_values() -> BTreeMap<String, f64> {
     .collect()
 }
 
-/// `DensityPreset.referenceTokens`: Default's unscaled density (level 0.5, 14 pt body).
+/// `DensityPreset.referenceTokens`: Default's unscaled density (level 0.5, 16 pt body).
 pub fn reference_tokens() -> &'static DensityTokens {
     static REFERENCE: OnceLock<DensityTokens> = OnceLock::new();
     REFERENCE.get_or_init(|| {
-        DensityTokens::new("cozy", "Default", None, 0.5, 1.0, Some(14.0), reference_values())
+        DensityTokens::new("cozy", "Default", None, 0.5, 1.0, Some(16.0), reference_values())
     })
 }
 
