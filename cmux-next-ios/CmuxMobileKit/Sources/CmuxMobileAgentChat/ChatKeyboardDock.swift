@@ -1629,15 +1629,17 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     static let topSwapPush: CFTimeInterval = 0.12
     /// How far along the motion is (0 to 1) at each sixtieth of a second, for a keyframe animation.
     static let topSwapPath: [Double] = {
+        let push = topSwapPush, duration = topSwapDuration
         let slow = -1000 * log(Double(UIScrollView.DecelerationRate.fast.rawValue))
-        let glide = topSwapDuration - topSwapPush
         // With a unit peak speed: the distance while speeding up, then while slowing.
-        func at(_ t: Double) -> Double {
-            t <= topSwapPush ? t * t / (2 * topSwapPush) : topSwapPush / 2 + (1 - exp(-slow * (t - topSwapPush))) / slow
+        let whole = push / 2 + (1 - exp(-slow * (duration - push))) / slow
+        let frames = Int((duration * 60).rounded(.up))
+        return (0...frames).map { frame -> Double in
+            guard frame < frames else { return 1 }
+            let t = Double(frame) / 60
+            let gone = t <= push ? t * t / (2 * push) : push / 2 + (1 - exp(-slow * (t - push))) / slow
+            return min(1, gone / whole)
         }
-        let whole = topSwapPush / 2 + (1 - exp(-slow * glide)) / slow
-        let frames = Int((topSwapDuration * 60).rounded(.up))
-        return (0...frames).map { $0 == frames ? 1 : min(1, at(Double($0) / 60) / whole) }
     }()
     private static let topSwapKey = "cmux.topSwap"
 
