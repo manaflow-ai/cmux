@@ -20,6 +20,8 @@ public enum UiBrowserScenes {
             // A page's location read by the helper: the page's question and each notice.
             UiShellScene(name: "page-location", module: "CmuxNextBrowser",
                          keeping: { ScreenShareUiScene.show("page-location") }),
+            // A page's link to another app ("wants to open Slack"): short and long hosts, narrow panes, a popup.
+            UiShellScene(name: "prompt-external-app", module: "CmuxNextBrowser", keeping: ExternalAppUiScene.show),
         ]
         #else
         []

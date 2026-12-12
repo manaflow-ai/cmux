@@ -344,14 +344,28 @@ final class ChromeIconButton: ClickableButton, GlassMenuAnchorControl {
     }
 }
 
-/// Text button for prompts and error pages. `prominent` uses a stronger
-/// gray fill instead of the system accent.
+/// Text button for prompts and error pages, in the dialog kit's look (``CmuxDialogButtonLook``, where it sits:
+/// ``NSView/dialogButtonLook(_:state:isEnabled:)``): `prominent` is the kit's default button, the theme's solid accent
+/// fill with its on-accent ink, the others the theme's gray. Never the system accent. It was a gray a step denser than
+/// the other buttons, so the answer Return gives did not read first (Leo 2026-12-10, of the prompt asking to open
+/// Slack: "this is ugly and the layout is bad").
 class ChromeTextButton: ClickableButton {
     private let density = DensityBinding()
     private let prominent: Bool
     private var hover: PointerHover?
     private var isHovering: Bool { hover?.isHovering ?? false }
     private var titleText = ""
+
+    /// The key that presses this button, shown after its title ("Open  return", "Cancel  esc"). It only labels the
+    /// key: the button's view answers it. nil shows none.
+    var keyHint: CmuxDialogKeyHint? {
+        didSet {
+            guard keyHint != oldValue else { return }
+            setAccessibilityHelp(keyHint?.spokenName)
+            applyTitle()
+            invalidateIntrinsicContentSize()
+        }
+    }
 
     init(title: String, prominent: Bool, action: Selector?, target: AnyObject?) {
         self.prominent = prominent
@@ -379,6 +393,7 @@ class ChromeTextButton: ClickableButton {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override var isHighlighted: Bool { didSet { updateFill() } }
+    override var isEnabled: Bool { didSet { updateFill() } }
 
     /// The themed title: a plain `title` write would be replaced by the old
     /// text at the next repaint (hover, appearance change).
@@ -417,23 +432,26 @@ class ChromeTextButton: ClickableButton {
         updateFill()
     }
 
+    /// The kit's look for this button now: rest, under the pointer, or held.
+    private var look: CmuxDialogButtonLook {
+        let state: CmuxDialogButtonLook.State = isHighlighted ? .pressed : isHovering ? .hover : .rest
+        return dialogButtonLook(prominent ? .default : .normal, state: state, isEnabled: isEnabled)
+    }
+
     private func applyTitle() {
+        let look = look
+        let font = prominent ? BrowserMetrics.emphasizedFont : BrowserMetrics.bodyFont
         performWithTheme {
-            attributedTitle = NSAttributedString(string: titleText, attributes: [
-                .foregroundColor: Palette.textPrimary,
-                .font: prominent ? BrowserMetrics.emphasizedFont : BrowserMetrics.bodyFont,
-            ])
+            let ink = look.title.nsColor
+            attributedTitle = keyHint?.attributedTitle(titleText, font: font, color: ink, hintColor: look.keyHint.nsColor)
+                ?? NSAttributedString(string: titleText, attributes: [.foregroundColor: ink, .font: font])
         }
+        setAccessibilityLabel(titleText)
     }
 
     private func updateFill(animated: Bool = false) {
-        performWithTheme {
-            var color = prominent ? Palette.selectionFill : Palette.hoverFill
-            if isHighlighted || isHovering {
-                color = prominent ? Palette.focusRing.withAlphaComponent(0.35) : Palette.selectionFill
-            }
-            if let layer { ChromeHover.paint(layer, color, animated: animated && window != nil, pressed: isHighlighted) }
-        }
+        let color = look.fill.nsColor
+        if let layer { ChromeHover.paint(layer, color, animated: animated && window != nil, pressed: isHighlighted) }
         applyTitle()
     }
 }

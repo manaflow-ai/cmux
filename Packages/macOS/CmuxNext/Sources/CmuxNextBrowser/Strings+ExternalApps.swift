@@ -2,6 +2,11 @@ import Foundation
 
 // A page's link to another app, asked in the prompt bar (BrowserExternalApps).
 extension Strings {
+    /// The prompt's title, the app first ("Open Slack?"); the asking site goes in the line under it (``externalAppPrompt``).
+    static func externalAppTitle(app: String) -> String {
+        String(localized: "browser.externalApp.title", defaultValue: "Open \(app)?", bundle: .localizedModule)
+    }
+    /// The line under the title: `origin` is the asking site's host ("acme-team.slack.com"), never its URL.
     static func externalAppPrompt(origin: String, app: String) -> String {
         guard !origin.isEmpty else {
             return String(localized: "browser.externalApp.prompt.thisPage", defaultValue: "This page wants to open “\(app)”.", bundle: .localizedModule)
