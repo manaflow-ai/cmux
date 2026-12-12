@@ -320,7 +320,7 @@ class NewTabPolicyPin(unittest.TestCase):
         self.assertEqual(self.check_build().returncode, 0)
         red = self.check_build("--check-modified")
         self.assertEqual(red.returncode, 1, red.stdout + red.stderr)
-        self.assertIn("New Tab Claude/Codex account switch", red.stderr)
+        self.assertIn("stale-in-pin pane policy field 'requests'", red.stderr)
 
     def test_new_policy_is_accepted_after_the_checkout_repins(self):
         self.policy(True)
@@ -334,7 +334,7 @@ class NewTabPolicyPin(unittest.TestCase):
         self.policy(True)
         red = self.check_build("--check-modified")
         self.assertEqual(red.returncode, 1, red.stdout + red.stderr)
-        self.assertIn("with scope and routeId", red.stderr)
+        self.assertIn("stale-in-pin pane policy field 'known_params'", red.stderr)
 
     def test_old_release_that_intentionally_refuses_still_passes(self):
         self.policy(False)

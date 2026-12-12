@@ -20,7 +20,11 @@ Two checks, sharing the same crate closure and canonical pin reader as check-app
      (2026-12-03) failed every macOS Nightly that way, marking every Swift-called op stale after
      an uncalled cmux-cloud-start-core moves/ edit. Used by Nightly (app-build-release.sh) so
      Nightly never builds or publishes a DMG linking a stale FFI behind a merged op fix.
-     Also verifies that the linked pane policy admits New Tab's family account-switch request.
+
+   3. Pane protocol: the pinned library must admit every contract method and parameter. In
+      --check-modified mode, also require equal behavioral policy data, including gesture,
+      scope and reply rules. The policy is embedded with include_str!, so neither changed C
+      symbols nor a changed dispatcher arm is necessary for a protocol regression.
 
 Usage:
     python3 -I scripts/cmux-next/check_app_ffi_ops.py [--repo DIR] [--rev REF] [--check-modified] [--report]
@@ -43,11 +47,12 @@ SWIFT_ROOT = "Packages/macOS/CmuxNext/Sources"
 APP_FFI_CRATE = "cmux-tui/crates/cmux-app-ffi"
 WORKSPACE_CARGO = "cmux-tui/Cargo.toml"
 PANE_POLICY = "cmux-tui/crates/cmux-agent-pane-policy/policy.json"
-PICKER_DEFAULT_REQUEST = "_acpmux/route/default.set"
+PANE_CONTRACT = "schemas/agent-pane/methods.json"
 
 INPUTS = (
     PIN_FILE,
     SWIFT_ROOT,
+    PANE_CONTRACT,
     "cmux-tui/Cargo.toml",
     "cmux-tui/crates",
     "scripts/ci/app_ffi_pin.py",
@@ -150,7 +155,7 @@ class Tree:
         assert self.rev is not None
         out = subprocess.run(
             ["git", "-C", str(self.repo), "ls-tree", "-r", "-z", self.rev,
-             "--", "cmux-tui/Cargo.toml", "cmux-tui/crates", SWIFT_ROOT, PIN_FILE],
+             "--", "cmux-tui/Cargo.toml", "cmux-tui/crates", SWIFT_ROOT, PIN_FILE, PANE_CONTRACT],
             capture_output=True,
             check=True,
         ).stdout
@@ -662,23 +667,50 @@ def ensure_commit_available(repo: Path, sha: str) -> bool:
     return git_run(repo, ["cat-file", "-e", f"{sha}^{{commit}}"], check=False).returncode == 0
 
 
-def pane_policy_pin_findings(head: Tree, pinned: Tree, pin_sha: str) -> list[str]:
-    """A linked pane must accept the New Tab account-pick request the current policy admits."""
-    current_text = head.read(PANE_POLICY)
-    if current_text is None:
-        return []
-    current = json.loads(current_text)
-    if PICKER_DEFAULT_REQUEST not in current.get("requests", []):
-        return []  # Older release branches intentionally refuse this operation.
-    pinned_text = pinned.read(PANE_POLICY)
-    old = json.loads(pinned_text) if pinned_text is not None else {}
-    old_params = old.get("known_params", {}).get(PICKER_DEFAULT_REQUEST, {}).get("params", [])
-    if PICKER_DEFAULT_REQUEST in old.get("requests", []) and {"scope", "routeId"} <= set(old_params):
-        return []
-    return [
-        f"red: New Tab Claude/Codex account switch needs {PICKER_DEFAULT_REQUEST} "
-        f"with scope and routeId, which pinned native pane policy {pin_sha[:12]} does not allow"
-    ]
+def pane_policy_findings(head: Tree, pin: Tree, *, check_modified: bool) -> list[str]:
+    """Compare the UI contract with the policy compiled into the selected FFI source.
+
+    A new UI request can compile against an existing check_frame entry point while the
+    pinned binary refuses its method or strips its parameters. Release checks also
+    reject drift in the rest of the behavioral policy (including tightened permissions).
+    Historical revisions without the contract still get the strict policy comparison.
+    """
+    contract_text = head.read(PANE_CONTRACT)
+    head_text = head.read(PANE_POLICY)
+    pin_text = pin.read(PANE_POLICY)
+    if contract_text is None and head_text is None and pin_text is None:
+        return []  # predates the pane policy (also used by isolated non-pane fixtures)
+    label = f"red: pane protocol in pinned CCmuxAppFFI {str(pin.rev)[:12]}"
+    if pin_text is None:
+        return [f"{label}: missing {PANE_POLICY}"]
+    findings: list[str] = []
+    try:
+        pinned = json.loads(pin_text)
+        if contract_text is not None:
+            contract = json.loads(contract_text)["methods"]
+            allowed = set(pinned["requests"]) | set(pinned["notifications"]) | {pinned["initialize"]}
+            known = pinned["known_params"]
+            for method, entry in sorted(contract.items()):
+                if method not in allowed:
+                    findings.append(f"{label}: missing-in-pin pane method '{method}'")
+                    continue
+                for kind in ("params", "acpmux"):
+                    missing = set(entry.get(kind, [])) - set(known.get(method, {}).get(kind, []))
+                    for key in sorted(missing):
+                        name = f"_meta.acpmux.{key}" if kind == "acpmux" else key
+                        findings.append(f"{label}: missing-in-pin pane parameter '{method} {name}'")
+        if check_modified:
+            if head_text is None:
+                return findings + [f"{label}: current {PANE_POLICY} is missing"]
+            current = json.loads(head_text)
+            # Documentation is never a runtime policy input. Everything else is conservative:
+            # a grant, revocation, gesture, scope or reply change must reach the binary together.
+            for key in sorted((set(current) | set(pinned)) - {"description", "notes"}):
+                if current.get(key) != pinned.get(key):
+                    findings.append(f"{label}: stale-in-pin pane policy field '{key}'")
+    except (ValueError, TypeError, KeyError, AttributeError) as exc:
+        findings.append(f"{label}: invalid pane policy or contract ({type(exc).__name__})")
+    return findings
 
 
 def check_repo(
@@ -713,7 +745,7 @@ def check_repo(
         pin_graph, pin_idents = derive_ffi_crate_graph(pin_tree)
         pin_ops = extract_rust_ops(pin_tree, pin_graph, pin_idents, not_built_dirs)
 
-        findings: list[str] = []
+        findings = pane_policy_findings(head_tree, pin_tree, check_modified=check_modified)
         missing_in_pin = sorted(op for op in swift_called if op not in pin_ops)
         for op in missing_in_pin:
             swift_loc = swift_called[op][0]
@@ -725,7 +757,6 @@ def check_repo(
 
         stale_modified: list[str] = []
         if check_modified:
-            findings.extend(pane_policy_pin_findings(head_tree, pin_tree, pin_sha))
             changed_by_crate = changed_built_ffi_files(repo, pin_sha, rev, head_graph, not_built_dirs)
             changed_files = [path for paths in changed_by_crate.values() for path in paths]
             if changed_files:
@@ -807,7 +838,7 @@ def main(argv: list[str]) -> int:
     if rc != 0 and findings:
         print(
             "app-ffi-op-pin: wait for app-ffi-release.yml / app-ffi-repin to pin a release "
-            "carrying these ops before merging Swift callers or shipping Nightly (docs/ci/app-ffi-release.md).",
+            "carrying these ops and pane policy before merging callers or shipping Nightly (docs/ci/app-ffi-release.md).",
             file=sys.stderr,
         )
     if rc == 0 and not args.report:
