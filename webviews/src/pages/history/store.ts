@@ -29,6 +29,7 @@ import {
   type HistoryListResult,
   type HistoryRange,
 } from "./types";
+import type { LinkClick } from "../shared/linkClick";
 
 export type Connection = "connecting" | "connected" | "disconnected";
 
@@ -401,8 +402,8 @@ export class HistoryStore {
   }
 
   /** Runs the row's restore action in the app (page open, go to, reopen, resume, run again). */
-  open(entry: HistoryEntry, newTab = false): Promise<void> {
-    return this.intent(ACTION_RUN, { action: "history.open", args: { id: entry.id, newTab } }, false);
+  open(entry: HistoryEntry, newTab = false, click?: LinkClick): Promise<void> {
+    return this.intent(ACTION_RUN, { action: "history.open", args: { id: entry.id, newTab, ...click } }, false);
   }
 
   remove(entry: HistoryEntry): Promise<void> {

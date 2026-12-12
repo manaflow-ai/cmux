@@ -396,8 +396,8 @@ public final class BrowserChromeView: NSView {
         }
     }
 
-    @objc private func goBack() { addressBar.revert(); tab.goBack() }
-    @objc private func goForward() { addressBar.revert(); tab.goForward() }
+    @objc private func goBack() { if !openHistoryEntryInNewTab(offset: -1, event: NSApp.currentEvent) { addressBar.revert(); tab.goBack() } }
+    @objc private func goForward() { if !openHistoryEntryInNewTab(offset: 1, event: NSApp.currentEvent) { addressBar.revert(); tab.goForward() } }
     @objc private func reloadOrStop() { if showsStop { tab.stop() } else { addressBar.revert(); tab.reload() } }
 
     // MARK: Tab binding

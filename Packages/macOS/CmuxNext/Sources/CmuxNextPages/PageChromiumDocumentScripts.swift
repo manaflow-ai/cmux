@@ -140,7 +140,7 @@ public nonisolated struct PageChromiumDocumentScripts: Sendable, Equatable {
         event.preventDefault();
         try {
           window.webkit.messageHandlers.\(navigateHandler).postMessage({
-            url: url.href, command: event.metaKey, shift: event.shiftKey, option: event.altKey, control: event.ctrlKey,
+            url: url.href, command: event.metaKey || event.button === 1, shift: event.shiftKey, option: event.altKey, control: event.ctrlKey,
           });
         } catch (_) {}
       });
