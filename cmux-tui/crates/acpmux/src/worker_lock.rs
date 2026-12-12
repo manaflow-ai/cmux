@@ -97,15 +97,6 @@ impl<T> RwLock<T> {
         }
     }
 
-    /// [`std::sync::RwLock::write`], but a wait leaves the runtime's workers.
-    pub(crate) fn write(&self) -> LockResult<RwLockWriteGuard<'_, T>> {
-        match self.0.try_write() {
-            Ok(guard) => Ok(guard),
-            Err(TryLockError::Poisoned(poisoned)) => Err(poisoned),
-            Err(TryLockError::WouldBlock) => crate::qos::off_worker(|| self.0.write()),
-        }
-    }
-
     /// The write lock, but while `slow_holder()` says a long read holds the lock (background
     /// work's scan of cold segments), it does not stand in the lock's queue: it tries again after
     /// waits that grow from 1 ms to 50 ms, for at most `patience`. Otherwise, and past `patience`,

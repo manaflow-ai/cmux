@@ -193,9 +193,6 @@ pub fn discoverable(head: &str) -> bool {
         .contains(head)
 }
 
-/// The Muse Code ACP adapter's program (cmux-muse-acp).
-pub const MUSE_ACP: &str = "muse-acp";
-
 /// Muse Code in a terminal tab, when `muse` itself is the ACP harness.
 pub const MUSE_TERMINAL: &str = "muse-terminal";
 
