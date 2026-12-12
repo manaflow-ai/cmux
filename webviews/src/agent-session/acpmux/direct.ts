@@ -12825,21 +12825,22 @@ export class AcpmuxDirectClient {
 
   async ensureSession(keepHold?: { key?: number }): Promise<string | undefined> {
     if (this.missingSession && !this.selectedSessionId) throw new Error(translate("error.notOpen"));
+    const generation = this.selectionGeneration;
+    const paneStart = this.creating ? undefined : this.pendingPaneStart?.();
+    if (paneStart) {
+      const sessionId = await paneStart;
+      // Selection advances when attach starts. Send may arrive on either side of that advance.
+      if (
+        sessionId &&
+        !this.closed &&
+        (this.selectionGeneration === generation || this.selectionGeneration === generation + 1) &&
+        this.selectedSessionId === sessionId
+      )
+        return sessionId;
+      throw startCancelled();
+    }
     // Never misroute a refused start to the prior chat or default harness.
     if (this.creating || !this.selectedSessionId) {
-      const generation = this.selectionGeneration;
-      const paneStart = this.creating ? undefined : this.pendingPaneStart?.();
-      if (paneStart) {
-        const sessionId = await paneStart;
-        if (
-          sessionId &&
-          !this.closed &&
-          this.selectionGeneration === generation + 1 &&
-          this.selectedSessionId === sessionId
-        )
-          return sessionId;
-        throw startCancelled();
-      }
       if (this.heldStartMode?.generation !== generation) this.heldStartMode = undefined;
       // A refused peer start stays sessionless; next Send retries it, not local.
       const sessionId = await (this.creating ??
@@ -13266,8 +13267,8 @@ export class AcpmuxDirectClient {
           !this.handoff.state.receipt))
     )
       throw new Error(translate("error.reviewContinuation"));
-    // A shown chat sends in-frame; a new chat waits (ensureSession).
-    const shown = this.creating ? undefined : this.selectedSessionId;
+    // A shown chat sends in-frame unless its replacement is still opening.
+    const shown = this.creating || this.pendingPaneStart?.() ? undefined : this.selectedSessionId;
     const sessionId = shown ?? (await this.ensureSession(sendHold));
     // No chat: sender gets the prompt back.
     if (!sessionId) throw new Error(translate("error.notOpen"));

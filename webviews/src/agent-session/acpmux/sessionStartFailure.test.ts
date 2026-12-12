@@ -199,9 +199,15 @@ test("a send waiting for a selected harness starts only in that new chat", async
   }
 });
 
-for (const outcome of ["opened", "refused", "left"] as const) {
-  test(`a first send waits for folder recovery when the recovery is ${outcome}`, async () => {
-    const fixture = await startFixture(false);
+for (const [previous, outcome] of [
+  [false, "opened"],
+  [false, "refused"],
+  [false, "left"],
+  [true, "opened"],
+  [true, "refused"],
+] as const) {
+  test(`a first send waits for ${outcome} folder recovery ${previous ? "over a previous chat" : "with no chat selected"}`, async () => {
+    const fixture = await startFixture(previous);
     const { client, requests } = fixture;
     const recovery = new FolderContinuation();
     client.pendingPaneStart = () => recovery.pendingSession();
@@ -230,6 +236,7 @@ for (const outcome of ["opened", "refused", "left"] as const) {
       if (outcome === "opened") {
         expect(sent.status).toBe("fulfilled");
         expect(client.selectedSession).toBeDefined();
+        expect(client.selectedSession).not.toBe(fixture.previousSession);
         expect(prompts.map((request) => request.params.sessionId)).toEqual([client.selectedSession]);
         expect(opened).toEqual({ status: "fulfilled", value: client.selectedSession });
       } else {
