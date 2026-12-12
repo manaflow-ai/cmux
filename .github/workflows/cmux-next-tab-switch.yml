@@ -224,7 +224,7 @@ jobs:
           WINDOW_H: ${{ vars.CI_TAB_SWITCH_WINDOW_H || '6' }}
         run: |
           set -uo pipefail
-          client="${CMUX_CI_CLIENT:?fleet-client action did not export CMUX_CI_CLIENT}"
+          client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
           if ! [[ -x "$client" ]]; then
             echo "::error title=Tab switch::$client is not installed on runner $RUNNER_NAME; nothing was measured."
             exit 1
