@@ -10,6 +10,7 @@ import { focusRoute } from "../../../ui/focusRoute";
 import { Input } from "../../../ui/Input";
 import { Select, type SelectOption } from "../../../ui/Select";
 import { Tooltip } from "../../../ui/Tooltip";
+import { useWindowColorScheme } from "../colorScheme";
 import { useSettingsState, useStore } from "../context";
 import { Icon } from "../icons";
 import { rowsByKey } from "../schema";
@@ -25,7 +26,7 @@ import { BackdropLink } from "./BackdropLink";
 
 const BACKGROUND_KEY = "appearance.background";
 const BACKGROUND_OPACITY_KEY = "appearance.backgroundOpacity";
-const DEFAULT_WALLPAPER_OPACITY = 0.8;
+const DARK_WALLPAPER_OPACITY = 0.8;
 const LAST_WALLPAPER_OPACITY_STORAGE_KEY = "cmux.settings.lastWallpaperOpacity";
 const DESKTOP_ID = "desktop";
 const DAILY_ID = "daily";
@@ -236,14 +237,15 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
   const rawOpacity = opacityRow?.value ?? state.host?.derived?.[BACKGROUND_OPACITY_KEY] ?? opacityRow?.default;
   const currentOpacity = typeof rawOpacity === "number" && Number.isFinite(rawOpacity) ? rawOpacity : 1;
   const lastWallpaperOpacityRef = useRef<number | null>(readLastWallpaperOpacity());
+  const windowColorScheme = useWindowColorScheme();
   const disabled = !state.connected || !state.readable;
 
   useEffect(() => {
-    if (current !== "none" && currentOpacity > 0 && currentOpacity < 1) {
+    if (current !== "none" && opacityRow?.customized && currentOpacity > 0 && currentOpacity < 1) {
       lastWallpaperOpacityRef.current = currentOpacity;
       writeLastWallpaperOpacity(currentOpacity);
     }
-  }, [current, currentOpacity]);
+  }, [current, currentOpacity, opacityRow?.customized]);
 
   // Build normalized catalog from real host backdrops, falling back to schema choices in bare mock mode.
   const catalog = useMemo<BackdropChoice[]>(() => {
@@ -573,6 +575,16 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
     };
   }, [open, closePopover]);
 
+  const wallpaperOpacityToRestore = useCallback(
+    () =>
+      lastWallpaperOpacityRef.current ??
+      readLastWallpaperOpacity() ??
+      // When selecting art from None, the host clears the opaque override.
+      // Let the light theme's own tint show through on a fresh pick.
+      (windowColorScheme === "dark" ? DARK_WALLPAPER_OPACITY : null),
+    [windowColorScheme],
+  );
+
   const restoreOpacityIfOpaque = useCallback(async () => {
     const snap = store.getSnapshot();
     const bg =
@@ -583,9 +595,9 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
     const opRaw = opRow?.value ?? snap.host?.derived?.[BACKGROUND_OPACITY_KEY] ?? opRow?.default;
     const op = typeof opRaw === "number" && Number.isFinite(opRaw) ? opRaw : 1;
     if (op < 0.999) return;
-    const target = lastWallpaperOpacityRef.current ?? readLastWallpaperOpacity() ?? DEFAULT_WALLPAPER_OPACITY;
-    await store.set(BACKGROUND_OPACITY_KEY, target);
-  }, [store]);
+    const target = wallpaperOpacityToRestore();
+    if (target !== null) await store.set(BACKGROUND_OPACITY_KEY, target);
+  }, [store, wallpaperOpacityToRestore]);
 
   const choose = async (item: BackdropChoice) => {
     if (disabled) return;
@@ -601,7 +613,7 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
     const opRaw = opRow?.value ?? snap.host?.derived?.[BACKGROUND_OPACITY_KEY] ?? opRow?.default;
     const op = typeof opRaw === "number" && Number.isFinite(opRaw) ? opRaw : currentOpacity;
     if (item.id === "none") {
-      if (bg !== "none" && op > 0 && op < 1) {
+      if (bg !== "none" && opRow?.customized && op > 0 && op < 1) {
         lastWallpaperOpacityRef.current = op;
         writeLastWallpaperOpacity(op);
       }
@@ -609,14 +621,10 @@ export function BackgroundShelf({ focus = null }: { focus?: string | null }) {
       if (op < 0.999) await store.set(BACKGROUND_OPACITY_KEY, 1);
       return;
     }
-    const wasOpaque = op >= 0.999;
-    await store.set(BACKGROUND_KEY, item.id);
-    if (wasOpaque) {
-      const target = lastWallpaperOpacityRef.current ?? readLastWallpaperOpacity() ?? DEFAULT_WALLPAPER_OPACITY;
-      await store.set(BACKGROUND_OPACITY_KEY, target);
-    } else {
-      await restoreOpacityIfOpaque();
-    }
+    const target = op >= 0.999 ? wallpaperOpacityToRestore() : null;
+    if (!(await store.set(BACKGROUND_KEY, item.id)).ok) return;
+    if (target !== null) await store.set(BACKGROUND_OPACITY_KEY, target);
+    else await restoreOpacityIfOpaque();
   };
 
   const runAction = async (fn: () => Promise<unknown>) => {

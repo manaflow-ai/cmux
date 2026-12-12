@@ -1024,8 +1024,8 @@ Object.assign(variants, {
       "dore-empyrean": DORE_EMPYREAN,
     },
     steps: [
-      wait('[data-card="backdrop"]'),
-      { selector: '[data-card="backdrop"] button[aria-pressed="true"]', action: "focus" },
+      wait('[data-card="backgroundShelf"]'),
+      { selector: '[data-card="backgroundShelf"] button[aria-pressed="true"]', action: "focus" },
     ],
     note: "The background picker grouped into Dark Art, Museum Icons, Calm and Doré, credited, one picked.",
   }),

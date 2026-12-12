@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "cmux-next" / "tool-packs.py"
 BASE = "https://files-next.cmux.com/tool-packs"
 TOOL = b"\xcf\xfa\xed\xfe the iPhone host " * 100
+BRIDGE = b"\x7fELF the Cloud v2 bridge " * 137
 
 
 def unzstd(data: bytes) -> bytes:
@@ -56,37 +57,46 @@ class SplitTests(unittest.TestCase):
         (self.bin / "cmux").chmod(0o755)
         (self.bin / "cmux-mobile-host").write_bytes(TOOL)
         (self.bin / "cmux-mobile-host").chmod(0o755)
+        (self.bin / "cmux-cloud-v2-bridge").write_bytes(BRIDGE)
+        (self.bin / "cmux-cloud-v2-bridge").chmod(0o755)
         self.out = self.tmp / "out"
 
     def run_script(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run([sys.executable, "-I", str(SCRIPT), *args], capture_output=True, text=True,
                               check=False)
 
-    def test_split_links_the_tool_to_cmux_and_pins_its_pack(self) -> None:
+    def test_split_links_the_tools_to_cmux_and_pins_each_pack(self) -> None:
         done = self.run_script("split", str(self.app), str(self.out), "--base-url", BASE + "/")
         self.assertEqual(done.returncode, 0, done.stderr)
-        host = self.bin / "cmux-mobile-host"
-        self.assertTrue(host.is_symlink())
-        self.assertEqual(os.readlink(host), "cmux")
 
         app_pin = json.loads((self.app / "Contents" / "Resources" / "tool-packs.json").read_text())
         self.assertEqual(app_pin, json.loads((self.out / "tool-packs.json").read_text()))
         self.assertEqual(app_pin["version"], 1)
-        tool = app_pin["tools"]["cmux-mobile-host"]
-        pack = (self.out / "cmux-mobile-host.tar.zst").read_bytes()
-        self.assertEqual(tool["size"], len(pack))
-        self.assertEqual(tool["sha256"], hashlib.sha256(pack).hexdigest())
-        self.assertEqual(tool["file_size"], len(TOOL))
-        self.assertEqual(tool["file_sha256"], hashlib.sha256(TOOL).hexdigest())
-        self.assertEqual(tool["url"], f"{BASE}/{tool['sha256']}/cmux-mobile-host.tar.zst")
+        expected = {
+            "cmux-mobile-host": TOOL,
+            "cmux-cloud-v2-bridge": BRIDGE,
+        }
+        self.assertEqual(set(app_pin["tools"]), set(expected))
+        for name, data in expected.items():
+            host = self.bin / name
+            self.assertTrue(host.is_symlink())
+            self.assertEqual(os.readlink(host), "cmux")
 
-        with tarfile.open(fileobj=io.BytesIO(unzstd(pack))) as tar:
-            members = tar.getmembers()
-            self.assertEqual([m.name for m in members], ["cmux-mobile-host"])
-            self.assertTrue(members[0].isreg())
-            self.assertEqual(members[0].mode, 0o755)
-            self.assertEqual(members[0].mtime, 0)
-            self.assertEqual(tar.extractfile(members[0]).read(), TOOL)
+            tool = app_pin["tools"][name]
+            pack = (self.out / f"{name}.tar.zst").read_bytes()
+            self.assertEqual(tool["size"], len(pack))
+            self.assertEqual(tool["sha256"], hashlib.sha256(pack).hexdigest())
+            self.assertEqual(tool["file_size"], len(data))
+            self.assertEqual(tool["file_sha256"], hashlib.sha256(data).hexdigest())
+            self.assertEqual(tool["url"], f"{BASE}/{tool['sha256']}/{name}.tar.zst")
+
+            with tarfile.open(fileobj=io.BytesIO(unzstd(pack))) as tar:
+                members = tar.getmembers()
+                self.assertEqual([m.name for m in members], [name])
+                self.assertTrue(members[0].isreg())
+                self.assertEqual(members[0].mode, 0o755)
+                self.assertEqual(members[0].mtime, 0)
+                self.assertEqual(tar.extractfile(members[0]).read(), data)
 
     def test_split_is_deterministic(self) -> None:
         copy = self.tmp / "copy.app"

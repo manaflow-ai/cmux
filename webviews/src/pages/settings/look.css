@@ -2186,14 +2186,22 @@
   display: flex;
 }
 
-:root[data-settings-look="refined"] .bg-shelf-name {
-  font-size: var(--text-caption);
-  line-height: 1.25;
+:root[data-settings-look="refined"] :is(.bg-shelf-name, .bg-pop-cap) {
+  max-inline-size: 100%;
+  font-size: var(--text-detail);
+  line-height: var(--text-detail--line-height);
   color: var(--polish-muted);
-  text-align: center;
+  text-align: start;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+:root[data-settings-look="refined"] .bg-shelf-name {
+  /* Center short titles as boxes so long titles still truncate from the end. */
+  align-self: center;
+  box-sizing: border-box;
+  inline-size: max-content;
   padding: 0 var(--look-px-1);
 }
 
@@ -2670,15 +2678,6 @@
 :root[data-settings-look="refined"] .bg-pop-tile[aria-pressed="true"] .bg-pop-thumb {
   outline: none;
   box-shadow: 0 0 0 2px var(--accent);
-}
-
-:root[data-settings-look="refined"] .bg-pop-cap {
-  font-size: var(--text-caption);
-  line-height: 1.25;
-  color: var(--polish-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 :root[data-settings-look="refined"] .bg-pop-tile[aria-pressed="true"] .bg-pop-cap {
