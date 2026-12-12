@@ -214,8 +214,8 @@ def signs_in(job: dict) -> bool:
 
 # A packed cmux-ctl-linux-x64 slot hands the job's steps to a Linux pool machine, which has no ~/.local/bin/cmux-ci (a
 # gateway Mac had one). Since #78954 moved the gateway clients there, a job that falls back to that path with no
-# .github/actions/fleet-client step before it failed in seconds: "cmux-ci is not installed on runner
-# cmux-ctl-ovh-4-ctl-linux-059" (ios-sim-linux-build.yml build-fleet, run 48973380617, 2026-12-12).
+# .github/actions/fleet-client step before it failed in seconds: "cmux-ci is not installed on runner ..."
+# (ios-sim-linux-build.yml build-fleet, run 48973380617, 2026-12-12).
 INSTALLED_CLIENT = re.compile(r"\.local/bin/cmux-ci\b")
 INLINE_FETCH = re.compile(r"fleet_client_fetch\.py\"?\s+fetch\b")
 # Packed-slot jobs that still read the installed client with no fetch before it: each fails "cmux-ci is not
