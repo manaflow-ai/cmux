@@ -93,25 +93,15 @@ struct ChiefWire {
         )
     }
 
-<<<<<<< ours
     /// The hash of a video part's poster (`poster.hash`), nil without one.
     static func posterHash(_ part: [String: Any]) -> String? {
         (part["poster"] as? [String: Any])?["hash"] as? String
     }
 
-    /// `peerReadSeq`: Chief's read cursor; my messages at or below it read as Read. `movies`: the Mac's
-    /// recordings this message names, read to this phone by path (``ChiefLocalVideo``); each one's line
-    /// leaves the text and shows as a video bubble.
-    func message(_ object: [String: Any], peerReadSeq: Int, bytes: [String: Data] = [:],
-                 movies: [String: ChiefMacMovie] = [:]) -> ConversationMessage? {
-=======
-    /// A `card` part (https://github.com/manaflow-ai/cmux/issues/25830) as the
-    /// model's card; nil for a kind or shape this phone does not know (the
-    /// owner refuses those, so it is an older phone reading a newer card).
-    /// A browser card's screenshot renders from `bytes` like an attachment.
+    /// A Chief card part mapped to the phone's conversation card model.
     func card(_ part: [String: Any], bytes: [String: Data] = [:]) -> ConversationCard? {
         guard part["type"] as? String == "card" else { return nil }
-        let url = (part["url"] as? String).flatMap { URL(string: $0) }
+        let url = (part["url"] as? String).flatMap(URL.init(string:))
         switch part["kind"] as? String {
         case "browser":
             guard let step = part["step"] as? String else { return nil }
@@ -139,7 +129,7 @@ struct ChiefWire {
         }
     }
 
-    /// The hash of a part's bytes to read: an attachment's, or a browser card's screenshot.
+    /// Returns the byte hash needed to render an attachment or browser-card screenshot.
     static func byteHash(_ part: [String: Any]) -> String? {
         switch part["type"] as? String {
         case "attachment": return part["hash"] as? String
@@ -148,9 +138,11 @@ struct ChiefWire {
         }
     }
 
-    /// `peerReadSeq`: Chief's read cursor; my messages at or below it read as Read.
-    func message(_ object: [String: Any], peerReadSeq: Int, bytes: [String: Data] = [:]) -> ConversationMessage? {
->>>>>>> theirs
+    /// `peerReadSeq`: Chief's read cursor; my messages at or below it read as Read. `movies`: the Mac's
+    /// recordings this message names, read to this phone by path (``ChiefLocalVideo``); each one's line
+    /// leaves the text and shows as a video bubble.
+    func message(_ object: [String: Any], peerReadSeq: Int, bytes: [String: Data] = [:],
+                 movies: [String: ChiefMacMovie] = [:]) -> ConversationMessage? {
         guard let id = object["id"] as? String, let seq = (object["seq"] as? NSNumber)?.intValue,
               let author = object["author"] as? String else { return nil }
         let parts = object["parts"] as? [[String: Any]] ?? []
