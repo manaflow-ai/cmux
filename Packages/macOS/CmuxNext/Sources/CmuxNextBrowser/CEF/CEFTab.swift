@@ -222,9 +222,6 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     /// Answers a dynamic path at once, in the turn Chromium asks, when it can; nil from it, or no
     /// answerer, asks ``pageResources``.
     @ObservationIgnored public var readyPageResource: (@MainActor (URL) -> CEFPageResponse?)?
-    /// Hands a dynamic path, in the turn Chromium asks, to a read that runs and answers off the
-    /// main actor, when it can; nil from it, or no answerer, asks ``pageResources``.
-    @ObservationIgnored public var detachedPageResource: (@MainActor (URL, String?) -> (@Sendable () async -> CEFPageResponse)?)?
     /// A drag of these files from outside the app entered the page (a cmux page hands such a drop
     /// to its host); nil ignores it.
     @ObservationIgnored public var pageFilesDragged: (@MainActor ([URL]) -> Void)?
