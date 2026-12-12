@@ -37,6 +37,9 @@ pub(crate) struct Record {
     /// Unix seconds when `access_token` expires.
     #[serde(default)]
     pub expires_at: i64,
+    /// Unix seconds when `access_token` was issued (0: written before this was kept).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub issued_at: i64,
     #[serde(default)]
     pub scopes: Vec<String>,
 }
@@ -53,7 +56,20 @@ impl std::fmt::Debug for Record {
     }
 }
 
+fn is_zero(value: &i64) -> bool {
+    *value == 0
+}
+
 impl Record {
+    /// Half the access token's lifetime, in seconds (0 when the issue time is unknown).
+    pub fn half_life(&self) -> i64 {
+        if self.issued_at > 0 && self.expires_at > self.issued_at {
+            (self.expires_at - self.issued_at) / 2
+        } else {
+            0
+        }
+    }
+
     /// Signed in with Codex's client and still holding a refresh token.
     pub fn signed_in(&self) -> bool {
         self.client_id == CODEX_CLIENT_ID && !self.refresh_token.is_empty()

@@ -42,17 +42,18 @@ public nonisolated struct AgentPageOps {
         var methods = Dictionary(uniqueKeysWithValues: [
             "pane.checkpointAvailability", "pane.commandAvailability", "pane.composerFilled", "pane.framePacing", "pane.painted", "pane.renderFailed", "pane.launchSettle", "pane.inputEchoed", "pane.clientReady", "pane.renderRate", "pane.saveLog", "pane.saveFile", "pane.finishSound", "pane.showContextUsage", "pane.showDictation", "pane.setScrollToBottomOnSend", "pane.setDisplay", "pane.setAttachmentView", "pane.setComposerRing", "pane.setDictationSource", "pane.setRemoteControl", "pane.noticeAction", "tips.state",
             "pane.edit", "pane.setQuickActions", "tab.open", "run.attach", "tab.typeAhead", "tab.jump", "cloud.preview.open",
-            "newTab.remember", "newTab.setTemplate", "nowPlaying.command", "readAloud.speak", "readAloud.stop", "chat.attention.open", "newTab.inputReady", "newTab.touched", "newTab.context", "newTab.cloudPick", "newTab.warm", "newTab.toolbarMenu", "shortcut.edit", "action.run", "editors.list", "file.open", "browser.open",
-            "project.list", "project.icon", "folder.complete", "agent.avatar", "agent.avatar.set", "agent.avatar.remove", "agent.mini", "agent.mini.show", "chief.face", "harness.symbol", "project.browse", "workspace.chooseFolder", "workspace.useFolder", "chat.folder.choose", "machine.share.self", "share.op", "chat.attach.choose", "chat.attach.dropped", "chat.attach.source", "chat.attach.external", "attachment.sourceIcon", "app.action", "chats.open", "chats.resume", "chats.openInTerminal", "chats.watch", "chats.page",
-            "quick.dismiss", "quick.openInWindow", "quick.startInBackground", "quick.setOnTop", "quick.setCollapsed", "quick.floatingState", "quick.context", "pane.action", "pane.moveToMachine", "pane.tabState", "pane.tabRowTools", "pane.sessionInfo", "pane.sessionInfo.overlays", "pane.sessionInfo.pinch", "pane.glass", "pane.toastAvoidance", "pane.toast", "pane.copyText", "pane.tabRowTools.set", "pane.tabRowTools.openMenu", "customizations.menu", "chat.toolCard.respond", "chat.computerUsePreview", "chat.upload", "chat.btw.inline", "chat.sideChat", "chat.subagentBack", "chat.subagentPane", "chat.subagentShown", "chat.processTerminal", "chat.openTab", "chat.tryAnotherApproach", "cloud.folder.add", "chat.offer.open", "chat.asks.open", "chat.asks.answer", "chat.newHere", "chat.unsentDraft", "chat.cloudStartQueue", "chat.leftover", "chat.leftoverTaken", "chat.scrollAnchor", "chat.scrollAnchor.get", "chat.tail", "chat.tail.get", "chat.snapshot.put", "chat.snapshot.get", "chat.draftAttachments", "chat.draftAttachments.get", "chat.asks.pending",
+            "newTab.remember", "newTab.setTemplate", "nowPlaying.command", "readAloud.speak", "readAloud.stop", "chat.attention.open", "newTab.inputReady", "newTab.touched", "newTab.viewShown", "newTab.context", "newTab.cloudPick", "newTab.warm", "newTab.toolbarMenu", "shortcut.edit", "action.run", "editors.list", "file.open", "browser.open",
+            "project.list", "project.icon", "folder.complete", "agent.avatar", "agent.avatar.set", "agent.avatar.remove", "chief.face", "harness.symbol", "project.browse", "workspace.chooseFolder", "workspace.useFolder", "chat.folder.choose", "machine.share.self", "share.op", "chat.attach.choose", "chat.attach.dropped", "chat.attach.source", "chat.attach.external", "attachment.sourceIcon", "app.action", "chats.open", "chats.resume", "chats.openInTerminal", "chats.watch", "chats.page",
+            "quick.dismiss", "quick.openInWindow", "quick.startInBackground", "quick.setOnTop", "quick.setCollapsed", "quick.floatingState", "quick.context", "pane.action", "pane.moveToMachine", "pane.tabState", "pane.tabRowTools", "pane.sessionInfo", "pane.sessionInfo.overlays", "pane.sessionInfo.pinch", "pane.glass", "pane.toastAvoidance", "pane.toast", "pane.copyText", "pane.tabRowTools.set", "pane.tabRowTools.openMenu", "pane.tabRowTools.popupClosed", "customizations.menu", "chat.toolCard.respond", "chat.computerUsePreview", "chat.upload", "chat.btw.inline", "chat.sideChat", "chat.subagentBack", "chat.subagentPane", "chat.subagentShown", "chat.processTerminal", "chat.openTab", "chat.offer.open", "chat.asks.open", "chat.asks.answer", "chat.newHere", "chat.unsentDraft", "chat.leftover", "chat.leftoverTaken", "chat.scrollAnchor", "chat.scrollAnchor.get", "chat.tail", "chat.tail.get", "chat.snapshot.put", "chat.snapshot.get", "chat.startPick", "chat.draftAttachments", "chat.draftAttachments.get", "chat.asks.pending",
             "shell.run", "shell.read", "shell.stop", "harness.update", "harness.restart",
+            AgentPaneRenderActionRequest.runCommandMethod, AgentPaneRenderActionRequest.openUrlMethod,
             "git.diff", "git.status", "git.commit", "git.push", "git.worktree.create", "git.worktree.apply", "git.worktree.remove", "git.worktree.setup", "git.worktree.setup.run", "git.githubRepository", "file.search", "git.checkpoint.diff", "turn.undo", "git.stage", "git.unstage", "git.stageHunk", "git.unstageHunk", "git.pullRequest", "project.instructions", "project.addFiles", "composer.capture",
             "externalAccess.openSettings",
             "dictation.toggle", "dictation.handoff", "dictation.sources", "dictation.start", "dictation.stop", "dictation.cancel", "dictation.openSettings", "dictation.audio", "dictation.recording.upload", "dictation.recording.cancel",
             "transport.open", "transport.send", "transport.close", "transport.ack", "transport.gesture", "transport.gesture.release",
-            "chat.missing", "uiPointer.report", "designSelection.released", "acpmux.restart", "sandbox.run", "sandbox.state", "cloud.signIn", "cloud.signInCancel", "cloud.setUp", "cloud.setupState", "cloud.setup.state", "cloud.connect", "cloud.startChat", "cloud.repickChat", "cloud.answerStart", "cloud.handoffTurn",
-            // Fork before a risky step (paneSnapshot.ts forkFirst): its own line so the list above merges cleanly.
-            "cloud.forkFirst",
+            "chat.missing", "uiPointer.report", "designSelection.released", "acpmux.restart", "sandbox.run", "sandbox.state", "cloud.signIn", "cloud.signInCancel", "cloud.setUp", "cloud.setup.state", "cloud.connect", "cloud.inference.consent", "cloud.limit.ask",
+            // The chat's viewer annotations after each change (annotations/viewerAnnotationBridge.ts).
+            "annotations.changed",
             // The pricing card's Subscribe (cloud.plan.subscribe {plan}: pro or max), which opens that plan's checkout.
             "cloud.plan.subscribe",
             // The composer streams every upload (cloudUploads.ts); without these the page fell back to one frame, which refuses a file over 24 MiB (#28647).
@@ -67,8 +68,7 @@ public nonisolated struct AgentPageOps {
         ].map { ($0, $0) })
         for action in AgentPaneIMessageAction.allCases { methods["imessage.\(action.rawValue)"] = "imessage.\(action.rawValue)" }
         for method in AgentPaneReplyRequest.methods.union(AgentPaneEnvironmentRequest.methods).union(AgentPaneCloudMachineRequest.methods).union(AgentPaneCloudRepositoryRequest.methods)
-            .union(AgentPaneCloudEnvironmentRequest.methods).union(AgentPaneCloudFolderEnvRequest.methods).union(AgentPaneGitHubRequest.methods).union(AgentPaneCloudReservationRequest.methods).union(AgentPaneCloudTurnRewind.methods).union(AgentProjectPaletteRequest.methods)
-            .union(AgentPaneCloudSnapshotRequest.methods).union(AgentPaneCloudSpareWarmRequest.methods) { methods[method] = method }
+            .union(AgentPaneCloudEnvironmentRequest.methods).union(AgentPaneCloudFolderEnvRequest.methods).union(AgentPaneGitHubRequest.methods).union(AgentProjectPaletteRequest.methods) { methods[method] = method }
         methods["handshake"] = "ready"
         methods["session.persist"] = "chat.persistSession"
         return methods
@@ -159,6 +159,8 @@ public final class AgentPageProvider: PageProvider {
     /// The ids of browser picks that left the composer (`designSelection.released {ids}`): removed
     /// or sent. ``AgentPaneView`` passes them to the browser, which takes their pins off the page.
     public var onDesignSelectionReleased: @MainActor ([String]) -> Void = { _ in }
+    /// The chat's viewer annotations (`annotations.changed {annotations}`), for the viewers of their files.
+    public var onViewerAnnotationsChanged: @MainActor (JSONValue) -> Void = { _ in }
     /// The page's flicker events (`diag.flicker`, `{events}`), for the pane's ring file
     /// (``AgentPageFlickerLog/recordPage(_:page:pid:)``). ``AgentPaneView`` sets it; until then they are dropped.
     public var onFlicker: @MainActor (JSONValue) -> Void = { _ in }
@@ -433,6 +435,11 @@ public final class AgentPageProvider: PageProvider {
         }
         // Needs you's read of a chat's open requests: the host's, never the relay's (AgentPanePendingAsks).
         if method == "chat.asks.pending" { return try await pendingAsks.reply(params, op: op, socket: pendingAsksSocket()) }
+        // What a split from this chat starts its new chat as (AgentChatStartPicks): the chat's, by its tab.
+        if method == AgentChatStartPicks.method {
+            if let tab = tabKey() { AgentChatStartPicks.shared.note(AgentChatStartPick(params: params), tab: tab) }
+            return .object(["ok": .bool(true)])
+        }
         if method == "uiPointer.report" {
             onUiPointerReport(params)
             return .object(["ok": .bool(true)])
@@ -442,6 +449,10 @@ public final class AgentPageProvider: PageProvider {
             let ids = (params["ids"]?.arrayValue ?? []).compactMap(\.stringValue)
                 .filter { $0.hasPrefix("design-") && $0.count <= 64 }.prefix(64)
             if !ids.isEmpty { onDesignSelectionReleased(Array(ids)) }
+            return .object(["ok": .bool(true)])
+        }
+        if method == "annotations.changed" {
+            onViewerAnnotationsChanged(params)
             return .object(["ok": .bool(true)])
         }
         if method.hasPrefix("chat.draftAttachments") { return try await Self.draftAttachments(method, params: params, op: op) }
@@ -464,33 +475,5 @@ public final class AgentPageProvider: PageProvider {
         // page params. Pass it through only at this seam so shared-page user-only writes survive a
         // long native menu, while the legacy bridge still uses its pane gesture credit.
         return try Self.value(of: await model.respond(to: request, userGesture: context.userGesture))
-    }
-
-    /// `params` less a `chat.subagentPane`'s `handOver` (``AgentPaneTailCache/keepHandOver(of:params:pageGeneration:)``);
-    /// every other method's params as they are.
-    nonisolated static func withoutHandOver(_ params: JSONValue, of method: String) -> JSONValue {
-        guard method == "chat.subagentPane", case .object(var members) = params,
-              members.removeValue(forKey: "handOver") != nil else { return params }
-        return .object(members)
-    }
-
-    /// The value of an ``AgentPaneReply``, or its failure as a ``PageError``. The model's code and
-    /// message are kept; its `origin` and `details` travel in the error's details.
-    public nonisolated static func value(of reply: [String: Any]) throws -> JSONValue {
-        if reply["ok"] as? Bool == true {
-            guard let value = reply["value"] else { return .null }
-            guard let json = JSONValue(foundation: value) else {
-                throw PageError(code: "native.failed", message: "The agent pane reply is not JSON")
-            }
-            return json
-        }
-        let error = reply["error"] as? [String: Any] ?? [:]
-        var details: [String: JSONValue] = [:]
-        if let origin = error["origin"] as? String { details["origin"] = .string(origin) }
-        if let inner = error["details"].flatMap(JSONValue.init(foundation:)) { details["details"] = inner }
-        throw PageError(code: error["code"] as? String ?? "native.failed",
-                        message: error["userMessage"] as? String ?? "",
-                        retryable: error["retryable"] as? Bool ?? false,
-                        details: details.isEmpty ? nil : .object(details))
     }
 }

@@ -17,9 +17,9 @@ use anyhow::{Result, anyhow};
 use clap::Subcommand;
 use serde_json::{Value, json};
 
-use crate::cli::errors::AppError;
-use crate::cli::output::print_json;
 use crate::client::Client;
+use crate::errors::AppError;
+use crate::output::print_json;
 use crate::rpc::method;
 
 #[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
@@ -47,6 +47,12 @@ pub enum BgCmd {
         /// Include tasks started by other subagents or the lead.
         #[arg(long)]
         all: bool,
+        /// Only tasks still running (the daemon leaves the ended ones out).
+        #[arg(long)]
+        running: bool,
+        /// Only this task (repeat for more), whatever its state.
+        #[arg(long = "id", value_name = "ID")]
+        ids: Vec<String>,
     },
     /// Print a background task's output (the last 64 KiB by default).
     Output {
@@ -109,17 +115,38 @@ fn shell_quote(word: &str) -> String {
 /// only when it matched the session's own thread; one that could not be matched (no proven
 /// session, or the info call did not answer in 2 s) says so, so it acts on no one's tasks rather
 /// than the lead's (a1435's review, 2026-12-03).
-pub(crate) fn caller_flags(sending: &crate::cli::sender::SendingAs) -> (bool, bool) {
-    use crate::cli::sender::CodexThread;
+pub(crate) fn caller_flags(sending: &crate::sender::SendingAs) -> (bool, bool) {
+    use crate::sender::CodexThread;
     if sending.subagent.is_some() {
         return (false, false);
     }
     (sending.codex == CodexThread::Lead, sending.codex == CodexThread::Unknown)
 }
 
+/// A daemon from before `running`/`ids` answers every task: keep only what was asked, so the
+/// command means the same on either.
+fn narrow_old_reply(params: &Value, reply: &mut Value) {
+    if reply.get("filteredOut").is_some() {
+        return;
+    }
+    let running = params.get("running").and_then(Value::as_bool).unwrap_or(false);
+    let ids: Option<Vec<&str>> = params
+        .get("ids")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect());
+    if !running && ids.is_none() {
+        return;
+    }
+    let Some(tasks) = reply.get_mut("tasks").and_then(Value::as_array_mut) else { return };
+    tasks.retain(|t| {
+        (!running || text(t, "state") == "running")
+            && ids.as_ref().is_none_or(|ids| ids.contains(&text(t, "id")))
+    });
+}
+
 pub async fn run(client: &Client, cmd: BgCmd, json_out: bool) -> Result<()> {
     let session = current_session()?;
-    let sending = crate::cli::sender::sending_as_on(client, None).await;
+    let sending = crate::sender::sending_as_on(client, None).await;
     let caller_subagent = sending.subagent.as_ref().map(|s| s.to_value());
     let (caller_lead, caller_unknown) = caller_flags(&sending);
     let (method, params) = match cmd {
@@ -150,11 +177,13 @@ pub async fn run(client: &Client, cmd: BgCmd, json_out: bool) -> Result<()> {
                 }),
             )
         }
-        BgCmd::List { all } => (
+        BgCmd::List { all, running, ids } => (
             method::MUX_BG_LIST,
             json!({
                 "sessionId": session,
                 "all": all,
+                "running": running.then_some(true),
+                "ids": (!ids.is_empty()).then_some(ids),
                 "callerSubagent": caller_subagent,
                 "callerLead": caller_lead,
                 "callerUnknown": caller_unknown,
@@ -183,7 +212,10 @@ pub async fn run(client: &Client, cmd: BgCmd, json_out: bool) -> Result<()> {
             }),
         ),
     };
-    let reply = client.request(method, params).await?;
+    let mut reply = client.request(method, params.clone()).await?;
+    if method == method::MUX_BG_LIST {
+        narrow_old_reply(&params, &mut reply);
+    }
     if json_out {
         print_json(&reply);
         return Ok(());

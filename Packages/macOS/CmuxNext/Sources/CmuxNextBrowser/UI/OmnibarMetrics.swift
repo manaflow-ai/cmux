@@ -37,10 +37,14 @@ public nonisolated struct OmnibarMetrics: Equatable, Sendable {
     public var starIconSize: CGFloat
     /// The star's button and hover plate: Helium's, a square the bar's height less its edge inset on each side (24 pt on
     /// Compact's 28 pt bar; Lucas 2026-11-18: "match it 1:1"), or a density's `omnibarStarPlateSize` (Default's 28 pt,
-    /// Compact's padding around its 16 pt star).
+    /// Compact's padding around its 16 pt star) less what the bar is shorter than the density's own `omnibarHeight`.
     public var starPlateSize: CGFloat
-    /// The star's ink height over its drawing side: 27 rows at 2x on a 23.5 pt side.
-    public static let starInkRatio: CGFloat = 13.5 / 23.5
+    /// Explicit box sizes for the 45%-ink omnibar and toolbar glyph table (nil on pure token callers).
+    public var moreIconSize: CGFloat?
+    public var chipIconSize: CGFloat?
+    public var annotateIconSize: CGFloat?
+    /// The rounded Chromium bookmark star has 12.33 units of ink height on its 24-unit grid.
+    public static let starInkRatio: CGFloat = 12.33 / 24
 
     /// `browser.omnibar.height`'s allowed range in points (the settings row's range,
     /// `BrowserOmnibarSetting.heightRange`; `OmnibarDensityTests` keeps the two equal).
@@ -92,8 +96,12 @@ public nonisolated struct OmnibarMetrics: Equatable, Sendable {
         // A density's `omnibarTrailingIconSize` (Helium's `kLocationBarTrailingIconSize` 18, Chrome's 20).
         trailingIconSize = min(tokens.tokens["omnibarTrailingIconSize"].map { CGFloat($0) } ?? tokens.resolve(compact: 18, comfortable: 20), barHeight - 6)
         extensionsIconSize = min(tokens.tokens["omnibarExtensionsGlyphSize"].map { CGFloat($0) } ?? toolbarIconSize, buttonSize)
-        starPlateSize = min(barHeight, tokens.tokens["omnibarStarPlateSize"].map { CGFloat($0) }
-            ?? max(0, barHeight - 2 * (tokens.tokens["omnibarEdgeInset"].map { CGFloat($0) } ?? 2)))
+        // A density's plate is for the density's own bar (Default's 28 pt on `omnibarHeight` 34: 3 pt from the bar's top
+        // and bottom). A shorter bar (a tab tall: Default's 30 pt) keeps that gap: 24 pt. At 28 pt the plate filled
+        // the bar, and the pointer's plate and the star's had no room side by side (Lucas 2026-12-05).
+        let shorter = max(0, (tokens.tokens["omnibarHeight"].map { CGFloat($0) } ?? barHeight) - barHeight)
+        starPlateSize = min(barHeight, max(0, tokens.tokens["omnibarStarPlateSize"].map { CGFloat($0) - shorter }
+            ?? barHeight - 2 * (tokens.tokens["omnibarEdgeInset"].map { CGFloat($0) } ?? 2)))
         starIconSize = min(tokens.tokens["omnibarStarGlyphSize"].map { CGFloat($0) } ?? toolbarIconSize,
                            starPlateSize / Self.starInkRatio)
     }
@@ -117,9 +125,64 @@ public nonisolated struct OmnibarMetrics: Equatable, Sendable {
     /// ``current`` derived afresh from the density, Interface Size and cmux.json's overrides.
     @MainActor static var derived: OmnibarMetrics {
         let overrides = OmnibarGlassAppearance.current
-        return OmnibarMetrics(tokens: Metrics.tokens, height: overrides.height, fontSize: overrides.fontSize,
+        // The field is a tab tall with the tab title's size, in the tab row (the compact layout) and in its own row
+        // under the tabs (Lucas 2026-12-04: "for separate ... the search bar is the same height as the new tab and
+        // also the same font size"; Default drew a 34 pt bar with 14 pt text under 30 pt tabs).
+        let height = overrides.height ?? Double(Metrics.tabHeight)
+        let fontSize = overrides.fontSize ?? Double(Typography.tabTitleSize(Metrics.tokens) * Typography.userScale)
+        var metrics = OmnibarMetrics(tokens: Metrics.tokens, height: height, fontSize: fontSize,
                               textScale: Typography.userScale, rowHeight: Metrics.tokens.tokens["omnibarHeight"].map { Metrics.scale(CGFloat($0)) } ?? Metrics.tabHeight, glyphSide: Metrics.toolbarGlyphSize,
                               buttonSide: Metrics.tabBarControlSide)
+        // Exact, where the rules above round to whole points: Compact's and Spacious's tab title is a half point off one.
+        // A text size the person set keeps the room it needs: the bar grows past the tab for it.
+        if overrides.height == nil { metrics.barHeight = max(Metrics.tabHeight, overrides.fontSize == nil ? 0 : Self.minimumBarHeight(fontSize: metrics.fontSize)) }
+        if overrides.fontSize == nil { metrics.fontSize = Typography.tabTitle.pointSize }
+        // Apply the per-density 45%-ink icon box table while keeping custom row-height and icon-size edits live.
+        let (preset, iconTable) = ToolbarIconTable.forDensity(Metrics.tokens)
+        let baseToolbarGlyph = Metrics.scale(preset.tokens.toolbarGlyphSize)
+        let toolbarScale = baseToolbarGlyph > 0 ? Metrics.toolbarGlyphSize / baseToolbarGlyph : 1
+        let toolbarBox = min(Metrics.scale(iconTable.toolbar) * toolbarScale, metrics.buttonSize)
+        metrics.toolbarIconSize = toolbarBox
+        metrics.extensionsIconSize = toolbarBox
+        metrics.moreIconSize = toolbarBox
+        let baseTabIcon = Metrics.scale(CGFloat(preset.tokens.tokens["tabIconSize"] ?? 16.5))
+        let chipScale = baseTabIcon > 0 ? Metrics.tabIconSize / baseTabIcon : 1
+        metrics.chipIconSize = min(Metrics.scale(iconTable.chip) * chipScale, metrics.barHeight)
+        let plateHeight = min(metrics.barHeight, Metrics.tabHeight)
+        metrics.starPlateSize = min(plateHeight, max(0, plateHeight - 2 * Metrics.scale(2)))
+        metrics.annotateIconSize = min(Metrics.scale(iconTable.annotate), metrics.starPlateSize)
+        metrics.starIconSize = min(Metrics.scale(iconTable.star), metrics.starPlateSize / Self.starInkRatio)
+        return metrics
+    }
+
+    /// Per-density icon box table targeting 45% ink height relative to each density's bar height.
+    private struct ToolbarIconTable {
+        let toolbar: CGFloat
+        let chip: CGFloat
+        let annotate: CGFloat
+        let star: CGFloat
+
+        static func forDensity(_ tokens: DensityTokens) -> (DensityPreset, ToolbarIconTable) {
+            let preset = DensityPreset(rawValue: tokens.id)
+                ?? tokens.basedOn.flatMap(DensityPreset.init(rawValue:))
+                ?? fallbackPreset(level: tokens.level)
+            let table: ToolbarIconTable = switch preset {
+            case .ultraCompact: ToolbarIconTable(toolbar: 18.5, chip: 15.0, annotate: 15.0, star: 21.0)
+            case .compact:      ToolbarIconTable(toolbar: 21.0, chip: 17.0, annotate: 17.5, star: 23.5)
+            case .cozy:         ToolbarIconTable(toolbar: 22.5, chip: 18.5, annotate: 18.5, star: 25.0)
+            case .comfortable:  ToolbarIconTable(toolbar: 24.0, chip: 20.0, annotate: 19.5, star: 27.0)
+            case .spacious:     ToolbarIconTable(toolbar: 26.5, chip: 22.0, annotate: 22.0, star: 29.5)
+            }
+            return (preset, table)
+        }
+
+        private static func fallbackPreset(level: Double) -> DensityPreset {
+            if level < -0.15 { return .ultraCompact }
+            if level < 0.25 { return .compact }
+            if level < 0.75 { return .cozy }
+            if level < 1.25 { return .comfortable }
+            return .spacious
+        }
     }
 
     private static func clamp(_ value: Double, _ range: ClosedRange<Double>) -> Double {

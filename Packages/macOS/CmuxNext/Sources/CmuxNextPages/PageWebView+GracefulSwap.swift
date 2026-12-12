@@ -38,7 +38,7 @@ extension PageWebView {
         // WebKit: over the view, since it paints its own background between the old document and the
         // new one's first script (a blank frame on Settings in the after-run). Chromium draws in a window
         // of its own over this view, so its still goes under the WebKit view, where that window shows it.
-        addSubview(cover, positioned: showsChromium ? .below : .above, relativeTo: webKitView)
+        addSubview(cover, positioned: showsChromium ? .below : .above, relativeTo: webViewIfLoaded ?? chromiumSession?.page.contentView)
         reloadPage()
         let probe = await waitForSwapRestored()
         // Once the restored frame is on screen (Chromium draws in its own window a frame later).

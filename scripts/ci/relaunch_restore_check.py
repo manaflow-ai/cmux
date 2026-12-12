@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Relaunch restore (cmuxterm-hq#7149 row L5): quit cmux NEXT, open it again, and everything is back.
 
-Leo, 2026-11-05: "It's like a binary. Like, did you hit it? Did you not fucking hit it?" The row passes when,
+Leo, 2026-11-05: "It's like a binary. Like, did you hit it? Did you not hit it?" The row passes when,
 after Quit and Keep Sessions and a relaunch, every workspace, terminal and chat is back: the terminal's own
 process is the same pid and still alive (the cmux-tui daemon kept it), its scrollback hashes the same
 (sha256), the chat is bound to its tab again with the same messages, and the app is usable less than

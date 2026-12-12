@@ -164,7 +164,7 @@ pub(super) fn make(base: &Path, key: &str) -> Result<PathBuf, String> {
     Ok(current)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_server, unix))]
 mod tests {
     use super::*;
 

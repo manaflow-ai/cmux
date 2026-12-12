@@ -155,6 +155,21 @@ test("an open PR from another chat here is suggested, with a Tab keycap", async 
   expect(key()).toBe("tab");
 });
 
+test("composition hides the empty prompt placeholder until it commits", async () => {
+  await render(fresh([]));
+  const placeholder = host.querySelector<HTMLElement>(".acpmux-md-placeholder")!;
+  const editor = field();
+  expect(placeholder.hidden).toBe(false);
+  await act(async () => {
+    editor.dispatchEvent(new dom.window.CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+  });
+  expect(placeholder.hidden).toBe(true);
+  await act(async () => {
+    editor.dispatchEvent(new dom.window.CompositionEvent("compositionend", { bubbles: true, data: "あ" }));
+  });
+  expect(placeholder.hidden).toBe(false);
+});
+
 test("failing checks and drafts get their own wording", async () => {
   await render(fresh([prChat({}, { checks: "failing" })]));
   expect(shown()).toStartWith("Fix the failing checks on PR #123");

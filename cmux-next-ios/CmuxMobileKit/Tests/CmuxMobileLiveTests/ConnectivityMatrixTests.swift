@@ -602,9 +602,7 @@ private final class ScriptedDialer: MacLinkDialer, @unchecked Sendable {
 }
 
 @MainActor
-private func eventually(_ condition: () -> Bool, within: Duration = .seconds(20),
+private func eventually(_ condition: @MainActor () -> Bool,
                         sourceLocation: SourceLocation = #_sourceLocation) async throws {
-    var deadline = AwakeDeadline(within)
-    while !condition(), deadline.hasTimeLeft() { try await Task.sleep(for: .milliseconds(5)) }
-    try #require(condition(), "timed out", sourceLocation: sourceLocation)
+    try await waitUntil("the condition", sourceLocation: sourceLocation, condition)
 }

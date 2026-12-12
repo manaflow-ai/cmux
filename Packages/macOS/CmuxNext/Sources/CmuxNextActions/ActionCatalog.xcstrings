@@ -1,6 +1,7 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "action.usage.open": {"extractionState":"manual","comment":"Action: the one page for the plan, model usage and Cloud usage (the sidebar profile menu's Usage row)","localizations":{"en":{"stringUnit":{"state":"translated","value":"Usage & Billing"}},"ja":{"stringUnit":{"state":"translated","value":"使用状況と請求"}},"ar":{"stringUnit":{"state":"translated","value":"الاستخدام والفوترة"}},"bs":{"stringUnit":{"state":"translated","value":"Korištenje i naplata"}},"da":{"stringUnit":{"state":"translated","value":"Forbrug og fakturering"}},"de":{"stringUnit":{"state":"translated","value":"Nutzung & Abrechnung"}},"es":{"stringUnit":{"state":"translated","value":"Uso y facturación"}},"fr":{"stringUnit":{"state":"translated","value":"Utilisation et facturation"}},"it":{"stringUnit":{"state":"translated","value":"Utilizzo e fatturazione"}},"km":{"stringUnit":{"state":"translated","value":"ការប្រើប្រាស់ និងវិក្កយបត្រ"}},"ko":{"stringUnit":{"state":"translated","value":"사용량 및 결제"}},"nb":{"stringUnit":{"state":"translated","value":"Bruk og fakturering"}},"pl":{"stringUnit":{"state":"translated","value":"Użycie i rozliczenia"}},"pt-BR":{"stringUnit":{"state":"translated","value":"Uso e cobrança"}},"ru":{"stringUnit":{"state":"translated","value":"Использование и оплата"}},"th":{"stringUnit":{"state":"translated","value":"การใช้งานและการเรียกเก็บเงิน"}},"tr":{"stringUnit":{"state":"translated","value":"Kullanım ve Faturalandırma"}},"uk":{"stringUnit":{"state":"translated","value":"Використання й оплата"}},"vi":{"stringUnit":{"state":"translated","value":"Mức sử dụng và thanh toán"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"用量与账单"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"用量與帳單"}}}},
     "action.agentPane.openLastTurnChanges": {"extractionState":"manual","comment":"Action (palette, Command-J G): open the diff of the focused agent chat's last turn that edited files, beside the chat.","localizations":{"ar":{"stringUnit":{"state":"needs_review","value":"فتح تغييرات الدور الأخير"}},"bs":{"stringUnit":{"state":"needs_review","value":"Otvori promjene zadnjeg poteza"}},"da":{"stringUnit":{"state":"needs_review","value":"Åbn sidste turs ændringer"}},"de":{"stringUnit":{"state":"needs_review","value":"Änderungen des letzten Zugs öffnen"}},"en":{"stringUnit":{"state":"translated","value":"Open Last Turn's Changes"}},"es":{"stringUnit":{"state":"needs_review","value":"Abrir cambios del último turno"}},"fr":{"stringUnit":{"state":"needs_review","value":"Ouvrir les modifications du dernier tour"}},"it":{"stringUnit":{"state":"needs_review","value":"Apri le modifiche dell’ultimo turno"}},"ja":{"stringUnit":{"state":"needs_review","value":"最後のターンの変更を開く"}},"km":{"stringUnit":{"state":"needs_review","value":"បើកការផ្លាស់ប្ដូរនៃវេនចុងក្រោយ"}},"ko":{"stringUnit":{"state":"needs_review","value":"마지막 턴의 변경 사항 열기"}},"nb":{"stringUnit":{"state":"needs_review","value":"Åpne endringene fra siste tur"}},"pl":{"stringUnit":{"state":"needs_review","value":"Otwórz zmiany z ostatniej tury"}},"pt-BR":{"stringUnit":{"state":"needs_review","value":"Abrir alterações do último turno"}},"ru":{"stringUnit":{"state":"needs_review","value":"Открыть изменения последнего хода"}},"th":{"stringUnit":{"state":"needs_review","value":"เปิดการเปลี่ยนแปลงของรอบล่าสุด"}},"tr":{"stringUnit":{"state":"needs_review","value":"Son turun değişikliklerini aç"}},"uk":{"stringUnit":{"state":"needs_review","value":"Відкрити зміни останнього ходу"}},"vi":{"stringUnit":{"state":"needs_review","value":"Mở thay đổi của lượt gần nhất"}},"zh-Hans":{"stringUnit":{"state":"needs_review","value":"打开上一轮的更改"}},"zh-Hant":{"stringUnit":{"state":"needs_review","value":"開啟上一輪的變更"}}}},
     "action.agentChat.renameSession": {"extractionState":"manual","comment":"Action (palette): rename the focused agent chat's session, the name `cmux agent ls` and HOST/NAME read; Rename Tab only retitles the tab.","localizations":{"ar":{"stringUnit":{"state":"needs_review","value":"إعادة تسمية جلسة الوكيل…"}},"bs":{"stringUnit":{"state":"needs_review","value":"Preimenuj sesiju agenta…"}},"da":{"stringUnit":{"state":"needs_review","value":"Omdøb agentsession…"}},"de":{"stringUnit":{"state":"needs_review","value":"Agent-Sitzung umbenennen…"}},"en":{"stringUnit":{"state":"translated","value":"Rename Agent Session…"}},"es":{"stringUnit":{"state":"needs_review","value":"Renombrar sesión del agente…"}},"fr":{"stringUnit":{"state":"needs_review","value":"Renommer la session de l’agent…"}},"it":{"stringUnit":{"state":"needs_review","value":"Rinomina sessione agente…"}},"ja":{"stringUnit":{"state":"needs_review","value":"エージェントセッション名を変更…"}},"km":{"stringUnit":{"state":"needs_review","value":"ប្ដូរឈ្មោះវគ្គភ្នាក់ងារ…"}},"ko":{"stringUnit":{"state":"needs_review","value":"에이전트 세션 이름 변경…"}},"nb":{"stringUnit":{"state":"needs_review","value":"Gi nytt navn til agentøkt…"}},"pl":{"stringUnit":{"state":"needs_review","value":"Zmień nazwę sesji agenta…"}},"pt-BR":{"stringUnit":{"state":"needs_review","value":"Renomear sessão do agente…"}},"ru":{"stringUnit":{"state":"needs_review","value":"Переименовать сеанс агента…"}},"th":{"stringUnit":{"state":"needs_review","value":"เปลี่ยนชื่อเซสชันเอเจนต์…"}},"tr":{"stringUnit":{"state":"needs_review","value":"Ajan oturumunu yeniden adlandır…"}},"uk":{"stringUnit":{"state":"needs_review","value":"Перейменувати сеанс агента…"}},"vi":{"stringUnit":{"state":"needs_review","value":"Đổi tên phiên tác tử…"}},"zh-Hans":{"stringUnit":{"state":"needs_review","value":"重命名代理会话…"}},"zh-Hant":{"stringUnit":{"state":"needs_review","value":"重新命名代理工作階段…"}}}},
     "action.workspace.releaseNames": {"extractionState":"manual","comment":"Action (palette): hand every pinned workspace name back to the automatic namer; names stay as they are until the next automatic name arrives.","localizations":{"ar":{"stringUnit":{"state":"needs_review","value":"إعادة كل أسماء مساحات العمل إلى التلقائي"}},"bs":{"stringUnit":{"state":"needs_review","value":"Vrati sve nazive radnih prostora na automatske"}},"da":{"stringUnit":{"state":"needs_review","value":"Frigiv alle arbejdsområdenavne til automatisk"}},"de":{"stringUnit":{"state":"needs_review","value":"Alle Arbeitsbereichsnamen auf automatisch zurücksetzen"}},"en":{"stringUnit":{"state":"translated","value":"Release All Workspace Names to Automatic"}},"es":{"stringUnit":{"state":"needs_review","value":"Devolver todos los nombres de espacios de trabajo a automático"}},"fr":{"stringUnit":{"state":"needs_review","value":"Rendre tous les noms d'espaces de travail automatiques"}},"it":{"stringUnit":{"state":"needs_review","value":"Rilascia tutti i nomi delle aree di lavoro all'automatico"}},"ja":{"stringUnit":{"state":"needs_review","value":"すべてのワークスペース名を自動に戻す"}},"km":{"stringUnit":{"state":"needs_review","value":"ដោះលែងឈ្មោះកន្លែងធ្វើការទាំងអស់ទៅស្វ័យប្រវត្តិ"}},"ko":{"stringUnit":{"state":"needs_review","value":"모든 작업 공간 이름을 자동으로 되돌리기"}},"nb":{"stringUnit":{"state":"needs_review","value":"Frigi alle arbeidsområdenavn til automatisk"}},"pl":{"stringUnit":{"state":"needs_review","value":"Przywróć wszystkie nazwy przestrzeni roboczych do automatycznych"}},"pt-BR":{"stringUnit":{"state":"needs_review","value":"Liberar todos os nomes de áreas de trabalho para automático"}},"ru":{"stringUnit":{"state":"needs_review","value":"Вернуть все имена рабочих пространств в автоматический режим"}},"th":{"stringUnit":{"state":"needs_review","value":"คืนชื่อเวิร์กสเปซทั้งหมดให้เป็นอัตโนมัติ"}},"tr":{"stringUnit":{"state":"needs_review","value":"Tüm Çalışma Alanı Adlarını Otomatiğe Bırak"}},"uk":{"stringUnit":{"state":"needs_review","value":"Повернути всі назви робочих областей в автоматичний режим"}},"vi":{"stringUnit":{"state":"needs_review","value":"Trả mọi tên không gian làm việc về tự động"}},"zh-Hans":{"stringUnit":{"state":"needs_review","value":"将所有工作区名称还原为自动"}},"zh-Hant":{"stringUnit":{"state":"needs_review","value":"將所有工作區名稱還原為自動"}}}},
@@ -17811,6 +17812,137 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "下一輪"
+          }
+        }
+      }
+    },
+    "action.agentPane.toggleVerboseTranscript": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Verbose Transcript"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "詳細なトランスクリプトを表示"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إظهار السجل المفصّل"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prikaži detaljni transkript"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis detaljeret transskription"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ausführliches Transkript anzeigen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mostrar transcripción detallada"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Afficher la transcription détaillée"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mostra trascrizione dettagliata"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "បង្ហាញប្រតិចារិកលម្អិត"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "상세 대화 기록 보기"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vis detaljert transkripsjon"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pokaż szczegółową transkrypcję"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mostrar transcrição detalhada"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показать подробную расшифровку"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แสดงบันทึกการสนทนาแบบละเอียด"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ayrıntılı dökümü göster"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Показати докладну стенограму"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hiện bản ghi chi tiết"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示详细记录"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "顯示詳細記錄"
           }
         }
       }
@@ -39567,127 +39699,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux Documentation…"
+            "value": "cmux Documentation"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "cmux ドキュメント…"
+            "value": "cmux ドキュメント"
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "وثائق cmux…"
+            "value": "وثائق cmux"
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux dokumentacija…"
+            "value": "cmux dokumentacija"
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux-dokumentation…"
+            "value": "cmux-dokumentation"
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux-Dokumentation …"
+            "value": "cmux-Dokumentation"
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Documentación de cmux…"
+            "value": "Documentación de cmux"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Documentation de cmux…"
+            "value": "Documentation de cmux"
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Documentazione di cmux…"
+            "value": "Documentazione di cmux"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ឯកសារជំនួយ cmux…"
+            "value": "ឯកសារជំនួយ cmux"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux 문서…"
+            "value": "cmux 문서"
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux-dokumentasjon …"
+            "value": "cmux-dokumentasjon"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dokumentacja cmux…"
+            "value": "Dokumentacja cmux"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Documentação do cmux…"
+            "value": "Documentação do cmux"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Документация cmux…"
+            "value": "Документация cmux"
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "เอกสาร cmux…"
+            "value": "เอกสาร cmux"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux Belgeleri…"
+            "value": "cmux Belgeleri"
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Документація cmux…"
+            "value": "Документація cmux"
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Tài liệu cmux…"
+            "value": "Tài liệu cmux"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux 文档…"
+            "value": "cmux 文档"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux 說明文件…"
+            "value": "cmux 說明文件"
           }
         }
       }
@@ -74933,6 +75065,137 @@
         }
       }
     },
+    "action.terminal.connectedDevices": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected Devices…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続中のデバイス…"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "الأجهزة المتصلة…"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Povezani uređaji…"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Forbundne enheder…"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Verbundene Geräte…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dispositivos conectados…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Appareils connectés…"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dispositivi connessi…"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ឧបករណ៍ដែលបានភ្ជាប់…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "연결된 기기…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tilkoblede enheter…"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Połączone urządzenia…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Dispositivos conectados…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Подключённые устройства…"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "อุปกรณ์ที่เชื่อมต่อ…"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bağlı Cihazlar…"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Підключені пристрої…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Thiết bị đã kết nối…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "已连接的设备…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "已連接的裝置…"
+          }
+        }
+      }
+    },
     "action.terminal.keep": {
       "extractionState": "manual",
       "localizations": {
@@ -95649,6 +95912,666 @@
         }
       }
     },
+    "action.browser.cloudEgress": {
+      "comment": "Menu and command palette title for the Cloud browser tab's egress switch in the address bar: chooses where the tab's sites load from.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Load Sites From…"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "تحميل المواقع من…"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Učitavaj stranice sa…"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Indlæs websteder fra…"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Websites laden von…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cargar sitios desde…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Charger les sites depuis…"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Carica i siti da…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サイトの読み込み元…"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ផ្ទុកគេហទំព័រពី…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "사이트 불러올 위치…"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Last inn nettsteder fra…"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Wczytuj witryny z…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Carregar sites de…"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Загружать сайты с…"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "โหลดเว็บไซต์จาก…"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Siteleri şuradan yükle…"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Завантажувати сайти з…"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tải trang từ…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "网站加载来源…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "網站載入來源…"
+          }
+        }
+      }
+    },
+    "argument.browser.cloudEgress.choice": {
+      "comment": "Argument title for the Cloud browser egress choice: where a Cloud browser tab's sites load from (the machine or this Mac).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Load Sites From"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "تحميل المواقع من"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Učitavaj stranice sa"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Indlæs websteder fra"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Websites laden von"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Cargar sitios desde"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Charger les sites depuis"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Carica i siti da"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サイトの読み込み元"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ផ្ទុកគេហទំព័រពី"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "사이트 불러올 위치"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Last inn nettsteder fra"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Wczytuj witryny z"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Carregar sites de"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Загружать сайты с"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "โหลดเว็บไซต์จาก"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Siteleri şuradan yükle"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Завантажувати сайти з"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tải trang từ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "网站加载来源"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "網站載入來源"
+          }
+        }
+      }
+    },
+    "argument.value.browser.cloudEgress.automatic": {
+      "comment": "Cloud browser egress choice: localhost loads from the Cloud machine, every other site from this Mac. The label names the loading route the user picks.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "تلقائي"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Automatski"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Automatisk"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Automatisch"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Automático"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Automatique"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Automatica"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ស្វ័យប្រវត្តិ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "자동"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Automatisk"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Automatyczna"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Automático"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Автоматически"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "อัตโนมัติ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Otomatik"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Автоматично"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tự động"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "自动"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "自動"
+          }
+        }
+      }
+    },
+    "argument.value.browser.cloudEgress.cloud": {
+      "comment": "Cloud browser egress choice: every site loads from the Cloud machine.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Every Site from the Machine"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "كل المواقع من الجهاز"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sve stranice sa mašine"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Alle websteder fra maskinen"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Alle Websites vom Rechner"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Todos los sitios desde la máquina"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tous les sites depuis la machine"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tutti i siti dalla macchina"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのサイトをマシンから"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "គ្រប់គេហទំព័រពីម៉ាស៊ីន"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "모든 사이트를 머신에서"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Alle nettsteder fra maskinen"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Wszystkie witryny z maszyny"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Todos os sites da máquina"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Все сайты с машины"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ทุกเว็บไซต์จากเครื่อง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Makine üzerinden tüm siteler"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Усі сайти з машини"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mọi trang từ máy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "所有网站来自机器"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "所有網站來自機器"
+          }
+        }
+      }
+    },
+    "argument.value.browser.cloudEgress.local": {
+      "comment": "Cloud browser egress choice: every site loads from this Mac, localhost too.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Every Site from This Mac"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "كل المواقع من هذا الـ Mac"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Sve stranice sa ovog Maca"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Alle websteder fra denne Mac"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Alle Websites von diesem Mac"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Todos los sitios desde este Mac"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tous les sites depuis ce Mac"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Tutti i siti da questo Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのサイトをこの Mac から"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "គ្រប់គេហទំព័រពី Mac នេះ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "모든 사이트를 이 Mac에서"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Alle nettsteder fra denne Mac-en"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Wszystkie witryny z tego Maca"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Todos os sites deste Mac"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Все сайты с этого Mac"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "ทุกเว็บไซต์จาก Mac เครื่องนี้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Bu Mac'ten tüm siteler"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Усі сайти з цього Mac"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Mọi trang từ máy Mac này"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "所有网站来自这台 Mac"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "所有網站來自這台 Mac"
+          }
+        }
+      }
+    },
     "action.agentPaneZoomIn": {
     "extractionState": "manual",
     "localizations": {
@@ -97745,7 +98668,6 @@
         }
       }
     },
-    "action.agentPane.showInMini": {"comment": "Command palette: the floating mini (the Chief pet) stands for the focused agent chat.", "extractionState": "manual", "localizations": {"en": {"stringUnit": {"state": "translated", "value": "Show in Mini"}}, "ar": {"stringUnit": {"state": "translated", "value": "عرض في النافذة المصغّرة"}}, "bs": {"stringUnit": {"state": "translated", "value": "Prikaži u mini prikazu"}}, "da": {"stringUnit": {"state": "translated", "value": "Vis i mini"}}, "de": {"stringUnit": {"state": "translated", "value": "Im Mini anzeigen"}}, "es": {"stringUnit": {"state": "translated", "value": "Mostrar en el mini"}}, "fr": {"stringUnit": {"state": "translated", "value": "Afficher dans le mini"}}, "it": {"stringUnit": {"state": "translated", "value": "Mostra nel mini"}}, "ja": {"stringUnit": {"state": "translated", "value": "ミニに表示"}}, "km": {"stringUnit": {"state": "translated", "value": "បង្ហាញក្នុងមីនី"}}, "ko": {"stringUnit": {"state": "translated", "value": "미니에 표시"}}, "nb": {"stringUnit": {"state": "translated", "value": "Vis i mini"}}, "pl": {"stringUnit": {"state": "translated", "value": "Pokaż w mini"}}, "pt-BR": {"stringUnit": {"state": "translated", "value": "Mostrar no mini"}}, "ru": {"stringUnit": {"state": "translated", "value": "Показать в мини"}}, "th": {"stringUnit": {"state": "translated", "value": "แสดงในมินิ"}}, "tr": {"stringUnit": {"state": "translated", "value": "Mini'de Göster"}}, "uk": {"stringUnit": {"state": "translated", "value": "Показати в міні"}}, "vi": {"stringUnit": {"state": "translated", "value": "Hiện trong mini"}}, "zh-Hans": {"stringUnit": {"state": "translated", "value": "在迷你窗口中显示"}}, "zh-Hant": {"stringUnit": {"state": "translated", "value": "在迷你視窗中顯示"}}}},
     "action.agentPane.archiveChat": {
       "extractionState": "manual",
       "localizations": {

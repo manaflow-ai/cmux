@@ -12,6 +12,21 @@ extension TerminalSurfaceView: WorkspacePageRedrawing {
     /// It was sized while shown (its grid fits a size it was shown at), so it drew a frame of its own: shown again at
     /// another size, it draws again.
     public var hasDrawnFrame: Bool { surface != nil && fittedGrid != nil }
+    public var needsRevealRedraw: Bool {
+        awaitsSizedFrame || awaitsPurgedRefresh
+            || presentation.needsRevealRedraw(for: bounds.size, scale: resolvedBackingScale, volatilePurged: isVolatileFramePurged)
+    }
+
+    var awaitsPurgedRefresh: Bool {
+        isShown && presentation.awaitsPurgedRefresh(currentPresentCount: bridge.takeUnretainedValue().presents.count)
+    }
+
+    func purgedRefreshFramePresented() {
+        guard presentation.purgedWaitPresentCount != nil, !awaitsPurgedRefresh else { return }
+        bridge.takeUnretainedValue().presents.setOnPresent(nil)
+        presentation.didCommitFrame(size: bounds.size, scale: resolvedBackingScale, generation: frameOwnership.resizeGeneration)
+        resolveRevealRedraws()
+    }
 
     /// Runs `body` once the frame of the size the reveal's layout gives it shows (``revealLayoutDone()`` answers
     /// at once when no new size waits). Ask before that layout.
@@ -26,12 +41,14 @@ extension TerminalSurfaceView: WorkspacePageRedrawing {
     }
 
     func resolveRevealRedraws() {
-        guard !frameOwnership.revealWaiters.isEmpty, !awaitsSizedFrame else { return }
+        guard !frameOwnership.revealWaiters.isEmpty, !awaitsSizedFrame, !awaitsPurgedRefresh else { return }
         flushRevealRedraws()
     }
 
     /// What waits for it goes on now (a hold it ends is bounded anyway, and keyed to its own swap).
     func flushRevealRedraws() {
+        presentation.clearPurgedRefreshWait()
+        bridge.takeUnretainedValue().presents.setOnPresent(nil)
         guard !frameOwnership.revealWaiters.isEmpty else { return }
         let waiters = frameOwnership.revealWaiters
         frameOwnership.revealWaiters = []

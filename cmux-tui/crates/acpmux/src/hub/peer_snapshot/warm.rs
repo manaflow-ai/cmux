@@ -1,7 +1,7 @@
 //! Part of `peer_snapshot.rs`: the copies are read ahead of an open. A copy holds only what a
 //! client here read, so a chat nobody opened on this machine (a lane another agent started on a
 //! remote machine) had none, and while its peer reconnected it opened on an error for as long as the
-//! link took to come back (Leo, 2026-10-30: "IT DID IN FACT LOAD BUT TOOK 30+ FUCKING SECONDS").
+//! link took to come back (Leo, 2026-10-30: "It did in fact load but took 30+ SECONDS").
 //! So a daemon whose clients open peer chats (an attach forwarded this run) reads each peer's most
 //! recently changed open chats a little after their rows change, and keeps the page as any
 //! forwarded page is kept (`Hub::capture_peer_page`): the chat then paints at once from its copy,

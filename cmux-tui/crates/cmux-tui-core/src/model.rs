@@ -55,7 +55,7 @@ const LAYOUT_UNDO_LIMIT: usize = 32;
 
 /// Pane membership for a stack. Construction rejects empty stacks so layout
 /// and protocol consumers never need to assume a member exists.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackPanes(Vec<PaneId>);
 
 impl StackPanes {
@@ -85,7 +85,7 @@ impl std::ops::Deref for StackPanes {
 }
 
 /// Binary split tree over panes for one screen.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Node {
     Leaf(PaneId),
     Split {

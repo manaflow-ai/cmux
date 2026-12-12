@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dedicated cmux-next nightly builder (cmux22): runner admission hook, watch loop, status.
+"""Dedicated cmux-next nightly builder (one light mini): runner admission hook, watch loop, status.
 
 Design: plans/cmux-next/nightly-builder-DESIGN.md.
 
@@ -26,7 +26,7 @@ REPO = "manaflow-ai/cmux"
 WORKFLOW = ".github/workflows/nightly.yml"
 JOB = "build-nightly-app"
 REF = "refs/heads/nightly-next"
-# Each runner on cmux22 admits one job shape. The role comes from the runner's
+# Each runner on the builder mini admits one job shape. The role comes from the runner's
 # job-started hook script (an argument), never from the job's environment, so
 # a workflow cannot pick its own role. next-gate is the cmux_next_ daemon tests
 # that gate nightly-next promotion (a feat-cmux-next push's owner run).

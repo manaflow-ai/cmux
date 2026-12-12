@@ -9,7 +9,9 @@ import Testing
 /// `CMUX_BUILD_SPACE`, nightly's none, and a misconfigured dev build (no usable tag) runs none and says why.
 @Suite struct BuildSpaceFailClosedTests {
     static let base = URL(string: "https://cloud-api-staging.cmux.dev") ?? URL(fileURLWithPath: "/dev/null")
-    static let invite = PairInvite(code: "ABCDE12345", expiresAt: Date(timeIntervalSince1970: 1000), watchSecret: "w")
+    /// Ten minutes left, as a fresh invite has: a close well before its expiry reads as lost
+    /// (`PairInviteService.closed`), not as the expiry.
+    static var invite: PairInvite { PairInvite(code: "ABCDE12345", expiresAt: Date().addingTimeInterval(600), watchSecret: "w") }
     static let misconfigured = CMUXBuildSpaceState.misconfiguredDev(reason: "it has no tag")
     static let texts = PairInviteService.CloudTexts(failed: { $0 }, unreachable: "unreachable", notMade: "not made")
 
@@ -49,7 +51,8 @@ import Testing
     }
 
     @Test func theWatchChildsLinesAreTheCardsFrames() async throws {
-        let child = Child(output: [#"{"t":"arrived","code":"XYZ"}"#, "not json", #"{"closed":4408}"#])
+        // An arrived machine's code is an 8-symbol server code (PairInviteFrame.decode drops any other).
+        let child = Child(output: [#"{"t":"arrived","code":"7kq4-m2xd"}"#, "not json", #"{"closed":4408}"#])
         let service = await PairInviteService.cloud(team: { "team_1" }, call: { _, _ in nil }, texts: Self.texts,
                                                     apiBaseURL: Self.base, buildSpace: .nightly, lines: child.lines)
         var frames: [PairInviteFrame] = []

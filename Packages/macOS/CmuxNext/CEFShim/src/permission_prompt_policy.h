@@ -18,6 +18,13 @@ constexpr uint32_t kPermissionClipboard = 1u << 4;
 constexpr uint32_t kPermissionGeolocation = 1u << 8;
 constexpr uint32_t kPermissionMicrophone = 1u << 12;
 constexpr uint32_t kPermissionNotifications = 1u << 15;
+// Chromium Local Network Access (CMUX-2527): unified deprecated bit (1 << 25)
+// and split local-network (1 << 26) / loopback-network (1 << 27) bits.
+constexpr uint32_t kPermissionLocalNetworkAccess = 1u << 25;
+constexpr uint32_t kPermissionLocalNetwork = 1u << 26;
+constexpr uint32_t kPermissionLoopbackNetwork = 1u << 27;
+constexpr uint32_t kLocalNetworkPermissionsMask =
+    kPermissionLocalNetworkAccess | kPermissionLocalNetwork | kPermissionLoopbackNetwork;
 
 // The kinds the host asks about in its prompt bar. Camera and microphone ask there too: left with
 // Chromium, a video call's getUserMedia() never resolved (meet.google.com waited on a camera it
@@ -63,9 +70,14 @@ enum class PermissionPromptRoute {
 };
 
 // The route of a request for `requested` (a set of cef_permission_request_types_t bits).
-// Clipboard and notifications use separate questions. Never grant other bits with either one.
+// Clipboard, notifications, and each local/loopback network bit use separate questions.
+// Never grant other bits with them (including mixing local-network with loopback-network).
 inline PermissionPromptRoute RoutePermissionPrompt(uint32_t requested) {
-  if (requested == kPermissionClipboard || requested == kPermissionNotifications) return PermissionPromptRoute::kHost;
+  if (requested == kPermissionClipboard || requested == kPermissionNotifications ||
+      requested == kPermissionLocalNetworkAccess || requested == kPermissionLocalNetwork ||
+      requested == kPermissionLoopbackNetwork) {
+    return PermissionPromptRoute::kHost;
+  }
   if (requested == 0 || (requested & ~kHostPermissions) != 0) return PermissionPromptRoute::kChromium;
   return PermissionPromptRoute::kHost;
 }

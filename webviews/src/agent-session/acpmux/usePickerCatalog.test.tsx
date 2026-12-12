@@ -1,6 +1,6 @@
 // A streamed reply re-renders the composer on each summary update with the same session in new
 // objects; the picker catalog is rebuilt only when the session's value changes (Leo, ask
-// c-1105ee4cc6: "especially the fucking typing-related speed ones").
+// c-1105ee4cc6: "especially the typing-related speed ones").
 import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";

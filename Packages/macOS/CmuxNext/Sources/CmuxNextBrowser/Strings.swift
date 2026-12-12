@@ -98,7 +98,7 @@ nonisolated enum Strings {
     }
     /// Chromium's `IDS_OMNIBOX_EMPTY_HINT`.
     static var omnibarPlaceholder: String {
-        String(localized: "browser.omnibar.placeholder", defaultValue: "Search or enter address", bundle: .localizedModule)
+        String(localized: "browser.omnibar.placeholder", defaultValue: "Search or type a URL", bundle: .localizedModule)
     }
     /// Chromium `IDS_CONTEXT_MENU_SHOW_FULL_URLS`.
     static var alwaysShowFullURLs: String {
@@ -155,6 +155,12 @@ nonisolated enum Strings {
     }
     static func permissionNotifications(_ origin: String) -> String {
         String(localized: "browser.permission.notifications", defaultValue: "\(origin) wants to show notifications.", bundle: .localizedModule)
+    }
+    static func permissionLocalNetwork(_ origin: String) -> String {
+        String(localized: "browser.permission.localNetwork", defaultValue: "\(origin) wants to look for and connect to devices on your local network.", bundle: .localizedModule)
+    }
+    static func permissionLoopbackNetwork(_ origin: String) -> String {
+        String(localized: "browser.permission.loopbackNetwork", defaultValue: "\(origin) wants to connect to other apps and services on this device.", bundle: .localizedModule)
     }
     /// The automatic-downloads question; `origin` is empty for a page
     /// without one (data:, about:blank).

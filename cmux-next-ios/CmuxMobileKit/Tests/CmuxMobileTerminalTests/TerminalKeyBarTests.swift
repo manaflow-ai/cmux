@@ -1,3 +1,4 @@
+import CmuxMobileDesign
 import CoreGraphics
 import Foundation
 import Testing
@@ -274,3 +275,118 @@ import Testing
         #expect(JoystickRepeat.fastestRate <= 20)
     }
 }
+
+/// The key row's leading fade, ported from classic's `AccessoryEdgeFadeTests`.
+@Suite struct KeyRowFadeTests {
+    @Test func opaqueAtRestAndInTheRubberBand() {
+        #expect(KeyRowFade().leadingEdgeAlpha(scrolled: 0) == 1)
+        #expect(KeyRowFade().leadingEdgeAlpha(scrolled: -4) == 1)
+        #expect(KeyRowFade().leadingEdgeAlpha(scrolled: -30) == 1)
+    }
+
+    @Test func rampsWithTheFirstPointsOfScroll() {
+        #expect(abs(KeyRowFade().leadingEdgeAlpha(scrolled: 6) - 0.75) < 0.0001)
+        #expect(abs(KeyRowFade().leadingEdgeAlpha(scrolled: 8) - 2.0 / 3.0) < 0.0001)
+        #expect(abs(KeyRowFade().leadingEdgeAlpha(scrolled: 12) - 0.5) < 0.0001)
+    }
+
+    @Test func fullOnceScrolledABand() {
+        #expect(KeyRowFade().leadingEdgeAlpha(scrolled: 24) == 0)
+        #expect(KeyRowFade().leadingEdgeAlpha(scrolled: 500) == 0)
+    }
+
+    @Test func bandNeverWiderThanTheScroller() {
+        #expect(KeyRowFade().bandWidth(viewportWidth: 240) == 24)
+        #expect(KeyRowFade().bandWidth(viewportWidth: 10) == 10)
+        #expect(KeyRowFade().bandWidth(viewportWidth: 0) == 0)
+    }
+
+    /// The offset the fade follows (shared by the terminal's row and the browser's key bar):
+    /// the raw offset on a half-point grid, nothing at rest behind the leading inset (the
+    /// terminal's -4, the browser's -20 or -34 side inset), never past the band.
+    @Test func tracksTheRawOffsetUpToTheBand() {
+        let fade = KeyRowFade()
+        #expect(fade.tracked(distance: -4) == 0)
+        #expect(fade.tracked(distance: -34) == 0)
+        #expect(fade.tracked(distance: 0.2) == 0)
+        #expect(fade.tracked(distance: 8.3) == 8.5)
+        #expect(fade.tracked(distance: 23.9) == 24)
+        #expect(fade.tracked(distance: 700) == KeyRowFade.width)
+    }
+
+    /// Aziz, 2026-12-04, on the browser's key bar: "make sure the scroll edge effect is
+    /// implemented exactly as you have done with the terminal composer bar scroll edge
+    /// effect." Both rows read one fade: at the browser row's rest (the side inset as the
+    /// leading content margin) there is none, at 8 pt a third, past the band all of it.
+    @Test func browserRowFadesAsTheTerminalRowDoes() {
+        let fade = KeyRowFade()
+        for rest in [-4.0, -20.0, -34.0] {
+            #expect(fade.leadingEdgeAlpha(scrolled: fade.tracked(distance: rest)) == 1)
+        }
+        #expect(abs(fade.leadingEdgeAlpha(scrolled: fade.tracked(distance: 8)) - 2.0 / 3.0) < 0.0001)
+        #expect(fade.leadingEdgeAlpha(scrolled: fade.tracked(distance: 28)) == 0)
+        // Both rows leave the same lift room above and below their keys.
+        #expect(KeyRowMetrics.liftRoom == 8)
+    }
+
+    /// The browser row's trailing edge, at its pinned Hide Keyboard: the same fade mirrored,
+    /// by how far the last key lies past the edge. The row on an iPhone 17 Pro: 480 pt of
+    /// keys, a 34 pt leading and 8 pt trailing inset, a 322 pt scroller (402 less Hide
+    /// Keyboard's 80), so it scrolls from -34 to 166.
+    /// The browser row on an iPhone 17 Pro: 438 pt of keys with a 34 pt side inset and an 8 pt
+    /// gap before Hide Keyboard (`ScrollGeometry` counts both in its content width, 480), in a
+    /// 322 pt scroller. Its end is at offset 124 (438 + 8 - 322).
+    @Test func trailingFadeFollowsTheKeysLeftPastTheEdge() {
+        let fade = KeyRowFade()
+        func alpha(at offset: CGFloat) -> Double {
+            fade.leadingEdgeAlpha(scrolled: fade.tracked(distance: fade.trailingDistance(
+                contentWidth: 480, containerWidth: 322, offset: offset, margins: 42)))
+        }
+        // At rest and in the middle more keys lie past Hide Keyboard: the full fade.
+        #expect(alpha(at: -34) == 0)
+        #expect(alpha(at: 60) == 0)
+        #expect(alpha(at: 92) == 0)
+        // It eases out over the last key's final 24 pt (8 pt left past the edge: two thirds of
+        // the key shows there), and is gone once the key is whole, at the end and in the rubber band.
+        #expect(abs(alpha(at: 108) - 2.0 / 3.0) < 0.0001)
+        #expect(alpha(at: 116) == 1)
+        #expect(alpha(at: 124) == 1)
+        #expect(alpha(at: 140) == 1)
+    }
+
+    /// The bug the iPhone 17 Pro capture showed: with the margins left in, the row's end still
+    /// counted 34 pt of keys past the edge, so the last key dimmed into Hide Keyboard.
+    @Test func theRowsEndHasNoTrailingFadeWhateverItsSideInset() {
+        let fade = KeyRowFade()
+        for side in [CGFloat(4), 16, 20, 34] {
+            let keys: CGFloat = 438, gap: CGFloat = 8, container: CGFloat = 322
+            let end = keys + gap - container
+            let distance = fade.trailingDistance(contentWidth: keys + side + gap, containerWidth: container,
+                                                 offset: end, margins: side + gap)
+            #expect(fade.leadingEdgeAlpha(scrolled: fade.tracked(distance: distance)) == 1, "side \(side)")
+        }
+    }
+}
+
+#if DEBUG
+/// `-cmux-mobile-keybar-offset POINTS` (or `end`) starts either key row scrolled, for UI tests.
+@Suite struct KeyRowDebugOffsetTests {
+    @Test func readsPointsOrTheEnd() {
+        #expect(KeyRowDebug.parse(["app", "-cmux-mobile-keybar-offset", "28"]) == .offset(28))
+        #expect(KeyRowDebug.parse(["app", "-cmux-mobile-keybar-offset", "end"]) == .end)
+        #expect(KeyRowDebug.parse(["app", "-cmux-mobile-keybar-offset"]) == nil)
+        #expect(KeyRowDebug.parse(["app"]) == nil)
+    }
+
+    /// TerminalKeyRowEdgesUITests starts the row with keys past either edge by the same amount
+    /// (`past-12`, `end-12`: mirror images), and reads a fade against the row with neither edge drawn.
+    @Test func readsADistancePastEitherEdgeAndHiddenEdges() {
+        #expect(KeyRowDebug.parse(["app", "-cmux-mobile-keybar-offset", "past-12"]) == .pastLeading(12))
+        #expect(KeyRowDebug.parse(["app", "-cmux-mobile-keybar-offset", "end-10.5"]) == .pastTrailing(10.5))
+        #expect(KeyRowDebug.parse(["app", "-cmux-mobile-keybar-offset", "end-x"]) == nil)
+        #expect(KeyRowDebug.hidesEdges(["app", "-cmux-mobile-keybar-edges", "hidden"]))
+        #expect(!KeyRowDebug.hidesEdges(["app", "-cmux-mobile-keybar-edges", "shown"]))
+        #expect(!KeyRowDebug.hidesEdges(["app"]))
+    }
+}
+#endif

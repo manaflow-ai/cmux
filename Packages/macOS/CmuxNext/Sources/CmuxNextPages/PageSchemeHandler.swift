@@ -2,6 +2,7 @@ import Foundation
 import CmuxNextCompat
 import UniformTypeIdentifiers
 import WebKit
+import CmuxNextFirstPartyPages
 
 /// Serves bundled pages under `cmux-page://<page id>/` (one origin per page). Only GET requests
 /// for files inside the page's own resource directory are answered; another host, an escaping
@@ -256,8 +257,8 @@ final class PageSchemeHandler: NSObject, WKURLSchemeHandler {
         let body = PageArtifactFrame.document
         let headers = [
             "Content-Type": "text/html; charset=utf-8", "Content-Length": String(body.count), "Cache-Control": "no-store",
-            "Content-Security-Policy": PageArtifactFrame.csp, "X-Content-Type-Options": "nosniff",
-            "Referrer-Policy": "no-referrer",
+            "Content-Security-Policy": PageArtifactFrame.csp, "Permissions-Policy": PageArtifactFrame.permissionsPolicy,
+            "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
         ]
         let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)
             ?? HTTPURLResponse(url: url, mimeType: "text/html", expectedContentLength: body.count, textEncodingName: "utf-8")

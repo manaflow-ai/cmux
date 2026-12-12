@@ -19,8 +19,6 @@ a.section-link icon 1.85
 button icon 1.23
 button text 1.85
 button.acpmux-artifact-tab text 4.15
-button.acpmux-ask-action.is-primary text 4.10
-button.acpmux-ask-toggle text 2.60
 button.acpmux-attachment-remove icon 1.39
 button.acpmux-chat-gallery-filter icon 1.00
 button.acpmux-chief-card-main icon 1.50
@@ -77,7 +75,6 @@ button.acpmux-summary-tab__close icon 2.91
 button.acpmux-task-dismiss icon 1.56
 button.acpmux-tour-offer-take icon 1.85
 button.acpmux-tray-pull__tab icon 1.87
-button.acpmux-trust-ask-action.acpmux-trust-ask-primary text 3.98
 button.acpmux-unavailable-action text 3.79
 button.acpmux-workflow-agent__button.acpmux-workflow-agent__button--detail icon 2.15
 button.apps-button.apps-button-subtle text 2.57
@@ -107,7 +104,6 @@ button.cv-agentmsg__toggle text 1.85
 button.cv-card-copy__button icon 1.66
 button.cv-chip.is-path icon 2.88
 button.cv-chip.is-path text 3.63
-button.cv-coach__action.cv-coach__copy icon 1.32
 button.cv-disclosure__toggle icon 2.57
 button.cv-disclosure__toggle text 2.50
 button.cv-disclosure__toggle.is-status icon 1.85
@@ -164,6 +160,7 @@ button.cv-worked.has-divider.is-toggle icon 2.38
 button.cv-worked.has-divider.is-toggle text 2.38
 button.cv-worked__open text 4.10
 button.diff-pill-button icon 1.38
+button.disclosure-row text 1.95
 button.ds-button.ds-destructive text 1.95
 button.feed-add icon 1.79
 button.gh-button.gh-button--primary text 4.10
@@ -184,8 +181,6 @@ button.lg-nav-row text 4.25
 button.machines-add text 3.22
 button.md-raw-label text 4.25
 button.md-run-button text 2.85
-button.more-options icon 2.06
-button.more-options text 1.95
 button.motion-demo-tab.ui-slide-item text 4.10
 button.mt-name-pill icon 2.17
 button.mt-plus icon 2.66

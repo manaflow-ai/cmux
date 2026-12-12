@@ -54,7 +54,7 @@
 
   // Layout: flat, with one hairline between the sidebar and the page (the sidebar is separated by
   // its tone and that line, never by a card or a gutter); the tab strip shaded a step apart from the page.
-  "appearance.chromeStyle": "flat-sidebar-line",
+  "appearance.chromeStyle": "flat",
   "appearance.borders": "default",
   "appearance.titleAreaTone": "subtleTone",
   "appearance.focusIndicator": "tabs",

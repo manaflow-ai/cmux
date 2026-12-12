@@ -44,8 +44,7 @@ struct DiffRemoteWiringTests {
     @Test func aCloudPaneReadsOnItsMachineOnlyWhenTheSelectedChatRunsThere() throws {
         let services = AppServices(environment: AppEnvironment.current([:]))
         services.agentTabs.localHost = "install:this-mac"
-        let cloud = CloudMoveTests.machine(services, cli: URL(fileURLWithPath: "/usr/bin/false"),
-                                           root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let cloud = try CloudFileRoutingTests.remoteMachine(services, root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         services.machines.add(cloud)
         var chat = TabSnapshot(surface: SurfaceID(rawValue: 1), tabResourceID: ResourceID(rawValue: "chat"),
                                kind: .conversation, title: "Chat")
@@ -76,8 +75,7 @@ struct DiffRemoteWiringTests {
     @Test(arguments: [true, false])
     func aForkedChatStillRefusesAnotherRegistry(resourceIDs: Bool) throws {
         let services = AppServices(environment: AppEnvironment.current([:]))
-        let cloud = CloudMoveTests.machine(services, cli: URL(fileURLWithPath: "/usr/bin/false"),
-                                           root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let cloud = try CloudFileRoutingTests.remoteMachine(services, root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
         services.machines.add(cloud)
         var chat = TabSnapshot(surface: 1, tabResourceID: resourceIDs ? "forked-chat" : nil,
                                kind: .conversation, title: "Forked chat")

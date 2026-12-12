@@ -49,7 +49,7 @@ final class QuitCoordinator {
     /// Chromium's close, the quit's last engine step (tests replace it). An app quit closes every page
     /// without its beforeunload (`cmux_shim_close_all` answers any question with Leave), then `engineWillStop`.
     lazy var closeEngines: @MainActor () async -> Void = { [weak self] in
-        await self?.services.cache.cef.shutdown(timeout: QuitDeadline.engineCloseWait, stopsEngine: self?.services.updater.relaunchingForUpdate != true, beforeEngineStop: { await self?.engineWillStop() }) // an update's relaunch skips CefShutdown (ask-ad4a68e740)
+        await self?.services.cache.cef.shutdown(timeout: QuitDeadline.boundedEngineCloseWait(remaining: self?.deadline.timeLeft(margin: QuitDeadline.replyMargin)), stopsEngine: self?.services.updater.relaunchingForUpdate != true, beforeEngineStop: { await self?.engineWillStop() }) // an update's relaunch skips CefShutdown (ask-ad4a68e740)
     }
 
     /// Right before CefShutdown, which never returned before the 4 s deadline in the quit hang files (cmuxterm-hq#8608, #11994): the windows
@@ -196,6 +196,7 @@ final class QuitCoordinator {
         await services.crashRecovery.quitBegan()
         DebugTimings.markLaunch("quit.marked")
         await quitSteps(choice).run(ends: choice.ends)
+        await steps.run("output", limit: .milliseconds(250)) { await services.environment.output.settled() } // the last lines for standard error (a confirmation's answer, a note) reach it before the reply; past the limit the quit goes on without them
         DebugTimings.markLaunch("quit.replied")
         reply.send(true)
     }
@@ -226,7 +227,7 @@ final class QuitCoordinator {
                     stopSavingWindows: { services.windows.stopSavingForTermination() },
                     sidebar: { await services.sidebarSnapshots.flush(); await KeptChatFacesFile.beside(folder: services.environment.sidebarSnapshotFile?.url.deletingLastPathComponent())?.save(store: services.daemon.store, icons: services.harnessIcons.icons, on: services.work) },
                     homeCache: { await services.home.flushCacheForQuit() },
-                    cloud: { await services.cloud.prepareForTermination() }
+                    cloud: { await services.iphone.quitting() } // phones hear cmux is not open (bounded)
                 ).run(steps)
             },
             endLocalSessions: { await services.daemon.endSessionsAndStop(choice) },
@@ -266,7 +267,7 @@ final class QuitCoordinator {
                 // The agent panes' and paired phones' queued saves, before the engines stop (Chromium's shutdown watchdog can end
                 // the process; held to the time their close does not need) and after (a closing agent page saves its draft): that
                 // wait has no limit of its own; the deadline bounds it and records what was still saving.
-                let spare = deadline.timeLeft(margin: QuitDeadline.replyMargin + QuitDeadline.engineCloseWait) ?? .zero
+                let spare = deadline.timeLeft(margin: QuitDeadline.replyMargin + QuitDeadline.engineCloseWait + QuitDeadline.cookieFlushReserve) ?? .zero
                 await steps.run("state_files", limit: spare) { await services.stateFilesDrained() }
                 await closeEngines()
                 DebugTimings.markLaunch("quit.engines_stopped")

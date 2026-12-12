@@ -165,8 +165,8 @@ fn the_rotation_visits_every_work_once_per_cycle() {
     assert_eq!(daily::daily(start + 3_600.0, &utc), works.first().copied());
 }
 
-/// DailyBackgroundTests.swift:148: listed by hand, no repeats, and every id a work. (The Swift
-/// test also says the set is `allCases`; the hand list leaves the East Asian works out.)
+/// DailyBackgroundTests.swift:148: listed by hand, no repeats, every id a work, and every work
+/// listed (the East Asian works of #49137 and #47322 were left out until 2026-12-03).
 #[test]
 fn the_daily_set_is_listed_by_hand() {
     let ids: BTreeSet<&str> = daily::ROTATION.iter().copied().collect();
@@ -175,6 +175,7 @@ fn the_daily_set_is_listed_by_hand() {
     let order: Vec<&str> =
         art::works().iter().map(|w| w.id.as_str()).filter(|id| ids.contains(id)).collect();
     assert_eq!(order, daily::ROTATION, "the daily set keeps catalog order");
+    assert_eq!(ids.len(), art::works().len(), "the daily set is the whole catalog");
 }
 
 /// DailyBackgroundTests.swift:55, :83: the day turns at local midnight, not at the era's local
@@ -637,4 +638,32 @@ fn the_catalog_ops_answer_through_the_dispatch() {
     assert_eq!(op("paneHasOwnValues", json!({"pin": {"kind": "none"}})), json!(true));
     assert_eq!(op("terminalImageOpacity", json!({"opacity": 2.0})), json!(1.0));
     assert_eq!(op("shownWindowOpacity", json!({"inputOpacity": 0.3})), json!(0.3));
+}
+
+/// A macOS desktop folder turns as often as its store's `shuffleFrequency` says, and a folder with
+/// no shuffle id still turns daily: a folder never collapses to its first picture.
+#[test]
+fn a_desktop_folder_shuffle_maps_to_a_rotation() {
+    let of = |id: &str| daily::desktop_shuffle(&["kCGColorSpaceGenericRGB", "Crop", id]);
+    assert_eq!(of("shuffle_every_30_minutes"), Rotation::Minutes(30));
+    assert_eq!(of("shuffle_every_15_minutes"), Rotation::QuarterHour);
+    assert_eq!(of("shuffle_every_5_minutes"), Rotation::Minutes(5));
+    assert_eq!(of("shuffle_every_minute"), Rotation::Minutes(1));
+    assert_eq!(of("shuffle_every_5_seconds"), Rotation::Minutes(1));
+    assert_eq!(of("shuffle_every_hour"), Rotation::Hourly);
+    assert_eq!(of("Shuffle_Every_Day"), Rotation::Daily);
+    assert_eq!(of("shuffle_on_login"), Rotation::Daily);
+    assert_eq!(of("shuffle_on_wake"), Rotation::Daily);
+    assert_eq!(daily::desktop_shuffle::<&str>(&[]), Rotation::Daily);
+    assert_eq!(
+        op("desktopShuffle", json!({"options": ["Crop", "shuffle_every_30_minutes"]})),
+        json!("30")
+    );
+    assert_eq!(op("desktopShuffle", json!({})), json!("daily"));
+    // Every period of a 30-minute shuffle over 17 pictures shows a different one until all showed.
+    let zone = Zone::fixed(-8 * 3_600);
+    let shown: BTreeSet<i64> = (0..17)
+        .filter_map(|k| Rotation::Minutes(30).index(17, 1_800.0 * f64::from(k), &zone))
+        .collect();
+    assert_eq!(shown.len(), 17);
 }

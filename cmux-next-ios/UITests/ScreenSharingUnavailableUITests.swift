@@ -15,7 +15,7 @@ final class ScreenSharingUnavailableUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
-                                "-cmux-mobile-screen-sharing-demo", "unavailable"]
+                                "-cmux-mobile-screen-sharing-demo", "unavailable", "-devswitch.features.screenSharing", "on"]
         app.launch()
 
         app.passFirstRunSetup()

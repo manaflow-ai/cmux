@@ -6,7 +6,7 @@ import CmuxNextDesign
 import Testing
 
 /// Inspect Element (#24707, the UI pointer inspector) is a feature Leo asked for (ask-5077a4ec48),
-/// so it ships on: the agent chat page's menu offers it (in Tools), and leaves it out once Debug
+/// so it ships on: the agent pane's own menu offers it (the chat's catalog menu does not, so it shows once), and leaves it out once Debug
 /// Settings' "UI pointer inspector" is turned off. The tab bar's + names no object and never offers it.
 @MainActor @Suite(.serialized) struct PointerInspectorMenuGateTests {
     private static let inspector: ActionID = "agentPane.togglePointerInspector"
@@ -18,7 +18,10 @@ import Testing
         }
     }
 
-    private func rows(for context: ActionMenuContext, inspector on: Bool?) -> [String] {
+    private func rows(for context: ActionMenuContext, inspector on: Bool?, inMenus: Bool = true) -> [String] {
+        let wasInMenus = DesignSettings.shared.pointAtElementInMenus
+        DesignSettings.shared.pointAtElementInMenus = inMenus
+        defer { DesignSettings.shared.pointAtElementInMenus = wasInMenus }
         TunableStore.shared.activate(file: nil)
         TunableStore.shared.register([AgentPaneTunables.pointerInspector.descriptor])
         TunableStore.shared.set(AgentPaneTunables.pointerInspector.key, on.map(TunableValue.bool))
@@ -36,14 +39,21 @@ import Testing
         #expect(AgentPaneTunables.pointerInspector.defaultValue == true)
     }
 
-    @Test func theAgentChatMenuOffersInspectElementByDefault() {
-        for on in [nil, true] as [Bool?] {
-            #expect(rows(for: .agentChat, inspector: on).contains(Self.inspector.rawValue))
+    /// The agent pane's native menu has its own Point at Element… row (AgentPaneContextMenu's inspect row),
+    /// so the chat's catalog menu, which that menu appends on empty space, has none: one row, not two
+    /// (Leo dogfooding the menu redesign, 2026-12-06).
+    @Test func theAgentChatMenuLeavesPointAtElementToThePanesOwnRow() {
+        for on in [nil, true, false] as [Bool?] {
+            #expect(!rows(for: .agentChat, inspector: on).contains(Self.inspector.rawValue))
         }
     }
 
-    @Test func theAgentChatMenuLeavesInspectElementOutWhenTheInspectorIsOff() {
-        #expect(!rows(for: .agentChat, inspector: false).contains(Self.inspector.rawValue))
+    /// Leo 2026-12-10: "flag the point at element in context menus as a dev feature and have it normally off".
+    /// Off (the default), a pane's menu has no Point at Element…; Settings > Developer's switch brings it back.
+    @Test func aPaneMenuOffersPointAtElementOnlyWithTheDeveloperSwitch() {
+        #expect(!rows(for: .pane, inspector: true, inMenus: false).contains(Self.inspector.rawValue))
+        #expect(rows(for: .pane, inspector: true, inMenus: true).contains(Self.inspector.rawValue))
+        #expect(!rows(for: .pane, inspector: false, inMenus: true).contains(Self.inspector.rawValue))
     }
 
     @Test func theNewTabMenuNeverOffersInspectElement() {

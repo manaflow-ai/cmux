@@ -80,6 +80,8 @@ fn answer(kind: &str, f: &mut Fields<'_>) -> String {
                 is_columns,
                 strip_width,
                 gap,
+                // Recorded when a strip had the same gap at its ends as between its columns.
+                outer_gap: gap,
                 scale,
                 delta,
                 left_min_x,

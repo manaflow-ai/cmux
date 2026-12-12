@@ -83,6 +83,13 @@ USAGE_APIS: dict[str, str | tuple[str, ...]] = {
     "NFCNDEFReaderSession": "NFCReaderUsageDescription",
 }
 
+# Selectors that ask for a permission without naming a class Apple's scan sees as one: the
+# binary-mode check reads these bytes as the API itself (AVAudioSession's and
+# AVAudioApplication's requestRecordPermission, I56).
+USAGE_SELECTORS: dict[str, str] = {
+    "requestRecordPermission": "NSMicrophoneUsageDescription",
+}
+
 BACKGROUND_MODES = {
     "audio", "location", "voip", "fetch", "remote-notification", "processing", "external-accessory",
     "bluetooth-central", "bluetooth-peripheral", "nearby-interaction", "push-to-talk", "newsstand-content",
@@ -125,7 +132,7 @@ class Findings:
             if key.endswith("UsageDescription") or key == "NFCReaderUsageDescription":
                 self.usage(where, key, value)
         for api in sorted(used_apis):
-            need = USAGE_APIS[api]
+            need = USAGE_APIS.get(api) or USAGE_SELECTORS[api]
             keys = need if isinstance(need, tuple) else (need,)
             if not any(isinstance(info.get(k), str) and info[k].strip() for k in keys):
                 self.add(where, "90683-purpose-string", f"uses {api} but has no {' or '.join(keys)}")
@@ -143,6 +150,94 @@ class Findings:
 
 SWIFT_STRING = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
 SWIFT_COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
+
+
+SWIFT_DIRECTIVE = re.compile(r"^\s*#(if|elseif|else|endif)\b(.*)$")
+SWIFT_CONDITION_TOKEN = re.compile(r"&&|\|\||!|\(|\)|[A-Za-z_][A-Za-z0-9_]*\([^()]*\)|[A-Za-z_][A-Za-z0-9_]*")
+
+
+def shipped_condition(expr: str) -> bool | None:
+    """A Swift `#if` condition as a shipping iPhone build (TestFlight, App Store) compiles it: no
+    DEBUG, and the platform is iOS. None for a flag it cannot know (CMUX_MOBILE_DEMO, simulator)."""
+    tokens = SWIFT_CONDITION_TOKEN.findall(expr)
+    pos = 0
+
+    def atom() -> bool | None:
+        nonlocal pos
+        token = tokens[pos] if pos < len(tokens) else ""
+        pos += 1
+        if token == "!":
+            value = atom()
+            return None if value is None else not value
+        if token == "(":
+            value = either()
+            pos += 1  # the ")"
+            return value
+        if token in ("DEBUG", "false"):
+            return False
+        if token == "true":
+            return True
+        platform = re.fullmatch(r"os\((\w+)\)", token)
+        if platform:
+            return platform.group(1) == "iOS"
+        module = re.fullmatch(r"canImport\((\w+)\)", token)
+        if module and module.group(1) in ("UIKit", "AppKit"):
+            return module.group(1) == "UIKit"
+        return None
+
+    def both() -> bool | None:
+        nonlocal pos
+        value = atom()
+        while pos < len(tokens) and tokens[pos] == "&&":
+            pos += 1
+            other = atom()
+            value = False if False in (value, other) else (None if None in (value, other) else True)
+        return value
+
+    def either() -> bool | None:
+        nonlocal pos
+        value = both()
+        while pos < len(tokens) and tokens[pos] == "||":
+            pos += 1
+            other = both()
+            value = True if True in (value, other) else (None if None in (value, other) else False)
+        return value
+
+    try:
+        return either()
+    except IndexError:
+        return None
+
+
+def shipped_swift(text: str) -> str:
+    """Swift source as a shipping iPhone build compiles it: comments removed, and every `#if`
+    branch that needs DEBUG (or another platform) blanked, line numbers kept. A branch on a flag
+    it cannot know stays, so an API is never missed. The iPhone app's DEV builds keep voice in
+    DEBUG code (I56), and their purpose strings come with them, not from project.yml."""
+    code = SWIFT_COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), text)
+    out: list[str] = []
+    stack: list[list[bool]] = []  # [enclosing branch live, an earlier branch was certainly taken]
+    live = True
+    for line in code.split("\n"):
+        directive = SWIFT_DIRECTIVE.match(line)
+        if not directive:
+            out.append(line if live else "")
+            continue
+        kind, condition = directive.groups()
+        if kind == "if":
+            value = shipped_condition(condition)
+            stack.append([live, value is True])
+            live = live and value is not False
+        elif stack and kind == "elseif":
+            value = shipped_condition(condition)
+            live = stack[-1][0] and not stack[-1][1] and value is not False
+            stack[-1][1] = stack[-1][1] or value is True
+        elif stack and kind == "else":
+            live = stack[-1][0] and not stack[-1][1]
+        elif stack and kind == "endif":
+            live = stack.pop()[0]
+        out.append("")
+    return "\n".join(out)
 
 
 def swift_literals(text: str) -> list[str]:
@@ -256,8 +351,8 @@ def check_source(root: Path, findings: Findings) -> None:
     for path in swift_files:
         text = path.read_text(encoding="utf-8", errors="replace")
         rel = path.relative_to(root).as_posix()
-        code = SWIFT_COMMENT.sub("", text)
-        used_apis |= {api for api in USAGE_APIS if re.search(rf"\b{api}\b", code)}
+        code = shipped_swift(text)
+        used_apis |= {api for api in (*USAGE_APIS, *USAGE_SELECTORS) if re.search(rf"\b{api}\b", code)}
         if not re.search(r"^\s*(public |internal |@preconcurrency )*import AppIntents\b", text, re.MULTILINE):
             continue
         for literal in swift_literals(text):
@@ -338,6 +433,7 @@ def used_apis_in_binaries(app: Path, findings: Findings) -> set[str]:
     for binary in app_binaries(app):
         data = binary.read_bytes()
         used |= {api for api in USAGE_APIS if f"_OBJC_CLASS_$_{api}".encode() in data}
+        used |= {selector for selector in USAGE_SELECTORS if selector.encode() in data}
         if PRIVATE_FRAMEWORKS in data:
             findings.add(binary.relative_to(app).as_posix(), "2.5.1-private-framework",
                          f"names {PRIVATE_FRAMEWORKS.decode()}")

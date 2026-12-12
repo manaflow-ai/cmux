@@ -142,10 +142,14 @@ fn a_patch_that_conflicts_changes_nothing_in_the_parent() {
 #[test]
 fn the_key_is_on_only_for_a_literal_true() {
     use serde_json::json;
-    assert!(key_on(&json!({"cloud": {"autoCloud": true}})));
-    assert!(!key_on(&json!({"cloud": {"autoCloud": false}})));
-    assert!(!key_on(&json!({"cloud": {"autoCloud": "true"}})));
+    let labs = |cloud: serde_json::Value| json!({"labs": {"autoCloud": true}, "cloud": cloud});
+    assert!(key_on(&labs(json!({"autoCloud": true}))));
+    assert!(!key_on(&labs(json!({"autoCloud": false}))));
+    assert!(!key_on(&labs(json!({"autoCloud": "true"}))));
     assert!(!key_on(&json!({})));
+    // The labs.autoCloud flag off (the default): AutoCloud is off whatever cloud.autoCloud says.
+    assert!(!key_on(&json!({"cloud": {"autoCloud": true}})));
+    assert!(!key_on(&json!({"labs.autoCloud": false, "cloud.autoCloud": true})));
 }
 
 #[derive(Default)]

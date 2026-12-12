@@ -93,7 +93,7 @@ impl Shelf {
             Source::Default | Source::User | Source::Git => Self::Store,
             // A first-party STORE app is built into the same folder as the
             // samples; its `cmux/` publisher puts it on Discover (Leo,
-            // 2026-11-20: "JUST ADD SHIT").
+            // 2026-11-20: "Just add stuff").
             Source::Bundled if package.id.starts_with(FIRST_PARTY_PUBLISHER) => Self::Store,
             Source::Bundled => Self::Example,
             Source::Local => Self::Local,

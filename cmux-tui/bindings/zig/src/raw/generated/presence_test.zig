@@ -146,6 +146,7 @@ test "every generated optional non-null field rejects explicit null" {
     try expectExplicitNullRejected(protocol.GraphicsStatusEvent, "summary");
     try expectExplicitNullRejected(protocol.LayoutChangedEvent, "active_pane");
     try expectExplicitNullRejected(protocol.LayoutChangedEvent, "layout");
+    try expectExplicitNullRejected(protocol.LayoutChangedEvent, "layout_revision");
     try expectExplicitNullRejected(protocol.LayoutChangedEvent, "transaction");
     try expectExplicitNullRejected(protocol.LayoutChangedEvent, "workspace");
     try expectExplicitNullRejected(protocol.NotificationEvent, "desktop");
@@ -202,6 +203,8 @@ test "every generated optional non-null field rejects explicit null" {
     try expectExplicitNullRejected(protocol.BrowserProviderSnapshot, "hosting");
     try expectExplicitNullRejected(protocol.BrowserProviderSnapshot, "provider_id");
     try expectExplicitNullRejected(protocol.ClientInfo, "capabilities");
+    try expectExplicitNullRejected(protocol.CloseSizingPolicy, "even");
+    try expectExplicitNullRejected(protocol.CloseSizingPolicy, "fit_columns");
     try expectExplicitNullRejected(protocol.ColumnDock, "allow_tabs");
     try expectExplicitNullRejected(protocol.ColumnDock, "permanent");
     try expectExplicitNullRejected(protocol.ColumnDock, "pinned");
@@ -310,6 +313,7 @@ test "every generated optional non-null field rejects explicit null" {
     try expectExplicitNullRejected(protocol.Screen, "columns");
     try expectExplicitNullRejected(protocol.Screen, "floating");
     try expectExplicitNullRejected(protocol.Screen, "hidden_dividers");
+    try expectExplicitNullRejected(protocol.Screen, "layout_revision");
     try expectExplicitNullRejected(protocol.Screen, "pinned");
     try expectExplicitNullRejected(protocol.Screen, "quick_terminal");
     try expectExplicitNullRejected(protocol.Screen, "short_id");
@@ -363,11 +367,16 @@ test "every generated optional non-null field rejects explicit null" {
     try expectExplicitNullRejected(protocol.Tree, "lines_written_before_read");
     try expectExplicitNullRejected(protocol.Tree, "next");
     try expectExplicitNullRejected(protocol.Tree, "order");
+    try expectExplicitNullRejected(protocol.Tree, "page_tree_revision");
     try expectExplicitNullRejected(protocol.Tree, "pane_revision");
     try expectExplicitNullRejected(protocol.Tree, "registry_id");
     try expectExplicitNullRejected(protocol.Tree, "removed");
     try expectExplicitNullRejected(protocol.Tree, "seq");
+    try expectExplicitNullRejected(protocol.Tree, "since_stale");
+    try expectExplicitNullRejected(protocol.Tree, "snapshot");
+    try expectExplicitNullRejected(protocol.Tree, "snapshot_expired");
     try expectExplicitNullRejected(protocol.Tree, "terminal_revision");
+    try expectExplicitNullRejected(protocol.Tree, "too_large");
     try expectExplicitNullRejected(protocol.Tree, "total");
     try expectExplicitNullRejected(protocol.Tree, "tree_revision");
     try expectExplicitNullRejected(protocol.Tree, "unchanged");

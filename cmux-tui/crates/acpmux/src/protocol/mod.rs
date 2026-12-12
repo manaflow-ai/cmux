@@ -44,7 +44,7 @@ pub const IR_VERSION: &str = "1";
 /// Additive changes are announced by `features` and `capabilities` instead. A peer that sends no
 /// `abi` is read as 0 ([`peer_abi`]): an older build that degrades, never an error.
 /// `protocol::tests::abi_is_the_compat_files_newest_revision` keeps the two equal.
-pub const ABI: u32 = 3;
+pub const ABI: u32 = 5;
 
 /// The ABI a peer's initialize reply or hello names in `_meta.acpmux.abi`; 0 when it names none
 /// (a build from before the field), so callers degrade instead of failing.
@@ -318,7 +318,6 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_TEAM_AUDIT, Request),
         untyped(method::MUX_WORKSPACE_PURGE, Request),
         untyped(method::MUX_REVIEW_QUEUE, Request),
-        untyped(method::MUX_REVIEW_BRIEF, Request),
         untyped(method::MUX_REVIEW_VERDICT, Request),
         untyped(method::MUX_AUDIT, Request),
         untyped(method::MUX_GITHUB_ACTION, Request),
@@ -339,7 +338,6 @@ pub fn registry() -> Vec<MethodDecl> {
         keyed::<params::MemoryResolveParams>(method::MUX_MEMORY_RESOLVE, Request),
         keyed::<params::AgentHomeParams>(method::MUX_AGENT_HOME, Request),
         keyed::<params::AgentHomeResolveParams>(method::MUX_AGENT_HOME_RESOLVE, Request),
-        keyed::<params::PromptCoachParams>(method::MUX_PROMPT_COACH, Request),
         keyed::<params::PullRequestActionParams>(method::MUX_PULL_REQUEST_ACTION, Request),
         untyped(method::MUX_PROMPT_WITHDRAW, Request),
         untyped(method::MUX_INBOX_DIGEST, Request),
@@ -454,6 +452,7 @@ pub fn registry() -> Vec<MethodDecl> {
         keyed::<params::WarmParams>(method::MUX_WARM, Request),
         keyed::<params::PrewarmParams>(method::MUX_PREWARM, Request),
         keyed::<params::StartModeParams>(method::MUX_START_MODE, Request),
+        untyped(method::MUX_PICK_NEXT, Request),
         keyed::<params::QueueRemoveParams>(method::MUX_QUEUE_REMOVE, Request),
         keyed::<params::QueueEditParams>(method::MUX_QUEUE_EDIT, Request),
         keyed::<params::QueueApproveParams>(method::MUX_QUEUE_APPROVE, Request),
@@ -634,6 +633,9 @@ pub fn registry() -> Vec<MethodDecl> {
         keyed::<params::AccountIdParams>(method::MUX_ACCOUNT_REMOVE, Request),
         keyed::<params::AccountIdParams>(method::MUX_ACCOUNT_SIGN_OUT, Request),
         untyped(method::MUX_ACCOUNT_READINESS, Request),
+        untyped(method::MUX_ACCOUNTS_STATE, Request),
+        untyped(method::MUX_ACCOUNTS_MODELS, Request),
+        untyped(method::MUX_CHAT_SELECT, Request),
         untyped(method::MUX_CONNECTIONS, Request),
         untyped(method::MUX_CONNECTIONS_ORDER_SET, Request),
         untyped(method::MUX_CONNECTIONS_SPREAD_SET, Request),
@@ -682,6 +684,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped("_acpmux/place_set", Request),
         untyped("_acpmux/place_undo", Request),
         untyped("_acpmux/place_get", Request),
+        untyped("_acpmux/place_cancel", Request),
         untyped("_acpmux/chat_place", Request),
         untyped("_acpmux/chat_place_set", Request),
         untyped(method::MUX_PLACE_CHAT, Request),
@@ -704,6 +707,10 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_OWNER_PHONE_CHANGED, Request),
         untyped(method::MUX_MACHINE_CONSENT_SET, Request),
         untyped(method::MUX_MACHINE_CONSENT_GET, Request),
+        untyped(method::MUX_READ_GRANTS_GET, Request),
+        untyped(method::MUX_READ_GRANT_SET, Request),
+        untyped(method::MUX_READ_GRANT_ANSWER, Request),
+        untyped(method::MUX_READ_GRANT_REVOKE, Request),
         untyped(method::MUX_MACHINE_CONSENT_REFUSED, Request),
         untyped(method::MUX_CONSENT_REMOTE_STATUS, Request),
         untyped(method::MUX_CONSENT_REMOTE_SET, Request),
@@ -720,6 +727,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_MACHINE_CANDIDATES, Request),
         untyped(method::MUX_MACHINE_LEAVE_IF_AUTO, Request),
         untyped(method::MUX_MACHINE_SIGNED_IN, Request),
+        untyped(method::MUX_MACHINE_JOIN_APPLY, Request),
         untyped(method::MUX_DEVICE_HELLO, Request),
         untyped(method::MUX_DEVICE_CHALLENGE, Request),
         untyped(method::MUX_DEVICE_ENROLL, Request),
@@ -755,6 +763,7 @@ pub fn registry() -> Vec<MethodDecl> {
         notification::<presence::RoomNote>(method::MUX_ROOM),
         notification::<peer_state::PeerStateChanged>(method::MUX_PEER_STATE_CHANGED),
         untyped(method::MUX_HARNESSES_CHANGED, Notification),
+        untyped(method::MUX_ACCOUNTS_CHANGED, Notification),
         untyped(method::MUX_CONNECTIONS_CHANGED, Notification),
         untyped(method::MUX_CONTROL, Notification),
         untyped(method::MUX_HARNESS_INVENTORY, Notification),
@@ -768,6 +777,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_REWOUND, Notification),
         untyped(method::MUX_MACHINE_JOIN_PROGRESS, Notification),
         untyped(method::MUX_ADMISSION_WAITING, Notification),
+        untyped(method::MUX_ADOPT_SHOWN, Notification),
         untyped(method::MUX_DISCONNECTED, ClientLocal),
     ]
 }

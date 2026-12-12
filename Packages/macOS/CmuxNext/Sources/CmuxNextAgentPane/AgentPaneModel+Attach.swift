@@ -2,13 +2,18 @@ import CmuxNextSettings
 import Foundation
 
 extension AgentPaneModel {
-    /// The summary panel's Attach files or folders (`chat.attach.choose`): the open panel only
-    /// after a real gesture (it spends the gesture's grant credit). It answers
-    /// `{items: [{path, folder}]}`; a cancelled pick answers no value. The caller refuses a chat
-    /// on another machine first.
+    /// The summary panel's Attach files or folders (`chat.attach.choose`): macOS's native Open
+    /// panel is the user confirmation, guarded against hidden background tabs and re-entrant dialog
+    /// spam. It answers `{items: [{path, folder}]}`; a cancelled pick answers no value. The caller
+    /// refuses a chat on another machine first.
     func chooseAttachments() async -> [String: Any] {
         guard let onChooseAttachments else { return Self.unsupported("chat.attach.choose") }
-        guard transport.gestures.consume() else { return Self.transportFailure(.gestureRequired) }
+        if let shown = modalHost.isShownForModal, !shown() {
+            return AgentPaneReply.failure(code: "unavailable", message: "This pane is not visible.")
+        }
+        guard !modalHost.pickerInFlight else { return AgentPaneReply.success() }
+        modalHost.pickerInFlight = true
+        defer { modalHost.pickerInFlight = false }
         let picks = await onChooseAttachments()
         guard !picks.isEmpty else { return AgentPaneReply.success() }
         let items = await Self.attachItems(picks)

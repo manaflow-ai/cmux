@@ -162,6 +162,27 @@ export interface Evidence {
 /** (a): a root scan that read every file (rc 0/1/123 with no unreadable file) and found no hit anywhere. */
 export const scanPasses = (s: ScanAnswer) => s.uid === 0 && s.unread === 0 && (s.files_rc === 0 || s.files_rc === 1 || s.files_rc === 123) && s.file_hits.length === 0 && s.proc_hits.length === 0 && s.procs > 0
 
+/** Machine IDs bound to `workspace` from GET /v1/workspaces/{ws}/machine and/or GET /v1/machines. */
+export function findWorkspaceMachines(workspace: string, wsLookup: unknown, listed: unknown): string[] {
+  const ids = new Set<string>()
+  const add = (id: unknown) => {
+    if (typeof id === "string" && id.trim()) ids.add(id.trim())
+  }
+  if (wsLookup && typeof wsLookup === "object") {
+    const o = wsLookup as { machine?: { id?: unknown }; id?: unknown }
+    add(o.machine?.id ?? o.id)
+  }
+  const rows = Array.isArray(listed) ? listed : Array.isArray((listed as { machines?: unknown })?.machines) ? (listed as { machines: unknown[] }).machines : []
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue
+    const r = row as { id?: unknown; machine?: { id?: unknown }; workspace?: unknown; status?: unknown; state?: unknown }
+    if (r.workspace !== workspace) continue
+    if (r.status === "deleted" || r.state === "deleted") continue
+    add(r.id ?? r.machine?.id)
+  }
+  return [...ids]
+}
+
 interface Options { backend: BackendName; out: string; runId: string }
 export function parseCli(argv: string[]): Options {
   const { values } = parseArgs({ args: argv, options: { backend: { type: "string", default: "dev" }, out: { type: "string" }, "run-id": { type: "string" } } })
@@ -174,6 +195,32 @@ export function parseCli(argv: string[]): Options {
 }
 
 class Failed extends Error {}
+// The vault's Freestyle switch is on (cmux-vault#47, CMUX-1201): it makes no new edge rules, so there is no grant to prove.
+class Skipped extends Failed {}
+
+type PlatformResponse = { status: number; json: any }
+
+function responseCode({ json }: PlatformResponse): string | undefined {
+  return [json?.code, json?.error?.code, json?.value?.error?.code]
+    .find((value) => typeof value === "string" && /^[A-Za-z0-9._-]{1,80}$/.test(value))
+}
+
+export async function ensureWorkspaceWithVmRetry(
+  request: (timeoutMs: number) => Promise<PlatformResponse>,
+  pause: (ms: number) => Promise<void>,
+): Promise<{ response: PlatformResponse; attempts: number }> {
+  let response = await request(180_000)
+  let attempts = 1
+  // The platform binds the workspace before reconciling its grants. A retry of that same workspace
+  // can find the VM once it is visible. Keep every other refusal and bound the extra time.
+  for (const delay of [5_000, 10_000]) {
+    if (response.status !== 503 || responseCode(response) !== "vault.vm_unresolved") break
+    await pause(delay)
+    attempts++
+    response = await request(30_000)
+  }
+  return { response, attempts }
+}
 
 export async function main(opts: Options): Promise<number> {
   const backend = BACKENDS[opts.backend]
@@ -226,9 +273,13 @@ export async function main(opts: Options): Promise<number> {
     const json = (await res.json().catch(() => ({}))) as any
     return { status: res.status, json }
   }
-  const codeOf = (r: { status: number; json: any }) => {
-    const c = [r.json?.code, r.json?.error?.code, r.json?.value?.error?.code].find((x) => typeof x === "string" && /^[A-Za-z0-9._-]{1,80}$/.test(x))
-    return `HTTP ${r.status}${c ? ` ${c}` : ""}`
+  const codeOf = (r: PlatformResponse) => {
+    const c = responseCode(r)
+    // The platform's message names why (vault.grant_refused: the vault's own reason, which never holds a value); without
+    // it run 47391992704 showed only the code. The note goes through redact and is capped at 200 chars.
+    const m = [r.json?.message, r.json?.error?.message, r.json?.value?.error?.message].find((x) => typeof x === "string" && x.trim().length > 0)
+    const detail = m && r.status >= 400 ? `: ${redact(m.replace(/\s+/g, " ").trim(), secrets).slice(0, 200)}` : ""
+    return `HTTP ${r.status}${c ? ` ${c}` : ""}${detail}`
   }
   const stackHeaders = { "x-stack-project-id": DEV_STACK_PROJECT, "x-stack-publishable-client-key": DEV_STACK_CLIENT_KEY, "x-stack-access-type": "client" }
 
@@ -281,18 +332,34 @@ export async function main(opts: Options): Promise<number> {
     return a as EchoAnswer
   }
   const workspace = `vault-edge-e2e-${opts.runId}`
+  let ensureAttempted = false
+  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
   const ensure = async (environment: string) => {
-    const r = await platform("POST", `/v1/workspaces/${workspace}/machine`, { clientKey: workspace, environment }, 180_000)
-    if (r.status !== 200 || typeof r.json?.machine?.id !== "string") throw new Failed(`workspace ensure: ${codeOf(r)}`)
+    ensureAttempted = true
+    const { response: r, attempts } = await ensureWorkspaceWithVmRetry(async (timeoutMs) => {
+      const result = await platform("POST", `/v1/workspaces/${workspace}/machine`, { clientKey: workspace, environment }, timeoutMs)
+      if (typeof result.json?.machine?.id === "string" && result.json.machine.id) {
+        machine = result.json.machine.id
+        if (typeof result.json?.team === "string" && result.json.team) team = result.json.team
+        evidence.machine = machine
+      }
+      return result
+    }, sleep)
+    if (attempts > 1) say(`workspace ensure retried VM resolution (${attempts} attempts)`)
+    if (r.status !== 200 || typeof r.json?.machine?.id !== "string") {
+      const why = codeOf(r)
+      if (/vault\.grant_refused/.test(why) && /switched off/.test(why)) throw new Skipped(`workspace ensure: ${why}`)
+      throw new Failed(`workspace ensure: ${why}`)
+    }
     // The answer does not name the cloud environment it applied; a grant that failed is named (platform#2329).
     const errs = Array.isArray(r.json?.secretErrors) ? r.json.secretErrors : []
     if (errs.length) throw new Failed(`workspace ensure: secret grant failed: ${errs.map((e: { code?: string }) => String(e?.code ?? "?")).join(", ")}`)
     say(`ensure ${environment}: machine ${r.json.machine.id}, created ${r.json.created}`)
     return r.json
   }
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
   let failed = false
+  let skipped = false
   try {
     await step("sign in", async () => {
       const r = await http("POST", `${STACK_API}/auth/password/sign-in`, { email, password }, stackHeaders)
@@ -393,19 +460,39 @@ export async function main(opts: Options): Promise<number> {
       }
     })
   } catch (e) {
-    failed = true
+    if (e instanceof Skipped) {
+      skipped = true
+      say("SKIP: the vault's Freestyle switch is on (it grants no new edge rules), so this journey has nothing to prove; it runs again when the vault makes edge rules")
+    } else failed = true
     if (!(e instanceof Failed)) say(`error: ${redact(String((e as Error)?.message ?? e), secrets).slice(0, 300)}`)
   } finally {
-    if (machine) {
-      const del = await platform("DELETE", `/v1/machines/${machine}`).catch(() => null)
-      let ok = !!del && ((del.status >= 200 && del.status < 300) || del.status === 404)
-      if (!ok) {
-        // /v1/ops takes the Stack access token with origin cli, as op() sends it.
-        ok = !!stack && (await op("cloud.machine.delete", { machine }).then(() => true, () => false))
+    const machinesToDelete: string[] = machine ? [machine] : []
+    if (!machine && ensureAttempted && stack) {
+      // ensure() may have timed out or errored after creating a machine on the backend; look it up by workspace.
+      const wsLookup = await platform("GET", `/v1/workspaces/${workspace}/machine`).catch(() => null)
+      if (typeof wsLookup?.json?.team === "string" && wsLookup.json.team && !team) team = wsLookup.json.team
+      const listed = wsLookup?.status === 200 && wsLookup?.json?.machine?.id ? null : await platform("GET", "/v1/machines").catch(() => null)
+      const found = findWorkspaceMachines(workspace, wsLookup?.status === 200 ? wsLookup.json : null, listed?.status === 200 ? listed.json : null)
+      for (const id of found) machinesToDelete.push(id)
+      if (found.length > 0) {
+        machine = found[0]
+        evidence.machine = machine
       }
-      evidence.cleanup.machine = ok
-      say(ok ? `cleanup: machine ${machine} deleted` : `cleanup: could not delete machine ${machine} (${del ? codeOf(del) : "no answer"})`)
-      if (!ok) failed = true
+    }
+    if (machinesToDelete.length > 0) {
+      let allDeleted = true
+      for (const id of machinesToDelete) {
+        const del = await platform("DELETE", `/v1/machines/${id}`).catch(() => null)
+        let ok = !!del && ((del.status >= 200 && del.status < 300) || del.status === 404)
+        if (!ok) {
+          // /v1/ops takes the Stack access token with origin cli, as op() sends it.
+          ok = !!stack && (await op("cloud.machine.delete", { machine: id }).then(() => true, () => false))
+        }
+        say(ok ? `cleanup: machine ${id} deleted` : `cleanup: could not delete machine ${id} (${del ? codeOf(del) : "no answer"})`)
+        if (!ok) allDeleted = false
+      }
+      evidence.cleanup.machine = allDeleted
+      if (!allDeleted) failed = true
     }
     for (const id of environments) {
       const r = await platform("DELETE", `/v1/cloud-environments/${id}`).catch(() => null)
@@ -433,6 +520,7 @@ export async function main(opts: Options): Promise<number> {
       writeFileSync(join(opts.out, "summary.md"), summary(evidence))
     }
   }
+  if (skipped && !failed) return 0
   const all = Object.values(evidence.assertions).every((a) => a.verdict === "pass")
   return failed || !all ? 1 : 0
 }

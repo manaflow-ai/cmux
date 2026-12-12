@@ -85,9 +85,12 @@ describe.skipIf(!built)("agent pane page", () => {
   // drawn copy parsed it once more: about 7 MB a chat page (bench/chat-pages-memory.bench.ts CSS=inline).
   // A linked file is parsed once a renderer and shared by every page that links it. The copy's own sheet
   // carries only the page's root rules, so it stays small (the size budget).
-  test("links its sheet and the copy's, inlining neither", () => {
+  test("links its sheet and the copy's, inlining only compact critical New Tab CSS", () => {
     const html = fs.readFileSync(page, "utf8");
-    expect(html).not.toMatch(/<style\b/);
+    const inlineStyles = [...html.matchAll(/<style\b([^>]*)>([\s\S]*?)<\/style>/g)];
+    expect(inlineStyles.length).toBe(1);
+    expect(inlineStyles[0]![1]).toContain('id="cmux-nt-critical"');
+    expect(Buffer.byteLength(inlineStyles[0]![2]!)).toBeLessThan(3_000);
     expect(html).toMatch(/style-src 'self' 'unsafe-inline'/);
     // Each linked by its content, so the page host lets Chromium keep it (cmux_page_path.h).
     const hash = (file: string) =>
@@ -119,8 +122,13 @@ describe.skipIf(!built)("agent pane page", () => {
       .update(fs.readFileSync(path.join(path.dirname(page), "pane.js")))
       .digest("hex")
       .slice(0, 16);
+    const bootHash = createHash("sha256")
+      .update(fs.readFileSync(path.join(path.dirname(page), "nt-boot.js")))
+      .digest("hex")
+      .slice(0, 16);
     expect(html).toContain(`<link rel="preload" as="script" href="pane.js?h=${hash}" />`);
-    expect(html).toContain(`<script src="pane.js?h=${hash}"></script>`);
+    expect(html).toContain(`<script defer src="pane.js?h=${hash}"></script>`);
+    expect(html).toContain(`<script src="nt-boot.js?h=${bootHash}"></script>`);
     expect(html).not.toMatch(/["']pane\.js["']/);
   });
 

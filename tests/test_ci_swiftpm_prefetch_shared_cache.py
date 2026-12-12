@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import os
 import re
 import sys
@@ -36,6 +37,7 @@ CHECKSUM = hashlib.sha256(BODY).hexdigest()
 # Workflows whose owned-Mac (glaeda) jobs build Swift packages with binary targets.
 SEEDING_WORKFLOWS = (".github/workflows/cmux-next.yml", ".github/workflows/test-ios.yml")
 KEEP_STEP = re.compile(r"owned_spm_scratch\.py (link|lease) ")
+MOVED_STEP = re.compile(r"^bash(?: -e)? (scripts/ci/\S+\.sh)$")
 
 
 class SeedsTheSharedCache(unittest.TestCase):
@@ -130,6 +132,80 @@ class SeedsTheSharedCache(unittest.TestCase):
             self.assertEqual(passed_at, [1, 1, 1], "it retried each second for the whole wait, then went on without")
 
 
+class GoldenAppFFICache(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        self.package = root / "package"
+        self.source_packages = root / "SourcePackages"
+        self.store = root / "store"
+        self.package.mkdir()
+        pin_source = ROOT / "Packages/macOS/CmuxNext"
+        spec = importlib.util.spec_from_file_location("app_ffi_pin", SCRIPT.with_name("app_ffi_pin.py"))
+        pin = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(pin)
+        pin_text, manifest = pin.rewrite((pin_source / "app-ffi-pin.json").read_text(),
+                                         (pin_source / "Package.swift").read_text(), "a" * 40, CHECKSUM)
+        (self.package / "app-ffi-pin.json").write_text(pin_text)
+        (self.package / "Package.swift").write_text(manifest)
+        self.url = json.loads(pin_text)["url"]
+        self.archive = self.source_packages / ".package-cache" / "artifacts" / PREFETCH.swiftpm_cache_key(self.url)
+        self.archive.parent.mkdir(parents=True)
+        old_bytes = b"previous local build"
+        self.archive.write_bytes(old_bytes)
+        old_source = {"type": "remote", "url": self.url, "checksum": hashlib.sha256(old_bytes).hexdigest()}
+        self.unrelated = [
+            {"targetName": "OtherTarget", "source": old_source},
+            {"targetName": "CCmuxAppFFI", "source": {**old_source, "url": URL}},
+        ]
+        self.state = self.source_packages / "workspace-state.json"
+        self.state.write_text(json.dumps({
+            "version": 6,
+            "object": {
+                "dependencies": [{"identity": "keep-my-checkout"}],
+                "artifacts": [{"targetName": "CCmuxAppFFI", "source": old_source}, *self.unrelated],
+            },
+        }))
+
+    def test_replacing_a_local_build_preserves_other_workspace_records_and_the_warm_hit(self) -> None:
+        def fetch(url: str, destination: Path) -> None:
+            self.assertEqual(url, self.url)
+            destination.write_bytes(BODY)
+
+        download = mock.Mock(side_effect=fetch)
+        PREFETCH.prepare_app_ffi(self.package, self.source_packages, self.store, download)
+        self.assertEqual(self.archive.read_bytes(), BODY)
+        self.assertEqual(json.loads(self.state.read_text()), {
+            "version": 6,
+            "object": {"dependencies": [{"identity": "keep-my-checkout"}], "artifacts": self.unrelated},
+        })
+        PREFETCH.prepare_app_ffi(self.package, self.source_packages, self.store, download)
+        download.assert_called_once()
+
+    def test_locally_built_zip_is_recovered_without_downloading_an_unpublished_release(self) -> None:
+        local_zip = self.package / "local.zip"
+        local_zip.write_bytes(BODY)
+        PREFETCH.install_built_zip(self.url, local_zip, CHECKSUM, self.archive.parent, self.store)
+        self.archive.unlink()
+        download = mock.Mock(side_effect=AssertionError("the local zip is already in the store"))
+        PREFETCH.prepare_app_ffi(self.package, self.source_packages, self.store, download)
+        self.assertEqual(self.archive.read_bytes(), BODY)
+        download.assert_not_called()
+
+    def test_checksum_failure_preserves_the_previous_archive_and_workspace_state(self) -> None:
+        old_archive = self.archive.read_bytes()
+        old_state = self.state.read_bytes()
+
+        def fetch(_url: str, destination: Path) -> None:
+            destination.write_bytes(b"wrong zip")
+
+        with self.assertRaisesRegex(ValueError, "has checksum .* the manifest says"):
+            PREFETCH.prepare_app_ffi(self.package, self.source_packages, self.store, fetch)
+        self.assertEqual(self.archive.read_bytes(), old_archive)
+        self.assertEqual(self.state.read_bytes(), old_state)
+
+
 class EveryOwnedMacKeepStepSeeds(unittest.TestCase):
     def test_keep_steps_seed_the_artifact_cache(self) -> None:
         # Each step's run as the workflow resolves it: a step that reuses another's block through a YAML alias
@@ -140,6 +216,10 @@ class EveryOwnedMacKeepStepSeeds(unittest.TestCase):
             for job_name, job in jobs.items():
                 for step in job.get("steps") or []:
                     run = step.get("run") or ""
+                    # #73893 moved inline blocks to scripts/ci/cmux-next-steps/*.sh (`run: bash -e PATH`): read the
+                    # script the step runs, or the detector stops seeing those keep steps (5 -> 3, 2026-12-05).
+                    if (moved := MOVED_STEP.match(run.strip())) and (ROOT / moved[1]).is_file():
+                        run = (ROOT / moved[1]).read_text()
                     if not KEEP_STEP.search(run):
                         continue
                     found += 1
@@ -152,6 +232,40 @@ class EveryOwnedMacKeepStepSeeds(unittest.TestCase):
         # keep step) because those packages test on Linux only (tests/test_ios_mobile_core_linux_only.py).
         # test-ios.yml stays in SEEDING_WORKFLOWS so a keep step added there must seed too.
         self.assertGreaterEqual(found, 5)
+
+
+# Owned-Mac jobs that test a package with binary targets (sentry-cocoa) straight with `swift test`, outside the
+# keep steps above: each such step must follow a seed of its package, and a seed after any step that rewrites that
+# package's Package.resolved (the shipping-pin step swaps the sentry-cocoa pin, so it needs the other version's
+# artifacts). Terminal hang diagnostics' phase-attribution failed "already exists in file system" on 9.28.0's
+# artifacts without one (run 47457284090, 2026-12-05).
+DIRECT_SWIFT_TEST_WORKFLOWS = (".github/workflows/terminal-hang-diagnostics.yml",)
+SWIFT_PACKAGE_STEP = re.compile(r"\bswift (?:test|build)\b.*--package-path (\S+)")
+SEED_STEP = re.compile(r"swiftpm_prefetch_binary_artifacts\.py --package-path (\S+)")
+
+
+class DirectSwiftTestsSeedTheirPackage(unittest.TestCase):
+    def test_each_swift_test_follows_a_seed_of_its_package_and_pin(self) -> None:
+        checked = 0
+        for name in DIRECT_SWIFT_TEST_WORKFLOWS:
+            jobs = yaml.safe_load((ROOT / name).read_text()).get("jobs") or {}
+            for job_name, job in jobs.items():
+                seeded: set[str] = set()
+                for step in job.get("steps") or []:
+                    run = step.get("run") or ""
+                    seeded.update(SEED_STEP.findall(run))
+                    for package in list(seeded):
+                        if f"{package}/Package.resolved" in run and not SEED_STEP.search(run):
+                            seeded.discard(package)  # a new pin: its artifacts are not seeded yet
+                    match = SWIFT_PACKAGE_STEP.search(run)
+                    if match and "Sentry" in match.group(1):
+                        checked += 1
+                        self.assertIn(match.group(1), seeded,
+                                      f"{name} {job_name} {step.get('name')!r}: seed the shared SwiftPM artifact "
+                                      f"cache first (python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py "
+                                      f"--package-path {match.group(1)}), after any step that rewrites its "
+                                      "Package.resolved, or two runner slots fail \"already exists in file system\"")
+        self.assertGreaterEqual(checked, 2)
 
 
 class DownloadsThroughTheControllerWhileGitHubRefuses(unittest.TestCase):

@@ -6,7 +6,7 @@ import Testing
 // The API under test is DEBUG-only, so `swift test -c release` skips this file.
 #if DEBUG
 
-/// conn-quiet (Leo, 2026-11-14: connectivity should "shut the f*** up and load faster"): a
+/// conn-quiet (Leo, 2026-11-14: connectivity should "be quiet and load faster"): a
 /// Cloud desktop that reconnects over its last frame says nothing while recovery is automatic,
 /// and a path that closed under a live picture comes
 /// back by itself instead of showing "Connection lost" with a Reconnect button. Leo, 2026-11-22: a
@@ -95,7 +95,8 @@ import Testing
         #expect(reconnects == 0)
     }
 
-    /// A first connect that never showed a frame tries again too, still saying "Connecting".
+    /// A first connect that never showed a frame tries again too: connecting again, and quiet for the coming-up time
+    /// like any first connect (#49565: no Connecting card under 1 s), so its card shows only if that runs long.
     @Test func aLostPathWithNoPictureYetConnectsAgain() async {
         let source = MockRemoteStreamSource(status: RemoteViewStatus(state: .connecting))
         let pane = RemoteDesktopPane(hostName: "vm", source: source, inputSink: nil, initialMode: .view, viaCloudTunnel: true,
@@ -103,7 +104,8 @@ import Testing
         var reconnects = 0
         pane.handlers.reconnect = { reconnects += 1 }
         pane.apply(.status(RemoteViewStatus(state: .ended(.connectionLost))))
-        #expect(pane.state.overlay == .connecting)
+        #expect(pane.state.sessionState == .connecting)
+        #expect(pane.state.quietConnect && pane.state.overlay == nil, "no card while the new connect is under its coming-up time")
         for _ in 0 ..< 50 where reconnects == 0 { await Task.yield() }
         #expect(reconnects == 1)
     }

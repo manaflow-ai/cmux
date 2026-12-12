@@ -207,10 +207,10 @@ enum WorkspaceGroupHandlers {
         }
         spawn.slot = slot
         spawn.onListed = { key, bridge in
-            // A slot that did not resolve where it is listed (the group is in another room) placed nothing.
+            // A slot that put it in no group (another room's group; a closed anchor, so `top` fell to the loose rows) joins it here.
             let sections = SidebarRowSection.withoutPlaceholders(bridge.sections)
             let section = SectionID.machine(MachineID(daemon.machineID))
-            guard slot?.position(moving: [key], section: section, in: sections) == nil, let session = daemon.store.registryID else { return }
+            guard slot?.position(moving: [key], section: section, in: sections)?.group == nil, let session = daemon.store.registryID else { return }
             // The group lives in the home session's personal state, whichever machine runs the workspace.
             let workspace = WorkspaceKey(rawValue: key), resource = local.store.personalStateID(session: session, key: workspace)
             local.send("set-personal-workspace") {

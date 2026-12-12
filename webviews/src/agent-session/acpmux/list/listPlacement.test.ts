@@ -5,6 +5,7 @@ import {
   contentHeight,
   footOrigin,
   indexOfId,
+  measureHolds,
   placeList,
   roomAround,
   topFor,
@@ -16,9 +17,9 @@ import { estimateOf, makeRows } from "./listTestRig";
 const flat = geometryFromHeights(new Float64Array(100).fill(50));
 
 describe("windowFor", () => {
-  test("mounts the view and a viewport and a half each side", () => {
-    // View [2000, 2400): [1400, 3000) is rows 28 to 59.
-    expect(windowFor(flat, 2000, 400)).toEqual({ first: 28, last: 61 });
+  test("mounts the view, five viewports of history over it and a viewport and a half under it", () => {
+    // View [3000, 3400): [1000, 4000) is rows 20 to 79.
+    expect(windowFor(flat, 3000, 400)).toEqual({ first: 20, last: 81 });
   });
 
   test("with no step, keeps the mounted rows and adds only the ones the view needs at once", () => {
@@ -34,25 +35,28 @@ describe("windowFor", () => {
     expect(mounted).toEqual({ first: 36, last: 53 });
     mounted = windowFor(flat, 2000, 400, mounted, 0, 3);
     expect(mounted).toEqual({ first: 33, last: 56 });
-    for (let frame = 0; frame < 10; frame += 1) mounted = windowFor(flat, 2000, 400, mounted, 0, 3);
-    expect(mounted).toEqual({ first: 28, last: 61 });
+    for (let frame = 0; frame < 12; frame += 1) mounted = windowFor(flat, 2000, 400, mounted, 0, 3);
+    // The history reaches past the first row: [0, 3000).
+    expect(mounted).toEqual({ first: 0, last: 61 });
     expect(windowFor(flat, 2000, 400, mounted, 0, 3)).toBe(mounted);
   });
 
   test("lets go of rows far from the view by the step, and starts again at the view after a jump", () => {
-    const mounted = { first: 0, last: 61 };
-    // A viewport past the margin stays: [1000, 3400). Rows before 20 go, 3 a call.
-    expect(windowFor(flat, 2000, 400, mounted, 0, 3)).toEqual({ first: 3, last: 61 });
+    // View [3000, 3400). A viewport past the history and past the margin stays: [600, 4400). Rows
+    // before 12 go, 3 a call.
+    expect(windowFor(flat, 3000, 400, { first: 0, last: 81 }, 0, 3)).toEqual({ first: 3, last: 81 });
     // The view jumped away from every mounted row.
-    expect(windowFor(flat, 4000, 400, mounted, 0, 3)).toEqual({ first: 73, last: 96 });
+    expect(windowFor(flat, 4000, 400, { first: 0, last: 61 }, 0, 3)).toEqual({ first: 73, last: 96 });
   });
 
   test("a moving view mounts further ahead of itself, never behind", () => {
-    const still = windowFor(flat, 2000, 400);
-    const up = windowFor(flat, 2000, 400, undefined, -100);
+    const still = windowFor(flat, 3000, 400);
+    // On the way up the lead counts from the margin: a slow view has the history over it already.
+    expect(windowFor(flat, 3000, 400, undefined, -100)).toEqual(still);
+    const up = windowFor(flat, 3000, 400, undefined, -400);
     expect(up.first).toBeLessThan(still.first);
     expect(up.last).toBe(still.last);
-    const down = windowFor(flat, 2000, 400, undefined, 100);
+    const down = windowFor(flat, 3000, 400, undefined, 100);
     expect(down.first).toBe(still.first);
     expect(down.last).toBeGreaterThan(still.last);
   });
@@ -72,6 +76,28 @@ describe("windowFor", () => {
     // 99 rows, the view at the end [4550, 4950): it needs rows 87 to 98, and rows 64 to 86 stay.
     const shorter = geometryFromHeights(new Float64Array(99).fill(50));
     expect(windowFor(shorter, 4550, 400, { first: 64, last: 100 }, 0, 0)).toEqual({ first: 64, last: 99 });
+  });
+
+  test("rows mounted before a let-go are grown back to a step at a time, and kept though they lie far out", () => {
+    // View [3000, 3400): the rows it needs at once are 56 to 72, its history and margin are rows 20 to
+    // 80, and rows 12 to 88 are kept. Rows 2 to 91 were mounted before.
+    const back = { first: 2, last: 92 };
+    let mounted = windowFor(flat, 3000, 400, undefined, 0, 0, back);
+    expect(mounted).toEqual({ first: 56, last: 73 });
+    mounted = windowFor(flat, 3000, 400, mounted, 0, 3, back);
+    expect(mounted).toEqual({ first: 53, last: 76 });
+    for (let frame = 0; frame < 20; frame += 1) mounted = windowFor(flat, 3000, 400, mounted, 0, 3, back);
+    expect(mounted).toEqual(back);
+    expect(windowFor(flat, 3000, 400, mounted, 0, 3, back)).toBe(mounted);
+    // With no rows to grow back to, the ones far out are let go again.
+    for (let frame = 0; frame < 20; frame += 1) mounted = windowFor(flat, 3000, 400, mounted, 0, 3);
+    expect(mounted).toEqual({ first: 12, last: 89 });
+  });
+
+  test("rows mounted before a let-go that lie inside the margin change nothing", () => {
+    expect(windowFor(flat, 2000, 400, undefined, 0, Infinity, { first: 40, last: 50 })).toEqual(
+      windowFor(flat, 2000, 400),
+    );
   });
 
   test("a mounted window past the rows' end is drawn again", () => {
@@ -208,5 +234,29 @@ describe("placeList", () => {
     const placed = placeList(rows, estimateOf(rows), 600, 0, () => 80);
     const narrow = placeList(rows, estimateOf(rows, 70), 400, 0, () => undefined, placed);
     expect(narrow.layout.geometry.heightAt(0)).toBe(70);
+  });
+});
+
+describe("measureHolds", () => {
+  const rows = makeRows(3);
+  const LOOK = { density: "comfortable" };
+  const measure = { height: 80, width: 600, version: 1, actions: false, status: "", open: "", look: LOOK };
+
+  test("a kept height places a row drawn the same: version, width and look", () => {
+    expect(measureHolds(measure, rows, 1, 600, "chat", LOOK)).toBe(true);
+  });
+
+  test("another width, version or look drops it", () => {
+    expect(measureHolds(measure, rows, 1, 500, "chat", LOOK)).toBe(false);
+    expect(measureHolds({ ...measure, version: 2 }, rows, 1, 600, "chat", LOOK)).toBe(false);
+    // The same width at another density or text size: the row is drawn anew.
+    expect(measureHolds(measure, rows, 1, 600, "chat", { density: "compact" })).toBe(false);
+    // An equal look that is another object is another look: the caller keeps one per look.
+    expect(measureHolds(measure, rows, 1, 600, "chat", { density: "comfortable" })).toBe(false);
+  });
+
+  test("a list that tells no look compares none", () => {
+    const { look: _look, ...plain } = measure;
+    expect(measureHolds(plain, rows, 1, 600, "chat")).toBe(true);
   });
 });

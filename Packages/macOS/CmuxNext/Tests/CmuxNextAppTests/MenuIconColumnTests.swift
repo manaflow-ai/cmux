@@ -7,7 +7,7 @@ import Testing
 
 /// design/menus.md, "Menus spend no width or height on nothing": in a menu whose rows carry icons every row has one,
 /// so no row starts its text an empty icon slot in (Leo 2026-11-22, the browser More menu's Show in Toolbar: "some
-/// bullshit left indent that indents for literally nothing. either get rid of the indent or give it an icon").
+/// nonsense left indent that indents for literally nothing. either get rid of the indent or give it an icon").
 @MainActor
 struct MenuIconColumnTests {
     private static func registry() -> ActionRegistry {
@@ -39,8 +39,8 @@ struct MenuIconColumnTests {
         #expect(MenuIconColumn.rowsWithoutIcon(in: plain).isEmpty)
     }
 
-    /// The browser toolbar's More (⋮) menu, as `BrowserToolbarHandlers.overflowMenu` builds it (Show in Toolbar at the
-    /// end of Tools), on both engines.
+    /// The browser toolbar's More (⋮) menu, as `BrowserToolbarHandlers.overflowMenu` builds it: Helium-style
+    /// icon column with an icon on every top-level row and every submenu row (zero mixed icon/iconless rows).
     @Test(arguments: [false, true])
     func browserMoreMenuGivesEveryRowAnIcon(chromium: Bool) {
         let registry = Self.registry()
@@ -50,9 +50,20 @@ struct MenuIconColumnTests {
             .action("browser.profile.choose"), .choices("browserTheme"), .action("browser.media.show"),
         ]
         let show = buttons.showInToolbarItem(enabled: true) { _ in }
-        let more = registry.makeBrowserMoreMenu(tabKey: "t1", buttons: entries, chromium: chromium, toolsFooter: [show]) { buttons.zoomRow($0) }
-        #expect(show.menu != nil, "Show in Toolbar is in the menu")
-        #expect(show.image != nil)
+        let recent = NSMenuItem(title: "Gmail", action: nil, keyEquivalent: "t")
+        recent.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
+        let bookmark = NSMenuItem(title: "g0", action: nil, keyEquivalent: "")
+        bookmark.image = NSImage(systemSymbolName: "globe", accessibilityDescription: nil)
+        let more = registry.makeBrowserMoreMenu(
+            tabKey: "t1",
+            buttons: entries,
+            chromium: chromium,
+            toolsFooter: [show],
+            extras: BrowserMoreMenuExtras(historyRecentItems: [recent], bookmarkBarItems: [bookmark])
+        ) { buttons.zoomRow($0) }
+        #expect(show.menu != nil, "Show in Toolbar is in More Tools")
+        #expect(show.image != nil, "Show in Toolbar keeps its pin icon")
+        #expect(more.items.filter { !$0.isSeparatorItem && $0.view == nil }.allSatisfy { $0.image != nil })
         #expect(MenuIconColumn.rowsWithoutIcon(in: more).isEmpty, "rows with an empty icon slot")
     }
 

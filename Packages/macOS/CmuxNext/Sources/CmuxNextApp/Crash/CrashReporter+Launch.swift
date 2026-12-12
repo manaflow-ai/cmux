@@ -17,16 +17,16 @@ extension CrashReporter {
         info: [String: Any] = Bundle.main.infoDictionary ?? [:],
         defaults: UserDefaults = .standard,
         managed: any ManagedPreferenceReader = ManagedPreferenceLocation.reader(keys: [CrashReportingPolicy.disableTelemetryPolicyKey]),
-        environment: [String: String] = ProcessInfo.processInfo.environment, processName: String = ProcessInfo.processInfo.processName
+        environment: [String: String] = ProcessInfo.processInfo.environment, processName: String = ProcessInfo.processInfo.processName,
+        isDebugBuild: Bool = DevTools.isDebugBuild
     ) -> CrashReporter {
         let forced = managed.read().forced[CrashReportingPolicy.disableTelemetryPolicyKey]?.boolValue == true
         return CrashReporter(policy: CrashReportingPolicy(
             bundleID: bundleID,
             shortVersion: info["CFBundleShortVersionString"] as? String ?? "0",
             build: info["CFBundleVersion"] as? String ?? "0",
-            isDebugBuild: DevTools.isDebugBuild,
-            telemetryOptIn: CrashReportingPolicy.telemetryOptIn(in: defaults),
-            managedDisablesTelemetry: forced,
+            isDebugBuild: isDebugBuild,
+            telemetryOptIn: CrashReportingPolicy.telemetryOptIn(in: defaults), managedDisablesTelemetry: forced,
             processEnvironment: environment, processName: processName), identity: CrashReportIdentity(defaults: defaults, info: info))
     }
 }
