@@ -25,5 +25,19 @@ open(p, "w").write("\n".join(lines))
 print("patched", p)
 PY
 fi
+if [[ "$name" == why:* ]]; then
+  python3 - "${name#why:}" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, "scripts/ci")
+import detect_ci_change_areas as d
+root = Path(".")
+refs = d._load_macos_job_test_references(root)
+for p in sys.argv[1].split(","):
+    why = []
+    print(p, d.ci_helper_areas(p, root, refs, base_root=root, why=why), why)
+PY
+  exit 0
+fi
 cd tests
 python3 -c "import test_ci_change_areas as t; t.${name}(); print('PASS ${name}')"
