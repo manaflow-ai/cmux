@@ -170,7 +170,7 @@ cmux35. `pick` prefers a free slot, then one already on the branch, then the low
   cache) idle over `LOOP_TRY_KEEP_H` hours (default 24) and not running.
 - **Base snapshots**: the newest per seat stays.
 - **A failed tip** is not retried until the tip moves.
-- **Floor**: under `LOOP_DISK_FLOOR_GB` free (default 60) after trimming, keep-warm builds nothing, appends a
+- **Floor**: under `LOOP_DISK_FLOOR_GB` free (default 60) after trimming, keep-warm warns and still builds (it holds a start back only under `LOOP_DISK_STOP_GB`), appends a
   row to `~/Library/Caches/cmux-warm/disk-alarm.jsonl` and logs `DISK ALARM`; `loop status --json` carries
   `disk: {free_gb, floor_gb, low}`.
 

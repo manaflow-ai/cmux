@@ -86,7 +86,8 @@ impl Hub {
         }
         let parsed = if bead_only { None } else { crate::agent_link::find(query) };
         let named = parsed.as_ref().and_then(|link| link.as_ref().ok());
-        let names = Names::new(query, named, bead_only);
+        let alias = if bead_only || named.is_some() { None } else { self.reply_to_name(query) };
+        let names = Names::new(query, named, bead_only, alias.clone());
         let keep = |r: &RemoteSession| names.may_name(r);
         let keep_own = |s: &Session| s.read_meta(|m| names.may_name_own(m));
         let mut summaries = self.located_summaries_for(&keep_own, &keep, false, own_only);
@@ -179,7 +180,6 @@ impl Hub {
             }
             // A name whose own session is closed or gone: the newest live session on its host
             // that answers for it, before any peer's namesake.
-            let alias = self.reply_to_name(query);
             if let Some(row) = standing_in(&summaries, &found, query, &own, alias.as_deref()) {
                 found = vec![row];
             }
@@ -626,11 +626,28 @@ fn by_link<'a>(
     link: &AgentLink,
     own: &str,
 ) -> Result<Vec<&'a Value>, RpcError> {
+    // The app's tab rows mint a link under the tab's harness (`claude-opus`), acpmux's own rows
+    // under its family (`claude`): either names the session (cmux-tui-core `tab_agent.rs`).
+    let names = |s: &Value| {
+        family_of(s) == link.harness || s["harness"].as_str() == Some(link.harness.as_str())
+    };
     let mut found: Vec<&Value> = summaries
         .iter()
         .filter(|s| s["agentSessionId"].as_str() == Some(link.session.as_str()))
-        .filter(|s| family_of(s) == link.harness)
+        .filter(|s| names(s))
         .collect();
+    // A sender may issue a link before its harness assigns a native ID.
+    // Keep those links usable after that ID arrives. Native IDs win collisions.
+    if found.is_empty() && !link.session.starts_with("handle:") {
+        found.extend(summaries.iter().filter(|s| {
+            let Some(id) = s["sessionId"].as_str() else { return false };
+            let bare = s["peer"]
+                .as_str()
+                .and_then(|peer| id.strip_prefix(peer)?.strip_prefix('/'))
+                .unwrap_or(id);
+            bare == link.session && names(s)
+        }));
+    }
     let on_hint =
         |s: &Value| link.host.as_deref().is_some_and(|h| host_of(s, own).eq_ignore_ascii_case(h));
     if found.is_empty()
@@ -803,14 +820,21 @@ struct Names<'q> {
     bead: Option<String>,
     /// The host a `HOST/...` key names.
     host: Option<&'q str>,
+    /// The session the reply-to table says answers for the query here (`reply_to.rs`).
+    alias: Option<String>,
 }
 
 impl<'q> Names<'q> {
-    fn new(query: &'q str, link: Option<&'q AgentLink>, bead_only: bool) -> Self {
+    fn new(
+        query: &'q str,
+        link: Option<&'q AgentLink>,
+        bead_only: bool,
+        alias: Option<String>,
+    ) -> Self {
         let bead =
             (bead_only || crate::beads::is_bead_id(query)).then(|| crate::beads::tag_key(query));
         let host = query.split_once('/').map(|(host, _)| host);
-        Self { query, link, bead_only, bead, host }
+        Self { query, link, bead_only, bead, host, alias }
     }
 
     /// Whether peer row `r` could be among the matches: whatever `by_bead` (`bead_only`),
@@ -828,6 +852,7 @@ impl<'q> Names<'q> {
         }
         if let Some(link) = self.link {
             return s.agent_session_id() == Some(link.session.as_str())
+                || r.receipt.mux_session_id == link.session
                 || link.session.strip_prefix("handle:").is_some_and(|handle| {
                     crate::session_handle::matches(s.handle(), &r.receipt.mux_session_id, handle)
                 });
@@ -850,6 +875,19 @@ impl<'q> Names<'q> {
 }
 
 impl Names<'_> {
+    /// Whether chat `m` here answers for the query (`session.reply_to` is its name, its
+    /// `HOST/NAME`'s name, or the table's target for it), so `standing_in` can pick it when the
+    /// session of that name is closed or gone.
+    fn answers_for(&self, m: &crate::store::SessionMeta) -> bool {
+        let Some(tag) = m.tags.get(crate::reply_to::TAG) else { return false };
+        let target = tag.value.trim();
+        let rest = self.query.split_once('/').map(|(_, rest)| rest);
+        !target.is_empty()
+            && (target == self.query
+                || Some(target) == rest
+                || self.alias.as_deref() == Some(target))
+    }
+
     /// Whether this daemon's chat of record `m` could be among the matches: `may_name` for a
     /// row here, read from the fields its row copies (`sessionId`, `name`, `handle`,
     /// `agentSessionId`, `tags`), so a chat no matcher could take has no row built. A
@@ -862,6 +900,7 @@ impl Names<'_> {
         let handle = m.spoken_handle();
         if let Some(link) = self.link {
             return m.agent_session_id.as_deref() == Some(link.session.as_str())
+                || m.id == link.session
                 || link
                     .session
                     .strip_prefix("handle:")
@@ -875,6 +914,7 @@ impl Names<'_> {
                 || crate::session_handle::matches(Some(&handle), &m.id, key)
                 || m.agent_session_id.as_deref() == Some(key)
         }) || bead()
+            || self.answers_for(m)
     }
 }
 

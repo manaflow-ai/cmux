@@ -744,11 +744,12 @@ class WorkflowTest(unittest.TestCase):
                 self.assertRegex(step["if"], r"steps\.(pool\.outputs\.persistent|marker\.outputs\.path)")
         self.assertIn("--lane pipeline", pick["run"])
         self.assertIn("--device-family iphone", pick["run"])
+        # A secret-holding job reads no overflow switch (cmux#79871; tests/test_secret_jobs_owned_only_overflow.py).
         self.assertEqual(
             runner["runs-on"],
             "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == "
             "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
-            "'ubuntu-24.04' || github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}",
+            "'ubuntu-24.04' || 'cmux-linux' }}",
         )
 
     def test_the_fast_verdict_alone_can_name_its_hosted_mac(self) -> None:

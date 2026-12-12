@@ -31,7 +31,8 @@ use serde_json::{Map, Value, json};
 pub const WORKSPACE_LIST_DELTA_CAPABILITY: &str = "workspace-list-delta-v1";
 
 /// The changed or removed ids the ring holds at most. Past it, the oldest seqs leave the ring,
-/// and a cursor from before them gets the whole tree.
+/// and a cursor from before them gets the whole tree. The newest seq never leaves, whatever
+/// its size (one read's ids are at most the tree's workspaces).
 pub(crate) const WORKSPACE_DELTA_RING_IDS: usize = 256;
 
 /// The ids the ring holds at most while a held list snapshot pins a cursor: 512 KiB of ids
@@ -182,7 +183,11 @@ impl WorkspaceDeltaRing {
         }
         self.held += ids.len();
         self.ring.push_back((self.seq, ids));
-        while self.held > self.capacity {
+        // The newest batch always stays: a reader whose cursor is the read before it (a phone
+        // that asks `since` for each list) is answered however many rows that one read found
+        // changed. Dropped with the rest, a batch past the capacity left the ring in the read
+        // that made it, and that reader was told `since_stale` and read the whole list again.
+        while self.held > self.capacity && self.ring.len() > 1 {
             let needed =
                 self.ring.front().is_some_and(|(seq, _)| pinned.is_some_and(|at| *seq > at));
             if needed && self.held <= self.pinned_capacity {
