@@ -385,6 +385,17 @@ test("Codex release additions stay disabled until the running provider reports t
   expect(picker(preview, model)?.unavailable).toBeUndefined();
   expect(picker({ id: model })).toMatchObject({ id: model });
   expect(picker({ id: model })?.unavailable).toBeUndefined();
+
+  // A greyed-out unavailable release preview must not fold the user's working model into "More models".
+  const { olderInMenu } = await import("./relevantModels");
+  const working = { id: "gpt-6.2-astra", name: "GPT-6.2 Astra", family: "Astra" };
+  const greyedOut = {
+    id: "gpt-6.3-astra",
+    name: "GPT-6.3 Astra",
+    family: "Astra",
+    unavailable: "Included in Codex 0.177.3. Update Codex to check availability for this account.",
+  };
+  expect(olderInMenu([working, greyedOut]).has(working)).toBe(false);
 });
 
 // Antigravity is agy's own list (no catalog row adds or hides one) under the Antigravity mark,

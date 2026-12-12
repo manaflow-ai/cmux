@@ -40,6 +40,7 @@ pub(super) fn fixed_argv(row: &HarnessHealth, cli: &str) -> Option<Vec<String>> 
             let path = Path::new(program);
             let expected = match cli {
                 "claude" => "update",
+                "codex" => "update",
                 "opencode" => "upgrade",
                 "antigravity" => "update",
                 _ => return None,

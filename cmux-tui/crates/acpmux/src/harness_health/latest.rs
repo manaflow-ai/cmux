@@ -22,6 +22,10 @@ pub struct Sources {
     /// native install with it called a current Claude Code outdated (Leo 2026-12-08: "it's telling
     /// me to update for some reason").
     pub claude: String,
+    /// OpenAI's Codex standalone installer release channel (`<base>/channels/latest`,
+    /// `{"tag_name": "rust-v0.177.3"}`), which `codex update` and `chatgpt.com/codex/install.sh`
+    /// read.
+    pub codex: String,
 }
 
 impl Sources {
@@ -31,12 +35,17 @@ impl Sources {
             brew: "https://formulae.brew.sh/api".into(),
             antigravity: ANTIGRAVITY_RELEASES.into(),
             claude: CLAUDE_RELEASES.into(),
+            codex: CODEX_RELEASES.into(),
         }
     }
 }
 
 /// The bucket Claude Code's native installer and `claude update` read (`claude.ai/install.sh`).
 const CLAUDE_RELEASES: &str = "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases";
+
+/// The release server Codex's native standalone installer and `codex update` read
+/// (`https://chatgpt.com/codex/install.sh`).
+const CODEX_RELEASES: &str = "https://releases.openai.com/codex";
 
 /// The native channel this Mac's Claude Code updates from: `autoUpdatesChannel` in its
 /// settings (`CLAUDE_CONFIG_DIR` or `~/.claude`), `latest` unless it says `stable`.
@@ -77,6 +86,26 @@ const MAX_BODY_BYTES: usize = 2 << 20;
 // cached version in place instead of holding an agent wake.
 const FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// The install channel queried for `row`'s newest upstream version. A standalone Codex CLI
+/// (for example a wrapper script such as `codex-wrapper` or a hand-placed binary) still checks
+/// OpenAI's official Codex channel so version mismatches and newer models surface in the picker,
+/// while keeping `row.channel == Standalone` and `row.update == None` so cmux never auto-updates
+/// an unknown install.
+pub(super) fn lookup(row: &super::HarnessHealth, codex_cli: bool) -> Install {
+    if row.channel == Channel::Standalone
+        && row.package.is_none()
+        && row.version.is_some()
+        && codex_cli
+    {
+        return Install {
+            channel: Channel::Native,
+            package: Some(super::channel::CODEX_PACKAGE.into()),
+            writes: None,
+        };
+    }
+    Install { channel: row.channel, package: row.package.clone(), writes: None }
+}
+
 /// The URL that answers `install`'s newest version, if its channel has one.
 pub fn url(install: &Install, sources: &Sources) -> Option<String> {
     let package = install.package.as_deref()?;
@@ -86,6 +115,9 @@ pub fn url(install: &Install, sources: &Sources) -> Option<String> {
         }
         Channel::Native if package == super::channel::CLAUDE_PACKAGE => {
             Some(format!("{}/{}", sources.claude, claude_channel()))
+        }
+        Channel::Native if package == super::channel::CODEX_PACKAGE => {
+            Some(format!("{}/channels/latest", sources.codex))
         }
         Channel::Npm | Channel::Bun | Channel::Native => {
             Some(format!("{}/{}/latest", sources.npm, package.replace('/', "%2F")))
@@ -99,13 +131,20 @@ pub fn url(install: &Install, sources: &Sources) -> Option<String> {
 /// The version in a source's answer for `channel`.
 pub fn parse(channel: Channel, body: &Value) -> Option<String> {
     let text = match channel {
-        Channel::Brew => body.pointer("/versions/stable"),
+        Channel::Brew => body.pointer("/versions/stable").and_then(Value::as_str),
         // A cask's version may carry a build after a comma (`1.2.3,4567`).
-        Channel::BrewCask => body.get("version"),
+        Channel::BrewCask => body.get("version").and_then(Value::as_str),
+        // Codex's native channel answers `{"tag_name": "rust-v0.177.3"}`;
         // Claude's native bucket answers the bare version (see `fetch_json`).
-        _ => body.get("version").or_else(|| body.is_string().then_some(body)),
+        _ => body
+            .get("version")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| body.get("tag_name").and_then(Value::as_str))
+            .or_else(|| body.as_str()),
     }?;
-    let text = text.as_str()?.split(',').next()?.trim();
+    let text = text.split(',').next()?.trim();
+    let text = text.strip_prefix("rust-v").unwrap_or(text);
     (!text.is_empty()).then(|| text.to_owned())
 }
 

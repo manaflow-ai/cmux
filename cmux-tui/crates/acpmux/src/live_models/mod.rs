@@ -289,6 +289,10 @@ struct CacheFile<M> {
     /// The list's format ([`CACHE_FORMAT`]); an older file is probed again.
     #[serde(default)]
     format: u32,
+    /// The CLI version reported by `harness_health` when this list was probed, so an upgrade
+    /// behind a wrapper script (whose file size and mtime stay unchanged) invalidates the cache.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
 }
 
 /// The live list format: 1 marks Claude Code's default model (`is_default`), which a
@@ -350,12 +354,36 @@ impl Cache {
         (current == file.key && marked && !file.models.is_empty()).then_some((file.models, current))
     }
 
+    /// The CLI version recorded alongside `harness`'s cached list, if any.
+    pub fn recorded_version(&self, harness: &str) -> Option<String> {
+        #[derive(Deserialize)]
+        struct VersionOnly {
+            #[serde(default)]
+            version: Option<String>,
+        }
+        let file: VersionOnly =
+            serde_json::from_slice(&std::fs::read(self.path(harness)).ok()?).ok()?;
+        file.version
+    }
+
     /// Keeps `models` for `harness` (write to a temporary file, then rename).
     pub fn store(
         &self,
         harness: &str,
         key: &CacheKey,
         models: &[LiveModel],
+    ) -> std::io::Result<()> {
+        self.store_with_version(harness, key, models, None)
+    }
+
+    /// Keeps `models` and the optional CLI `version` for `harness` (write to a temporary file,
+    /// then rename).
+    pub fn store_with_version(
+        &self,
+        harness: &str,
+        key: &CacheKey,
+        models: &[LiveModel],
+        version: Option<&str>,
     ) -> std::io::Result<()> {
         // A probe that ends after the home was lost never makes it again (`config::mark_home_lost`).
         // Through the folder this daemon holds (`home_fs`): a home replaced after the check never
@@ -364,8 +392,12 @@ impl Cache {
         crate::home_fs::create_dir_all(&self.dir, 0o777)?;
         let path = self.path(harness);
         let tmp = path.with_extension("json.tmp");
-        let body =
-            serde_json::to_vec(&CacheFile { key: key.clone(), models, format: CACHE_FORMAT })?;
+        let body = serde_json::to_vec(&CacheFile {
+            key: key.clone(),
+            models,
+            format: CACHE_FORMAT,
+            version: version.map(str::to_owned),
+        })?;
         crate::home_fs::write_synced(&tmp, &body)?;
         crate::home_fs::rename(&tmp, &path)
     }

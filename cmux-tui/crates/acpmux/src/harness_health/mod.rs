@@ -99,6 +99,8 @@ pub struct Subject {
     pub family: String,
     /// A verified Copilot CLI launch, including the registry's npx wrapper.
     pub copilot_cli: bool,
+    /// Direct Codex CLI / app-server launch (not an ACP adapter or gateway launcher).
+    pub codex_cli: bool,
     /// The profile's `auth.check` command.
     pub check: Vec<String>,
     /// The profile's env for the check (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`);
@@ -124,11 +126,13 @@ impl Subject {
         let (resolved, unresolved): (Vec<_>, Vec<_>) =
             profile.env.iter().partition(|(_, v)| !v.contains("${"));
         let copilot = crate::registry::copilot_login(id, &profile.argv);
+        let family = crate::config::derive_family(id, profile);
         Some(Self {
             copilot_cli: copilot.is_some(),
+            codex_cli: codex_releases::is_codex_cli(&profile.argv, &family),
             id: id.to_owned(),
             program: profile.argv.first()?.clone(),
-            family: crate::config::derive_family(id, profile),
+            family,
             check: auth.map(|a| a.check.clone()).unwrap_or_default(),
             env: resolved.into_iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             login: auth.and_then(|a| a.login.clone()).or(copilot),
@@ -174,6 +178,7 @@ pub struct HealthService {
     /// People waiting behind `checking` or `updating`: a background check or update holding
     /// the lock stops queueing for background CLI slots while any wait (`background_cli`).
     person: crate::background_cli::PersonWaits,
+    version_refresh: Mutex<codex_releases::VersionRefresh>,
     pub(crate) turns: turns::InstallTurns,
 }
 
@@ -692,6 +697,8 @@ impl HealthService {
             return self.rows();
         }
         let previous = self.rows();
+        let codex_cli_ids: std::collections::HashSet<String> =
+            subjects.iter().filter(|s| s.codex_cli).map(|s| s.id.clone()).collect();
         // Each subject starts its CLI (`--version`, `auth.check`): a few at a time
         // (`local_check_slots`), in the background through the daemon's background CLI slots,
         // and one `--version` per program however many profiles run it.
@@ -712,6 +719,7 @@ impl HealthService {
         for row in &mut rows {
             let kept = previous.iter().find(|p| {
                 p.id == row.id
+                    && p.program == row.program
                     && p.channel == row.channel
                     && p.package == row.package
                     && p.latest.is_some()
@@ -719,21 +727,17 @@ impl HealthService {
             let fresh = kept.filter(|p| {
                 p.latest_checked_at.is_some_and(|t| now.saturating_sub(t) < LATEST_TTL_MS)
             });
-            let install = channel::Install {
-                channel: row.channel,
-                package: row.package.clone(),
-                writes: None,
-            };
-            let url = settings.sources.as_ref().and_then(|s| latest::url(&install, s));
+            let lookup = latest::lookup(row, codex_cli_ids.contains(&row.id));
+            let url = settings.sources.as_ref().and_then(|s| latest::url(&lookup, s));
             match (fresh, url) {
-                (Some(p), _) if !check_latest => {
+                (Some(p), Some(_)) if !check_latest => {
                     row.latest = p.latest.clone();
                     row.latest_checked_at = p.latest_checked_at;
                 }
                 (_, Some(url)) => {
                     if !asked.contains_key(&url) {
                         let answer = match latest::fetch_json(&url).await {
-                            Ok(body) => latest::parse(row.channel, &body),
+                            Ok(body) => latest::parse(lookup.channel, &body),
                             Err(e) => {
                                 tracing::info!(harness = %row.id, error = %e, "newest version not read");
                                 None
@@ -756,13 +760,17 @@ impl HealthService {
         }
         self.apply_acp_auth(&mut rows);
         // Private registries can distribute a different binary for the same version.
-        if settings.sources.as_ref().is_some_and(|s| s.npm == latest::Sources::public().npm) {
-            codex_releases::fill(&mut rows, &previous).await;
+        if settings.sources.as_ref().is_some_and(|s| {
+            let public = latest::Sources::public();
+            s.npm == public.npm && s.codex == public.codex
+        }) {
+            codex_releases::fill(&mut rows, &previous, &codex_cli_ids).await;
         }
         self.mark_auto(&mut rows, &settings);
         if let Some(path) = settings.cache.as_deref() {
             save(path, &rows);
         }
+        self.record_version_changes(&previous, &rows);
         self.replace_rows(rows.clone());
         rows
     }

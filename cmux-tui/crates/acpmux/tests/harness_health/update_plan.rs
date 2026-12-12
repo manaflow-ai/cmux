@@ -73,6 +73,7 @@ impl Fixture {
                 brew: format!("http://127.0.0.1:{port}/brew"),
                 antigravity: format!("http://127.0.0.1:{port}/antigravity"),
                 claude: format!("http://127.0.0.1:{port}/claude"),
+                codex: format!("http://127.0.0.1:{port}/codex"),
             }),
             ..Settings::default()
         });
@@ -396,6 +397,43 @@ async fn cmux_next_harness_update_prepare_refuses_nonlocal_origins_and_controls(
             .as_array()
             .unwrap()
             .contains(&json!(PREPARE))
+    );
+    f.assert_idle();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cmux_next_harness_update_plan_and_prepare_revalidate_native_codex_symlink() {
+    let f = Fixture::new("update-prepare-native-codex");
+    let home = f.root.join("home");
+    let real = home
+        .join(".codex.noindex/packages/standalone/releases/0.171.0-aarch64-apple-darwin/bin/codex");
+    let cli = home.join(".local/bin/codex");
+    std::fs::create_dir_all(home.join(".codex.noindex")).unwrap();
+    symlink(".codex.noindex", home.join(".codex")).unwrap();
+    program(&real, &cli, "codex-cli 0.171.0");
+    let argv = json!([cli, "update"]);
+    f.replace(json!([{
+        "id": "codex",
+        "program": cli,
+        "path": cli,
+        "channel": "native",
+        "package": "@openai/codex",
+        "version": "0.171.0",
+        "latest": "0.177.3",
+        "latestCheckedAt": 1,
+        "outdated": true,
+        "auth": "signedIn",
+        "checkedAt": 1,
+        "update": {"argv": argv, "command": "codex update", "elevated": false}
+    }]));
+    let mut client = Client::open(&f.hub, Origin::Local);
+    assert_eq!(
+        client.call(PLAN, json!({"cli": "codex"})).await.unwrap(),
+        json!({"cached": true, "cli": "codex", "argv": argv})
+    );
+    assert_eq!(
+        client.call(PREPARE, json!({"cli": "codex"})).await.unwrap(),
+        json!({"cli": "codex", "argv": argv})
     );
     f.assert_idle();
 }

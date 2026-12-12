@@ -456,8 +456,19 @@ impl Hub {
         tracing::info!(agent = %harness, models = models.len(), ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX), "live model list");
         if let Some(key) = binary.clone() {
             let (name, list) = (harness.clone(), models.clone());
+            let version = self
+                .health
+                .rows()
+                .into_iter()
+                .find(|row| row.id == harness)
+                .and_then(|row| row.version);
             let _ = tokio::task::spawn_blocking(move || {
-                Cache::new(Cache::default_dir()).store(&name, &key, &list)
+                Cache::new(Cache::default_dir()).store_with_version(
+                    &name,
+                    &key,
+                    &list,
+                    version.as_deref(),
+                )
             })
             .await;
         }
