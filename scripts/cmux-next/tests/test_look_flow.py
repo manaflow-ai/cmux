@@ -200,6 +200,11 @@ class Choosing(unittest.TestCase):
                 flow, steps, info = hv.choose_flow(self.args(str(state)), {"changed": COMPOSER}, kit, Path(tmp))
                 self.assertIsNone(flow)
                 self.assertEqual(info["steps_source"], "--state")
+            # Only recording steps: nothing to compare, said before the copy launches (not an empty pass).
+            state.write_text(json.dumps({"compare": True, "steps": [{"recording": "start"},
+                                                                     {"recording": "stop", "clip": "c"}]}))
+            with self.assertRaisesRegex(hv.Usage, "every step is a recording step"):
+                hv.choose_flow(self.args(str(state)), {"changed": COMPOSER}, self.validating_kit(), Path(tmp))
 
     def test_without_a_kit_a_flow_that_needs_one_falls_back_and_says_so(self):
         flow, steps, info = self.choose(COMPOSER)
