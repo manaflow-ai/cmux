@@ -351,6 +351,7 @@ import {
   TurnWindowCursors,
   windowReplyAsPage,
 } from "./direct/turnWindow";
+import { composerSettingsSnapshot } from "./composerSettings";
 import {
   OLDER_PAGE_RECORDS,
   HELD_KEPT,
@@ -18412,7 +18413,7 @@ export class AcpmuxDirectClient {
   /// Whether older pages read whole-turn windows: the daemon offers `turn-window-v1` (#71241). An older
   /// daemon without it keeps the `beforeSeq` page and the whole-chat scrollbar (snapshot `turnWindowHistory`).
   private pagesByTurnWindow(): boolean {
-    return this.capabilities?.has(TURN_WINDOW_CAPABILITY) === true;
+    return composerSettingsSnapshot().boundedChatWindow && this.capabilities?.has(TURN_WINDOW_CAPABILITY) === true;
   }
   /// After an older read, reads OLDER_AHEAD_PAGES ahead for `olderPage`; failed pages are
   /// reread on ask.

@@ -1,10 +1,11 @@
 // l10n-allow-file: test fixture prompts and replies, not shipped UI.
 // Older history as windows of whole turns (direct/turnWindow.ts): Leo, "size it per the loaded chat,
-// and simply load "enough" and have that sliding window and favour recency". On by default: with a daemon
-// offering `turn-window-v1`, older reads ask `{turns, cursor}` and chain the reply's cursor; with a daemon
-// that lacks the capability, they ask `beforeSeq` as before.
+// and simply load "enough" and have that sliding window and favour recency". It is optional and off by
+// default: with an explicit setting and a daemon offering `turn-window-v1`, older reads ask `{turns, cursor}`
+// and chain the reply's cursor; otherwise they ask `beforeSeq` as before.
 import { expect, test } from "bun:test";
 import { AcpmuxDirectClient } from "../src/agent-session/acpmux/direct";
+import { setComposerSettings } from "../src/agent-session/acpmux/composerSettings";
 
 const CHAT = "0190a000-0000-7000-8000-0000000000f1";
 const START = Date.UTC(2026, 11, 1, 9, 0, 0);
@@ -100,7 +101,8 @@ const settle = async () => {
   for (let i = 0; i < 8; i++) await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
-async function open(capabilities: string[]) {
+async function open(capabilities: string[], boundedChatWindow = false) {
+  setComposerSettings({ boundedChatWindow });
   const daemon = fakeDaemon(capabilities);
   let snapshot: any = { canLoadOlder: false };
   const client = await AcpmuxDirectClient.connect(
@@ -114,7 +116,7 @@ async function open(capabilities: string[]) {
 }
 
 test("with the capability offered, older reads ask whole turns and chain the cursor", async () => {
-  const { client, daemon, snapshot } = await open(["turn-window-v1"]);
+  const { client, daemon, snapshot } = await open(["turn-window-v1"], true);
   const from = snapshot().historyFrom!;
   expect(from).toBeGreaterThan(1);
   daemon.asks.length = 0;
@@ -131,6 +133,17 @@ test("with the capability offered, older reads ask whole turns and chain the cur
   for (let i = 1; i < seqs.length; i++) expect(seqs[i]!).toBeLessThan(seqs[i - 1]!);
   expect(snapshot().historyFrom).toBeLessThan(from);
   expect(snapshot().turnWindowHistory).toBe(true);
+  client.close();
+});
+
+test("the capability alone keeps the optional bounded window off", async () => {
+  const { client, daemon, snapshot } = await open(["turn-window-v1"]);
+  daemon.asks.length = 0;
+  await client.loadOlder(undefined, false, true);
+  await settle();
+  expect(daemon.asks.length).toBeGreaterThan(0);
+  expect(daemon.asks.some((ask) => ask.turns !== undefined)).toBe(false);
+  expect(snapshot().turnWindowHistory).toBeUndefined();
   client.close();
 });
 
