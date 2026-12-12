@@ -46,10 +46,20 @@ extension SidebarListViewComponents {
     ///
     /// Only the lines near the visible rows (`lineWindow`): a pass costs the rows on screen and the groups they sit in,
     /// never every row the list holds. A scroll past `lineCover` shows the lines it reaches (`showLinesInView`).
+    ///
+    /// A pass makes the whole line of every group among its rows (`lineRows` widens to whole top-level groups), so
+    /// its lines cover a scroll to anywhere over those rows, not only the window it was asked for: `lineCover` is
+    /// both. With the window alone, a scroll down a group taller than the window made that group's same line again
+    /// every window height, reading every row of the group each time (85 of 369 samples in the wheel events of a flick
+    /// down 1,500 workspaces in a few groups, 2026-12-07).
     func groupLines(_ layout: SidebarLayout, current: Bool = false) -> [SidebarGroupLine] {
         let window = lineWindow()
-        lineCover = window
-        let (rows, edge) = lineRows(layout, around: window)
+        let (rows, edge, reach) = lineRows(layout, around: window)
+        lineCover = window.map { window in
+            guard let reach else { return window }
+            return window.union(NSRect(x: window.minX, y: reach.lowerBound, width: window.width, height: reach.upperBound - reach.lowerBound))
+        }
+        SidebarPerfCounters.add(.groupLineRows, rows.count)
         // `current` is where the lines are now: the slot's reach is only in the layout the lines move to.
         let enrolling = current ? nil : enrollment(layout)
         return styled(SidebarGroupLine.lines(rows.filter { !suppressed.contains($0.key) }, colors: lineColors, nested: !legacyNestedRails,
@@ -90,9 +100,10 @@ extension SidebarListViewComponents {
     /// The rows `window` reaches, widened to whole top-level groups (the line of every group among them is the one a
     /// pass over every row makes), and the row under the last of them when that last row is a group header: its
     /// line's top stops at the row under it. `edge` is that row's group when the row is a header itself: the
-    /// caller drops its line, which these rows hold only the start of.
-    func lineRows(_ layout: SidebarLayout, around window: NSRect?) -> (rows: ArraySlice<SidebarRow>, edge: GroupID?) {
-        guard let window, !layout.rows.isEmpty else { return (layout.rows[...], nil) }
+    /// caller drops its line, which these rows hold only the start of. `reach` is the list y the whole groups span
+    /// (without that row under them): every group with a row there has its whole line among these rows' lines.
+    func lineRows(_ layout: SidebarLayout, around window: NSRect?) -> (rows: ArraySlice<SidebarRow>, edge: GroupID?, reach: ClosedRange<CGFloat>?) {
+        guard let window, !layout.rows.isEmpty else { return (layout.rows[...], nil, nil) }
         let colors = lineColors
         func top(_ row: SidebarRow) -> GroupID? {
             var id: GroupID? = if case let .group(header) = row.key { header } else { row.group }
@@ -105,10 +116,11 @@ extension SidebarListViewComponents {
         var end = (shown.last ?? start) + 1
         if let group = top(layout.rows[start]) { while start > 0, top(layout.rows[start - 1]) == group { start -= 1 } }
         if let group = top(layout.rows[end - 1]) { while end < layout.rows.count, top(layout.rows[end]) == group { end += 1 } }
-        guard end < layout.rows.count, layout.rows[end - 1].key.isGroupHeader else { return (layout.rows[start..<end], nil) }
+        let reach = layout.rows[start].y...max(layout.rows[start].y, layout.rows[end - 1].maxY)
+        guard end < layout.rows.count, layout.rows[end - 1].key.isGroupHeader else { return (layout.rows[start..<end], nil, reach) }
         let below = layout.rows[end]
         let edge: GroupID? = if case let .group(id) = below.key { id } else { nil }
-        return (layout.rows[start...end], edge)
+        return (layout.rows[start...end], edge, reach)
     }
 
     /// After a scroll past `lineCover`: the lines of the groups now near the visible rows, each that has none shown at
