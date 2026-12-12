@@ -5,6 +5,7 @@ import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextLayout
+import CmuxNextTabs
 import CmuxNextWindowRules
 import os
 
@@ -166,7 +167,12 @@ extension AppActionContext {
     /// on one of them (`actsOnTabSelection`) or from the palette or a shortcut on the focused tab (no
     /// tab target), else `id`. So the tab menu and Cmd-Shift-P act on the same tabs.
     func actingTabs(_ invocation: ActionInvocation, _ pane: PaneController, _ id: StripTabID) -> [StripTabID] {
-        invocation.actsOnTabSelection || explicitTarget(invocation, kinds: [.tab]) == nil ? pane.stripModel.actingTabs(for: id) : [id]
+        acting(invocation, on: pane.stripModel, id, kinds: [.tab])
+    }
+
+    /// ``actingTabs(_:_:_:)``'s rule for any strip (a tab bar, a screen bar; `kinds`: its target kind).
+    func acting(_ invocation: ActionInvocation, on strip: TabStripModel, _ id: StripTabID, kinds: Set<ActionTargetKind>) -> [StripTabID] {
+        invocation.actsOnTabSelection || explicitTarget(invocation, kinds: kinds) == nil ? strip.actingTabs(for: id) : [id]
     }
 
     /// The daemon tabs Move Tab to New Workspace or Window takes for `tab`: on one of several

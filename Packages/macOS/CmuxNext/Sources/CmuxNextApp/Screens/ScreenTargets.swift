@@ -1,6 +1,8 @@
 import CmuxNextActions
+import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextLayout
+import CmuxNextTabs
 
 /// A resolved screen: its workspace, the daemon that owns it, and the
 /// window content showing that workspace (nil when no window shows it).
@@ -43,6 +45,20 @@ extension AppActionContext {
         guard let screen = content.workspace.screens.first(where: { $0.id == active }) ?? content.workspace.screens.first
             ?? refuse(RefusalStrings.workspaceHasNoScreen) else { return nil }
         return ScreenRef(workspace: content.workspace, screen: screen, daemon: content.daemon, content: content)
+    }
+
+    /// The screens an action on `ref` acts on, in bar order: `ref`'s with the rest of its screen bar's
+    /// selection, by the tab bar's rule (``acting(_:on:_:kinds:)``). A workspace no window shows: `ref`'s alone.
+    func actingScreens(_ invocation: ActionInvocation, _ ref: ScreenRef) -> [ScreenModel] {
+        guard let bar = ref.content?.screenBar.model else { return [ref.screen] }
+        let ids = acting(invocation, on: bar, StripTabID(ref.screen.id), kinds: [.screen])
+        let screens = ids.compactMap { id in ref.workspace.screens.first { $0.id == id.rawValue } }
+        return screens.contains { $0 === ref.screen } ? screens : [ref.screen]
+    }
+
+    /// Whether Pin on `screens` pins them: the tab bar's `TabStripModel.pinsAll`.
+    func screensPin(_ screens: [ScreenModel], _ ref: ScreenRef) -> Bool {
+        ref.content?.screenBar.model.pinsAll(screens.map { StripTabID($0.id) }) ?? !ref.screen.pinned
     }
 
     /// The targeted screen group (`screen-group:<id>` or a `group`

@@ -40,6 +40,15 @@ extension ActionRegistry {
     /// Bound actions with an untyped handler.
     public var legacyBoundCount: Int { actions.count - effectBoundCount }
 
+    /// The effect of an action on every item of a selection (several selected screens): `change` runs
+    /// on each item; this settles all but the last effect and returns the last for the handler to return.
+    public func effect<Item>(on items: [Item], of id: ActionID, _ invocation: ActionInvocation,
+                             _ change: (Item) -> ActionEffect) -> ActionEffect {
+        guard let last = items.last else { return .done }
+        for item in items.dropLast() { settle(change(item), of: id, invocation) }
+        return change(last)
+    }
+
     /// Runs what an effect asks for: nothing more for ``ActionEffect/done``, the remote work for
     /// ``ActionEffect/applied(_:)`` and ``ActionEffect/waiting(_:_:)``, the refusal for
     /// ``ActionEffect/refused(_:quiet:)``. The registry calls it after every handler run; a direct

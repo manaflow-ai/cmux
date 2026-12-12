@@ -3,6 +3,7 @@ import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextLayout
+import CmuxNextTabs
 
 /// The one mutation path for screens: the screen bar, the palette, context
 /// menus, shortcuts, and the CLI all call these (cmux-shared-behavior).
@@ -34,30 +35,39 @@ enum ScreenCommands {
     /// metadata is applied in the same commit.
     static func create(in workspace: WorkspaceModel, daemon: DaemonService, content: WorkspaceContentController?,
                        spec: ScreenSpec = ScreenSpec(), cwd: String? = nil) {
+        create(in: workspace, daemon: daemon, content: content, specs: [(spec, cwd)])
+    }
+
+    /// New screens, one request after another in one task, so each spec's index applies in order.
+    static func create(in workspace: WorkspaceModel, daemon: DaemonService, content: WorkspaceContentController?, specs: [(ScreenSpec, String?)]) {
         guard let connection = daemon.connection else { return }
-        let handle = workspace.handle, intent = content?.beginFocusIntent(), extended = daemon.supports(DaemonCapability.screenMetadata.rawValue)
+        let handle = workspace.handle, key = workspace.key, intent = content?.beginFocusIntent(), extended = daemon.supports(DaemonCapability.screenMetadata.rawValue)
         let targetSize = content.flatMap { workspaceProjectedNewScreenTerminalSize($0, nextScreenCount: workspace.screens.count + 1) }
-        let options = SpawnOptions(cwd: cwd, size: targetSize, workspace: workspace.key), window = content?.layoutView.window, keyRouter = content?.services.keyRouter
-        let keys = keyRouter?.creationInputCoordinator.begin(in: window, generation: intent, earlyTab: nil, tab: nil, machine: daemon.machineID)
+        let window = content?.layoutView.window, keyRouter = content?.services.keyRouter, keys = keyRouter?.creationInputCoordinator.begin(in: window, generation: intent, earlyTab: nil, tab: nil, machine: daemon.machineID)
         Task {
             var landed = false; defer { if let keys { keyRouter?.creationInputCoordinator.resolve(keys, landed: landed, in: window) } }
-            do {
-                let surface = extended ? try await connection.newScreen(in: handle, spec: spec, options: options).surface : try await connection.newScreen(in: handle, size: targetSize).surface
-                content?.expectFocus(on: surface, generation: intent); landed = true
-            } catch {
-                daemon.logger.error("new-screen failed: \(String(describing: error), privacy: .public)")
+            for (spec, cwd) in specs {
+                do {
+                    let surface = extended ? try await connection.newScreen(in: handle, spec: spec, options: SpawnOptions(cwd: cwd, size: targetSize, workspace: key)).surface : try await connection.newScreen(in: handle, size: targetSize).surface
+                    content?.expectFocus(on: surface, generation: intent); landed = true
+                } catch {
+                    daemon.logger.error("new-screen failed: \(String(describing: error), privacy: .public)")
+                }
             }
         }
     }
 
     /// A copy of `ref`'s screen right after it: same name, color, icon, and
     /// group, with a terminal in the directory of the screen's active tab.
-    static func duplicate(_ ref: ScreenRef) {
-        let screen = ref.screen
-        let pane = screen.defaultPane.flatMap(screen.pane) ?? screen.panes.first
-        let cwd = pane.flatMap { $0.tabs.indices.contains($0.defaultTabIndex) ? $0.tabs[$0.defaultTabIndex] : $0.tabs.first }?.cwd
-        let spec = ScreenSpec(name: screen.name, color: screen.color, icon: screen.icon, index: ref.index + 1, group: screen.group)
-        create(in: ref.workspace, daemon: ref.daemon, content: ref.content, spec: spec, cwd: cwd)
+    /// Several (one workspace's): the last first, in order, so no copy shifts a screen still to copy.
+    static func duplicate(_ refs: [ScreenRef]) {
+        guard let first = refs.first else { return }
+        let specs = refs.reversed().map { ref -> (ScreenSpec, String?) in
+            let screen = ref.screen, pane = screen.defaultPane.flatMap(screen.pane) ?? screen.panes.first
+            let cwd = pane.flatMap { $0.tabs.indices.contains($0.defaultTabIndex) ? $0.tabs[$0.defaultTabIndex] : $0.tabs.first }?.cwd
+            return (ScreenSpec(name: screen.name, color: screen.color, icon: screen.icon, index: ref.index + 1, group: screen.group), cwd)
+        }
+        create(in: first.workspace, daemon: first.daemon, content: first.content, specs: specs)
     }
 
     /// Closes screens. Their terminals detach and are reaped after the grace
@@ -132,29 +142,56 @@ enum ScreenCommands {
         }
     }
 
-    static func move(_ screen: ScreenModel, toWorkspace target: WorkspaceModel, daemon: DaemonService, services: AppServices) {
+    /// Moves `screens` (one workspace's) to the end of `target`, in order, in one request task.
+    static func move(_ screens: [ScreenModel], toWorkspace target: WorkspaceModel, daemon: DaemonService, services: AppServices) {
+        guard let screen = screens.first else { return }
         let source = daemon.store.workspaces.first { $0.screens.contains { $0 === screen } }?.id
         guard !services.windows.crossesIncognito(from: source, to: target.id) else {
             return services.registry.refuse(RefusalStrings.incognitoMismatch)
         }
-        let handle = screen.handle, workspace = target.handle
-        daemon.send("move-screen") { _ = try await $0.moveScreen(handle, to: nil, workspace: workspace) }
+        let handles = screens.map(\.handle), workspace = target.handle, logger = daemon.logger
+        daemon.send("move-screen") { connection in
+            for handle in handles { // one that fails stays; the rest still move, as moveToNewWorkspace
+                do { _ = try await connection.moveScreen(handle, to: nil, workspace: workspace) } catch {
+                    logger.error("move-screen to workspace failed: \(String(describing: error), privacy: .public)")
+                }
+            }
+        }
     }
 
-    /// Moves `screen` into a new workspace, shown in this window (a new
-    /// window when `newWindow`).
-    static func moveToNewWorkspace(_ screen: ScreenModel, daemon: DaemonService, services: AppServices, newWindow: Bool) {
-        guard let connection = daemon.connection else { return }
-        let handle = screen.handle
+    /// Moves `screens` (one workspace's, in order) into one new workspace, shown in this window (a new
+    /// window when `newWindow`): the first makes the workspace, the rest follow it in order, as Move
+    /// Tabs to New Workspace takes every selected tab.
+    static func moveToNewWorkspace(_ screens: [ScreenModel], daemon: DaemonService, services: AppServices, newWindow: Bool) {
+        guard let connection = daemon.connection, let first = screens.first else { return }
+        let handles = screens.map(\.handle)
         let state = services.windows.active?.state
-        let origin = services.windows.moveOrigin(of: daemon.store.workspaces.first { $0.screens.contains { $0 === screen } }?.id)
+        let origin = services.windows.moveOrigin(of: daemon.store.workspaces.first { $0.screens.contains { $0 === first } }?.id)
         Task {
             do {
-                let result = try await connection.moveScreen(handle, to: nil, newWorkspace: true)
+                let result = try await connection.moveScreen(handles[0], to: nil, newWorkspace: true)
+                for handle in handles.dropFirst() { // in order, at the end; one that fails stays, the rest still move and show
+                    do { _ = try await connection.moveScreen(handle, to: nil, workspace: result.workspace) } catch {
+                        daemon.logger.error("move-screen to new workspace failed: \(String(describing: error), privacy: .public)")
+                    }
+                }
                 guard let key = result.key?.rawValue else { return }
                 services.windows.placeMoved(key, from: origin, preferred: state, newWindow: newWindow)
             } catch {
                 daemon.logger.error("move-screen new_workspace failed: \(String(describing: error), privacy: .public)")
+            }
+        }
+    }
+
+    /// Moves `workspace`'s screens to `order` (a drop of several selected screens), one `move-screen`
+    /// per step of the tab bar's planner (`TabSelectionMove.steps`), in order in one task.
+    static func reorder(toward order: [String], in workspace: WorkspaceModel, daemon: DaemonService, onFailure: @escaping @MainActor () -> Void) {
+        let moves = TabSelectionMove.steps(from: workspace.screens.map { StripTabID($0.id) }, toward: order.map { StripTabID($0) })
+            .compactMap { step in workspace.screens.first { $0.id == step.id.rawValue }.map { ($0.handle, stateID($0, daemon), step.index) } }
+        guard !moves.isEmpty else { return onFailure() } // nothing to move: the bar shows the daemon's order again
+        daemon.send("move-screens", onFailure: { _ in onFailure() }) { connection in
+            for (handle, resource, index) in moves {
+                if let resource { try await connection.state.moveScreen(resource, to: index) } else { _ = try await connection.moveScreen(handle, to: index) }
             }
         }
     }

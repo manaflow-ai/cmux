@@ -25,21 +25,24 @@ enum ScreenGroupHandlers {
     private static func bindMembership(_ registry: ActionRegistry, _ ctx: AppActionContext) {
         registry.bind("screenGroup.create", invoke: { invocation in
             guard let ref = ctx.screen(invocation), ctx.require(DaemonCapability.screenGroups.rawValue, on: ref.daemon) else { return }
-            guard !ref.screen.pinned else { return ctx.refuse(ScreenStrings.pinnedCannotGroup) }
+            let screens = ctx.actingScreens(invocation, ref).filter { !$0.pinned }
+            guard !screens.isEmpty else { return ctx.refuse(ScreenStrings.pinnedCannotGroup) }
             let color = invocation["color"]?.stringValue.flatMap(GroupTint.init(wire:))
-            ScreenGroupCommands.create([ref.screen], in: ref.workspace, name: invocation["name"]?.stringValue, color: color, daemon: ref.daemon)
+            ScreenGroupCommands.create(screens, in: ref.workspace, name: invocation["name"]?.stringValue, color: color, daemon: ref.daemon)
         })
         registry.bind("screenGroup.addScreen", invoke: { invocation in
             guard let screen = ctx.screen(ActionInvocation(target: invocation.target?.kind == .screen ? invocation.target : nil)) else { return }
             guard invocation["group"] != nil || ctx.refuse(RefusalStrings.groupArgumentRequired) != Optional<Bool>.none,
                   let ref = group(invocation, ctx) else { return }
-            guard !screen.screen.pinned else { return ctx.refuse(ScreenStrings.pinnedCannotGroup) }
-            ScreenGroupCommands.add([screen.screen], to: ref.group.id, daemon: ref.daemon)
+            let screens = ctx.actingScreens(invocation, screen).filter { !$0.pinned }
+            guard !screens.isEmpty else { return ctx.refuse(ScreenStrings.pinnedCannotGroup) }
+            ScreenGroupCommands.add(screens, to: ref.group.id, daemon: ref.daemon)
         })
         registry.bind("screenGroup.removeScreen", invoke: { invocation in
             guard let ref = ctx.screen(invocation), ctx.require(DaemonCapability.screenGroups.rawValue, on: ref.daemon) else { return }
-            guard ref.screen.group != nil else { return ctx.refuse(ScreenStrings.screenNotInGroup) }
-            ScreenGroupCommands.remove([ref.screen], daemon: ref.daemon)
+            let screens = ctx.actingScreens(invocation, ref).filter { $0.group != nil }
+            guard !screens.isEmpty else { return ctx.refuse(ScreenStrings.screenNotInGroup) }
+            ScreenGroupCommands.remove(screens, daemon: ref.daemon)
         })
     }
 
