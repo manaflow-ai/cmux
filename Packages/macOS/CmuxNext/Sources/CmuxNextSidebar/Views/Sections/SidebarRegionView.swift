@@ -75,6 +75,8 @@ final class SidebarRegionView: NSView {
     /// The view of an app section (`SectionContent.app`), from the sidebar's provider.
     var appView: ((LayoutSection) -> NSView?)?
     private(set) var appViews: [LayoutSectionID: NSView] = [:]
+    // Includes visible layout slots whose provider currently returns nil.
+    private var laidOutAppIDs: Set<LayoutSectionID> = []
     /// The band's alpha at rest while minimal mode hides it: faded, unless it
     /// holds All chats, whose rows stay and whose header alone fades with the
     /// hover (cx-xub5; only the footer row then hides).
@@ -250,10 +252,10 @@ final class SidebarRegionView: NSView {
     /// Whether the provider now hands a different view for a shown app section than the band draws:
     /// the section's old mount ended (its app left the list, or it failed and was mounted again).
     private func appViewsReplaced(_ content: Content) -> Bool {
-        guard let appView else { return false }
-        return content.sections.contains { section in
-            guard section.content == .app, let drawn = appViews[section.id] else { return false }
-            return appView(section) !== drawn
+        guard let appView, !laidOutAppIDs.isEmpty else { return false }
+        return displayed(content).sections.contains { section in
+            guard section.content == .app, laidOutAppIDs.contains(section.id) else { return false }
+            return appView(section) !== appViews[section.id]
         }
     }
 
@@ -288,6 +290,7 @@ final class SidebarRegionView: NSView {
         let realize = itemWindow?()
         let keep = realize.map { $0.isNull ? $0 : $0.insetBy(dx: 0, dy: -SidebarStyle.pruneMargin) }
         var liveItems = Set<LayoutItemID>(), liveHeaders = Set<LayoutSectionID>(), liveApps = Set<LayoutSectionID>()
+        laidOutAppIDs.removeAll(keepingCapacity: true)
         for row in layoutResult.rows {
             switch row.kind {
             case let .header(id):
@@ -300,6 +303,7 @@ final class SidebarRegionView: NSView {
                 view.setAccessibilityIdentifier("cmux.sidebar.region.\(id.rawValue)")
                 place(view, row.frame, new: new)
             case let .app(id):
+                laidOutAppIDs.insert(id)
                 // The provider's view now, not the first one drawn: a section mounted again gets a new
                 // view, and the old one is the dead mount's (its error, a "removed" app).
                 // A provider with no view now (its app was uninstalled or never existed here) draws nothing:

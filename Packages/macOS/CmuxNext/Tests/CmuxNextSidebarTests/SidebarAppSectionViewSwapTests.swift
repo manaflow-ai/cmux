@@ -12,8 +12,8 @@ import Testing
     private static let id = LayoutSectionID("sec_app_customize")
     private static let section = LayoutSection(id: id, region: .top, content: .app, contribution: "local/customize#cmux.section/1")
 
-    private static func content(height: CGFloat = 24) -> SidebarRegionView.Content {
-        SidebarRegionView.Content(sections: [section], infos: [:], collapsed: [], look: SidebarSectionTunables.currentLook,
+    private static func content(height: CGFloat = 24, collapsed: Set<LayoutSectionID> = []) -> SidebarRegionView.Content {
+        SidebarRegionView.Content(sections: [section], infos: [:], collapsed: collapsed, look: SidebarSectionTunables.currentLook,
                                   metrics: .standard, drawsLines: false, appHeights: [id: height])
     }
 
@@ -49,6 +49,62 @@ import Testing
 
         #expect(loaded.superview === region, "the band still draws the dead mount's view")
         #expect(failed.superview == nil)
+    }
+
+    @Test func anInitiallyMissingProviderViewCanAppearAtTheSameHeight() {
+        let region = SidebarRegionView(region: .top)
+        let loaded = NSView()
+        let content = Self.content()
+        var current: NSView?
+        var calls = 0
+        region.appView = { _ in
+            calls += 1
+            return current
+        }
+        region.update(content, width: 240)
+        #expect(region.appViews[Self.id] == nil)
+
+        calls = 0
+        region.update(content, width: 240)
+        #expect(calls == 1, "nil to nil probes once without applying again")
+
+        current = loaded
+        region.update(content, width: 240)
+        #expect(loaded.superview === region)
+        #expect(region.appViews[Self.id] === loaded)
+    }
+
+    @Test func aRemovedProviderViewCanReturnAtTheSameHeight() {
+        let region = SidebarRegionView(region: .top)
+        let old = NSView(), replacement = NSView()
+        let content = Self.content()
+        var current: NSView? = old
+        region.appView = { _ in current }
+        region.update(content, width: 240)
+        #expect(old.superview === region)
+
+        current = nil
+        region.update(content, width: 240)
+        #expect(old.superview == nil)
+        #expect(region.appViews[Self.id] == nil)
+
+        current = replacement
+        region.update(content, width: 240)
+        #expect(replacement.superview === region)
+        #expect(region.appViews[Self.id] === replacement)
+    }
+
+    @Test func anUnchangedCollapsedSectionDoesNotProbeItsProvider() {
+        let region = SidebarRegionView(region: .top)
+        let content = Self.content(collapsed: [Self.id])
+        var calls = 0
+        region.appView = { _ in calls += 1; return NSView() }
+        region.update(content, width: 240)
+        #expect(region.appViews[Self.id] == nil)
+        calls = 0
+
+        region.update(content, width: 240)
+        #expect(calls == 0)
     }
 
 }
