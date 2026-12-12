@@ -136,8 +136,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux-infra ci-stable (public ci-infra/stable) when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   ci-infra-overlay:
@@ -252,11 +252,16 @@ jobs:
           fi
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Autofix scripts from the base
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -458,14 +463,15 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/placement"
           # scripts/ci is outside this job's sparse checkout: without the flag restore finds no path.
-          # One fetch of every blob the restore reads. Without it a partial clone's restore fetched them one
-          # request each: 3.7 min on the GCP pool, and 13 min then a failure on a Freestyle VM (cmux#47189,
-          # 2026-11-23); a local blobless clone made 1,675 fetches for 981 files. A failed batch leaves the
-          # restore to fetch them itself.
-          git ls-tree -r --format='%(objecttype) %(objectname)' "$BASE_SHA" -- scripts/ci | awk '$1 == "blob" { print $2 }' |
+          # The scripts come from cmux-infra's ci-stable (public ci-infra/stable): since RFD 0284 step 3 no base commit
+          # carries scripts/ci. One depth-1 blobless fetch, then one batched blob fetch for the restore: a partial
+          # clone's restore fetched blobs one request each (cmux#47189, 13 min then a failure on a Freestyle VM).
+          git -c fetch.negotiationAlgorithm=noop fetch --quiet --no-tags --depth=1 --recurse-submodules=no \
+            --filter=blob:none origin "+refs/heads/ci-infra/stable:refs/ci-infra-stable"
+          git ls-tree -r --format='%(objecttype) %(objectname)' refs/ci-infra-stable -- scripts/ci | awk '$1 == "blob" { print $2 }' |
             git -c fetch.negotiationAlgorithm=noop fetch --quiet --no-tags --no-write-fetch-head --recurse-submodules=no \
               --filter=blob:none --stdin origin || echo "::warning::batched blob fetch failed; restore fetches them one at a time"
-          git --work-tree="$RUNNER_TEMP/placement" restore --ignore-skip-worktree-bits --source="$BASE_SHA" --worktree -- scripts/ci
+          git --work-tree="$RUNNER_TEMP/placement" restore --ignore-skip-worktree-bits --source=refs/ci-infra-stable --worktree -- scripts/ci
 
       # A base without the script grants nothing.
       - name: Scheduler grant for the Mac exports
@@ -483,7 +489,7 @@ jobs:
           set +e
           tip="$RUNNER_TEMP/grant-tip/scripts/ci"; mkdir -p "$tip"; src="$RUNNER_TEMP/placement/scripts/ci"
           for f in mac_grants.py mac-grants.json; do
-            curl -fsS --max-time 10 -o "$tip/$f" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$BASE_REF/scripts/ci/$f" || rm -f "$tip/$f"
+            curl -fsS --max-time 10 -o "$tip/$f" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/$f" || rm -f "$tip/$f"
           done
           [ -f "$tip/mac_grants.py" ] && [ -f "$tip/mac-grants.json" ] && src="$tip"
           if [ -f "$src/mac_grants.py" ] && [ -f "$src/mac-grants.json" ]; then python3 "$src/mac_grants.py"; fi
@@ -599,7 +605,12 @@ jobs:
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: base/scripts/ci
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "(steps.checkout.outcome == 'success' && vars.GLAEDA_ROUTE_APP_ID != '') && steps.read-token-bot.outputs.token == ''"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Take a CI pool token over the routing App (read-token)
         id: read-token-pool
         if: (steps.checkout.outcome == 'success' && vars.GLAEDA_ROUTE_APP_ID != '') && steps.read-token-bot.outputs.token == ''
@@ -718,11 +729,16 @@ jobs:
           persist-credentials: false
           submodules: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Swift 6.2 toolchain
         run: bash scripts/ci/ensure-swift.sh
 
@@ -827,6 +843,17 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git fetch --no-tags --no-recurse-submodules --filter=tree:0 --unshallow origin "$BASE_SHA" "$HEAD_SHA"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Refuse stale generator inputs
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -934,11 +961,16 @@ jobs:
         run: git fetch --no-tags --no-recurse-submodules --filter=tree:0 --unshallow origin "$BASE_SHA" "$HEAD_SHA"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Drop stale submodule checkouts (self-hosted reused workspace)
         run: scripts/ci/reset-stale-submodules.sh
 
@@ -997,6 +1029,17 @@ jobs:
           bun-version: "1.4.4"
           no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "${{ steps.spm-root.outputs.root || github.workspace }}/scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "${{ steps.spm-root.outputs.root || github.workspace }}/scripts/ci" 2>/dev/null || true
       - name: Give this job its own bun
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: scripts/cmux-next/private-bun.sh
@@ -1255,11 +1298,16 @@ jobs:
           path: ${{ runner.temp }}/pr-autofix-context
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # The autofix's own scripts come from the immutable base snapshot, and
       # all generators run on the immutable merge tree for this event.
       - name: Autofix scripts from the base
@@ -1268,9 +1316,12 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/autofix"
+          # scripts/ci is cmux-infra's ci-stable (public ci-infra/stable): since RFD 0284 step 3 no base commit carries it.
+          git -c fetch.negotiationAlgorithm=noop fetch --quiet --no-tags --depth=1 --recurse-submodules=no \
+            --filter=blob:none origin "+refs/heads/ci-infra/stable:refs/ci-infra-stable"
           if [[ -f "$RUNNER_TEMP/pr-autofix-context/generator-inputs-verified" ]]; then
             base_manifest="$RUNNER_TEMP/autofix-base-manifest"
-            git ls-tree -r --full-tree "$BASE_SHA" -- scripts/cmux-next scripts/ci |
+            { git ls-tree -r --full-tree "$BASE_SHA" -- scripts/cmux-next; git ls-tree -r --full-tree refs/ci-infra-stable -- scripts/ci; } |
               awk '$2 == "blob" && $4 !~ /\/\.gitignore$/ { print $3 "\t" $4 }' > "$base_manifest"
             artifact_ok=true
             artifact_paths="$RUNNER_TEMP/autofix-artifact-paths"
@@ -1341,10 +1392,12 @@ jobs:
           # request each: 3.7 min on the GCP pool, and 13 min then a failure on a Freestyle VM (cmux#47189,
           # 2026-11-23); a local blobless clone made 1,675 fetches for 981 files. A failed batch leaves the
           # restore to fetch them itself.
-          git ls-tree -r --format='%(objecttype) %(objectname)' "$BASE_SHA" -- scripts/cmux-next scripts/ci | awk '$1 == "blob" { print $2 }' |
+          { git ls-tree -r --format='%(objecttype) %(objectname)' "$BASE_SHA" -- scripts/cmux-next
+            git ls-tree -r --format='%(objecttype) %(objectname)' refs/ci-infra-stable -- scripts/ci; } | awk '$1 == "blob" { print $2 }' |
             git -c fetch.negotiationAlgorithm=noop fetch --quiet --no-tags --no-write-fetch-head --recurse-submodules=no \
               --filter=blob:none --stdin origin || echo "::warning::batched blob fetch failed; restore fetches them one at a time"
-          git --work-tree="$RUNNER_TEMP/autofix" restore --ignore-skip-worktree-bits --source="$BASE_SHA" --worktree -- scripts/cmux-next scripts/ci
+          git --work-tree="$RUNNER_TEMP/autofix" restore --ignore-skip-worktree-bits --source="$BASE_SHA" --worktree -- scripts/cmux-next
+          git --work-tree="$RUNNER_TEMP/autofix" restore --ignore-skip-worktree-bits --source=refs/ci-infra-stable --worktree -- scripts/ci
           echo "AUTOFIX=$RUNNER_TEMP/autofix/scripts/cmux-next" >> "$GITHUB_ENV"
 
       - name: Refuse stale generator inputs
@@ -1774,11 +1827,17 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "github.event.pull_request.head.repo.full_name == github.repository"
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        if: "github.event.pull_request.head.repo.full_name == github.repository"
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       # This job reads the files API when the areas job handed it no list.
       # The read went out on github.token alone: one bucket shared by every workflow's job token in the repository, so
       # a spent hour turned this job red with nothing judged (cmuxterm-hq docs/handbook/
@@ -1796,6 +1855,17 @@ jobs:
           CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
           CI_POOL_PERMISSIONS: '{"contents":"read","pull_requests":"read"}'
         run: python3 "$GITHUB_WORKSPACE/scripts/ci/ci_pool_tokens.py"
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Wait through GitHub API rate limits in this job's gh calls
         run: |
           if [[ -f "$GITHUB_WORKSPACE/scripts/ci/gh_budget_wait.sh" ]]; then bash "$GITHUB_WORKSPACE/scripts/ci/gh_budget_wait.sh" --install --job-minutes 5
@@ -1866,6 +1936,17 @@ jobs:
           name: pr-autofix-patch
           path: ${{ runner.temp }}/pr-autofix
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Apply and commit
         id: commit
         env:

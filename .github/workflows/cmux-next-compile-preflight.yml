@@ -98,8 +98,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; cmux's ci-infra/stable branch when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   ci-infra-overlay:
@@ -155,6 +155,7 @@ jobs:
       # reset finishes, because laying it over tracked scripts/ci first makes Git refuse the detach.
       - name: Stage the ci-stable overlay outside the checkout for the live-base reset
         if: "github.event_name == 'pull_request' && inputs.source_ref != '' && inputs.source_ref == github.sha && !inputs.force_web"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -206,13 +207,15 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
+      # The merge below resets the root checkout: stage the overlay outside it, as for the early check (#80221).
+      - name: Stage the ci-stable overlay outside the checkout for the live-base merge
         if: "github.event_name == 'pull_request' && (inputs.source_ref == '' || inputs.validate_live_base) && steps.touched-early.outputs.web != 'false'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: web-source/scripts/ci
+          path: ${{ runner.temp }}/ci-infra-overlay
       # Leo, 2026-11-27: "shouldn't a build check fail beforehand fast like fast-fail is useful ci all stuff".
       # cmux#51044 passed this job at 06:36Z and landed at 07:03Z, then broke feat-cmux-next: the merge commit above was
       # GitHub's, built on base 2dae74e007e (05:23Z), 73 min and two web PRs (#46544, #60849: the second
@@ -234,15 +237,17 @@ jobs:
           fi
           python3 -I "$preflight" merge-live-base . "$BASE_REF" "$PR_NUMBER"
 
-      # The root is clean after merge-live-base. Restore the stable helper for the remaining steps that read scripts/ci.
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        if: "github.event_name == 'pull_request' && inputs.source_ref != '' && inputs.source_ref == github.sha && !inputs.force_web && steps.touched-early.outputs.web != 'false'"
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: scripts/ci
-
+          path: "scripts/ci"
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Does this change reach a web bundle
         id: touched
         env:

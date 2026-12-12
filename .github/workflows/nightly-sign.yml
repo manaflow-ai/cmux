@@ -65,6 +65,10 @@ jobs:
           persist-credentials: false
           submodules: false
 
+      - name: Lay ci-infra/stable scripts/ci (RFD 0284, public)
+        uses: ./.github/actions/ci-infra-stable
+        with:
+          pin: ${{ vars.CI_INFRA_PIN }}
       - name: Admit the source run and verify its prepared apps
         id: admit
         env:

@@ -1340,10 +1340,6 @@ lane = "manual"
 reason = "Kept manual under the 2026-10-23 no-new-CI rule, since lifted: run python3 tests/test_script_module_loads.py after a test loads a scripts/ module by path or imports a new one by name (static scan plus two subprocess import orders; needs pytest for the route pair)."
 
 [[test]]
-path = "tests/test_scripts_ci_moved_to_cmux_infra.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_scroll_measurement_metrics.py"
 lane = "manual"
 reason = "Run through cmux-ci after changing native scroll receipt validation; isolated Python checks launch no app. Kept out of CI under the 2026-10-23 no-new-CI rule, since lifted."

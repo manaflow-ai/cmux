@@ -83,7 +83,7 @@ permissions:
   contents: read
 
 env:
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/refs/heads/ci-infra/stable/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 # A newer push cancels the older head's run. ready_for_review gets a group of its own: in the shared group the run it
 # starts cancelled the draft's run at the same head (tests/test_ci_pr_runs_cancel_superseded.py).
@@ -92,8 +92,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: changed-tests
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   changed-tests:
     name: Changed test files run
+    needs: ci-infra-overlay
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 45
     steps:
@@ -112,11 +120,25 @@ jobs:
             /tests/**/*.py
             /.gitmodules
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
       - name: Look for test paths in the complete diff
         id: candidates
         run: |
           set -euo pipefail
-          git diff --no-renames --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed-tests-paths"
+          # A scripts/ci file this change deletes is cmux-infra's (RFD 0284 step 3): the overlay lays its ci-stable copy
+          # back, and its tests run in cmux-infra, so it routes no test here. Other deletions still route their tests.
+          { git diff --no-renames --name-only --diff-filter=d HEAD^1 HEAD
+            git diff --no-renames --name-only --diff-filter=D HEAD^1 HEAD -- . ':!scripts/ci/**'; } > "$RUNNER_TEMP/changed-tests-paths"
           python3 -I - "$RUNNER_TEMP/changed-tests-paths" >> "$GITHUB_OUTPUT" <<'PY'
           import sys
           from pathlib import Path
@@ -146,33 +168,17 @@ jobs:
         if: steps.candidates.outputs.full == 'true'
         run: python3 tests/test_ci_changed_tests_full_tree.py
 
-      # `gh run rerun --failed` reruns this job alone and reuses attempt 1's overlay artifacts, so a ci-stable advance
-      # or a newly staged test copy never reached the rerun (2026-12-10, cmux#79289). A rerun re-resolves
-      # ci-infra/stable here: the checkout's tests come back to the commit's bytes, then the current copies are laid,
-      # less any the commit holds staged bytes of. A failed fetch fails the step naming the full rerun.
-      - name: A rerun lays ci-infra/stable as it is now (RFD 0284)
-        if: ${{ github.run_attempt != '1' }}
-        timeout-minutes: 3
-        env:
-          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
-          GIT_TERMINAL_PROMPT: "0"
-          GIT_CONFIG_COUNT: "0"
-        run: |
-          set -euo pipefail
-          ref=ci-infra/stable
-          if [[ "${CI_INFRA_PIN:-}" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN; fi
-          d="$RUNNER_TEMP/ci-infra-rerun"; rm -rf "$d"; mkdir -p "$d"
-          stale() { echo "::error::attempt $GITHUB_RUN_ATTEMPT could not re-resolve $ref ($1); attempt 1's overlay may be stale: rerun every job (gh run rerun $GITHUB_RUN_ID, without --failed)"; exit 1; }
-          git -C "$d" init -q && git -C "$d" remote add origin https://github.com/manaflow-ai/cmux.git
-          git -C "$d" sparse-checkout set --no-cone /scripts/ci/ /tests/ /staged/ /.cmux-infra-sha
-          timeout 50 git -C "$d" fetch --no-recurse-submodules -q --depth 1 --filter=blob:none origin "$ref" && timeout 50 git -C "$d" checkout -q FETCH_HEAD || stale "fetch failed"
-          if [ -f "$d/scripts/ci/staged_tests.py" ]; then
-            python3 -I "$d/scripts/ci/staged_tests.py" keep --root "$d" --git-sha HEAD --git-dir "$GITHUB_WORKSPACE" || stale "staged_tests.py keep failed"
-          fi
-          git checkout -q HEAD -- tests
-          cp -a "$d/scripts/ci/." scripts/ci/
-          cp -a "$d/tests/." tests/
-          echo "attempt $GITHUB_RUN_ATTEMPT: laid ci-infra/stable $(git -C "$d" rev-parse --short=12 HEAD) (cmux-infra $(head -c 12 "$d/.cmux-infra-sha" 2>/dev/null)) over attempt 1's overlay"
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Make the laid scripts/ci runnable (RFD 0284)
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: chmod -R +x "scripts/ci" 2>/dev/null || true
 
       - name: Route every changed test file (scripts/ci/changed_test_files.py)
         id: route

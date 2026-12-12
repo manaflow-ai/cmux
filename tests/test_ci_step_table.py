@@ -126,9 +126,10 @@ class ControllerLandGatesTest(unittest.TestCase):
         for path in (
             "scripts/ci/nightly-steps/app-resolve-daemon-metadata.sh",
             "scripts/ci/changed_test_files.py",
-            "tests/test_ci_no_github_token_polling.py",
+            "tests/test_ci_scripts_from_overlay.py",
             "scripts/ci/nightly_golden.py",
-            ".github/ci-infra.manifest",
+            ".github/workflows/ci.yml",
+            ".github/actions/ci-infra-stable/action.yml",
         ):
             with self.subTest(path=path):
                 self.assertIn(step, ci_steps.controller_land_gates(table, [path]))
@@ -2948,7 +2949,9 @@ class PipelineTest(unittest.TestCase):
         # last conjunct, inside that wrap.
         self.assertRegex(ios["package-conventions-lint"]["if"],
                          r"&& \(github\.event_name != 'pull_request' \|\| github\.base_ref != 'feat-cmux-next'\)\)* }}$")
-        lint_run = next(s["run"] for s in ios["package-conventions-lint"]["steps"] if "run" in s)
+        # The first run step that is not the RFD 0284 overlay's chmod of the laid scripts/ci.
+        lint_run = next(s["run"] for s in ios["package-conventions-lint"]["steps"]
+                        if "run" in s and s.get("name") != "Make the laid scripts/ci runnable (RFD 0284)")
         tests_step, gate = steps["package-conventions-tests"], steps["package-conventions-gate"]
         for line in tests_step.run.strip().splitlines():
             self.assertIn(line, lint_run)

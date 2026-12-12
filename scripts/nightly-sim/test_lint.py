@@ -166,6 +166,18 @@ def test_cone_mode_directory_and_full_checkout_pass():
     assert "script-not-checked-out" in rules(w)
 
 
+def test_a_ci_stable_lay_after_a_sparse_checkout_supplies_scripts_ci():
+    # RFD 0284 step 3: cmux tracks no scripts/ci; the job lays cmux-infra's ci-stable copy after its checkout
+    # (swift-linux-packages.yml mac-fallback, whose sparse list names only scripts/ci).
+    lay = {"name": "Lay ci-stable scripts/ci (RFD 0284)", "uses": "actions/download-artifact@v7",
+           "with": {"pattern": "ci-infra-overlay-*", "merge-multiple": True, "path": "scripts/ci"}}
+    sparse = {"name": "Checkout", "uses": "actions/checkout@v6", "with": {"sparse-checkout": "web"}}
+    assert "script-not-checked-out" not in rules(wf(sparse, lay, {"name": "R", "run": INLINE01}))
+    composite = {"name": "Lay ci-stable scripts/ci (RFD 0284)", "uses": "./.github/actions/ci-infra-stable"}
+    assert "script-not-checked-out" not in rules(wf(sparse, composite, {"name": "R", "run": INLINE01}))
+    elsewhere = {**lay, "with": {**lay["with"], "path": "other"}}
+    assert "script-not-checked-out" in rules(wf(sparse, elsewhere, {"name": "R", "run": INLINE01}))
+    assert "script-not-checked-out" in rules(wf(sparse, {"name": "R", "run": INLINE01}, lay))
 def test_cone_mode_exact_file_and_dynamic_full_checkout_pass():
     w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {
                 "sparse-checkout": "scripts/ci/package-test-lane.sh",

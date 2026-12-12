@@ -121,12 +121,22 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
         for step in job.get("steps") or []:
             if not isinstance(step, dict):
                 continue
-            if step.get("name") == LAY:
+            # The token-free composite (.github/actions/ci-infra-stable) lays public ci-infra/stable the same way.
+            public = str(step.get("uses", "")).startswith("./.github/actions/ci-infra-stable")
+            if step.get("name") == LAY or public:
                 laid = True
-                destinations.add(str((step.get("with") or {}).get("path", "")).rstrip("/"))
-                if not called and JOB not in upstream(job_name):
+                w = step.get("with") or {}
+                destinations.add((str(w.get("path", "")).rstrip("/") + "/scripts/ci").lstrip("/") if public
+                                 else str(w.get("path", "")).rstrip("/"))
+                if not public and not called and JOB not in upstream(job_name):
                     out.append(f"{name}:{job_name} lays scripts/ci but does not need {JOB}")
                 continue
+            # A checkout of ci-infra/stable is the overlay's own source (RFD 0284 step 3): it lays ci-stable's
+            # scripts/ci at its path, as a lay step does (the CI pool mint checks it out into .ci-pool-mint).
+            w = step.get("with") if isinstance(step.get("with"), dict) else {}
+            if str(w.get("ref", "")).removeprefix("refs/heads/") == "ci-infra/stable":
+                laid = True
+                destinations.add((str(w.get("path", "")).rstrip("/") + "/scripts/ci").lstrip("/"))
             # The live-base compile preflight stages the overlay outside the checkout while it detaches the root.
             # It uses the same artifact shape as the ordinary lay step, but its name documents why it cannot write
             # scripts/ci yet. Treat the download as a lay for ordering purposes instead of mistaking its path for a

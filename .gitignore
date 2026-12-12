@@ -191,3 +191,10 @@ Packages/macOS/CmuxNext/usage-warning-gallery.tar
 # committed (cmuxterm-hq RFD 0048). tests/test_generated_files_guard.py fails if git tracks a "build" output.
 /ci/test-reads.txt
 /ci/shell-guard-reads.txt
+
+# RFD 0284 step 3: scripts/ci is cmux-infra's, laid at run time from ci-stable ("Lay ci-stable scripts/ci (RFD 0284)";
+# locally scripts/ci-infra-overlay). cmux tracks only the language-boundaries checker there.
+/scripts/ci/*
+!/scripts/ci/language_boundaries.py
+!/scripts/ci/base-red-fix-hook.sh
+!/scripts/ci/base_red_fix_dedup.py
