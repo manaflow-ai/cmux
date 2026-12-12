@@ -552,6 +552,7 @@ class InstalledHelperRegression(unittest.TestCase):
                + shlex.quote(json.dumps({"data": {"repository": {"pullRequest": {"files": {"nodes": [{"path": f} for f in changed_files], "pageInfo": {"hasNextPage": False}}}}}}))
                + "; exit 0; fi\n" if files_rest_fails else "") +
             "if [ \"$1\" = api ] && printf '%s' \"$*\" | grep -q 'pulls/42/files'; then "
+            "[ -z \"${FILES_READS:-}\" ] || printf '%s\\n' \"$*\" >>\"$FILES_READS\"; "
             "printf '%s\\n' " + " ".join(shlex.quote(f) for f in changed_files) + "; exit 0; fi\n"
             "if [ \"$1\" = api ] && printf '%s' \"$*\" | grep -q 'cmux-next.yml?ref='; then touch \"$GATE_READY\"; fi\n"
             "if [ \"$1\" = api ] && printf '%s' \"$*\" | grep -q '/contents/'; then printf '%s\\n' 'HTTP/2.0 200'; exit 0; fi\n"
@@ -786,6 +787,21 @@ class InstalledHelperRegression(unittest.TestCase):
             self.assertIn("fast gate", summary[0])
             self.assertIn("cmux-next fast tier", summary[0])
             self.assertIn("waited", summary[0])
+
+    def test_one_run_reads_the_changed_file_list_once(self):
+        """2026-12-12: one fast-gate merge read the same pulls/N/files list several times, each
+        call a wait on the gh hub that could outlast a 60 s caller (cmux#81684)."""
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "merged"
+            reads_log = Path(directory) / "files-reads"
+            with mock.patch.dict(os.environ, {"FILES_READS": str(reads_log)}):
+                result = self.run_helper(directory, marker, full=False, changed_files=self.SWIFT, rollup=self.FAST_GREEN,
+                                         cmux_next_runs=[("in_progress", None, 1)],
+                                         extra_checks=[("cmux-next swift test", "in_progress", "")])
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(marker.exists())
+            reads = reads_log.read_text().splitlines() if reads_log.exists() else []
+            self.assertEqual(len([r for r in reads if "filename" in r]), 1, reads)
 
     def test_a_merge_stopped_while_the_gate_waits_says_so(self):
         """2026-10-20: a caller's timeout stopped gh-merge-green while the fast tier was still
