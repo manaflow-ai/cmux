@@ -1619,6 +1619,18 @@ Object.assign(variants, {
     steps: [wait('[data-card="iphone-use"] [data-iphone-status]'), focusIPhoneUse],
     note: "One Pair tap on the iPhone.",
   }),
+  "iphone-use-status-developer-mode": variant("iphoneUse", {
+    host: {
+      ...host,
+      computer_use: computerUseReady,
+      iphone_use: {
+        approvals: [],
+        status: { phone_name: "Aziz's iPhone", line: "On your iPhone, turn on Settings > Privacy & Security > Developer Mode, then restart it.", ready: false, allow_bluetooth: false },
+      },
+    },
+    steps: [wait('[data-card="iphone-use"] [data-iphone-status]'), focusIPhoneUse],
+    note: "Bluetooth works; screenshots and app launches over the cable need Developer Mode.",
+  }),
   "iphone-use-status-ready": variant("iphoneUse", {
     host: {
       ...host,
