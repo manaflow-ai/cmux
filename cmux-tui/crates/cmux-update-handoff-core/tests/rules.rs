@@ -3,6 +3,9 @@
 
 use cmux_update_handoff_core::*;
 
+/// One way a relaunch differs from a clicked one, and the reason it then stays plain.
+type Case = (fn(&mut PlanInput), &'static str);
+
 fn beside() -> PlanInput {
     PlanInput { has_bundle: true, ..PlanInput::default() }
 }
@@ -14,7 +17,7 @@ fn a_clicked_relaunch_of_an_installed_build_goes_beside() {
 
 #[test]
 fn every_other_relaunch_stays_the_plain_one() {
-    let cases: [(fn(&mut PlanInput), &str); 5] = [
+    let cases: [Case; 5] = [
         (|p| p.disabled = true, "disabled"),
         (|p| p.has_bundle = false, "no_bundle"),
         (|p| p.sparkle_staged = true, "sparkle_staged"),
@@ -95,5 +98,5 @@ fn the_new_copy_exits_on_abort_or_silence_and_shows_when_the_old_one_ends() {
     assert_eq!(new_next(NewState::ReadySent, NewEvent::Ready, 0).1, NewAction::Wait);
     // Shown waits for the old copy's exit however long its quit takes.
     assert_eq!(new_next(NewState::Shown, NewEvent::Tick, u64::MAX).1, NewAction::Wait);
-    assert!(NEW_GIVE_UP_MS > READY_DEADLINE_MS);
+    const { assert!(NEW_GIVE_UP_MS > READY_DEADLINE_MS) };
 }
