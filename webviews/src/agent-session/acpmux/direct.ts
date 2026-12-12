@@ -250,6 +250,7 @@ import { promptSurfaceMeta } from "./surfaces/promptSurface";
 import { BOOKMARKS_KIND, bookmarksHeard } from "./threadMinimap/bookmarks";
 import { type StartMode, fullAccessTicket, rememberFullAccess, startModeChanged } from "./startMode";
 import { harnessModeName, highestMode } from "./harnessModes";
+import { openCodePolicy } from "./openCodePolicy";
 import { insertRunChange, type RunChange, sessionStartOf } from "./conversation/sessionStart";
 import { reduceAgentPair } from "./conversation/agentPairs";
 import { pasteRanges } from "./conversation/promptCollapse";
@@ -12404,6 +12405,7 @@ export class AcpmuxDirectClient {
           status: summary.status,
           ...stuckAttention(summary),
           enforcement: sessionEnforcement(summary.enforcement),
+          openCodeAccess: summary.enforcement?.openCodeAccess === true,
           // Pi-style option copies are no modes.
           modes: permissionModes(liveModes(summary.modes, summary.currentModeId), summary.configOptions),
           configOptions: summary.configOptions,
@@ -17263,12 +17265,21 @@ export class AcpmuxDirectClient {
   /// `ticket`: a gesture ticket from a held pick (pane-native transport, `transport.gesture`); sent
   /// as `_meta.cmuxGesture`, stripped by the host before acpmux.
   async setMode(modeId: string, ticket?: string): Promise<void> {
-    if (this.actingSessionId)
-      await this.request("session/set_mode", {
-        sessionId: this.actingSessionId,
-        modeId,
-        ...gestureMeta(ticket),
-      });
+    const sessionId = this.actingSessionId;
+    if (!sessionId) return;
+    const generation = this.selectionGeneration;
+    const result = await this.request("session/set_mode", { sessionId, modeId, ...gestureMeta(ticket) });
+    // A cmux permission pick returns the saved policy, not a change of OpenCode agent.
+    if (generation !== this.selectionGeneration || sessionId !== this.selectedSessionId) return;
+    const policy = openCodePolicy(modeId);
+    if (!policy) return;
+    const enforcement = sessionEnforcement(result?.enforcement);
+    if (enforcement?.policy !== policy || result?.enforcement?.openCodeAccess !== true) {
+      // l10n-allow: protocol diagnostic for an invalid session/set_mode reply.
+      throw new Error("OpenCode permission change was not confirmed");
+    }
+    this.summary = { ...this.summary, enforcement };
+    this.emit();
   }
   /// A Cloud v2 chat's own option (cloudV2Moves.ts `CLOUD_V2_OPTION`: a move, the GitHub card, a pick of the
   /// start), sent to the chat acted on: the bridge's whole answer, whose `_meta` says where things stand.
