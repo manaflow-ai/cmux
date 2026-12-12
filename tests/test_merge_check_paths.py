@@ -433,9 +433,9 @@ class CheckPathGate(unittest.TestCase):
         self.assertEqual(api.dispatch("42", gate.BRANCH), 42687)
         self.assertIn("-F", api.calls[0])
 
-    # cosmic-gray, 2026-12-12 19:50-20:30Z: #81684, #81686, #81610 and #81652 refused with "gh api ... took over 60s"
-    # on four different endpoints, one after 1293 s of waiting, while gh-quota's shim waits up to 80 s for its hub to
-    # judge a call. One slow call is asked again; it never refuses the gate.
+    # 2026-12-12: #81684, #81686, #81610, #81507 and #81652 refused with "gh api ... took over 60s" on four different
+    # endpoints, one after 20 minutes of waiting, while the gh wrapper may wait up to 80 s before it sends a call.
+    # One slow call is asked again; it never refuses the gate.
     def test_a_gh_call_that_times_out_once_is_asked_again(self):
         import subprocess
         from unittest import mock
@@ -481,7 +481,7 @@ class CheckPathGate(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaisesRegex(gate.Refused, r"gh api repos/manaflow-ai/cmux/actions/workflows/\S+ took over"):
                 api.dispatch("42", gate.BRANCH)
-        self.assertEqual(len(asked), getattr(gate, "GH_ATTEMPTS", 3))
+        self.assertEqual(len(asked), gate.GH_ATTEMPTS)
 
     def test_check_only_dispatches_nothing(self):
         landed = {(OLD, TIP): {"status": "ahead", "ahead_by": 1, "files": FILES_23365}}
