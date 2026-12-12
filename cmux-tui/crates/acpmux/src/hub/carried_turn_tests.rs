@@ -20,7 +20,7 @@ fn only_an_answer_that_carried_starts_a_turn() {
 #[tokio::test]
 async fn a_stop_that_saw_the_turn_before_a_carry_stops_the_carried_turn() {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Memory;
@@ -48,7 +48,7 @@ async fn a_stop_that_saw_the_turn_before_a_carry_stops_the_carried_turn() {
 
 async fn chat() -> (Arc<Hub>, Arc<Session>) {
     use crate::config::{Config, StoreMode};
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let cfg = json!({"harnesses": {"fake": {"argv": ["python3", fake]}}, "defaultHarness": "fake"});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
     cfg.store.mode = StoreMode::Memory;

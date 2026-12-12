@@ -64,7 +64,10 @@ class DedicatedMini(unittest.TestCase):
 
     def test_decide_uses_the_route_for_its_track(self):
         decide = DOC["jobs"]["decide"]
-        next_runner = LABEL if decide.get("needs") == "runner-preflight" else "cmux-need-xl"
+        # Every track decides on the nightly-only Mac pool: on cmux-need-xl NEXT's decide waited up to 597 s
+        # (2026-12-11 16:51Z) behind the tree builds (tests/test_nightly_light_jobs_not_xl.py).
+        next_runner = LABEL
+        del decide
         pools = '{"linux_16": "blacksmith-16vcpu-ubuntu-2404", "linux_32": "blacksmith-32vcpu-ubuntu-2404"}'
         for attempt in (1, 2):
             for reservation in ("", LABEL):

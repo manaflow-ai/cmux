@@ -331,12 +331,59 @@ pub(crate) fn user_runtime_dir(uid: u32) -> Option<PathBuf> {
 /// Remove `dir` when it is a real directory (lstat: a symlink there is left,
 /// and nothing it points at is touched; `remove_dir_all` does not follow
 /// symlinks inside it either).
+///
+/// A folder in there that its owner shut (no read or search for the owner: a test's scratch
+/// checks a permission error that way) stops `remove_dir_all` with `EACCES`, and before this the
+/// whole tree stayed for good (2026-12-10: a 2.6 GiB `.gone-*` tree two days old that no sweep
+/// could take, held up by one `d-wx------` cargo `build/out` folder). So on `EACCES` each
+/// folder of this user's under `dir` gets owner read, write and search back, once, and the
+/// removal is tried again.
 pub(super) fn remove_dir(dir: &Path) {
-    if std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_dir())
-        && let Err(e) = crate::home_fs::remove_dir_all(dir)
-    {
-        tracing::debug!(dir = %dir.display(), "session tmp folder not removed: {e}");
+    if !std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_dir()) {
+        return;
     }
+    let removed = crate::home_fs::remove_dir_all(dir);
+    #[cfg(unix)]
+    let removed =
+        if removed.as_ref().is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+            && reopen_shut_dirs(dir) > 0
+        {
+            crate::home_fs::remove_dir_all(dir)
+        } else {
+            removed
+        };
+    if let Err(e) = removed {
+        tracing::info!(dir = %dir.display(), "session tmp folder not removed: {e}");
+    }
+}
+
+/// Give owner read, write and search back to each folder under `dir` (and `dir`) that is this
+/// user's and lacks one of them; symlinks are never followed (lstat, and a link is not walked).
+/// How many folders it changed.
+#[cfg(unix)]
+fn reopen_shut_dirs(dir: &Path) -> usize {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    // SAFETY: getuid has no preconditions.
+    let me = unsafe { libc::getuid() };
+    let mut changed = 0;
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(folder) = todo.pop() {
+        let Ok(meta) = std::fs::symlink_metadata(&folder) else { continue };
+        if !meta.file_type().is_dir() || meta.uid() != me {
+            continue;
+        }
+        let mode = meta.permissions().mode() & 0o7777;
+        if mode & 0o700 != 0o700 && crate::home_fs::set_mode(&folder, mode | 0o700).is_ok() {
+            changed += 1;
+        }
+        let Ok(entries) = std::fs::read_dir(&folder) else { continue };
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                todo.push(entry.path());
+            }
+        }
+    }
+    changed
 }
 
 /// `dir` is a real directory (lstat) of this user's that no one else can
@@ -624,6 +671,30 @@ mod tests {
 
     use super::*;
     use std::os::unix::fs::PermissionsExt as _;
+
+    #[test]
+    fn a_tree_with_a_folder_its_owner_shut_is_removed_all_the_same() {
+        let scratch = Scratch::new("shut");
+        let gone = scratch.0.join(".gone-0123");
+        let out = gone.join("lane-a/target/debug/build/out");
+        std::fs::create_dir_all(out.join("inner")).unwrap();
+        std::fs::write(out.join("inner/obj"), "x").unwrap();
+        std::fs::write(gone.join("lane-a/file"), "x").unwrap();
+        // `d-wx------`: the owner can neither list nor read it.
+        std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o300)).unwrap();
+        // A link to a folder outside stays as it is, and nothing behind it is touched.
+        let outside = scratch.0.join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o500)).unwrap();
+        std::os::unix::fs::symlink(&outside, gone.join("link")).unwrap();
+
+        remove_dir(&gone);
+
+        assert!(!gone.exists(), "the tree with a shut folder stayed");
+        let mode = std::fs::metadata(&outside).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o500, "a folder behind a link was changed");
+        std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
 
     const A: &str = "01a15d7d-b692-76b3-b8de-a9a71809de2a";
     const B: &str = "01a15db7-20cd-7e10-8535-158031297e5c";

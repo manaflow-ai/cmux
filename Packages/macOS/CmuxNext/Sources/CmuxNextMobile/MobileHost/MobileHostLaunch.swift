@@ -41,6 +41,11 @@ public struct MobileHostLaunch: Sendable, Equatable {
     /// (`CMUX_MOBILE_CHIEF_SOCKET`), so a socket outside the app daemon's folder
     /// (cmux-tui's short-path fallback) is still found.
     public var chiefSocket: String?
+    /// The socket of the app's acpmux, which holds the phone records (`CMUX_MOBILE_APP_ACPMUX_SOCKET`).
+    /// The Chief's owner runs a phone's agent verbs on the acpmux it dials itself and says which:
+    /// hostd marks a phone's Chief lane as that phone's only when it is this one, so acpmux serves
+    /// them by the phone's Full access. Nil, or another acpmux: the lane is not marked.
+    public var appAcpmuxSocket: String?
     /// This build streams the phone's browser tabs (a bundled remote browser host):
     /// hostd serves `browser` and says `browser-stream-v1` (`CMUX_MOBILE_BROWSER_HOSTS=1`).
     /// Off, phones hide New Browser Tab for this Mac.
@@ -126,6 +131,7 @@ public struct MobileHostLaunch: Sendable, Equatable {
         if let agentTabHost, !agentTabHost.isEmpty { environment["CMUX_MOBILE_AGENT_TAB_HOST"] = agentTabHost }
         if let chiefSession, !chiefSession.isEmpty { environment["CMUX_MOBILE_CHIEF_SESSION"] = chiefSession }
         if let chiefSocket, !chiefSocket.isEmpty { environment["CMUX_MOBILE_CHIEF_SOCKET"] = chiefSocket }
+        if let appAcpmuxSocket, !appAcpmuxSocket.isEmpty { environment["CMUX_MOBILE_APP_ACPMUX_SOCKET"] = appAcpmuxSocket }
         if let buildSpace { environment["CMUX_MOBILE_BUILD_SPACE"] = buildSpace.headerValue }
         if browserHosts { environment["CMUX_MOBILE_BROWSER_HOSTS"] = "1" }
         if surfaceHosts { environment["CMUX_MOBILE_SURFACE_HOSTS"] = "1" }
@@ -168,6 +174,19 @@ public struct MobileHostLaunch: Sendable, Equatable {
                 return row
             },
             "denied": devices.denied.map { ["id": $0.id, "identity_key": $0.identityKey] },
+        ])
+    }
+
+    /// The control line that tells hostd which pairing requests the app puts before its person now
+    /// (`pair_asking`: its prompt, or a row in Settings > Mobile), the whole set. Only those phones
+    /// hear "asked" and say "Approve this iPhone"; every other waiting phone is only held while the
+    /// app decides (a paired phone while the list loads, a tagged dev build's own phone).
+    public static func pairAskingLine(_ requests: [MobileHostPairRequest]) -> Data {
+        anyLine([
+            "type": "pair_asking",
+            "requests": requests.filter { $0.transport == .hostd }.map {
+                ["id": $0.phoneDeviceID, "identity_key": $0.identityKey, "approval_key": $0.approvalKey, "kind": $0.kind]
+            },
         ])
     }
 

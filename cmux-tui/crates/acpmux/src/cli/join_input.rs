@@ -76,8 +76,8 @@ pub(crate) fn read_stdin_line(allow_empty: bool) -> Result<Option<Zeroizing<Stri
 }
 
 fn malformed() -> anyhow::Error {
-    crate::cli::errors::AppError::new(
-        crate::cli::errors::Code::Usage,
+    crate::errors::AppError::new(
+        crate::errors::Code::Usage,
         "join.malformed",
         "stdin must contain one join value within two seconds",
     )
@@ -134,8 +134,8 @@ pub(crate) fn validate_arguments(
             None
         };
         if let Some(message) = message {
-            return Err(crate::cli::errors::AppError::new(
-                crate::cli::errors::Code::Usage,
+            return Err(crate::errors::AppError::new(
+                crate::errors::Code::Usage,
                 "join.malformed",
                 message,
             )
@@ -177,13 +177,9 @@ fn refuse_symlinked_home_at(home: &std::path::Path) -> Result<()> {
             home.display()
         ),
     };
-    Err(crate::cli::errors::AppError::new(
-        crate::cli::errors::Code::Runtime,
-        "join.home_symlink",
-        message,
-    )
-    .with_exit(5)
-    .into())
+    Err(crate::errors::AppError::new(crate::errors::Code::Runtime, "join.home_symlink", message)
+        .with_exit(5)
+        .into())
 }
 
 #[cfg(all(test, acpmux_tests_cli))]

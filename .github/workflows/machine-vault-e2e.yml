@@ -99,7 +99,7 @@ jobs:
     with:
       name: machine-vault-e2e
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   e2e:
     if: github.ref == 'refs/heads/feat-cmux-next' && inputs.suite == 'machine-vault'
@@ -523,9 +523,11 @@ jobs:
     # sudo calls (useradd, systemctl, loginctl, nsenter), so never the owned label cmux-need-secret:
     # its runner user has no sudo by design (runs 47957250763 "sudo: a password is required",
     # 47894668022 "nsenter: cannot open /proc/1/ns/mnt") and its slot volume is sized
-    # for small jobs (48006446762 "No space left on device" in the acpmux build). 16 vCPU: one acpmux
-    # rustc peaks at 13.6 GiB (tests/test_ci_owned_linux_secret_jobs_no_sudo.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-16vcpu-ubuntu-2404' }} # ephemeral-required: holds account secrets and needs root on a VM thrown away after the job
+    # for small jobs (48006446762 "No space left on device" in the acpmux build). One acpmux rustc peaks at
+    # 13.6 GiB, so 16 GiB (tests/test_ci_owned_linux_secret_jobs_no_sudo.py). Namespace: RFD 0185 sends a
+    # secret-bearing job to a fresh Namespace VM first, and no runner carries a blacksmith-* label any more
+    # (tests/test_ci_runs_on_live_set.py).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'nscloud-ubuntu-24.04-amd64-4x16' }} # ephemeral-required: holds account secrets and needs root on a VM thrown away after the job
     timeout-minutes: 90
     env:
       HUB_ORIGIN: https://cmux-platform-development.debussy.workers.dev

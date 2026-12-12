@@ -876,10 +876,12 @@ enum AgentChatGalleryFixtures {
             .init(id: "composer-attachments", group: g, title: "Composer with an image and a file attached",
                   events: finished, draft: "Why does it crash here?", attachments: [image, file]),
             .init(id: "composer-slash", group: g, title: "Slash commands list", events: finished, draft: "/", focus: true),
-            .init(id: "composer-mention", group: g, title: "@ file mention list", events: finished + turn("t2", "Read the dialer files.", at: 2, [
+            // A session that read files, with the field focused: "@" and what follows stay plain text
+            // (no file list over the composer), `AgentChatAtSignPlainTextUITests`.
+            .init(id: "composer-at-text", group: g, title: "@ typed as plain text in a session that read files", events: finished + turn("t2", "Read the dialer files.", at: 2, [
                 call(read("m1", MockScript.dialerPath)), call(read("m2", MockScript.kindPath)), call(read("m3", "cmux-next-ios/rust/cmux-mobile-link/src/dial.rs")),
                 say("Read them.", "t2-m"),
-            ]), draft: "@", focus: true),
+            ]), focus: true),
             .init(id: "composer-plan-mode", group: g, title: "Model pill in Plan mode, high effort", events: finished + [
                 .update(.currentMode("plan")),
                 .update(.configOptions([ACPConfigOption(id: "effort", name: "Effort", category: "thought_level", currentValue: "high", options: [

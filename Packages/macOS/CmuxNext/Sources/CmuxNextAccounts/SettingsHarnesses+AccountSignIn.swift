@@ -150,9 +150,9 @@ extension SettingsHarnesses {
                 out["family"] = field("family") ?? field("provider") ?? ""
                 if let name = field("name") { out["name"] = name }
             }
-            // Sign in with ChatGPT in the browser (acpmux `agent_login::Flow::Browser`); the device
-            // code stays the fallback the page asks for without it.
-            if field("flow") == "browser" { out["flow"] = "browser" }
+            // `browser`: Sign in with ChatGPT; `device`: its device code. None: acpmux picks
+            // (`account_sign_in::sign_in_flow`: the browser on this Mac).
+            if let flow = field("flow"), flow == "browser" || flow == "device" { out["flow"] = flow }
         case .accountSignInFinish:
             out["loginId"] = field("loginId") ?? ""
             if let code = field("code") { out["code"] = code }

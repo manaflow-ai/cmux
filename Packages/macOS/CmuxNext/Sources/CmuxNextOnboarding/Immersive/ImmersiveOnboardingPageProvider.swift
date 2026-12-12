@@ -105,6 +105,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             return String(format: "#%02x%02x%02x", r, g, b)
         }()
 
+        let mobileQRURL = ImmersiveOnboardingQRCode.validatedURL(state.featureFlags.mobileQRURL)
         return ImmersivePagePayload(
             immersive: true,
             surface: surface.rawValue,
@@ -126,7 +127,6 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             nudgeToken: state.nudgeToken,
             nudgeMessage: state.nudgeMessage,
             isMuted: state.isMuted,
-            showDevBar: state.showDevBar,
             safeInsets: .init(
                 top: Double(state.safeTopInset),
                 bottom: Double(state.safeBottomInset),
@@ -165,7 +165,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             importer: importerPayload,
             importerCanStart: importerModel.canStart,
             importerFlowProgress: importerModel.explainerProgress,
-            classicImport: .init(state.classicImport),
+            classicImport: nil,
             workStyle: state.model.makeItYours.choices.workStyle.rawValue,
             chromeStyle: state.model.makeItYours.choices.chromeStyle.rawValue,
             chromeStyles: ChromeStyle.allCases.map { style in
@@ -185,8 +185,8 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             completedShortcuts: Array(state.completedShortcuts).sorted(),
             featureFlags: state.featureFlags,
             activeStages: state.activeStages.map { .init(stageIndex: $0.rawValue, label: $0.shortLabel) },
-            mobileQRDataURI: surface == .overlay && state.stage == .mobileQR ? qrCode.dataURI(for: ImmersiveOnboardingQRCode.mobileTestFlightURL) : nil,
-            mobileQRURL: ImmersiveOnboardingQRCode.mobileTestFlightURL,
+            mobileQRDataURI: surface == .overlay && state.stage == .mobileQR ? qrCode.dataURI(for: mobileQRURL) : nil,
+            mobileQRURL: mobileQRURL,
             isSignedInToCmux: state.isSignedInToCmux,
             handoffWait: state.model.handoff.wait,
             language: state.appLanguageCode,
@@ -212,12 +212,10 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
         guard op == "cmux.onboarding.immersive" else { throw PageError.unknownOp(op) }
         let action = params["action"]?.stringValue ?? ""
         switch action {
-        case "splashIntroMounted":
-            state.notifySplashIntroMounted()
-        case "splashTypingFinished":
-            state.notifySplashTypingFinished()
-        case "splashSettled":
-            state.notifySplashSettled()
+        case "splashIntroMounted": state.notifySplashIntroMounted()
+        case "splashTypingFinished": state.notifySplashTypingFinished()
+        case "splashCtaReady": state.notifySplashGetStartedVisible()
+        case "splashSettled": state.notifySplashSettled()
         case "splashRevealWindow":
             let alpha = params["alpha"]?.doubleValue ?? 1
             let durationMs = params["durationMs"]?.doubleValue ?? 280
@@ -226,21 +224,6 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             let visible = params["visible"]?.boolValue ?? true
             let animated = params["animated"]?.boolValue ?? true
             state.setSplashSidebarVisible(visible, animated: animated)
-        case "scrubSplashTransition":
-            let active = params["active"]?.boolValue ?? false
-            let appVisible = params["appVisible"]?.boolValue ?? false
-            let scaleProgress = params["scaleProgress"]?.doubleValue ?? 0
-            let blankAlpha = params["blankAlpha"]?.doubleValue ?? 0
-            let hudAlpha = params["hudAlpha"]?.doubleValue ?? 0
-            let beat1Phase = params["beat1Phase"]?.intValue ?? -1
-            state.scrubSplashTransition(
-                active: active,
-                appVisible: appVisible,
-                scaleProgress: scaleProgress,
-                blankAlpha: blankAlpha,
-                hudAlpha: hudAlpha,
-                beat1Phase: beat1Phase
-            )
         case "beginTourFromSplash":
             state.beginTourFromSplash()
         case "goTo":
@@ -252,8 +235,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
                 state.goTo(stage: stage, beat: beat)
             }
         case "advance":
-            let force = params["force"]?.boolValue == true
-            state.advance(respectGate: !force)
+            state.advance(respectGate: true)
         case "nextStage": state.goToNextStage()
         case "refreshFeatureFlags": state.onRefreshFeatureFlags?()
         case "openBilling": state.sound.play(.interact); state.onOpenBilling?(params["plan"]?.stringValue)
@@ -285,9 +267,6 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             if let value = params["value"]?.stringValue {
                 state.setAppLanguage(value)
             }
-        case "toggleDevBar": state.showDevBar.toggle(); state.sound.play(.interact)
-        case "toggleAuto":
-            state.tourAutoAdvanceEnabled.toggle()
         case "toggleLaunchAtLogin":
             state.toggleLaunchAtLogin()
         case "agentSignIn":
@@ -323,8 +302,6 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
         case "cmuxSignIn" where context.userGesture: state.sound.play(.interact); state.model.account.signInToCmux() // a click only
         case "openBilling" where context.userGesture && [nil, "next_plus", "next_pro", "next_max"].contains(params["plan"]?.stringValue):
             state.sound.play(.interact); state.model.account.openBilling(plan: params["plan"]?.stringValue)
-        case "simGrant":
-            state.simulatePermissionGrant()
         case "importDetect":
             state.sound.play(.interact)
             state.model.importer.redetect()
@@ -389,7 +366,6 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
         case "importPasswordsCSV":
             state.sound.play(.interact)
             state.model.importer.importPasswordsFromCSV()
-        case "importClassic": state.startClassicImport()
         case "setWorkStyle":
             if let raw = params["value"]?.stringValue, let style = WorkStyle(rawValue: raw) {
                 state.model.makeItYours.setWorkStyle(style)

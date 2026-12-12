@@ -16,7 +16,7 @@ pub fn state_dir() -> Option<PathBuf> {
     Some(dirs::cache_dir()?.join("acpmux").join("collate"))
 }
 
-fn now_ms() -> u64 {
+pub(super) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -27,7 +27,7 @@ fn env_u64(name: &str, default: u64) -> u64 {
     std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).unwrap_or(default)
 }
 
-fn hex(key: &str) -> String {
+pub(super) fn hex(key: &str) -> String {
     crate::sha256::sha256_hex(key.as_bytes())
 }
 
@@ -37,7 +37,7 @@ fn hex32(key: &str) -> String {
 }
 
 /// An exclusive lock on `path`, waited for up to `wait`; `None` past it or on any error.
-fn lock(path: &Path, wait: Duration) -> Option<FileLock> {
+pub(super) fn lock(path: &Path, wait: Duration) -> Option<FileLock> {
     let file = crate::home_fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -47,6 +47,22 @@ fn lock(path: &Path, wait: Duration) -> Option<FileLock> {
         .open(path)
         .ok()?;
     FileLock::take_within(file, Kind::Exclusive, wait, Duration::from_millis(20)).ok()
+}
+
+/// The longest gather, in milliseconds: [`GATHER_ENV`], else 100.
+pub fn gather_ms() -> u64 {
+    env_u64(GATHER_ENV, DEFAULT_GATHER_MS)
+}
+
+/// How long a gathering run waits for one more caller before it begins.
+const GATHER_QUIET: Duration = Duration::from_millis(20);
+
+fn asks_path(lock_path: &Path) -> PathBuf {
+    lock_path.with_extension("asks")
+}
+
+fn asks_len(lock_path: &Path) -> u64 {
+    std::fs::metadata(asks_path(lock_path)).map(|m| m.len()).unwrap_or(0)
 }
 
 /// A row in the ledger (best effort).
@@ -85,6 +101,9 @@ pub struct Kept {
     /// The `FETCH_HEAD` a fetch wrote (fetches only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fetch_head: Option<String>,
+    /// The `ETag` GitHub sent with a `gh api` answer, asked for again with `If-None-Match`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub etag: Option<String>,
 }
 
 /// Whether `kept` answers a caller that asked at `asked_ms` for `key`, `now_ms` being now: the
@@ -96,11 +115,11 @@ pub fn reusable(kept: &Kept, key: &str, asked_ms: u64, now_ms: u64, ttl_ms: u64)
             || (kept.exit == 0 && ttl_ms > 0 && now_ms.saturating_sub(kept.end_ms) <= ttl_ms))
 }
 
-fn read_kept(path: &Path) -> Option<Kept> {
+pub(super) fn read_kept(path: &Path) -> Option<Kept> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
-fn write_kept(path: &Path, kept: &Kept) {
+pub(super) fn write_kept(path: &Path, kept: &Kept) {
     let Ok(bytes) = serde_json::to_vec(kept) else { return };
     let tmp = path.with_extension(format!("tmp{}", std::process::id()));
     if crate::home_fs::write(&tmp, &bytes).is_ok() && crate::home_fs::rename(&tmp, path).is_err() {
@@ -119,7 +138,12 @@ fn exit_code(s: cmux_process::ExitStatus) -> i32 {
 }
 
 /// Runs `program args` in `cwd` with its output kept: (exit, stdout, stderr).
-fn run_kept(program: &str, args: &[String], cwd: &Path, path_env: &str) -> (i32, Vec<u8>, Vec<u8>) {
+pub(super) fn run_kept(
+    program: &str,
+    args: &[String],
+    cwd: &Path,
+    path_env: &str,
+) -> (i32, Vec<u8>, Vec<u8>) {
     let out = Command::new(program)
         .args(args)
         .current_dir(cwd)
@@ -134,7 +158,7 @@ fn run_kept(program: &str, args: &[String], cwd: &Path, path_env: &str) -> (i32,
 }
 
 /// What a shared or kept call's caller sees: the output and the exit it would have had.
-fn replay(kept: &Kept) -> i32 {
+pub(super) fn replay(kept: &Kept) -> i32 {
     let _ = std::io::stdout().write_all(kept.stdout.as_bytes());
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().write_all(kept.stderr.as_bytes());
@@ -181,6 +205,14 @@ pub fn single_read(
 ) -> (Kept, Outcome) {
     let asked = now_ms();
     let started = Instant::now();
+    if let Ok(mut f) = crate::home_fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .mode(0o600)
+        .open(asks_path(lock_path))
+    {
+        let _ = f.write_all(b".");
+    }
     let held = lock(lock_path, LOCK_WAIT);
     let wait_ms = started.elapsed().as_millis() as u64;
     if held.is_some()
@@ -198,6 +230,30 @@ pub fn single_read(
         );
         return (kept, outcome);
     }
+    // Callers that ask within the gather window of this one's ask share its run: they come in
+    // while it waits here, so its run begins after they asked. Without it, agents asking a few
+    // milliseconds apart (a poll that fires for all of them) made two runs in turn, the second
+    // waiting for the whole first one. A caller that already waited for the lock has passed it.
+    // It waits only while they keep coming: each caller leaves a byte in `<lock>.asks` before it
+    // waits for the lock, and the run begins once none came for [`GATHER_QUIET`] (a lone
+    // caller's cost), or at the window's end.
+    if held.is_some() {
+        let until = asked.saturating_add(gather_ms());
+        let mut seen = asks_len(lock_path);
+        while now_ms() < until {
+            let left = until.saturating_sub(now_ms());
+            std::thread::sleep(GATHER_QUIET.min(Duration::from_millis(left)));
+            let n = asks_len(lock_path);
+            if n == seen {
+                break;
+            }
+            seen = n;
+        }
+        if seen > 4096 {
+            let asks = crate::home_fs::OpenOptions::new().write(true).open(asks_path(lock_path));
+            let _ = asks.and_then(|f| f.set_len(0));
+        }
+    }
     let start_ms = now_ms();
     let (exit, out, err) = run();
     let end_ms = now_ms();
@@ -209,6 +265,7 @@ pub fn single_read(
         stdout: String::from_utf8_lossy(&out).into_owned(),
         stderr: String::from_utf8_lossy(&err).into_owned(),
         fetch_head: if exit == 0 { capture() } else { None },
+        etag: None,
     };
     let outcome = if held.is_some() { Outcome::Ran } else { Outcome::Unshared };
     if held.is_some() && out.len() + err.len() <= MAX_KEPT {
@@ -365,7 +422,7 @@ pub fn run_scan(program: &str, args: &[String], path_env: &str, slot: Option<Fil
 /// Counts by kind over `rows`: requested, executed (ran or unshared), shared, cached, and the
 /// scans' waits.
 pub fn stats_of(rows: &[Value], since_ms: u64) -> Value {
-    let mut by: std::collections::BTreeMap<String, (u64, u64, u64, u64, Vec<u64>)> =
+    let mut by: std::collections::BTreeMap<String, (u64, u64, u64, u64, Vec<u64>, u64)> =
         Default::default();
     for row in rows {
         if row.get("atMs").and_then(Value::as_u64).unwrap_or(0) < since_ms {
@@ -381,19 +438,25 @@ pub fn stats_of(rows: &[Value], since_ms: u64) -> Value {
         match row.get("outcome").and_then(Value::as_str).unwrap_or("") {
             "shared" => e.2 += 1,
             "cached" => e.3 += 1,
+            // A 304: GitHub was asked (so executed) but it cost no rate limit.
+            "revalidated" => {
+                e.1 += 1;
+                e.5 += 1;
+            }
             _ => e.1 += 1,
         }
         e.4.push(row.get("waitMs").and_then(Value::as_u64).unwrap_or(0));
     }
     let mut out = serde_json::Map::new();
-    for (kind, (requested, executed, shared, cached, mut waits)) in by {
+    for (kind, (requested, executed, shared, cached, mut waits, revalidated)) in by {
         waits.sort_unstable();
         let p50 = waits.get(waits.len() / 2).copied().unwrap_or(0);
         let max = waits.last().copied().unwrap_or(0);
         out.insert(
             kind,
             json!({"requested": requested, "executed": executed, "shared": shared,
-                   "cached": cached, "waitMsP50": p50, "waitMsMax": max}),
+                   "cached": cached, "revalidated": revalidated, "waitMsP50": p50,
+                   "waitMsMax": max}),
         );
     }
     Value::Object(out)
@@ -417,11 +480,12 @@ pub fn stats_main(since_s: Option<u64>, json_out: bool) -> anyhow::Result<()> {
     for (kind, s) in map {
         let n = |k: &str| s.get(k).and_then(Value::as_u64).unwrap_or(0);
         println!(
-            "{kind:<16} requested {:>5}  executed {:>5}  shared {:>5}  cached {:>5}  wait p50 {} ms, max {} ms",
+            "{kind:<16} requested {:>5}  executed {:>5}  shared {:>5}  cached {:>5}  304 {:>5}  wait p50 {} ms, max {} ms",
             n("requested"),
             n("executed"),
             n("shared"),
             n("cached"),
+            n("revalidated"),
             n("waitMsP50"),
             n("waitMsMax")
         );

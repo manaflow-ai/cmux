@@ -13,6 +13,7 @@
 #                        NIGHTLY_NEXT_DELTAS_AFTER_FEED=true it gives an unfinished prebuild a bounded grace
 #                        (NIGHTLY_NEXT_PREBUILD_GRACE_SECONDS, 150) so the feed's first item carries its deltas,
 #                        then stops it; the post-feed delta step then does its work itself
+#   one-job.sh size-budget-join   after the feed: waits for the size budget started beside the smoke; red fails it
 #   one-job.sh final-dmg the final DMG where verify-final-dmg.sh, the launch smoke and the size budget read it
 #   one-job.sh final-dmg-verify-start   the final DMG, attached once (final-dmg-mount.sh) for every check
 #                        after it, and verify-final-dmg.sh in the background beside the matrix hand-off upload
@@ -22,10 +23,13 @@
 #   one-job.sh wipe      last: this job's temp files and copies, and its hold on the kept tree; the workspace
 #                        stays for the next warm build
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 case "${1:-}" in
   paths)
-    python3 -c 'import json, sys; sys.exit(json.loads(sys.argv[1]) != ["arm64"])' "$VARIANTS" \
-      || { echo "nightly-next-one builds arm64 only, not $VARIANTS" >&2; exit 1; }
+    # One thin variant per job: arm64, or x86_64 for the Intel NIGHTLY NEXT that follows it (Leo, 2026-12-10:
+    # "we want cmux next to build an intel nightly").
+    python3 -c 'import json, sys; sys.exit(json.loads(sys.argv[1]) not in (["arm64"], ["x86_64"]))' "$VARIANTS" \
+      || { echo "nightly-next-one builds one thin variant (arm64 or x86_64), not $VARIANTS" >&2; exit 1; }
     { echo "CHANNEL_APP_PATH=build-universal/Build/Products/Release/$APP_NAME.app"; echo "TMPDIR=$RUNNER_TEMP"; } >> "$GITHUB_ENV"
     # The keyless prebuild's deltas outlive this job for nightly-next-deltas, the job after the feed that signs them
     # when it lands on this Mac (its `done` names the build and the DMG's digest; anything else is rebuilt there).
@@ -83,7 +87,9 @@ case "${1:-}" in
     ;;
   deltas-join)
     state="$RUNNER_TEMP/nightly-helper-builds"
-    for name in nearest-bases nearest-deltas notes-span size-budget; do
+    # The size budget is not joined here: it reads its own clone of the final DMG (verify-final-dmg-bundle-size-
+    # budget.sh), so the feed never waits on it; `size-budget-join` reads it after the feed.
+    for name in nearest-bases nearest-deltas notes-span; do
       [ -f "$state/$name.pid" ] || continue
       if [ "$name" = nearest-deltas ] && [ "${NIGHTLY_NEXT_DELTAS_AFTER_FEED:-}" = true ] && [ ! -f "$state/$name.status" ]; then
         # A bounded grace, so the pushed build carries its nearest deltas (ask-1f1e9b8ec5): stopped at once, the
@@ -98,23 +104,30 @@ case "${1:-}" in
         echo "::group::$name so far"; tail -n 60 "$state/$name.log" 2>/dev/null | sed 's/^::/: :/' || true; echo "::endgroup::"
         continue
       fi
-      if [ "$name" = size-budget ]; then
-        # Started beside the smoke; a red budget is reported after the feed, never before it.
-        if ! python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$state" "$name" --timeout 300; then
-          python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$state" "$name"
-          echo "BUDGET_RESULT=failed" >> "$GITHUB_ENV"
-          echo "::warning title=Bundle size budget::red; the run fails after the feed is published"
-        fi
-        continue
-      fi
       if ! python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$state" "$name" --timeout "${DELTAS_JOIN_SECONDS:-900}"; then
         python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$state" "$name"
         echo "::warning title=nightly-next $name::the background $name did not finish; the step that did it before does it"
       fi
     done
-    # The size budget was the last reader of the final DMG's one mount (final-dmg-verify-start); the keyed appcast
-    # step attaches the DMG itself, so the mount goes before it.
+    # The keyed appcast step attaches the final DMG itself, so the one mount (final-dmg-verify-start) goes before it.
+    # The size budget, still running, reads its own clone at its own mountpoint.
     bash "$(dirname "$0")/final-dmg-mount.sh" detach
+    ;;
+  size-budget-join)
+    # After the feed ("Bundle size budget"): the size budget started beside the smoke. A red or late one fails this
+    # step, never the feed. An older workflow's deltas join may have read it already (BUDGET_RESULT).
+    state="$RUNNER_TEMP/nightly-helper-builds"
+    if [ -f "$state/size-budget.pid" ]; then
+      if ! python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$state" size-budget \
+          --timeout "${SIZE_BUDGET_JOIN_SECONDS:-240}"; then
+        python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$state" size-budget
+        echo "::error::the bundle size budget failed or did not finish (its log is above)"
+        exit 1
+      fi
+    elif [ "${BUDGET_RESULT:-}" = failed ]; then
+      echo "::error::the bundle size budget failed (its log is in the delta wait step)"
+      exit 1
+    fi
     ;;
   final-dmg)
     mkdir -p final-dmg
@@ -130,7 +143,7 @@ case "${1:-}" in
     while IFS= read -r line; do
       export "${line?}"
       printf '%s\n' "$line" >> "${GITHUB_ENV:-/dev/null}"
-    done <<< "$lines"
+    done < <(printf '%s\n' "$lines")
     python3 "$(dirname "$0")/../background_build.py" start --state "$RUNNER_TEMP/nightly-helper-builds" verify-final-dmg \
       -- bash "$(dirname "$0")/verify-final-dmg.sh"
     ;;
@@ -175,6 +188,37 @@ case "${1:-}" in
         hdiutil detach "$mounted" -quiet </dev/null || hdiutil detach "$mounted" -force -quiet </dev/null || true
       done
       find "$tmp" -mindepth 1 -maxdepth 1 ! -name '_*' -exec rm -rf {} +
+    fi
+    # The products stay on the builder for a grace period; only credentials go at once (RUNNER_TEMP, wiped above,
+    # holds the keychain and the key files). Leo, 2026-12-11: "throwing away asap is not good. it needs grace
+    # periods/etc. i mean, if it built successfully, we often ought to just keep that." The signed app, the final
+    # DMG, nightly-out and the tested digests move (same volume: no copy) to CMUX_NIGHTLY_KEEP_DIR/RUN-ATTEMPT-JOB;
+    # the newest CMUX_NIGHTLY_KEEP_RUNS (3) and any younger than 24 h stay; nothing is kept when the volume has under
+    # CMUX_NIGHTLY_KEEP_MIN_FREE_GB (30) free. CMUX_NIGHTLY_KEEP=off: wiped as before.
+    keep_root="${CMUX_NIGHTLY_KEEP_DIR:-${HOME:-/nonexistent}/.cmux-nightly-kept}"
+    if [ "${CMUX_NIGHTLY_KEEP:-on}" != off ] && [ -n "${GITHUB_RUN_ID:-}" ] &&
+       { [ -d signed ] || [ -d final-dmg ] || [ -d nightly-out ]; }; then
+      keep="$keep_root/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT:-1}-${GITHUB_JOB:-job}"
+      free_kb="$(df -Pk . 2>/dev/null | awk 'NR == 2 {print $4}')"
+      [[ "$free_kb" =~ ^[0-9]+$ ]] || free_kb=0
+      if [ "$(( free_kb / 1048576 ))" -ge "${CMUX_NIGHTLY_KEEP_MIN_FREE_GB:-30}" ] && mkdir -p "$keep"; then
+        for d in signed final-dmg nightly-out tested; do
+          if [ -e "$d" ]; then mv "$d" "$keep/" || true; fi
+        done
+        printf 'run=%s attempt=%s job=%s build_sha=%s build=%s kept=%s\n' "$GITHUB_RUN_ID" "${GITHUB_RUN_ATTEMPT:-1}" \
+          "${GITHUB_JOB:-}" "${BUILD_SHA:-}" "${NIGHTLY_BUILD:-}" "$(date -u +%FT%TZ)" > "$keep/kept.txt"
+        echo "kept this job's products in $keep"
+      else
+        echo "not keeping this job's products: $(( free_kb / 1048576 )) GB free, under CMUX_NIGHTLY_KEEP_MIN_FREE_GB ${CMUX_NIGHTLY_KEEP_MIN_FREE_GB:-30}"
+      fi
+      n=0
+      while IFS= read -r old; do
+        n=$((n + 1))
+        [ "$n" -gt "${CMUX_NIGHTLY_KEEP_RUNS:-3}" ] || continue
+        [ -n "$(find "$old" -maxdepth 0 -mmin +1440 2>/dev/null)" ] || continue
+        chmod -R u+w "$old" 2>/dev/null || true
+        rm -rf "$old"
+      done < <(ls -1dt "$keep_root"/*/ 2>/dev/null)
     fi
     rm -rf signed signed-app-handoff final-dmg nightly-out nightly-deltas tested cef-runtime language-packs
     rm -f "${CHANNEL_DMG_PREFIX:-cmux-nightly-next-macos}"-*.delta

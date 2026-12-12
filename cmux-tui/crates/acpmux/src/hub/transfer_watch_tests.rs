@@ -8,7 +8,9 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::sync::mpsc;
 
-const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+fn fake() -> &'static str {
+    crate::manifest_path("/tests/fake_agent.py")
+}
 
 async fn until(out: &mut mpsc::Receiver<String>, pred: impl Fn(&Value) -> bool) -> Value {
     loop {
@@ -24,7 +26,7 @@ async fn until(out: &mut mpsc::Receiver<String>, pred: impl Fn(&Value) -> bool) 
 #[tokio::test]
 async fn a_move_whose_target_is_known_deleted_is_given_back_with_no_offer() {
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", FAKE]}},
+        "harnesses": {"fake": {"argv": ["python3", fake()]}},
         "defaultHarness": "fake",
         "permissionPolicy": "approve-all"
     }))

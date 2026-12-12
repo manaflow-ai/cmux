@@ -37,7 +37,9 @@ impl Hasher for Fx {
     fn write(&mut self, bytes: &[u8]) {
         for chunk in bytes.chunks(8) {
             let mut word = [0u8; 8];
-            word[..chunk.len()].copy_from_slice(chunk);
+            for (byte, &value) in word.iter_mut().zip(chunk) {
+                *byte = value;
+            }
             self.write_u64(u64::from_le_bytes(word));
         }
     }
@@ -143,6 +145,17 @@ fn blocks_start(c: u16) -> bool {
 }
 fn is_space(c: u16) -> bool {
     matches!(ascii(c), Some(b' ' | b'\t' | b'\n' | b'\r'))
+}
+
+/// The unit at `at`, or NUL past the end: NUL is no name, word or `#`, so a scanner reads it as a
+/// break, and no index can panic.
+fn unit(text: &[u16], at: usize) -> u16 {
+    text.get(at).copied().unwrap_or(0)
+}
+
+/// `text[start..end]`, or empty when that is out of range.
+fn span(text: &[u16], start: usize, end: usize) -> &[u16] {
+    text.get(start..end).unwrap_or(&[])
 }
 
 fn to_string(units: &[u16]) -> String {
@@ -257,8 +270,7 @@ impl Store {
         let id = RepoId::try_from(self.repos.len()).ok()?;
         self.repos.push(repo.to_owned());
         self.by_lower.insert(lower, id);
-        let (names, derived) = (&mut self.names, &mut self.derived);
-        Self::index(&self.repos[id as usize], id, names, derived);
+        Self::index(repo, id, &mut self.names, &mut self.derived);
         self.dirty = true;
         Some(id)
     }
@@ -268,7 +280,9 @@ impl Store {
         let id = self.add_repo(repo)?;
         if self.home.insert(id) {
             let (names, derived) = (&mut self.home_names, &mut self.home_derived);
-            Self::index(&self.repos[id as usize], id, names, derived);
+            if let Some(repo) = self.repos.get(id as usize) {
+                Self::index(repo, id, names, derived);
+            }
         }
         Some(id)
     }
@@ -280,12 +294,12 @@ impl Store {
         derived: &mut HashMap<String, Alias>,
     ) {
         let lower = repo.to_ascii_lowercase();
-        let name = &lower[lower.find('/').map_or(0, |at| at + 1)..];
+        let name = lower.split_once('/').map_or(lower.as_str(), |(_, name)| name);
         let add = |map: &mut HashMap<String, Alias>, key: &str| {
             map.entry(key.to_owned()).and_modify(|alias| *alias = None).or_insert(Some(id));
         };
-        if let Some(dash) = name.rfind('-').filter(|&at| at + 1 < name.len()) {
-            add(derived, &name[dash + 1..]);
+        if let Some((_, last)) = name.rsplit_once('-').filter(|(_, last)| !last.is_empty()) {
+            add(derived, last);
         }
         add(names, name);
     }
@@ -417,7 +431,9 @@ impl Store {
         self.observe_addresses(text, &mut named);
         self.observe_repo_flags(text, &mut named);
         let mut hash = 0;
-        while let Some(at) = text[hash..].iter().position(|&c| c == HASH).map(|at| at + hash) {
+        while let Some(at) =
+            span(text, hash, text.len()).iter().position(|&c| c == HASH).map(|at| at + hash)
+        {
             hash = at + 1;
             let Some((number, end)) = number_at(text, at) else { continue };
             if let Some(Found::Named { start, repo }) = self.prefix(text, at) {
@@ -442,11 +458,11 @@ impl Store {
         let mut at = 0;
         while at + HOST.len() <= text.len() {
             // Most units are no `g`: one comparison each.
-            if text[at] | 0x20 != u16::from(b'g') {
+            if unit(text, at) | 0x20 != u16::from(b'g') {
                 at += 1;
                 continue;
             }
-            if !text[at..at + HOST.len()]
+            if !span(text, at, at + HOST.len())
                 .iter()
                 .zip(HOST)
                 .all(|(&c, &b)| ascii(c).map(|a| a.to_ascii_lowercase()) == Some(b))
@@ -454,16 +470,16 @@ impl Store {
                 at += 1;
                 continue;
             }
-            if at > 0 && (is_word(text[at - 1]) || text[at - 1] == u16::from(b'-')) {
+            if at > 0 && (is_word(unit(text, at - 1)) || unit(text, at - 1) == u16::from(b'-')) {
                 at += HOST.len();
                 continue;
             }
             let start = at + HOST.len();
             let mut end = start;
-            while end < text.len() && is_name_or_slash(text[end]) {
+            while end < text.len() && is_name_or_slash(unit(text, end)) {
                 end += 1;
             }
-            let path = to_string(&text[start..end]);
+            let path = to_string(span(text, start, end));
             let path = path.trim_end_matches('.');
             let mut parts = path.split('/');
             let (owner, repo) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
@@ -484,7 +500,7 @@ impl Store {
         let dash = u16::from(b'-');
         if !text
             .windows(2)
-            .any(|pair| pair[0] == dash && (pair[1] == u16::from(b'R') || pair[1] == dash))
+            .any(|pair| matches!(pair, &[first, second] if first == dash && (second == u16::from(b'R') || second == dash)))
         {
             return;
         }
@@ -511,7 +527,7 @@ impl Store {
         let mut out = Vec::new();
         let mut hash = 0;
         while hash < text.len() {
-            if text[hash] != HASH {
+            if unit(text, hash) != HASH {
                 hash += 1;
                 continue;
             }
@@ -531,22 +547,22 @@ impl Store {
     fn prefix(&mut self, text: &[u16], hash: usize) -> Option<Found> {
         let walk_back = |from: usize| {
             let mut start = from;
-            while start > 0 && is_name_or_slash(text[start - 1]) {
+            while start > 0 && is_name_or_slash(unit(text, start - 1)) {
                 start -= 1;
             }
             start
         };
-        let bounded = |start: usize| start == 0 || !blocks_start(text[start - 1]);
-        let bare =
-            (hash == 0 || !blocks_start(text[hash - 1])).then_some(Found::Bare { start: hash });
+        let bounded = |start: usize| start == 0 || !blocks_start(unit(text, start - 1));
+        let bare = (hash == 0 || !blocks_start(unit(text, hash - 1)))
+            .then_some(Found::Bare { start: hash });
         // Glued: `owner/repo#N`, `name#N`.
-        if hash > 0 && is_name_or_slash(text[hash - 1]) {
+        if hash > 0 && is_name_or_slash(unit(text, hash - 1)) {
             let start = walk_back(hash);
-            if !bounded(start) || !is_alnum(text[start]) {
+            if !bounded(start) || !is_alnum(unit(text, start)) {
                 return None;
             }
             let mut buf = [0; 160];
-            let token = ascii_token(&text[start..hash], &mut buf)?;
+            let token = ascii_token(span(text, start, hash), &mut buf)?;
             let repo = if token.contains('/') {
                 self.add_repo(token)?
             } else if token.bytes().next().is_some_and(|b| b.is_ascii_alphabetic()) {
@@ -559,16 +575,16 @@ impl Store {
         // Spaced: `owner/repo #N`, `name #N`; a name never ends in a dot ("e.g. #12").
         let space = u16::from(b' ');
         if hash >= 2
-            && text[hash - 1] == space
-            && is_name_or_slash(text[hash - 2])
-            && text[hash - 2] != u16::from(b'.')
+            && unit(text, hash - 1) == space
+            && is_name_or_slash(unit(text, hash - 2))
+            && unit(text, hash - 2) != u16::from(b'.')
         {
             let start = walk_back(hash - 1);
-            if !bounded(start) || !is_alnum(text[start]) {
+            if !bounded(start) || !is_alnum(unit(text, start)) {
                 return bare;
             }
             let mut buf = [0; 160];
-            let token = ascii_token(&text[start..hash - 1], &mut buf)?;
+            let token = ascii_token(span(text, start, hash - 1), &mut buf)?;
             return match token.matches('/').count() {
                 0 => match token
                     .bytes()
@@ -613,7 +629,7 @@ impl Store {
                 Found::Bare { start } => (
                     start,
                     before
-                        .filter(|&(_, at)| !breaks_sentence(&text[at..start]))
+                        .filter(|&(_, at)| !breaks_sentence(span(text, at, start)))
                         .map(|(repo, _)| repo),
                     true,
                 ),

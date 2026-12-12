@@ -79,16 +79,126 @@ struct CloudBrowserEgressServiceTests {
         #expect(service.egressSwitch(ofTab: "other", url: github) == nil)
     }
 
-    @Test func onlyThisMacsLocalhostGetsAStoreOfItsOwn() async {
+    @Test func localEgressUsesLocalProfileStoreAndIsolatesCloudEgress() async throws {
         let service = Self.service(ChatMachineSignInBindingTests.defaults())
+        defer { service.proxy.stop() }
         let machine = RemoteLocalhostService.proxyMachinePrefix + "m_4"
         service.setProxyMachine(machine, name: "Cloud", port: 41_003, username: "v2-gh", password: Self.secret, everyHost: true)
-        let cloudKey = service.cloudStoreKey(machine: machine, egress: .automatic)
-        #expect(service.cloudStoreKey(machine: machine, egress: .cloud) == cloudKey)
+        let tab = TabModel(TabSnapshot(surface: SurfaceID(rawValue: 40), kind: .browser))
+        Self.bind(service, tab: tab.id, machine: machine)
+        let profile = BrowserProfileID(rawValue: UUID())
+        let base = BrowserTabConfiguration(profile: profile)
+        let github = try #require(URL(string: "https://github.com/manaflow-ai/cmux"))
+        let localhost = try #require(URL(string: "http://localhost:3000/"))
+        let subLocalhost = try #require(URL(string: "http://app.localhost:5173/"))
+        let ipv4Loopback = try #require(URL(string: "http://127.0.0.1:8080/"))
+        let ipv6Loopback = try #require(URL(string: "http://[::1]:3000/"))
+        let desktop = try #require(URL(string: "https://m4.cloud-desktop.localhost/"))
+        let cloudKey = service.cloudStoreKey(machine: machine)
         #expect(cloudKey == RemoteLocalhostService.machineKey(registryID: machine))
-        #expect(service.cloudStoreKey(machine: machine, egress: .local) != cloudKey)
-        // Between automatic and every site from the machine, localhost stays the machine's: same store, a reload.
-        #expect(await service.setCloudBrowserEgress(.cloud, machine: machine) == .reload)
+
+        // Automatic (default): public/blank pages use the user's local cmux profile store (local cookies, no proxy);
+        // loopback pages stay isolated in the Cloud machine's derived store behind RemoteLocalhostProxy.
+        #expect(service.storePlan(for: tab, url: github) == .profile(.noLoopback))
+        #expect(service.storePlan(for: tab, url: nil) == .profile(.noLoopback))
+        let autoPublic = try #require(await service.configuration(for: tab, url: github, base: base))
+        #expect(autoPublic.profile == profile)
+        #expect(autoPublic.machineStore == nil)
+        #expect(autoPublic.navigationGuard == .noLoopback)
+        #expect(service.proxy.machinePorts[cloudKey] == nil)
+
+        for loopback in [localhost, subLocalhost, ipv4Loopback, ipv6Loopback] {
+            #expect(service.storePlan(for: tab, url: loopback) == .derived)
+            let config = try #require(await service.configuration(for: tab, url: loopback, base: base))
+            #expect(config.profile == profile)
+            #expect(config.machineStore?.machineKey == cloudKey)
+            #expect(config.navigationGuard == .loopbackOnly)
+        }
+        let autoPort = try #require(service.proxy.machinePorts[cloudKey])
+        #expect(service.proxy.route(forListenerPort: autoPort)?.reachesPrivateNetworks == false)
+        #expect(service.proxy.route(forListenerPort: autoPort)?.tunnelsEveryHost == false)
+
+        // Cloud: every host (public, loopback, blank) stays in the isolated derived store — never local cookies.
+        #expect(await service.setCloudBrowserEgress(.cloud, machine: machine) == .recreate)
+        for url in [github, localhost, nil] as [URL?] {
+            #expect(service.storePlan(for: tab, url: url) == .derived)
+            let config = try #require(await service.configuration(for: tab, url: url, base: base))
+            #expect(config.machineStore?.machineKey == cloudKey)
+            #expect(config.navigationGuard == .none)
+        }
+        let cloudPort = try #require(service.proxy.machinePorts[cloudKey])
+        #expect(service.proxy.route(forListenerPort: cloudPort)?.tunnelsEveryHost == true)
+        #expect(service.proxy.route(forListenerPort: cloudPort)?.allowsDirectDestinations == false)
+
+        // Local: every host (public and this Mac's loopback) uses the user's local profile store, separate from
+        // the Cloud derived store, and closes the Cloud derived listener; Open Desktop URLs still fail closed.
+        #expect(await service.setCloudBrowserEgress(.local, machine: machine) == .recreate)
+        #expect(service.proxy.machinePorts[cloudKey] == nil)
+        for url in [github, localhost, nil] as [URL?] {
+            #expect(service.storePlan(for: tab, url: url) == .profile(.exceptCloudDesktop))
+            let config = try #require(await service.configuration(for: tab, url: url, base: base))
+            #expect(config.profile == profile)
+            #expect(config.machineStore == nil)
+            #expect(config.navigationGuard == .exceptCloudDesktop)
+        }
+        #expect(service.storePlan(for: tab, url: desktop) == .blank)
+        #expect(await service.configuration(for: tab, url: desktop, base: base) == nil)
+        #expect(service.proxy.machinePorts[cloudKey] == nil)
+    }
+
+    @Test func boundConfigurationMatchesStoreIsolationForEveryEgressMode() async throws {
+        let service = Self.service(ChatMachineSignInBindingTests.defaults())
+        defer { service.proxy.stop() }
+        let machine = RemoteLocalhostService.proxyMachinePrefix + "m_bound"
+        service.setProxyMachine(machine, name: "Cloud", port: 41_010, username: "v2-st", password: Self.secret, everyHost: true)
+        let incognito = BrowserProfileID(rawValue: UUID())
+        let base = BrowserTabConfiguration(profile: incognito)
+        let github = try #require(URL(string: "https://github.com/manaflow-ai/cmux"))
+        let localhost = try #require(URL(string: "http://localhost:5173/"))
+        let desktop = try #require(URL(string: "https://m1.cloud-desktop.localhost/"))
+        let cloudKey = service.cloudStoreKey(machine: machine)
+
+        // Automatic: public URL uses the caller's profile store (preserving incognito); loopback uses derived store.
+        let autoPublic = try #require(await service.boundConfiguration(forProxyMachine: machine, url: github, base: base))
+        #expect(autoPublic.profile == incognito)
+        #expect(autoPublic.initialURL == github)
+        #expect(autoPublic.machineStore == nil)
+        #expect(autoPublic.navigationGuard == .noLoopback)
+
+        let autoLoopback = try #require(await service.boundConfiguration(forProxyMachine: machine, url: localhost, base: base))
+        #expect(autoLoopback.profile == incognito)
+        #expect(autoLoopback.machineStore?.machineKey == cloudKey)
+        #expect(autoLoopback.navigationGuard == .loopbackOnly)
+
+        // Cloud: public URL also stays in the isolated derived store.
+        await service.setCloudBrowserEgress(.cloud, machine: machine)
+        let cloudPublic = try #require(await service.boundConfiguration(forProxyMachine: machine, url: github, base: base))
+        #expect(cloudPublic.machineStore?.machineKey == cloudKey)
+        #expect(cloudPublic.navigationGuard == .none)
+
+        // Local: public and loopback both use the caller's profile store; Open Desktop fails closed.
+        await service.setCloudBrowserEgress(.local, machine: machine)
+        let localLoopback = try #require(await service.boundConfiguration(forProxyMachine: machine, url: localhost, base: base))
+        #expect(localLoopback.profile == incognito)
+        #expect(localLoopback.machineStore == nil)
+        #expect(localLoopback.navigationGuard == .exceptCloudDesktop)
+        #expect(await service.boundConfiguration(forProxyMachine: machine, url: desktop, base: base) == nil)
+    }
+
+    @Test func signInCallbackRestrictionStillFailsClosedOnCloudBrowserTab() async throws {
+        let service = Self.service(ChatMachineSignInBindingTests.defaults())
+        defer { service.proxy.stop() }
+        let machine = RemoteLocalhostService.proxyMachinePrefix + "m_cb"
+        service.setProxyMachine(machine, name: "Cloud", port: 41_011, username: "v2-uv", password: Self.secret, everyHost: true)
+        let tab = TabModel(TabSnapshot(surface: SurfaceID(rawValue: 41), kind: .browser))
+        let page = NSObject()
+        service.expectCallbackPage(page, machine: machine, port: 8100, owner: "approval", current: { true })
+        service.adoptPage(page, key: tab.id)
+        let wrongLoopback = try #require(URL(string: "http://localhost:9999/steal"))
+        let allowedCallback = try #require(URL(string: "http://localhost:8100/callback?code=ok"))
+        #expect(service.storePlan(for: tab, url: wrongLoopback) == .blank)
+        #expect(await service.configuration(for: tab, url: wrongLoopback, base: BrowserTabConfiguration()) == nil)
+        #expect(service.storePlan(for: tab, url: allowedCallback) == .derived)
     }
 
     @Test func switchingEgressRecreatesBlankAndLoadedTabsWhenLocalhostChangesSides() async {
@@ -118,12 +228,13 @@ struct CloudBrowserEgressServiceTests {
         await service.chooseEgress(.cloud, fromTab: "tab-blank", browser: { entries[$0] }, recreate: { recreated.append(($0, $1)) })?.value
         #expect(recreated.map(\.0) == ["tab-blank", "tab-loaded"])
 
-        // Cloud -> automatic: same store, so only the loaded tab reloads and nothing recreates.
+        // Cloud -> automatic: public pages move back to the local profile store and loopback guards tighten to .loopbackOnly,
+        // so both blank and loaded tabs recreate cleanly.
         recreated.removeAll()
         await service.chooseEgress(.automatic, fromTab: "tab-loaded", browser: { entries[$0] }, recreate: { recreated.append(($0, $1)) })?.value
-        #expect(recreated.isEmpty)
+        #expect(recreated.map(\.0) == ["tab-blank", "tab-loaded"])
         #expect(blankTab.commands.isEmpty)
-        #expect(loadedTab.commands == [.load(loadedURL), .reload])
+        #expect(loadedTab.commands == [.load(loadedURL)])
     }
 
     @Test func switchingStoresClosesOldStoreListener() async throws {
@@ -131,16 +242,17 @@ struct CloudBrowserEgressServiceTests {
         defer { service.proxy.stop() }
         let machine = RemoteLocalhostService.proxyMachinePrefix + "m_close"
         service.setProxyMachine(machine, name: "Cloud", port: 41_005, username: "v2-kl", password: Self.secret, everyHost: true)
-        await service.setCloudBrowserEgress(.local, machine: machine)
-        let localKey = service.cloudStoreKey(machine: machine, egress: .local)
-        let config = try #require(await service.boundConfiguration(forProxyMachine: machine, url: URL(string: "http://localhost:3000/"), base: BrowserTabConfiguration()))
-        let localPort = try #require(config.machineStore?.proxyPort)
-        #expect(service.proxy.machinePorts[localKey] == localPort)
+        await service.setCloudBrowserEgress(.cloud, machine: machine)
+        let cloudKey = service.cloudStoreKey(machine: machine)
+        let config = try #require(await service.boundConfiguration(forProxyMachine: machine, url: URL(string: "https://github.com/"), base: BrowserTabConfiguration()))
+        let cloudPort = try #require(config.machineStore?.proxyPort)
+        #expect(service.proxy.machinePorts[cloudKey] == cloudPort)
 
-        // Switching back to cloud closes the old `#this-mac` listener so lingering workers cannot reuse it.
-        #expect(await service.setCloudBrowserEgress(.cloud, machine: machine) == .recreate)
-        #expect(service.proxy.machinePorts[localKey] == nil)
-        #expect(service.proxy.route(forListenerPort: localPort) == nil)
+        // Switching to `.local` moves every site to the local profile store and closes the Cloud listener so
+        // lingering Service Workers or unrecreated tabs cannot keep using the Cloud tunnel.
+        #expect(await service.setCloudBrowserEgress(.local, machine: machine) == .recreate)
+        #expect(service.proxy.machinePorts[cloudKey] == nil)
+        #expect(service.proxy.route(forListenerPort: cloudPort) == nil)
     }
 
     @Test func restoredCloudBrowserTabFailsClosedBeforeProxyMachineRegisters() async throws {
@@ -419,7 +531,7 @@ struct CloudBrowserEgressServiceTests {
         #expect(superseded.isClosed, "superseded reroute page is closed without replacing the mounted entry")
         #expect(cache.browsers[key]?.tab === first)
         #expect(pendingMakes.count == 1)
-        #expect(storeKeys == [service.cloudStoreKey(machine: machine, egress: .local), service.cloudStoreKey(machine: machine, egress: .cloud)])
+        #expect(storeKeys == [nil, service.cloudStoreKey(machine: machine)])
 
         let finalPage = engine.makeMockTab(BrowserTabConfiguration(initialURL: pageURL))
         pendingMakes.removeFirst().resume(returning: finalPage)
@@ -436,5 +548,74 @@ struct CloudBrowserEgressServiceTests {
         pendingMakes.removeFirst().resume(returning: agentPage)
         for _ in 0..<40 where cache.browsers[key]?.tab !== agentPage { await Task.yield() }
         #expect(cache.browsers[key]?.tab === agentPage)
+    }
+
+    @Test func automaticCrossStoreRerouteAndEgressToggleIsolateLocalProfileFromCloudStore() async throws {
+        _ = NSApplication.shared
+        let service = Self.service(ChatMachineSignInBindingTests.defaults())
+        defer { service.proxy.stop() }
+        let machine = RemoteLocalhostService.proxyMachinePrefix + "m_reroute"
+        service.setProxyMachine(machine, name: "Cloud", port: 41_012, username: "v2-wx", password: Self.secret, everyHost: true)
+        let cloudKey = service.cloudStoreKey(machine: machine)
+
+        let localhost = try #require(URL(string: "http://localhost:3000/"))
+        let github = try #require(URL(string: "https://github.com/manaflow-ai/cmux"))
+        let callback = try #require(URL(string: "http://localhost:3000/callback?code=123"))
+        let tab = TabModel(TabSnapshot(surface: SurfaceID(rawValue: 103), kind: .browser))
+        let key = tab.id
+        Self.bind(service, tab: key, machine: machine)
+
+        let cache = TabContentCache(
+            daemon: DaemonService(),
+            cef: CEFEngine(layout: nil, stores: .inMemory(), signInCallbacks: CEFSignInCallbacks()),
+            fileInput: NoFileInput(),
+            localhost: service
+        )
+        defer { cache.release(key) }
+        cache.findTab = { $0 == key ? tab : nil }
+        cache.configureBrowser = { [weak service] model, url, base in await service?.configuration(for: model, url: url, base: base) }
+
+        var configs: [BrowserTabConfiguration] = []
+        let engine = MockBrowserEngine(kind: .cef)
+        cache.makeCEFTab = { config in
+            configs.append(config)
+            return engine.makeMockTab(config)
+        }
+
+        let initial = engine.makeMockTab(BrowserTabConfiguration(initialURL: localhost))
+        cache.install(initial, for: key)
+
+        // 1. Automatic: localhost -> github.com reroutes into user's local profile store (local cookies, .noLoopback).
+        cache.reroute(key, to: github)
+        for _ in 0..<40 where configs.count < 1 { await Task.yield() }
+        #expect(configs.count == 1)
+        #expect(configs[0].initialURL == github)
+        #expect(configs[0].machineStore == nil)
+        #expect(configs[0].navigationGuard == .noLoopback)
+
+        // 2. Automatic: github.com -> localhost callback reroutes back into Cloud derived store (.loopbackOnly).
+        cache.reroute(key, to: callback)
+        for _ in 0..<40 where configs.count < 2 { await Task.yield() }
+        #expect(configs.count == 2)
+        #expect(configs[1].initialURL == callback)
+        #expect(configs[1].machineStore?.machineKey == cloudKey)
+        #expect(configs[1].navigationGuard == .loopbackOnly)
+
+        // 3. Egress switch -> .cloud on github.com moves the page into the isolated Cloud derived store (.none).
+        cache.reroute(key, to: github)
+        for _ in 0..<40 where configs.count < 3 { await Task.yield() }
+        await service.chooseEgress(.cloud, fromTab: key, browser: { cache.existingBrowser($0) }, recreate: { cache.reroute($0, to: $1) })?.value
+        for _ in 0..<40 where configs.count < 4 { await Task.yield() }
+        #expect(configs[3].initialURL == github)
+        #expect(configs[3].machineStore?.machineKey == cloudKey)
+        #expect(configs[3].navigationGuard == .none)
+
+        // 4. Egress switch -> .local closes Cloud listener and moves back to user's local profile (.exceptCloudDesktop).
+        await service.chooseEgress(.local, fromTab: key, browser: { cache.existingBrowser($0) }, recreate: { cache.reroute($0, to: $1) })?.value
+        for _ in 0..<40 where configs.count < 5 { await Task.yield() }
+        #expect(configs[4].initialURL == github)
+        #expect(configs[4].machineStore == nil)
+        #expect(configs[4].navigationGuard == .exceptCloudDesktop)
+        #expect(service.proxy.machinePorts[cloudKey] == nil)
     }
 }

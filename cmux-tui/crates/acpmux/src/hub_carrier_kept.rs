@@ -288,6 +288,9 @@ impl HubCarrier {
             self.timings.keepalive,
             self.timings.kept_idle,
         );
+        if stages.fell_back {
+            mux.fell_back(kept_fallback::REHOME_FIRST);
+        }
         Ok((mux, said, stages))
     }
 
@@ -334,7 +337,14 @@ impl HubCarrier {
                 self.reopen(&daemon, lane, &slot).await
             }))
             .await;
-        opened.into_iter().filter(|opened| *opened).count()
+        // A live circuit on a fallback relay, due a try at moving back: one pass, beside the
+        // reopens (`hub_carrier_kept_fallback.rs`).
+        let moved =
+            futures::future::join_all(self.kept.to_rehome().into_iter().map(
+                |(daemon, lane, slot)| async move { self.rehome(&daemon, lane, &slot).await },
+            ))
+            .await;
+        opened.into_iter().chain(moved).filter(|opened| *opened).count()
     }
 
     pub(super) async fn reopen(

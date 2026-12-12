@@ -57,7 +57,7 @@ cli=""
 : >"$out/daemon.txt"
 if [[ -n "$cli" ]]; then
   t0=$(python3 -c 'import time; print(time.time())')
-  ls_json=$(perl -e 'alarm 15; exec @ARGV' "$cli" agent ls --json 2>"$out/ls.err")
+  ls_json=$(perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 15 "$cli" agent ls --json 2>"$out/ls.err")
   ls_rc=$?
   t1=$(python3 -c 'import time; print(time.time())')
   echo "ls rc=$ls_rc ms=$(python3 -c "print(int(($t1-$t0)*1000))") err=$(head -c 200 "$out/ls.err" | tr '\n' ' ')" >>"$out/daemon.txt"
@@ -74,7 +74,7 @@ for r in rows:
 ' | head -"$sessions_max" >"$out/sessions.txt"
   while read -r sid; do
     t0=$(python3 -c 'import time; print(time.time())')
-    perl -e 'alarm 10; exec @ARGV' "$cli" agent history "$sid" -n 1 >/dev/null 2>&1
+    perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 10 "$cli" agent history "$sid" -n 1 >/dev/null 2>&1
     rc=$?
     t1=$(python3 -c 'import time; print(time.time())')
     echo "history session=$sid rc=$rc ms=$(python3 -c "print(int(($t1-$t0)*1000))")" >>"$out/daemon.txt"

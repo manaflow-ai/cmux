@@ -24,7 +24,7 @@ jobs:
     with:
       name: cmux-next-web-bundles
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   bundles:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
@@ -86,7 +86,8 @@ jobs:
           set -euo pipefail
           # Fails on a stale committed strings table or inspector page; never rewrites one.
           ./scripts/cmux-next/build-web-bundles.sh --force
-          dirty="$(git status --porcelain --untracked-files=no)"
+          # The laid ci-stable scripts/ci (RFD 0284) is not the build's doing (tests/test_ci_overlay_not_committed.py).
+          dirty="$(git status --porcelain --untracked-files=no -- . ':(exclude)scripts/ci')"
           [ -z "$dirty" ] || { echo "::error::the web bundle build modified tracked files"; echo "$dirty"; exit 1; }
           out="$RUNNER_TEMP/web-bundles"
           ./scripts/cmux-next/build-web-bundles.sh --out-root "$out"
@@ -168,7 +169,7 @@ jobs:
 
       - name: Install headless engines
         working-directory: webviews
-        run: ./node_modules/.bin/playwright install --with-deps webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
+        run: bash "$(git rev-parse --show-toplevel)/scripts/ci/playwright-install.sh" webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
 
       # One bun process per file, as ci-web.yml does: a single `bun test` was SIGKILLed
       # (exit 137) or cascaded from one slow file into hundreds of failures.
@@ -236,7 +237,7 @@ jobs:
 
       - name: Install headless engines
         working-directory: webviews
-        run: ./node_modules/.bin/playwright install --with-deps webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
+        run: bash "$(git rev-parse --show-toplevel)/scripts/ci/playwright-install.sh" webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
 
       - name: Measure
         working-directory: webviews

@@ -2,13 +2,14 @@ import AppKit
 @testable import CmuxNextDesign
 import CmuxNextDesignTokens
 import CmuxNextTestSupport
+import CmuxNextDesignTestSupport
 import Testing
 
 /// `appearance.tabShape` (Leo, 2026-11-18: "the blockiness of tabs both horizontal the the vertical ones in the sidebar
 /// should be customized/customizable too. like the "gooey" is each tab looking like it's morphing into the visible pane.
 /// the two tone thing."): block draws today's chrome, rounded makes capsules; the gooey look is `appearance.cornerFlush`
 /// flush-goo, which on a block shape flares the selected tab and sidebar row into the card on two tones.
-@MainActor @Suite(.serialized, .closesItsWindows) struct TabShapeTests {
+@MainActor @Suite(.designSettingsHeld, .serialized, .closesItsWindows) struct TabShapeTests {
     @Test func blockIsTheDefaultAndDrawsTodaysChrome() {
         let design = DesignSettings.shared
         let before = (design.densityTokens, design.chromeStyle, design.cornerFlush, design.tabShape, design.titleAreaTone)

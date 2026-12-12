@@ -448,8 +448,27 @@ pub(super) fn end_entry(
     let _ = fs::remove_file(entry.dir.join("pid"));
     let _ = fs::remove_file(entry.dir.join("park.pid"));
     if !keep {
-        fs::remove_dir_all(&entry.dir)
-            .map_err(|error| format!("{}: {error}", entry.dir.display()))?;
+        // When the checkout's side-instance.sh is still present, let it clear per-bundle state
+        // (caches, preferences, ~/.acpmux/builds/<key>) before ensuring `entry.dir` is removed.
+        if let Some(script) = entry
+            .repo
+            .as_ref()
+            .map(|r| r.join("scripts/cmux-next/side-instance.sh"))
+            .filter(|p| p.is_file())
+            && let Some(root) = entry.dir.parent()
+        {
+            let _ = Process::new(&script)
+                .args(["remove", &entry.name])
+                .env(SIDE_ROOT_ENV, root)
+                .stdin(cmux_process::Stdio::null())
+                .stdout(cmux_process::Stdio::null())
+                .stderr(cmux_process::Stdio::null())
+                .status();
+        }
+        if entry.dir.exists() {
+            fs::remove_dir_all(&entry.dir)
+                .map_err(|error| format!("{}: {error}", entry.dir.display()))?;
+        }
     }
     Ok(stopped)
 }
@@ -484,8 +503,17 @@ pub(super) fn spawn_watchdog(name: &str) {
     cmd.args(["app", "try", WATCH_VERB, name, "--ttl", &ttl.to_string()])
         .stdin(cmux_process::Stdio::null())
         .stdout(cmux_process::Stdio::null())
-        .stderr(cmux_process::Stdio::null());
-    let _ = cmd.spawn();
+        .stderr(cmux_process::Stdio::null())
+        // Its own session: the `cmux app try` that started it, and the terminal or ssh session
+        // that ran that, end long before the try does; a SIGHUP must not take the watchdog along.
+        .new_session();
+    // Detached: a cmux_process Child that is dropped ends its process, so `let _ = cmd.spawn()`
+    // killed every watchdog at once and no side try was ever ended by its idle TTL or its lane
+    // ending (2026-12-10: a try whose checkout was gone ran 15 h on a display worker, its windows
+    // over every look's app).
+    if let Ok(mut child) = cmd.spawn() {
+        child.detach("the side try's watchdog outlives the `cmux app try` that starts it");
+    }
 }
 
 pub(super) fn run(global: &GlobalArgs, action: &Action) -> i32 {
@@ -640,6 +668,17 @@ fn run_watch(root: &Path, name: &str, ttl_secs: u64, procs: &dyn ProcessEnv) -> 
 }
 
 fn lookup_pr_state(number: u64) -> Option<String> {
+    // Prefer the shared `cmux-gh` cache when available to avoid burning direct GitHub quota.
+    if let Ok(out) = Process::new("cmux-gh")
+        .args(["status", "pr", &format!("manaflow-ai/cmux#{number}"), "--json"])
+        .output()
+        && out.status.success()
+        && let Ok(val) = serde_json::from_slice::<Value>(&out.stdout)
+        && let Some(state) = val.pointer("/data/state").and_then(Value::as_str)
+        && !state.is_empty()
+    {
+        return Some(state.to_ascii_uppercase());
+    }
     let out = Process::new("gh")
         .args(["pr", "view", &number.to_string(), "--json", "state", "--jq", ".state"])
         .output()

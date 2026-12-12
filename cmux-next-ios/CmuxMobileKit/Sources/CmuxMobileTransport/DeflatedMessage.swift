@@ -4,9 +4,10 @@ import Foundation
 
 /// A large message the Mac's mobile host sent compressed (CMUX-563): the phone asks for it when it
 /// opens the `acpmux` channel, or a `daemon` channel (the workspace list's), with
-/// `args.compression = "deflate"`, and a host that knows it sends each message (a daemon line) of
-/// 16 KiB or more as one envelope, smaller ones and every message of an older host as JSON text,
-/// as before (cmux-mobile-host `link_deflate.rs`):
+/// `args.compression = "deflate"`, and a host that knows it sends each long message (an acpmux
+/// message of 1 KiB or more, a daemon line of 16 KiB or more) as one envelope, smaller ones and
+/// every message of an older host as JSON text, as before (cmux-mobile-host `link_deflate.rs`).
+/// The reader takes an envelope of any size:
 ///
 /// ```text
 /// 0x00 | text length (u32 BE) | deflate length (u32 BE) | raw deflate (RFC 1951) of the JSON text

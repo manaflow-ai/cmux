@@ -242,6 +242,44 @@ class Provision(unittest.TestCase):
         self.assertEqual(open_sealed(bundle["secrets"]["CMUX_DOGFOOD_STACK_PASSWORD"], pk, sk), PASSWORD)
 
     @unittest.skipIf(SODIUM is None, "needs the system libsodium")
+    def test_the_accounts_probe_target_has_its_own_production_account_sealed_to_the_journey_environment(self):
+        # accounts-nightly-probe.yml (cmux-next-cloud-journey) reads CMUX_ACCOUNTS_PROBE_STACK_* and refused every run
+        # with "dedicated CMUX_ACCOUNTS_PROBE_* workflow secrets are required": nothing provisioned the pair. Its flow
+        # cmux-sign-in signs the account out, so it is never the journey's account, and it joins no team.
+        journey = provision.TARGETS["journey-production"]
+        fake = FakeStack([{"id": "user-1", "primary_email": journey.email, "password": "journey-password",
+                           "client_read_only_metadata": {"cmuxVmPlan": "pro"}}])
+        key, pk, sk = keypair()
+        target = provision.TARGETS["accounts-probe"]
+        self.assertEqual(target.project, provision.PRODUCTION_PROJECT_ID)  # the probe signs in to cloud-api.cmux.dev
+        self.assertIsNone(target.team_id)
+        self.assertEqual((target.key_id, target.key), (journey.key_id, journey.key))  # the same environment's key
+        self.assertNotIn(target.email, [t.email for n, t in provision.TARGETS.items() if n != "accounts-probe"])
+        prod = provision.Stack(provision.PRODUCTION_PROJECT_ID, "server-key", "client-key", transport=fake,
+                               expected_project=provision.PRODUCTION_PROJECT_ID)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "bundle.json"
+            action = provision.provision(prod, out, log=lambda _: None, lib=SODIUM, key_id="42", key=key,
+                                         make_password=lambda: PASSWORD, target=target)
+            bundle = json.loads(out.read_text())
+        self.assertEqual(action, "created")
+        self.assertEqual(fake.users["user-1"]["password"], "journey-password")  # the journey's account is untouched
+        self.assertFalse([r for r in fake.requests if r[1].startswith("/team-memberships")])
+        created = [r for r in fake.requests if r[0] == "POST" and r[1] == "/users"]
+        self.assertEqual(created[0][3]["primary_email"], "cmux-cloud-capture-accounts-probe@manaflow.dev")
+        self.assertEqual((bundle["repo"], bundle["environment"]), ("manaflow-ai/cmux", "cmux-next-cloud-journey"))
+        self.assertEqual(sorted(bundle["secrets"]),
+                         ["CMUX_ACCOUNTS_PROBE_STACK_EMAIL", "CMUX_ACCOUNTS_PROBE_STACK_PASSWORD"])
+        self.assertEqual(open_sealed(bundle["secrets"]["CMUX_ACCOUNTS_PROBE_STACK_PASSWORD"], pk, sk), PASSWORD)
+
+    def test_the_accounts_probe_reads_the_names_the_accounts_probe_target_seals(self):
+        target = provision.TARGETS["accounts-probe"]
+        probe = (ROOT / ".github" / "workflows" / "accounts-nightly-probe.yml").read_text()
+        self.assertIn(f"  name: {target.environment}\n", probe)
+        for name in (target.email_secret, target.password_secret):
+            self.assertIn(f"secrets.{name}", probe)
+
+    @unittest.skipIf(SODIUM is None, "needs the system libsodium")
     def test_the_production_team_target_has_its_own_account_sealed_beside_the_probes(self):
         # cmuxterm-hq's cloud-chat-replies-production-team row (cmuxterm-hq#8541): a second production account that
         # joins a shared team. The hourly probe's account must stay in no shared team, so it is never this one.

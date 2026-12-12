@@ -84,7 +84,7 @@ impl AppError {
         Self::new(Code::Timeout, "timeout", message)
     }
     pub fn no_session(key: &str) -> Self {
-        let program = crate::cli::entry::program();
+        let program = crate::program_name::program();
         Self::new(
             Code::NoSession,
             "no_session",
@@ -115,14 +115,14 @@ impl AppError {
             let mut tail = if let Some(chat) = chat {
                 chat.to_owned()
             } else if candidates.is_empty() {
-                format!("run `{} ls` for its sessions", crate::cli::entry::program())
+                format!("run `{} ls` for its sessions", crate::program_name::program())
             } else {
                 format!("did you mean: {}", candidates.join(", "))
             };
             // A daemon that says a chat may register the name (`registerHint`): the same line,
             // with this CLI's own spelling.
             if chat.is_none() && field("registerHint").is_some() {
-                let program = crate::cli::entry::program();
+                let program = crate::program_name::program();
                 let hint = crate::hub::no_session::register_hint(program, host, name);
                 tail.push_str(&format!("; {hint}"));
             }
@@ -151,9 +151,9 @@ impl AppError {
             format!(
                 "no session matches {key:?}; close matches: {}; use one of those names, or run `{} ls`; {}",
                 crate::session_name::candidate_list(&candidates),
-                crate::cli::entry::program(),
+                crate::program_name::program(),
                 crate::hub::no_session::register_hint(
-                    crate::cli::entry::program(),
+                    crate::program_name::program(),
                     "its machine",
                     bare_name(key)
                 )
@@ -206,7 +206,7 @@ impl AppError {
 
     /// The text-mode report, then what to do on its own line, as the command the caller typed.
     pub fn text(&self) -> String {
-        self.text_as(crate::cli::entry::program())
+        self.text_as(crate::program_name::program())
     }
 
     /// `<program>: <code>: <message>`, named as the caller typed it: `cmux: …` under the cmux front door
@@ -384,7 +384,7 @@ pub fn exit_with(e: &anyhow::Error, json_out: bool) -> ! {
             && let Some(data) = &app.data
         {
             let args: Vec<String> = std::env::args().collect();
-            let lines = crate::cli::resolve::choice_commands(&args, data);
+            let lines = crate::resolve::choice_commands(&args, data);
             for line in lines.iter().take(10) {
                 eprintln!("  {line}");
             }

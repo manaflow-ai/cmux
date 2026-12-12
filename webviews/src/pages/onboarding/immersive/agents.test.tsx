@@ -54,7 +54,7 @@ async function mount(
     handle: () => () => {},
   };
   const payload: ImmersivePayload = {
-    ...basePayload(null),
+    ...basePayload(),
     stage: "Agents",
     stageIndex: 2,
     agentsLoaded: true,

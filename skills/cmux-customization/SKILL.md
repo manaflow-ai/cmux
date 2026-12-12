@@ -345,8 +345,8 @@ install click.
   render function gets `{ session_id, cwd, branch?, harness? }` as its argument.
 - Show or hide it in one step: Toggle Custom Sidebar (Cmd+Shift+P, the sidebar's
   right-click Options menu, or `cmux sidebar toggle-custom`; bind a key in Settings > Keyboard Shortcuts). It flips the app's
-  hidden flag, which cmux keeps across relaunches; with no customize folder it writes the
-  starter template and the view appears.
+  hidden flag, which cmux keeps across relaunches; with no customize folder it does nothing
+  (it never creates one: copy `templates/starter` into the folder to start).
 - Scopes: read scopes (`integration:github:read`) are granted at install. Others
   (`actions:run`, `net:<host>`) need the person to turn them on in Settings > Apps.
 - Script errors: `cmux raw command --request-json '{"cmd":"apps-logs","app":"local/customize"}'`.

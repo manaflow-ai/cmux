@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "../../../ui/Button";
 import type { Strings } from "../../shared/i18n";
 import type { ImmersivePayload, SplashSidebarMetrics } from "./ImmersiveOnboarding";
 import { tr } from "./immStrings";
 import cmuxDarkIconImg from "./assets/cmux-dark-icon.png";
-import { Tooltip } from "../../../ui/Tooltip";
 
 const DEFAULT_SIDEBAR_METRICS: SplashSidebarMetrics = {
   dividerX: 240,
@@ -265,7 +264,6 @@ const TYPE_KEY_OFFSETS_MS = [0, 95, 185, 290, 410, 585, 675, 760, 850, 935, 1025
 const RETURN_AT = TYPE_START_AT + 1190; // 2290 (80ms crisp breath after final `e`)
 const PRINT_START_AT = RETURN_AT + 90; // 2380 (cursor drops to col 0 for 90ms before banner draws)
 const BREAK_STARTED_AT = PRINT_START_AT + 900; // 3280 (clean breathable read beat on drawn welcome banner)
-const BEZEL_HIT_AT = BREAK_STARTED_AT + 250; // 3730 (exact +250ms impact peak of `text-break.wav`)
 const CHEV_LIFT_AT = BREAK_STARTED_AT + 640; // 4120
 const VESSEL_IN_AT = BREAK_STARTED_AT + 740; // 4220
 const SIDEBAR_OPEN_AT = BREAK_STARTED_AT + 800; // 4280 (as `text-break.wav` dominoes settle cleanly)
@@ -284,27 +282,8 @@ const CROSSFADE_START_AT = WINDOW_ARRIVE_AT + 20; // 5140
 const CROSSFADE_DUR = 280; // 5140 -> 5420
 const CTA_AT = CROSSFADE_START_AT + CROSSFADE_DUR + 30; // 5450
 const SPLASH_IDLE_AT = CTA_AT + 320; // 5770
-const GET_STARTED_AT = SPLASH_IDLE_AT + 40; // 5810
-const SHOWCASE_EXPAND_AT = GET_STARTED_AT + 40; // 5850
-const SHOWCASE_EXPAND_DUR = 440; // 5850 -> 6290
-const BLANK_AT = SHOWCASE_EXPAND_AT + SHOWCASE_EXPAND_DUR; // 6290
-const PROMPT_AT = BLANK_AT + 160; // 6450
-const WORK_AT = PROMPT_AT + 520; // 6970
-const READ_AT = WORK_AT + 500; // 7470
-const SCRUB_END_AT = READ_AT + 440; // 7910
 
 const PHYSICS_STEP_MS = 1000 / 120;
-
-const SCRUB_MARKERS: Array<{ label: string; t: number }> = [
-  { label: "Type", t: TYPE_START_AT },
-  { label: "Break", t: BREAK_STARTED_AT },
-  { label: "Side", t: SIDEBAR_OPEN_AT },
-  { label: "App", t: CROSSFADE_START_AT },
-  { label: "1.0x", t: BLANK_AT },
-  { label: "End", t: SCRUB_END_AT },
-];
-
-const PLAYBACK_SPEEDS = [0.1, 0.25, 0.5, 1] as const;
 
 function typedCharCountAt(t: number): number {
   let count = 0;
@@ -330,42 +309,19 @@ export function SplashBezelBounceStage({
   send,
   strings,
   dots,
-  onScrubTopChromeHiddenChange,
   onSplashIdleChange,
 }: {
   state: ImmersivePayload;
   send: (action: string, extra?: Record<string, unknown>) => void;
   strings?: Strings;
   dots: ReactNode;
-  onScrubTopChromeHiddenChange?: (hidden: boolean) => void;
   onSplashIdleChange?: (idle: boolean) => void;
 }) {
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== "undefined" ? window.innerWidth : 1440,
     h: typeof window !== "undefined" ? window.innerHeight : 900,
   }));
-  const [localReplay, setLocalReplay] = useState(0);
-
-  const [scrubberOpen, setScrubberOpen] = useState(true);
-  const [scrubberPlaying, setScrubberPlaying] = useState(true);
-  const [scrubberSpeed, setScrubberSpeed] = useState<number>(1);
-
-  const playingRef = useRef(scrubberPlaying);
-  playingRef.current = scrubberPlaying;
-  const speedRef = useRef(scrubberSpeed);
-  speedRef.current = scrubberSpeed;
-  const playTargetRef = useRef<number>(SPLASH_IDLE_AT);
-  const scrubbingRef = useRef(false);
   const simTRef = useRef(0);
-  const seekFnRef = useRef<((targetMs: number, fromUserScrub?: boolean) => void) | null>(null);
-  const startLoopRef = useRef<(() => void) | null>(null);
-  const scrubberRangeRef = useRef<HTMLInputElement | null>(null);
-  const scrubberTimeRef = useRef<HTMLSpanElement | null>(null);
-  const syncScrubberDisplay = useCallback((ms: number) => {
-    const rounded = Math.round(ms);
-    if (scrubberRangeRef.current) scrubberRangeRef.current.value = String(rounded);
-    if (scrubberTimeRef.current) scrubberTimeRef.current.textContent = `${String(rounded).padStart(4, "0")}ms`;
-  }, []);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const introTermRef = useRef<HTMLDivElement | null>(null);
@@ -381,8 +337,6 @@ export function SplashBezelBounceStage({
   const logoRef = useRef<HTMLDivElement | null>(null);
   const wordmarkRef = useRef<HTMLHeadingElement | null>(null);
   const taglineRef = useRef<HTMLParagraphElement | null>(null);
-  const onScrubChromeRef = useRef(onScrubTopChromeHiddenChange);
-  onScrubChromeRef.current = onScrubTopChromeHiddenChange;
   const onSplashIdleRef = useRef(onSplashIdleChange);
   onSplashIdleRef.current = onSplashIdleChange;
   const ctaDockRef = useRef<HTMLDivElement | null>(null);
@@ -463,26 +417,6 @@ export function SplashBezelBounceStage({
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
-
-  useEffect(() => {
-    if (expanding) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== "Space") return;
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "BUTTON")) {
-        return;
-      }
-      e.preventDefault();
-      if (simTRef.current >= SPLASH_IDLE_AT - 1 && !playingRef.current) {
-        playTargetRef.current = SCRUB_END_AT;
-        setScrubberPlaying(true);
-      } else {
-        setScrubberPlaying((p) => !p);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [expanding]);
 
   // Starts IMMEDIATELY at t = 0ms on the dark studio backdrop so the `cmux welcome` intro and
   // particle break-apart run while the hidden real 3-pane `webapp` window prepares in RAM.
@@ -738,50 +672,9 @@ export function SplashBezelBounceStage({
       }
     };
 
-    let lastScrubKey = "";
-    let lastChromeHidden = false;
-    const syncNativeScrub = (t: number, force = false) => {
-      if (expandingRef.current) return;
-      const inScrub = t >= SHOWCASE_EXPAND_AT;
-      const rawScale = easeOutQuad(clamp01((t - SHOWCASE_EXPAND_AT) / SHOWCASE_EXPAND_DUR));
-      const scaleProgress = Math.round(rawScale * 1000) / 1000;
-      const hudAlpha =
-        t >= SHOWCASE_EXPAND_AT + 160
-          ? Math.round(easeOutCubic(clamp01((t - (SHOWCASE_EXPAND_AT + 160)) / 220)) * 100) / 100
-          : 0;
-      const beat1Phase = !inScrub
-        ? -1
-        : t < PROMPT_AT
-          ? 0
-          : t < WORK_AT
-            ? 1
-            : t < READ_AT
-              ? 2
-              : t < READ_AT + 240
-                ? 3
-                : 4;
-
-      const chromeHidden = hudAlpha > 0.05;
-      if (chromeHidden !== lastChromeHidden) {
-        lastChromeHidden = chromeHidden;
-        onScrubChromeRef.current?.(chromeHidden);
-      }
-
-      const key = `${inScrub ? 1 : 0}:${scaleProgress.toFixed(3)}:${hudAlpha.toFixed(2)}:${beat1Phase}`;
-      if (!force && key === lastScrubKey) return;
-      lastScrubKey = key;
-      sendRef.current("scrubSplashTransition", {
-        active: inScrub,
-        appVisible: t >= WINDOW_ARRIVE_AT,
-        scaleProgress,
-        blankAlpha: 0,
-        hudAlpha,
-        beat1Phase,
-      });
-    };
-
     let lastDomStateKey = "";
     let heroFrameBoundsKey = "";
+    let ctaReadySent = false;
 
     const updateDOMAt = (t: number) => {
       // During native Get Started expansion, leave Splash overlay DOM elements untouched so native
@@ -789,8 +682,6 @@ export function SplashBezelBounceStage({
       // single-frame DOM opacity snap!
       if (expandingRef.current) return;
 
-      const inScrubTransition = t >= GET_STARTED_AT;
-      const chromeExitU = easeOutCubic(clamp01((t - (GET_STARTED_AT + 40)) / 140));
       const sideU = easeOutCubic(clamp01((t - SIDEBAR_OPEN_AT) / SIDEBAR_OPEN_DUR));
       const rawExpand = clamp01((t - EXPAND_HERO_AT) / EXPAND_HERO_DUR);
       const expandU = easeOutCubic(rawExpand);
@@ -801,10 +692,9 @@ export function SplashBezelBounceStage({
       const wOp = easeOutCubic(clamp01((t - (GUI_AT + 30)) / 240));
       const tOp = easeOutCubic(clamp01((t - (GUI_AT + 70)) / 240));
       const cOp = easeOutCubic(clamp01((t - CTA_AT) / 260));
-      const pressWindow = t >= GET_STARTED_AT && t < GET_STARTED_AT + 90;
       const m = sbMetricsRef.current;
       const tlKey = `${m.trafficLightSize ?? 0},${m.trafficLightLeft ?? 0},${m.trafficLightTop ?? 0},${m.trafficLightGap ?? 0}`;
-      const domStateKey = `${inScrubTransition ? 1 : 0}|${chromeExitU.toFixed(3)}|${sideU.toFixed(4)}|${expandU.toFixed(4)}|${crossfadeU.toFixed(3)}|${sl.active ? `${sl.xTopPct.toFixed(1)},${sl.xBotPct.toFixed(1)}` : sl.done ? "d" : "0"}|${vOp.toFixed(3)}|${vScale.toFixed(4)}|${wOp.toFixed(3)}|${tOp.toFixed(3)}|${cOp.toFixed(3)}|${pressWindow ? 1 : 0}|${tlKey}`;
+      const domStateKey = `${sideU.toFixed(4)}|${expandU.toFixed(4)}|${crossfadeU.toFixed(3)}|${sl.active ? `${sl.xTopPct.toFixed(1)},${sl.xBotPct.toFixed(1)}` : sl.done ? "d" : "0"}|${vOp.toFixed(3)}|${vScale.toFixed(4)}|${wOp.toFixed(3)}|${tOp.toFixed(3)}|${cOp.toFixed(3)}|${tlKey}`;
       if (domStateKey === lastDomStateKey) return;
       lastDomStateKey = domStateKey;
 
@@ -831,7 +721,7 @@ export function SplashBezelBounceStage({
 
       const curRadius = 15 + (16 * curOptScale - 15) * expandU;
       if (introTerm) {
-        const termOp = inScrubTransition ? 0 : 1 - crossfadeU;
+        const termOp = 1 - crossfadeU;
         introTerm.style.left = `${curTermX.toFixed(2)}px`;
         introTerm.style.top = `${curTermY.toFixed(2)}px`;
         introTerm.style.width = `${curTermW.toFixed(2)}px`;
@@ -846,7 +736,7 @@ export function SplashBezelBounceStage({
       if (heroFrame) {
         // Takes over studio elevation shadows in lockstep as `.imm-bb-intro-terminal` crossfades out
         // onto the real live cmux window, without obscuring any interior pixel or shifting coordinates.
-        const frameOp = inScrubTransition ? 1 - chromeExitU : crossfadeU;
+        const frameOp = crossfadeU;
         const nextBoundsKey = `${win.x.toFixed(2)},${win.y.toFixed(2)},${win.width.toFixed(2)},${win.height.toFixed(2)},${curOptScale.toFixed(4)}`;
         if (nextBoundsKey !== heroFrameBoundsKey) {
           heroFrameBoundsKey = nextBoundsKey;
@@ -908,21 +798,13 @@ export function SplashBezelBounceStage({
       const vessel = iconVesselRef.current;
       const img = iconImgRef.current;
       if (vessel) {
-        if (inScrubTransition) {
-          const vExit = 1 - chromeExitU;
-          vessel.style.opacity = vExit.toFixed(3);
-          vessel.style.transform = `translate(-50%, ${(-50 - 6 * chromeExitU).toFixed(2)}%) scale(${(1 - 0.06 * chromeExitU).toFixed(4)})`;
-          vessel.style.pointerEvents = "none";
-          vessel.dataset.sliced = "true";
-        } else {
-          vessel.style.opacity = vOp.toFixed(3);
-          vessel.style.transform = `translate(-50%, -50%) scale(${vScale.toFixed(4)})`;
-          vessel.style.pointerEvents = vOp > 0.5 ? "auto" : "none";
-          vessel.dataset.sliced = sl.done ? "true" : "false";
-        }
+        vessel.style.opacity = vOp.toFixed(3);
+        vessel.style.transform = `translate(-50%, -50%) scale(${vScale.toFixed(4)})`;
+        vessel.style.pointerEvents = vOp > 0.5 ? "auto" : "none";
+        vessel.dataset.sliced = sl.done ? "true" : "false";
       }
       if (img) {
-        if (sl.done || inScrubTransition) {
+        if (sl.done) {
           img.style.clipPath = "";
         } else if (!sl.active) {
           img.style.clipPath = "polygon(0% 0%, 0% 0%, 0% 100%, 0% 100%)";
@@ -938,48 +820,29 @@ export function SplashBezelBounceStage({
       const wm = wordmarkRef.current;
       const tag = taglineRef.current;
       if (logo && wm && tag) {
-        if (inScrubTransition) {
-          const lExit = 1 - chromeExitU;
-          logo.style.opacity = lExit.toFixed(3);
-          logo.style.transform = `translate(-50%, ${(-6 * chromeExitU).toFixed(2)}px) scale(${(1 - 0.05 * chromeExitU).toFixed(4)})`;
-          logo.style.pointerEvents = "none";
-          wm.style.opacity = "1";
-          wm.style.transform = "translateY(0)";
-          tag.style.opacity = "1";
-          tag.style.transform = "translateY(0)";
-        } else {
-          logo.style.opacity = Math.max(wOp, tOp) > 0.01 ? "1" : "0";
-          logo.style.transform = "translate(-50%, 0)";
-          logo.style.pointerEvents = wOp > 0.5 ? "auto" : "none";
-          wm.style.opacity = wOp.toFixed(3);
-          wm.style.transform = `translateY(${((1 - wOp) * 6).toFixed(2)}px)`;
-          tag.style.opacity = tOp.toFixed(3);
-          tag.style.transform = `translateY(${((1 - tOp) * 6).toFixed(2)}px)`;
-        }
+        logo.style.opacity = Math.max(wOp, tOp) > 0.01 ? "1" : "0";
+        logo.style.transform = "translate(-50%, 0)";
+        logo.style.pointerEvents = wOp > 0.5 ? "auto" : "none";
+        wm.style.opacity = wOp.toFixed(3);
+        wm.style.transform = `translateY(${((1 - wOp) * 6).toFixed(2)}px)`;
+        tag.style.opacity = tOp.toFixed(3);
+        tag.style.transform = `translateY(${((1 - tOp) * 6).toFixed(2)}px)`;
       }
 
       // 3. Get Started CTA dock (below the real window, after `⌘ B` HUD exits)
       const cta = ctaDockRef.current;
-      const ctaBtn = ctaBtnRef.current;
       if (cta) {
-        if (inScrubTransition) {
-          const cExit = 1 - chromeExitU;
-          cta.style.opacity = cExit.toFixed(3);
-          cta.style.transform = `translateX(-50%) translateY(${(6 * chromeExitU).toFixed(2)}px)`;
-          cta.style.pointerEvents = "none";
-        } else {
-          cta.style.opacity = cOp.toFixed(3);
-          cta.style.transform = `translateX(-50%) translateY(${((1 - cOp) * 6).toFixed(2)}px)`;
-          cta.style.pointerEvents = cOp > 0.5 ? "auto" : "none";
-        }
+        cta.style.opacity = cOp.toFixed(3);
+        cta.style.transform = `translateX(-50%) translateY(${((1 - cOp) * 6).toFixed(2)}px)`;
+        cta.style.pointerEvents = cOp > 0.5 ? "auto" : "none";
       }
-      if (ctaBtn) {
-        ctaBtn.dataset.scrubPressed = pressWindow ? "true" : "false";
+      if (cOp > 0.5 && !ctaReadySent) {
+        ctaReadySent = true;
+        sendRef.current("splashCtaReady");
       }
       if (dotsWrapRef.current) {
-        const dotsOp = inScrubTransition ? 1 - chromeExitU : 1;
-        dotsWrapRef.current.style.opacity = dotsOp.toFixed(3);
-        dotsWrapRef.current.style.pointerEvents = dotsOp > 0.5 ? "auto" : "none";
+        dotsWrapRef.current.style.opacity = "1";
+        dotsWrapRef.current.style.pointerEvents = "auto";
       }
     };
 
@@ -1136,24 +999,22 @@ export function SplashBezelBounceStage({
       onSplashIdleRef.current?.(idle);
     };
 
-    const renderAt = (t: number, forceSync = false) => {
-      const clamped = Math.max(0, Math.min(SCRUB_END_AT, t));
+    const renderAt = (t: number) => {
+      const clamped = Math.max(0, Math.min(SPLASH_IDLE_AT, t));
       simTRef.current = clamped;
-      notifyIdleIfChanged(clamped >= SPLASH_IDLE_AT && clamped < GET_STARTED_AT);
+      notifyIdleIfChanged(clamped >= SPLASH_IDLE_AT);
       ensureParticlesAt(clamped);
-      syncNativeScrub(clamped, forceSync);
       updateDOMAt(clamped);
       drawCanvas(clamped);
     };
 
     if (reducedMotion) {
       fireRealWindowMilestones(SPLASH_IDLE_AT);
-      renderAt(SPLASH_IDLE_AT, true);
+      renderAt(SPLASH_IDLE_AT);
       sendRef.current("splashIntroMounted");
       sendRef.current("splashTypingFinished");
+      sendRef.current("splashCtaReady");
       sendRef.current("splashSettled");
-      syncScrubberDisplay(SPLASH_IDLE_AT);
-      setScrubberPlaying(false);
       return;
     }
 
@@ -1167,15 +1028,7 @@ export function SplashBezelBounceStage({
       { at: BREAK_STARTED_AT, cue: "textBreak", fired: false },
       { at: SLICE_START_AT, cue: "logoSwoosh", fired: false },
       { at: CROSSFADE_START_AT, cue: "splashReveal", fired: false },
-      { at: GET_STARTED_AT, cue: "stepForward", fired: false },
-      { at: BLANK_AT, cue: "tourBeat1", fired: false },
     ];
-
-    const syncCueFlagsTo = (t: number) => {
-      for (const item of cueThresholds) {
-        item.fired = t > 0 && t >= item.at;
-      }
-    };
 
     const AUDIO_HANDOFF_CAP_MS = 250;
     let introHandedOff = false;
@@ -1193,40 +1046,10 @@ export function SplashBezelBounceStage({
       wallOriginTs = ts - simTRef.current;
     };
 
-    seekFnRef.current = (targetMs: number, fromUserScrub = true) => {
-      const clamped = Math.max(0, Math.min(SCRUB_END_AT, targetMs));
-      completeIntroHandoff(performance.now());
-      wallOriginTs = 0;
-      syncCueFlagsTo(clamped);
-      if (clamped >= RETURN_AT && !typingFinishedSent) {
-        typingFinishedSent = true;
-        sendRef.current("splashTypingFinished");
-      }
-      if (clamped >= SPLASH_IDLE_AT && !splashSettledSent) {
-        splashSettledSent = true;
-        sendRef.current("splashSettled");
-      }
-      if (clamped < WINDOW_ARRIVE_AT) {
-        windowRevealed = false;
-        sendRef.current("splashRevealWindow", { alpha: 0, durationMs: 0 });
-      } else if (fromUserScrub) {
-        windowRevealed = true;
-        sendRef.current("splashRevealWindow", { alpha: 1, durationMs: 0 });
-      }
-      renderAt(clamped, true);
-      syncScrubberDisplay(clamped);
-    };
-
-    playTargetRef.current = SPLASH_IDLE_AT;
     simTRef.current = 0;
     windowRevealed = false;
-    syncCueFlagsTo(0);
-    setScrubberPlaying(true);
-    syncScrubberDisplay(0);
-    renderAt(0, true);
+    renderAt(0);
 
-    let lastTs = 0;
-    let lastUiSyncTs = 0;
     let rafId = 0;
     let loopRunning = false;
 
@@ -1236,29 +1059,16 @@ export function SplashBezelBounceStage({
       rafId = requestAnimationFrame(tick);
     };
 
-    startLoopRef.current = () => {
-      lastTs = 0;
-      wallOriginTs = 0;
-      scheduleNextFrame();
-    };
-
     const tick = (ts: number) => {
       loopRunning = false;
       if (!mountTs) mountTs = ts;
-      if (!lastTs) lastTs = ts;
-      const rawDt = Math.min(40, ts - lastTs);
-      lastTs = ts;
 
-      // Stay 100% idle during native Get Started expansion so WebKit does zero main-thread
-      // layout/paint work while `RealWindowOpticalScaler` runs at 120Hz.
+      // Stay 100% idle during native Get Started expansion so WebKit does zero layout/paint work at 120Hz.
       if (expandingRef.current) {
         wallOriginTs = 0;
         return;
       }
-
-      // Wait for WebKit to commit frame 0 AND CoreAudio to be warm (typically already true before
-      // mount, capped at 250ms) before swapping off the empty native terminal shell. That way the
-      // cursor wakes live on the very first visible frame with 0ms audio or visual lag.
+      // Wait for WebKit to commit frame 0 and CoreAudio to warm (capped at 250ms) so cursor wakes at 0ms lag.
       if (!introHandedOff) {
         if (introCommitFrames < 2) {
           introCommitFrames += 1;
@@ -1272,19 +1082,11 @@ export function SplashBezelBounceStage({
         completeIntroHandoff(ts);
       }
 
-      const stopAt = playTargetRef.current;
-      if (playingRef.current && !scrubbingRef.current && simTRef.current < stopAt) {
+      if (simTRef.current < SPLASH_IDLE_AT) {
         const prevT = simTRef.current;
-        const speed = speedRef.current;
-        let nextT: number;
-        if (speed >= 0.99) {
-          // Anchor live 1x playback to monotonic wall time so visual frames and audio never drift.
-          if (!wallOriginTs) wallOriginTs = ts - prevT;
-          nextT = Math.min(stopAt, Math.max(prevT, ts - wallOriginTs));
-        } else {
-          wallOriginTs = 0;
-          nextT = Math.min(stopAt, prevT + rawDt * speed);
-        }
+        // Anchor live 1x playback to monotonic wall time so visual frames and audio never drift.
+        if (!wallOriginTs) wallOriginTs = ts - prevT;
+        let nextT = Math.min(SPLASH_IDLE_AT, Math.max(prevT, ts - wallOriginTs));
 
         if (!typingFinishedSent && nextT >= RETURN_AT) {
           typingFinishedSent = true;
@@ -1300,29 +1102,20 @@ export function SplashBezelBounceStage({
 
         fireRealWindowMilestones(nextT);
 
-        if (speed >= 0.99) {
-          for (const item of cueThresholds) {
-            if (!item.fired && nextT >= item.at) {
-              item.fired = true;
-              sendRef.current("playCue", { cue: item.cue });
-            }
+        for (const item of cueThresholds) {
+          if (!item.fired && nextT >= item.at) {
+            item.fired = true;
+            sendRef.current("playCue", { cue: item.cue });
           }
-        } else {
-          syncCueFlagsTo(nextT);
         }
 
         renderAt(nextT);
-        if (ts - lastUiSyncTs >= 48 || nextT >= stopAt) {
-          lastUiSyncTs = ts;
-          syncScrubberDisplay(nextT);
-        }
         if (nextT >= SPLASH_IDLE_AT && !splashSettledSent) {
           splashSettledSent = true;
           sendRef.current("splashSettled");
         }
-        if (nextT >= stopAt) {
+        if (nextT >= SPLASH_IDLE_AT) {
           wallOriginTs = 0;
-          setScrubberPlaying(false);
           return;
         }
         scheduleNextFrame();
@@ -1335,61 +1128,11 @@ export function SplashBezelBounceStage({
     return () => {
       cancelAnimationFrame(rafId);
       loopRunning = false;
-      seekFnRef.current = null;
-      startLoopRef.current = null;
       if (lastIdleNotified) {
         onSplashIdleRef.current?.(false);
       }
-      if (lastChromeHidden) {
-        onScrubChromeRef.current?.(false);
-      }
-      if (lastScrubKey.startsWith("1:")) {
-        sendRef.current("scrubSplashTransition", {
-          active: false,
-          appVisible: true,
-          scaleProgress: 0,
-          blankAlpha: 0,
-          hudAlpha: 0,
-          beat1Phase: -1,
-        });
-      }
     };
-  }, [state.splashReplayNonce, localReplay]);
-
-  const handleScrubTo = useCallback((ms: number) => {
-    setScrubberPlaying(false);
-    seekFnRef.current?.(ms, true);
-  }, []);
-
-  const handleStepFrame = useCallback((deltaMs: number) => {
-    setScrubberPlaying(false);
-    seekFnRef.current?.(simTRef.current + deltaMs, true);
-  }, []);
-
-  const handleReplay = useCallback(() => {
-    sendRef.current("splashRevealWindow", { alpha: 0, durationMs: 0 });
-    setTimeout(() => {
-      setLocalReplay((n) => n + 1);
-    }, 32);
-  }, []);
-
-  const handleTogglePlay = useCallback(() => {
-    if (simTRef.current >= SCRUB_END_AT - 1) {
-      playTargetRef.current = SCRUB_END_AT;
-      handleReplay();
-    } else if (simTRef.current >= SPLASH_IDLE_AT - 1 && !playingRef.current) {
-      playTargetRef.current = SCRUB_END_AT;
-      playingRef.current = true;
-      setScrubberPlaying(true);
-      startLoopRef.current?.();
-    } else {
-      playTargetRef.current = simTRef.current >= SPLASH_IDLE_AT ? SCRUB_END_AT : SPLASH_IDLE_AT;
-      const next = !playingRef.current;
-      playingRef.current = next;
-      setScrubberPlaying(next);
-      if (next) startLoopRef.current?.();
-    }
-  }, [handleReplay]);
+  }, [state.splashReplayNonce]);
 
   const initOptScale = layout.window.width / Math.max(1, layout.showcase.width);
 
@@ -1657,128 +1400,6 @@ export function SplashBezelBounceStage({
       >
         {dots}
       </div>
-
-      {!expanding &&
-        state.showDevBar &&
-        (scrubberOpen ? (
-          <div className="imm-bb-scrubber" onPointerDown={(e) => e.stopPropagation()}>
-            <div className="imm-bb-scrubber-row">
-              {/* tooltip-allow: the button draws a glyph, not words */}
-              <Tooltip label={scrubberPlaying ? "Pause (Space)" : "Play (Space)"}>
-                <Button
-                  bare
-                  type="button"
-                  className="imm-bb-scrubber-btn"
-                  aria-label={scrubberPlaying ? "Pause" : "Play"}
-                  onClick={handleTogglePlay}
-                >
-                  {scrubberPlaying ? "⏸" : "▶"}
-                </Button>
-              </Tooltip>
-              <Tooltip label="Replay from 0ms">
-                <Button bare type="button" className="imm-bb-scrubber-btn" aria-label="Replay" onClick={handleReplay}>
-                  ↺
-                </Button>
-              </Tooltip>
-              <Tooltip label="Step back 1 frame (-16ms)">
-                <Button
-                  bare
-                  type="button"
-                  className="imm-bb-scrubber-btn"
-                  aria-label="Step back 1 frame"
-                  onClick={() => handleStepFrame(-16)}
-                >
-                  ‹
-                </Button>
-              </Tooltip>
-              <Tooltip label="Step forward 1 frame (+16ms)">
-                <Button
-                  bare
-                  type="button"
-                  className="imm-bb-scrubber-btn"
-                  aria-label="Step forward 1 frame"
-                  onClick={() => handleStepFrame(16)}
-                >
-                  ›
-                </Button>
-              </Tooltip>
-
-              <div className="imm-bb-scrubber-track-wrap">
-                <input
-                  ref={scrubberRangeRef}
-                  type="range"
-                  className="imm-bb-scrubber-range"
-                  min={0}
-                  max={SCRUB_END_AT}
-                  step={1}
-                  defaultValue={Math.round(simTRef.current)}
-                  aria-label="Splash and Get Started transition timeline"
-                  onPointerDown={() => {
-                    scrubbingRef.current = true;
-                    setScrubberPlaying(false);
-                  }}
-                  onPointerUp={() => {
-                    scrubbingRef.current = false;
-                  }}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    seekFnRef.current?.(v, true);
-                  }}
-                />
-                <div className="imm-bb-scrubber-markers">
-                  {SCRUB_MARKERS.map((m) => (
-                    <Tooltip key={m.label} /* tooltip-allow: adds the marker's time */ label={`${m.label} (${m.t}ms)`}>
-                      <Button
-                        bare
-                        type="button"
-                        className="imm-bb-scrubber-mark"
-                        style={{ left: `${((m.t / SCRUB_END_AT) * 100).toFixed(2)}%` }}
-                        onClick={() => handleScrubTo(m.t)}
-                      >
-                        {m.label}
-                      </Button>
-                    </Tooltip>
-                  ))}
-                </div>
-              </div>
-
-              <span ref={scrubberTimeRef} className="imm-bb-scrubber-time">
-                {String(Math.round(simTRef.current)).padStart(4, "0")}ms
-              </span>
-
-              <div className="imm-bb-scrubber-speeds">
-                {PLAYBACK_SPEEDS.map((spd) => (
-                  <Button
-                    bare
-                    key={spd}
-                    type="button"
-                    className="imm-bb-scrubber-spd"
-                    data-active={scrubberSpeed === spd}
-                    onClick={() => setScrubberSpeed(spd)}
-                  >
-                    {spd}×
-                  </Button>
-                ))}
-              </div>
-
-              <Tooltip label="Hide scrubber">
-                <Button
-                  bare
-                  type="button"
-                  className="imm-bb-scrubber-btn"
-                  aria-label="Hide scrubber"
-                  onClick={() => setScrubberOpen(false)}
-                >
-                  ×
-                </Button>
-              </Tooltip>
-            </div>
-          </div>
-        ) : (
-          <Button bare type="button" className="imm-bb-scrubber-pill" onClick={() => setScrubberOpen(true)}>
-            Scrub
-          </Button>
-        ))}
 
       <canvas ref={canvasRef} className="imm-bb-canvas" aria-hidden="true" />
     </div>

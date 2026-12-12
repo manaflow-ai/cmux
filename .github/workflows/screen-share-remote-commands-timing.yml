@@ -62,7 +62,7 @@ jobs:
     with:
       name: screen-share-remote-commands-timing
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   resolve:
     if: github.event_name == 'workflow_dispatch' && github.repository == 'manaflow-ai/cmux'

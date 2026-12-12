@@ -183,14 +183,14 @@ fn run_update(host: &str, script: &str, input: &[u8]) -> Result<String> {
     let out = if host.is_empty() {
         run_here(script, input)?
     } else {
-        crate::cli::hosts::Remote::exec(&crate::cli::hosts::SshRemote(host), script, Some(input))?
+        crate::hosts::Remote::exec(&crate::hosts::SshRemote(host), script, Some(input))?
     };
     if !out.ok {
         let last = out.stderr.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("").trim();
         bail!("the folder made before the freeze was not brought up to date: {last}");
     }
     let path = out.stdout.lines().last().unwrap_or_default().trim().to_owned();
-    if !(path.starts_with('/') && crate::cli::hosts::plain_path(&path)) {
+    if !(path.starts_with('/') && crate::hosts::plain_path(&path)) {
         bail!("the target answered no plain folder path for the chat");
     }
     Ok(path)

@@ -286,7 +286,7 @@ async fn status_returns_flat_scope_and_durable_turn_receipt() {
 /// A chat a Cloud trigger starts is a script's, from the trigger's workspace (`created_by.rs`).
 #[tokio::test]
 async fn ensure_records_a_new_trigger_chat_as_a_scripts() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         // A trigger's chat is remote: its folder must be a web root and its mode an asking one.
@@ -337,7 +337,7 @@ fn admitted_turns(hub: &Hub, session: &str, delivery: &str) -> std::collections:
 /// must answer with the first send's turn: the chat runs the event exactly once.
 #[tokio::test]
 async fn a_retried_trigger_delivery_runs_its_turn_once_in_turn_or_at_once() {
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake]}},
         "webRoots": [std::env::temp_dir()],

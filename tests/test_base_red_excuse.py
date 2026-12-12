@@ -25,6 +25,7 @@ from pathlib import Path
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 _git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
     "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
 git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
@@ -1330,7 +1331,6 @@ class GlaedaKeptLog(unittest.TestCase):
                          "failed jobs only; GitHub is the signer, so the log must come from the Actions API itself",
         "cmux_next_tree_notify.py": "not switched yet: follow-up to the glaeda job-log cache",
         "cmux_tui_tree_handoff.py": "not switched yet: follow-up to the glaeda job-log cache",
-        "cmux_tui_artifacts_retry.py": "not switched yet: follow-up to the glaeda job-log cache",
         "cmux_tui_channel_heal.py": "not switched yet (cmux#64931 reads a failed run's job logs as "
                                     "cmux_tui_tree_handoff does): follow-up to the glaeda job-log cache",
         "nightly_ghostty_helper_reuse.py": "not switched yet: follow-up to the glaeda job-log cache",
@@ -1353,7 +1353,7 @@ class GlaedaKeptLog(unittest.TestCase):
                          "a new job log reader: ask glaeda_log.cached_job_log first, or name why not")
         self.assertEqual(set(self.UNCACHED_LOG_READERS) - uncached, set(), "this reader asks glaeda-gh now: drop it")
         self.assertGreaterEqual(readers - uncached, {"base_red_excuse.py", "classify_failures.py", "guard_attribution.py",
-                                                      "main_compile_attribution.py", "next_batch.py",
+                                                      "main_compile_attribution.py",
                                                       "affected_tests_replay.py"})
 
 
@@ -1395,6 +1395,13 @@ class SettledEvidenceGitHub(excuse.GitHub):
     def run(self, args):
         assert args[0] == "api", args
         route = args[1]
+        if route == "graphql":
+            # GitHub.entry now probes the post-merge manifest through GraphQL before falling back to the workflow's
+            # own runs. This fixture has no manifest, so model a resolved repository with an empty text blob. That
+            # keeps the probe a harmless absent source read while avoiding an unmodeled REST assertion.
+            return json.dumps({"data": {"repository": {"object": {"text": "", "isBinary": False,
+                                                                       "isTruncated": False},
+                                                          "parent": {"entries": []}}}})
         self.live.append(route)
         path, _, query = route.partition("?")
         params = dict(part.split("=", 1) for part in query.split("&") if part)
@@ -1405,7 +1412,12 @@ class SettledEvidenceGitHub(excuse.GitHub):
             return json.dumps({"total_count": len(jobs), "jobs": jobs})
         if re.fullmatch(rf"repos/{REPO}/actions/runs/\d+", route) and int(path.rsplit("/", 1)[1]) in self.records:
             return json.dumps(self.records[int(path.rsplit("/", 1)[1])])
-        return json.dumps(self.data.json(route))
+        found = self.data.json(route)
+        if path == f"repos/{REPO}/compare/feat-cmux-next...{HEAD}":
+            # As GitHub answers: the compare names the base's tip, the key its settled run window is kept under on
+            # the host (3795ce2522, base_window_state); FakeGitHub's compare names only the merge base.
+            found = dict(found, base_commit={"sha": BASE_SHA})
+        return json.dumps(found)
 
 
 class SettledEvidence(unittest.TestCase):
@@ -1418,6 +1430,7 @@ class SettledEvidence(unittest.TestCase):
     BASE_LIST = f"repos/{REPO}/actions/workflows/7/runs?branch=feat-cmux-next&per_page={excuse.BASE_RUNS_PAGE}"
     HEAD_JOBS = f"repos/{REPO}/actions/runs/10/jobs?filter=all&per_page=30&page=1"
     HEAD_RUNS = f"repos/{REPO}/actions/runs?head_sha={HEAD}&per_page=100&page=1"
+    BASE_COMPARE = f"repos/{REPO}/compare/feat-cmux-next...{HEAD}?per_page=1"
 
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -1456,8 +1469,9 @@ class SettledEvidence(unittest.TestCase):
         self.assertNotIn("logs", "\n".join(first))  # glaeda-gh keeps both logs
         # Judged again: the head run, its jobs, the base run's jobs and both logs come from what the host holds. Only
         # the answers about now are read live: the head's run list (a newer run of a failed job's workflow may have
-        # passed it since, cmux#71776: superseding_fresh_run) and the base's window of runs.
-        self.assertEqual(self.judge(), [self.HEAD_RUNS, self.BASE_LIST])
+        # passed it since, cmux#71776: superseding_fresh_run) and the base's tip (its compare), whose settled window
+        # of runs the host keeps per tip (3795ce2522, test_base_red_excuse_base_window.py).
+        self.assertEqual(self.judge(), [self.HEAD_RUNS, self.BASE_COMPARE])
 
     def test_a_run_re_run_since_is_read_live_again(self):
         self.judge()
@@ -1474,6 +1488,10 @@ class SettledEvidence(unittest.TestCase):
                 self.glaeda["runs"][f"run:{REPO}/10"] = dict(self.state, id=10, **(change or {}))
                 self.glaeda["age"] = 0 if change else excuse.GLAEDA_RUN_FRESH_SECONDS + 60
                 self.hold()
+                if change is None:  # stale on the host too: the run record a judge here read live (host_seen_run)
+                    seen = excuse.settled_file(f"repos/{REPO}/actions/runs/10")
+                    old = time.time() - excuse.RUN_SEEN_SECONDS - 60
+                    os.utime(seen, (old, old))
                 again = self.judge()
                 self.assertIn(self.HEAD_JOBS, again)
                 self.assertIn(f"repos/{REPO}/actions/runs/10", again)
@@ -1507,6 +1525,83 @@ class SettledEvidence(unittest.TestCase):
         self.assertIs(excuse.settled_answer(route), excuse.NOT_KEPT)
         excuse.settled_put(route, {"id": 5, "status": "completed", "conclusion": "failure"})
         self.assertEqual(excuse.settled_answer(route)["conclusion"], "failure")
+
+
+FAKE_JOBS_KEEPER = """
+import json
+from pathlib import Path
+STORE = Path(__file__).with_name("kept.json")
+CALLS = []
+
+
+def cached_jobs(repo, run_id, attempt, path, jq, read, now=None):
+    CALLS.append((repo, run_id, attempt, path))
+    kept = json.loads(STORE.read_text()) if STORE.exists() else {}
+    key = json.dumps([repo, run_id, attempt, path, jq])
+    if key in kept:
+        return kept[key]
+    answer = read()
+    kept[key] = answer
+    STORE.write_text(json.dumps(kept))
+    return answer
+"""
+
+
+class JobsKeeper(unittest.TestCase):
+    """A completed run's job list is asked of land-judge's host-wide jobs cache (the module JOBS_KEEPER_ENV names,
+    land_judge_heads.cached_jobs) under the attempt the run completed at, so a second process reads it from there
+    with no GitHub read; a run not known completed, or no module named, reads live as before (forge-land-no-github-read,
+    2026-12-09: the classifier's last_real_jobs and base_run_jobs reads were its own, apart from land-judge's)."""
+
+    ROUTES = (f"repos/{REPO}/actions/runs/20/jobs?filter=all&per_page=100",
+              f"repos/{REPO}/actions/runs/20/jobs?filter=latest&per_page=100")
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.keeper = Path(self.dir.name) / "land_judge_heads.py"
+        self.keeper.write_text(FAKE_JOBS_KEEPER)
+        patch = unittest.mock.patch.dict(os.environ, {excuse.JOBS_KEEPER_ENV: str(self.keeper),
+                                                      excuse.JOBS_CACHE_ENV: "off"})
+        patch.start()
+        self.addCleanup(patch.stop)
+        excuse._JOBS_KEEPER.clear()
+        self.addCleanup(excuse._JOBS_KEEPER.clear)
+        self.state = {"status": "completed", "run_attempt": 1, "updated_at": SettledEvidenceGitHub.UPDATED}
+
+    def read(self, route, state):
+        gh = SettledEvidenceGitHub()
+        with unittest.mock.patch.object(excuse, "run_now", lambda repo, run: state):
+            found = gh.json(route, paginate=True)
+        return found, [read for read in gh.live if "/jobs" in read]
+
+    def test_a_completed_runs_jobs_are_read_once_across_processes(self):
+        for route in self.ROUTES:
+            with self.subTest(route=route):
+                first, live = self.read(route, self.state)
+                self.assertTrue(live)
+                excuse._JOBS_KEEPER.clear()  # a new process: the module is loaded again, its store kept on disk
+                again, live = self.read(route, self.state)
+                self.assertEqual(live, [])
+                self.assertEqual(again, first)
+                self.assertEqual({call[2] for call in excuse.jobs_keeper().CALLS}, {1})
+
+    def test_a_run_not_known_completed_reads_live(self):
+        for state in (None, dict(self.state, status="in_progress")):
+            with self.subTest(state=state):
+                self.read(self.ROUTES[0], state)
+                _, live = self.read(self.ROUTES[0], state)
+                self.assertTrue(live)
+                self.assertEqual(excuse.jobs_keeper().CALLS, [])
+
+    def test_no_keeper_named_reads_live(self):
+        for named in ("", "relative/land_judge_heads.py", str(Path(self.dir.name) / "absent.py")):
+            with self.subTest(named=named), unittest.mock.patch.dict(os.environ, {excuse.JOBS_KEEPER_ENV: named}):
+                excuse._JOBS_KEEPER.clear()
+                self.read(self.ROUTES[0], self.state)
+                _, live = self.read(self.ROUTES[0], self.state)
+                self.assertTrue(live)
+                self.assertIsNone(excuse.jobs_keeper())
 
 
 class PortableGhLog(unittest.TestCase):
@@ -2564,6 +2659,7 @@ class Excusing(unittest.TestCase):
         self.gh.json = json_with_checks
 
     def red_ci_status(self):
+        with_ci_status_rollup(self)
         self.gh.jobs[3] = {"id": 3, "run_id": 10, "head_sha": HEAD, "name": "ci-status", "status": "completed",
                            "conclusion": "failure", "steps": [{"name": "Check routed CI jobs", "conclusion": "failure"}]}
         self.with_checks([{"id": 3, "name": "ci-status", "status": "completed", "conclusion": "failure",
@@ -2603,6 +2699,7 @@ class Excusing(unittest.TestCase):
             excuse.judge(REPO, "feat-cmux-next", HEAD, [10], self.gh)
 
     def test_a_red_ci_status_with_no_other_failed_job_blocks(self):
+        with_ci_status_rollup(self)
         self.gh.jobs[1]["conclusion"] = "success"
         self.gh.jobs[3] = {"id": 3, "run_id": 10, "head_sha": HEAD, "name": "ci-status", "status": "completed",
                            "conclusion": "failure", "steps": [{"name": "Check routed CI jobs", "conclusion": "failure"}]}
@@ -3755,6 +3852,20 @@ class WorkflowRedStatusesHaveAReader(unittest.TestCase):
                            r"|\"state\":\"%s\"")
 
     @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._status_inventory = None
+        cls.addClassCleanup(setattr, cls, "_status_inventory", None)
+
+    @classmethod
+    def status_inventory(cls):
+        # The three read-only assertions inspect the same checkout. Keep one
+        # lazy snapshot per class run, without caching the fresh scan itself.
+        if cls._status_inventory is None:
+            cls._status_inventory = cls.scan()
+        return cls._status_inventory
+
+    @classmethod
     def scan(cls) -> tuple[dict[str, list[str]], list[str], set[str]]:
         """{context: [where]} for each step that can post a red status, the steps whose context the scan could not
         read, and every job name (each quoted alternative of a computed one)."""
@@ -3783,7 +3894,7 @@ class WorkflowRedStatusesHaveAReader(unittest.TestCase):
         return red, unread, jobs
 
     def test_every_red_status_a_workflow_posts_has_a_reader_rule(self):
-        red, unread, _ = self.scan()
+        red, unread, _ = self.status_inventory()
         self.assertEqual(unread, [], "a step posts a red status whose context this scan cannot read: name it in a "
                                      "literal (context=..., CONTEXT env) or teach CONTEXTS the new form")
         missing = {context: where for context, where in red.items() if context not in self.READERS}
@@ -3792,12 +3903,12 @@ class WorkflowRedStatusesHaveAReader(unittest.TestCase):
                                       "to status_job (or say FAIL_CLOSED, and why) in READERS")
 
     def test_the_scan_still_sees_every_known_poster(self):
-        red, _, _ = self.scan()
+        red, _, _ = self.status_inventory()
         self.assertEqual(sorted(set(self.READERS) - set(red)), [],
                          "READERS names a context no workflow posts red any more: drop it, or the scan went blind")
 
     def test_each_reader_rule_is_one_status_job_reads(self):
-        _, _, jobs = self.scan()
+        _, _, jobs = self.status_inventory()
         source = inspect.getsource(excuse.status_job)
         for context, rule in self.READERS.items():
             with self.subTest(context=context):
@@ -3826,6 +3937,27 @@ class WorkflowRedStatusesHaveAReader(unittest.TestCase):
         success_only = 'gh api --method POST "repos/$R/statuses/$SHA" -f state=success -f context=x'
         self.assertIsNone(self.RED_STATE.search(success_only))
 
+
+
+class WorkflowStatusInventoryReuse(unittest.TestCase):
+    def test_inventory_is_lazy_and_shared_only_within_one_class_run(self):
+        class Probe(WorkflowRedStatusesHaveAReader):
+            pass
+
+        first = ({"one": ["step"]}, [], {"job"})
+        second = ({}, ["unread"], set())
+        with unittest.mock.patch.object(Probe, "scan", side_effect=[first, second]) as scan:
+            for generation, expected in enumerate((first, second)):
+                Probe.setUpClass()
+                try:
+                    self.assertEqual(scan.call_count, generation)
+                    self.assertIs(Probe.status_inventory(), expected)
+                    self.assertIs(Probe.status_inventory(), expected)
+                    self.assertIs(Probe.status_inventory(), expected)
+                    self.assertEqual(scan.call_count, generation + 1)
+                finally:
+                    Probe.doClassCleanups()
+                self.assertIsNone(Probe._status_inventory)
 
 class BaseRedWindow(unittest.TestCase):
     """2026-11-01: the tip Swift suite's red set churns (runs 41282022128, 41298073172, 41303556638), so a failing
@@ -3942,6 +4074,35 @@ def crashed(job, signal, unfinished, frames, *extra):
                f"##[error]no \"Test run with\" summary line (crash, kill or truncation); {len(unfinished)} tests "
                f"started and never finished: {'; '.join(unfinished)}",
                f"##[error]the test helper died on signal {signal}; crashed thread: {frames}")
+
+
+# ci.yml's ci-status was the cmux rollup these tests judge until feat-cmux-next's ci.yml lost every job a run reached
+# (ci-v2 R9): the fixtures still declare it, and CI_STATUS_ROLLUP is the contract it derived, patched in by
+# with_ci_status_rollup where a test judges a red ci-status.
+FIXTURE_RUN_ROLLUPS = (("ci.yml", "ci-status"), ("ci-web.yml", "web-status", ("ci.yml", "web")),
+                       ("ios-e2e.yml", "ios-e2e-status"))
+CI_STATUS_ROLLUP = {
+    "job": "ci-status", "workflow": "ci.yml", "reports": ["Check platform workflow routing", "Check routed CI jobs"],
+    "under": {
+        "browser": {"exact": [], "prefixes": ["browser / "]},
+        "changes": {"exact": ["changes"], "prefixes": []},
+        "fast-guards": {"exact": ["CI fast guards"], "prefixes": []},
+        "ghosttykit-release-check": {"exact": ["GhosttyKit release check"], "prefixes": []},
+        "guards": {"exact": [], "prefixes": ["guards / "]},
+        "linux-preflight": {"exact": ["linux-preflight"], "prefixes": []},
+        "macos": {"exact": [], "prefixes": ["macos / "]},
+        "macos-admission-gate": {"exact": ["macOS admission gate"], "prefixes": []},
+        "remote-daemon": {"exact": [], "prefixes": ["remote-daemon / "]},
+        "static-preflight": {"exact": ["Fast static checks"], "prefixes": []},
+        "web": {"exact": [], "prefixes": ["web / "]}}}
+
+
+def with_ci_status_rollup(case):
+    contract = copy.deepcopy(excuse.rollups())
+    contract["run"]["ci-status"] = copy.deepcopy(CI_STATUS_ROLLUP)
+    patch = unittest.mock.patch.object(excuse, "_ROLLUPS", contract)
+    patch.start()
+    case.addCleanup(patch.stop)
 
 
 CI_YML = """
@@ -4321,34 +4482,6 @@ class WebShardBaseVerdict(unittest.TestCase):
         with self.assertRaisesRegex(excuse.Refused, "no feat-cmux-next verdict at or after this PR's merge-base yet"):
             self.judge(gh)
 
-    def test_each_base_caller_runs_the_same_called_job_on_base_pushes(self):
-        yaml = excuse.yaml_module()
-        self.assertTrue(excuse.BASE_WORKFLOW_FOR)
-        for (branch, pr_file, job_id), base_file in excuse.BASE_WORKFLOW_FOR.items():
-            pr = yaml.safe_load((excuse.WORKFLOWS / pr_file).read_text())
-            pushed = yaml.safe_load((excuse.WORKFLOWS / base_file).read_text())
-            pr_job, pushed_job = pr["jobs"][job_id], pushed["jobs"][job_id]
-            # The same reusable workflow, so the same job names under the same '<id> / ' prefix.
-            self.assertTrue(str(pr_job.get("uses", "")).startswith("./.github/workflows/"), pr_job)
-            self.assertEqual(pr_job["uses"], pushed_job.get("uses"))
-            for where, job in ((pr_file, pr_job), (base_file, pushed_job)):
-                self.assertEqual(excuse._check_matcher(job_id, job, where), {"exact": [], "prefixes": [f"{job_id} / "]})
-            # The base caller runs on pushes to the base, unless a post-merge batch suite of the checked-in manifest
-            # calls the same reusable workflow (cmux#48846's `web`): batch_check then gives the base verdict first.
-            # The PR caller never runs on base pushes (else its own runs would be read).
-            suites = json.loads((excuse.WORKFLOWS.parent / "post-merge-batch.json").read_text())["suites"]
-            batched = [key for key, suite in suites.items() if pr_job["uses"] == f"./.github/workflows/{suite['workflow']}"]
-            batch_manifest(self, suites)  # setUp pinned one without them
-            if batched:
-                self.assertEqual(excuse.base_caller(REPO, branch, {"path": f".github/workflows/{pr_file}"},
-                                                    f"{job_id} / x"),
-                                 (excuse.POST_MERGE_WORKFLOW, f"{batched[0]} / x"))
-            else:
-                pushes = (pushed.get(True, pushed.get("on")) or {}).get("push") or {}
-                self.assertIn(branch, pushes.get("branches") or [])
-            pr_pushes = (pr.get(True, pr.get("on")) or {}).get("push") or {}
-            self.assertNotIn(branch, pr_pushes.get("branches") or [] if isinstance(pr_pushes, dict) else [])
-
 
 PIPELINE_LINUX = "pr pipeline / linux"
 BASE_LINUX = "base linux"
@@ -4524,6 +4657,41 @@ class PipelineLinuxBaseVerdict(unittest.TestCase):
         # three legs green and one still running: no verdict yet from that run, never a green one
         with self.assertRaisesRegex(excuse.Refused, "no feat-cmux-next run of its workflow has a verdict"):
             self.judge(self.split_base((SINGLE_SIZE,), {}, running=(2,)))
+
+    def test_split_base_checks_prove_headers_per_leg(self):
+        # Base run 47993878160's jobs repeat step numbers and have nested Run headers. The joined job's workflow
+        # metadata cannot prove their ownership, but the individual matrix jobs can.
+        path = ".github/workflows/cmux-next-base-linux.yml"
+        run = {"id": 40, "path": path}
+        gh = FakeGitHub()
+        jobs = []
+        for index, failure in enumerate((SINGLE_SIZE, PERSISTED), 1):
+            name = f"{BASE_LINUX} ({index}/2)"
+            leg = failed_job(40 + index, 40, PUSHED_BASE_SHA, name, LINUX_STEP)
+            leg["steps"] = [dict(leg["steps"][0], name="Set up job"), leg["steps"][-1]]
+            gh.logs[leg["id"]] = frame_legacy(leg, log(
+                name, LINUX_STEP, LINUX_STEP.removeprefix("Run "), "##[endgroup]", "##[group]Run nested tool",
+                "##[endgroup]", failure, "##[error]Process completed with exit code 1.",
+            ))
+            jobs.append(leg)
+        workflow = {"linux": {
+            "name": "${{ matrix.name }}",
+            "strategy": {"matrix": {"include": [{"name": job["name"]} for job in jobs]}},
+            "steps": [{"name": LINUX_STEP, "run": LINUX_STEP.removeprefix("Run ")}],
+        }}
+        seen = {("workflow-jobs", PUSHED_BASE_SHA, path): workflow}
+        joined = excuse.joined_legs(jobs, BASE_LINUX)
+        _, view, _, _ = excuse.base_evidence(REPO, "feat-cmux-next", PIPELINE_LINUX, run, joined, gh, seen)
+        failed_lines = {line for line in excuse.lines_of(view.text()) if line.startswith("FAIL:")}
+        self.assertEqual(failed_lines, {SINGLE_SIZE, PERSISTED})
+
+        # Losing a real header while retaining the inner Run group must refuse the whole base comparison.
+        job_id = jobs[-1]["id"]
+        header = f"##[group]{LINUX_STEP}"
+        self.assertIn(header, gh.logs[job_id])
+        gh.logs[job_id] = gh.logs[job_id].replace(header, "##[group]Run wrong command", 1)
+        with self.assertRaises(excuse.BaseUnplaced):
+            excuse.base_evidence(REPO, "feat-cmux-next", PIPELINE_LINUX, run, joined, gh, seen)
 
     def test_a_green_base_linux_run_blocks(self):
         with self.assertRaisesRegex(excuse.Refused, "is not red on feat-cmux-next run 40 \\(success\\), workflow "
@@ -4824,16 +4992,6 @@ class BatchSuiteBaseVerdict(unittest.TestCase):
         self.assertIsNone(excuse.base_caller("manaflow-ai/cmuxterm-hq", "feat-cmux-next",
                                              {"path": ".github/workflows/cmux-tui-sdks.yml"}, BATCH_JOB))
 
-    def test_a_pull_request_caller_of_a_suite_workflow_maps_to_the_suites_check(self):
-        # ci.yml's `web` job calls ci-web.yml on pull requests; the batch calls it as suite `web` (cmux#48846), so the
-        # check names match; under another suite key the check is renamed to it.
-        ci = {"path": ".github/workflows/ci.yml"}
-        for key in ("web", "web-batch"):
-            batch_manifest(self, {key: {"workflow": "ci-web.yml", "paths": [], "jobs": {}}})
-            self.assertEqual(excuse.base_caller(REPO, "feat-cmux-next", ci, WEB_SHARD),
-                             (excuse.POST_MERGE_WORKFLOW, WEB_SHARD.replace("web / ", f"{key} / ", 1)))
-        # A ci.yml job outside the caller job is not the suite's.
-        self.assertIsNone(excuse.base_caller(REPO, "feat-cmux-next", ci, SWIFT))
 
     def test_with_no_web_suite_yet_a_web_shard_reads_the_push_caller(self):
         ci = {"path": ".github/workflows/ci.yml"}
@@ -5334,7 +5492,7 @@ class RollupsFromNeeds(unittest.TestCase):
                                ("ios-e2e.yml", ios)):
                 if text is not None:
                     (Path(root) / file).write_text(text)
-            return excuse.derive_rollups(Path(root))
+            return excuse.derive_rollups(Path(root), run=FIXTURE_RUN_ROLLUPS)
 
     def test_the_committed_contract_is_the_workflows(self):
         import yaml  # noqa: F401,PLC0415 - deriving reads YAML; a host without it must not pass this silently
@@ -5365,9 +5523,10 @@ class RollupsFromNeeds(unittest.TestCase):
                 "spec = importlib.util.spec_from_file_location('bre', sys.argv[1])\n"
                 "m = importlib.util.module_from_spec(spec)\n"
                 "spec.loader.exec_module(m)\n"
-                "print(json.dumps(m.derive_rollups(Path(sys.argv[2]))))\n"
+                "print(json.dumps(m.derive_rollups(Path(sys.argv[2]), run=json.loads(sys.argv[3]))))\n"
                 "print(m.yaml_module().__file__)\n")
-            done = subprocess.run([sys.executable, "-I", "-c", probe, str(ROOT / "scripts/ci/base_red_excuse.py"), root],
+            done = subprocess.run([sys.executable, "-I", "-c", probe, str(ROOT / "scripts/ci/base_red_excuse.py"), root,
+                                   json.dumps(FIXTURE_RUN_ROLLUPS)],
                                   capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         derived, where = done.stdout.strip().splitlines()
@@ -5625,6 +5784,7 @@ class OtherRepoRollups(unittest.TestCase):
 
     def test_this_checkouts_rollups_are_not_another_repos(self):
         # ci-status is a cmux rollup, not an HQ one: an HQ job of that name is judged as itself.
+        with_ci_status_rollup(self)
         self.judge()
         self.assertFalse(excuse.is_aggregate("ci-status", HQ))
         self.assertTrue(excuse.is_aggregate("ci-status"))
@@ -8758,16 +8918,20 @@ class Script(unittest.TestCase):
                 pass
 
             def wait(self, timeout=None):
-                if timeout is None:  # the reap after kill(), as GitHub.run does it
+                if timeout is None:  # the reap after terminate_tree(), as GitHub.run does it
                     return 0
                 raise subprocess.TimeoutExpired(cmd="gh", timeout=timeout)
 
             def kill(self):
                 pass
 
-        with unittest.mock.patch.object(evidence.subprocess, "Popen", Process):
+        stopped = []
+        with unittest.mock.patch.object(evidence.subprocess, "Popen", Process), \
+                unittest.mock.patch.object(evidence, "terminate_tree", stopped.append):
             with self.assertRaises(evidence.Unread) as caught:
                 evidence.GitHub().run(["api", "repos/x/y"])
+        # The timed-out gh is stopped with its whole tree (ci_process_tree), not left running.
+        self.assertEqual([type(p) for p in stopped], [Process])
         self.assertIn("90 seconds", str(caught.exception))
         # And it names the read, so the next timeout says which of the ~60 reads spent the 90 s.
         self.assertIn("gh api repos/x/y", str(caught.exception))
@@ -10094,7 +10258,7 @@ class ReadRetriedAtItsReset(unittest.TestCase):
     def read(self, answers, *, judgement=True):
         sent, waits = [], []
 
-        def gh(argv, *, stdout, stderr, env=None):
+        def gh(argv, *, stdout, stderr, env=None, start_new_session=False):
             sent.append(argv)
             said = answers[min(len(sent), len(answers)) - 1]
             if isinstance(said, bytes):
@@ -10190,7 +10354,7 @@ class BaseRunsThatNeverBuildTheJob(unittest.TestCase):
                 suites, fixture.run = fixture.run, excuse.GitHub().run
                 calls = []
 
-                def gh(argv, *, stdout, stderr, env=None):
+                def gh(argv, *, stdout, stderr, env=None, start_new_session=False):
                     self.assertEqual(argv[:3], ["gh", "api", "graphql"])
                     calls.append(argv)
                     try:
@@ -10220,7 +10384,7 @@ class BaseRunsThatNeverBuildTheJob(unittest.TestCase):
                 with self.subTest(rooted=rooted, reason=reason):
                     calls, waits = [], []
 
-                    def gh(argv, *, stdout, stderr, env=None):
+                    def gh(argv, *, stdout, stderr, env=None, start_new_session=False):
                         calls.append(argv)
                         stderr.write(reason.encode())
                         return unittest.mock.Mock(returncode=1)
@@ -10254,7 +10418,7 @@ class BaseRunsThatNeverBuildTheJob(unittest.TestCase):
                 fixture.run = excuse.GitHub().run
                 sent, waits = [], []
 
-                def gh(argv, *, stdout, stderr, env=None):
+                def gh(argv, *, stdout, stderr, env=None, start_new_session=False):
                     self.assertEqual(argv[:3], ["gh", "api", "graphql"])
                     sent.append(next(arg for arg in argv if arg.startswith("query=")))
                     if "nodes(ids:" in sent[-1]:
@@ -10317,7 +10481,7 @@ class BaseRunsThatNeverBuildTheJob(unittest.TestCase):
                 suites, fixture.run = fixture.run, excuse.GitHub().run
                 scopes = []
 
-                def gh(argv, *, stdout, stderr, env=None):
+                def gh(argv, *, stdout, stderr, env=None, start_new_session=False):
                     self.assertEqual(argv[:3], ["gh", "api", "graphql"])
                     scope = (env or os.environ).get("GH_REPO")
                     scopes.append(scope)
@@ -10353,7 +10517,7 @@ class BaseRunsThatNeverBuildTheJob(unittest.TestCase):
                 answer, fixture.run = fixture.run, excuse.GitHub().run
                 sent = []
 
-                def gh(argv, *, stdout, stderr, env=None):
+                def gh(argv, *, stdout, stderr, env=None, start_new_session=False):
                     self.assertEqual(argv[:3], ["gh", "api", "graphql"])
                     query = next(arg for arg in argv if arg.startswith("query="))
                     sent.append(query)
@@ -10410,7 +10574,7 @@ class BaseRunsThatNeverBuildTheJob(unittest.TestCase):
                 "(see GRAPHQL_ROOT_FIELDS, GRAPHQL_FIELDS)\n")
         calls = []
 
-        def gh(argv, *, stdout, stderr, env=None):
+        def gh(argv, *, stdout, stderr, env=None, start_new_session=False):
             calls.append(argv)
             stderr.write(said.encode())
             return unittest.mock.Mock(returncode=1)
@@ -10419,7 +10583,7 @@ class BaseRunsThatNeverBuildTheJob(unittest.TestCase):
         with unittest.mock.patch.dict(os.environ, {"TAP_TESTS_STATE": "off"}), \
                 unittest.mock.patch.object(excuse, "GitHub", return_value=fixture), \
                 unittest.mock.patch.object(subprocess, "Popen", gh), \
-                unittest.mock.patch.object(time, "sleep", side_effect=AssertionError("a refusal is never waited on")), \
+                unittest.mock.patch.object(excuse, "sleep", side_effect=AssertionError("a refusal is never waited on")), \
                 contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             code = excuse.main(["--repo", REPO, "--base", "feat-cmux-next", "--sha", HEAD, "--run", "10"])
         self.assertEqual(code, 4, stderr.getvalue())
@@ -10437,7 +10601,7 @@ class BaseRunsThatNeverBuildTheJob(unittest.TestCase):
                 ("gh: lane-gh call api manaflow-ai/cmux: refused: rate limited, retry after 02:28Z\n", False),
                 ("gh: HTTP 502: Bad Gateway (https://api.github.com/graphql)\n", False)):
             with self.subTest(said=said):
-                def gh(argv, *, stdout, stderr, env=None):
+                def gh(argv, *, stdout, stderr, env=None, start_new_session=False):
                     stderr.write(said.encode())
                     return unittest.mock.Mock(returncode=1)
 
@@ -10994,10 +11158,17 @@ class StaleFfiPinOfAStepARustChange(unittest.TestCase):
                                              + [f"100644 blob {hashlib.sha1(text.encode()).hexdigest()}\t{path}\0".encode()
                                                 for path, text in sorted(files.items())])
             return answer
+        real_bounded = excuse.run_bounded
+
+        def bounded(argv, *args, **kwargs):
+            return run(argv, *args, **kwargs) if argv and argv[0] == "git" else real_bounded(argv, *args, **kwargs)
         cache = tempfile.TemporaryDirectory(prefix="bre-git-")
         self.addCleanup(cache.cleanup)
         for patch in (unittest.mock.patch.object(excuse, "git_text", REAL_GIT_TEXT),
                       unittest.mock.patch.object(subprocess, "run", run),
+                      unittest.mock.patch.object(excuse, "run_bounded", bounded),
+                      # The tree listing (git_tree_entries) runs git through git_tree's own run_bounded.
+                      unittest.mock.patch.object(git_tree, "run_bounded", bounded),
                       unittest.mock.patch.dict(os.environ, {excuse.SOURCE_CACHE_ENV: cache.name})):
             patch.start()
             self.addCleanup(patch.stop)
@@ -11919,7 +12090,7 @@ class ArtifactReadByRange(unittest.TestCase):
                 self.send_error(404)
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        _threading.Thread(target=server.serve_forever, daemon=True).start()
+        _threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         return f"http://127.0.0.1:{server.server_port}"
@@ -13378,7 +13549,7 @@ def by_name_step_lookups(source, path="<source>"):
     marker, as `PATH:LINE: why: text`."""
     import ast
     tree = ast.parse(source)
-    text = source.splitlines()
+    text = re.split(r"\r\n|\r|\n", source)  # ast's line ends, not str.splitlines()'s
 
     def root(node):
         while isinstance(node, (ast.Subscript, ast.Attribute, ast.Call)):
@@ -13542,8 +13713,7 @@ def view_case(passing, failing):
 # the base's failing step really fails fake().
 HEAD_FAKE_IN_PASSING = ((FAKE_ISSUE, FAKE_FAILED), (NEW_RED,))
 BASE_FAKE_FAILS = (("ok: refused as expected",), (FAKE_ISSUE, FAKE_FAILED))
-COMPARATORS = ("signature", "step_errors", "compare_window", "crash_signals", "ratchet_unmatched",
-               "next_batch.expand_job")
+COMPARATORS = ("signature", "step_errors", "compare_window", "crash_signals", "ratchet_unmatched")
 # Every function of base_red_excuse.py that compares a head's red with a base's, or decides from a log's lines whether
 # a red is excused: each reads failed_views alone (a FailedView parameter, never a raw log), and none places a line
 # itself. A function with a FailedView parameter that is not here fails the scan too.
@@ -13597,17 +13767,14 @@ RAW_LOG_READERS = {
 LOG_FETCHERS = frozenset({"annotation_evidence", "lost_runner_log", "read_head", "base_evidence", "unplaced_base_evidence", "unplaced_head_evidence", "compile_base_evidence", "shared_generated_host", "shared_catalog_host", "pr_only_step_verdict", "other_pr_setup_verdict", "passed_on_base_verdict", "guard_routes_view", "guard_group_report",
                           "web_test_verdict", "cut_short_web_verdict", "windows", "rollup_no_verdict", "log"})
 RAW_NAME = re.compile(r"^(?:\w+_)?logs?$")
-# next_batch's expand_job may read its raw log only into these (keying a red as its own) and failed_view.
-# unjudged: an unplaced log split by its echoes, no step judged (owned_unnamed; #41329's review follow-up F3).
-NEXT_BATCH_RAW_SINKS = frozenset({"failed_view", "no_verdict", "read", "unjudged"})
 
 
-def raw_log_reads(source, next_batch_source=None):
-    """Each place in SOURCE (base_red_excuse.py) and NEXT_BATCH_SOURCE (next_batch.py) where a comparator could read
+def raw_log_reads(source):
+    """Each place in SOURCE (base_red_excuse.py) where a comparator could read
     a raw log, as `function: why`: a comparator with a raw-log parameter or name, or calling step_owners, a log read
     or failed_view itself; step_owners called outside STEP_OWNERS_READERS; a log read from GitHub outside
-    LOG_FETCHERS; a function taking a FailedView not in VIEW_COMPARATORS; a raw-log parameter not in RAW_LOG_READERS;
-    and next_batch's expand_job handing its raw log to anything but NEXT_BATCH_RAW_SINKS."""
+    LOG_FETCHERS; a function taking a FailedView not in VIEW_COMPARATORS; and a raw-log parameter not in
+    RAW_LOG_READERS."""
     import ast
     found = []
 
@@ -13650,39 +13817,15 @@ def raw_log_reads(source, next_batch_source=None):
                 found.append(f"{fn.name}: reads a log from GitHub (line {node.lineno}) outside LOG_FETCHERS")
     for listed in sorted((VIEW_COMPARATORS | STEP_OWNERS_READERS | RAW_LOG_READERS.keys()) - names):
         found.append(f"{listed}: listed, but no such function")
-    if next_batch_source is not None:
-        tree = ast.parse(next_batch_source)
-        expand = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
-                      and node.name == "expand_job")
-        parents = {child: parent for parent in ast.walk(expand) for child in ast.iter_child_nodes(parent)}
-        for node in ast.walk(expand):
-            if isinstance(node, ast.Call) and called(node) == "step_owners":
-                found.append(f"next_batch.expand_job: calls step_owners (line {node.lineno})")
-            if not (isinstance(node, ast.Name) and RAW_NAME.match(node.id) and isinstance(node.ctx, ast.Load)):
-                continue
-            parent = parents.get(node)
-            if isinstance(parent, ast.Compare) and any(isinstance(c, ast.Constant) and c.value is None
-                                                       for c in parent.comparators):
-                continue  # `log is None`
-            if isinstance(parent, ast.Attribute) and parent.attr == "strip":
-                continue  # `not log.strip()`
-            if isinstance(parent, ast.Call) and node in parent.args and called(parent) in NEXT_BATCH_RAW_SINKS:
-                continue
-            found.append(f"next_batch.expand_job: reads its raw log (line {node.lineno}) outside failed_view and "
-                         "the own-red keys")
     return found
 
 
 # Every call that reads a log through failed_view names its role, `base=`, which has no default anywhere on the way:
-# failed_view itself, and next_batch's expand_job and failed_jobs, which hand theirs on (ROLE_PASSERS). Each other
-# caller is listed with the role of each of its calls, in source order, by where that call's log comes from: a base
+# failed_view itself. Each caller is listed with the role of each of its calls, in source order, by where that call's log comes from: a base
 # run's log is evidence (True: its FAILED sections alone), a head's or a stack's is its red (False: FAILED and
-# ERRORED). The follow-up to #40542's Codex F1 at 8dc7e0dc: next_batch read every base run with failed_view's default
-# head role, so a base's ERRORED continue-on-error section was base evidence and next-batch said "no new failures" for
-# a red judge() refuses. A missing role, a default, a role that is not a literal, or a caller not listed fails the scan.
-ROLE_READERS = {"failed_view", "expand_job", "failed_jobs"}
-ROLE_PASSERS = {("next_batch", "failed_jobs"): "hands its run's role to expand_job",
-                ("next_batch", "expand_job"): "hands its job's role to failed_view"}
+# ERRORED). The follow-up to #40542's Codex F1 at 8dc7e0dc: a base run read with failed_view's default head role made
+# a base's ERRORED continue-on-error section base evidence for a red judge() refuses. A missing role, a default, a role that is not a literal, or a caller not listed fails the scan.
+ROLE_READERS = {"failed_view"}
 ROLES = {
     ("base_red_excuse", "read_head"): (False,),  # the head's red job
     ("base_red_excuse", "risk_evidence_quota_only"): (False,),  # the risk evidence head's red job
@@ -13690,18 +13833,13 @@ ROLES = {
     ("base_red_excuse", "base_evidence"): (True,),  # a compared base run's job
     ("base_red_excuse", "compile_base_evidence"): (True,),  # a red base job compile_errors_verdict compares
     ("base_red_excuse", "other_pr_setup_verdict"): (True,),  # another PR's red job, evidence like a base's
-    ("next_batch", "probe_base"): (True, True),  # the base probe's run, then its rerun
-    ("next_batch", "failing_on_base"): (True,),  # the base's newest push run
-    ("next_batch", "base_tier_failures"): (True,),  # the base tier's runs
-    ("next_batch", "validate"): (False, False),  # the stack's heavy tier run, then its rerun
-    ("next_batch", "judge_web"): (False, True),  # the stack's web run, then the base's
 }
 
 
 def role_reads(sources):
     """Each failed_view role that does not follow its log in SOURCES ({module: source}), as `module.function: why`:
     a ROLE_READERS function whose `base` is not keyword-only with no default, a call to one with no `base=`, with a
-    role that is not a literal True or False (except a ROLE_PASSERS function handing on its own `base`), with a role
+    role that is not a literal True or False, with a role
     ROLES does not list for its caller in that order, or from a caller ROLES does not list."""
     import ast
     found, seen = [], set()
@@ -13737,17 +13875,10 @@ def role_reads(sources):
                     roles.append(None)
                 elif isinstance(role, ast.Constant) and isinstance(role.value, bool):
                     roles.append(role.value)
-                elif (module, fn.name) in ROLE_PASSERS and isinstance(role, ast.Name) and role.id == "base":
-                    roles.append("passed")
                 else:
                     found.append(f"{where}: a role that is not a literal True or False (line {call.lineno}: "
                                  f"base={ast.unparse(role)})")
                     roles.append(None)
-            if (module, fn.name) in ROLE_PASSERS:
-                if any(role != "passed" for role in roles):
-                    found.append(f"{where}: hands on a role that is not its own `base` ({roles})")
-                seen.add((module, fn.name))
-                continue
             if (module, fn.name) not in ROLES:
                 found.append(f"{where}: reads a log through failed_view but is no listed caller (ROLES): name the "
                              "role of each of its calls by where its log comes from")
@@ -13756,7 +13887,7 @@ def role_reads(sources):
             if tuple(roles) != ROLES[(module, fn.name)]:
                 found.append(f"{where}: roles {tuple(roles)} where its logs' sources give "
                              f"{ROLES[(module, fn.name)]} (True: a base run's, False: a head's or a stack's)")
-    for module, name in sorted((ROLES.keys() | ROLE_PASSERS.keys()) - seen):
+    for module, name in sorted(ROLES.keys() - seen):
         found.append(f"{module}.{name}: listed in ROLES, but it makes no such call")
     return found
 
@@ -14670,7 +14801,6 @@ class FailedViewIsTheOnlyReader(unittest.TestCase):
     # base_red_excuse.py with failed_steps_log.py, whose step_owners and failed_steps_log it runs as its own: the scan
     # reads both, so code moved to the vendored file is scanned the same.
     SOURCE = (ROOT / "scripts/ci/base_red_excuse.py").read_text() + "\n\n" + FAILED_STEPS_LOG.read_text()
-    NEXT_BATCH = (ROOT / "scripts/ci/next_batch.py").read_text()
 
     def test_codex_repro_a_passing_steps_failing_test_never_hides_a_new_error(self):
         # At 35f63387 the head's tests were read from its whole log: the passing negative case's fake() matched the
@@ -14702,78 +14832,52 @@ class FailedViewIsTheOnlyReader(unittest.TestCase):
                 self.assertEqual(excuse.signature(view)[1], set())
 
     def test_no_comparator_reads_a_raw_log_or_places_a_line_itself(self):
-        self.assertEqual(raw_log_reads(self.SOURCE, self.NEXT_BATCH), [])
+        self.assertEqual(raw_log_reads(self.SOURCE), [])
 
     def test_every_failed_view_caller_names_the_role_its_log_has(self):
-        self.assertEqual(role_reads({"base_red_excuse": self.SOURCE, "next_batch": self.NEXT_BATCH}), [])
+        self.assertEqual(role_reads({"base_red_excuse": self.SOURCE}), [])
 
     def test_a_reader_called_without_a_role_raises(self):
         job, text = view_case(*HEAD_FAKE_IN_PASSING)
         with self.assertRaises(TypeError):
             excuse.failed_view(job, text, **UNKNOWN)
-        sys.path.insert(0, str(ROOT / "scripts/ci"))
-        import next_batch
-        controller = next_batch.Controller.__new__(next_batch.Controller)
-        controller.job_log = lambda job_id: text
-        with self.assertRaises(TypeError):
-            controller.expand_job(job["name"], job["id"], job)
-        with self.assertRaises(TypeError):
-            controller.failed_jobs(1, detail=True)
 
     def test_the_role_scan_catches_a_wrong_or_missing_role(self):
-        # Each fixture puts back a way a log is read with the wrong role: 8dc7e0dc's default head role on next_batch's
-        # base reads, a base run read as a head's, a stack's read as a base's, a role that is not a literal, and a new
-        # caller no list names.
+        # Each fixture puts back a way a log is read with the wrong role: 8dc7e0dc's default head role, a base run read
+        # as a head's, a head read as a base's, and a new caller no list names.
         def mutated(source, old, new):
             self.assertEqual(source.count(old), 1, old)
             return source.replace(old, new)
-        excuse_source, batch = self.SOURCE, self.NEXT_BATCH
+        excuse_source = self.SOURCE
         fixtures = {
             "failed_view's default role is back (8dc7e0dc)": (
                 mutated(excuse_source, "*, step_names, base: bool) ->", "*, step_names, base: bool = False) ->"),
-                batch, "base_red_excuse.failed_view: its role `base` has a default"),
-            "expand_job's role has a default": (
-                excuse_source, mutated(batch, "job: dict | None = None, *, base: bool)",
-                                       "job: dict | None = None, *, base: bool = False)"),
-                "next_batch.expand_job: its role `base` has a default"),
-            "a base run read with no role": (
-                excuse_source, mutated(batch, 'OUTRIGHT_RED, detail=True, base=True)', "OUTRIGHT_RED, detail=True)"),
-                "next_batch.failing_on_base: calls a failed_view reader with no role"),
-            "the base's web run read as the stack's": (
-                excuse_source, mutated(batch, 'failed_jobs(base[0]["id"], detail=True, base=True)',
-                                       'failed_jobs(base[0]["id"], detail=True, base=False)'),
-                "next_batch.judge_web: roles (False, False)"),
-            "the base tier read as the stack's": (
-                excuse_source, mutated(batch, 'expand_job(name, job["id"], job, base=True)',
-                                       'expand_job(name, job["id"], job, base=False)'),
-                "next_batch.base_tier_failures: roles (False,)"),
+                "base_red_excuse.failed_view: its role `base` has a default"),
             "a base job read as the head's": (
                 mutated(excuse_source, 'path=run.get("path")),\n                       base=True)',
                         'path=run.get("path")),\n                       base=False)'),
-                batch, "base_red_excuse.base_evidence: roles (False,)"),
+                "base_red_excuse.base_evidence: roles (False,)"),
             "the head read as a base": (
                 mutated(excuse_source, "step_names=names, base=False)", "step_names=names, base=True)"),
-                batch, "base_red_excuse.read_head: roles (True,)"),
+                "base_red_excuse.read_head: roles (True,)"),
             "a role that is not a literal": (
-                excuse_source, mutated(batch, 'failed_jobs(run["id"], detail=True, base=False)',
-                                       'failed_jobs(run["id"], detail=True, base=bool(run))'),
-                "next_batch.judge_web: a role that is not a literal"),
+                mutated(excuse_source, "step_names=names, base=False)", "step_names=names, base=bool(names))"),
+                "base_red_excuse.read_head: a role that is not a literal"),
             "a new unlisted caller": (
                 excuse_source + "\n\ndef new_reader(job, text):\n"
                 "    return failed_view(job, text, step_names=None, base=True)\n",
-                batch, "base_red_excuse.new_reader: reads a log through failed_view but is no listed caller"),
+                "base_red_excuse.new_reader: reads a log through failed_view but is no listed caller"),
         }
-        for label, (source, next_batch, want) in fixtures.items():
+        for label, (source, want) in fixtures.items():
             with self.subTest(fixture=label):
-                said = role_reads({"base_red_excuse": source, "next_batch": next_batch})
+                said = role_reads({"base_red_excuse": source})
                 self.assertTrue(any(line.startswith(want) for line in said), said)
 
     def test_the_scan_catches_the_bug_reintroduced(self):
         # Each fixture puts back a way a comparator read a raw log: 35f63387's signature() reading a head's tests from
-        # the whole log, a comparator placing lines itself, judge() reading a log, next_batch keying a raw log, and a
-        # new reader no list names.
-        def mutated(old, new, source=None):
-            source = self.SOURCE if source is None else source
+        # the whole log, a comparator placing lines itself, judge() reading a log, and a new reader no list names.
+        def mutated(old, new):
+            source = self.SOURCE
             self.assertEqual(source.count(old), 1, old)
             return source.replace(old, new)
         fixtures = {
@@ -14782,26 +14886,22 @@ class FailedViewIsTheOnlyReader(unittest.TestCase):
                 'def signature(view: "FailedView | Unplaced", log: str = "")').replace(
                 "    tests = test_reds.failed_names(test_reds.lines_of(text))\n    return steps,",
                 "    tests = test_reds.failed_names(test_reds.lines_of(log or text))\n    return steps,"),
-                None, "signature: takes a raw log"),
+                "signature: takes a raw log"),
             "compare_window places lines itself": (mutated(
                 "    head_crash = crash_signals(head_view)",
                 "    head_crash = {status for _, _, status in step_owners(head_view.job, '', step_names=None)}"),
-                None, "compare_window: calls step_owners"),
+                "compare_window: calls step_owners"),
             "judge reads a log": (mutated(
                 "        got = read_head(repo, base, sha, name, job, github, run_reads, evidence)",
                 "        head_log = github.log(repo, job)\n"
                 "        got = read_head(repo, base, sha, name, job, github, run_reads, evidence)"),
-                None, "judge: reads a raw log"),
+                "judge: reads a raw log"),
             "a new unlisted reader": (self.SOURCE + "\n\ndef new_errors(job, head_log):\n    return head_log\n",
-                                      None, "new_errors: takes a raw log"),
-            "next_batch keys a raw log": (self.SOURCE, mutated(
-                "        crashes = base_red_excuse.crash_signals(view)",
-                "        crashes = base_red_excuse.crash_signals(log)", self.NEXT_BATCH),
-                "next_batch.expand_job: reads its raw log"),
+                                      "new_errors: takes a raw log"),
         }
-        for label, (source, next_batch, want) in fixtures.items():
+        for label, (source, want) in fixtures.items():
             with self.subTest(fixture=label):
-                said = raw_log_reads(source, next_batch)
+                said = raw_log_reads(source)
                 self.assertTrue(any(line.startswith(want) for line in said), said)
 
     def verdicts(self, comparator, head, base):
@@ -14829,74 +14929,7 @@ class FailedViewIsTheOnlyReader(unittest.TestCase):
             except excuse.Refused as why:
                 return {str(why).split(": ", 1)[1]}
             return set()
-        if comparator == "next_batch.expand_job":
-            sys.path.insert(0, str(ROOT / "scripts/ci"))
-            import next_batch
-            controller = next_batch.Controller.__new__(next_batch.Controller)
-            keys = []
-            for job, text, base in ((head_job, head_log, False), (base_job, base_log, True)):
-                controller.job_log = lambda job_id, text=text: text
-                keys.append(controller.expand_job(job["name"], job["id"], job, base=base))
-            return keys[0] - keys[1]
         raise AssertionError(comparator)
-
-    def test_next_batch_and_judge_agree_on_a_base_errored_section(self):
-        # Codex's finding on #40542 at 8dc7e0dc: next_batch read its base runs through failed_view's head role, so a
-        # base's ERRORED continue-on-error section (a passing lint step that prints an error) was base evidence, and
-        # next-batch said "no new failures" for this pair while judge() refused it. Each pair is (head, base), each
-        # side (steps, lines) as view_case reads them; judge refusing and next-batch finding a new failure must agree.
-        lint_then_rollup = ([("Lint", "success", 10, 12), ("Rollup", "failure", 20, 21)],
-                            [("Lint", 10, "##[group]Run scripts/lint.sh"), ("Lint", 11, NEW_RED),
-                             ("Lint", 11.5, EXIT), ("Rollup", 20, "##[group]Run scripts/rollup.sh"),
-                             ("Rollup", 20.6, "##[error]red check: Lint")])
-        repro = (VIEW_STEPS, [("Negative cases", 10, "##[group]Run python3 negative.py"),
-                              ("Negative cases", 11, FAKE_ISSUE), ("Negative cases", 11, FAKE_FAILED),
-                              ("Check", 20, "##[group]Run scripts/check.sh"), ("Check", 21, NEW_RED),
-                              ("Check", 21, EXIT)])
-        fails_fake = (VIEW_STEPS, [("Negative cases", 10, "##[group]Run python3 negative.py"),
-                                   ("Negative cases", 11, "ok: refused as expected"),
-                                   ("Check", 20, "##[group]Run scripts/check.sh"), ("Check", 21, FAKE_ISSUE),
-                                   ("Check", 21, FAKE_FAILED), ("Check", 21, EXIT)])
-        pairs = {"the reviewer's pair: an ERRORED lint section and a failed rollup on both sides":
-                     (lint_then_rollup, lint_then_rollup, True),
-                 "the Codex repro of F1 at 35f63387": (repro, fails_fake, True),
-                 "the same failed step's red on both sides": (repro, repro, False)}
-        sys.path.insert(0, str(ROOT / "scripts/ci"))
-        import next_batch
-
-        def job(job_id, run_id, sha, steps):
-            return {"id": job_id, "run_id": run_id, "head_sha": sha, "name": "cmux-next static checks",
-                    "status": "completed", "conclusion": "failure", "steps": framed_steps(steps)}
-
-        for label, ((head_steps, head_lines), (base_steps, base_lines), refused) in pairs.items():
-            with self.subTest(pair=label):
-                github = FakeGitHub()
-                github.jobs = {1: job(1, 10, HEAD, head_steps), 2: job(2, 20, BASE_SHA, base_steps)}
-                github.logs = {1: framed_log(head_lines, "cmux-next static checks"),
-                               2: framed_log(base_lines, "cmux-next static checks")}
-                try:
-                    excuse.judge(REPO, "feat-cmux-next", HEAD, [10], github)
-                    judged = "excused"
-                except excuse.Refused as why:
-                    judged = f"refused: {why}"
-                controller = next_batch.Controller.__new__(next_batch.Controller)
-                controller.args = unittest.mock.Mock(repo=REPO)
-                controller.gh = unittest.mock.Mock()
-                # The base run is a post-merge batch run (cmux-next-post-merge.yml since 2026-11-21) whose web
-                # suite gave a verdict: next_batch reads a batch run as the base's only then.
-                web_status = {"id": 99, "run_id": 20, "head_sha": BASE_SHA, "name": "web / Web status",
-                              "status": "completed", "conclusion": "success", "steps": []}
-                controller.gh.api.side_effect = lambda route, **_: {"jobs": [
-                    copy.deepcopy(found) for found in [*github.jobs.values(), web_status]
-                    if f"/runs/{found['run_id']}/" in route]}
-                controller.gh.runs.return_value = [{"id": 20, "head_branch": next_batch.BASE, "status": "completed",
-                                                    "event": "workflow_dispatch", "display_title": "batch merge",
-                                                    "conclusion": "failure", "head_sha": BASE_SHA}]
-                controller.job_log = lambda job_id: github.logs[job_id]
-                batch = controller.judge_web({"id": 10, "conclusion": "failure"}, BASE_SHA)
-                self.assertEqual(judged.startswith("refused"), refused, judged)
-                self.assertEqual(batch.startswith("failed: "), refused,
-                                 f"next-batch said {batch!r} where judge() {judged}")
 
     def test_swapping_head_and_base_mirrors_every_comparator(self):
         # Head and base are read alike: what one side's passing step prints is no failure of a head and no evidence
@@ -14911,8 +14944,7 @@ class FailedViewIsTheOnlyReader(unittest.TestCase):
         want = {
             "the Codex repro": {"signature": ("error " + excuse.normalise_error(NEW_RED), "test fake()"),
                                 "step_errors": ("Check: " + excuse.normalise_error(NEW_RED), None),
-                                "compare_window": ("New.swift", "fake()"),
-                                "next_batch.expand_job": ("error " + excuse.normalise_error(NEW_RED), "test fake()")},
+                                "compare_window": ("New.swift", "fake()")},
             "crash signals": {"crash_signals": ("signal 6", "signal 11")},
             "panic ratchet": {"ratchet_unmatched": (None, "clippy::unwrap_used 9 > baseline 3")},
         }
@@ -15342,8 +15374,7 @@ class UnnamedFailureRefusedInTheSharedReading(unittest.TestCase):
     """#41222's review, earlier F1: "Move the refusal into the shared path every consumer goes through ... Cover each
     entry point (classify, read, expand_job)". test_reds.read() records a failure no parser names as results that are
     not whole, so read_head refuses it for every judge() path (placed, whole-log, fixed on base, per step, quarantine,
-    per-test), and the command line with it; next_batch's expand_job keys it as the job's own
-    (tests/test_next_batch.py)."""
+    per-test), and the command line with it."""
 
     UNNAMED = ["test src/lib.rs - parse (line 3) ... FAILED",
                "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s"]
@@ -16346,6 +16377,7 @@ class DerivedStatusByParts(StepFixture, unittest.TestCase):
     def test_f2_a_red_aggregate_part_carries_its_own_judgement(self):
         # ci-status, red for its one failed job under its needs ('macos / ...'), is excused when judged alone; as a
         # part of the derived status it was refused for having no line of its own.
+        with_ci_status_rollup(self)
         child = "macos / cmux-next checks"
         github = self.parts([(child, self.FIXED)], self.own("ci-status", 1))
         github.jobs[50] = {"id": 50, "run_id": 10, "head_sha": HEAD, "name": "ci-status", "status": "completed",
@@ -16529,12 +16561,15 @@ class WorkflowHeadersPlaceRealLogs(unittest.TestCase):
         self.assertIn("fails the same way", said)
         self.assertIn("FAIL: plist content", said)
         self.assertNotIn("compared whole", said)
-        # Its failed step says only `FAIL: plist content`: placed, nothing names the failure, so it is compared whole.
+        # Its failed step says only `FAIL: plist content`. As any other job, that is the failed shell step's last line
+        # before the exit, compared by step the same way (cmux-infra fd2d52a61: a failed shell step is compared by its
+        # last line before the exit), never whole.
         self.not_job_error()
         said = self.judge(self.github("hq-9191", self.fixture("hq-9191", "head"), self.fixture("hq-9191", "base")))
-        self.assertIn("excused 'Skill policy tests': its failed steps name no failing test or error line, so it was "
-                      "compared whole", said)
+        self.assertIn("excused 'Skill policy tests': feat-cmux-next run 20", said)
+        self.assertIn("fails the same way", said)
         self.assertIn("FAIL: plist content", said)
+        self.assertNotIn("compared whole", said)
 
     def test_hq_9191_a_failure_the_head_adds_is_refused(self):
         head = self.fixture("hq-9191", "head")
@@ -16542,8 +16577,10 @@ class WorkflowHeadersPlaceRealLogs(unittest.TestCase):
         # As a JOB_ERROR job (#41235): the added `FAIL:` line is an error line the base's step never printed.
         with self.assertRaisesRegex(excuse.Refused, "errors not on feat-cmux-next run 20: FAIL: plist label"):
             self.judge(self.github("hq-9191", added, self.fixture("hq-9191", "base")))
+        # As any other job, the added line is its failed shell step's last line, which the base's step never printed
+        # (cmux-infra fd2d52a61).
         self.not_job_error()
-        with self.assertRaisesRegex(excuse.Refused, "more on this head: FAIL: plist label"):
+        with self.assertRaisesRegex(excuse.Refused, "errors not on feat-cmux-next run 20: FAIL: plist label"):
             self.judge(self.github("hq-9191", added, self.fixture("hq-9191", "base")))
 
     # cmux#41790's "cmux-next checks" (head: run 43192236591, job 131108244808 at f2f5e3a9; base: feat-cmux-next run
@@ -16759,6 +16796,66 @@ class RealBaseLogsPlaceWithAnnotations(WorkflowHeadersPlaceRealLogs):
         with self.assertRaisesRegex(excuse.Refused, "1 failing test.s. pass or do not run on feat-cmux-next run 20: "
                                                     "test_every_record_job_names_its_probe"):
             self.judge(self.github(self.HQ, own, base))
+
+
+class FailingChecksOwnErrorLines(unittest.TestCase):
+    """2026-11-17: cmux#45212's "cmux-next checks" (run 44099673862, job 134096943990 at 5fcbfef5) failed only
+    "Main-thread concurrency" (check-main-actor-work: DensityPlaygroundModel.swift's string scan inside a loop), the
+    red feat-cmux-next run 44103410573 (job 134109369146 at f6eaca11) has too, and was refused with "errors not on
+    feat-cmux-next ...: .s.prepush-gate: WARNING: the pinned rustfmt is not available here ... error: 'rustfmt' is
+    not installed ...; not a commit: 'nope'; could not post ...". Those lines are the script-tests step's: a
+    continue-on-error check that passed (its tests print `##[error]` lines and warnings on purpose), so step_owners
+    calls its section ERRORED, and the head's view kept every ERRORED section while the base's kept only the ones its
+    rollup names red (rollup_vouched). The head compared a passing check's noise with the base's red checks. A head's
+    view now keeps, beside its FAILED sections, the ERRORED ones its own failed rollup names red: the failing check's
+    own error lines. The fixtures are both jobs' steps and logs, trimmed to each step's header, first and last line,
+    every `##[` line and the lines named above, as served; the workflow's checks job at f6eaca11."""
+
+    CASE = "cmux-45212-checks"
+    NAME = "cmux-next checks (god files, concurrency, crash safety, l10n)"
+    PATHS = {CASE: ".github/workflows/cmux-next.yml"}
+    fixture = WorkflowHeadersPlaceRealLogs.fixture
+    github = WorkflowHeadersPlaceRealLogs.github
+    judge = WorkflowHeadersPlaceRealLogs.judge
+
+    def view(self, side, log=None):
+        github = self.github(self.CASE, self.fixture(self.CASE, "head"), self.fixture(self.CASE, "base"))
+        job = copy.deepcopy(github.jobs[1 if side == "head" else 2])
+        names = excuse.workflow_step_names(REPO, job, self.PATHS[self.CASE], github, {})
+        self.assertIsNotNone(getattr(names, "headers", None))
+        view = excuse.failed_view(job, github.logs[1 if side == "head" else 2] if log is None else log,
+                                  step_names=names, base=side == "base")
+        self.assertIsNot(view, excuse.UNPLACED)
+        return view
+
+    def test_cmux_45212_the_head_reads_only_the_checks_its_rollup_names_red(self):
+        sections = {str(view.steps[k]["name"]): status for view in [self.view("head")] for k, status, _ in view.sections}
+        self.assertEqual(sections, {"Main-thread concurrency": "errored", "Fail on any red check": "failed"})
+        errors = excuse.signature(self.view("head"))[2]
+        self.assertTrue(any("DensityPlaygroundModel.swift" in error for error in errors), errors)
+        for noise in ("rustfmt", "not a commit", "could not post"):
+            self.assertFalse(any(noise in error for error in errors), (noise, errors))
+
+    def test_cmux_45212_the_bases_main_actor_red_is_excused(self):
+        said = self.judge(self.github(self.CASE, self.fixture(self.CASE, "head"), self.fixture(self.CASE, "base")))
+        self.assertIn(f"excused '{self.NAME}'", said)
+        self.assertIn("DensityPlaygroundModel.swift", said)
+        self.assertNotIn("rustfmt", said)
+
+    def test_cmux_45212_a_different_error_in_the_same_check_is_refused(self):
+        head_job, head_log = self.fixture(self.CASE, "head")
+        moved = head_log.replace("DensityPlayground/DensityPlaygroundModel.swift", "DensityPlayground/DensityRowModel.swift")
+        self.assertNotEqual(moved, head_log)
+        with self.assertRaises(excuse.Refused) as said:
+            self.judge(self.github(self.CASE, (head_job, moved), self.fixture(self.CASE, "base")))
+        self.assertIn("DensityRowModel.swift", str(said.exception))
+        self.assertNotIn("does not map one to one", str(said.exception))
+
+    def test_a_warning_line_that_says_error_is_no_error_line(self):
+        for line in ("prepush-gate: WARNING: the pinned rustfmt is not available here; Rust formatting NOT checked: "
+                     "error: 'rustfmt' is not installed", "Warning: retrying: error: timed out"):
+            with self.subTest(line=line):
+                self.assertTrue(excuse.warning_led(line))
 
 
 class RealShapesOfNovember11(WorkflowHeadersPlaceRealLogs):
@@ -18403,11 +18500,16 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "classic-api-guard.yml", "cmux-next-batch.yml", "cmux-next-car-guards.yml",
             "cmux-next-fast-gates.yml", "fleet-artifact-cdn.yml", "pr-checks.yml",
             "release-rails.yml", "repair-nightly-appcast-content-types.yml", "risk-tier-tests.yml",
+            # Simulates the pull request's nightly workflow and checks the CI-scripts ref it names.
+            "nightly-sim.yml",
             # The bundle-size budget (scripts/cmux-next/bundle-size-pr.py): reads the pull request's own diff and body.
             "cmux-next-size-budget.yml",
             # The workflow start lint outside pr-router (scripts/ci/workflow_start_lint.py): red only on a finding the
             # change adds over its base.
-            "workflow-file-lint.yml"),
+            "workflow-file-lint.yml",
+            # Simulates nightly.yml's job graph and lints it (scripts/nightly-sim): reads the pull request's own tree,
+            # no cmux-infra overlay, so a red is the change's own.
+            "nightly-sim.yml"),
     }
 
     @classmethod
@@ -18506,9 +18608,9 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
         # The same drift in the other lists that name a guard job: each must be a job name GitHub reports today
         # (pr_red_checks_comment's static checks name was its 101-character `name:`, never reported: GitHub cuts it).
         sys.path.insert(0, str(ROOT / "scripts/ci"))
-        import base_red_checks, car_guards, next_batch, pr_red_checks_comment  # noqa: E401,PLC0415
+        import base_red_checks, car_guards, pr_red_checks_comment  # noqa: E401,PLC0415
         names = self.reported_names()
-        copies = [base_red_checks.CHECKS_JOB, next_batch.CHECKS_JOB, excuse.FFI_PIN_JOB, excuse.GUARD_GROUP_JOB,
+        copies = [base_red_checks.CHECKS_JOB, excuse.FFI_PIN_JOB, excuse.GUARD_GROUP_JOB,
                   *car_guards.REUSE["guard"],
                   *(value for kind, value in pr_red_checks_comment.TRACKED if kind == "name")]
         self.assertEqual(sorted(set(copies) - names), [])

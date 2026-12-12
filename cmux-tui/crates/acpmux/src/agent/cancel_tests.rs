@@ -60,7 +60,7 @@ async fn an_answer_between_the_cancel_and_the_cleanup_is_dropped_as_late() {
 async fn a_cancelled_request_within_forgets_its_entry_and_tells_the_agent() {
     let hold = std::env::temp_dir().join(format!("amx-within-{}", uuid::Uuid::now_v7()));
     std::fs::create_dir_all(&hold).unwrap();
-    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let fake = crate::manifest_path("/tests/fake_agent.py");
     let profile: HarnessProfile = serde_json::from_value(json!({
         "argv": ["python3", fake],
         "env": {"FAKE_SET_MODE_HOLD": hold.display().to_string()},

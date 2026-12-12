@@ -11,12 +11,12 @@ extension NSView {
         wantsLayer = true
         guard let layer else { return }
         let rimmed = floating || docked
+        DockRimView.place(in: self, shows: rimmed)
         let radius: CGFloat = rimmed ? Metrics.surfaceCornerRadius : 0
-        guard layer.cornerRadius != radius || (layer.shadowOpacity > 0) != floating || (layer.borderWidth > 0) != rimmed else { return }
+        guard layer.cornerRadius != radius || (layer.shadowOpacity > 0) != floating else { return }
         layer.cornerRadius = radius
         layer.cornerCurve = .continuous
-        layer.borderWidth = rimmed ? 1 : 0
-        layer.borderColor = rimmed ? NSColor.separatorColor.cgColor : nil
+        layer.borderWidth = 0 // the rim is `DockRimView`, in the theme's pane border color
         layer.shadowOpacity = floating ? 0.35 : 0
         layer.shadowRadius = floating ? 18 : 0
         layer.shadowOffset = CGSize(width: 0, height: -4)
@@ -24,8 +24,6 @@ extension NSView {
         layer.masksToBounds = false
     }
 
-    /// The chrome of `workspace`'s view in a frame of `docks`: Floating for an overlay dock, the rim for a dock held
-    /// at an edge, plain for the stage and the workspaces shown beside it.
     public func applyDockedWorkspaceChrome(workspace: String, in docks: WindowDocks) {
         let dock = docks.visible.first { $0.workspace == workspace }
         applyDockedWorkspaceChrome(floating: dock?.mode == .overlay, docked: dock.map { $0.mode != .overlay } ?? false)
@@ -40,5 +38,50 @@ extension NSView {
         withExtendedLifetime(table) {
             sortSubviews(compareStacking, context: Unmanaged.passUnretained(table).toOpaque())
         }
+    }
+}
+
+/// A dock's rim: the line around a docked or floating workspace, drawn in the theme's pane border color
+/// (`Palette.paneBorder`, the color of the main panes' borders) at one device pixel, read in the dock's own theme
+/// scope and again whenever the theme changes or the dock shows after being hidden. Clicks pass through it.
+@MainActor
+final class DockRimView: NSView {
+    private static let identifier = NSUserInterfaceItemIdentifier("cmux.dock.rim")
+
+    /// Adds the rim on top of `host` (or removes it), sized to `host`.
+    static func place(in host: NSView, shows: Bool) {
+        let rim = host.subviews.first { $0.identifier == identifier } as? DockRimView
+        guard shows else { rim?.removeFromSuperview(); return }
+        let view = rim ?? DockRimView(frame: host.bounds)
+        if rim == nil {
+            view.identifier = identifier
+            view.autoresizingMask = [.width, .height]
+            host.addSubview(view, positioned: .above, relativeTo: nil)
+        } else if host.subviews.last !== view {
+            host.addSubview(view, positioned: .above, relativeTo: nil)
+        }
+        view.applyTheme()
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerCurve = .continuous
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); applyTheme() }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); applyTheme() }
+    override func viewDidUnhide() { super.viewDidUnhide(); applyTheme() }
+    override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); applyTheme() }
+
+    func applyTheme() {
+        guard let layer else { return }
+        layer.cornerRadius = Metrics.surfaceCornerRadius
+        layer.borderWidth = 1 / max(1, window?.backingScaleFactor ?? 2)
+        layer.borderColor = performWithTheme { Palette.paneBorder }.cgColor
     }
 }

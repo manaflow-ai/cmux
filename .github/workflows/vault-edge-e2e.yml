@@ -50,7 +50,7 @@ jobs:
     with:
       name: vault-edge-e2e
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   e2e:
     # The own-path push registers the workflow; only a dispatch creates test resources.
