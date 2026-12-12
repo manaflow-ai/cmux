@@ -423,6 +423,7 @@ jobs:
           filter: blob:none
           # BASH_ENV (above) sources scripts/ci/api_call_log/env.sh in every step.
           sparse-checkout: |
+            scripts/ci/
             scripts/ci/fleet_config.py
             scripts/ci/api_call_log/
             scripts/ci/cmux_tui_superseded_push.py
