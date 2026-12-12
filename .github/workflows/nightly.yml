@@ -1154,11 +1154,31 @@ jobs:
             echo "::warning::RC input mirror did not serve the expected source; using the normal source fallback"
           fi
       # Why: docs/ci/nightly-workflow-notes/2026-11-28-build-nightly-inputs-comments.md
+      # Why: docs/ci/nightly-workflow-notes/2026-12-05-nightly-source-from-the-host-mirror.md
+      - &nightly-source-mirror
+        name: Check out the build source from the host's git mirror
+        id: nightly-source-mirror
+        if: env.PREPARE_REUSED != 'true' && env.CMUX_SRC_LOCAL != '1' && (github.job != 'build-nightly-inputs' || env.CMUX_RC_INPUTS_EXACT != '1')
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: bash
+        env:
+          SHA: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          SELF_SHA: ${{ github.sha }}
+        run: |
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then
+              for at in "$SELF_SHA" "$SHA"; do
+                git -c safe.directory="$c" --git-dir="$c" show "$at:scripts/ci/nightly-source.sh" >"$RUNNER_TEMP/nightly-source-mirror.sh" 2>/dev/null && exec bash "$RUNNER_TEMP/nightly-source-mirror.sh" mirror "$SHA" "$c"
+              done
+            fi
+          done
+          echo "no ready host git mirror; this run's pack serves the build source"
       - &nightly-source-download-first
         name: Download the build source
         id: nightly-source-get-first
         # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-name-is-the-one-the-upload-used-pass-l1120.md
-        if: env.PREPARE_REUSED != 'true' && env.CMUX_SRC_LOCAL != '1' && needs.resolve-nightly-cmux-tui-client.outputs.source_artifact != '' && (github.job != 'build-nightly-inputs' || env.CMUX_RC_INPUTS_EXACT != '1')
+        if: env.PREPARE_REUSED != 'true' && env.CMUX_SRC_LOCAL != '1' && needs.resolve-nightly-cmux-tui-client.outputs.source_artifact != '' && (github.job != 'build-nightly-inputs' || env.CMUX_RC_INPUTS_EXACT != '1') && steps.nightly-source-mirror.outputs.ok != 'true'
         continue-on-error: true
         timeout-minutes: 5
         uses: &a-download actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -1177,10 +1197,12 @@ jobs:
       - &nightly-source-unpack
         name: Check out the build source from this run's pack
         id: nightly-source
-        if: steps.nightly-source-get-first.outcome == 'success' || steps.nightly-source-get.outcome == 'success'
+        if: steps.nightly-source-get-first.outcome == 'success' || steps.nightly-source-get.outcome == 'success' || steps.nightly-source-mirror.outputs.ok == 'true'
         continue-on-error: true
         timeout-minutes: 5
-        run: bash "$RUNNER_TEMP/nightly-source/unpack.sh" unpack "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}" "$RUNNER_TEMP/nightly-source"
+        run: |
+          if [ "${{ steps.nightly-source-mirror.outputs.ok }}" = true ]; then echo "ok=true" >>"$GITHUB_OUTPUT"; exit 0; fi
+          bash "$RUNNER_TEMP/nightly-source/unpack.sh" unpack "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}" "$RUNNER_TEMP/nightly-source"
       - &checkout-build-ref
         name: Checkout build ref
         id: checkout-build-ref
@@ -2455,6 +2477,7 @@ jobs:
         run: echo "The original run's daemon assets were retained by the unsigned resume."
 
       - *github-token-for-git
+      - *nightly-source-mirror
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
@@ -2837,6 +2860,7 @@ jobs:
       fixit_nofix: ${{ steps.fixit-nofix.outputs.nofix }}
     steps:
       - *github-token-for-git
+      - *nightly-source-mirror
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
@@ -2885,6 +2909,7 @@ jobs:
       red: ${{ steps.shelf.outcome == 'failure' || steps.shelf.outcome == 'cancelled' }}
     steps:
       - *github-token-for-git
+      - *nightly-source-mirror
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
@@ -3067,6 +3092,7 @@ jobs:
 
 
       - *github-token-for-git
+      - *nightly-source-mirror
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
@@ -3296,6 +3322,7 @@ jobs:
 
 
       - *github-token-for-git
+      - *nightly-source-mirror
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
@@ -3416,6 +3443,7 @@ jobs:
 
 
       - *github-token-for-git
+      - *nightly-source-mirror
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
@@ -4055,6 +4083,7 @@ jobs:
       NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
     steps:
       - *github-token-for-git
+      - *nightly-source-mirror
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
@@ -4177,6 +4206,7 @@ jobs:
       CHANNEL_DMG_PREFIX: *same-channel-dmg-prefix-10
     steps:
       - *github-token-for-git
+      - *nightly-source-mirror
       - *nightly-source-download-first
       - *nightly-source-download
       - *nightly-source-unpack
@@ -5040,6 +5070,7 @@ jobs:
             .node-version-22
             scripts/ci/deadline_http.py
             scripts/ci/gh_http.py
+            scripts/ci/nightly-steps/inline-18-report-where-the-leg-stood.sh
           sparse-checkout-cone-mode: false
       - name: Verify the image toolchains against this repo pins
         run: bash .publish-tooling/scripts/ci/nightly-steps/toolchain-verify.sh .publish-tooling
@@ -6389,6 +6420,11 @@ jobs:
             scripts/ci/download-run-artifact.py
             scripts/ci/deadline_http.py
             .gitmodules
+            scripts/ci/gh_budget_wait.sh
+            scripts/ci/nightly-steps/inline-21-generate-deltas-and-revised-ap.sh
+            scripts/select-ci-xcode.sh
+            scripts/ci/nightly-steps/inline-24-build-sign-notarize-and-upload.sh
+            scripts/ci/signing-keychain.sh
           sparse-checkout-cone-mode: false
 
       - &claim-publication-mac
@@ -6507,6 +6543,7 @@ jobs:
             scripts/ci/nightly-steps/republish-deltas-upload-appcasts.sh
             scripts/ci/nightly-steps/republish-deltas-upload-next-appcasts.sh
             .gitmodules
+            scripts/ci/nightly-steps/inline-02-wipe-this-job-s-credentials-an.sh
           sparse-checkout-cone-mode: false
 
       - *gh-app-token-write
@@ -7701,6 +7738,7 @@ jobs:
           sparse-checkout: |
             /*
             !/cmux-next-ios/verify/
+            /scripts/ci/result_key.py
       - *ci-infra-scripts-local
       - name: Pick the release from git and the manifest store, write the shadow feed and the comparison row
         env:
@@ -8894,6 +8932,7 @@ jobs:
             scripts/ci/download-run-artifact.py
             scripts/ci/deadline_http.py
             .gitmodules
+            scripts/ci/gh_budget_wait.sh
           sparse-checkout-cone-mode: false
 
       - *gh-app-token-read
