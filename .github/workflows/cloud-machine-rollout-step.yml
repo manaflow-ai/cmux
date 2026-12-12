@@ -43,7 +43,10 @@ jobs:
       name: artifacts
       deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
-    timeout-minutes: 5
+    # 5 minutes cancelled about one run in three inside the feat-cmux-next checkout alone (runs 48914740345,
+    # 48907159053, 48899474527, 48887150939: "Run actions/checkout" cancelled at 5:05), a base red with no fault in
+    # the step. The step itself takes about 2 minutes; 12 leaves the checkout room on a slow runner.
+    timeout-minutes: 12
     permissions:
       contents: read
     steps:
