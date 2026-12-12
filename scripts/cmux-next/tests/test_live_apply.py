@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -275,6 +276,32 @@ class ScopeTests(unittest.TestCase):
             git("commit", "-qm", "change")
             return live_apply.classify_range(repo, "HEAD~1", "HEAD")
 
+    def test_path_only_ranges_do_not_hydrate_swift_blobs(self):
+        cases = [
+            ("cmuxTests/ViewTests.swift", "struct T {}\n", "struct T { var x = 1 }\n", "no-app"),
+            ("cmux-next-ios/App/Root.swift", "struct V {}\n", "struct V { var x = 1 }\n", "ios-only"),
+            ("Packages/Shared/CmuxKit/Package.swift", "// old\n", "// new\n", "rebuild"),
+            (VIEW, "struct V {}\n", None, "swift-live"),
+        ]
+        for path, before, after, expected in cases:
+            with self.subTest(path=path):
+                with mock.patch.object(live_apply.subprocess, "run", wraps=subprocess.run) as run:
+                    result = self.range_verdict([(path, before, after)])
+                self.assertEqual(result["verdict"], expected)
+                diff_calls = [call.args[0] for call in run.call_args_list if "diff" in call.args[0]]
+                self.assertEqual(len(diff_calls), 1)
+                self.assertIn("--name-status", diff_calls[0])
+                self.assertFalse(any("cat-file" in call.args[0] or "grep" in call.args[0]
+                                     for call in run.call_args_list))
+
+    def test_path_only_shortcut_keeps_ffi_checksum_inspection(self):
+        manifest = live_apply.FFI_MANIFEST
+        old = "// app-ffi-pin-checksum: " + "a" * 64 + "\n"
+        new = "// app-ffi-pin-checksum: " + "b" * 64 + "\n"
+        self.assertEqual(self.range_verdict([(manifest, old, new)])["verdict"], "no-app")
+        self.assertEqual(self.range_verdict([(manifest, old, new + "// ordinary edit\n")])["verdict"],
+                         "rebuild")
+
     def test_a_type_declared_in_a_function_body_is_the_functions_code(self):
         before = "struct V {\n    func load() {\n        let x = 1\n    }\n}\n"
         after = ("struct V {\n    func load() {\n        struct Reply: Decodable { var stale: Bool }\n"
@@ -316,6 +343,32 @@ class ScopeTests(unittest.TestCase):
                          "swift-live")
         # An unchanged caller still calls the build's old symbol (a defaulted parameter keeps it compiling).
         self.assertEqual(self.range_verdict([(VIEW, before, after), (caller, uses, uses)])["verdict"], "rebuild")
+
+    def test_a_failed_caller_search_cannot_prove_a_signature_is_live(self):
+        from unittest import mock
+
+        caller = VIEW.replace("HomeHostView", "Caller")
+        before = "enum Rules {\n    static func row(_ a: Int) -> Int { a }\n}\n"
+        after = "enum Rules {\n    static func row(_ a: Int, b: Int = 0) -> Int { a + b }\n}\n"
+        uses = "struct C {\n    var n: Int { Rules.row(1) }\n}\n"
+        run = subprocess.run
+
+        def refused(argv, **kwargs):
+            if "grep" in argv:
+                return subprocess.CompletedProcess(argv, 128, "", "fatal: unable to read blob")
+            return run(argv, **kwargs)
+
+        # The unchanged caller needs its old symbol, even when git cannot read it.
+        with mock.patch.object(live_apply.subprocess, "run", side_effect=refused) as calls:
+            result = self.range_verdict([(VIEW, before, after), (caller, uses, uses)])
+        self.assertTrue(any("grep" in c.args[0] for c in calls.call_args_list))
+        self.assertEqual(result["verdict"], "rebuild")
+        self.assertIn("signature", result["reasons"])
+
+    def test_a_completed_caller_search_with_no_matches_is_valid(self):
+        before = "enum Rules {\n    static func unused(_ a: Int) -> Int { a }\n}\n"
+        after = "enum Rules {\n}\n"
+        self.assertEqual(self.range_verdict([(VIEW, before, after)])["verdict"], "swift-live")
 
     def test_a_method_of_a_class_that_can_be_subclassed_keeps_its_vtable_slot(self):
         before = "class V {\n    func f(_ a: Int) {}\n}\n"

@@ -61,7 +61,10 @@ def substitute(text: str, context: dict) -> str:
 
 def context(event: str = "push", one_job: str = "on", **extra) -> dict:
     return {"github.ref_name": "nightly-next", "github.ref": "refs/heads/nightly-next", "github.event_name": event,
-            "github.run_id": "43608103300", "vars.NIGHTLY_NEXT_ONE_JOB": one_job, **extra}
+            "github.run_id": "43608103300", "vars.NIGHTLY_NEXT_ONE_JOB": one_job,
+            # decide's push_like: a push run or the loop's retry (a one-job dispatch too, set by decide).
+            "needs.decide.outputs.push_like": "true" if event == "push" or extra.get("inputs.nightly_next_loop_retry") else "",
+            **extra}
 
 
 RETRY = {"inputs.nightly_next_loop_retry": "1"}
@@ -71,8 +74,8 @@ for name, ctx in (("a push run", context()), ("the loop's retry", context("workf
     group = substitute(top, ctx)
     if group != "nightly-build-nightly-next-run-43608103300":
         failures.append(f"with the one job on, {name} must be run-scoped at the workflow level, got {group!r}")
-# The one job off (the split jobs build): the workflow-level push group serializes them, as before.
-for name, ctx in (("a push run", context(one_job="")), ("the loop's retry", context("workflow_dispatch", "", **RETRY))):
+# An explicit one job opt-out (the split jobs build): the workflow-level push group serializes them, as before.
+for name, ctx in (("a push run", context(one_job="off")), ("the loop's retry", context("workflow_dispatch", "off", **RETRY))):
     group = substitute(top, ctx)
     if group != "nightly-build-nightly-next-push":
         failures.append(f"with the one job off, {name} must keep the workflow-level push group, got {group!r}")
@@ -140,7 +143,8 @@ choices = {var: sorted({""} | set(re.findall(rf"process\.env\.{env_name} === '([
            for var, env_name in one_job_vars.items()}
 for values in itertools.product(*choices.values()):
     vars_ctx = {f"vars.{var}": value for var, value in zip(choices, values)}
-    decide_env = {one_job_vars[var]: value for var, value in zip(choices, values)}
+    decide_env = {one_job_vars[var]: (value or "on") if var == "NIGHTLY_NEXT_ONE_JOB" else value
+                  for var, value in zip(choices, values)}
     for name, event, extra in (("a push run", "push", {}), ("the loop's retry", "workflow_dispatch", RETRY)):
         env = {**decide_env, "LOOP_RETRY": extra.get("inputs.nightly_next_loop_retry", "")}
         try:
@@ -162,12 +166,12 @@ if one_concurrency.get("cancel-in-progress") is not False:
 # One slot per signer Mac (docs/ci/nightly-workflow-notes.md#note-33): the pick's host on the attempt that made it,
 # else the run's own slot (a failed or skipped pick, or a re-run of failed jobs that kept an older pick): any
 # glaeda-trusted-next-signing runner signs, not one Mac (cmux#70704), so no Mac's slot is the fallback.
-PICK = "needs.pick-nightly-next-signer.outputs"
+PICK = "needs.pick-nightly-next-signer.outputs"  # the slot is named for the pick's host, whichever signer Mac it names
 for name, ctx in (("a push run", context()), ("the loop's retry", context("workflow_dispatch", **RETRY))):
     for pick_ctx, want in (({f"{PICK}.host": "cloud-mac-1", f"{PICK}.attempt": "1", "github.run_attempt": "1"},
-                            "nightly-next-one-push-ultra1"),
+                            "nightly-next-one-push-cloud-mac-1"),
                            ({f"{PICK}.host": "cmux75", f"{PICK}.attempt": "1", "github.run_attempt": "1"},
-                            "nightly-next-one-push-cmux15"),
+                            "nightly-next-one-push-cmux75"),
                            ({f"{PICK}.host": "", f"{PICK}.attempt": "", "github.run_attempt": "1"},
                             "nightly-next-one-push-43608103300"),
                            ({f"{PICK}.host": "cloud-mac-1", f"{PICK}.attempt": "1", "github.run_attempt": "2"},
@@ -186,8 +190,8 @@ PICK_JOB = JOBS.get("pick-nightly-next-signer") or {}
 if "pick-nightly-next-signer" not in (ONE.get("needs") or []):
     failures.append("nightly-next-one must need pick-nightly-next-signer (its group and pin)")
 pick_if = str(PICK_JOB.get("if", ""))
-for clause in ("github.ref == 'refs/heads/nightly-next'", "github.event_name == 'push'",
-               "inputs.nightly_next_loop_retry != ''", "needs.decide.outputs.one_job == 'true'", "!cancelled()"):
+for clause in ("github.ref == 'refs/heads/nightly-next'", "needs.decide.outputs.push_like == 'true'",
+               "needs.decide.outputs.one_job == 'true'", "!cancelled()"):
     if clause not in pick_if:
         failures.append(f"pick-nightly-next-signer runs only for a loop run with the one job on: its if lacks {clause!r}")
 other = substitute(one_group, {**context("workflow_dispatch"), "github.ref": "refs/heads/main", "github.ref_name": "main"})

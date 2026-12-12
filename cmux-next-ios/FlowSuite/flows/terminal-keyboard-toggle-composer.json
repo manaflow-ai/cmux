@@ -1,0 +1,15 @@
+{
+  "id": "terminal-keyboard-toggle-composer",
+  "title": "The terminal composer rides the keyboard when a show or hide is cut short (the key row's keyboard key, a quick tap then dismiss): it is never drawn below its resting place and never jumps, light and dark, iOS 26.5 and 27.2",
+  "source": ["regression:terminal-keyboard-toggle-composer"],
+  "kit": ["CmuxMobileTerminalTests/KeyboardDockInterruptTests", "CmuxMobileShellTests/FieldStepMeterTests"],
+  "ui": ["KeyboardToggleInterruptUITests"],
+  "paths": [
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/MobileKeyboardDock.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/MobileKeyboardFrameTracker.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/KeyboardPinTrace.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver.swift",
+    "cmux-next-ios/UITests/KeyboardToggleInterruptUITests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTerminalTests/KeyboardDockInterruptTests.swift"
+  ]
+}
