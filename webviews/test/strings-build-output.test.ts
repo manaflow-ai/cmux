@@ -59,8 +59,11 @@ test("ifUnchanged rewrites a changed table newer than its inputs and leaves a cu
   expect(writeStrings({ only: ["agentPane"], log: () => {} })).toBe(0);
   const table = path.join(repo, PAGES.agentPane.out);
   const made = fs.readFileSync(table, "utf8");
-  // Still valid JSON for any test reading the table meanwhile.
-  fs.writeFileSync(table, `${made} `);
+  // Another process can import the table mid-write. Publish the edit atomically
+  // like the generator does, so that file never needs a retry for truncated JSON.
+  const edited = `${table}.${process.pid}.tmp`;
+  fs.writeFileSync(edited, `${made} `);
+  fs.renameSync(edited, table);
   const later = new Date(Date.now() + 60_000);
   fs.utimesSync(table, later, later);
   expect(writeStrings({ only: ["agentPane"], ifUnchanged: true, log: () => {} })).toBe(0);

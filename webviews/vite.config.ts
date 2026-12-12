@@ -132,19 +132,21 @@ export default defineConfig({
       apply: "build",
       // Before Vite's CSS plugin turns the url()s into asset references.
       enforce: "pre",
-      transform(code, id) {
-        if (!id.endsWith("/katex/dist/katex.min.css")) return null;
-        let fonts = 0;
-        const out = code.replace(
-          /src:url\((fonts\/[^)]+\.woff2)\) format\("woff2"\)(?:,url\([^)]+\) format\("[^"]+"\))+/g,
-          (_, file) => {
-            fonts += 1;
-            return `src:url(${file}) format("woff2")`;
-          },
-        );
-        if (!fonts || /\.(woff|ttf)\)/.test(out))
-          throw new Error("cmux-katex-woff2-only: KaTeX's @font-face rules changed; update the pattern");
-        return { code: out, map: null };
+      transform: {
+        filter: { id: /\/katex\/dist\/katex\.min\.css$/ },
+        handler(code) {
+          let fonts = 0;
+          const out = code.replace(
+            /src:url\((fonts\/[^)]+\.woff2)\) format\("woff2"\)(?:,url\([^)]+\) format\("[^"]+"\))+/g,
+            (_, file) => {
+              fonts += 1;
+              return `src:url(${file}) format("woff2")`;
+            },
+          );
+          if (!fonts || /\.(woff|ttf)\)/.test(out))
+            throw new Error("cmux-katex-woff2-only: KaTeX's @font-face rules changed; update the pattern");
+          return { code: out, map: null };
+        },
       },
     },
     {
@@ -152,15 +154,17 @@ export default defineConfig({
       // main-thread exports but tree-shakes the worker entry (a self-registering
       // `onmessage` script with no exports) down to an empty chunk.
       name: "cmux-diff-worker-side-effects",
-      transform(code, id) {
-        if (id.endsWith("/@pierre/diffs/dist/worker/worker.js")) {
+      transform: {
+        filter: { id: /\/@pierre\/diffs\/dist\/worker\/worker\.js$/ },
+        handler(code) {
           return { code, map: null, moduleSideEffects: true };
-        }
-        return null;
+        },
       },
     },
   ],
   build: {
+    // The app serves these files from disk. Avoid gzipping every lazy chunk just for the size report.
+    reportCompressedSize: false,
     emptyOutDir: true,
     outDir,
     // The macOS app supplies its own host HTML (the CLI builds the diff viewer

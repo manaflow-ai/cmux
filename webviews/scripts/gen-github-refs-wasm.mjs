@@ -51,7 +51,6 @@ const tui = join(webviews, "..", "cmux-tui");
 const crate = join(tui, "crates", "cmux-github-refs");
 const out = join(webviews, "src", "githubRefs.wasm.ts");
 const TARGET = "wasm32-unknown-unknown";
-const bestEffort = process.argv.includes("--best-effort");
 
 // Speed, not size: every reply links through it (opt-level s drew 2x slower).
 // LTO and codegen units are the workspace's release profile's, which the standalone build does not read.
@@ -163,7 +162,9 @@ function moduleText(key, wasm) {
 // wasm module. Anything else is refused, so a bad or foreign copy can never put code in the page.
 function valid(key, text) {
   if (typeof text !== "string") return false;
-  const m = text.match(/^([^\n]*\n)\/\/ source ([0-9a-f]{16})\nexport const GITHUB_REFS_WASM =\n {2}"([A-Za-z0-9+/]+={0,2})";\n$/);
+  const m = text.match(
+    /^([^\n]*\n)\/\/ source ([0-9a-f]{16})\nexport const GITHUB_REFS_WASM =\n {2}"([A-Za-z0-9+/]+={0,2})";\n$/,
+  );
   if (!m || m[1] !== HEADER || m[2] !== key) return false;
   const wasm = Buffer.from(m[3], "base64");
   return wasm.length > 8 && wasm.subarray(0, 4).equals(Buffer.from([0, 0x61, 0x73, 0x6d]));
@@ -211,7 +212,9 @@ function remember(key, text) {
   try {
     write(join(cacheDir, `${key}.ts`), text);
   } catch (error) {
-    console.warn(`gen-github-refs-wasm: could not cache ${key} in ${cacheDir}: ${error instanceof Error ? error.message : String(error)}`);
+    console.warn(
+      `gen-github-refs-wasm: could not cache ${key} in ${cacheDir}: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
 }
 
@@ -250,24 +253,21 @@ function build(key) {
 
 // A sparse checkout without the crate (gallery-advisory.yml's capture job checks out webviews but no cmux-tui crate) has nothing
 // to hash or build: --best-effort warns and leaves the store as it is, as for a missing cargo.
-const missing = missingInputs();
-if (missing) {
-  const message = `gen-github-refs-wasm: ${missing}`;
-  if (!bestEffort) {
-    console.error(message);
-    process.exit(1);
+export async function writeGithubRefsWasm({ bestEffort = false, printKey = false } = {}) {
+  const missing = missingInputs();
+  if (missing) {
+    const message = `gen-github-refs-wasm: ${missing}`;
+    if (!bestEffort) throw new Error(message);
+    console.warn(`${message}; continuing (--best-effort)`);
+    return;
   }
-  console.warn(`${message}; continuing (--best-effort)`);
-  process.exit(0);
-}
 
-const key = sources();
-if (process.argv.includes("--print-key")) {
-  console.log(key);
-  process.exit(0);
-}
-const current = existsSync(out) && readFileSync(out, "utf8").split("\n", 2)[1] === `// source ${key}`;
-if (!current) {
+  const key = sources();
+  if (printKey) {
+    console.log(key);
+    return;
+  }
+  if (existsSync(out) && readFileSync(out, "utf8").split("\n", 2)[1] === `// source ${key}`) return;
   try {
     let text = fromCache(key);
     if (!text) {
@@ -277,10 +277,19 @@ if (!current) {
     write(out, text);
   } catch (error) {
     const message = `gen-github-refs-wasm: ${error instanceof Error ? error.message : String(error)} (needs cargo and \`rustup target add ${TARGET}\`)`;
-    if (!bestEffort) {
-      console.error(message);
-      process.exit(1);
-    }
+    if (!bestEffort) throw new Error(message);
     console.warn(`${message}; continuing (--best-effort)`);
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  try {
+    await writeGithubRefsWasm({
+      bestEffort: process.argv.includes("--best-effort"),
+      printKey: process.argv.includes("--print-key"),
+    });
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
   }
 }

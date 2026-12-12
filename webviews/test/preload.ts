@@ -8,10 +8,8 @@ const underBunTest = process.env.NODE_ENV === "test";
 // githubRefsStore.ts imports its wasm from src/githubRefs.wasm.ts, build output ignored by git (RFD 0048):
 // built here when the crate changed (a hash of a few files when it did not).
 {
-  const { spawnSync } = await import("node:child_process");
-  const script = new URL("../scripts/gen-github-refs-wasm.mjs", import.meta.url).pathname;
-  const built = spawnSync(process.execPath, [script], { stdio: "inherit" });
-  if (built.status !== 0) throw new Error("gen-github-refs-wasm failed: the GitHub reference store has no wasm");
+  const { writeGithubRefsWasm } = await import("../scripts/gen-github-refs-wasm.mjs");
+  await writeGithubRefsWasm();
 }
 
 // A browser stamps each animation frame on the clock `performance.now()` reads. jsdom's
@@ -63,8 +61,9 @@ export {};
 // settings schema changed since they were written, so a test never reads a table from another
 // checkout state. Best effort: a missing translation fails strings.test.ts, not every file.
 {
-  const { writeStrings } = await import("../scripts/pages/gen-strings.mjs");
-  writeStrings({ ifStale: true, bestEffort: true, log: () => {} });
+  const { PAGES, writeStrings } = await import("../scripts/pages/gen-strings.mjs");
+  const pages = Object.keys(PAGES).filter((page) => page !== "agentPane");
+  writeStrings({ only: pages, ifStale: true, bestEffort: true, log: () => {} });
   // The agent pane table is consumed immediately below. Check it by content, not time, so a
   // restored ignored output cache cannot leave tests rendering localization keys. A rebuild from
   // its 12 MB catalog took about 200 ms of every `bun test` process; the content check about 20.
@@ -127,15 +126,10 @@ export {};
   for (const [key, had, value] of saved)
     if (had) scope[key] = value;
     else delete scope[key];
-}
 
-// Floating UI (under Base UI's menus and popovers) tests `value instanceof Element` against the
-// global before it asks the node's own window, so a file that installs only `window` and
-// `document` fails with "Element is not defined". A global Element from any window is enough: the
-// check then falls through to the node's own window.
-if (!("Element" in scope)) {
-  const { JSDOM } = await import("jsdom");
-  scope.Element = new JSDOM("<!doctype html>").window.Element;
+  // Floating UI checks the global Element before the node's own window. Any window's
+  // constructor works, so keep this one instead of creating another DOM for every file.
+  if (!("Element" in scope)) scope.Element = window.Element;
 }
 
 // The agent pane reads its strings from window.__cmuxPaneStrings, which the shipped pane loads from

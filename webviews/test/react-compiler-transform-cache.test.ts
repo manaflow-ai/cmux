@@ -2,11 +2,11 @@
 // scripts/ci/run-webviews-tests.sh sets for a whole run: each dev server test file compiled the agent
 // pane again in its own Vite (App.tsx alone took 33 s), and that put dev server files over their
 // limits on busy shards (2026-11-04). A second Vite on the same cache reads the first one's output,
-// a changed module compiles again, and with no cache set nothing is written anywhere.
+// a changed module compiles again, and a dev server with no cache set writes nothing.
 import { afterAll, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { createServer } from "vite";
+import { build, createServer } from "vite";
 import { reactWithCompiler } from "../reactCompiler.mjs";
 
 // Inside webviews/ (git ignores tmp-*/), so the module resolves react/compiler-runtime from its node_modules.
@@ -121,4 +121,45 @@ test("without CMUX_VITE_TRANSFORM_CACHE the compiler writes no cache", async () 
   fs.writeFileSync(source, "export function Greeting() { return <p>Hi</p>; }\n");
   expect(await compile(undefined)).toContain("const $ = _c(");
   expect(entries()).toHaveLength(before);
+});
+
+test("builds reuse their own React transforms and replace a stale or unreadable entry", async () => {
+  const cacheDir = path.join(scratch, "build-cache");
+  const compileBuild = async () => {
+    const built = await build({
+      configFile: false,
+      root: scratch,
+      cacheDir,
+      plugins: reactWithCompiler(),
+      logLevel: "error",
+      build: {
+        write: false,
+        minify: false,
+        lib: { entry: source, formats: ["es"] },
+        rolldownOptions: { external: [/^react\//] },
+      },
+    });
+    const output = Array.isArray(built) ? built[0] : built;
+    if (!output || !("output" in output)) throw new Error("expected one build output");
+    return output.output[0].code;
+  };
+
+  process.env.CMUX_VITE_TRANSFORM_CACHE = cache;
+  fs.writeFileSync(source, "export function Greeting() { return <p>First</p>; }\n");
+  const first = await compileBuild();
+  expect(first).toContain("First");
+  const dir = path.join(cacheDir, "cmux-react-compiler");
+  const entries = () => fs.readdirSync(dir, { recursive: true }).filter((name) => String(name).endsWith(".json"));
+  expect(entries()).toHaveLength(1);
+  const file = path.join(dir, String(entries()[0]));
+  const stored = JSON.parse(fs.readFileSync(file, "utf8")) as { code: string };
+  fs.writeFileSync(file, JSON.stringify({ ...stored, code: stored.code.replace("First", "Cached") }));
+  expect(await compileBuild()).toContain("Cached");
+
+  fs.writeFileSync(source, "export function Greeting() { return <p>Next</p>; }\n");
+  const changed = await compileBuild();
+  expect(changed).toContain("Next");
+  expect(entries()).toHaveLength(1);
+  fs.writeFileSync(file, "{");
+  expect(await compileBuild()).toBe(changed);
 });

@@ -65,47 +65,70 @@ export function reactWithCompiler(mode = reactCompilerMode()) {
  * 60 s and more with the shard's other files beside it, which put files that run in 30 s over
  * their 120 s limit and timed out their gallery warm-ups. The key is the module id (relative to webviews/), its
  * environment and type, the exact code handed to the pass and the lockfile, so a hit is the output
- * that pass would make. Unset (dev servers, bundles), nothing changes.
+ * that pass would make. Builds keep one version per module in Vite's local cache, separate from
+ * the shared dev-server cache. A dev server outside the test runner stays uncached.
  * @template T
  * @param {T} pending the plugin, or the promise of it
  * @param {string} [dir]
  * @returns {T}
  */
 function withTransformCache(pending, dir = process.env.CMUX_VITE_TRANSFORM_CACHE) {
-  if (!dir) return pending;
   // `@rolldown/plugin-babel` returns its plugin as a promise, which Vite awaits.
   return /** @type {T} */ (Promise.resolve(pending).then((plugin) => cacheTransforms(plugin, dir)));
 }
 
-function cacheTransforms(plugin, dir) {
+function cacheTransforms(plugin, sharedDir) {
   const webviews = path.dirname(fileURLToPath(import.meta.url));
-  let lock = "";
+  let lock;
   try {
     lock = crypto
       .createHash("sha256")
       .update(fs.readFileSync(path.join(webviews, "bun.lock")))
       .digest("hex");
-  } catch {}
+  } catch {
+    return plugin;
+  }
   const salt = JSON.stringify([REACT_COMPILER_TARGET, lock]);
   const handler = plugin.transform.handler;
   plugin.transform.handler = async function (code, id, opts) {
+    const config = this.environment?.config;
+    const build = config?.command === "build";
+    const dir = build ? path.join(config.cacheDir, "cmux-react-compiler") : sharedDir;
+    if (!dir) return handler.call(this, code, id, opts);
+
     const key = crypto
       .createHash("sha256")
       // The id relative to webviews/: a cache restored from another run (ci-web.yml keeps one across runs)
       // was written in another checkout path, and runners' work directories differ.
-      .update(JSON.stringify([salt, this.environment?.name, opts?.moduleType, path.relative(webviews, id)]))
+      .update(
+        JSON.stringify([
+          salt,
+          config?.command,
+          config?.mode,
+          this.environment?.name,
+          opts?.moduleType,
+          path.relative(webviews, id),
+        ]),
+      )
       .update("\0")
       .update(code)
       .digest("hex");
-    const file = path.join(dir, key.slice(0, 2), `${key}.json`);
+    // A persistent local cache replaces the previous edit of a module. The shared
+    // CI cache keeps separate revisions so concurrent jobs don't evict each other.
+    const slot = build ? crypto.createHash("sha256").update(id).digest("hex") : key;
+    const file = path.join(dir, slot.slice(0, 2), `${slot}.json`);
     try {
       const hit = JSON.parse(fs.readFileSync(file, "utf8"));
-      // A hit is still in use: CI keeps the cache across runs and drops entries no run has read lately.
-      try {
-        const now = new Date();
-        fs.utimesSync(file, now, now);
-      } catch {}
-      return hit;
+      if (hit.key === key && typeof hit.code === "string") {
+        // CI prunes shared entries no run has read lately.
+        if (!build) {
+          try {
+            const now = new Date();
+            fs.utimesSync(file, now, now);
+          } catch {}
+        }
+        return { code: hit.code, map: hit.map };
+      }
     } catch {}
     const result = await handler.call(this, code, id, opts);
     if (result) {
@@ -113,7 +136,7 @@ function cacheTransforms(plugin, dir) {
       try {
         fs.mkdirSync(path.dirname(file), { recursive: true });
         const temporary = `${file}.${process.pid}.${crypto.randomUUID()}`;
-        fs.writeFileSync(temporary, JSON.stringify(result));
+        fs.writeFileSync(temporary, JSON.stringify({ ...result, key }));
         fs.renameSync(temporary, file);
       } catch {}
     }
