@@ -62,6 +62,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-ios-gestures
@@ -109,6 +110,7 @@ jobs:
             scripts/ci/ios_sim_run.py
             scripts/ios-live/
             scripts/ci/deadline_http.py
+            scripts/ci/ci_process_tree.py
           sparse-checkout-cone-mode: false
 
       # A gateway Mac's own ~/.local/bin/cmux-ci can predate --detach; the controller's client
