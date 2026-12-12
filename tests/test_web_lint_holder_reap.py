@@ -18,12 +18,6 @@ sys.modules[spec.name] = lint
 spec.loader.exec_module(lint)
 
 
-def dead_pid() -> int:
-    child = subprocess.Popen([sys.executable, "-c", "pass"])
-    child.wait()
-    return child.pid
-
-
 class SweepOrphanHolders(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -44,9 +38,17 @@ class SweepOrphanHolders(unittest.TestCase):
             os.utime(path, (old, old))
         return path
 
+    def killed(self, name):
+        """A holder whose owner made it (claim_holder) and was killed."""
+        path = self.holder(name)
+        code = ("import sys, pathlib; sys.path.insert(0, sys.argv[1]); import web_lint_prepush; "
+                "web_lint_prepush.claim_holder(pathlib.Path(sys.argv[2]))")
+        subprocess.run([sys.executable, "-c", code, str(SOURCE / "scripts"), str(path)], check=True)
+        return path
+
     def test_dead_owner_removed_live_owner_kept(self):
-        gone = self.holder("dead", pid=dead_pid())
-        live = self.holder("live", pid=os.getpid())
+        gone = self.killed("dead")
+        live = lint.claim_holder(self.holder("live"))
         self.assertEqual(lint.sweep_orphan_holders(self.root), 1)
         self.assertFalse(gone.exists())
         self.assertTrue(live.exists())
@@ -65,7 +67,7 @@ class SweepOrphanHolders(unittest.TestCase):
         self.assertTrue(other.exists())
 
     def test_make_holder_records_owner_and_sweeps(self):
-        gone = self.holder("dead", pid=dead_pid())
+        gone = self.killed("dead")
         made = lint.make_holder(self.root)
         self.assertFalse(gone.exists())
         self.assertEqual((made / lint.HOLDER_OWNER).read_text(), str(os.getpid()))

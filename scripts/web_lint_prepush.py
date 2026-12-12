@@ -109,6 +109,7 @@ import argparse
 import ast
 import concurrent.futures
 import contextlib
+import errno
 import fcntl
 import fnmatch
 import hashlib
@@ -2122,23 +2123,96 @@ def sparse_refusal(plan: Plan, mode: str) -> str:
 
 HOLDER_PREFIX = "cmux-web-lint-"
 HOLDER_OWNER = ".owner-pid"
+HOLDER_LOCK = ".owner-lock"
+HOLDER_NS = ".owner-ns"
+HOLDER_STALE_SECONDS = 2 * 3600.0
+_HELD_LOCKS: dict[str, int] = {}
 
 
-def pid_alive(pid: int) -> bool:
+# The owner of a holder is judged by an flock it holds for the holder's life, not by its pid: Claude Code's sandboxed
+# Bash runs each command in its own PID namespace, and os.kill(pid, 0) from one said ProcessLookupError for another's
+# live lint, whose tree was then deleted mid-lint (2026-12-01). The same rules as scripts/ci/ci_scratch.py's claim()
+# and owner_gone() (this file is installed alone into the hook folder, so it keeps its own copy; the holder tests run
+# both on the same cases).
+def namespace_id() -> str:
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
+        ns = os.readlink("/proc/self/ns/pid")
     except OSError:
-        return True  # EPERM: another user's live process
-    return True
+        ns = "?"
+    try:
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        boot = "?"
+    return f"{ns} {boot}"
+
+
+def claim_holder(holder: Path) -> Path:
+    pending = holder / f"{HOLDER_LOCK}.{os.getpid()}"
+    try:
+        fd = os.open(pending, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            os.write(fd, f"{os.getpid()} {namespace_id()}\n".encode())
+            os.rename(pending, holder / HOLDER_LOCK)
+        except OSError:
+            os.close(fd)
+            pending.unlink(missing_ok=True)
+        else:
+            _HELD_LOCKS[str(holder / HOLDER_LOCK)] = fd
+    except OSError:
+        pass
+    (holder / HOLDER_NS).write_text(namespace_id())
+    (holder / HOLDER_OWNER).write_text(str(os.getpid()))
+    return holder
+
+
+def holder_owner_gone(holder: Path, grace_seconds: float = 600.0,
+                      stale_seconds: float = HOLDER_STALE_SECONDS) -> bool:
+    try:
+        fd = os.open(holder / HOLDER_LOCK, os.O_RDONLY | os.O_CLOEXEC)
+    except OSError:
+        fd = None
+    if fd is not None:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError as error:
+            if error.errno in (errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES):
+                return False
+        finally:
+            os.close(fd)
+    try:
+        age = time.time() - holder.stat().st_mtime
+    except OSError:
+        return False
+    try:
+        owner = int((holder / HOLDER_OWNER).read_text().strip())
+    except (OSError, ValueError):
+        return age > grace_seconds
+    try:
+        recorded = (holder / HOLDER_NS).read_text().strip()
+    except OSError:
+        recorded = ""
+    mine = namespace_id()
+    if recorded and recorded.split(" ")[-1] != mine.split(" ")[-1] and "?" not in (recorded + mine):
+        return True
+    if recorded != mine or "?" in mine:
+        return age > stale_seconds
+    try:
+        os.kill(owner, 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    return False
 
 
 def sweep_orphan_holders(repo: Path, grace_seconds: float = 600.0) -> int:
     """Remove lint-tree holders (cmux-web-lint-*, ~1.9 GB each) in the temp folder whose owner process is gone: a
     lint killed by SIGKILL, a timeout or a closed terminal never reached tree_of()'s finally, and acpmux keeps the
-    session TMPDIR they sit in (fs-agent-lane-40, 2026-11-27: +39 GB/day in /tmp/acpmux-*/t). A holder with no owner
-    file is judged by age (GRACE_SECONDS) so one still being made is kept. Returns how many were removed."""
+    session TMPDIR they sit in (fs-agent-lane-40, 2026-11-27: +39 GB/day in /tmp/acpmux-*/t). Gone means
+    holder_owner_gone(): its owner's lock is free (or, for a holder of an older version, see there). A holder with no
+    owner file is judged by age (grace_seconds) so one still being made is kept. Returns how many were removed."""
     root = Path(tempfile.gettempdir())
     removed = 0
     try:
@@ -2146,15 +2220,7 @@ def sweep_orphan_holders(repo: Path, grace_seconds: float = 600.0) -> int:
     except OSError:
         return 0
     for holder in entries:
-        try:
-            owner = int((holder / HOLDER_OWNER).read_text().strip())
-            dead = not pid_alive(owner)
-        except (OSError, ValueError):
-            try:
-                dead = time.time() - holder.stat().st_mtime > grace_seconds
-            except OSError:
-                continue
-        if dead:
+        if holder_owner_gone(holder, grace_seconds):
             shutil.rmtree(holder, ignore_errors=True)
             removed += 1
     if removed and has_work_tree(repo):
@@ -2183,9 +2249,7 @@ def terminate_cleanly():
 
 def make_holder(repo: Path) -> Path:
     sweep_orphan_holders(repo)
-    holder = Path(tempfile.mkdtemp(prefix=HOLDER_PREFIX))
-    (holder / HOLDER_OWNER).write_text(str(os.getpid()))
-    return holder
+    return claim_holder(Path(tempfile.mkdtemp(prefix=HOLDER_PREFIX)))
 
 
 @contextlib.contextmanager
