@@ -165,13 +165,24 @@ public final class SidebarDocSections {
         // Held slots and new-row anchors are per session and space: each space lists its own subset of the
         // session's workspaces, so rendering one space must not drop another's (review F2 on #37908).
         let roomKey = room.map { "\(session)\u{1F}\($0)" } ?? session
-        let byResource = Dictionary(workspaces.compactMap { w in w.resourceID.map { ($0.rawValue, w) } }, uniquingKeysWith: { first, _ in first })
+        let placed = projection.placedBySession[session] ?? []
+        var byResource: [String: WorkspaceModel] = [:]
+        byResource.reserveCapacity(workspaces.count)
+        var unplaced: [WorkspaceModel] = []
+        for workspace in workspaces {
+            guard let resource = workspace.resourceID?.rawValue else { unplaced.append(workspace); continue }
+            if byResource[resource] == nil { byResource[resource] = workspace }
+            if !placed.contains(resource) { unplaced.append(workspace) }
+        }
         var sections: [CmuxNextDaemon.SidebarSection] = []
         var loose: [WorkspaceModel] = []
-        var listed = Set<String>()
         func flush() {
             if !loose.isEmpty { sections.append(CmuxNextDaemon.SidebarSection(group: nil, workspaces: loose)) }
             loose = []
+        }
+        func finish(listed: Set<String>? = nil, held: Set<String> = []) -> [CmuxNextDaemon.SidebarSection] {
+            noteSlots(sections, session: roomKey, placed: listed, held: held, capacity: workspaces.count)
+            return sections.isEmpty ? [CmuxNextDaemon.SidebarSection(group: nil, workspaces: [])] : sections
         }
         let nodes = projection.machines[session] ?? []
         // A group lists with a group under it that lists a live workspace here (a parent with none of its own too); an
@@ -189,7 +200,6 @@ public final class SidebarDocSections {
             case .workspace(let ref, _):
                 guard let workspace = byResource[ref.workspaceID] else { continue }
                 loose.append(workspace)
-                listed.insert(workspace.id)
             case .group(let group):
                 let members = group.members.compactMap { byResource[$0.workspaceID] }
                 // A group lists where it or a group under it lists a live workspace, or in its own space with none at
@@ -198,7 +208,6 @@ public final class SidebarDocSections {
                 guard holdsLive.contains(group.id) || (parentListed && group.members.isEmpty && group.lists(inRoom: room, spaces: spaces)) else { continue }
                 listedGroups.insert(group.id)
                 flush()
-                listed.formUnion(members.map(\.id))
                 sections.append(CmuxNextDaemon.SidebarSection(group: model(group), workspaces: members))
             case .link:
                 continue // a link row has no workspace; the sidebar model lists it (`SidebarDocProjection.arrange`)
@@ -220,11 +229,17 @@ public final class SidebarDocSections {
             }
         }
         for (group, members) in zip(projection.bandGroups, bandMembers) where shownBand.contains(group.id) {
-            listed.formUnion(members.map(\.id))
             sections.append(CmuxNextDaemon.SidebarSection(group: model(group), workspaces: members))
         }
-        let placed = projection.placedBySession[session] ?? []
-        var unplaced = workspaces.filter { w in !listed.contains(w.id) && !(w.resourceID.map { placed.contains($0.rawValue) } ?? false) }
+        // A settled list has no rows to pass through the provisional placement rules. Still record the current
+        // selection for future creates and each listed row's slot in case its document item briefly disappears.
+        if unplaced.isEmpty {
+            _ = newRows(newRowsPlace(), session: session, fresh: [], lists: { _ in false })
+            anchors[roomKey] = nil
+            return finish()
+        }
+        let listed = Set(sections.lazy.flatMap(\.workspaces).map(\.id))
+        unplaced.removeAll { listed.contains($0.id) }
         // One that listed before keeps its slot (its group, under the same row) until the document places it again.
         let waiting = holdSlots(unplaced, session: roomKey, in: &sections, machineSections: &machineSections)
         let held = Set(unplaced.map(\.id)).subtracting(waiting.map(\.id))
@@ -235,7 +250,7 @@ public final class SidebarDocSections {
         var firstPlaces = anchors[roomKey, default: [:]].filter { id, _ in unplacedIDs.contains(id) }
         // As the daemon places them: the store lists a new workspace last, and its personal row comes with its item, so
         // the unplaced ones have none to order them by yet.
-        let ordered = unplacedOrder(newestFirst ? Array(unplaced.reversed()) : unplaced)
+        let ordered = unplaced.isEmpty ? [] : unplacedOrder(newestFirst ? Array(unplaced.reversed()) : unplaced)
         // A new row made below a chain of new rows still waiting for their items goes under the chain's last row, so a
         // chain of creates keeps its order as their items arrive one at a time. One pass: each chain's start and end.
         var chainEnd: [NewRowsPlace: String] = [:]
@@ -293,9 +308,7 @@ public final class SidebarDocSections {
             }
         }
         flush()
-        noteSlots(sections, session: roomKey, placed: listed, held: held)
-        if sections.isEmpty { sections.append(CmuxNextDaemon.SidebarSection(group: nil, workspaces: [])) }
-        return sections
+        return finish(listed: listed, held: held)
     }
 
     /// Puts each of `unplaced` that listed before back in its slot: under the row it was under, in the same group (a
@@ -348,20 +361,21 @@ public final class SidebarDocSections {
 
     /// Records where each row the document places lists now, for ``holdSlots``; a `held` row keeps the slot it had. A
     /// new row (no item yet) gets none: it keeps the place it first took (`anchors`), and is no row's `after`.
-    private func noteSlots(_ sections: [CmuxNextDaemon.SidebarSection], session: String, placed: Set<String>, held: Set<String>) {
+    private func noteSlots(_ sections: [CmuxNextDaemon.SidebarSection], session: String, placed: Set<String>?, held: Set<String>, capacity: Int) {
         let old = slots[session] ?? [:]
         var next: [String: Slot] = [:]
-        next.reserveCapacity(placed.count + held.count)
+        next.reserveCapacity(placed.map { $0.count + held.count } ?? capacity)
         var groupAbove: String?
         for section in sections {
             var above: String?
-            let before = section.group == nil ? groupAbove : nil
-            groupAbove = section.group?.id.rawValue
+            let group = section.group?.id.rawValue
+            let before = group == nil ? groupAbove : nil
+            groupAbove = group
             for w in section.workspaces {
                 if held.contains(w.id) {
                     next[w.id] = old[w.id]
-                } else if placed.contains(w.id) {
-                    next[w.id] = Slot(group: section.group?.id.rawValue, after: above, before: before)
+                } else if placed?.contains(w.id) ?? true {
+                    next[w.id] = Slot(group: group, after: above, before: before)
                 } else {
                     continue
                 }
