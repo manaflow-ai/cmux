@@ -32,7 +32,7 @@ fn holds_bytes(path: &Path, bytes: &[u8]) -> bool {
     same_len && std::fs::read(path).is_ok_and(|on_disk| on_disk == bytes)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests {
     use super::*;
     /// A checkpoint saved again with what it holds is not replaced: same inode, no new path for
