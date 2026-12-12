@@ -31,6 +31,8 @@ ADVISORY = "--advisory-out"
 
 
 def load(name: str, path: Path):
+    if name in sys.modules:  # one module object per file, whichever loads it first (tests/test_script_module_loads.py)
+        return sys.modules[name]
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
