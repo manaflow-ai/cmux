@@ -30,6 +30,12 @@ extension PaneController {
         guard let close, let workspace else { return }
         completeDeferredPaneClose(close, failed: failed, for: self, in: workspace)
     }
+    /// Whether ``showPaneClose(sizedByDaemon:)`` would hide this pane now: it is shown, no close of it is pending, and its
+    /// screen is not zoomed and keeps a pane.
+    var canShowPaneClose: Bool { workspace?.layoutModel.canShowPaneClose(layoutPaneID) == true }
+    /// Whether a shown close that takes a column with it shares the screen out again among the columns left
+    /// (`layout.newColumnWidth` fit to screen).
+    var closeFitsColumns: Bool { workspace?.layoutModel.newColumnWidthMode == .fitScreen }
     func holdsRelease(of key: String, _ release: @escaping @MainActor () -> Void) -> Bool { workspace?.layoutView.afterClosing(layoutPaneID, id: key, release) == true } // a closing pane's release waits for its landing
 }
 

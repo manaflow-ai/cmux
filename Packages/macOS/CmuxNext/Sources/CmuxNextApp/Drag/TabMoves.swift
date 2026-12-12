@@ -139,16 +139,59 @@ enum TabMoves {
             return .terminal(opts)
         }
         let completion = depart(tab, services: services)(false, completion)
+        // A drag's drop of its pane's only tab: that pane can leave in this turn (``leavingPane(of:droppedOn:services:)``).
+        let leaving = roomDecided && respawn == nil ? leavingPane(of: tab, droppedOn: pane, services: services) : nil
         // With `tab-split-client-pane-v1` the new pane shows in this turn, holding the tab, and the layout takes it before the handler returns (``TabSplitCommand``): a key's move and a drag's drop alike.
-        let send = TabSplitCommand(surface: surface, source: from, target: paneHandle, edge: edge, keepFocus: keepFocus, sizing: atomicPolicy, transaction: transaction)
-            .start(on: daemon, respawn: resolvedRespawn, waits: sizing != nil) { connection in try await fallbackSplit(surface, target: paneHandle, edge: edge, connection: connection) }
+        let send = TabSplitCommand(surface: surface, source: from, target: paneHandle, edge: edge, keepFocus: keepFocus, sizing: atomicPolicy,
+                                   emptied: leaving.map { TabSplitCommand.EmptiedPane(fitsColumns: $0.closeFitsColumns) },
+                                   transaction: transaction)
+            .start(on: daemon, respawn: resolvedRespawn, waits: sizing != nil) { connection in try await TabMoveFallback.split(surface, target: paneHandle, edge: edge, connection: connection) }
+        // The pane the shown move emptied leaves first, so the one layout of this turn has it out and the new pane in: no frame shows it empty.
+        let settle: Completion = if send.shown, let leaving { leave(leaving, daemon: daemon, transaction: transaction, then: completion) } else { completion }
         if send.shown { BenchSpans.measure("moveTabToSplit.layout") { services.paneController(for: pane)?.workspace?.applyCurrent() } }
         services.registry.track(Task {
             let ok = await send.run()
             if ok, let sizing { daemon.whenApplied(transaction) { sizing() } }
-            completion(ok)
+            settle(ok)
             return ok ? nil : "move-tab-to-split failed (see the app log)"
         })
+    }
+
+    /// The controller of the pane `tab` is alone in, when a drop of the tab on an edge of `target` can show that pane
+    /// leaving in the drop's turn: both panes are in one window's content, the pane's strip holds no tab of the app's own
+    /// (a page the daemon does not list keeps its pane), and the layout can show the pane's close now (it is shown, its
+    /// screen is not zoomed and keeps a pane). Else nil: the drop waits for the daemon, as before.
+    @MainActor static func leavingPane(of tab: TabModel, droppedOn target: PaneModel, services: AppServices) -> PaneController? {
+        guard let pane = services.locateTab(model: tab)?.1, pane !== target, pane.tabs.count == 1,
+              let source = services.paneController(for: pane), let workspace = source.workspace,
+              services.paneController(for: target)?.workspace === workspace else { return nil }
+        let id = StripTabID(tab.id), store = services.daemon(for: pane).store
+        guard !source.stripModel.tabs.contains(where: { $0.id != id && store.tab(idOrResource: $0.id.rawValue) == nil }),
+              source.canShowPaneClose else { return nil }
+        return source
+    }
+
+    /// `source`, which a shown split just emptied (``TabSplitCommand``), leaves its layout in this turn, as a pane that a
+    /// tab's move empties does (``depart(_:into:from:services:)``), sized by the app at its landing. It returns
+    /// `completion` behind the outcome: a refusal shows the pane again. An accepted move does not settle the hide at the
+    /// reply, because `move-tab-to-split` answers before the snapshot that holds its layout and a settled hide ends at
+    /// the next apply, which would show the pane with no tab until then: the daemon's tree without the pane ends it.
+    /// A daemon that kept the pane (a tab came to it before the move) shows it once the move's events are in the store.
+    @MainActor private static func leave(_ source: PaneController, daemon: DaemonService, transaction: ClientTransactionID,
+                                         then completion: @escaping Completion) -> Completion {
+        guard source.pane.tabs.isEmpty, let close = source.showPaneClose(sizedByDaemon: false) else { return completion }
+        return { ok in
+            if !ok {
+                source.finishPaneClose(close, failed: true)
+            } else {
+                daemon.whenApplied(transaction) {
+                    guard !source.pane.tabs.isEmpty else { return }
+                    source.finishPaneClose(close, failed: false)
+                    source.workspace?.applyCurrent()
+                }
+            }
+            completion(ok)
+        }
     }
 
     /// New strip column after `afterColumn` (nil = after the screen's last column, the daemon's default).
@@ -165,13 +208,7 @@ enum TabMoves {
         services.registry.track(Task {
             // The daemon's reason reaches the caller (a CLI run's reply, the sweep's row), not only the log.
             let failure = await daemon.failure("move-tab-to-column") { connection in
-                do {
-                    _ = try await connection.moveTabToColumn(surface, target: .pane(paneHandle), afterColumn: afterColumn,
-                                                             width: width, keepFocus: keepFocus, transaction: echoes ? transaction : nil)
-                } catch DaemonError.missingCapabilities {
-                    let created = try await connection.newColumn(rightOf: paneHandle, width: width)
-                    _ = try await adopt(surface, into: created, connection: connection)
-                }
+                try await TabMoveFallback.column(surface, beside: paneHandle, afterColumn: afterColumn, width: width, keepFocus: keepFocus, transaction: echoes ? transaction : nil, connection: connection)
             }
             completion(failure == nil)
             return failure
@@ -398,51 +435,6 @@ enum TabMoves {
         guard services.crossesIncognito(tab, to: pane) else { return false }
         services.registry.refuse(RefusalStrings.incognitoMismatch)
         return true
-    }
-
-    // MARK: Fallbacks (daemons without tab-drag-v1)
-
-    /// Split, then put the tab in the new pane. `split {tab}` moves it
-    /// atomically where supported; otherwise the spawned terminal is
-    /// replaced by the tab. The daemon always inserts the new pane after
-    /// `target`, so left and top edges swap the two panes afterwards, but
-    /// only when `target` still exists: if moving the tab emptied and closed
-    /// it (its last tab), the new pane already sits in its place and a swap
-    /// would fail with "unknown pane/target".
-    private static func fallbackSplit(_ surface: SurfaceID, target: PaneID, edge: PaneEdge, connection: DaemonConnection) async throws {
-        let direction: SplitDirection = edge == .left || edge == .right ? .right : .down
-        let created = try await connection.split(target, direction: direction, movingTab: surface)
-        let newPane: PaneID
-        if created.surface == surface {
-            newPane = try await pane(holding: surface, connection: connection)
-        } else {
-            newPane = try await adopt(surface, into: created, connection: connection)
-        }
-        guard edge == .left || edge == .top, newPane != target else { return }
-        let panes = try await connection.listWorkspaces().workspaces.flatMap(\.screens).flatMap(\.panes)
-        guard panes.contains(where: { $0.id == target }) else { return }
-        try await connection.swapPane(newPane, with: .pane(target))
-    }
-
-    /// Moves `surface` into the pane holding the freshly spawned `created`
-    /// tab, then closes the spawned terminal. Returns that pane.
-    private static func adopt(_ surface: SurfaceID, into created: SurfaceCreated, connection: DaemonConnection) async throws -> PaneID {
-        let pane = try await pane(holding: created.surface, connection: connection)
-        _ = try await connection.moveTab(surface, to: pane, index: 0)
-        if let terminal = created.terminalID {
-            try await connection.closeTerminal(terminal, incarnation: created.terminalIncarnation)
-        } else {
-            try await connection.closeTab(created.surface)
-        }
-        return pane
-    }
-
-    private static func pane(holding surface: SurfaceID, connection: DaemonConnection) async throws -> PaneID {
-        let panes = try await connection.listWorkspaces().workspaces.flatMap(\.screens).flatMap(\.panes)
-        guard let pane = panes.first(where: { $0.tabs.contains { $0.surface == surface } }) else {
-            throw DaemonError.malformedResponse("pane for surface \(surface) not found")
-        }
-        return pane.id
     }
 }
 

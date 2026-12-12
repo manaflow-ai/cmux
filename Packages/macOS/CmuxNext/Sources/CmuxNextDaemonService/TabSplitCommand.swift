@@ -11,7 +11,8 @@ public import CmuxNextDaemon
 ///
 /// Only the move the daemon makes exactly as shown takes that path (``shownSource(on:)``): the tab's pane keeps
 /// another tab (no pane closes, nothing respawns), both panes are the daemon's, and the daemon sizes the split in the
-/// same commit. Every other move waits for the reply, as before.
+/// same commit. A pane's only tab takes it too when the caller's window shows that pane leaving in the same turn
+/// (``emptied``) and the sizes that leaves are the daemon's. Every other move waits for the reply, as before.
 public struct TabSplitCommand: Sendable {
     public let surface: SurfaceID
     /// The pane the tab is in; nil when the app does not know it (the move then waits for the reply).
@@ -22,29 +23,50 @@ public struct TabSplitCommand: Sendable {
     public let keepFocus: Bool
     /// The split's atomic sizing (`split-sizing-policy-v1`); nil on a daemon without it.
     public let sizing: SplitSizingPolicy?
+    /// Set when the caller's window shows the tab's pane leaving in the caller's turn should this move take the pane's
+    /// only tab (a drag's drop on another pane's edge, with a layout that can hide the pane now). Nil: such a move
+    /// waits for the reply.
+    public let emptied: EmptiedPane?
     /// Sent when the daemon echoes it (`tab-drag-v1`); the shown move's intent settles on it.
     public let transaction: ClientTransactionID
 
+    /// How the caller's window shows a pane that this move empties.
+    public struct EmptiedPane: Sendable {
+        /// Its layout shares the screen out again among the columns left when a column goes (`layout.newColumnWidth`
+        /// fit to screen); the daemon keeps their widths for a tab's move.
+        public let fitsColumns: Bool
+        public init(fitsColumns: Bool) { self.fitsColumns = fitsColumns }
+    }
+
     public init(surface: SurfaceID, source: PaneID?, target: PaneID, edge: PaneEdge, keepFocus: Bool, sizing: SplitSizingPolicy?,
-                transaction: ClientTransactionID) {
+                emptied: EmptiedPane? = nil, transaction: ClientTransactionID) {
         self.surface = surface
         self.source = source
         self.target = target
         self.edge = edge
         self.keepFocus = keepFocus
         self.sizing = sizing
+        self.emptied = emptied
         self.transaction = transaction
     }
 
+    /// The new split's direction: the new pane is beside the target for a left or right edge, else above or below it.
+    private var direction: SplitDirection { edge == .left || edge == .right ? .right : .down }
+
     /// The tab's pane when `daemon` shows this move first, else nil: the daemon takes the new pane's id and sizes the
-    /// split itself, the tab is in ``source`` beside another tab, neither pane is a stand-in still opening, and the
-    /// target's screen is not zoomed (it shows one pane; the daemon's layout says what the move leaves on screen).
+    /// split itself, the tab is in ``source``, neither pane is a stand-in still opening, and the target's screen is not
+    /// zoomed (it shows one pane; the daemon's layout says what the move leaves on screen). The tab is beside another
+    /// tab there, or it is the pane's only one, the caller's window shows the pane leaving (``emptied``) and what that
+    /// leaves has the daemon's sizes (``DaemonStore/tabSplitLeavesShownSizes(emptying:target:direction:sizing:fitsColumns:)``).
     @MainActor public func shownSource(on daemon: DaemonService) -> PaneID? {
-        guard let source, sizing != nil, daemon.connection != nil, daemon.supports(DaemonCapability.tabSplitClientPane.rawValue),
+        guard let source, let sizing, daemon.connection != nil, daemon.supports(DaemonCapability.tabSplitClientPane.rawValue),
               daemon.supports(DaemonCapability.tabDrag.rawValue),
               !ProvisionalPane.isStandIn(source), !ProvisionalPane.isStandIn(target),
-              let pane = daemon.store.pane(source), pane.tabs.count > 1, pane.tabs.contains(where: { $0.surface == surface }),
+              let pane = daemon.store.pane(source), pane.tabs.contains(where: { $0.surface == surface }),
               daemon.store.pane(target) != nil, daemon.store.screen(containing: target)?.zoomedPane == nil else { return nil }
+        if pane.tabs.count > 1 { return source }
+        guard let emptied, daemon.store.tabSplitLeavesShownSizes(emptying: source, target: target, direction: direction, sizing: sizing,
+                                                                 fitsColumns: emptied.fitsColumns) else { return nil }
         return source
     }
 
@@ -53,7 +75,9 @@ public struct TabSplitCommand: Sendable {
     /// of a shown move has taken the stand-in out and put the tab back by then.
     ///
     /// `respawn` (a pane's only tab on its own edge) and `waits` (the app sizes the split once it landed) wait for the
-    /// reply; a drag's drop does not: it shows as a key's move does. `fallback` makes the split on a daemon without `tab-drag-v1`.
+    /// reply; a drag's drop does not: it shows as a key's move does. A shown move of a pane's only tab leaves that pane
+    /// with no tab in the store's visible records: the caller hides it in the same turn (``emptied``).
+    /// `fallback` makes the split on a daemon without `tab-drag-v1`.
     /// A target still opening (a pending create's stand-in) is waited for and named by its daemon pane
     /// (``DaemonStore/daemonTarget(_:)``): a stand-in id never leaves for the daemon.
     @MainActor public func start(on daemon: DaemonService, respawn: SplitRespawn?, waits: Bool,
@@ -89,7 +113,6 @@ public struct TabSplitCommand: Sendable {
     @MainActor private func intendNow(on daemon: DaemonService, source: PaneID) -> @MainActor () async -> Result<TabMoveResult, any Error> {
         // The new pane is the split's first side for a left or top edge, as `move-tab-to-split` puts it.
         let provisional = ProvisionalPane().placed(before: edge == .left || edge == .top).sized(sizing)
-        let direction: SplitDirection = edge == .left || edge == .right ? .right : .down
         let intent = Intent.splitTab(surface: surface, pane: source, target: target, direction: direction, provisional: provisional)
         let keepFocus = keepFocus && daemon.supports(DaemonCapability.tabSplitKeepFocus.rawValue)
         let request = MoveTabToSplitKeyedRequest(surface: surface, pane: target, edge: edge, keepFocus: keepFocus, sizing: sizing,
