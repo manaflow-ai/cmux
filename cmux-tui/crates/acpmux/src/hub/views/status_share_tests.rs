@@ -47,7 +47,7 @@ async fn a_request_after_a_build_ends_gets_a_new_build() {
 #[tokio::test]
 async fn a_cancelled_builder_leaves_the_next_caller_to_build() {
     let share = StatusShare::default();
-    let mut first = Box::pin(share.run(|| std::future::pending::<Value>()));
+    let mut first = Box::pin(share.run(std::future::pending::<Value>));
     assert!(poll!(&mut first).is_pending());
     let mut second = Box::pin(share.run(|| async { json!("second") }));
     assert!(poll!(&mut second).is_pending());
