@@ -83,6 +83,8 @@ export interface TurnRowsShownDeps {
   chatPresentation: Presentation;
   /// Whether the shown chat's level draws thoughts (chatDetail.ts `showsThoughts`).
   chatThoughts: boolean;
+  /// Whether the shown child subagent draws thoughts (defaults to `chatThoughts`).
+  childThoughts?: boolean;
   /// Whether the level draws hook runs (chatDetail.ts `showsHooks`).
   chatHooks: boolean;
   childRows: AcpmuxRow[] | undefined;
@@ -193,7 +195,11 @@ export function shapeAhead(
   if (pastTurns.has(warmed.sessionId)) return [];
   // App.tsx `allSourceRows`/`sourceRows` of a non-working chat, thoughts per its level (chatDetail.ts `showsThoughts`).
   const detail = chatDetailOf(warmed.sessionId);
-  const all = shapeThoughts(oneRecap(withHookRuns([...warmed.rows], showsHooks(detail))), false, showsThoughts(detail));
+  const all = shapeThoughts(
+    oneRecap(withHookRuns([...warmed.rows], showsHooks(detail))),
+    false,
+    showsThoughts(detail, { family: warmed.family, harness: warmed.harness, model: warmed.model }),
+  );
   // Full split: `splitSilentTurns` keeps its last split for the shown chat's next snapshot; splitting this chat would evict it.
   const source = splitSilent ? splitSilentTurnsFull(all, false).rows : all;
   // As in `turnRowsShownFrom`: no started chat is known before it shows, so none is drawn.
@@ -244,6 +250,7 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
   const {
     chatPresentation,
     chatThoughts,
+    childThoughts,
     chatHooks,
     childRows,
     sourceRows,
@@ -273,7 +280,10 @@ export function turnRowsShownFrom(deps: TurnRowsShownDeps) {
   } = deps;
   if (chatPresentation === "messages") return detailRows(childRows ?? sourceRows, "messages");
   if (childRows) {
-    return withoutAskedCalls(shapeThoughts(withHookRuns(childRows, chatHooks), false, chatThoughts), panelAsks);
+    return withoutAskedCalls(
+      shapeThoughts(withHookRuns(childRows, chatHooks), false, childThoughts ?? chatThoughts),
+      panelAsks,
+    );
   }
   const startedRows = withStartedSessions(sourceRows, started, startedCache.current);
   // Labs: a Claude workflow is a card where it started (summary/WorkflowCard.tsx), not a tray line.

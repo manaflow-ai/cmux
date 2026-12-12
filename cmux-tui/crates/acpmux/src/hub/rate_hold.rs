@@ -88,6 +88,12 @@
 //!   had the turn's error; the others' sends wait on. A turn its model began is continued as
 //!   before, and its messages go back once (`requeue_joined`).
 //!
+//! One model request per probe (gui-429-finish's live storm, 2026-11-19: each probe sent two
+//! full-context bodies). A turn that fails on the limit takes about a second (Claude Code's own
+//! retries), and another agent's notice steered into it meanwhile. While the chat has a strike, no
+//! notice steers into its turn (`inbox.rs`): what comes in waits for the turn's end, then the next
+//! probe carries it or it goes in after the one that succeeds.
+//!
 //! A held chat sleeps (Leo, 2026-11-22, of ~250 awake agent sessions on the fleet: "thats
 //! extremely dumb. simply clear th nonsense. theres noway tere's >100 of actually needed stuff
 //! much less >400"). A hold kept the chat's harness up: its waiting continuation and the

@@ -39,10 +39,12 @@ jobs:
     name: fleet compile-check
     if: ${{ github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/feat-cmux-next' && vars.CI_COMPILE_CHECK_GATEWAY != '' }}
     # The literal fallbacks never schedule: the job's if: skips outside manaflow-ai and when the variable is unset.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_COMPILE_CHECK_GATEWAY (#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-ctl-linux-x64' }} # RFD 0030 packed controller slot: cmux-ctl-linux-x64
+    container: ubuntu:24.04
     permissions:
       statuses: write
       contents: read  # the compare that tells a base verdict from a PR head's check
+      id-token: write  # the controller refuses a packed slot's tailnet submit (macbuilder alone); fleet_client retries by this run's OIDC token on the public route (handbook client-tag-on-every-server.md)
     timeout-minutes: 250  # up to 3 client tries (the first, plus 2 retries after no verdict), each waiting up to 1800 + 2400 s plus its own slack; the posts up to 2 x 30 s and 2 x 6 x 30 s, plus backoff (155 s, or up to 5 x 120 s when GitHub sends Retry-After), plus one wait for a spent REST budget's reset (RESET_WAIT_MAX, 3660 s)
     steps:
       # The gateway checks nothing out: the fleet fetches the commit itself.
