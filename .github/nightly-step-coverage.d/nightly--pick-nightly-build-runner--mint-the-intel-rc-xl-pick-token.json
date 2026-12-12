@@ -1,0 +1,6 @@
+{
+  "workflow": "nightly.yml",
+  "job": "pick-nightly-build-runner",
+  "step": "Mint the Intel RC xl-pick token",
+  "nightly_only": "mints the routing App token for an Intel RC builder pick; pull requests never route an RC build and the selection guard is covered by tests/test_nightly_build_runner.py"
+}

@@ -113,6 +113,50 @@ def test_script_in_the_sparse_list_passes():
     assert "script-not-checked-out" not in rules(w)
 
 
+def test_script_path_is_resolved_from_the_step_working_directory():
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        bindings = root / "webviews/scripts/check-duplicate-bindings.mjs"
+        bindings.parent.mkdir(parents=True)
+        bindings.write_text("", encoding="utf-8")
+        w = wf({
+            "name": "Checkout",
+            "uses": "actions/checkout@v6",
+        }, {
+            "name": "Check webviews bindings",
+            "working-directory": "${{ github.workspace }}/webviews",
+            "run": "node scripts/check-duplicate-bindings.mjs",
+        })
+        assert not [f for f in lint.lint(w, root, None) if f["rule"] == "script-missing"]
+
+        w["jobs"]["j"]["steps"][-1]["run"] = "node scripts/missing-check.mjs"
+        found = [f for f in lint.lint(w, root, None) if f["rule"] == "script-missing"]
+        assert len(found) == 1, found
+        assert "scripts/missing-check.mjs" in found[0]["message"]
+
+
+def test_sparse_checkout_checks_the_resolved_working_directory_path():
+    checkout = {
+        "name": "Checkout",
+        "uses": "actions/checkout@v6",
+        "with": {
+            "sparse-checkout": "/webviews/package.json\n",
+            "sparse-checkout-cone-mode": False,
+        },
+    }
+    run = {
+        "name": "Check webviews bindings",
+        "working-directory": "${{ github.workspace }}/webviews",
+        "run": "node scripts/check-duplicate-bindings.mjs",
+    }
+    assert list(lint.not_checked_out(wf(checkout, run)["jobs"]["j"]))
+
+    checkout["with"]["sparse-checkout"] += "/webviews/scripts/check-duplicate-bindings.mjs\n"
+    assert not list(lint.not_checked_out(wf(checkout, run)["jobs"]["j"]))
+
+
 def test_cone_mode_directory_and_full_checkout_pass():
     w = wf({"name": "Checkout", "uses": "actions/checkout@v6", "with": {"sparse-checkout": "scripts/ci"}},
            {"name": "R", "run": INLINE01})
@@ -329,6 +373,37 @@ def test_verify_signed_nightly_uses_ranged_download_with_rc_budget():
             assert job_minutes - step_minutes >= 25, (track, job_minutes, step_minutes)
         else:
             assert step_minutes == 5 and job_minutes == 40, (track, job_minutes, step_minutes)
+
+
+def test_script_under_a_working_directory_default_is_read_there():
+    """ci-web.yml's web-tests runs ./scripts/run-tests.sh under defaults.run.working-directory: web."""
+    import tempfile
+    d = Path(tempfile.mkdtemp())
+    (d / "web/scripts").mkdir(parents=True)
+    (d / "web/scripts/run-tests.sh").write_text("#!/bin/bash\n")
+    step = {"run": "./scripts/run-tests.sh --shard 1/4"}
+    job = {"runs-on": "x", "defaults": {"run": {"working-directory": "web"}}, "steps": [step]}
+    assert not [f for f in lint.lint({"jobs": {"j": job}}, d, None) if f["rule"] == "script-missing"]
+    # the workflow-level default and the step's own key are read the same way
+    assert not [f for f in lint.lint({"defaults": {"run": {"working-directory": "web"}},
+                                      "jobs": {"j": {"runs-on": "x", "steps": [step]}}}, d, None)
+                if f["rule"] == "script-missing"]
+    assert not [f for f in lint.lint(wf(dict(step, **{"working-directory": "./web"})), d, None)
+                if f["rule"] == "script-missing"]
+    # a script missing from that directory is still a finding, and so is one with no default
+    gone = {"run": "./scripts/gone.sh"}
+    job_gone = {"runs-on": "x", "defaults": {"run": {"working-directory": "web"}}, "steps": [gone]}
+    assert [f["rule"] for f in lint.lint({"jobs": {"j": job_gone}}, d, None)] == ["script-missing"]
+    assert [f["rule"] for f in lint.lint(wf(step), d, None)] == ["script-missing"]
+    # a working directory the job checked the repository out into reads from the root again
+    (d / "scripts/ci").mkdir(parents=True)
+    (d / "scripts/ci/x.py").write_text("")
+    src = {"runs-on": "x", "steps": [{"uses": "actions/checkout@v4", "with": {"path": ".src"}},
+                                     {"working-directory": ".src", "run": "python3 scripts/ci/x.py"}]}
+    assert not [f for f in lint.lint({"jobs": {"j": src}}, d, None) if f["rule"] == "script-missing"]
+    # a working directory decided at run time is no claim either way
+    dyn = {"working-directory": "${{ env.ROOT }}/webviews", "run": "bash scripts/gone.sh"}
+    assert not [f for f in lint.lint(wf(dyn), d, None) if f["rule"] == "script-missing"]
 
 
 def test_script_under_a_working_directory_resolves_from_it():
