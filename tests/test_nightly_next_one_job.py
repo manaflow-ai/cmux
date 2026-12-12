@@ -434,7 +434,7 @@ echo provenance > "$2.ref"
                      "daemon_build", "daemon_version", "feed_check", "refusal_reason", "feed_written"):
             self.assertIn(name, outputs)
 
-    def test_daemon_attestation_uses_the_release_app_after_keeping_the_bundle(self) -> None:
+    def test_daemon_attestation_uses_cmux_bot_after_keeping_the_bundle(self) -> None:
         steps = self.jobs["attest-nightly-remote-daemon"]["steps"]
         by_id = {step["id"]: step for step in steps if "id" in step}
         mint = by_id["daemon-attestation-token"]
@@ -443,7 +443,8 @@ echo provenance > "$2.ref"
         self.assertLess(steps.index(mint), steps.index(store))
         self.assertEqual(
             one_line(mint["if"]),
-            "steps.sign_daemon.outcome == 'success' && github.repository == 'manaflow-ai/cmux'",
+            "steps.sign_daemon.outcome == 'success' && github.repository == 'manaflow-ai/cmux'"
+            " && vars.CMUX_BOT_CLIENT_ID != ''",
         )
         self.assertTrue(mint["continue-on-error"])
         self.assertTrue(mint["uses"].startswith("actions/create-github-app-token@"))
