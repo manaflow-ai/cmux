@@ -164,8 +164,69 @@ def _bash_candidates() -> list[tuple[str, Path, tuple[int, int, int]]]:
     ]
 
 
-def _run_driver(bash_bin: Path) -> subprocess.CompletedProcess[str]:
-    """Run the bootstrap and nested-shell scenario with an isolated home."""
+# Runs the first three prompt cycles one at a time so the test can see what
+# each one printed, and what PS0 holds once the first prompt has been drawn.
+# CMUX_TEST_PROMPT_LAYOUT picks what the user's startup files did to
+# PROMPT_COMMAND before the first prompt:
+#   plain           nothing
+#   starship-saved  released starship: the inherited value moves to
+#                   STARSHIP_PROMPT_COMMAND and starship_precmd evaluates it on
+#                   every prompt, so the bootstrap itself runs every prompt
+#   array           PROMPT_COMMAND+=(hook), which turns it into an array
+#   ghostty-sourced a startup file sourced ghostty.bash itself, so its hook is
+#                   already queued behind the bootstrap for the first prompt
+#   hook-name-only  a user command that only mentions the hook's name as an
+#                   argument, which queues nothing
+FIRST_PROMPT_DRIVER = r"""
+set +e
+
+case "$CMUX_TEST_PROMPT_LAYOUT" in
+    starship-saved)
+        starship_precmd() {
+            eval "$STARSHIP_PROMPT_COMMAND"
+            PS1='starship$ '
+        }
+        STARSHIP_PROMPT_COMMAND="$PROMPT_COMMAND"
+        PROMPT_COMMAND=starship_precmd
+        ;;
+    array)
+        _cmux_test_user_hook() { :; }
+        PROMPT_COMMAND+=(_cmux_test_user_hook)
+        ;;
+    ghostty-sourced)
+        source "$GHOSTTY_RESOURCES_DIR/shell-integration/bash/ghostty.bash"
+        ;;
+    hook-name-only)
+        PROMPT_COMMAND+="; printf '%s' __ghostty_hook >/dev/null"
+        ;;
+esac
+
+_cmux_test_run_prompt_commands() {
+    if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
+        local command
+        for command in "${PROMPT_COMMAND[@]}"; do
+            eval "$command" 2>/dev/null
+        done
+    else
+        eval "${PROMPT_COMMAND:-:}"
+    fi
+}
+
+for _cmux_test_cycle in 1 2 3; do
+    printf '__CMUX_PROMPT_%s_BEGIN__' "$_cmux_test_cycle"
+    _cmux_test_run_prompt_commands
+    printf '__CMUX_PROMPT_%s_END__\n' "$_cmux_test_cycle"
+    if [[ "$_cmux_test_cycle" == 1 ]]; then
+        printf '__CMUX_PS0_BEGIN__%s__CMUX_PS0_END__\n' "${PS0-}"
+    fi
+done
+"""
+
+
+def _run_driver(
+    bash_bin: Path, driver: str = DRIVER, prompt_layout: str = "plain"
+) -> subprocess.CompletedProcess[str]:
+    """Run a driver against the real bootstrap with an isolated home."""
 
     env = {
         key: value
@@ -207,10 +268,11 @@ def _run_driver(bash_bin: Path) -> subprocess.CompletedProcess[str]:
                 "CMUX_NO_GIT_WATCH": "1",
                 "CMUX_NO_PORTS": "1",
                 "CMUX_BASH_BIN": str(bash_bin),
+                "CMUX_TEST_PROMPT_LAYOUT": prompt_layout,
             }
         )
         return subprocess.run(
-            [str(bash_bin), "--noprofile", "--norc", "-i", "-c", DRIVER],
+            [str(bash_bin), "--noprofile", "--norc", "-i", "-c", driver],
             env=env,
             capture_output=True,
             text=True,
@@ -282,6 +344,77 @@ def test_prompt_command_is_not_exported_to_nested_bash() -> None:
         )
 
 
+def test_ghostty_hook_runs_on_the_first_prompt() -> None:
+    """Issue 74656: Ghostty's hook has to run on the prompt that loads it.
+
+    The bootstrap sources ghostty.bash while Bash is already evaluating the
+    first ``PROMPT_COMMAND``, so the ``__ghostty_hook`` it appends is not read
+    until the second prompt. Without a direct call the first prompt has no
+    OSC 133 mark and the first command has no preexec hook in ``PS0``. The
+    direct call must not add a second run on any prompt.
+    """
+
+    bash_bins = _bash_candidates()
+    if not bash_bins:
+        print("SKIP: Bash 3.2 and newer Bash are unavailable outside CI")
+        return
+
+    # ghostty.bash defines __ghostty_hook only where PS0 exists; older Bash
+    # goes through bash-preexec instead.
+    hook_bins = [entry for entry in bash_bins if entry[2][:2] >= (4, 4)]
+    assert hook_bins, f"no Bash 4.4 or newer among {bash_bins}"
+
+    prompt_start = "\x1b]133;A"
+    for label, bash_bin, version in hook_bins:
+        for layout in (
+            "plain",
+            "starship-saved",
+            "ghostty-sourced",
+            "hook-name-only",
+            "array",
+        ):
+            proc = _run_driver(bash_bin, FIRST_PROMPT_DRIVER, layout)
+            debug = (
+                f"\n\n--- bash ---\n{label}: {bash_bin} "
+                f"({version[0]}.{version[1]}.{version[2]}), layout {layout}"
+                f"\n--- exit ---\n{proc.returncode}"
+                f"\n--- stdout ---\n{proc.stdout!r}"
+                f"\n--- stderr ---\n{proc.stderr}"
+            )
+            assert proc.returncode == 0, "first-prompt driver exited non-zero" + debug
+
+            marks = [
+                _between(
+                    proc.stdout,
+                    f"__CMUX_PROMPT_{cycle}_BEGIN__",
+                    f"__CMUX_PROMPT_{cycle}_END__",
+                ).count(prompt_start)
+                for cycle in (1, 2, 3)
+            ]
+            ps0 = _between(proc.stdout, "__CMUX_PS0_BEGIN__", "__CMUX_PS0_END__")
+            has_preexec = "__ghostty_preexec_hook" in ps0
+
+            if layout == "array":
+                # ghostty.bash does not register its hook in an exported array
+                # PROMPT_COMMAND, so no prompt is marked. A preexec hook here
+                # would title every command with nothing to end it.
+                assert not has_preexec or marks == [1, 1, 1], (
+                    "PS0 has Ghostty's preexec hook but the prompts are not "
+                    f"marked: {marks}" + debug
+                )
+                continue
+
+            assert marks == [1, 1, 1], (
+                "each prompt, the first included, must be marked exactly once; "
+                f"got {marks}" + debug
+            )
+            assert has_preexec, (
+                "PS0 has no Ghostty preexec hook for the first command, so it "
+                f"sends no title or output mark: {ps0!r}" + debug
+            )
+
+
 if __name__ == "__main__":
     test_prompt_command_is_not_exported_to_nested_bash()
-    print("PASS: PROMPT_COMMAND is private to the cmux bash shell")
+    test_ghostty_hook_runs_on_the_first_prompt()
+    print("PASS: the cmux bash bootstrap keeps PROMPT_COMMAND private and primes Ghostty's hook")
