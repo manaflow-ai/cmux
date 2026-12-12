@@ -1558,8 +1558,8 @@ export class AcpmuxDirectClient {
   /// Only this chat shows the choice.
   private liveTakeOverFor?: string;
   private summary: Record<string, any> | undefined;
-  /// Seq the config options are current at (attach `lastSeq`, then newer updates); older replays
-  /// never revert them (Low→High).
+  /// Seq the config options are current at (attach `lastSeq`, then newer updates, then past every held
+  /// record once a pick's answer lands, `setConfig`); older replays never revert them (Low→High).
   private configSeq = 0;
   /// `subsessionLimits` seq (attach `lastSeq`, newer `limits`); older replays don't revert.
   private limitsSeq = 0;
@@ -17460,7 +17460,11 @@ export class AcpmuxDirectClient {
     await this.request("_acpmux/rename", { sessionId, newIcon: icon });
   }
   /// The session's summary reads the agent's answer and full option list: acpmux sends no session
-  /// change for it, so otherwise the chip and menu keep the old level.
+  /// change for it, so otherwise the chip and menu keep the old level. The answer is newer than every
+  /// record this pane holds, the chat's last `config_option_update` (the agent's report from before
+  /// the pick) among them: `configSeq` moves past them, so a refold that replays them never takes the
+  /// chat back to the level it ran before the pick (configPickRefold.test.ts). The agent's next report
+  /// is a newer record and still draws.
   async setConfig(configId: string, value: string, ticket?: string): Promise<void> {
     const sessionId = this.actingSessionId;
     if (!sessionId) return;
@@ -17475,6 +17479,7 @@ export class AcpmuxDirectClient {
     if (generation !== this.selectionGeneration || sessionId !== this.selectedSessionId) return;
     if (!Array.isArray(result?.configOptions)) return;
     this.summary = { ...this.summary, configOptions: result.configOptions, pendingEffort: undefined };
+    this.configSeq = Math.max(this.configSeq, this.lastSeq + 1);
     this.emit();
   }
   /** The harness and model catalog: server state cached with TanStack Query (catalog.ts), so connect doesn't wait.
