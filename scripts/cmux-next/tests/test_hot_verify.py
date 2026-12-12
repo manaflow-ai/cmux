@@ -28,10 +28,12 @@ _spec = importlib.util.spec_from_file_location("git_fixture_env", HERE.parents[2
 git_fixture_env = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(git_fixture_env)
 
-_spec = importlib.util.spec_from_file_location("hot_verify", ENGINE)
-hv = importlib.util.module_from_spec(_spec)
-sys.modules["hot_verify"] = hv
-_spec.loader.exec_module(hv)
+hv = sys.modules.get('hot_verify')  # one module object per file, whichever test loads it first (tests/test_script_module_loads.py)
+if hv is None:
+    _spec = importlib.util.spec_from_file_location('hot_verify', ENGINE)
+    hv = importlib.util.module_from_spec(_spec)
+    sys.modules['hot_verify'] = hv
+    _spec.loader.exec_module(hv)
 # The real reader, kept before PlanTest.setUp replaces it so no test reads the live controller.
 REAL_POOL_METRICS = hv._linux_pool_metrics
 # No test submits a real fleet build: a look that reaches build_swift_app without its own _ci_client patch finds no
@@ -1306,6 +1308,61 @@ class PlanTest(unittest.TestCase):
             self.assertEqual(calls, [])
 
 
+class PublishOntoTreeTest(unittest.TestCase):
+    """publish_onto_tree: the plan's onto tree pushed to a scratch branch and published by CI, with stubbed git/gh."""
+
+    ONTO = "2" * 40
+
+    def setUp(self):
+        self.calls: list[list[str]] = []
+        self.refuse: str | None = None
+        self.now = 0.0
+        self.polls = 0
+
+    def fake_run(self, argv, **kw):
+        argv = [str(a) for a in argv]
+        self.calls.append(argv)
+        if self.refuse and self.refuse in argv:
+            return subprocess.CompletedProcess(argv, 1, stdout="", stderr="error: refused\n")
+        out = {"log": "2026-12-12T10:00:00+00:00\n", "commit-tree": "ab" * 20 + "\n"}.get(argv[1], "")
+        return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+
+    def publish(self, ready_after: int):
+        def published(key):
+            self.polls += 1
+            return self.polls > ready_after
+        def sleep(seconds):
+            self.now += seconds
+        return hv.publish_onto_tree(Path("/repo"), self.ONTO, "k" * 12, run=self.fake_run, published=published,
+                                    sleep=sleep, clock=lambda: self.now)
+
+    def test_pushes_the_tree_to_a_scratch_branch_dispatches_and_waits(self):
+        branch = self.publish(ready_after=3)
+        self.assertEqual(branch, "scratch/hot-verify-" + "ab" * 6)
+        verbs = [argv[1] for argv in self.calls]
+        self.assertEqual(verbs, ["log", "commit-tree", "push", "workflow"])
+        commit_tree = self.calls[1]
+        self.assertEqual(commit_tree[2:5], [f"{self.ONTO}^{{tree}}", "-p", f"{self.ONTO}^"])
+        push = self.calls[2]
+        self.assertNotIn("--force", " ".join(push))
+        self.assertEqual(push[-1], "ab" * 20 + ":refs/heads/" + branch)
+        self.assertEqual(self.calls[3][3:], [hv.ONTO_PUBLISH_WORKFLOW, "-R", hv.ONTO_PUBLISH_REPO, "--ref", branch])
+
+    def test_an_already_published_tree_after_the_push_is_not_dispatched(self):
+        self.publish(ready_after=0)
+        self.assertNotIn("workflow", [argv[1] for argv in self.calls])
+
+    def test_a_refused_push_names_the_step(self):
+        self.refuse = "push"
+        with self.assertRaisesRegex(hv.LookError, "pushing it to scratch/hot-verify-"):
+            self.publish(ready_after=0)
+
+    def test_the_wait_is_bounded(self):
+        with self.assertRaisesRegex(hv.LookError, "was not published within"):
+            self.publish(ready_after=10 ** 9)
+        self.assertGreaterEqual(self.now, hv.ONTO_PUBLISH_WAIT_S)
+
+
 class ApplyRustTest(unittest.TestCase):
     """apply_rust over a plan whose daemon is the change applied onto the app's commit (daemon_from)."""
 
@@ -1329,6 +1386,13 @@ class ApplyRustTest(unittest.TestCase):
         self.saved = h.published
         self.published = False
         h.published = lambda key: self.published
+        self.publishes: list[tuple[str, str]] = []
+
+    def publish(self, rules, onto, key):
+        # The CI publish of the tree (publish_onto_tree), stubbed: the tree is then published.
+        self.publishes.append((onto, key))
+        self.published = True
+        return "scratch/hot-verify-x"
 
     def tearDown(self):
         hv.hot().published = self.saved
@@ -1340,6 +1404,7 @@ class ApplyRustTest(unittest.TestCase):
             self.calls.append([str(a) for a in argv])
             return subprocess.CompletedProcess(argv, 0, stdout='{"phases": {}}\n', stderr="")
         with unittest.mock.patch.object(hv.subprocess, "run", run), \
+                unittest.mock.patch.object(hv, "publish_onto_tree", self.publish), \
                 unittest.mock.patch.object(hv.shutil, "which", lambda name: "/usr/bin/" + name):
             return hv.apply_rust(self.root, planned, src_tree, self.StubSide(self.root), self.root, binary,
                                  head_binary)
@@ -1361,16 +1426,28 @@ class ApplyRustTest(unittest.TestCase):
         self.assertEqual(applied["how"], "published tree build")
 
     def test_a_head_binary_never_goes_in_for_a_daemon_onto_the_app(self):
-        with self.assertRaisesRegex(hv.LookError, "--rust-binary"):
-            self.apply({"head": self.HEAD, "daemon_from": self.ONTO, "tree_key": "k"},
-                       head_binary=self.root / "head-cmux-tui")
-        self.assertEqual(self.calls, [])
+        self.apply({"head": self.HEAD, "daemon_from": self.ONTO, "tree_key": "k"},
+                   head_binary=self.root / "head-cmux-tui")
+        (argv,) = self.calls
+        self.assertIn(self.ONTO, argv)
+        self.assertNotIn("--binary", argv)
 
-    def test_an_unbuilt_daemon_onto_the_app_is_never_the_head_s(self):
+    def test_an_unpublished_daemon_onto_the_app_is_published_by_ci_then_fetched(self):
+        # #81136 on an agent Mac, 2026-12-12: every app try of a PR forked behind the NIGHTLY ended at "is not
+        # published: build that commit's cmux-tui and pass it as --rust-binary". CI publishes that tree instead.
         planned = {"head": self.HEAD, "daemon_from": self.ONTO, "tree_key": "k"}
-        with self.assertRaisesRegex(hv.LookError, "--rust-binary"):
-            self.apply(planned)
-        self.assertEqual(self.calls, [], "neither the head's published daemon nor a build of the head's tree")
+        applied = self.apply(planned)
+        self.assertEqual(self.publishes, [(self.ONTO, "k")])
+        (argv,) = self.calls
+        self.assertIn(self.ONTO, argv)
+        self.assertNotIn(self.HEAD, argv, "never the head's daemon")
+        self.assertNotIn("--binary", argv)
+        self.assertEqual(applied["how"], "published tree build of the change applied onto the app's commit")
+
+    def test_a_published_daemon_onto_the_app_is_not_published_again(self):
+        self.published = True
+        self.apply({"head": self.HEAD, "daemon_from": self.ONTO, "tree_key": "k"})
+        self.assertEqual(self.publishes, [])
 
     def test_a_given_binary_goes_in_for_the_commit_onto_the_app(self):
         binary = self.root / "cmux-tui"
@@ -1393,9 +1470,9 @@ class ApplyRustTest(unittest.TestCase):
         tree = self.root / "tree"
         (tree / "cmux-tui").mkdir(parents=True)
         (tree / "cmux-tui/Cargo.toml").write_text("[workspace]\n")
-        with self.assertRaisesRegex(hv.LookError, "--rust-binary"):
-            self.apply({"head": self.HEAD, "daemon_from": self.ONTO, "tree_key": "k"}, src_tree=tree)
+        self.apply({"head": self.HEAD, "daemon_from": self.ONTO, "tree_key": "k"}, src_tree=tree)
         self.assertFalse(any(argv[0] == "cargo" for argv in self.calls))
+        self.assertEqual(self.publishes, [(self.ONTO, "k")])
 
     def test_a_given_binary_without_daemon_from_is_refused(self):
         # Review: a binary the worker built for its plan's daemon_from, given to a look whose own plan has none,
