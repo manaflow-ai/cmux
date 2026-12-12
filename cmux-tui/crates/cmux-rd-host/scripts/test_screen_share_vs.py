@@ -1059,8 +1059,8 @@ class AppViewerRun(unittest.TestCase):
             o = self.orchestrator(tools)
             o.HUB_WAIT = 0
             opened = []
-            o.viewer = FakeMac("cmux17", self.release_viewer(opened, hub_row=hub_row))
-            o.host = FakeMac("cmux20", lambda cmd: {})
+            o.viewer = FakeMac("viewer-mac", self.release_viewer(opened, hub_row=hub_row))
+            o.host = FakeMac("host-mac", lambda cmd: {})
             o.rig = lambda req, timeout=30: {"ok": True}
             orig, vs.time.sleep = vs.time.sleep, lambda s: None
             try:
