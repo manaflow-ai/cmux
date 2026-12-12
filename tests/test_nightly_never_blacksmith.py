@@ -47,7 +47,8 @@ BLACKSMITH_ONLY_OUTPUTS = re.compile(
 # Outputs whose producer names only our own runners (glaeda picks, the nightly-only variable), so a sample
 # sets them to an owned label or leaves them empty.
 OWNED_OUTPUTS = {
-    "needs.pick-nightly-build-runner.outputs.owned", "needs.pick-nightly-build-runner.outputs.trusted",
+    "needs.pick-nightly-build-runner.outputs.owned", "needs.pick-nightly-build-runner.outputs.prebuild",
+    "needs.pick-nightly-build-runner.outputs.trusted",
     "needs.pick-nightly-build-runner.outputs.helper", "needs.pick-nightly-build-runner.outputs.dedicated",
     "needs.pick-nightly-sign-runner.outputs.owned", "needs.pick-nightly-sign-runner.outputs.sign_owned",
     "needs.pick-nightly-sign-runner.outputs.sign_owned_pool",
@@ -113,7 +114,8 @@ def sample(source: str, rng: random.Random) -> dict:
         "github.event_name": rng.choice(("push", "schedule", "workflow_dispatch")),
     }
     context["github.ref_name"] = context["github.ref"].removeprefix("refs/heads/")
-    for ref in set(REF.findall(source)):
+    # sorted: a set's order follows the process's hash salt, so the seeded rng would draw a different context per run.
+    for ref in sorted(set(REF.findall(source))):
         leaf = ref.rsplit(".", 1)[-1]
         if ref in VARS:
             context[ref] = rng.choice(VARS[ref])

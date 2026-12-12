@@ -64,9 +64,9 @@ api-staging.chatmux.dev
 # when: only when the iPhone app's backend override names one
 # off: clear the backend override
 api.*.wdev.cmux.dev
-# the Anthropic API, when you use an Anthropic key or sign in a Cloud machine's Claude
-# sends: your prompts, the files and output the agent sends, and your Anthropic key
-# when: when an agent uses your Anthropic key or sign-in
+# the Anthropic API, when you use an Anthropic key or sign in a Cloud machine's Claude; and Claude's plan usage read (`/api/oauth/usage`) for a Claude account you signed in
+# sends: your prompts, the files and output the agent sends, and your Anthropic key; for the usage read, only that account's own sign-in token
+# when: when an agent uses your Anthropic key or sign-in; the usage read when Settings shows that account's usage
 # off: remove the Anthropic key or sign-in
 api.anthropic.com
 # museum art for backgrounds, when you search for art

@@ -56,7 +56,7 @@ plutil -p "$plist" | grep -iE 'commit|sha|revision' | sed 's/^ */NCR plist /'
 # The app's own executable (Contents/MacOS/cmux) shares the CLI's name; run with --version it starts the GUI and
 # never exits on a headless Mac, so it is skipped, and each CLI call is bounded at 30 s.
 main_exe="$app/Contents/MacOS/$(plutil -extract CFBundleExecutable raw -o - "$plist" 2>/dev/null)"
-bounded() { perl -e 'alarm shift; exec @ARGV or die "exec: $!\n"' 30 "$@"; }
+bounded() { perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' 30 "$@"; }
 status=0
 for name in cmux acpmux optchat-chief; do
   # A bundled CLI may be a symlink (bin/acpmux -> cmux), so links count too; one whose target is the app's own

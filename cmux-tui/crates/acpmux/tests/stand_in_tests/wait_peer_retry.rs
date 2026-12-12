@@ -5,7 +5,6 @@
 //! coordinator (2026-10-20): "acpmux wait --print after a turn that failed (capacity) prints
 //! the previous turn's reply, not the error, so a failed turn reads as done".
 
-use crate::daemon_env;
 // This process runs stand-in agents (the fake agents under tests/).
 
 use acpmux::config::{Config, StoreMode};

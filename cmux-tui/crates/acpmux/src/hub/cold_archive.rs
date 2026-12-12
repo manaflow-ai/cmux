@@ -88,6 +88,16 @@ const DEFAULT_CLOSED_DAYS: u64 = 1;
 /// How long a chat brought back from its archive stays out of the automatic passes.
 pub(crate) const REARCHIVE_HOLD_MS: u64 = 6 * 60 * 60 * 1000;
 
+/// Whether a log whose newest segment was written at `written_at` came back lately while the
+/// chat itself stayed as it was (`updated_at` older): a rehydrate writes every segment anew
+/// (`store/cold.rs` `thaw`), and so does a compaction; a new record moves `updated_at` too.
+/// The hold [`Recent`] keeps, read from the disk, so it outlives the daemon.
+pub(crate) fn log_back_lately(written_at: Option<u64>, updated_at: u64, now: u64) -> bool {
+    written_at.is_some_and(|written| {
+        updated_at < written && now.saturating_sub(written) < REARCHIVE_HOLD_MS
+    })
+}
+
 /// The most chats [`Recent`] remembers; past it the oldest go first (counted as `evicted`).
 pub(crate) const RECENT_CAP: usize = 4096;
 
@@ -564,6 +574,17 @@ impl Hub {
             } else {
                 idle_cutoff
             };
+            // `Recent` is in memory: a restart forgot every chat a read brought back, and this
+            // pass (on the retention worker, minutes after the start) archived them all again.
+            // A developer Mac, 2026-12-08..10: 45 daemon starts, about 17k rehydrates and 17k
+            // archives, 70% of them in the 10 minutes after a start, one 34 MB chat archived 7
+            // times byte for byte the same; the daemon sat at 100-110% CPU in `stage_cold`
+            // (zstd and sha256) after each start. The log's own write time holds it across one.
+            let updated_at = session.read_meta(|m| m.updated_at);
+            if log_back_lately(self.store.log_written_at(&session.id), updated_at, now_ms()) {
+                crate::gauges::cold_rehydrates().held_back(1);
+                continue;
+            }
             if let Ok(preview) = self.cold_archive_chat(&session, Some(cutoff), &hosted) {
                 archived += 1;
                 before += preview.bytes_before;

@@ -31,6 +31,9 @@ env:
 
 jobs:
   ci-infra-overlay:
+    # An issue an outsider opens starts no overlay fetch: the overlay's fetch job holds a deploy key and an owned
+    # Linux label (tests/test_ci_fork_runner_routing.py). triage then runs the default branch's own scripts/ci.
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'issues' || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association)) }}
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: auto-triage
@@ -41,8 +44,9 @@ jobs:
     permissions:
       contents: read
       issues: write
-    if: github.event_name == 'issues'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: trusted issue-write token
+    # Runs when the overlay was skipped for an outsider's issue too; the lay step below runs only when it ran.
+    if: ${{ !cancelled() && github.event_name == 'issues' && needs.ci-infra-overlay.result != 'failure' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-2x4' }} # ephemeral-required: trusted issue-write token
     timeout-minutes: 5
     needs: ci-infra-overlay
     steps:
@@ -51,6 +55,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: needs.ci-infra-overlay.result == 'success'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -68,7 +73,7 @@ jobs:
       contents: read
       issues: write
     if: github.event_name == 'workflow_dispatch' && fromJSON(inputs.backfill_limit || '0') > 0
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: trusted issue-write token
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret' || 'nscloud-ubuntu-24.04-amd64-4x16' }} # ephemeral-required: trusted issue-write token
     timeout-minutes: 30
     needs: ci-infra-overlay
     steps:

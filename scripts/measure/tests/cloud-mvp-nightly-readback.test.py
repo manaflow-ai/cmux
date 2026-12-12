@@ -11,11 +11,14 @@ tree_markdown rows are read; an error is kept for the note; an empty tree or a p
 Run: python3 -I scripts/measure/tests/cloud-mvp-nightly-readback.test.py
 """
 import importlib.util
+import json
+import plistlib
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent
@@ -42,7 +45,39 @@ class FakeCua:
         return self.state
 
 
-class FirstSendReconnectTest(unittest.TestCase):
+class CloudFirstSendTest(unittest.TestCase):
+    def test_prepare_stages_credentials_under_the_copy_state_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            app = folder / "copy.app"
+            config = folder / "config"
+            (app / "Contents").mkdir(parents=True)
+            bundle = "com.cmuxterm.app.nightly.side-chatmove-fixture"
+            state = str(folder / "state")
+            shell_home = str(folder / "fleet-home")
+            store = str(folder / "state/Library/Application Support/cmux-next/credentials.json")
+            (app / "Contents/Info.plist").write_bytes(plistlib.dumps({
+                "CFBundleIdentifier": bundle,
+                "CFBundleExecutable": "cmux",
+                "LSEnvironment": {"CMUX_NEXT_STATE_ROOT": state},
+            }))
+            e2e = SimpleNamespace(
+                signin_session=lambda: {"email": "test@example.invalid", "project": "sample", "refresh_token": "fixture"},
+                mac_token_store=Mock(return_value=store),
+                write_mac_session=Mock(),
+            )
+            with patch.dict(sys.modules, {"cmux_next_pair_e2e": e2e}), \
+                    patch.dict(rb.os.environ, {"HOME": shell_home, "CMUX_NEXT_STATE_ROOT": str(folder / "other")}), \
+                    patch.object(rb, "rig_keychain") as keychain:
+                self.assertEqual(rb.prepare(app, config, folder), 0)
+            args = e2e.mac_token_store.call_args.args
+            self.assertEqual(args[3]["CMUX_NEXT_STATE_ROOT"], state)
+            self.assertEqual(args[3]["HOME"], shell_home)
+            self.assertEqual(args[5], state)
+            keychain.return_value.start.assert_called_once()
+            e2e.write_mac_session.assert_called_once_with(store, "fixture")
+            self.assertEqual((folder / "token-store-path").read_text().strip(), store)
+
     def test_the_published_build_and_its_source_both_have_to_match(self):
         source = "5357e4a7e8d4c65ba9d919fd6254a32bd464ff5c"
         build = "4848082832201"
@@ -54,27 +89,43 @@ class FirstSendReconnectTest(unittest.TestCase):
 
     def test_the_folder_picker_and_single_send_after_the_isolated_daemon_exits(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.check_reconnect(Path(tmp).resolve())
+            self.check_first_send(Path(tmp).resolve(), "first-send-reconnect")
 
-    def check_reconnect(self, folder):
+    def test_the_timing_proof_measures_setup_and_reply_without_disconnecting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.check_first_send(Path(tmp).resolve(), "cloud-start-timing")
+
+    def check_first_send(self, folder, mode):
+        reconnect = mode == "first-send-reconnect"
         app = folder / "copy.app"
         daemon = app / "Contents/Resources/bin/acpmux"
         home = str(folder / "side-home")
+        source = "a" * 40
+        build = "4848082832201"
+        (app / "Contents").mkdir(parents=True)
+        (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleVersion": build, "CMUXCommit": source[:12]}))
+        pid_file = folder / "pid"
+        pid_file.write_text("72")
+        store = folder / "tokens.json"
+        store.write_text('{"accessToken":"fixture"}')
+        (folder / "token-store-path").write_text(str(store))
         # The fake driver advances only when it receives the exact UI action for that state.
         actions = []
         state = {"page": "initial", "cloud": False, "folder": None, "prompt": None, "stopped": False}
-        canary = "a" * 32
-        dirname = "cloud-folder-" + "a" * 16
-        expected = "CMUX-FOLDER-" + "a" * 16 + ":" + canary
+        folder_nonce = "b" * 16
+        canary = "c" * 32
+        dirname = f"cloud-folder-{folder_nonce}"
+        expected = f"CMUX-FOLDER-{folder_nonce}:" + (canary if reconnect else "NAECO")
 
         def element(index, role, label):
             return {"element_index": index, "role": role, "label": label, "_window": 7}
 
-        def nodes(_pid):
+        def nodes(_pid, window_id):
+            self.assertEqual(window_id, 7)
             if state["page"] == "run-picker":
                 return [element(3, "AXRadioButton", "Cloud")]
             if state["page"] == "folder-picker":
-                return [element(4, "AXTextField", "Search folders or type a path"),
+                return [element(4, "AXComboBox", "Search folders or type a path"),
                         element(5, "AXRow", f"Use {folder / dirname}")]
             rows = [element(1, "AXButton", "Computer: " + ("Cloud" if state["cloud"] else "This Mac")),
                     element(2, "AXButton", "Folder"), element(6, "AXTextArea", "Type a question")]
@@ -84,7 +135,7 @@ class FirstSendReconnectTest(unittest.TestCase):
                 rows.append(element(8, "AXStaticText", expected))
             return rows
 
-        def cua(tool, args, timeout=90):
+        def cua(tool, args):
             if tool == "hotkey":
                 self.assertEqual(args["keys"], ["cmd", "n"])
                 actions.append("New Tab")
@@ -111,9 +162,13 @@ class FirstSendReconnectTest(unittest.TestCase):
                     self.assertNotIn(canary, args["text"])
             elif tool == "press_key":
                 self.assertEqual(args["key"], "return")
-                self.assertTrue(state["stopped"])
-                self.assertIn("readback.txt", state["prompt"])
-                self.assertEqual((state["folder"] / "readback.txt").read_text().strip(), canary)
+                self.assertEqual(state["stopped"], reconnect)
+                if reconnect:
+                    self.assertIn("readback.txt", state["prompt"])
+                    self.assertEqual((state["folder"] / "readback.txt").read_text().strip(), canary)
+                else:
+                    self.assertIn("OCEAN spelled backwards", state["prompt"])
+                    self.assertNotIn(expected, state["prompt"])
                 state["page"] = "reply"
                 actions.append("Send")
             else:
@@ -121,6 +176,7 @@ class FirstSendReconnectTest(unittest.TestCase):
             return {}
 
         def kill(pid, sig):
+            self.assertTrue(reconnect)
             self.assertEqual((pid, sig), (81, rb.signal.SIGKILL))
             state["stopped"] = True
             actions.append("daemon exit")
@@ -130,6 +186,7 @@ class FirstSendReconnectTest(unittest.TestCase):
 
         def call(program, env, words, timeout):
             if program == str(daemon):
+                self.assertTrue(reconnect)
                 self.assertEqual(words, ["--json", "daemon", "status"])
                 return 0, {"pid": 82 if state["stopped"] else 81, "home": home}, ""
             self.assertEqual((words[0], words[-1]), ("cloud", "--json"))
@@ -154,29 +211,49 @@ class FirstSendReconnectTest(unittest.TestCase):
             module.call = call
 
         move_spec = SimpleNamespace(loader=SimpleNamespace(exec_module=load_move))
-        receipt = {"steps": []}
+        driver = SimpleNamespace(call=cua, close=lambda: actions.append("close driver"))
+        session_spec = SimpleNamespace(loader=SimpleNamespace(
+            exec_module=lambda module: setattr(module, "McpSession", lambda _binary: driver)))
+        specs = {"chat_move_readback": move_spec, "tab_readback": session_spec}
+        args = SimpleNamespace(app=app, out=folder, dmg="fixture", pid_file=pid_file, build=build, source=source,
+                               control_socket="/app.sock", folder=folder, proof=mode)
         with (
-            patch.object(rb.importlib.util, "spec_from_file_location", return_value=move_spec),
+            patch.object(rb.importlib.util, "spec_from_file_location", side_effect=lambda name, _path: specs[name]),
             patch.object(rb.importlib.util, "module_from_spec", return_value=SimpleNamespace()),
             patch.object(rb, "nodes", side_effect=nodes),
             patch.object(rb, "window_id", return_value=7),
             patch.object(rb, "process_executable", side_effect=executable),
             patch.object(rb.os, "kill", side_effect=kill),
-            patch.object(rb.secrets, "token_hex", side_effect=lambda size: "a" * (2 * size)),
-            patch.object(rb.lkr, "cua", side_effect=cua),
-            patch.object(rb.lkr, "rpc", return_value={}),
+            patch.object(rb.secrets, "token_hex", side_effect={8: folder_nonce, 16: canary}.__getitem__),
+            patch.object(rb.lkr, "cua_binary", return_value="fixture-driver"),
+            patch.object(rb.lkr, "rpc", return_value={"pid": 72}),
             patch.object(rb.lkr, "wait_for", side_effect=lambda fn, *_a, **_kw: fn()),
+            patch.object(rb.time, "sleep"),
         ):
-            rb.first_send_reconnect(SimpleNamespace(app=app, folder=folder), 72, "/app.sock", receipt)
+            self.assertEqual(rb.run(args), 0)
 
-        self.assertEqual(actions, ["New Tab", "pick folder", "daemon exit", "Send", "delete proof chat"])
-        proof, = receipt["steps"]
-        self.assertEqual(proof["disconnected_daemon_pid"], 81)
-        self.assertEqual(proof["reconnected_daemon_pid"], 82)
+        expected_actions = ["New Tab", "pick folder", "Send", "delete proof chat", "close driver"]
+        if reconnect:
+            expected_actions.insert(2, "daemon exit")
+        self.assertEqual(actions, expected_actions)
+        receipt = json.loads((folder / "result.json").read_text())
+        self.assertTrue(receipt["signed_in"])
+        self.assertEqual(receipt["expected_source"], source)
+        proof = receipt["steps"][-1]
+        self.assertEqual(proof["step"], mode)
+        if reconnect:
+            self.assertEqual(proof["disconnected_daemon_pid"], 81)
+            self.assertEqual(proof["reconnected_daemon_pid"], 82)
+            self.assertTrue(proof["folder_before_disconnect"])
+            self.assertTrue(proof["folder_readback"])
+        else:
+            for field in ("setup_s", "new_tab_s", "runs_on_s", "reply_s", "new_tab_to_reply_s",
+                          "cloud_selection_to_send_s"):
+                self.assertGreaterEqual(proof[field], 0)
+            self.assertTrue(proof["folder_before_send"])
         self.assertEqual(proof["ui_send_count"], 1)
         self.assertEqual(proof["cloud_prompt_count"], 1)
-        self.assertTrue(proof["folder_before_disconnect"])
-        self.assertTrue(proof["folder_readback"])
+        self.assertTrue(proof["cloud_reply_matches"])
         self.assertTrue(proof["folder_after_reply"])
         self.assertNotIn(canary, str(receipt))
 
@@ -207,11 +284,16 @@ class ReadTest(unittest.TestCase):
 
     def test_markdown_only_rows_keep_their_index_so_the_composer_is_clickable(self):
         # Run 46164486946: `elements` empty, every row from tree_markdown, composer on screen yet "no composer field".
-        seen, _ = self.read({"structuredContent": {"elements": [], "tree_markdown": MARKDOWN}})
-        field = rb.composer(seen)
-        self.assertIsNotNone(field)
+        fake = FakeCua({"elements": [], "tree_markdown": MARKDOWN, "snapshot_id": "latest"})
+        with patch.object(rb, "CUA_DRIVER", SimpleNamespace(call=fake)):
+            seen = rb.nodes(1, 7)
+            field = rb.composer(seen)
+            self.assertIsNotNone(field)
+            rb.press(1, field)
         self.assertEqual(field["element_index"], 3)
         self.assertEqual(field["_window"], 7)
+        self.assertEqual([tool for tool, _ in fake.calls], ["get_window_state", "click"])
+        self.assertEqual(fake.calls[-1][1], {"pid": 1, "window_id": 7, "element_token": "latest:3"})
         self.assertFalse(rb.clickable(next(e for e in seen if e["role"] == "AXGroup")))  # no [N]: not clickable
 
     def test_an_error_is_kept_and_an_empty_tree_is_the_rigs(self):

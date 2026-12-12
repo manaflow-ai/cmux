@@ -45,10 +45,13 @@ pub(crate) enum Probe {
 
 /// Probe `socket` as a client that waits `delay` before its first line.
 pub(crate) async fn probe(socket: &Path, delay: Duration) -> Probe {
-    let mut stream = match tokio::net::UnixStream::connect(socket).await {
-        Ok(stream) => stream,
-        Err(e) => return Probe::Unknown(format!("connect: {e}")),
-    };
+    // A daemon whose accept backlog is full can leave the connect waiting: bound it like the read.
+    let mut stream =
+        match tokio::time::timeout(ANSWER_WITHIN, tokio::net::UnixStream::connect(socket)).await {
+            Ok(Ok(stream)) => stream,
+            Ok(Err(e)) => return Probe::Unknown(format!("connect: {e}")),
+            Err(_) => return Probe::Unknown("no connect in time".into()),
+        };
     tokio::time::sleep(delay).await;
     if let Err(e) = stream.write_all(PROBE_LINE).await {
         return match e.kind() {
@@ -95,7 +98,7 @@ pub(super) async fn watch(socket: PathBuf) {
                     socket = %socket.display(),
                     "the daemon socket drops every client slow to send ({why}); binding it again"
                 );
-                match std::fs::remove_file(&socket) {
+                match crate::home_fs::remove_file(&socket) {
                     Ok(()) => return,
                     Err(e) => {
                         tracing::warn!("socket probe: could not remove the socket entry: {e}")

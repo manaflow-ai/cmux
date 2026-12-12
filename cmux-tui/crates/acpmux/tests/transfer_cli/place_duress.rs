@@ -574,7 +574,17 @@ async fn duress_b_source_dies_while_the_move_waits_for_the_turn() {
     while !verbs(rig.scratch.path()).iter().any(|v| v == "vm new") && Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    // Killed only once the move is waiting for the turn with its machine made (its kept stage is
+    // `waiting`): a fixed 2 s after `vm new` began left it still `starting` on a loaded runner
+    // (session move tests run 48729612717), which tests a different death.
+    let kept = rig.source.home.join("place-moves").join(format!("{id}.json"));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !std::fs::read_to_string(&kept).is_ok_and(|t| t.contains("\"stage\":\"waiting\""))
+        && Instant::now() < deadline
+    {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    report(n, "kept_stage_at_kill", std::fs::read_to_string(&kept).unwrap_or_default());
     drop(src);
     let vars: Vec<(String, String)> =
         rig.source_vars().iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();

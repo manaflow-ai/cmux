@@ -603,8 +603,13 @@ impl Hub {
                         // again, instead of failing as a read-only chat's would, and says why. A
                         // person's own prompt still gets the read-only refusal, with Take Over.
                         let name = session.read_meta(|m| m.name.clone());
-                        return (registered && retried_client(client))
-                            .then(|| Err(unreached_error(&name, why.as_ref())));
+                        return (registered && retried_client(client)).then(|| {
+                            Err(unless_archived(
+                                session,
+                                &name,
+                                unreached_error(&name, why.as_ref()),
+                            ))
+                        });
                     }
                 }
             }
@@ -614,8 +619,10 @@ impl Hub {
             // carries (here, or a peer's forwarded) waits and is tried again, instead of failing
             // as a read-only chat's would. A person's own prompt still gets the read-only
             // refusal, with Take Over.
-            return (registered && retried_client(client))
-                .then(|| Err(not_running(&session.read_meta(|m| m.name.clone()))));
+            return (registered && retried_client(client)).then(|| {
+                let name = session.read_meta(|m| m.name.clone());
+                Err(unless_archived(session, &name, not_running(&name)))
+            });
         };
         let text_only =
             blocks.iter().all(|b| b.get("type").and_then(Value::as_str) == Some("text"))
@@ -942,6 +949,30 @@ fn not_running(name: &str) -> RpcError {
         ),
     )
     .with_data(json!({"reason": "bridge.not_running", "retryable": true}))
+}
+
+/// A registered chat the lifecycle archived (`plan_build::ARCHIVED_TAG`): its app has been gone
+/// long enough to be put away and nothing runs it again on its own, so a send the outbox carries
+/// fails now (not retryable: the outbox records it failed and the sender's `--status` says why)
+/// instead of waiting out the outbox's day as `bridge.not_running`. Seen: reports to an archived
+/// registered chat held a full day, counted only by the outbox-age gauge. Registering again
+/// reaches a live target before this is asked, so it never refuses a chat that runs.
+fn unless_archived(session: &Session, name: &str, waiting: RpcError) -> RpcError {
+    let archived = session.read_meta(|m| {
+        m.tags
+            .get(super::plan_build::ARCHIVED_TAG)
+            .is_some_and(|t| !t.value.is_empty() && t.value != "false")
+    });
+    if !archived {
+        return waiting;
+    }
+    RpcError::new(
+        -32000,
+        format!(
+            "bridge.archived: {name} was archived and its app no longer runs it, so the message is not kept; send to a live session, or run `acpmux register {name}` in that chat and send again"
+        ),
+    )
+    .with_data(json!({"reason": "bridge.archived", "retryable": false}))
 }
 
 /// The tag that says, on a registered chat's row, why its daemon cannot reach it

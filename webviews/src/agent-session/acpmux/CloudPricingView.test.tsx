@@ -132,7 +132,7 @@ test("Run on This Mac and See all plans trigger their handlers without subscribi
   await act(async () => button("run-here").click());
   expect(localRuns()).toBe(1);
   await act(async () => button("see-all-plans").click());
-  expect(opened).toEqual(["https://cmux.com/pricing"]);
+  expect(opened).toEqual(["https://cmux.com/next/pricing"]);
   expect(calls).toEqual([]);
   expect(dismissals()).toBe(0);
 });
