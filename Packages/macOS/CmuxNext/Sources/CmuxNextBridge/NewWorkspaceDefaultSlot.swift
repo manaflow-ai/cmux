@@ -19,7 +19,8 @@ public import CmuxNextSidebar
 /// when that workspace is not in the section (pinned, Home, another machine,
 /// none). `bottom` is the last slot of the current workspace's group; outside a
 /// group it leaves the daemon's place, the end of the loose rows. So a new
-/// workspace opened from inside a group stays in it under every value (cx-caoh).
+/// workspace opened from inside a group stays in it under every value (cx-caoh),
+/// a pinned group too: it lists in Pinned, and ``WorkspaceSlot`` finds it there.
 public struct NewWorkspaceDefaultSlot: Hashable, Sendable {
     public var placement: NewWorkspacePlacement
     /// The workspace the window showed when the new one was asked for.
@@ -29,7 +30,8 @@ public struct NewWorkspaceDefaultSlot: Hashable, Sendable {
     /// up; only an omitted row on this same machine needs to defer placement.
     /// Nil when `current` shows in a band of the window's layout (pinned, the
     /// top region, a custom section): the list leaves that row out on purpose,
-    /// so its absence is no stale layout and `afterCurrent` falls back to `top`.
+    /// so its absence is no stale layout and `afterCurrent` falls back to `top`
+    /// (a member of a group listed there is found in that group instead).
     public var currentMachine: String?
     /// Its creator named `placement` (`agents chat new --top`): the daemon placed it by the setting, so `move` writes even its top slot.
     public var named = false

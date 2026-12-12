@@ -10,8 +10,9 @@ import Testing
 /// (`ComposerPickers.tsx`): one a remote device can't start shows with the Mac's reason, a pick of
 /// another harness's model in a chat that has not started is what its first message starts, and in
 /// a started chat it opens a new chat on that harness (`chat.new {harness}`). The phone's picker
-/// listed the chat's own harness only. Here the Mac is a real one's catalog (``MacCatalogFixture``):
-/// Claude Code and Codex start from a phone, Cursor and Antigravity don't.
+/// listed the chat's own harness only. Here the Mac is a real one's catalog (``MacCatalogFixture``).
+/// T45 (Aziz: "Everything should be allowed by default."): the phone starts every harness the Mac
+/// lists; only one whose launcher can't run on the Mac (its `unavailable`) is not offered.
 @MainActor
 @Suite struct HarnessSwitchTests {
     private func chat(_ mac: EmptyChatPickerTests.Mac, harness: String) -> (StartOnSendAgentSource, AgentChatStore) {
@@ -22,16 +23,15 @@ import Testing
 
     // MARK: The list
 
-    /// The choices carry every harness the Mac lists, in its order, each with the Mac's reason when a
-    /// phone can't start it (acpmux `remote.reason`).
-    @Test func theChoicesListEveryHarnessOfTheMacWithItsReason() throws {
+    /// The choices carry every harness the Mac lists, in its order, and the phone refuses none: an
+    /// older acpmux's `remote.startable: false` is not a phone-side block any more (T45).
+    @Test func theChoicesListEveryHarnessOfTheMacAndRefuseNone() throws {
         let catalog = try EmptyChatPickerTests.macCatalog()
         let choices = try #require(AgentNewChatChoices(catalog: catalog, harness: "claude"))
         #expect(Set(choices.harnesses.map(\.id)) == ["claude", "codex", "cursor", "antigravity"])
         #expect(Set(choices.otherHarnesses.map(\.id)) == ["codex", "cursor", "antigravity"])
-        let reason = try #require(try EmptyChatPickerTests.reportedHarness("cursor")["remote"]?["reason"]?.stringValue)
-        #expect(choices.harnesses.first { $0.id == "cursor" }?.unavailableReason == "Not available from here: \(reason)")
-        #expect(choices.harnesses.first { $0.id == "codex" }?.unavailableReason == nil)
+        #expect(try EmptyChatPickerTests.reportedHarness("cursor")["remote"]?["startable"] == .bool(false))
+        #expect(choices.harnesses.allSatisfy { $0.unavailableReason == nil })
         // Another harness's models are its current releases, by the Mac's names.
         let codex = try #require(choices.harnesses.first { $0.id == "codex" })
         let names = AgentNewChatChoices.models(of: codex).map(\.displayName)
@@ -39,13 +39,19 @@ import Testing
         #expect(!names.contains("GPT-5.6 Luna"), "an older release is not listed")
     }
 
-    @Test func switchingGoesOnlyToAHarnessAPhoneCanStart() throws {
-        let choices = try #require(AgentNewChatChoices(catalog: try EmptyChatPickerTests.macCatalog(), harness: "claude"))
+    @Test func switchingGoesToEveryHarnessTheMacCanRun() throws {
+        var catalog = try EmptyChatPickerTests.macCatalog()
+        let choices = try #require(AgentNewChatChoices(catalog: catalog, harness: "claude"))
         #expect(choices.switched(to: "codex")?.harness.id == "codex")
         #expect(choices.switched(to: "codex")?.harnesses == choices.harnesses)
-        #expect(choices.switched(to: "cursor") == nil)
-        #expect(choices.switched(to: "antigravity") == nil)
+        #expect(choices.switched(to: "cursor")?.harness.id == "cursor")
+        #expect(choices.switched(to: "antigravity")?.harness.id == "antigravity")
         #expect(choices.switched(to: "nope") == nil)
+        // A launcher the Mac says can't run (not installed) is a fact of the Mac, not a phone rule.
+        let cursor = try #require(catalog.harnesses.firstIndex { $0.id == "cursor" })
+        catalog.harnesses[cursor].unavailableReason = "Not installed"
+        let missing = try #require(AgentNewChatChoices(catalog: catalog, harness: "claude"))
+        #expect(missing.switched(to: "cursor") == nil)
     }
 
     // MARK: Before the first message
@@ -65,7 +71,7 @@ import Testing
         // Codex's own effort option, its levels for that model.
         #expect(store.effortOption?.id == "reasoning_effort")
         #expect(store.models.allSatisfy { $0.id.hasPrefix("gpt-") })
-        #expect(store.modes.map(\.id) == ["ask"])
+        #expect(store.modes.map(\.id) == ["ask", "read-only", "agent", "agent-full-access"])
         #expect(source.picker?.pickIntents == [.setHarness("codex", model: "gpt-6-luna")])
 
         store.send(prompt: "Fix the pricing page")
@@ -89,13 +95,30 @@ import Testing
         #expect(mac.starts.first?.model == nil)
     }
 
-    /// A harness a phone can't start picks nothing: the chat stays on its own.
-    @Test func aHarnessAPhoneCantStartPicksNothing() async throws {
+    /// T45: a harness an older acpmux called not startable from a phone (Cursor here) is picked and
+    /// started like any other; the Mac answers the start.
+    @Test func aHarnessTheMacOnceRefusedAPhoneStartsFromThePhone() async throws {
         let mac = EmptyChatPickerTests.Mac(catalog: try EmptyChatPickerTests.macCatalog(), harness: "claude")
+        let (_, store) = chat(mac, harness: "claude")
+        try await waitUntil { store.newChatHarness == "claude" }
+        store.setHarness("cursor", model: nil)
+        try await waitUntil { store.newChatHarness == "cursor" }
+        #expect(store.modes.map(\.id) == ["agent", "plan", "ask"])
+        store.send(prompt: "Hi")
+        try await waitUntil { !mac.starts.isEmpty }
+        #expect(mac.starts.first?.harness == "cursor")
+    }
+
+    /// A harness whose launcher can't run on the Mac picks nothing: the chat stays on its own.
+    @Test func aHarnessTheMacCantRunPicksNothing() async throws {
+        var catalog = try EmptyChatPickerTests.macCatalog()
+        let cursor = try #require(catalog.harnesses.firstIndex { $0.id == "cursor" })
+        catalog.harnesses[cursor].unavailableReason = "Not installed"
+        let mac = EmptyChatPickerTests.Mac(catalog: catalog, harness: "claude")
         let (source, store) = chat(mac, harness: "claude")
         try await waitUntil { store.newChatHarness == "claude" }
         store.setHarness("cursor", model: nil)
-        try await Task.sleep(for: .milliseconds(50)) // test: a window for a pick of a harness a phone can't start, which must not come; load only shortens it
+        try await Task.sleep(for: .milliseconds(50)) // test: a window for a pick of a harness the Mac can't run, which must not come; load only shortens it
         #expect(store.newChatHarness == "claude")
         #expect(source.picker?.pickIntents.isEmpty == true)
     }

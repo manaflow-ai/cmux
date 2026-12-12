@@ -14,14 +14,14 @@ enum SessionTransferControl {
                     (transfer.localChats(), transfer.acpmuxEnvironment().map { (socket: $0.socketPath, home: $0.home.path) })
                 }
                 // The local daemon's workspaces only: `complete` closes on it.
-                let workspaces = call.snapshot.topology.workspaces.filter { $0.machine == nil }
+                let workspaces: [ControlWorkspaceInfo] = call.snapshot.topology.workspaces.filter { $0.machine == nil }
                 // Moving a terminal ends what runs in it, so each says whether it idles at its shell.
-                let terminals = workspaces.flatMap { $0.screens.flatMap(\.panes).flatMap(\.tabs) }
-                    .filter { $0.kind == "terminal" && $0.agentSessionID == nil }.map(\.surface)
-                let programs = await transfer.foregroundPrograms(terminals)
-                let sessions = workspaces.flatMap { workspace in
-                    workspace.screens.flatMap(\.panes).flatMap { pane in
-                        pane.tabs.compactMap { tab -> JSONValue? in
+                let terminals: [String] = workspaces.flatMap { (workspace: ControlWorkspaceInfo) -> [ControlTabInfo] in workspace.panes.flatMap(\.tabs) }
+                    .filter { (tab: ControlTabInfo) -> Bool in tab.kind == "terminal" && tab.agentSessionID == nil }.map(\.surface)
+                let programs: [String: String?] = await transfer.foregroundPrograms(terminals)
+                let sessions: [JSONValue] = workspaces.flatMap { (workspace: ControlWorkspaceInfo) -> [JSONValue] in
+                    workspace.panes.flatMap { (pane: ControlPaneInfo) -> [JSONValue] in
+                        pane.tabs.compactMap { (tab: ControlTabInfo) -> JSONValue? in
                             if let chat = chats[tab.id], let acpmux {
                                 return [
                                     "surface": .string(tab.surface),
@@ -49,8 +49,8 @@ enum SessionTransferControl {
                                 "agent_session": .null,
                                 // `idle` true: its shell only; false: `foreground_program` runs;
                                 // both null: no answer, which a taker treats as busy.
-                                "idle": programs[tab.surface].map { JSONValue.bool($0 == nil) } ?? .null,
-                                "foreground_program": .optional(programs[tab.surface].flatMap { $0 }),
+                                "idle": programs[tab.surface].map { (running: String?) -> JSONValue in .bool(running == nil) } ?? JSONValue.null,
+                                "foreground_program": JSONValue.optional(programs[tab.surface].flatMap { (running: String?) -> String? in running }),
                             ]
                         }
                     }

@@ -129,16 +129,19 @@ import Testing
         }
     }
 
-    /// Shift-Cmd-L opens a new browser from a focused Chromium page as from any other pane
-    /// (https://github.com/manaflow-ai/cmux/issues/32789). Opening a tab is a window key, like Chrome's
-    /// reserved Cmd-T: it never waits for the page, though Shift-Cmd-L is also an editing chord.
+    /// Shift-Cmd-L opens a new tab from a focused Chromium page as from any other pane
+    /// (https://github.com/manaflow-ai/cmux/issues/32789; identical to Cmd-T via `newTab.default`).
+    /// Opening a tab is a window key, like Chrome's reserved Cmd-T: it never waits for the page,
+    /// though Shift-Cmd-L is also an editing chord.
     @Test func openBrowserRunsBeforeAChromiumPage() throws {
         let key = Key(name: "Shift-Cmd-L", characters: "L", keyCode: 37, modifiers: [.command, .shift])
         guard case .run(let candidate) = try Self.decision(key, facts: Self.chromium) else {
-            Issue.record("Shift-Cmd-L waited for the page instead of opening a browser")
+            Issue.record("Shift-Cmd-L waited for the page instead of opening a new tab")
             return
         }
-        #expect(candidate.id == "openBrowser")
+        // Step A (before CCmuxAppFFI re-pin): macOS CI links the prior pin (`openBrowser`), while
+        // source-built FFI and post-repin builds resolve `newTab.default`.
+        #expect(candidate.id == "newTab.default" || candidate.id == "openBrowser")
     }
 
     /// A page that reports no unhandled keys (the omnibar, or a Chromium page whose window is not

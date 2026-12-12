@@ -2,9 +2,9 @@ import Foundation
 
 /// `tab.open {kind: "browser", machine: {...}}`: the browser tab's localhost is a machine that an authenticated
 /// proxy on this Mac reaches, the Cloud browser of a Cloud v2 chat (cloud-ts apps/cmux-bridge/src/browser.ts runs the
-/// proxy; the chat's `_meta["cmux.cloud"].browser` names it). With `everyHost` the tab is the Cloud's browser:
-/// every page of it loads through the machine. Without it (a control plane or machine that carries only the
-/// machine's own ports) only the tab's loopback pages go there, and every other page loads from this Mac.
+/// proxy; the chat's `_meta["cmux.cloud"].browser` names it). The tab is the Cloud's browser (`everyHost`): all of it
+/// in the machine's store, its localhost the machine's and other sites from this Mac unless its omnibar's egress
+/// switch says otherwise (remote-localhost.md 2.1).
 public nonisolated struct AgentPaneOpenTabMachine: Equatable, Sendable {
     /// The machine's id at its control plane.
     public var id: String
@@ -14,7 +14,8 @@ public nonisolated struct AgentPaneOpenTabMachine: Equatable, Sendable {
     public var port: UInt16
     public var username: String
     public var password: String
-    /// The proxy carries every host of the tab to the machine (`proxy.egress: true`), not only its localhost.
+    /// Every host of the tab goes to the machine through the proxy, not only its localhost. Always so for a tab the
+    /// page opens (`init(params:)`): the proxy refuses what its control plane cannot carry, and nothing loads direct.
     public var everyHost: Bool
 
     public init(id: String, name: String, port: UInt16, username: String, password: String, everyHost: Bool = false) {
@@ -26,7 +27,8 @@ public nonisolated struct AgentPaneOpenTabMachine: Equatable, Sendable {
         self.everyHost = everyHost
     }
 
-    /// The page's `machine` param: `{id, name?, proxy: {host: "127.0.0.1", port, username, password, egress?}}`. Nil for
+    /// The page's `machine` param: `{id, name?, proxy: {host: "127.0.0.1", port, username, password}}` (`proxy.egress`,
+    /// whether the control plane carries any host yet, is not read: the tab is the machine's either way). Nil for
     /// anything else: a proxy on another host, a port out of range, a short secret, an id that is not a plain token.
     public init?(params: [String: Any]?) {
         guard let machine = params?["machine"] as? [String: Any],
@@ -40,7 +42,7 @@ public nonisolated struct AgentPaneOpenTabMachine: Equatable, Sendable {
         else { return nil }
         let name = (machine["name"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(64)) }
         self.init(id: id, name: name ?? "Cloud", port: UInt16(number.intValue), username: username, password: password,
-                  everyHost: proxy["egress"] as? Bool == true)
+                  everyHost: true)
     }
 
     /// The machine a terminal open names (`tab.open {kind: "terminal", machine: {id, name?}}`): its badge name, nil

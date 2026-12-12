@@ -69,7 +69,8 @@ extension LiveWorkspaceCreationBackend {
             case .terminal:
                 return .terminal(folder: directories[tab.id] ?? tab.subtitle)
             case .browser:
-                guard browsers, let url = tab.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+                // Every page, a file page too, as the Mac's `WorkspaceBlueprintBuilder` (T45).
+                guard browsers, let url = tab.url else { return nil }
                 return .browser(url: url.absoluteString)
             case .agent, .simulator:
                 return nil

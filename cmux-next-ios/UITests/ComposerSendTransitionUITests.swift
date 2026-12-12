@@ -163,19 +163,18 @@ final class ComposerSendTransitionUITests: XCTestCase {
         }
     }
 
-    /// Home's New Message sheet uses Chief's composer (`ConversationComposerView`): the same motion
-    /// before any conversation exists.
+    /// The Chief tab's New Message sheet uses Chief's composer (`ConversationComposerView`): the
+    /// same motion before any conversation exists. The Chief root's own message box stays under
+    /// the sheet, so the sheet's is the one on top.
     @MainActor func testNewMessageSendComesAndGoesWithTheDraft() {
         for look in ["light", "dark"] {
             let app = launch(look, demo: "new-message-mac-only")
-            let compose = app.buttons["home.compose"]
-            XCTAssertTrue(compose.waitForExistence(timeout: 30), "\(look): Home's compose button\n\(app.debugDescription)")
-            compose.tap()
-            let field = app.textViews["conversation.composer.text"]
+            XCTAssertTrue(app.openNewMessageFromChief(), "\(look): New Message from the Chief tab's menu\n\(app.debugDescription)")
+            let field = app.inNewMessage(.textView, "conversation.composer.text")
             XCTAssertTrue(field.waitForExistence(timeout: 10), "\(look): New Message's message bar\n\(app.debugDescription)")
             field.tap()
             pause(1.2)
-            let send = app.buttons["conversation.composer.send"].firstMatch
+            let send = app.inNewMessage(.button, "conversation.composer.send")
             XCTAssertFalse(shown(send), "\(look): an empty message shows no send button")
 
             mark("\(look) new message: first letter")

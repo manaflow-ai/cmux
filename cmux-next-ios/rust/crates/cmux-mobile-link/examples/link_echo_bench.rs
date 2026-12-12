@@ -33,7 +33,11 @@
 //! to 1.5 s about every 15 s and of 1.5 to 4 s about every 2 min, lossy
 //! bursts of 5 to 20 s losing 60% of the LAN's datagrams about every
 //! minute, and outages of 2 to 8 s about every 10 min; the row counts the
-//! moves off the LAN and the time off it, as `blips` does). Prints one JSON
+//! moves off the LAN and the time off it, as `blips` does). The three rows
+//! also time every key typed through the trace (`echo_ms`,
+//! `echoes_over_300ms`, `keys_unanswered`), and `--relay 0` runs them on a
+//! pairing with no relayed route, where a blip can only be waited out.
+//! Prints one JSON
 //! line.
 
 use std::net::SocketAddr;
@@ -91,6 +95,9 @@ struct Args {
     cut_for: u64,
     seconds: u64,
     seed: u64,
+    /// `--relay 0`: the `blips`, `holds` and `wifi` rows with no relayed
+    /// route, a pairing that has the LAN only.
+    relay: bool,
 }
 
 fn args() -> Args {
@@ -103,6 +110,7 @@ fn args() -> Args {
         cut_for: 5,
         seconds: 60,
         seed: 1,
+        relay: true,
     };
     let mut iter = std::env::args().skip(1);
     while let Some(flag) = iter.next() {
@@ -117,6 +125,7 @@ fn args() -> Args {
             "--cut-for" => parsed.cut_for = number(),
             "--seconds" => parsed.seconds = number(),
             "--seed" => parsed.seed = number(),
+            "--relay" => parsed.relay = number() != 0,
             other => eprintln!("ignoring unknown flag {other}"),
         }
     }
@@ -141,6 +150,68 @@ fn percentiles(values: &mut [u64]) -> String {
 
 fn is_direct(path: LinkPath) -> bool {
     matches!(path, LinkPath::Direct)
+}
+
+/// What a typing loop measured.
+#[derive(Default)]
+struct Typed {
+    /// When each key not yet echoed was typed, oldest first.
+    sent: std::collections::VecDeque<Instant>,
+    /// Each echoed key's wait, in microseconds.
+    echo_us: Vec<u64>,
+}
+
+type TypedLog = std::sync::Arc<std::sync::Mutex<Typed>>;
+
+/// Type one byte every `gap` and time each echo (the Mac echoes every byte
+/// in order). Returns the typing task, the reading task and the log.
+fn type_and_time(
+    sender: cmux_mobile_link::link::ChannelSender,
+    mut receiver: cmux_mobile_link::link::ChannelReceiver,
+    gap: Duration,
+) -> (tokio::task::JoinHandle<()>, tokio::task::JoinHandle<()>, TypedLog) {
+    let log = TypedLog::default();
+    let typing = {
+        let log = log.clone();
+        tokio::spawn(async move {
+            loop {
+                log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).sent.push_back(Instant::now());
+                if sender.send(Bytes::from_static(b"k")).await.is_err() {
+                    break;
+                }
+                tokio::time::sleep(gap).await;
+            }
+        })
+    };
+    let drain = {
+        let log = log.clone();
+        tokio::spawn(async move {
+            while let Some(event) = receiver.recv().await {
+                let ChannelEvent::Data(bytes) = event else { continue };
+                let mut log = log.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                for _ in 0..bytes.len() {
+                    if let Some(sent) = log.sent.pop_front() {
+                        let waited = u64::try_from(sent.elapsed().as_micros()).unwrap_or(u64::MAX);
+                        log.echo_us.push(waited);
+                    }
+                }
+            }
+        })
+    };
+    (typing, drain, log)
+}
+
+/// `"echo_ms":{..},"echoes_over_300ms":N,"keys_unanswered":N` of a typing log.
+fn typed_report(log: &TypedLog) -> String {
+    let mut log = log.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let slow = log.echo_us.iter().filter(|waited| **waited > 300_000).count();
+    let unanswered = log.sent.len();
+    format!(
+        "\"echo_ms\":{},\"echoes_over_300ms\":{},\"keys_unanswered\":{}",
+        percentiles(&mut log.echo_us),
+        slow,
+        unanswered
+    )
 }
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
@@ -171,6 +242,7 @@ async fn main() {
             phone_options.ice_servers = vec![turn.ice.clone()];
             phone_options.block_udp = true;
         }
+        "blips" | "holds" | "wifi" if !args.relay => {}
         "recover" | "blips" | "holds" | "wifi" => phone_options.ice_servers = vec![turn.udp_only()],
         other => {
             eprintln!("unknown row {other}");
@@ -181,7 +253,7 @@ async fn main() {
     let mac_options = DialOptions {
         relay_only: false,
         block_udp: false,
-        ice_servers: if args.row == "lan" { Vec::new() } else { vec![turn.ice.clone()] },
+        ice_servers: if args.row == "lan" || !args.relay { Vec::new() } else { vec![turn.ice.clone()] },
         ..phone_options.clone()
     };
     let server = FakeSignaling::start(FakeOptions::default()).await;
@@ -222,15 +294,7 @@ async fn main() {
         let mut path = connected.path.clone();
         let _ = tokio::time::timeout(Duration::from_secs(10), path.wait_for(|p| is_direct(*p))).await;
         let start_path = *path.borrow();
-        let typing = tokio::spawn(async move {
-            loop {
-                if sender.send(Bytes::from_static(b"k")).await.is_err() {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-        });
-        let drain = tokio::spawn(async move { while receiver.recv().await.is_some() {} });
+        let (typing, drain, typed) = type_and_time(sender, receiver, Duration::from_millis(100));
         // The schedule: (start ms, end ms, kind) with kind 0 hold, 1 lossy, 2 outage.
         let total_ms = args.seconds * 1000;
         let mut events: Vec<(u64, u64, u8)> = Vec::new();
@@ -334,7 +398,7 @@ async fn main() {
         println!(
             "{{\"row\":\"wifi\",\"seed\":{},\"lan_rtt_ms\":{},\"relay_rtt_ms\":{},\"start_path\":\"{:?}\",\
              \"window_s\":{:.1},\"holds\":{},\"lossy\":{},\"outages\":{},\"flips\":{},\"flips_per_hour\":{:.1},\
-             \"off_lan_pct\":{:.2},\"on_relay_pct\":{:.2},\"longest_off_ms\":{}}}",
+             \"off_lan_pct\":{:.2},\"on_relay_pct\":{:.2},\"longest_off_ms\":{},{}}}",
             args.seed,
             args.lan_rtt_ms,
             args.relay_rtt_ms,
@@ -348,6 +412,7 @@ async fn main() {
             off.as_secs_f64() * 100.0 / window.as_secs_f64(),
             relay.as_secs_f64() * 100.0 / window.as_secs_f64(),
             longest.as_millis(),
+            typed_report(&typed),
         );
         std::process::exit(0);
     }
@@ -357,15 +422,7 @@ async fn main() {
         let mut path = connected.path.clone();
         let _ = tokio::time::timeout(Duration::from_secs(10), path.wait_for(|p| is_direct(*p))).await;
         let start_path = *path.borrow();
-        let typing = tokio::spawn(async move {
-            loop {
-                if sender.send(Bytes::from_static(b"k")).await.is_err() {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-        });
-        let drain = tokio::spawn(async move { while receiver.recv().await.is_some() {} });
+        let (typing, drain, typed) = type_and_time(sender, receiver, Duration::from_millis(100));
         // Every path change, timed from the start.
         let changes = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(Duration, LinkPath)>::new()));
         let began = Instant::now();
@@ -394,6 +451,8 @@ async fn main() {
         }
         tokio::time::sleep(Duration::from_secs(5)).await;
         let blips_end = began.elapsed();
+        // Typing through the blips only: the real cut below is not in it.
+        let blips_report = typed_report(&typed);
         // A real cut: the link must still leave the LAN, and come back.
         LAN_CUT.store(true, Ordering::Relaxed);
         let cut_at = Instant::now();
@@ -436,7 +495,7 @@ async fn main() {
         println!(
             "{{\"row\":\"{}\",\"lan_rtt_ms\":{},\"relay_rtt_ms\":{},\"start_path\":\"{:?}\",\"blips\":12,\
              \"window_s\":{:.1},\"flips\":{},\"off_lan_ms\":{},\"off_lan_pct\":{:.2},\"longest_off_ms\":{},\
-             \"real_cut_left_ms\":{},\"real_cut_back_ms\":{}}}",
+             \"real_cut_left_ms\":{},\"real_cut_back_ms\":{},{}}}",
             args.row,
             args.lan_rtt_ms,
             args.relay_rtt_ms,
@@ -448,6 +507,7 @@ async fn main() {
             longest.as_millis(),
             fmt(left_ms),
             fmt(back_ms),
+            blips_report,
         );
         std::process::exit(0);
     }

@@ -153,7 +153,8 @@ import Testing
     /// The files that may name the stress path: the peer and its recording, the plan and fleet that
     /// seed the list, its Developer switch and control, the Workspaces volatility bench that measures
     /// the fleet's rows (DEBUG only, #74516), and the launch hooks (`ShellView` since the split layout,
-    /// #73971). Nothing that draws a chat, a list row or the Feed is among them.
+    /// #73971). The chat scroll bench (DEBUG only, #74802) may name it in its comments, and its launch
+    /// hook only on its one line. Nothing that draws a chat, a list row or the Feed is among them.
     static let stressFiles: [String: [String]] = [
         "CmuxMobileLive/StressCodexMac.swift": [],
         "CmuxMobileLive/StressCodexTurns.swift": [],
@@ -162,7 +163,10 @@ import Testing
         "CmuxMobileModel/DevSwitches/DevSwitch+StressMockAgents.swift": [],
         "CmuxMobileSettings/StressMockSection.swift": [],
         "CmuxMobileShell/WorkspacesVolatilityRig.swift": [],
-        // Hooks: only these lines.
+        // Hooks: only these lines (comment lines are not checked).
+        "CmuxMobileShell/ChatBenchLaunch.swift": ["if StressCodexLink.isReady, let workspace = shell.store.workspaces.first(where: { StressMockPlan.isSeeded($0.id) })"],
+        // Comments only: the chat scroll bench names the stress Mac's stream in its docs, never in code.
+        "CmuxMobileAgentChat/ChatScrollBench.swift": ["(comments only)"],
         "CmuxMobileShell/ShellView.swift": ["StressCodexLink.install()", "StressMockFleet.shared.seedFromEnvironment(into: shell.store)"],
         "CmuxMobileSettings/SettingsScreen.swift": ["StressMockFleet.switchName", "StressMockSection(store: store)"],
     ]

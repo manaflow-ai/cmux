@@ -38,22 +38,17 @@ gh run download RUN_ID -R manaflow-ai/cmux -n sealed-secrets -D "$(mktemp -d)"
 python3 scripts/ci/sealed_secrets.py put DIR/sealed-secrets
 ```
 
+The `accounts-probe` target (in `cloud-vm-production`) makes the Accounts NIGHTLY probe's own production account
+and stores it in `cmux-next-cloud-journey` as `CMUX_ACCOUNTS_PROBE_STACK_EMAIL/PASSWORD`, which
+`accounts-nightly-probe.yml` reads; pass `-f target=accounts-probe`. A bot-dispatched rotation is refused, so a
+person with secrets write dispatches it and runs `put` in the same sitting.
+
 Rerun it to rotate the password. The capture job reads only the two secrets. It never sees the
 staging server key and never creates users.
 
 ## Staging INTERNAL_TOKEN
 
-`.github/workflows/internal-token-staging.yml` runs only from `feat-cmux-next`, in `cmux-next-staging`. It mints a
-fresh `INTERNAL_TOKEN`, seals it to this repository's `cloud-vm-staging` environment as
-`PLATFORM_STAGING_INTERNAL_TOKEN` (the classic migration staging proof's bearer, cmuxterm-hq#8793), then puts it on
-`cmux-platform-staging` and, when that Worker already has one, `cmux-api-staging`. Every run is a rotation of all
-three. To run it and store the result:
-
-```sh
-gh workflow run internal-token-staging.yml -R manaflow-ai/cmux --ref feat-cmux-next
-gh run download RUN_ID -R manaflow-ai/cmux -n sealed-secrets -D "$(mktemp -d)"
-python3 scripts/ci/sealed_secrets.py put DIR/sealed-secrets.json
-```
+The staging rotation workflow (`internal-token-staging.yml`) was deleted: it never ran after 2026-11 and nothing called it. Recover it from git history before running a rotation.
 
 ## cmux VM Worker secrets to cmux-platform
 

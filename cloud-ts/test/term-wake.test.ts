@@ -3,6 +3,7 @@ import type { FromControl, MachineInfo, ToMachine } from "@cloud-ts/protocol";
 import { LocalDriver } from "../server/control/src/drivers/local.ts";
 import type { MachineBoot } from "../server/control/src/drivers/types.ts";
 import { start } from "../server/control/src/main.ts";
+import { Refused } from "../server/control/src/refusal.ts";
 import { removeDir, tempDir } from "./tmp.ts";
 
 // A terminal open on a machine its provider paused unasked: the machine's socket stays open and answers nothing,
@@ -14,10 +15,12 @@ class SleepyDriver extends LocalDriver {
   override readonly capabilities = { pause: true, snapshot: true, resize: true, exec: false, pausesIdle: true };
   resumes = 0;
   /** "deaf": a wake that does nothing (the machine stays paused). "fails": the provider refuses it. */
-  wake: "works" | "deaf" | "fails" = "works";
+  wake: "works" | "deaf" | "fails" | "limit" = "works";
   override async resume(providerId: string, boot: MachineBoot) {
     this.resumes++;
     if (this.wake === "fails") throw new Error("provider said no");
+    // The plan's machine minutes are used: the provider's own refusal, with the limit on its details.
+    if (this.wake === "limit") throw new Refused("cloud_hours_exhausted", "the plan's machine minutes are used", { limit: { kind: "machine_minutes", used: 60, limit: 60 } });
     if (this.wake === "deaf") return;
     return super.resume(providerId, boot);
   }
@@ -88,7 +91,7 @@ async function until<T>(f: () => T | undefined | false | null, ms = 20_000): Pro
   }
 }
 
-type Refusal = { status: number; body: { error?: string; code?: string; stdout?: string } };
+type Refusal = { status: number; body: { error?: string; code?: string; stdout?: string; details?: Record<string, unknown> } };
 async function execHttp(a: App, id: string, cmd: string[]): Promise<Refusal> {
   const r = await fetch(`${a.url}/v1/machines/${id}/exec`, { method: "POST", body: JSON.stringify({ cmd }) });
   return { status: r.status, body: (await r.json()) as Refusal["body"] };
@@ -346,6 +349,51 @@ test("stream bytes for a paused machine (a terminal's keys in the app) wake it",
   expect((await app.control.exec(m.id, ["echo", "up2"])).stdout.trim()).toBe("up2");
 });
 
+test("the person writes a chat's next prompt: its sleeping machine is asked to wake at once, once, and an awake one is left alone", async () => {
+  const wake = async (id: string) => {
+    const r = await fetch(`${app.url}/v1/threads/${id}/wake`, { method: "POST" });
+    return { status: r.status, body: (await r.json()) as { ok?: boolean; asked?: boolean; machineId?: string } };
+  };
+  const r = await fetch(`${app.url}/v1/threads`, { method: "POST", body: JSON.stringify({ agent: "echo", prompt: "Reply with exactly: ok" }) });
+  const { thread } = (await r.json()) as { thread: { id: string } };
+  await until(() => app.control.events(thread.id, 0).some((e) => e.ev.t === "turn_end"));
+  const t = app.control.getThread(thread.id)!;
+  expect((await wake("th_none")).status).toBe(404);
+
+  // Awake and just heard from: nothing is asked of the provider.
+  await app.control.exec(t.machineId!, ["true"]);
+  const awake = driver.resumes;
+  expect((await wake(t.id)).body).toEqual({ ok: true, asked: false, machineId: t.machineId! });
+  expect(driver.resumes).toBe(awake);
+
+  // Paused by its provider, unasked: the first key asks, and is answered before the machine is up.
+  await driver.pause(app.control.providerId(t.machineId!)!);
+  await Bun.sleep(QUIET + 150);
+  const before = driver.resumes;
+  const started = Date.now();
+  const first = await wake(t.id);
+  expect(first.body).toEqual({ ok: true, asked: true, machineId: t.machineId! });
+  expect(Date.now() - started).toBeLessThan(300);
+  // More keys while it wakes, and the prompt itself: still one wake.
+  await Promise.all([wake(t.id), wake(t.id), wake(t.id)]);
+  await until(() => driver.resumes === before + 1);
+  const turns = () => app.control.events(t.id, 0).filter((e) => e.ev.t === "turn_end").length;
+  const had = turns();
+  await app.control.prompt(t.id, "Reply with exactly: ok");
+  await until(() => turns() === had + 1);
+  await wake(t.id);
+  expect(driver.resumes).toBe(before + 1);
+
+  // Paused by this plane: woken the same way, and usable after.
+  await until(() => app.control.listMachines().find((m) => m.id === t.machineId)?.state === "ready");
+  await app.control.pauseMachine(t.machineId!);
+  expect((await wake(t.id)).body.asked).toBe(true);
+  await wake(t.id);
+  await until(() => app.control.listMachines().find((m) => m.id === t.machineId)?.state === "ready");
+  expect(driver.resumes).toBe(before + 2);
+  expect((await app.control.exec(t.machineId!, ["echo", "up"])).stdout.trim()).toBe("up");
+});
+
 test("a machine that does not come back: a command and a terminal are told so within the wait, not left waiting", async () => {
   const boundDir = tempDir("term-wake-bound");
   let d!: SleepyDriver;
@@ -395,8 +443,50 @@ test("a machine that does not come back: a command and a terminal are told so wi
     const noAgain = await execHttp(bound, f.id, ["echo", "never"]);
     expect(noAgain.status).toBe(503);
     expect(noAgain.body.error).toContain("could not be woken");
+
+    // The provider refuses the wake for a limit of the plan: the limit's own code and details reach whoever asked,
+    // the first time and again, never "did not answer" (the chat draws the upgrade and credits card from them).
+    const l = await machine(bound);
+    await d.pause(bound.control.providerId(l.id)!);
+    await Bun.sleep(QUIET + 150);
+    d.wake = "limit";
+    for (let i = 0; i < 2; i++) {
+      const limited = await execHttp(bound, l.id, ["echo", "never"]);
+      expect(limited.status).toBe(402);
+      expect(limited.body.code).toBe("cloud_hours_exhausted");
+      expect(limited.body.details?.limit).toEqual({ kind: "machine_minutes", used: 60, limit: 60 });
+    }
   } finally {
     bound.stop();
     removeDir(boundDir);
+  }
+}, 30_000);
+
+test("termOpen registers its async wake with rt.waitUntil so edge runtimes hold the object alive", async () => {
+  const held: Promise<unknown>[] = [];
+  const rt = (app.control as unknown as { rt: { waitUntil(p: Promise<unknown>): void } }).rt;
+  const orig = rt.waitUntil.bind(rt);
+  rt.waitUntil = (p) => {
+    held.push(p);
+    orig(p);
+  };
+  try {
+    const m = await machine();
+    await app.control.pauseMachine(m.id);
+    const termId = `tw-wu-${++terms}`;
+    let opened = false;
+    await app.control.termOpen(m.id, termId, 80, 24, {
+      id: "sub-wu",
+      principal: null,
+      send: (msg) => {
+        if (msg.op === "term.data" && msg.termId === termId) opened = true;
+      },
+    });
+    expect(held.length).toBeGreaterThan(0);
+    await Promise.all(held);
+    await until(() => opened);
+    app.control.termClose(termId);
+  } finally {
+    rt.waitUntil = orig;
   }
 }, 30_000);

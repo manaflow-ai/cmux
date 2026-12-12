@@ -84,6 +84,7 @@ import tab_switch_foreign as foreign  # noqa: E402
 import tab_switch_judge as judge  # noqa: E402
 import tab_switch_matrix as matrix  # noqa: E402
 import tab_switch_settle as settle  # noqa: E402
+import tab_switch_sidebar as sidebar_scroll  # noqa: E402
 from state_wait import wait_until  # noqa: E402
 
 
@@ -203,6 +204,7 @@ class App:
         self.bundle_id, self.executable = smoke.bundle_info(__import__("pathlib").Path(bundle))
         self.aside = None
         self.process = None
+        self.acpmux_home = None
 
     def launch(self):
         from pathlib import Path
@@ -226,6 +228,8 @@ class App:
         env.pop("CMUX_NEXT_NO_ACTIVATE", None)  # the window is in front on the worker's display: the capture reads it
         env.update({"CMUX_NEXT_SKIP_ONBOARDING": "1", "CMUX_NEXT_TEST_WINDOW_FRAME": WINDOW_FRAME,
                     "CMUX_NEXT_DOWNLOADS_DIR": os.path.join(self.root, "downloads")})
+        if self.acpmux_home:
+            env["ACPMUX_HOME"] = self.acpmux_home
         os.makedirs(env["CMUX_NEXT_DOWNLOADS_DIR"], exist_ok=True)
         binary = os.path.join(self.bundle, "Contents/MacOS", self.executable)
         self.log = open(os.path.join(self.root, "app.log"), "a")
@@ -437,6 +441,26 @@ def daemon_home_from_lock(socket_path, rows, open_files=None):
     return None
 
 
+def seed_long_chat(seeder, home, rows, cwd):
+    harness, script = TURNS_AGENT
+    try:
+        result = subprocess.run([seeder, home, "--chat-rows", str(rows), harness, cwd, sys.executable, script],
+                                capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise Unmeasurable(f"long chat seeder: {error}") from error
+    if result.returncode:
+        raise Unmeasurable(f"long chat seeder: {result.stderr.strip()[-600:]}")
+    try:
+        seeded = json.loads(result.stdout.strip().splitlines()[-1])
+    except (IndexError, ValueError) as error:
+        raise Unmeasurable("long chat seeder produced no JSON receipt") from error
+    if (not isinstance(seeded, dict) or seeded.get("rows") != rows or seeded.get("last_seq") != rows
+            or not seeded.get("session") or not seeded.get("tail_marker")):
+        raise Unmeasurable(f"long chat fixture receipt did not match {rows} rows: {seeded}")
+    say(f"seeded long chat: {json.dumps(seeded)}")
+    return seeded
+
+
 class Agents:
     """Chats on the app's own acpmux (the test agents registered as harnesses of the app)."""
 
@@ -452,7 +476,9 @@ class Agents:
                 if "timeout" not in json.dumps(added):
                     break
                 time.sleep(5)  # test script: the app is still starting; the add goes on, try again
-        socket_path = bm.FakeChats.acpmux_socket(bundle)
+        seeded_home = getattr(app, "acpmux_home", None)
+        socket_path = (bm.FakeChats.acpmux_socket(bundle, home=seeded_home) if seeded_home
+                       else bm.FakeChats.acpmux_socket(bundle))
         self.env = dict(os.environ, ACPMUX_SOCKET=socket_path)
         # ACPMUX_SOCKET counts only beside the ACPMUX_HOME it belongs to (acpmux config.rs autostart_refusal): with the
         # step's own home inherited, `acpmux new` refused the app's socket ("acpmux starts a daemon only where its lock
@@ -469,6 +495,8 @@ class Agents:
             tried["build homes"] = home = daemon_home_for(socket_path, os.path.join(app.root, "h"))
         self.home_lookup = f"socket {socket_path}, home {home} ({', '.join(f'{k}: {v}' for k, v in tried.items())})"
         say(f"acpmux {self.home_lookup}")
+        if seeded_home and (not home or os.path.realpath(home) != os.path.realpath(seeded_home)):
+            raise Unmeasurable(f"expected the seeded acpmux home {seeded_home}: {self.home_lookup}")
         if home:
             self.env["ACPMUX_HOME"] = home
         self.streaming = []
@@ -519,34 +547,24 @@ class Agents:
             self.app.control.action("agent.openSessionWorkspace", focus=False, session=session)
             self.background.append(session)
 
-    def hundred_k_chat(self, rows):
-        """A chat of `rows` transcript rows (chat_open_agent.py `rows:`, 10,000 a turn), made once."""
-        if getattr(self, "big", None):
-            return self.big
-        started = time.monotonic()
-        per = 10000
-        session = self.new(TURNS_AGENT[0], f"rows: {min(per, rows)}")
-        for _ in range(max(0, (rows - 1) // per)):
-            sent = subprocess.run([self.cli, "send", session, f"rows: {per}"], capture_output=True, text=True,
-                                  timeout=600, env=self.env)
-            if sent.returncode != 0:
-                raise Unmeasurable(f"send rows: {(sent.stdout + sent.stderr).strip()[-600:]}")
-        say(f"100k-row chat {session}: {rows} rows in {round(time.monotonic() - started, 1)} s")
-        self.big = session
-        return session
-
     def start(self, sessions, seconds, rate):
+        self.streaming = list(getattr(self, "streaming", []))
+        failed = []
         for session in sessions:
-            mac_helpers()[1].stream([self.cli], self.env, session, seconds, rate)
-        self.streaming = list(getattr(self, "streaming", [])) + list(sessions)
+            if mac_helpers()[1].stream([self.cli], self.env, session, seconds, rate):
+                self.streaming.append(session)
+            else:
+                failed.append(session)
+        return failed
 
     def live(self, session, seconds, chunks, lines):
         """The focused chat streaming (chat_open_agent.py `live:`), without waiting for it."""
         sent = subprocess.run([self.cli, "send", "--no-wait", session, f"live: {int(seconds)} {chunks} {lines}"],
                               capture_output=True, text=True, timeout=60, env=self.env)
         if sent.returncode != 0:
-            say(f"live {session}: {(sent.stdout + sent.stderr).strip()[:400]}")
+            return f"live {session}: {(sent.stdout + sent.stderr).strip()[:400]}"
         self.streaming = list(getattr(self, "streaming", [])) + [session]
+        return None
 
     def stop(self):
         for session in getattr(self, "streaming", []):
@@ -571,6 +589,7 @@ class Harness:
         self.ids = {}  # tab name -> its tab id (tab.focus by id: a pane with more than nine tabs, the tabs-N load)
         self.chat_note = None  # why the chat scenario is unmeasured, when it is
         self.sidebar = None
+        self.sidebar_scroll = {}
         self.watch = None  # the foreign-window watch (tab_switch_foreign.Watch), once the capture is up
         self.workspace_id = self.pane_id = None
         self.load_tabs = []  # tabs a load added to the measured pane (closed when the load ends)
@@ -603,7 +622,8 @@ class Harness:
         deadline = time.monotonic() + limit
         while time.monotonic() < deadline:
             tabs, _ = self.pane_tabs()
-            if len(tabs) >= count and not any(str(t.get("id", "")).startswith("pending_tab_") for t in tabs):
+            base_tabs = [t for t in tabs if not t.get("agent_session")]
+            if len(base_tabs) >= count and not any(str(t.get("id", "")).startswith("pending_tab_") for t in tabs):
                 return tabs
             time.sleep(0.2)  # test script: waiting for the tab
         raise Unmeasurable(f"the pane never had {count} tabs")
@@ -675,6 +695,72 @@ class Harness:
                     return workspace.get("id")
         return None
 
+    def open_chat_tab(self, session):
+        if not self.pane_id:
+            raise Unmeasurable("the measured pane has no id")
+        reply = self.c.action("agent.openSessionTab", session=session, target=f"pane:{self.pane_id}")
+
+        def session_tab():
+            return next((tab["id"] for tab in self.pane_tabs()[0]
+                         if tab.get("agent_session") == session and tab.get("id")
+                         and not tab["id"].startswith("pending_tab_")), None)
+
+        tab = wait_until(session_tab, f"chat {session} in the measured pane", timeout=30, raise_on_timeout=False)
+        if not tab:
+            raise Unmeasurable(f"agent.openSessionTab: {reply.get('error') or 'no matching tab appeared'} ({session})")
+        return tab
+
+    def chat_tail_rendered(self, marker):
+        """Check the seeded transcript in the measured app's window before starting the load."""
+        pid = self.app.process.pid
+        driver = self.rec.session
+        windows = driver.tool("list_windows", {"pid": pid}).get("windows") or []
+        visible = [w for w in windows if w.get("window_id") is not None and w.get("is_on_screen") is not False
+                   and w.get("pid", pid) == pid]
+        if not visible:
+            return False
+        window = max(visible, key=lambda w: (w.get("bounds") or {}).get("width", 0)
+                     * (w.get("bounds") or {}).get("height", 0))
+        target = {"pid": pid, "window_id": window["window_id"], "timeout_ms": 8000}
+        try:
+            state = driver.tool("get_window_state", {
+                **target, "include_screenshot": False, "include_accessibility_tree": True,
+                "max_depth": 120, "max_elements": 12000,
+            })
+        except capture.CaptureError:
+            state = {}
+        if marker in (state.get("tree_markdown") or "") or marker in json.dumps(state.get("elements") or []):
+            return True
+        return self.chat_tail_in_screenshot(marker, target)
+
+    def chat_tail_in_screenshot(self, marker, target):
+        """Signed builds can draw the chat without exposing its transcript to accessibility."""
+        ocr = os.path.join(self.root, "chat-tail-ocr")
+        if not os.path.isfile(ocr):
+            source = os.path.join(ROOT, "scripts/e2e/ocr.swift")
+            built = subprocess.run(["swiftc", source, "-o", ocr],
+                                   capture_output=True, text=True, timeout=75)
+            if built.returncode:
+                raise Unmeasurable(f"build chat tail OCR: {built.stderr.strip()[-400:]}")
+        out = os.path.abspath(os.path.join(self.args.out, "chat-tail"))
+        os.makedirs(out, exist_ok=True)
+        screenshot = os.path.join(out, "window.png")
+        with tempfile.TemporaryDirectory(dir=out) as attempt:
+            fresh = os.path.join(attempt, "window.png")
+            self.rec.session.tool("get_window_state", {
+                **target, "include_accessibility_tree": False, "include_screenshot": True,
+                "screenshot_out_file": fresh,
+            })
+            if not os.path.isfile(fresh):
+                raise Unmeasurable(f"no screenshot of chat window {target['window_id']}")
+            os.replace(fresh, screenshot)
+        result = subprocess.run([ocr, screenshot], capture_output=True, text=True, timeout=10)
+        with open(os.path.join(out, "readback.json"), "w", encoding="utf-8") as handle:
+            json.dump({**target, "marker": marker, "text": result.stdout, "error": result.stderr}, handle, indent=2)
+        if result.returncode:
+            raise Unmeasurable(f"read chat tail OCR: {result.stderr.strip()[-400:]}")
+        return marker in result.stdout
+
     def build(self, chat_session, second_session=None):
         before = set(self.workspace_ids())
         reply = self.c.action("workspace new")
@@ -689,44 +775,55 @@ class Harness:
         _tabs, pane = self.c.focused_tabs()
         self.pane_id = (pane or {}).get("id")
         # The chat is optional: without it the terminal and page scenarios still run, the chat's reported unmeasured.
-        order = ["terminal"]
-        if chat_session:
-            reply = self.c.action("agent.openSessionTab", session=chat_session)
-            if reply.get("error"):
-                self.chat_note = f"agent.openSessionTab: {reply['error']}"
+        base_tabs = ["terminal"]
+        chat_names = {}
+        chat_tabs = {}
+        for name, session, settle_seconds in (("chat", chat_session, 4), ("chat2", second_session, 3)):
+            if not session:
+                continue
+            chat_names[session] = name
+            try:
+                chat_tabs[name] = self.open_chat_tab(session)
+            except Unmeasurable as error:
+                setattr(self, f"{name}_note", str(error))
             else:
-                self.wait_tabs(2)
-                order.append("chat")
-                time.sleep(4)  # test script: the long transcript loads
-                if second_session:
-                    reply = self.c.action("agent.openSessionTab", session=second_session)
-                    if reply.get("error"):
-                        self.chat2_note = f"agent.openSessionTab (second chat): {reply['error']}"
-                    else:
-                        self.wait_tabs(len(order) + 1)
-                        order.append("chat2")
-                        time.sleep(3)  # test script: the second transcript loads
+                time.sleep(settle_seconds)  # test script: the transcript loads
         page = os.path.join(self.root, "page.html")
         with open(page, "w") as handle:
             handle.write(page_html())
         reply = self.c.action("openBrowser.chromium", url="file://" + page)
         if reply.get("error"):
             raise Unmeasurable(f"openBrowser.chromium: {reply['error']}")
-        order.append("chromium")
-        self.wait_tabs(len(order))
+        base_tabs.append("chromium")
+        self.wait_tabs(len(base_tabs))
         if self.opt("webkit", False):
             reply = self.c.action("openBrowser.webkit", url="file://" + page)
             if not reply.get("error"):
-                order.append("webkit")
-                self.wait_tabs(len(order))
+                base_tabs.append("webkit")
             else:
                 self.webkit_note = f"openBrowser.webkit: {reply['error']}"
-        tabs = self.wait_tabs(len(order))
+        tabs = self.wait_tabs(len(base_tabs))
         self.tabs_at_build = tabs
-        if len(tabs) != len(order):
-            raise Unmeasurable(f"the workspace's pane has {len(tabs)} tabs, want {len(order)} ({', '.join(order)}): {json.dumps(tabs)[:600]}")
-        self.index = {name: i + 1 for i, name in enumerate(order)}
-        self.ids = {name: tabs[i].get("id") for i, name in enumerate(order)}
+        confirmed_chats = {}
+        other_tabs = []
+        for tab in tabs:
+            session = tab.get("agent_session")
+            if not session:
+                other_tabs.append(tab.get("id"))
+                continue
+            name = chat_names.get(session)
+            if not name or name in confirmed_chats or not tab.get("id"):
+                raise Unmeasurable(f"unexpected chat tab in the measured pane: {json.dumps(tab)}")
+            confirmed_chats[name] = tab["id"]
+        if len(other_tabs) != len(base_tabs) or any(not tab for tab in other_tabs):
+            raise Unmeasurable(f"the workspace's pane needs {', '.join(base_tabs)}: {json.dumps(tabs)[:600]}")
+        if chat_tabs.keys() - confirmed_chats.keys():
+            raise Unmeasurable(f"chat tabs disappeared: {', '.join(chat_tabs.keys() - confirmed_chats.keys())}")
+        for name in confirmed_chats:
+            setattr(self, f"{name}_note", None)
+        self.ids = {**dict(zip(base_tabs, other_tabs)), **confirmed_chats}
+        indexes = {tab.get("id"): i + 1 for i, tab in enumerate(tabs)}
+        self.index = {name: indexes[tab] for name, tab in self.ids.items()}
         pages = [n for n in ("chromium", "webkit") if n in self.ids]
         if not wait_until(lambda: self.pages_loaded(pages), "the pages loaded", timeout=30, raise_on_timeout=False):
             say(f"  note: {'+'.join(pages)} not readyState complete in 30 s")
@@ -803,34 +900,35 @@ class Harness:
             self.wait_workspace(self.workspace_id, "the measured workspace shown again")
         if spec.get("chat100k"):
             try:
-                session = agents.hundred_k_chat(self.opt("chat_rows", 100000))
-                reply = self.c.action("agent.openSessionTab", session=session, target=f"pane:{self.pane_id}")
-                if reply.get("error"):
-                    raise Unmeasurable(f"agent.openSessionTab: {reply['error']}")
-                tabs = self.wait_tabs(len(self.index) + len(self.load_tabs) + 1)
-                known = set(self.ids.values()) | set(self.load_tabs)
-                new = [t.get("id") for t in tabs if t.get("id") not in known]
-                if not new:
-                    raise Unmeasurable("the 100k-row chat's tab never showed in the measured pane")
-                self.load_tabs.append(new[0])
+                session = self.seeded_chat["session"]
+                tab = self.open_chat_tab(session)
+                self.load_tabs.append(tab)
                 self.saved_chat = (self.ids.get("chat"), self.refs.get("chat"))
-                self.ids["chat"] = new[0]
+                self.ids["chat"] = tab
                 self.index.setdefault("chat", len(self.index) + 1)
-                self.chat_session = session
+                self.refs.pop("chat", None)
                 self.select("chat")
-                time.sleep(6)  # test script: the 100k-row transcript opens
+                self.wait_selected("chat")
+                marker = self.seeded_chat["tail_marker"]
+                wait_until(lambda: self.chat_tail_rendered(marker), "the seeded transcript's last row on screen",
+                           timeout=90, interval=0.5)
+                say(f"  read back {marker} from the open chat")
                 self.rec.begin()
                 self.rec.flip("ref-chat100k")
                 time.sleep(0.3)  # sleep-ok: recorded span after the ref flip, so the chat's frame is in the video
                 frames, flips = self.rec.end()
                 self.refs["chat"] = self.at(frames, flips["ref-chat100k"])
+                self.chat_session = session
             except Exception as error:  # noqa: BLE001
                 notes.append(f"chat-100k: {type(error).__name__}: {error}"[:300])
         if spec.get("live"):
             chunks, lines = spec["live"]
-            session = getattr(self, "chat_session", None) or getattr(self, "long_session", None)
+            session = (getattr(self, "chat_session", None) if spec.get("chat100k")
+                       else getattr(self, "long_session", None))
             if session and agents:
-                agents.live(session, seconds, chunks, lines)
+                error = agents.live(session, seconds, chunks, lines)
+                if error:
+                    notes.append(error)
             else:
                 notes.append("live: no focused chat to stream")
         if spec.get("bg_chats"):
@@ -840,8 +938,10 @@ class Harness:
                 if split:
                     self.open_split_chats(agents, split)
                 agents.ensure_background(count - split if split else count)
-                agents.start(agents.background[:count - (split or 0)] + (self.split_sessions if split else []),
-                             seconds=seconds, rate=spec.get("bg_rate") or self.opt("stream_rate", 30))
+                failed = agents.start(agents.background[:count - (split or 0)] + (self.split_sessions if split else []),
+                                      seconds=seconds, rate=spec.get("bg_rate") or self.opt("stream_rate", 30))
+                if failed:
+                    notes.append(f"background chats did not start streaming: {', '.join(failed)}")
             except Exception as error:  # noqa: BLE001
                 notes.append(f"background chats: {type(error).__name__}: {error}"[:300])
         if spec.get("tabs"):
@@ -870,7 +970,9 @@ class Harness:
             chat_id, chat_ref = self.saved_chat
             if chat_id:
                 self.ids["chat"] = chat_id
-                if chat_ref is not None:
+                if chat_ref is None:
+                    self.refs.pop("chat", None)
+                else:
                     self.refs["chat"] = chat_ref
             else:
                 self.ids.pop("chat", None)
@@ -1009,10 +1111,13 @@ class Harness:
         self.wait_selected(via)
         time.sleep(self.args.away)  # sleep-ok: --away, the time spent on the other tab is the scenario
         self.rec.flip(f"{label}:mark")
+        started = time.time_ns() // 1_000_000
         self.select(shown)
         time.sleep(self.args.record)  # sleep-ok: --record, the recording window after the action
+        ended = time.time_ns() // 1_000_000
         self.rec.flip(f"{label}:end")
-        return {"label": label, "kind": "return", "shown": shown}
+        return {"label": label, "kind": "return", "shown": shown,
+                "stream_window": {"start_unix_ms": started, "end_unix_ms": ended, "complete": True}}
 
     def new_and_close(self, label_new, label_close):
         self.select("terminal")
@@ -1097,18 +1202,26 @@ class Harness:
         self.wait_workspace(new_ws, "the new workspace shown")
         back = f"switch-workspace/{load} round {r} back"
         self.flip3(back)
+        started = time.time_ns() // 1_000_000
         reply = self.c.action("goToWorkspace", workspace=ws0)
         time.sleep(self.args.record)  # sleep-ok: --record, the recording window after the action
+        ended = time.time_ns() // 1_000_000
         self.rec.flip(f"{back}:end")
-        out.append(("switch-workspace", {"label": back, "kind": "at", "ref_flip": f"{new_label}:leave", "strip": "sidebar",
+        out.append(("switch-workspace", {"label": back, "kind": "at",
+                                         "stream_window": {"start_unix_ms": started, "end_unix_ms": ended, "complete": True},
+                                         "ref_flip": f"{new_label}:leave", "strip": "sidebar",
                                          "error": f"goToWorkspace: {reply['error']}" if reply.get("error") else None}))
         self.wait_workspace(ws0, "the measured workspace shown again")
         there = f"switch-workspace/{load} round {r} there"
         self.flip3(there)
+        started = time.time_ns() // 1_000_000
         reply = self.c.action("goToWorkspace", workspace=new_ws)
         time.sleep(self.args.record)  # sleep-ok: --record, the recording window after the action
+        ended = time.time_ns() // 1_000_000
         self.rec.flip(f"{there}:end")
-        out.append(("switch-workspace", {"label": there, "kind": "at", "ref_flip": f"{back}:leave", "strip": "sidebar",
+        out.append(("switch-workspace", {"label": there, "kind": "at",
+                                         "stream_window": {"start_unix_ms": started, "end_unix_ms": ended, "complete": True},
+                                         "ref_flip": f"{back}:leave", "strip": "sidebar",
                                          "error": f"goToWorkspace: {reply['error']}" if reply.get("error") else None}))
         self.wait_workspace(new_ws, "the new workspace shown again")
         close = f"close-workspace/{load} round {r}"
@@ -1278,10 +1391,10 @@ class Harness:
         are rows with no switch and the reason, so the rest still measures."""
         rows, notes = {}, {}
         load_notes = load_notes or {}
-        if "chat-long-return" in scenarios and "chat" not in self.refs:
-            scenarios = [s for s in scenarios if s != "chat-long-return"]
-            for load in loads:
-                notes[("chat-long-return", load)] = self.chat_note or "no chat"
+        measure_scroll = sidebar_scroll.SCENARIO in scenarios
+        if measure_scroll:
+            scenarios = [name for name in scenarios if name != sidebar_scroll.SCENARIO]
+            self.sidebar_scroll.update({load: {"error": note} for load, note in load_notes.items()})
         if "chat-chat-return" in scenarios and not ("chat" in self.refs and "chat2" in self.refs):
             scenarios = [s for s in scenarios if s != "chat-chat-return"]
             for load in loads:
@@ -1293,7 +1406,9 @@ class Harness:
                 notes[("webkit-return", load)] = getattr(self, "webkit_note", None) or "no WebKit page"
         for load in [x for x in loads if x in load_notes]:
             for name in scenarios:
-                notes[(name, load)] = load_notes[load]
+                notes[(name, load)] = ((self.chat_note or "no chat") if name == "chat-long-return"
+                                       and "chat" not in self.refs and not parse_load(load).get("chat100k")
+                                       else load_notes[load])
         self.load_seconds = rounds * 90 + 180
         cpu = None
         for load in [x for x in loads if x not in load_notes]:
@@ -1311,13 +1426,21 @@ class Harness:
                 setup = self.enter_load(spec, agents, cpu)
                 for note in setup:
                     say(f"  {load}: {note}")
+                if ("chat-long-return" in scenarios
+                        and ("chat" not in self.refs or (spec.get("chat100k") and not getattr(self, "chat_session", None)))):
+                    notes[("chat-long-return", load)] = next(
+                        (note for note in setup if note.startswith("chat-100k:")), self.chat_note or "no chat")
+                if measure_scroll:
+                    self.measure_sidebar_scroll(load, spec, rounds, setup)
+                if measure_scroll and not scenarios:
+                    continue
                 self.rec.begin()
                 for r in range(1, rounds + 1):
                     for name, (shown, via) in (("chat-long-return", ("chat", "terminal")),
                                                ("terminal-return", ("terminal", "chromium")),
                                                ("chromium-return", ("chromium", "terminal")),
                                                ("webkit-return", ("webkit", "terminal"))):
-                        if name in scenarios:
+                        if name in scenarios and (name, load) not in notes:
                             pending.append((name, self.returning(shown, via, f"{name}/{load} round {r}")))
                     if "chat-chat-return" in scenarios:
                         # Both directions: to the second chat from the long one, and back.
@@ -1357,7 +1480,10 @@ class Harness:
                     pass
             finally:
                 # After the block's recording: ending a load can recalibrate, which records a block of its own.
-                self.exit_load(spec, agents, cpu)
+                try:
+                    self.verify_stream_windows(load, spec, agents, pending, setup, rounds)
+                finally:
+                    self.exit_load(spec, agents, cpu)
             if not blocks:
                 continue
             for block, frames, flips in blocks:
@@ -1365,6 +1491,11 @@ class Harness:
                     if name in scenarios:
                         if _item.get("chat_perf") is not None:
                             switch["chat_perf"] = _item["chat_perf"]
+                        proof = _item.get("stream_window")
+                        if proof and "expected_streams" in proof:
+                            switch["stream_window"] = proof
+                            if not proof["complete"]:
+                                switch["error"] = switch.get("error") or "requested streams not verified during the switch"
                         if setup:
                             switch["load_setup"] = setup
                         rows.setdefault((name, load), []).append(switch)
@@ -1386,6 +1517,45 @@ class Harness:
                 notes[("launch-restore", "scale")] = f"{type(error).__name__}: {error}"[:600]
         out = [judge.scenario_row(name, load, switches) for (name, load), switches in rows.items()]
         return out + [judge.scenario_row(name, load, [], notes=note) for (name, load), note in notes.items()]
+
+    def verify_stream_windows(self, load, spec, agents, pending, setup, rounds):
+        scroll = self.sidebar_scroll.get(load)
+        samples = scroll["samples"] if scroll else []
+        switches = [item["stream_window"] for name, item in pending
+                    if name in ("switch-workspace", "chat-long-return") and "stream_window" in item]
+        expected = spec.get("bg_chats", 0)
+        if expected is True:
+            expected = self.opt("agents", 4)
+        expected += bool(spec.get("live"))
+        if expected and (samples or switches):
+            cursors = dict.fromkeys(getattr(agents, "streaming", ()), 0)
+            if spec.get("chat100k") and getattr(self, "chat_session", None) in cursors:
+                cursors[self.chat_session] = self.seeded_chat["last_seq"]
+            sidebar_scroll.verify_load(samples + switches, agents, cursors, expected)
+            if setup:
+                for window in switches:
+                    window["complete"] = False
+        if scroll:
+            scroll["complete"] = (not setup and "error" not in scroll and len(samples) == rounds
+                                  and all(sample["complete"] for sample in samples))
+            say(f"  {load}: {len(samples)} sidebar scroll samples, complete={scroll['complete']}")
+
+    def measure_sidebar_scroll(self, load, spec, rounds, setup):
+        result = {"samples": [], "setup": setup}
+        self.sidebar_scroll[load] = result
+        if setup:
+            return
+        try:
+            if spec.get("live"):
+                self.select("chat")
+                self.wait_selected("chat")
+            for _ in range(rounds):
+                result["samples"].append(sidebar_scroll.sample(self.c))
+        except Exception as error:  # noqa: BLE001 - keep an unavailable scroll separate from the switch results
+            result["error"] = f"{type(error).__name__}: {error}"[:600]
+        finally:
+            if spec.get("live"):
+                self.select("terminal")
 
 
 def build_stress(control, measured, workspaces, terminals):
@@ -1441,7 +1611,7 @@ def main(argv=None):
     parser.add_argument("--scale", default="none",
                         help="the settle matrix's scale (tab_switch_matrix.py): leo (10,789 sessions, 206 workspaces), "
                              "SESSIONSxWORKSPACES, or none")
-    parser.add_argument("--seeder", help="the built cmux-tui acpmux example scale_home (needed with --scale)")
+    parser.add_argument("--seeder", help="the built acpmux example scale_home (for --scale or a 100k-row load)")
     parser.add_argument("--launch-record", type=float, default=8.0, help="seconds recorded after each relaunch")
     parser.add_argument("--chat-perf", action="store_true",
                         help="the settle matrix also runs the measured chat page's own capture (agent.chat.perf) over "
@@ -1451,6 +1621,7 @@ def main(argv=None):
     judge.QUANT = bytes(v >> 4 for v in range(256))
     loads = [x for x in args.loads.split(",") if x]
     known = judge.ALL_SCENARIOS + tuple(s for s in matrix.AVAILABLE_SCENARIOS if s not in judge.ALL_SCENARIOS)
+    known += (sidebar_scroll.SCENARIO,)
     scenarios = (list(judge.ALL_SCENARIOS) if args.scenarios == "all" else list(matrix.MATRIX_SCENARIOS)
                  if args.scenarios == "matrix" else [x for x in args.scenarios.split(",") if x])
     bad = [x for x in scenarios if x not in known]
@@ -1458,15 +1629,19 @@ def main(argv=None):
         scale = matrix.parse_scale(args.scale)
     except ValueError as error:
         parser.error(str(error))
-    if scale and not args.seeder:
-        parser.error("--scale needs --seeder (cargo build --release -p acpmux --example scale_home)")
+    specs = {}
     for load in loads:
         try:
-            parse_load(load)
+            specs[load] = parse_load(load)
         except ValueError:
             bad.append(load)
     if bad or not (args.app or args.dmg):
         parser.error(f"unknown load or scenario {bad}" if bad else "--app or --dmg")
+    needs_long_chat = any(spec.get("chat100k") for spec in specs.values())
+    if (scale or needs_long_chat) and not args.seeder:
+        parser.error("seeded loads need --seeder (cargo build --release -p acpmux --example scale_home)")
+    if args.chat_rows < 1:
+        parser.error("--chat-rows must be positive")
     loads = order_loads(loads)
     args.webkit = "webkit-return" in scenarios
     os.makedirs(args.out, exist_ok=True)
@@ -1476,7 +1651,7 @@ def main(argv=None):
                       "macos": subprocess.run(["sw_vers", "-productVersion"], capture_output=True, text=True).stdout.strip(),
                       "cores": os.cpu_count()},
              "rounds": args.rounds, "chat_turns": args.chat_turns, "agents": args.agents,
-             "loads": {load: parse_load(load) for load in loads}, "record_s": args.record,
+             "loads": {load: specs[load] for load in loads}, "record_s": args.record,
              "settle_quiet_ms": settle.QUIET_MS}
     app = recorder = watch = None
     started = time.time()
@@ -1490,10 +1665,17 @@ def main(argv=None):
                                                  capture_output=True, text=True).stdout.strip()
         app = App(bundle, root, smoke)
         scale_ids = []
+        if scale or needs_long_chat:
+            # An explicit home outside ~/.acpmux works for NIGHTLY and tagged apps alike.
+            app.acpmux_home = os.path.join(root, "acpmux")
+            os.makedirs(app.acpmux_home)
         if scale:
-            # The NIGHTLY's daemon home is ~/.acpmux of the app's HOME (fresh_env: ROOT/h), written before its first exec.
-            scale_ids = matrix.seed_home(args.seeder, os.path.join(root, "h", ".acpmux"), scale[0], say)
+            scale_ids = matrix.seed_home(args.seeder, app.acpmux_home, scale[0], say)
+            if len(scale_ids) != scale[0]:
+                raise Unmeasurable(f"scale fixture has {len(scale_ids)} sessions, expected {scale[0]}")
             extra["scale"] = {"sessions": len(scale_ids), "workspaces": scale[1]}
+        if needs_long_chat:
+            extra["long_chat_fixture"] = seed_long_chat(args.seeder, app.acpmux_home, args.chat_rows, root)
         app.launch()
         # The chat and the chat loads are optional: a setup fault in either leaves the terminal and page scenarios
         # measured, and names the fault on the rows it cost.
@@ -1524,6 +1706,7 @@ def main(argv=None):
                             "permissions": recorder.permissions, "recorder": "CuaDriver"}
         say(f"capture {json.dumps(extra['capture'])}")
         harness = Harness(args, app, recorder, root)
+        harness.seeded_chat = extra.get("long_chat_fixture")
         watch = foreign.Watch(args.tools, {app.process.pid, recorder.marker.process.pid}, recorder.window, recorder.scale,
                               display=recorder.display)
         if not watch.ready():
@@ -1536,6 +1719,8 @@ def main(argv=None):
             made = matrix.open_scale_workspaces(harness, scale_ids, scale[1], say)
             extra["scale"]["workspaces_shown"] = len(harness.workspace_ids())
             extra["scale"]["opened"] = len(made)
+            if len(made) != len(scale_ids[1:scale[1]]):
+                raise Unmeasurable(f"scale fixture opened {len(made)} seeded workspaces, expected {scale[1] - 1}")
         if agents is not None and any(s in scenarios for s in ("chat-10k-open", "chat-10k-return")):
             try:
                 matrix.prepare_10k(harness, agents, say)
@@ -1546,6 +1731,8 @@ def main(argv=None):
         extra["sidebar_rect_px"] = harness.sidebar
         extra["tabs_at_build"] = harness.tabs_at_build
         rows = harness.run(loads, args.rounds, scenarios, agents, sessions, load_notes)
+        if sidebar_scroll.SCENARIO in scenarios:
+            extra["sidebar_scroll"] = harness.sidebar_scroll
         status = 0
     except Unmeasurable as error:
         say(f"cannot measure: {error}")
@@ -1576,6 +1763,10 @@ def main(argv=None):
     extra["table"] = lines
     extra["oddity_count"] = sum(len(s.get("oddities") or []) for r in rows for s in r["switches"])
     out = judge.report(args.build, hz, rows, extra)
+    if sidebar_scroll.SCENARIO in scenarios:
+        scroll = extra.get("sidebar_scroll", {})
+        scroll_complete = bool(loads) and all(scroll.get(load, {}).get("complete") for load in loads)
+        out["pass"] = scroll_complete and (out["pass"] or set(scenarios) == {sidebar_scroll.SCENARIO})
     if status == 3:
         out["pass"] = False
     if foreign.too_many(rows):

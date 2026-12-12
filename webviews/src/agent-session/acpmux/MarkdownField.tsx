@@ -91,10 +91,11 @@ import { history } from "@milkdown/kit/plugin/history";
 import { clipboard } from "@milkdown/kit/plugin/clipboard";
 import { baseKeymap, chainCommands, lift, selectAll } from "@milkdown/kit/prose/commands";
 import { closeHistory, redo, redoDepth, undo, undoDepth } from "@milkdown/kit/prose/history";
+import { undoInputRule } from "@milkdown/kit/prose/inputrules";
 import { keymap } from "@milkdown/kit/prose/keymap";
-import { splitListItem } from "@milkdown/kit/prose/schema-list";
+import { liftListItem, splitListItem } from "@milkdown/kit/prose/schema-list";
 import { EditorState, Plugin, Selection, TextSelection, type Transaction } from "@milkdown/kit/prose/state";
-import { Fragment, type Node as ProseNode, Slice } from "@milkdown/kit/prose/model";
+import { Fragment, type Node as ProseNode, type NodeType, type ResolvedPos, Slice } from "@milkdown/kit/prose/model";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import * as proseView from "@milkdown/kit/prose/view";
 import type { RemarkParser } from "@milkdown/kit/transformer";
@@ -579,9 +580,8 @@ function spendCompositionGuard(view: EditorView) {
 
 /// ProseMirror's own end of a composition (exported for this, untyped): it reads the DOM's text and
 /// selection back and drops the composition's nodes, with no `compositionend` sent to anyone.
-const endProseComposition = (
-  proseView as unknown as { __endComposition?: (view: EditorView) => boolean }
-).__endComposition;
+const endProseComposition = (proseView as unknown as { __endComposition?: (view: EditorView) => boolean })
+  .__endComposition;
 const isReturnKey = (event: KeyboardEvent) =>
   event.key === "Enter" || event.code === "Enter" || event.code === "NumpadEnter";
 
@@ -773,6 +773,153 @@ function sameMention(next: MentionTrigger | undefined, told: MentionTrigger | un
   return next?.start === told?.start && next?.query === told?.query;
 }
 
+/// Returns `data-ol-digits` ("2".."4") for an ordered list reaching 2+ digits, else undefined.
+function orderedListDigitAttr(node: ProseNode): string | undefined {
+  const start = typeof node.attrs.order === "number" && Number.isFinite(node.attrs.order) ? node.attrs.order : 1;
+  const maxNumber = start + node.childCount - 1;
+  return maxNumber >= 10 ? String(Math.min(String(maxNumber).length, 4)) : undefined;
+}
+
+/// Marks ordered lists reaching 2+ digits with `data-ol-digits` so CSS widens their gutter only when
+/// needed (markdownField.css `--acpmux-ol-indent`), keeping single-digit lists compact. Walks only
+/// blocks overlapping the transaction's changed span on each edit.
+function orderedListDigitsPlugin(): Plugin {
+  const collect = (doc: ProseNode, from: number, to: number, out: proseView.Decoration[]): boolean => {
+    let sawList = false;
+    doc.nodesBetween(from, to, (node, pos) => {
+      if (node.isTextblock || node.isLeaf) return false;
+      if (node.type.name === "ordered_list") {
+        sawList = true;
+        const digits = orderedListDigitAttr(node);
+        if (digits)
+          out.push(
+            proseView.Decoration.node(pos, pos + node.nodeSize, { "data-ol-digits": digits }, { olDigits: digits }),
+          );
+      }
+      return true;
+    });
+    return sawList;
+  };
+  return new Plugin({
+    state: {
+      init: (_, state) => {
+        const decorations: proseView.Decoration[] = [];
+        collect(state.doc, 0, state.doc.content.size, decorations);
+        return decorations.length
+          ? proseView.DecorationSet.create(state.doc, decorations)
+          : proseView.DecorationSet.empty;
+      },
+      apply: (tr, prev) => {
+        if (!tr.docChanged) return prev;
+        let from = Infinity;
+        let to = -Infinity;
+        for (let i = 0; i < tr.mapping.maps.length; i++) {
+          const map = tr.mapping.maps[i]!;
+          const tail = tr.mapping.slice(i + 1);
+          map.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
+            from = Math.min(from, tail.map(newStart, -1));
+            to = Math.max(to, tail.map(newEnd, 1));
+          });
+        }
+        const mapped = prev === proseView.DecorationSet.empty ? prev : prev.map(tr.mapping, tr.doc);
+        if (from > to) return mapped;
+        const lo = Math.max(0, Math.min(from, tr.doc.content.size));
+        const hi = Math.max(lo, Math.min(to, tr.doc.content.size));
+        const touched: proseView.Decoration[] = [];
+        const sawList = collect(tr.doc, lo, hi, touched);
+        const stale = mapped.find(lo, hi, (spec) => typeof spec.olDigits === "string");
+        if (!sawList && !stale.length) return mapped;
+        if (
+          stale.length === touched.length &&
+          stale.every(
+            (existing, index) =>
+              existing.from === touched[index]!.from &&
+              existing.to === touched[index]!.to &&
+              existing.spec.olDigits === touched[index]!.spec.olDigits,
+          )
+        )
+          return mapped;
+        return mapped.remove(stale).add(tr.doc, touched);
+      },
+    },
+    props: {
+      decorations(state) {
+        return this.getState(state);
+      },
+    },
+  });
+}
+
+/// Lifts a genuinely empty list item out of its list so Shift-Enter on an empty item exits the list
+/// (or outdents one nested level) instead of falling through to `baseKeymap.Enter` inside the item.
+function liftEmptyListItem(state: EditorState, dispatch?: EditorView["dispatch"]): boolean {
+  const item = state.schema.nodes.list_item;
+  if (!item) return false;
+  const { selection } = state;
+  if (!(selection instanceof TextSelection) || !selection.empty) return false;
+  const { $from } = selection;
+  if (
+    $from.depth < 2 ||
+    $from.parent.content.size !== 0 ||
+    $from.index(-1) !== 0 ||
+    $from.node(-1).type !== item ||
+    $from.node(-1).childCount !== 1
+  )
+    return false;
+  return liftListItem(item)(state, dispatch);
+}
+
+/// Finds the enclosing `table` ancestor depth at `$pos`, or -1 outside a table.
+function tableDepthAt($pos: ResolvedPos, table: NodeType): number {
+  for (let depth = $pos.depth; depth > 0; depth--) {
+    if ($pos.node(depth).type === table) return depth;
+  }
+  return -1;
+}
+
+/// Exits a table into a paragraph below it so Shift-Return / Option-Return inside a pasted table
+/// moves onto a new line (table cells hold a single paragraph, so `baseKeymap.Enter` cannot split
+/// them and Milkdown's `hardbreakFilterPlugin` drops hardbreaks inside tables).
+function exitTableLine(state: EditorState, dispatch?: EditorView["dispatch"]): boolean {
+  const { table, paragraph } = state.schema.nodes;
+  if (!table || !paragraph) return false;
+  const { $head, $from } = state.selection;
+  const headDepth = tableDepthAt($head, table);
+  const $pos = headDepth >= 0 ? $head : $from;
+  const tableDepth = headDepth >= 0 ? headDepth : tableDepthAt($from, table);
+  if (tableDepth < 0) return false;
+  const afterPos = $pos.after(tableDepth);
+  const parent = $pos.node(tableDepth - 1);
+  const indexAfter = $pos.indexAfter(tableDepth - 1);
+  const nextSibling = indexAfter < parent.childCount ? parent.child(indexAfter) : null;
+  if (nextSibling?.type === paragraph && nextSibling.content.size === 0) {
+    if (dispatch) dispatch(state.tr.setSelection(TextSelection.create(state.doc, afterPos + 1)).scrollIntoView());
+    return true;
+  }
+  if (!parent.canReplaceWith(indexAfter, indexAfter, paragraph)) return false;
+  const empty = paragraph.createAndFill();
+  if (!empty) return false;
+  if (dispatch) {
+    const tr = state.tr.insert(afterPos, empty);
+    dispatch(tr.setSelection(TextSelection.create(tr.doc, afterPos + 1)).scrollIntoView());
+  }
+  return true;
+}
+
+/// Inserts a new line: splits a non-empty list item, lifts an empty one out of its list, runs
+/// ProseMirror's base Enter command, or exits a table into a paragraph below it.
+function splitOrLiftLine(state: EditorState, dispatch?: EditorView["dispatch"], editorView?: EditorView): boolean {
+  const item = state.schema.nodes.list_item;
+  const enter = baseKeymap.Enter!;
+  return chainCommands(...(item ? [splitListItem(item), liftEmptyListItem, enter] : [enter]), exitTableLine)(
+    state,
+    dispatch,
+    editorView,
+  );
+}
+
+const plainEnter = chainCommands(baseKeymap.Enter!, exitTableLine);
+
 /// The plain field's keys (`literal` / `plainInput`), in place of the rich keymap. Plain omnibar input
 /// still needs the browser's editing shortcuts; the rich keymap that provides them is removed in plain
 /// mode.
@@ -780,8 +927,8 @@ function literalKeymap(lines: { readonly current: boolean }): Plugin {
   return keymap({
     ...baseKeymap,
     "Mod-a": selectAll,
-    "Shift-Enter": (state, dispatch, editorView) => !lines.current || baseKeymap.Enter!(state, dispatch, editorView),
-    "Alt-Enter": (state, dispatch, editorView) => !lines.current || baseKeymap.Enter!(state, dispatch, editorView),
+    "Shift-Enter": (state, dispatch, editorView) => !lines.current || plainEnter(state, dispatch, editorView),
+    "Alt-Enter": (state, dispatch, editorView) => !lines.current || plainEnter(state, dispatch, editorView),
     "Mod-z": undo,
     "Shift-Mod-z": redo,
     "Mod-y": redo,
@@ -955,13 +1102,12 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
   // The `selectionKey` whose draft the document last took from outside.
   const drawnFor = useRef(selectionKey);
   const surfacePlugins = useRef(plugins);
-  /// Shift-Return and Option-Return: caret at the start of a new line (new list item in a list, new
-  /// paragraph in a quote), scrolled into view. Without `multiline`, does nothing.
+  /// Shift-Return and Option-Return: caret at the start of a new line (new list item in a list,
+  /// exits an empty list item, new paragraph in a quote), scrolled into view. Without `multiline`,
+  /// does nothing.
   const newLine = useCallback((state: EditorState, dispatch?: EditorView["dispatch"], editorView?: EditorView) => {
     if (!lines.current) return true;
-    const item = state.schema.nodes.list_item;
-    const enter = baseKeymap.Enter!;
-    return chainCommands(...(item ? [splitListItem(item), enter] : [enter]))(state, dispatch, editorView);
+    return splitOrLiftLine(state, dispatch, editorView);
   }, []);
   const empty = useRef<HTMLSpanElement>(null);
   // The field's text as plain lines until the editor exists (markdownField.css `.acpmux-md-standin`),
@@ -1018,10 +1164,12 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
   // blank lines (Shift+Enter in an empty prompt) is not empty: the placeholder stayed on the first
   // line while the caret went down (Leo 2026-11-22: "the caret gets shot down past the composer as it
   // goes"). More than one block hides it too.
-  const showPlaceholder = (markdown: string) => {
+  const showPlaceholder = (markdown: string, compositionOverride?: boolean) => {
     const doc = view.current?.state.doc;
     const hide =
-      markdown !== "" || (doc !== undefined && (doc.childCount > 1 || (doc.firstChild?.content.size ?? 0) > 0));
+      (compositionOverride ?? (composing.current || view.current?.composing === true)) ||
+      markdown !== "" ||
+      (doc !== undefined && (doc.childCount > 1 || (doc.firstChild?.content.size ?? 0) > 0));
     if (empty.current && empty.current.hidden !== hide) empty.current.hidden = hide;
   };
 
@@ -1334,7 +1482,11 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                   if (!returnInput || (input.inputType !== "insertParagraph" && input.inputType !== "insertLineBreak"))
                     return false;
                   // A line break with no key behind it (Dictation's "new paragraph") long after the composition last showed life: that composition was lost, not this input's.
-                  if (!input.isComposing && composing.current && event.timeStamp - compositionActiveAt > LOST_COMPOSITION_MS)
+                  if (
+                    !input.isComposing &&
+                    composing.current &&
+                    event.timeStamp - compositionActiveAt > LOST_COMPOSITION_MS
+                  )
                     endComposition(_view);
                   // An input method can emit paragraph input without a keydown; candidate confirmation is still composition even if isComposing is omitted.
                   if (input.isComposing || composing.current) {
@@ -1353,13 +1505,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                   else {
                     // No Return key behind it: add the line Shift-Return would, so a dictated message with paragraphs stays one draft (Leo: "wait that message got
                     // split up and queued").
-                    const item = _view.state.schema.nodes.list_item;
-                    const enter = baseKeymap.Enter!;
-                    chainCommands(...(item ? [splitListItem(item), enter] : [enter]))(
-                      _view.state,
-                      _view.dispatch,
-                      _view,
-                    );
+                    splitOrLiftLine(_view.state, _view.dispatch, _view);
                   }
                   return true;
                 },
@@ -1371,6 +1517,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                 compositionstart: (_view, event) => {
                   compositionActiveAt = event.timeStamp;
                   composing.current = true;
+                  showPlaceholder(known.current);
                   latest.current.onCompositionChange?.(true);
                   return false;
                 },
@@ -1381,6 +1528,7 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
                 compositionend: (_view, event) => {
                   compositionEndedAt = event.timeStamp;
                   composing.current = false;
+                  showPlaceholder(known.current, false);
                   latest.current.onCompositionChange?.(false);
                   tellSlash(_view.state);
                   tellEmoji(_view.state);
@@ -1674,8 +1822,9 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
       });
       const blockKeys = $prose(() =>
         keymap({
-          // Milkdown swaps the base Backspace's joinBackward for joinTextblockBackward, which cannot lift a quote at the document's start and joins one into prior text. Lift its first paragraph instead, keeping text and paragraph boundary.
+          // Milkdown swaps the base Backspace's joinBackward for joinTextblockBackward, which cannot lift a quote at the document's start and joins one into prior text, and its list Backspace runs joinBackward instead of lifting an item out of its list. Undo an input rule first, then lift a quote or list item at the start of its first paragraph.
           Backspace: (state, dispatch) => {
+            if (undoInputRule(state, dispatch)) return true;
             const { selection } = state;
             if (!(selection instanceof TextSelection) || !selection.empty) return false;
             const { $from } = selection;
@@ -1683,11 +1832,14 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
               $from.depth < 2 ||
               $from.parentOffset !== 0 ||
               $from.parent.type !== state.schema.nodes.paragraph ||
-              $from.node(-1).type !== state.schema.nodes.blockquote ||
               $from.index(-1) !== 0
             )
               return false;
-            return lift(state, dispatch);
+            const parent = $from.node(-1).type;
+            if (parent === state.schema.nodes.blockquote) return lift(state, dispatch);
+            const item = state.schema.nodes.list_item;
+            if (item && parent === item) return liftListItem(item)(state, dispatch);
+            return false;
           },
           "Shift-Enter": newLine,
           // Option-Return is a new line too, as in Claude desktop; unbound, the browser's paragraph reached `beforeinput` as a Return and sent the prompt.
@@ -1737,6 +1889,8 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
         .use($prose(() => deeplinkTitlesPlugin(draftLinkTitles())))
         // `@` mentions as inline chips while the composer refresh is on (composer/mentionChips.ts).
         .use($prose(() => mentionChipsPlugin()))
+        // Multi-digit ordered lists widen their marker gutter (markdownField.css `--acpmux-ol-indent`).
+        .use($prose(() => orderedListDigitsPlugin()))
         .create()
         .then((made) => {
           if (disposed) {
@@ -1928,6 +2082,19 @@ const MarkdownFieldImpl = React.forwardRef<MarkdownFieldHandle, MarkdownFieldPro
               ? Selection.findFrom(doc.resolve($end.before()), -1, true)
               : Selection.findFrom(doc.resolve($end.after()), 1, true);
           if (beyond) return false;
+          // A hardbreak or embedded newline before (↑) or after (↓) the caret means another line in
+          // the same block, even in layout-less DOMs (jsdom) where endOfTextblock has no line rects.
+          const hardbreak = doc.type.schema.nodes.hardbreak;
+          const slice =
+            direction === "up"
+              ? $end.parent.content.cut(0, $end.parentOffset)
+              : $end.parent.content.cut($end.parentOffset);
+          let hasBreak = false;
+          slice.descendants((node) => {
+            if ((hardbreak && node.type === hardbreak) || (node.isText && node.text?.includes("\n"))) hasBreak = true;
+            return !hasBreak;
+          });
+          if (hasBreak) return false;
           return current.endOfTextblock(direction);
         },
         writeText: (value, selectionStart, selectionEnd, selectionDirection) => {

@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { Sheet } from "../../ui/Sheet";
 import { DialogButton, keyedIconProps } from "../../ui/DialogButton";
+import { Tooltip } from "../../ui/Tooltip";
 import { ChevronLeft, ChevronRight, Close } from "../../agent-session/acpmux/conversation/icons";
 import type { Strings } from "../shared/i18n";
 import { EnvironmentNetwork, EnvironmentScript, EnvironmentValues } from "./EnvironmentFields";
@@ -20,13 +21,16 @@ export function EnvironmentSheet({ store, strings }: { store: EnvironmentStore; 
   const { draft, original, section } = state;
   const { unread, readAgain, readStillTrying, deriveStillTrying } = useEnvironmentReads(store, state);
   // One row of the grouped list (design/design-language.md "Sheets and settings lists"): the title on the
-  // left, the current value on the right (cut with an ellipsis, whole in its tooltip), a chevron.
+  // left, the current value on the right (cut with an ellipsis, whole in its tooltip, ui/Tooltip), a chevron.
   const row = (target: EnvironmentSection, detail: string) => (
-    <button type="button" className="env-drill env-row" title={detail} onClick={() => store.section(target)}>
-      <span className="env-row-title">{t(sections[target])}</span>
-      <span className="env-row-detail">{detail}</span>
-      <ChevronRight className="env-row-chevron" size={12} />
-    </button>
+    // tooltip-allow: the value is cut with an ellipsis in a narrow sheet; the tooltip has it whole
+    <Tooltip label={detail}>
+      <button type="button" className="env-drill env-row" onClick={() => store.section(target)}>
+        <span className="env-row-title">{t(sections[target])}</span>
+        <span className="env-row-detail">{detail}</span>
+        <ChevronRight className="env-row-chevron" size={12} />
+      </button>
+    </Tooltip>
   );
   return (
     <Sheet
@@ -80,13 +84,15 @@ export function EnvironmentSheet({ store, strings }: { store: EnvironmentStore; 
                       <div className="env-rows">
                         <label className="env-field env-row">
                           <span className="env-row-title">{t(L.envName)}</span>
-                          <input
-                            aria-label={t(L.envName)}
-                            value={draft.name}
-                            title={original.is_default ? draft.name : undefined}
-                            readOnly={original.is_default}
-                            onChange={(event) => store.edit({ name: event.target.value })}
-                          />
+                          {/* The default's name cannot change: its whole name is the field's tooltip. */}
+                          <Tooltip label={draft.name} disabled={!original.is_default}>
+                            <input
+                              aria-label={t(L.envName)}
+                              value={draft.name}
+                              readOnly={original.is_default}
+                              onChange={(event) => store.edit({ name: event.target.value })}
+                            />
+                          </Tooltip>
                         </label>
                       </div>
                       {original.is_default && <small className="env-help">{t(L.envDefaultLocked)}</small>}

@@ -74,9 +74,10 @@ pub fn custom_headers(
         |l: &str| l.split(':').next().unwrap_or("").trim().eq_ignore_ascii_case(HEADER);
     // acpmux's own class for this session (subrouter_priority.rs), which a
     // login's line must not replace and this pass must not drop.
-    let own = get(crate::subrouter_priority::ENV)
-        .map(|v| v.trim().to_ascii_lowercase())
-        .filter(|v| crate::subrouter_priority::is_known(v));
+    let own =
+        get(crate::subrouter_priority::ENV).map(|v| v.trim().to_ascii_lowercase()).filter(|v| {
+            crate::subrouter_priority::is_known(v) && !crate::subrouter_priority::is_background(v)
+        });
     let want = if person { Some("person".to_owned()) } else { own };
     let mut lines: Vec<String> = existing
         .lines()

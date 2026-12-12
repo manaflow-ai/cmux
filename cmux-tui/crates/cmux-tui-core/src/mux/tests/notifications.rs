@@ -1290,3 +1290,236 @@ fn antigravity_stop_without_fully_idle_still_completes() {
         serde_json::json!("conv-agy-legacy")
     );
 }
+
+/// A notification's ring is one tab's marker: the daemon says so with that tab's
+/// `tab-changed`, and never with `tree-changed`, which makes a delta client read the
+/// whole tree again (a reply that grows with the session). The same for the read that
+/// clears the ring. Counted over a session of 3 workspaces and one of 40: the events of
+/// one notification do not grow with the session.
+#[test]
+fn a_notification_ring_is_one_tab_delta_and_never_a_tree_change() {
+    let ring_events = |workspaces: usize| {
+        let mux = unique_test_mux("notification-ring");
+        let surface = mux.new_workspace(None, None).unwrap().id;
+        for _ in 1..workspaces {
+            mux.new_workspace(None, None).unwrap();
+        }
+        let events = mux.subscribe();
+        mux.post_notification("done".into(), "".into(), NotificationLevel::Info, Some(surface))
+            .unwrap();
+        let raised: Vec<MuxEvent> = events.try_iter().collect();
+        let tree_changes =
+            raised.iter().filter(|event| matches!(event, MuxEvent::TreeChanged)).count();
+        let tab_deltas: Vec<&TreeDelta> = raised
+            .iter()
+            .filter_map(|event| match event {
+                MuxEvent::TreeDelta(delta) => Some(delta),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tree_changes, 0, "a notification sent tree-changed: {raised:?}");
+        assert_eq!(tab_deltas.len(), 1, "one tab shows the ring: {raised:?}");
+        assert_eq!(tab_deltas[0].kind, TreeDeltaKind::TabChanged);
+        assert_eq!(tab_deltas[0].surface, Some(surface));
+        assert!(
+            !tab_deltas[0].entity["notification"].is_null(),
+            "the delta carries the ring: {}",
+            tab_deltas[0].entity
+        );
+        stop_test_daemon(mux);
+        raised.len()
+    };
+    assert_eq!(ring_events(3), ring_events(40), "a notification's events grew with the session");
+}
+
+/// The frequent actions of a session with working agents name what they changed and never
+/// send `tree-changed`, which makes a delta client read the whole tree again (a reply that
+/// grows with the session). 100 rounds of: a notification, the ack that clears its ring, a
+/// notification and the scoped clear of its terminal, a tab rename, a workspace rename, a tab
+/// move inside its pane and a workspace move. Counted in a session of 3 workspaces and of 40
+/// here, and of 1,500 in the slow test below: 0 whole-tree events, and as many events in all.
+#[test]
+fn a_hundred_notifications_renames_and_moves_send_no_tree_change_in_any_session_size() {
+    assert_eq!(
+        frequent_actions_events(3),
+        frequent_actions_events(40),
+        "the events of the same actions grew with the session"
+    );
+}
+
+/// The same count in a session of 1,500 workspaces against one of 40. Making 1,500 workspaces
+/// takes about 4 minutes of a debug build, so it is not in the default run:
+/// `cargo test -p cmux-tui-core --lib frequent_actions_at_1500 -- --ignored`.
+#[test]
+#[ignore = "slow: makes 1,500 workspaces (about 4 min); run by name with --ignored"]
+fn frequent_actions_at_1500_workspaces_send_no_tree_change_and_as_many_events_as_at_40() {
+    assert_eq!(
+        frequent_actions_events(40),
+        frequent_actions_events(1_500),
+        "the events of the same actions grew with the session"
+    );
+}
+
+/// Runs the 100 rounds in a session of `workspaces` workspaces, fails on any `tree-changed`,
+/// and returns how many events the rounds sent in all.
+fn frequent_actions_events(workspaces: usize) -> usize {
+    let run = |workspaces: usize| {
+        let mux = unique_test_mux("no-tree-change");
+        let first = mux.new_workspace(None, None).unwrap();
+        let (surface, terminal) = (first.id, first.terminal_public_id().cloned().unwrap());
+        let second = mux.new_tab(None, None, None).unwrap().id;
+        for _ in 1..workspaces {
+            mux.new_workspace(None, None).unwrap();
+        }
+        let (workspace, pane) = mux.with_state(|state| {
+            let pane = state.pane_of(surface).unwrap();
+            let (wi, _) = state.screen_of(pane).unwrap();
+            (state.workspaces[wi].id, pane)
+        });
+        let events = mux.subscribe();
+        let (mut tree_changes, mut all) = (Vec::new(), 0usize);
+        // Drained after each action: the mailbox merges a `tree-changed` next to an unread one.
+        // Returns the keyed deltas the action sent, so a move can show it moved something.
+        let mut count = |action: &str, events: &MuxEventReceiver| {
+            let mut deltas = Vec::new();
+            for event in events.try_iter() {
+                all += 1;
+                match event {
+                    MuxEvent::TreeChanged => tree_changes.push(action.to_string()),
+                    MuxEvent::TreeDelta(delta) => deltas.push((delta.kind, delta.surface)),
+                    _ => {}
+                }
+            }
+            deltas
+        };
+        for round in 0..100 {
+            mux.post_notification("done".into(), "".into(), NotificationLevel::Info, Some(surface))
+                .unwrap();
+            count("notification", &events);
+            mux.acknowledge_tab_notifications(surface).unwrap();
+            count("ack", &events);
+            mux.post_notification(
+                "again".into(),
+                "".into(),
+                NotificationLevel::Info,
+                Some(surface),
+            )
+            .unwrap();
+            count("notification", &events);
+            mux.clear_notifications(
+                &WorkspaceMutation::daemon_local(&format!("clear-{round}")),
+                None,
+                Some(&terminal),
+            )
+            .unwrap();
+            count("notification.clear", &events);
+            assert!(mux.rename_surface(surface, format!("tab {round}")));
+            count("rename tab", &events);
+            assert!(mux.rename_workspace(workspace, format!("workspace {round}")));
+            count("rename workspace", &events);
+            // Real moves. An index names the place before which the item goes, so from the first
+            // place the target is 2 (the second place) and back it is 0: a target of 1 from the
+            // first place moves nothing, and a move that moves nothing proves nothing.
+            let to = if round % 2 == 0 { 0 } else { 2 };
+            assert!(mux.move_tab(second, pane, to), "round {round}: the tab did not move");
+            let moved = count("move tab", &events);
+            // In a pane of two tabs a swap is one relocation read from either side: the delta
+            // names whichever of the two tabs the commit found to have moved.
+            assert!(
+                moved.iter().any(|(kind, tab)| {
+                    *kind == TreeDeltaKind::TabChanged
+                        && [Some(surface), Some(second)].contains(tab)
+                }),
+                "round {round}: a tab move sent no tab-changed for a tab of the pane: {moved:?}"
+            );
+            let to = if round % 2 == 0 { 2 } else { 0 };
+            assert!(mux.move_workspace(workspace, to), "round {round}: the workspace did not move");
+            let moved = count("move workspace", &events);
+            assert!(
+                moved.iter().any(|(kind, _)| *kind == TreeDeltaKind::WorkspaceMoved),
+                "round {round}: a workspace move sent no workspace-moved: {moved:?}"
+            );
+        }
+        tree_changes.sort();
+        tree_changes.dedup();
+        assert!(
+            tree_changes.is_empty(),
+            "with {workspaces} workspaces these actions sent tree-changed: {tree_changes:?}"
+        );
+        stop_test_daemon(mux);
+        all
+    };
+    run(workspaces)
+}
+
+/// A selection change (a pane's active tab, a screen's active pane, the focused workspace)
+/// sends its workspace's `selection-changed` and never `tree-changed`, which makes a delta
+/// client read the whole tree again. 50 rounds of tab select, pane focus, focus by direction
+/// and workspace select, in a session of 3 workspaces and of 40: 0 whole-tree events, a
+/// selection delta from every action, and as many events in both sizes.
+#[test]
+fn selection_changes_send_their_workspaces_delta_and_no_tree_change() {
+    let run = |workspaces: usize| {
+        let mux = unique_test_mux("selection-deltas");
+        let first = mux.new_workspace(None, None).unwrap();
+        let left = mux.with_state(|state| state.pane_of(first.id).unwrap());
+        mux.new_tab(Some(left), None, None).unwrap();
+        let right_tab = mux.split(left, SplitDir::Right, None).unwrap();
+        let right = mux.with_state(|state| state.pane_of(right_tab.id).unwrap());
+        for _ in 1..workspaces {
+            mux.new_workspace(None, None).unwrap();
+        }
+        let workspace = mux.with_state(|state| {
+            let (wi, _) = state.screen_of(left).unwrap();
+            state.workspaces[wi].id
+        });
+        let index = mux.with_state(|state| state.workspace_index(workspace).unwrap());
+        let other = if index == 0 { 1 } else { 0 };
+        let events = mux.subscribe();
+        let (mut tree_changes, mut all) = (Vec::new(), 0usize);
+        // Drained after each action; returns the workspaces whose selection delta it sent.
+        let mut count = |action: &str, events: &MuxEventReceiver| {
+            let mut selected = Vec::new();
+            for event in events.try_iter() {
+                all += 1;
+                match event {
+                    MuxEvent::TreeChanged => tree_changes.push(action.to_string()),
+                    MuxEvent::TreeSelectionChanged(workspace) => selected.push(workspace),
+                    _ => {}
+                }
+            }
+            selected
+        };
+        for round in 0..50 {
+            mux.select_tab(Some(left), Some(round % 2), None);
+            let sent = count("select tab", &events);
+            assert!(sent.contains(&Some(workspace)), "round {round}: select tab sent {sent:?}");
+            let target = if round % 2 == 0 { right } else { left };
+            assert!(mux.focus_pane(target), "round {round}: the pane did not take the focus");
+            let sent = count("focus pane", &events);
+            assert!(sent.contains(&Some(workspace)), "round {round}: focus pane sent {sent:?}");
+            let direction = if round % 2 == 0 { Direction::Left } else { Direction::Right };
+            mux.focus_direction(Some(target), direction).unwrap();
+            let sent = count("focus direction", &events);
+            assert!(
+                sent.contains(&Some(workspace)),
+                "round {round}: focus direction sent {sent:?}"
+            );
+            mux.select_workspace(Some(other), None);
+            let sent = count("select workspace", &events);
+            assert!(!sent.is_empty(), "round {round}: select workspace sent no selection delta");
+            mux.select_workspace(Some(index), None);
+            let sent = count("select workspace back", &events);
+            assert!(sent.contains(&Some(workspace)), "round {round}: select back sent {sent:?}");
+        }
+        tree_changes.sort();
+        tree_changes.dedup();
+        assert!(
+            tree_changes.is_empty(),
+            "with {workspaces} workspaces these selection changes sent tree-changed: {tree_changes:?}"
+        );
+        stop_test_daemon(mux);
+        all
+    };
+    assert_eq!(run(3), run(40), "the events of the same selection changes grew with the session");
+}

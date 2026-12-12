@@ -68,6 +68,17 @@ fn a_pushed_reading_says_its_host_cannot_sign_in_a_remote_claude() {
             .is_none()
     );
     assert!(wire(&serde_json::json!({"cpus": 4})).get("signIn").is_none());
+    // A host whose Claude turns fail on their sign-in or model route (the census) says the
+    // same: a host listed only through the hub got 7 Claude lanes whose every turn its model
+    // route refused (2026-12-06).
+    for state in ["signedOut", "expired"] {
+        let w = wire(&serde_json::json!({"cpus": 4, "signIn": {"claude": {"state": state,
+            "ageMs": 60_000, "detail": "403 this host may not call models"}}}));
+        assert_eq!(w["signIn"], serde_json::json!({"claude": {"remote": false}}), "{state}");
+    }
+    let codex_only = wire(&serde_json::json!({"cpus": 4, "signIn": {"codex": {"state": "expired",
+        "ageMs": 1}}}));
+    assert!(codex_only.get("signIn").is_none(), "only Claude's shape travels");
     let host = crate::placement::Candidate {
         name: "lane".into(),
         local: false,

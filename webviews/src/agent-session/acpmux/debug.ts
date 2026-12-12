@@ -219,6 +219,7 @@ export function createAcpmuxDebug(
         CAPPED_ID,
         goalSnapshot,
         imageRows,
+        videoRows,
       } = await import("./debugFixtures");
       const trayStep = (count: number) =>
         Number.isInteger(count) && count > 0 && count < SUBAGENT_TRAY_STEPS ? count : 0;
@@ -258,10 +259,12 @@ export function createAcpmuxDebug(
                                     ? subagentReportRows(Date.now() - 5_000_000)
                                     : fixture === "images"
                                       ? imageRows(Math.max(3, Math.floor(count)))
-                                      : syntheticRows(
-                                          Math.max(3, Math.floor(count)),
-                                          fixture === "short" ? "short" : "mixed",
-                                        );
+                                      : fixture === "video"
+                                        ? videoRows(Date.now() - 60_000)
+                                        : syntheticRows(
+                                            Math.max(3, Math.floor(count)),
+                                            fixture === "short" ? "short" : "mixed",
+                                          );
       const start = performance.now();
       const committed = acpmuxPerf.nextCommit();
       host.replaceRows(

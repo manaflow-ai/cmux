@@ -394,7 +394,8 @@ def row_newtab(ctx: Ctx) -> dict:
     open_attempts, shown, opened = 0, [], None
     while not shown and open_attempts < 3:
         open_attempts += 1
-        opened = ctx.rpc("action.run", {"action": "workspace.newAtBottom", "focus": True}, timeout=30)
+        # Workspace creation over the control socket starts a terminal. Open the New Tab page directly.
+        opened = ctx.rpc("action.run", {"action": "newTab.page", "focus": True}, timeout=30)
         shown = wait_for(lambda: [v for v in views(ctx, "cmux.newtab/1")
                                   if any(word in t for t in v.get("texts") or [])], wait=10)
     logged = logs_with(ctx, word, wait=5)

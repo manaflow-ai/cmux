@@ -1000,6 +1000,10 @@ async fn record_and_clear_probe_error_announces_harness_changes() {
     let h = hub(&["acme-acp"]);
     let mut changes = h.subscribe_harness_changes();
 
+    // A launcher can have been marked unavailable before its CLI becomes visible on PATH. A
+    // successful model probe starts that launcher, so it must clear the stale refusal as well.
+    h.config.write().await.unavailable.insert("acme".into(), "stale PATH check".into());
+
     h.record_probe_error("acme", "Gemini API key is missing or not configured.".into()).await;
     assert!(changes.try_recv().is_ok(), "new probe error should announce");
     let catalog = h.models_catalog().await;
@@ -1024,6 +1028,7 @@ async fn record_and_clear_probe_error_announces_harness_changes() {
     // Clearing the error announces once and removes `probeError` from `models_catalog`.
     h.clear_probe_error("acme").await;
     assert!(changes.try_recv().is_ok(), "clearing probe error should announce");
+    assert!(!h.config.read().await.unavailable.contains_key("acme"));
     let catalog = h.models_catalog().await;
     let row = catalog["harnesses"]
         .as_array()
@@ -1036,4 +1041,110 @@ async fn record_and_clear_probe_error_announces_harness_changes() {
     // Clearing when none is set is a no-op.
     h.clear_probe_error("acme").await;
     assert!(changes.try_recv().is_err());
+}
+
+/// Leo, 2026-12-10: "it seemed to cache a previous version of the agy harness and didnt show
+/// reasoning levels". An Antigravity updated under a running daemon: the first chat on the new
+/// binary reports its levels through its effort option (no `availableModels`), and the picker
+/// shows them at once, with no restart and no probe; the disk copy keeps them for the next start.
+#[tokio::test]
+async fn an_updated_harness_shows_its_new_reasoning_levels_without_a_restart() {
+    const AGENT: &str = "antigravity";
+    let home = tempfile::tempdir().unwrap();
+    let cache = home.path().join("acp-models");
+    let binary = home.path().join("agy");
+    std::fs::write(&binary, b"agy 1.5.20").unwrap();
+    let hub =
+        hub_with_harnesses(json!({AGENT: {"argv": [binary, "acp"], "env": {"HOME": home.path()}}}));
+    let profile = hub.config.read().await.harnesses[AGENT].clone();
+    let old = crate::live_models::CacheKey::of(&binary);
+    let report = hub.remember_models_from_with(
+        AGENT,
+        Some(&model_options(&["gemini-4-neon"])),
+        None,
+        Some((old.clone(), None)),
+        hub.model_lists.stamp(),
+    );
+    assert!(report.changed());
+    hub.keep_probed_models_in(cache.clone(), AGENT, &profile, true).await;
+    let levels =
+        |hub: &Hub| hub.model_lists.acp_list(AGENT).unwrap().efforts.get("gemini-4-neon").cloned();
+    assert_eq!(levels(&hub), None, "the old agy named no levels");
+
+    // The update: a new binary in place, the daemon still running.
+    std::fs::write(&binary, b"agy 1.5.27, with reasoning levels").unwrap();
+    let mut options = model_options(&["gemini-4-neon"]).as_array().unwrap().clone();
+    options.push(effort_option("thinking_level", &["low", "medium", "high", "xhigh"]));
+    let mut meta = session_meta(AGENT, Some(Value::Array(options)), None);
+    meta.harness_argv = vec![binary.display().to_string(), "acp".into()];
+    hub.remember_models(AGENT, &meta);
+    assert_eq!(levels(&hub).unwrap(), ["low", "medium", "high", "xhigh"]);
+    let current = crate::live_models::CacheKey::of(&binary);
+    assert_ne!(current, old);
+    assert_eq!(
+        hub.model_lists.acp_fingerprint(AGENT).unwrap().0,
+        current,
+        "kept as the new binary's"
+    );
+
+    // The picker's row names them.
+    let catalog = hub.models_catalog().await;
+    let row = catalog["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["harness"] == AGENT)
+        .unwrap()
+        .clone();
+    let neon = row["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "gemini-4-neon")
+        .unwrap()
+        .clone();
+    assert_eq!(neon["efforts"], json!(["low", "medium", "high", "xhigh"]));
+
+    // A chat still on the old binary's report (no harness_argv to read) changes nothing.
+    hub.remember_models(AGENT, &session_meta(AGENT, Some(model_options(&["gemini-4-neon"])), None));
+    assert_eq!(levels(&hub).unwrap(), ["low", "medium", "high", "xhigh"]);
+}
+
+#[tokio::test]
+async fn muse_acp_picker_matches_the_models_and_passes_the_picked_level_at_launch() {
+    let hub = hub(&["/usr/bin/muse", "acp"]);
+    let mut options = model_options(&["muse-wonder-full-1.0", "muse-spark-1.2"]);
+    assert!(hub.remember_models_from("acme", Some(&options), None, hub.model_lists.stamp()));
+    let catalog = hub.models_catalog().await;
+    let models = &catalog["harnesses"][0]["models"];
+    assert_eq!(models[0]["efforts"], json!(["minimal", "low", "medium", "high", "xhigh", "max"]));
+    assert_eq!(models[0]["defaultEffort"], "high");
+    assert_eq!(models[1]["efforts"], json!(["minimal", "low", "medium", "high", "xhigh"]));
+
+    let mut meta = session_meta("acme", None, None);
+    meta.harness_argv = vec!["muse".into(), "acp".into()];
+    meta.config_options = Some(options.clone().into());
+    let session = hub.insert_test_session(meta.clone());
+    assert_eq!(hub.session_detail(&session)["configOptions"][1]["currentValue"], "high");
+    assert!(hub.set_muse_effort(&session, &json!("ultra")).await.is_err());
+    let reply = hub.set_muse_effort(&session, &json!("xhigh")).await.unwrap().unwrap();
+    assert_eq!(reply["configOptions"][1]["currentValue"], "xhigh");
+    assert_eq!(current_effort(&session.meta()).as_deref(), Some("xhigh"));
+    let mut argv = meta.harness_argv.clone();
+    crate::hub::muse_effort::at_spawn(&mut argv, &session.meta());
+    assert_eq!(argv, ["muse", "acp", "--config", "reasoning_effort=\"xhigh\""]);
+
+    meta.effort_request = Some("max".into());
+    let mut spark = model_options(&["muse-spark-1.2"]);
+    meta.config_options = Some(spark.clone().into());
+    crate::hub::muse_effort::options(&meta, &mut spark);
+    assert_eq!(spark[1]["currentValue"], "high");
+    let mut argv = meta.harness_argv.clone();
+    crate::hub::muse_effort::at_spawn(&mut argv, &meta);
+    assert_eq!(argv, ["muse", "acp"]);
+
+    options.as_array_mut().unwrap().push(effort_option("reasoning_effort", &["low", "high"]));
+    let original = options.clone();
+    crate::hub::muse_effort::options(&meta, &mut options);
+    assert_eq!(options, original);
 }

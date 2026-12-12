@@ -8,8 +8,9 @@ import UIKit
 /// Aziz, 2026-12-04: New Message's list gets the top and bottom scroll edge effect through the
 /// native APIs, checked with more than 20 Chiefs. The list used to stop under To: and above the
 /// message bar, so nothing ever scrolled under either and UIKit drew no edge effect. It now runs
-/// under both, To: and the bar are its edge elements (`UIScrollEdgeElementContainerInteraction`),
-/// and its insets rest the rows between them.
+/// under both, To: and the bar are its edge elements (`UIScrollEdgeElementContainerInteraction`; on
+/// iOS 26 the bar's through a shelf behind its glass, `BottomEdgeShelf`), and its insets rest the rows
+/// between them.
 @MainActor
 @Suite struct NewMessageScrollEdgeTests {
     /// The rows start this far under To: (`ComposeListInsets.gap`).
@@ -77,10 +78,18 @@ import UIKit
         #expect(top.count == 1)
         #expect(top.first?.scrollView === list)
         #expect(top.first?.edge == .top)
-        let bottom = try Self.bar(compose).interactions.compactMap { $0 as? UIScrollEdgeElementContainerInteraction }
-        #expect(bottom.count == 1)
-        #expect(bottom.first?.scrollView === list)
-        #expect(bottom.first?.edge == .bottom)
+        // iOS 26: a shelf behind the bar's glass, never the bar: glass in a container takes the edge's
+        // glass style (ComposerGlassScrollEdgeTests). iOS 27: the bar (BottomEdgeShelf.isNeeded).
+        let containers = ComposerGlassScrollEdgeTests.bottomContainers(in: window, serving: list)
+        #expect(containers.count == 1)
+        let container = try #require(containers.first)
+        if #available(iOS 27.0, *) {
+            #expect(try container === Self.bar(compose))
+        } else {
+            #expect(try Self.bar(compose).interactions.isEmpty)
+            #expect(NSStringFromClass(type(of: container)).hasSuffix(".BottomEdgeShelf"))
+            #expect(!compose.composer.isDescendant(of: container))
+        }
         #expect(!list.topEdgeEffect.isHidden)
         #expect(!list.bottomEdgeEffect.isHidden)
         // iOS 27: the automatic style, a navigation bar's, which fades the rows under To: and the
@@ -113,9 +122,10 @@ import UIKit
         #expect(compose.recipientField.interactions.compactMap { $0 as? UIScrollEdgeElementContainerInteraction }.count == 1)
     }
 
-    /// Typed text that matches hides the message bar: the rows run to the keyboard, and the bottom
-    /// edge, whose element is the bar, hides with it.
-    @Test func typedMatchesRunToTheKeyboardWithoutABottomEdge() async throws {
+    /// Typed text that matches keeps the message bar on the keyboard (Aziz, 2026-12-10: "in New
+    /// Message the keyboard overtakes the composer"; the bar used to hide here): the rows rest above
+    /// the bar and scroll under it, into its bottom edge.
+    @Test func typedMatchesKeepTheMessageBarAndItsBottomEdge() async throws {
         guard #available(iOS 26.0, *) else { return }
         let compose = Self.sheet(chiefs: 24)
         let window = Self.show(compose)
@@ -124,12 +134,57 @@ import UIKit
         let bar = try Self.bar(compose)
         _ = compose.labCommand("to Chief 2")
         // The search answers on the main actor after the text changes.
-        for _ in 0..<200 where !bar.isHidden { await Task.yield() }
+        func matches() -> Int { compose.session.rows.filter(\.isSelectable).count }
+        for _ in 0..<2000 where !(1..<24).contains(matches()) { await Task.yield() }
         compose.view.layoutIfNeeded()
-        #expect(bar.isHidden, "matches hide the message bar")
+        #expect(matches() > 0 && matches() < 24, "the typed name narrows the list to its matches")
+        #expect(!bar.isHidden, "matches keep the message bar")
         #expect(!list.isHidden)
-        #expect(list.contentInset.bottom == 0)
-        #expect(list.bottomEdgeEffect.isHidden)
+        #expect(list.contentInset.bottom == list.frame.maxY - bar.frame.minY, "the last match rests above the bar")
+        #expect(!list.bottomEdgeEffect.isHidden)
+    }
+    /// A Chief picked: its conversation shows under To: (a stand-in controller here), with no list.
+    static func underAConversation() async throws -> (ConversationComposeViewController, UIWindow, UIView) {
+        let compose = Self.sheet(chiefs: 24)
+        compose.existingConversation = { _, _ in UIViewController() }
+        let window = Self.show(compose)
+        _ = compose.labCommand("pick 1")
+        for _ in 0..<2000 where compose.existingController == nil { await Task.yield() }
+        compose.view.layoutIfNeeded()
+        #expect(compose.existingController != nil, "the picked Chief's conversation under To:")
+        #expect(compose.session.rows.isEmpty)
+        return (compose, window, try Self.bar(compose))
+    }
+
+    /// The bar's last attachment removed over a conversation under To:: nothing is left in it, so it
+    /// goes and the conversation's own box takes its place (it used to stay up, empty).
+    @Test func removingTheLastAttachmentHidesTheBarOverAConversation() async throws {
+        let (compose, window, bar) = try await Self.underAConversation()
+        defer { window.isHidden = true }
+        #expect(bar.isHidden, "no draft: the conversation's own box rides the keyboard")
+        let photo = ComposerAttachment(image: UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { _ in },
+                                       data: Data([0]), mimeType: "image/png")
+        compose.composer.addAttachment(photo)
+        #expect(!bar.isHidden, "an attachment keeps the bar up")
+        compose.composer.removeAttachment(id: photo.id)
+        #expect(bar.isHidden, "the last attachment gone: the bar goes")
+    }
+
+    /// The bar's last character deleted while its field has the keyboard: the bar stays (the next
+    /// key would go into a hidden field) and goes once the field gives the keyboard up.
+    @Test func theFocusedBarStaysUntilItsFieldLetsGo() async throws {
+        let (compose, window, bar) = try await Self.underAConversation()
+        defer { window.isHidden = true }
+        window.makeKey()
+        let field = compose.composer.textView
+        #expect(field.becomeFirstResponder(), "the bar's field takes the keyboard")
+        field.insertText("x")
+        #expect(!bar.isHidden, "a draft keeps the bar up")
+        field.deleteBackward()
+        #expect(compose.composer.text.isEmpty)
+        #expect(!bar.isHidden, "the focused bar stays with its field empty")
+        _ = field.resignFirstResponder()
+        #expect(bar.isHidden, "the field let go: the bar goes")
     }
 }
 #endif

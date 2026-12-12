@@ -51,100 +51,77 @@ final class ReviewerWalkUITests: XCTestCase {
         shot(app, "sign-in")
         app.terminate()
 
-        // Home with the demo account.
-        app = launch(look: look, tab: "home")
+        // The Chief tab with the demo account: the demo Mac's Chief is the tab's root.
+        app = launch(look: look, tab: "chief")
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "\(look): the shell shows\n\(app.debugDescription)")
         pause(3)
-        shot(app, "home")
-        // The demo Mac has no live list: Home must not say it is loading or connecting (2.1).
-        for note in ["home.note.loading", "home.note.connecting"] {
-            let spinner = app.descendants(matching: .any)[note].firstMatch
-            if !spinner.waitForNonExistence(timeout: 5) {
-                finding("\(look): Home still shows \(note) (\(spinner.label)) 8 s after launch")
+        shot(app, "chief")
+        // The demo Mac's Chief answers: no top toast that never ends (2.1).
+        for notice in ["chief.noMac", "chief.unavailable"] {
+            let toast = app.descendants(matching: .any)[notice].firstMatch
+            if !toast.waitForNonExistence(timeout: 5) {
+                finding("\(look): the Chief tab still shows \(notice) (\(toast.label)) 8 s after launch")
             }
         }
         let tabs = app.tabBars.firstMatch.buttons.allElementsBoundByIndex.map(\.label)
         note("\(look): tab bar = \(tabs)")
-        for hidden in ["Feed"] where tabs.contains(hidden) { finding("\(look): the tab bar shows \(hidden)") }
+        if tabs.first != "Chief" { finding("\(look): the first tab is \(tabs.first ?? "none"), not Chief") }
+        for hidden in ["Feed", "Home"] where tabs.contains(hidden) { finding("\(look): the tab bar shows \(hidden)") }
 
-        // Chief from Home: opens, a sent message gets an answer (or says why not).
-        let chief = first(app, ["home.chief", "home.chief.mac"])
-        if chief.waitForExistence(timeout: 15) {
-            tap(chief, in: app)
-            let field = app.textViews["conversation.composer.text"]
-            if field.waitForExistence(timeout: 20) {
-                pause(2)
-                shot(app, "chief-open")
-                field.tap()
-                field.typeText("What can you do?")
-                let send = app.buttons["conversation.composer.send"]
-                if send.waitForExistence(timeout: 5), send.isEnabled {
-                    send.tap()
-                    pause(1.5)
-                    // An AI consent ask is the reviewer's first send: capture it, then agree.
-                    let agree = app.buttons["Agree and Send"].firstMatch
-                    if agree.waitForExistence(timeout: 3) {
-                        shot(app, "chief-ai-consent")
-                        agree.tap()
-                    }
-                    pause(8)
-                    shot(app, "chief-after-send")
-                    let messages = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'conversation.message.'"))
-                    let labels = messages.allElementsBoundByIndex.filter(\.exists).map(\.label)
-                    note("\(look): chief transcript = \(labels.suffix(4))")
-                    if app.alerts.firstMatch.exists { finding("\(look): Chief send shows an alert: \(app.alerts.firstMatch.label)") }
-                    let replied = labels.last.map { !$0.contains("What can you do?") } ?? false
-                    if !replied { finding("\(look): Chief did not answer a sent message (last: \(labels.last ?? "none"))") }
-                } else {
-                    finding("\(look): Chief's Send is missing or disabled with a draft")
-                    shot(app, "chief-send-disabled")
+        // Chief: a sent message gets an answer (or says why not).
+        let field = app.textViews["conversation.composer.text"]
+        if field.waitForExistence(timeout: 20) {
+            field.tap()
+            field.typeText("What can you do?")
+            let send = app.buttons["conversation.composer.send"]
+            if send.waitForExistence(timeout: 5), send.isEnabled {
+                send.tap()
+                pause(1.5)
+                // An AI consent ask is the reviewer's first send: capture it, then agree.
+                let agree = app.buttons["Agree and Send"].firstMatch
+                if agree.waitForExistence(timeout: 3) {
+                    shot(app, "chief-ai-consent")
+                    agree.tap()
                 }
-                // The conversation's own Back (it has no navigation bar) goes home.
-                let back = app.buttons["Back"].firstMatch
-                if back.exists, back.isHittable {
-                    back.tap()
-                    if app.tabBars.firstMatch.waitForExistence(timeout: 5) {
-                        pause(1)
-                        shot(app, "home-after-chief")
-                    } else {
-                        finding("\(look): Chief's Back did not return to Home")
-                    }
-                } else {
-                    finding("\(look): Chief's conversation has no reachable Back")
-                }
-                // Chief's info page, from the name under the avatar.
-                if chief.waitForExistence(timeout: 5) { tap(chief, in: app) }
-                let info = first(app, ["conversation.header.name", "conversation.header", "chief.settings"])
-                if info.waitForExistence(timeout: 10) {
-                    tap(info, in: app)
-                    pause(1.5)
-                    shot(app, "chief-info")
-                } else {
-                    finding("\(look): Chief's conversation has no way to its info page")
-                }
+                pause(8)
+                shot(app, "chief-after-send")
+                let messages = app.cells.matching(NSPredicate(format: "identifier BEGINSWITH 'conversation.message.'"))
+                let labels = messages.allElementsBoundByIndex.filter(\.exists).map(\.label)
+                note("\(look): chief transcript = \(labels.suffix(4))")
+                if app.alerts.firstMatch.exists { finding("\(look): Chief send shows an alert: \(app.alerts.firstMatch.label)") }
+                let replied = labels.last.map { !$0.contains("What can you do?") } ?? false
+                if !replied { finding("\(look): Chief did not answer a sent message (last: \(labels.last ?? "none"))") }
             } else {
-                finding("\(look): Chief opened no conversation")
-                shot(app, "chief-no-conversation")
+                finding("\(look): Chief's Send is missing or disabled with a draft")
+                shot(app, "chief-send-disabled")
+            }
+            // Chief's info page, from the name under the avatar.
+            let info = first(app, ["conversation.header.name", "conversation.header", "chief.settings"])
+            if info.waitForExistence(timeout: 10) {
+                tap(info, in: app)
+                pause(1.5)
+                shot(app, "chief-info")
+            } else {
+                finding("\(look): Chief's conversation has no way to its info page")
             }
         } else {
-            finding("\(look): Home lists no Chief")
+            finding("\(look): the Chief tab shows no conversation")
+            shot(app, "chief-no-conversation")
         }
         // Each part starts from a fresh launch, so one stuck screen cannot end the walk.
         app.terminate()
 
-        // New Message.
-        app = launch(look: look, tab: "home")
+        // New Message, from the Chief header's "…" menu.
+        app = launch(look: look, tab: "chief")
         _ = app.tabBars.firstMatch.waitForExistence(timeout: 30)
-        let compose = app.buttons["home.compose"].firstMatch
-        if compose.waitForExistence(timeout: 10) {
-            compose.tap()
+        if app.openNewMessageFromChief() {
             pause(1.5)
-            shot(app, "home-new-message")
+            shot(app, "chief-new-message")
             let cancel = app.buttons["Cancel"].firstMatch
             if cancel.exists { cancel.tap() } else { surface(app).swipeDown(velocity: .fast) }
             pause(1)
         } else {
-            finding("\(look): Home has no New Message button")
+            finding("\(look): the Chief menu has no New Message")
         }
 
         app.terminate()
@@ -287,13 +264,15 @@ final class ReviewerWalkUITests: XCTestCase {
 
     // MARK: Helpers
 
-    @MainActor private func launch(look: String, signedIn: Bool = true, tab: String = "home", extra: [String] = []) -> XCUIApplication {
+    @MainActor private func launch(look: String, signedIn: Bool = true, tab: String = "chief", extra: [String] = []) -> XCUIApplication {
         XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         if safari.state != .notRunning { safari.terminate() }
         let app = XCUIApplication()
+        // The Feed switch is stored at launch (DevSwitches.prepareAtLaunch): an earlier test on this
+        // simulator may have left it on. The walk sees what a Release build shows: off.
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
-                                "-cmuxMobile.settings.appearance", look]
+                                "-cmuxMobile.settings.appearance", look, "-devswitch.features.feed", "off"]
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         if signedIn {
             app.launchEnvironment["CMUX_MOBILE_REVIEW_DEMO"] = "1"

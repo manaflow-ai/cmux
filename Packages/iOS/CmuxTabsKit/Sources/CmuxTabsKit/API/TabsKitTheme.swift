@@ -88,6 +88,12 @@ public struct TabsKitTheme: Sendable {
         /// The strip along the leading edge where a page swipe to the next tab never starts: the
         /// host's back swipe starts there (`ContentPaging`; set it to that swipe's own strip).
         public var pageSwipeEdge: CGFloat = 20
+        /// The host's own navigation bar shows over the kit, and Back and Tabs are its items: UIKit
+        /// then morphs them into the items of the screen before and after on a push or pop, as Mail's
+        /// and Conductor's bars do (Aziz, 2026-12-06). The kit draws neither circle on the page,
+        /// keeps its top row in that bar's row (under the status bar, not under the bar), and draws
+        /// only what sits between them: the paged strip or the address. Top bar only.
+        public var hostBar: Bool = false
         /// The top bar's distance below the status bar.
         public var topBarGap: CGFloat = 2
         /// The top bar's side inset: the grid header's (20), so Back sits in one place on page and grid.
@@ -96,6 +102,18 @@ public struct TabsKitTheme: Sendable {
         public var sideInset: CGFloat = 34
         /// Glass circle diameter and bar height (48).
         public var control: CGFloat = 48
+        /// The top-left circle that leaves the tab (``TabsDataSource/leave(_:)``): its symbol and
+        /// VoiceOver label. A pushed page keeps Back's chevron; a page that is the detail of a
+        /// split view (the list beside it, as on the Mac) shows the sidebar toggle instead.
+        public var exitSymbol: String = "chevron.left"
+        public var exitLabel: String = "Back"
+        public var exitHint: String = "Leaves the tab"
+        /// The page's leading safe-area inset is under an opaque column beside it (a split view's
+        /// sidebar, the Workspaces list): the page there is never seen. With regular-width cards
+        /// (`OverviewLayout.coveredLeading`) the zoom and the quick slide dock's landing run from
+        /// what is seen of the page, square where it meets the column, so no frame shows the empty
+        /// page from under the list.
+        public var leadingInsetCovered = false
         /// Gap between circles and the capsule (8).
         public var gap: CGFloat = 8
         /// Extra width of the back pill when forward history exists.
@@ -144,6 +162,12 @@ public struct TabsKitTheme: Sendable {
         /// The page's Back, the grid's Back and Select's Close use it, so they stay in one place.
         public func topLeading(rowY: CGFloat, corner: CGSize) -> CGFloat {
             corner.width > 0 && corner.height > rowY ? topSideInset + corner.width : topSideInset
+        }
+
+        /// The window's top-leading corner a top row clears (`topLeading`), its first control
+        /// `topSideInset` in (`LeadingCornerRoom.cornerToClear`).
+        public func cornerToClear(_ corner: CGSize, room: CGFloat?) -> CGSize {
+            LeadingCornerRoom.cornerToClear(corner, room: room, sideInset: topSideInset)
         }
     }
 
@@ -269,9 +293,10 @@ public enum TabsKitQuickSlide: String, Sendable, Equatable, CaseIterable {
 extension EnvironmentValues {
     /// The kit's theme (`.tabsKitTheme(_:)`).
     @Entry public var tabsKitTheme = TabsKitTheme()
-    /// The screen's top-leading container corner (`GeometryProxy.containerCornerInsets`): the
-    /// iPad window controls over an iPhone app's window, empty on iPhone. `TabsView` sets it; the
-    /// top row's leading controls start past it (`ToolbarLayout.topLeading`).
+    /// The screen's top-leading container corner (`GeometryProxy.containerCornerInsets`) a top row
+    /// clears (`Metrics.cornerToClear`): the iPad window controls over an iPhone app's window, empty
+    /// on iPhone and iPhone Duo. `TabsView` sets it; the top row's leading controls start past it
+    /// (`ToolbarLayout.topLeading`).
     @Entry var tabsKitLeadingCorner: CGSize = .zero
 }
 

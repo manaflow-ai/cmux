@@ -9,8 +9,8 @@ use anyhow::Result;
 use serde_json::{Value, json};
 
 use super::ls_pages::{self, Plan, Step};
-use crate::cli::errors::{AppError, Code};
 use crate::cli::{list_read, output::print_json};
+use crate::errors::{AppError, Code};
 use crate::rpc::method;
 use crate::user_settings::{self, Settings};
 

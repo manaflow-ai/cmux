@@ -1,0 +1,42 @@
+import Foundation
+import Testing
+
+#if os(iOS)
+import CmuxConnectivityTelemetry
+import CmuxTelemetryUplink
+@testable import CmuxMobileSettings
+
+/// Settings → Help → Diagnostics: who may switch sharing off (docs/OBSERVABILITY.md, "Who sends").
+@MainActor @Suite struct HelpPageTests {
+    @Test func appStoreBuildLetsAnonymousAccountsChoose() {
+        #expect(HelpPage.sharing(bundleID: "com.cmux.app", audience: .everyone) == .choice)
+    }
+
+    @Test func teamAccountsAndTestFlightAlwaysShare() {
+        #expect(HelpPage.sharing(bundleID: "com.cmux.app", audience: .team) == .always)
+        #expect(HelpPage.sharing(bundleID: "dev.cmux.app.internal", audience: .everyone) == .always)
+        #expect(HelpPage.sharing(bundleID: "dev.cmux.app.internal", audience: .team) == .always)
+    }
+
+    @Test func developmentBuildsShowNoSharingRow() {
+        #expect(HelpPage.sharing(bundleID: "dev.cmux.mobile", audience: .everyone) == .none)
+        #expect(HelpPage.sharing(bundleID: "dev.cmux.mobile.dev", audience: .team) == .none)
+        #expect(HelpPage.sharing(bundleID: nil, audience: .everyone) == .none)
+    }
+
+    @Test func switchStartsAtTheAppStoreDefaultAndStoresTheChoice() throws {
+        let suite = "HelpPageTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        // The switch a new install sees is on.
+        #expect(TelemetryPreference.appStoreShares(defaults))
+        #expect(TelemetryPreference.appStoreShares(defaults) == TelemetryPreference.appStoreDefaultOn)
+        TelemetryPreference.setUserChoice(true, defaults: defaults)
+        #expect(TelemetryPreference.appStoreShares(defaults))
+        TelemetryPreference.setUserChoice(false, defaults: defaults)
+        #expect(!TelemetryPreference.appStoreShares(defaults))
+        TelemetryPreference.setUserChoice(nil, defaults: defaults)
+        #expect(TelemetryPreference.appStoreShares(defaults) == TelemetryPreference.appStoreDefaultOn)
+    }
+}
+#endif

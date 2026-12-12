@@ -446,6 +446,7 @@ cloud.autoCloud
 cloud.backend
 cloud.defaultImage
 cloud.defaultMachineSize
+cloud.githubAuthMode
 cloud.newWorkspaceFolder
 cloud.newWorkspacesInCloud
 cloud.turnCheckpoints
@@ -473,6 +474,7 @@ customize.doctorNotice
 customize.fromTheApp
 developerTools.appPages
 developerTools.overloadNotice
+developerTools.pointAtElement
 deviceHub.url
 diagnostics.hangReports
 diagnostics.shareInstallCounts
@@ -629,7 +631,6 @@ labs.chatMultiplayer
 labs.classicHome
 labs.commentThreads
 labs.connectionsUpcoming
-labs.hostsSidebar
 labs.liveCode
 labs.liveTree
 labs.machineJoin
@@ -1028,6 +1029,7 @@ ui.animations.sidebar
 ui.animations.tabs
 ui.animations.web
 ui.calm
+ui.haptics.dragReorder
 ui.paneAnimations
 ui.reducedBackgrounds
 updates.automatic

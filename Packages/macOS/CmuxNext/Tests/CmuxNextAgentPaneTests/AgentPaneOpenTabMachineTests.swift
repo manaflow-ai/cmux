@@ -23,7 +23,7 @@ struct AgentPaneOpenTabMachineTests {
 
     @Test func aBrowserOpenCarriesTheMachineAndItsProxy() throws {
         let request = try #require(Self.open(["kind": "browser", "text": "", "beside": true, "machine": Self.machine()]))
-        #expect(request.machine == AgentPaneOpenTabMachine(id: "m_9b6049a826fee2fce0e3", name: "Cloud", port: 41_000, username: "v2-ab", password: Self.secret))
+        #expect(request.machine == AgentPaneOpenTabMachine(id: "m_9b6049a826fee2fce0e3", name: "Cloud", port: 41_000, username: "v2-ab", password: Self.secret, everyHost: true))
         #expect(request.beside)
         // No machine: the open is the plain one it always was.
         #expect(try #require(Self.open(["kind": "browser", "text": "example.com"])).machine == nil)
@@ -31,12 +31,14 @@ struct AgentPaneOpenTabMachineTests {
         #expect(try #require(Self.open(["kind": "terminal", "text": "ls", "machine": Self.machine()])).machine == nil)
     }
 
-    @Test func aProxyThatCarriesEveryHostMakesTheTabTheCloudsBrowser() throws {
-        // `egress: true`: every page of the tab loads through the machine. Anything else: only its localhost.
-        let every = try #require(Self.open(["kind": "browser", "text": "", "machine": Self.machine { _, proxy in proxy["egress"] = true }]))
-        #expect(every.machine?.everyHost == true)
-        #expect(try #require(Self.open(["kind": "browser", "text": "", "machine": Self.machine()])).machine?.everyHost == false)
-        #expect(try #require(Self.open(["kind": "browser", "text": "", "machine": Self.machine { _, proxy in proxy["egress"] = "yes" }])).machine?.everyHost == false)
+    @Test func aCloudBrowserTabIsAlwaysTheCloudsBrowser() throws {
+        // The person, 2026-12-06: a Cloud browser tab that went from localhost to a public site turned into a plain
+        // browser (the page loaded from this Mac, the cloud mark gone) whenever the route did not say `egress`.
+        // Every page of the tab goes to the machine, whatever the route says the control plane can carry.
+        for egress: Any? in [true, false, "yes", nil] {
+            let open = try #require(Self.open(["kind": "browser", "text": "", "machine": Self.machine { _, proxy in proxy["egress"] = egress }]))
+            #expect(open.machine?.everyHost == true)
+        }
     }
 
     @Test func aTerminalOpenThatNamesAMachineMarksItsTabAndCarriesNoProxy() throws {

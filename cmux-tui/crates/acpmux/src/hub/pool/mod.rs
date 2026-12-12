@@ -465,6 +465,10 @@ pub(in crate::hub) fn initialize_params() -> Value {
             // policy and rules gate every harness's edits, not only the ones
             // it chooses to ask about.
             "fs": {"readTextFile": true, "writeTextFile": true},
+            // Structured form questions (`elicitation/create`, e.g.
+            // Antigravity's `ask_question`) ask the person through a blocking
+            // question card (`hub/elicitation.rs`).
+            "elicitation": {"form": {}},
             // Subagents arrive as their own sessions (ACP draft #1992),
             // attributed by `crate::subagents`.
             "subagents": {},
@@ -1310,6 +1314,8 @@ impl Hub {
             self.scope.spawn_named("end-pooled", end_pooled(p));
             return Err(e);
         }
+        // Its record is in the hosts directory now (`host_view.rs`).
+        self.hosts_changed(None);
         self.forget_adopted_caller(&session.id, &p.record.incarnation);
         self.record_preview_format(session, p.preview);
         let tap = self.session_tap(session);

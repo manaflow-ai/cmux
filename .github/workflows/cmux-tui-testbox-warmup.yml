@@ -34,6 +34,13 @@ env:
   CMUX_GHOSTTY_SRC: ""
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-tui-testbox-warmup
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   cmux-tui-rust:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
@@ -41,7 +48,7 @@ jobs:
     # A Blacksmith Testbox exists only in the manaflow-ai organization. Skip
     # elsewhere rather than queue forever for a runner a fork cannot have.
     if: github.repository_owner == 'manaflow-ai'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     environment:
       # The environments API shows (2026-10-06): one custom deployment
       # protection rule, the cmux-ci-testbox-approver App; no required
@@ -59,6 +66,7 @@ jobs:
     # minutes, so this is only a hard ceiling for one continuously active
     # session (observed sessions run 10-60 minutes).
     timeout-minutes: 240
+    needs: ci-infra-overlay
     steps:
       # Every check here is main-controlled. `blacksmith testbox warmup`
       # resolves both this file and the hydrated source from the same --ref, so
@@ -157,6 +165,12 @@ jobs:
           printf 'source_sha=%s\nsource_tree_sha=%s\nghostty_next_gitlink_sha=%s\n' \
             "$actual_sha" "$source_tree_sha" "$ghostty_next_gitlink_sha"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # cmux-tui builds libghostty-vt from the ghostty-next gitlink only; the
       # classic ghostty submodule is not an input of the Testbox build.
       - name: Initialize ghostty-next source submodule
@@ -343,7 +357,7 @@ jobs:
           ghostty_next_head_sha="$(git -C ghostty-next rev-parse HEAD)"
           [[ "$SOURCE_SHA" == "$(git rev-parse HEAD)" ]] || exit 1
           [[ "$ghostty_next_gitlink_sha" == "$ghostty_next_head_sha" ]] || exit 1
-          [[ -z "$(git status --porcelain=v1 --untracked-files=normal)" ]] || exit 1
+          [[ -z "$(git status --porcelain=v1 --untracked-files=normal -- . ':(exclude)scripts/ci')" ]] || exit 1
           [[ -z "$(git -C ghostty-next status --porcelain=v1 --untracked-files=normal)" ]] || exit 1
           pushd cmux-tui >/dev/null
           cargo metadata --locked --no-deps --format-version 1 > "$RUNNER_TEMP/cmux-tui-cargo-metadata.json"
@@ -423,9 +437,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ -z "$(git status --porcelain=v1 --untracked-files=normal)" ]] || {
+          # The laid ci-stable scripts/ci (RFD 0284) is not hydration's doing (tests/test_ci_overlay_not_committed.py).
+          [[ -z "$(git status --porcelain=v1 --untracked-files=normal -- . ':(exclude)scripts/ci')" ]] || {
             echo "::error::source became dirty during hydration" >&2
-            git status --short >&2
+            git status --short -- . ':(exclude)scripts/ci' >&2
             exit 1
           }
           [[ -z "$(git -C ghostty-next status --porcelain=v1 --untracked-files=normal)" ]] || {

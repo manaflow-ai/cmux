@@ -110,7 +110,8 @@ class Load:
         elif self.kind == "mem":
             avail = meminfo("MemAvailable")
             swap = meminfo("SwapTotal")
-            hold = max(0, avail - self.mem_headroom_mb * 1024 * 1024)
+            share = own_memory_share(avail)
+            hold = max(0, share - self.mem_headroom_mb * 1024 * 1024)
             # The hog touches every page it holds, then sleeps holding them. It asks to be the kernel's first
             # OOM victim: a bench that outgrows the headroom (Chrome in the webview part) then loses the hog,
             # not the CI runner's worker, whose kill ends the job as "the runner has received a shutdown signal"
@@ -126,7 +127,8 @@ class Load:
                                  stdout=subprocess.PIPE, text=True)
             p.stdout.readline()
             self.procs.append(p)
-            self.detail.update({"heldBytes": hold, "availableBefore": avail, "swapTotal": swap, "ownScope": bool(scope)})
+            self.detail.update({"heldBytes": hold, "availableBefore": avail, "ownShare": share, "swapTotal": swap,
+                                "ownScope": bool(scope)})
         if self.kind == "cpu":
             self.detail["nice"] = LOAD_NICE
         if self.procs and self.kind == "cpu":
@@ -154,6 +156,43 @@ class Load:
                 pass
             p.wait()
         self.procs.clear()
+
+
+def own_memory_share(avail: int, cgroup_root: Path = Path("/sys/fs/cgroup"), cpus: int | None = None,
+                     pinned: int | None = None) -> int:
+    """The bytes of MemAvailable this job may press on: its own, never its neighbours'.
+
+    On a runner VM the machine is the job's, so the hog took all but --mem-headroom of MemAvailable. On a shared owned
+    host the job is one systemd unit among dozens, pinned to its AllowedCPUs, often with no MemoryMax: there the same
+    rule held the host's memory. 2026-12-10: two nightly `--load mem` cells on a 128-core, 1 TiB shared host held
+    545 GB and 339 GB for 14-27 min; the host read 33 GiB available at load 386 and every other job on it slowed.
+    So the share is the least of MemAvailable, the job's own cgroup room (memory.max - memory.current, when set), and
+    MemAvailable scaled by the CPUs the job is pinned to over the CPUs the machine has (1 on a VM). Detector:
+    test_lab.MemHogShare."""
+    share = avail
+    try:
+        rel = next(line.split(":", 2)[2] for line in Path("/proc/self/cgroup").read_text().splitlines()
+                   if line.startswith("0::")).strip().lstrip("/")
+        group = cgroup_root / rel
+        while True:
+            limit = (group / "memory.max").read_text().strip() if (group / "memory.max").is_file() else "max"
+            if limit != "max":
+                used = int((group / "memory.current").read_text().strip())
+                share = min(share, max(0, int(limit) - used))
+            if group == cgroup_root or group.parent == group:
+                break
+            group = group.parent
+    except (OSError, StopIteration, ValueError):
+        pass
+    cpus = cpus if cpus is not None else (os.cpu_count() or 1)
+    if pinned is None:
+        try:
+            pinned = len(os.sched_getaffinity(0))
+        except (AttributeError, OSError):
+            pinned = cpus
+    if 0 < pinned < cpus:
+        share = min(share, avail * pinned // cpus)
+    return share
 
 
 def hog_scope() -> list[str]:
@@ -270,10 +309,22 @@ def ancestor_refused(path: Path) -> str | None:
     return None
 
 
+def tmp_roots() -> list[str]:
+    """Where a private TMPDIR may go when the out folder's ancestors are refused, in order: /tmp
+    first; a runner whose /tmp refuses mkdir (nightly-next run 48693603497, fixtures-x0.1-idle:
+    PermissionError) takes the next one that does not."""
+    roots = ["/tmp", "/var/tmp", "/dev/shm"]
+    if os.environ.get("XDG_RUNTIME_DIR"):
+        roots.append(os.environ["XDG_RUNTIME_DIR"])
+    roots.append(str(Path.home() / ".cache"))
+    return roots
+
+
 def private_tmp(out: Path) -> Path:
     """A private TMPDIR the store takes. Under the run's out folder when its ancestors pass; a
     shared self-hosted runner puts the workspace under another user's home (runner28 in
-    /home/runner/work), which the store refuses, so then a private folder in /tmp."""
+    /home/runner/work), which the store refuses, so then a private folder in /tmp, or in the
+    first of [`tmp_roots`] that lets this user make one."""
     tmp = out / "tmp"
     tmp.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp.chmod(0o700)
@@ -282,9 +333,19 @@ def private_tmp(out: Path) -> Path:
         return tmp
     import tempfile
 
-    tmp = Path(tempfile.mkdtemp(prefix="degenerate-lab-", dir="/tmp"))
-    print(f"[lab] TMPDIR {tmp}: {why}", file=sys.stderr, flush=True)
-    return tmp
+    refused = []
+    for root in tmp_roots():
+        try:
+            if root != "/tmp":
+                Path(root).mkdir(mode=0o700, parents=True, exist_ok=True)
+            tmp = Path(tempfile.mkdtemp(prefix="degenerate-lab-", dir=root))
+        except OSError as error:
+            refused.append(f"{root}: {error}")
+            continue
+        note = f"; {'; '.join(refused)}" if refused else ""
+        print(f"[lab] TMPDIR {tmp}: {why}{note}", file=sys.stderr, flush=True)
+        return tmp
+    raise SystemExit(f"[lab] no private TMPDIR: {why}; {'; '.join(refused)}")
 
 
 def missing(path: Path, what: str) -> str | None:
@@ -361,7 +422,12 @@ def part_daemon(args, scale: float, load: str, out: Path) -> dict:
     if args.heap:
         env["ACPMUX_GOD_DHAT"] = "1"
     perf = start_perf_watch(args, out) if args.profile else None
-    code, text = run_logged(daemon_command(args), env, TUI, out / "daemon.log", args.timeout)
+    # The phase the run is under (idle, cpu, mem, recovered), for the test's prints.
+    env["ACPMUX_GOD_LOAD"] = load
+    # The whole ignored suite under a held stressor ran past 3600 s (exit 124, run
+    # 46249700897): a loaded phase gets 90 minutes, which the 150-minute job still holds.
+    timeout = args.timeout if load in ("idle", "recovered") else max(args.timeout, 5400)
+    code, text = run_logged(daemon_command(args), env, TUI, out / "daemon.log", timeout)
     if perf:
         perf.stop()
     runs = [json.loads(m) for m in re.findall(r"^GOD-BASELINE (\{.*\})$", text, re.M)]

@@ -16,6 +16,7 @@ const KNOWN: &[(&str, &str)] = &[
     ("copilot", "GitHub Copilot"),
     ("aider", "Aider"),
     ("deepseek", "DeepSeek"),
+    ("kiro", "Kiro"),
     ("chief", "Chief"),
 ];
 

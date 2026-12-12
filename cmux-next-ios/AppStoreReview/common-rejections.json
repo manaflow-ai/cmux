@@ -218,7 +218,7 @@
       "guideline": "5.1.2",
       "title": "Collected data types or purposes that are not Apple's identifiers; tracking without domains or ATT",
       "sources": ["https://github.com/mjmirza/app-store-compliance", "https://github.com/AryanAliPro/never-reject"],
-      "app_status": "Six types, all App Functionality, no tracking.",
+      "app_status": "Ten types, no tracking: the six account and content types (App Functionality), CrashData, PerformanceData and OtherDiagnosticData (App Functionality) and ProductInteraction (Analytics) for Sentry and cmux's own diagnostics store, all linked to the user because cmux team accounts' records carry their user id; UserID and DeviceID also carry Analytics.",
       "status": "gated",
       "new_detector": true,
       "detectors": ["lint:privacy.collected-data", "lint:privacy.tracking"]
@@ -228,9 +228,9 @@
       "guideline": "5.1.2",
       "title": "Third-party SDK on Apple's list shipped without its own privacy manifest (ITMS-91061)",
       "sources": ["https://github.com/mjmirza/app-store-compliance", "https://github.com/AryanAliPro/never-reject"],
-      "app_status": "The app links no SDK on Apple's list (no Firebase, Sentry, Alamofire, ...); WebRTC and Stack Auth are vendored and covered by the app's manifest.",
+      "app_status": "The app links one SDK on Apple's list: Sentry (sentry-cocoa 9.x, static, crash reporting only). Its xcframework carries Sentry's own PrivacyInfo.xcprivacy and code signature, which Xcode folds into the archive's privacy report. No Firebase, Alamofire or other listed SDK; WebRTC and Stack Auth are vendored and covered by the app's manifest.",
       "status": "not-applicable",
-      "reason": "asc validate in the gate's submission job reports ITMS-91061 if one is ever added."
+      "reason": "Sentry ships its manifest and signature; asc validate in the gate's submission job reports ITMS-91061 if either is ever missing, or if another listed SDK is added."
     },
     {
       "id": "third-party-ai-consent",
@@ -246,9 +246,9 @@
       "guideline": "5.1.2",
       "title": "App Privacy (nutrition label) does not match what the app collects",
       "sources": ["https://github.com/mjmirza/app-store-compliance", "https://github.com/truongduy2611/app-store-preflight-skills"],
-      "app_status": "The manifest declares email, name, user ID, device ID, photos or videos and other user content. Connectivity incident reports send device model and OS diagnostics.",
+      "app_status": "The manifest declares email, name, user ID, device ID, photos or videos, other user content, and (Sentry and cmux's diagnostics store) crash data, performance data, other diagnostic data and product interaction, and, for the city-level location Sentry derives from the connection address, coarse location, all linked to the user (team accounts' records carry their user id; an App Store person's carry only a random per-install code). Connectivity incident reports send device model and OS diagnostics. Diagnostics and Sentry reports from an App Store build are on until the person turns off Share diagnostics (TelemetryPreference.appStoreDefaultOn is true).",
       "status": "follow-up",
-      "follow_up": "Check that the App Store Connect label and the manifest declare diagnostics (CmuxConnectivityTelemetry); a label lives in App Store Connect, so the gate cannot read it today."
+      "follow_up": "The App Store default is on, so before a build with it is submitted the App Store Connect privacy label must list Crash Data, Performance Data, Other Diagnostic Data (App Functionality) and Product Interaction (Analytics), and Coarse Location (the city Sentry derives from the connection address; App Functionality and Analytics), all linked to the user and not used for tracking, and Analytics on Device ID and User ID, which matches the manifest. A label lives in App Store Connect, so the gate cannot read it today."
     },
     {
       "id": "unused-entitlements",

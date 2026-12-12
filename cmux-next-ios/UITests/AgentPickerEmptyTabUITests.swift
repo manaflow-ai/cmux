@@ -151,6 +151,15 @@ final class AgentPickerEmptyTabUITests: XCTestCase {
         XCTAssertTrue(wait(picker, predicate: NSPredicate(format: "value BEGINSWITH %@ AND value ENDSWITH %@", "\(pickModel), ", ", \(effortName)"),
                            timeout: 15), "the started chat runs the picks: \(String(describing: picker.value))")
         attach(app, "\(shot)-7-started-with-picks")
+        // The started chat's modes: every mode its agent reports (the demo agent: Manual, Accept edits,
+        // Plan, Auto), the ones that do not ask before each change included; a phone showed only the
+        // asking ones before T45.
+        picker.tap()
+        XCTAssertTrue(row(app, "Mode").waitForExistence(timeout: 5), "the Mode row\n\(app.debugDescription)")
+        row(app, "Mode").tap()
+        let shown = ["Manual", "Accept edits", "Plan", "Auto"].filter { app.buttons[$0].firstMatch.waitForExistence(timeout: 5) }
+        attach(app, "\(shot)-8-modes")
+        XCTAssertEqual(shown, ["Manual", "Accept edits", "Plan", "Auto"], "every mode the agent reports\n\(app.debugDescription)")
         app.terminate()
     }
 

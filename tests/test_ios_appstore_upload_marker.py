@@ -78,7 +78,7 @@ class UploadMarkerTests(unittest.TestCase):
                 value = value.replace("${{ steps.upload.outputs.final_build_number }}", output_build)
                 env[key] = value
             result = subprocess.run(
-                ["bash", "-e", "-c", record["run"]], env=env, capture_output=True, text=True
+                ["bash", "-e", "-c", record["run"]], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             outputs = dict(
