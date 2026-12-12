@@ -33,7 +33,7 @@ use futures_util::StreamExt;
 #[cfg(feature = "http-server")]
 use notify::{RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::sync::{RwLock, Semaphore};
 #[cfg(feature = "http-server")]
@@ -937,11 +937,11 @@ async fn run_git_patch_with_limit(
 
 /// Streams one git command's stdout into `output`, enforcing the shared byte
 /// limit and the per-command timeout. Any failure kills the child; the caller
-/// owns the partially written file.
+/// owns the partially written output.
 async fn stream_git_stdout(
     mut command: Command,
     allowed_exit_codes: &[i32],
-    output: &mut tokio::fs::File,
+    output: &mut (impl AsyncWrite + Unpin),
     bytes_written: &mut u64,
     max_patch_bytes: u64,
 ) -> Result<(), SessionOpenError> {
@@ -1012,39 +1012,14 @@ async fn git_untracked_file_patch(git: &SessionGit, path: String, budget: u64) -
             "--",
             "/dev/null",
         ])
-        .arg(path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    let mut child = command.spawn().ok()?;
-    let mut stdout = child.stdout.take()?;
-    let collected = tokio::time::timeout(SESSION_GIT_TIMEOUT, async {
-        let mut collected_bytes = Vec::new();
-        let mut buffer = vec![0_u8; 64 * 1024];
-        loop {
-            let read = stdout.read(&mut buffer).await.ok()?;
-            if read == 0 {
-                break;
-            }
-            if (collected_bytes.len() + read) as u64 > budget {
-                return None;
-            }
-            collected_bytes.extend_from_slice(&buffer[..read]);
-        }
-        // `--no-index` exits 1 when the files differ, which an added file
-        // always does.
-        let status = child.wait().await.ok()?;
-        matches!(status.code(), Some(0 | 1)).then_some(collected_bytes)
-    })
-    .await
-    .ok()
-    .flatten();
-    if collected.is_none() {
-        let _ = child.kill().await;
-        let _ = child.wait().await;
-    }
-    collected
+        .arg(path);
+    let mut output = Vec::new();
+    let mut bytes_written = 0;
+    // `--no-index` exits 1 when the files differ, which an added file always does.
+    stream_git_stdout(command, &[0, 1], &mut output, &mut bytes_written, budget)
+        .await
+        .ok()?;
+    Some(output)
 }
 
 /// Untracked, non-ignored paths relative to `repo`, bounded so a huge
