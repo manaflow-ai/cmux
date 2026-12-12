@@ -2832,6 +2832,7 @@ dependencies = [
  "smallvec",
  "unicode-general-category",
  "unicode-normalization",
+ "unicode-segmentation",
 ]
 
 [[package]]
