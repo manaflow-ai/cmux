@@ -498,10 +498,12 @@ fn pull_based(
         "fast_forwarded_repositories": fast_forwarded,
         "manifest_saved": saved.as_ref().is_some_and(Result::is_ok),
     });
-    if let Some(Err(error)) = saved {
+    if let Some(Err(error)) = saved
+        && let Some(fields) = answer.as_object_mut()
+    {
         // The edits already landed. Keep their result, but say why the base did not advance:
         // silently losing this error makes a later sync conflict look like an edit conflict.
-        answer["manifest_save_error"] = json!(format!("{error:#}"));
+        fields.insert("manifest_save_error".into(), json!(format!("{error:#}")));
     }
     if per_file && let Some(fields) = answer.as_object_mut() {
         fields.insert("written_files".into(), json!(written_files));
