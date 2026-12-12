@@ -539,9 +539,9 @@ class NothingWaitsOnTheSmokeTests(unittest.TestCase):
         # The smoke opens a window: on attempt 1 with owned Macs on it asks the CI controller for a GUI
         # session (`cmux-mac` plus `cmux-gui-ready`, one display job per GUI user session, never a whole Mac).
         self.assertIn("vars.CI_PR_POOL_OWNED == '1' && github.run_attempt == 1 && "
-                      "fromJSON('[\"cmux-mac\",\"cmux-gui-ready\"]')", runs_on)
+                      "'mac-gui'", runs_on)
         self.assertNotIn("needs.pick.outputs.runner", runs_on)
-        self.assertLess(runs_on.index("cmux-gui-ready"), runs_on.index("CI_SIDE_LANE_RUNNER"))
+        self.assertLess(runs_on.index("'mac-gui'"), runs_on.index("CI_SIDE_LANE_RUNNER"))
         self.assertLess(runs_on.index("CI_SIDE_LANE_RUNNER"), runs_on.rindex("fromJSON(vars.RUNNER_POOLS).macos_26"))
         for label in re.findall(r"'(macos-[^']+)'", runs_on):
             self.assertIn(f"github.repository_owner != 'manaflow-ai' && '{label}'", runs_on)
