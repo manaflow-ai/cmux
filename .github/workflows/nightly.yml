@@ -4137,9 +4137,13 @@ jobs:
         env:
           ARTIFACT: cmux-${{ needs.decide.outputs.channel }}-signed-app-${{ matrix.variant }}-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_short_sha }}
           FETCH_DEST: signed-app-handoff
+          # A slow RC transfer can exhaust the size-based default after some ranges have completed.
+          FETCH_BUDGET: &rc-ranged-download-budget ${{ needs.decide.outputs.track == 'rc' && '900' || '' }}
         with:
           script: |
-            const run = require('child_process').spawnSync('python3', ['-I', 'scripts/ci/fetch_run_artifact.py', '--name', process.env.ARTIFACT, '--dest', process.env.FETCH_DEST], {stdio: 'inherit'})
+            const args = ['-I', 'scripts/ci/fetch_run_artifact.py', '--name', process.env.ARTIFACT, '--dest', process.env.FETCH_DEST]
+            if (process.env.FETCH_BUDGET) args.push('--budget', process.env.FETCH_BUDGET)
+            const run = require('child_process').spawnSync('python3', args, {stdio: 'inherit'})
             if (run.status !== 0) core.setFailed(`fetch_run_artifact.py exited ${run.status ?? run.signal}`)
       - name: Download signed app
         if: steps.fetch-signed-app.outcome != 'success'
@@ -4262,15 +4266,18 @@ jobs:
         id: fetch-final-dmg
         if: &shared-if-12 needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true'
         continue-on-error: true
-        # The default ranged budget scales up to 900 s; allow time for digest and extraction too.
+        # Allow time for digest verification and extraction after the ranged download.
         timeout-minutes: ${{ needs.decide.outputs.track == 'rc' && 18 || 5 }}
         uses: *a-github-script
         env:
           ARTIFACT: *variant-artifact
           FETCH_DEST: final-dmg
+          FETCH_BUDGET: *rc-ranged-download-budget
         with:
           script: |
-            const run = require('child_process').spawnSync('python3', ['-I', '.publish-tooling/scripts/ci/fetch_run_artifact.py', '--name', process.env.ARTIFACT, '--dest', process.env.FETCH_DEST], {stdio: 'inherit'})
+            const args = ['-I', '.publish-tooling/scripts/ci/fetch_run_artifact.py', '--name', process.env.ARTIFACT, '--dest', process.env.FETCH_DEST]
+            if (process.env.FETCH_BUDGET) args.push('--budget', process.env.FETCH_BUDGET)
+            const run = require('child_process').spawnSync('python3', args, {stdio: 'inherit'})
             if (run.status !== 0) core.setFailed(`fetch_run_artifact.py exited ${run.status ?? run.signal}`)
       - name: Download final DMG
         if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && steps.fetch-final-dmg.outcome != 'success'
