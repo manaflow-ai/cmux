@@ -1144,8 +1144,7 @@ const wentOn = (row: AcpmuxRow) =>
 /// A call or a thought with text: the model answering (a late result held for an unseen call is not).
 const spoke = (item: AcpmuxActivity) => (item.tool ? !item.tool.awaitingCall : /\S/.test(item.text ?? ""));
 function modelSpoke(rows: readonly AcpmuxRow[], from: number, to: number) {
-  for (let at = from; at < to; at += 1)
-    if (rows[at]!.kind === "activity" && rows[at]!.items?.some(spoke)) return true;
+  for (let at = from; at < to; at += 1) if (rows[at]!.kind === "activity" && rows[at]!.items?.some(spoke)) return true;
   return false;
 }
 
@@ -3970,9 +3969,7 @@ function shapeLiveTurn(
   foldsPrompt = false,
   workOpen = false,
 ): AcpmuxRow[] {
-  // Keep the shaped prefix by the live turn row object, whose identity survives each streamed append.
-  // Reuse it until a retained row or the open tail changes.
-  // Reuse it until a retained row or the open tail changes.
+  // The prompt identifies the running turn. Reuse only the prefix its last snapshot kept.
   const previous = liveTurnCaches.get(user);
   const cache = previous ?? {
     turn: [],
@@ -3981,16 +3978,17 @@ function shapeLiveTurn(
     kept: [],
     keptAt: [],
     drawn: [],
-    shaped: [],
     hasReadWork: false,
     worked: false,
     workedCount: 0,
     hasSummaryOrBackground: false,
     summaryOrBackgroundCount: 0,
   };
-  const changedAt = liveTurnChangedAt(previous?.turn, turn);
+  const changedAt = previous ? keptPrefix(previous.turn, turn) : 0;
   let all: AcpmuxRow[];
   let kept: AcpmuxRow[];
+  let clockPrefix = 0;
+  let keptPrefixLength = 0;
   if (previous && !previous.hasReadWork) {
     all = cache.all;
     kept = cache.kept;
@@ -4006,6 +4004,8 @@ function shapeLiveTurn(
       cache.keptAt.pop();
       kept.pop();
     }
+    clockPrefix = all.length;
+    keptPrefixLength = kept.length;
     for (let at = changedAt; at < turn.length; at += 1) {
       const row = turn[at]!;
       if (row.kind === "typing" || isVisiblyEmptyMessage(row) || hidesEveryCall(row)) continue;
@@ -4022,7 +4022,8 @@ function shapeLiveTurn(
     }
     if (readWorkGained) {
       kept = withoutReadWork(all);
-      cache.keptAt = kept.map((row) => all.indexOf(row));
+      cache.keptAt = [];
+      keptPrefixLength = 0;
     }
   } else {
     all = [];
@@ -4035,8 +4036,8 @@ function shapeLiveTurn(
       cache.allAt.push(at);
     }
     kept = withoutReadWork(all);
-    for (const row of kept) cache.keptAt.push(all.indexOf(row));
     cache.hasReadWork = all.some((row) => row.readAtOpen !== undefined);
+    if (!cache.hasReadWork) cache.keptAt = cache.allAt.slice();
     cache.workedCount = all.filter((row) => row.kind === "activity" && row.inBackground === undefined).length;
     cache.worked = cache.workedCount > 0;
     cache.summaryOrBackgroundCount = all.filter(
@@ -4058,6 +4059,8 @@ function shapeLiveTurn(
   // call still owns the question card even when that call belongs to the hidden prefix.
   const wrapUp = liveWrapUp(all);
   const drawn = wrapUp ? withoutLiveWrapUp(kept, wrapUp) : kept;
+  // The kept list is updated in place. Its unchanged length comes from the filter above.
+  const drawnPrefix = drawn === kept && cache.drawn === kept ? keptPrefixLength : 0;
   // The clock reads the whole turn: calls the open read hid still show the agent at work.
   const shaped = shapeLiveRows(
     user,
@@ -4070,9 +4073,10 @@ function shapeLiveTurn(
     workOpen,
     all,
     cache,
+    clockPrefix,
+    drawnPrefix,
   );
   cache.drawn = drawn;
-  cache.shaped = shaped;
   if (!wrapUp) {
     liveTurnCaches.set(user, cache);
     return shaped;
@@ -4100,18 +4104,6 @@ function shapeLiveTurn(
   const line = shaped.at(-1);
   liveTurnCaches.set(user, cache);
   return line && line.kind === THINKING ? [...shaped.slice(0, -1), card, line] : [...shaped, card];
-}
-
-/// Streaming updates either append a new row or replace the current tail row. The row store keeps
-/// earlier rows referentially stable, so the only prefix that can change is the previous tail.
-function liveTurnChangedAt(previous: readonly AcpmuxRow[] | undefined, next: readonly AcpmuxRow[]): number {
-  if (!previous) return 0;
-  // Retention can shed the front of a long turn. The cached indexes and shaped prefix then refer
-  // to different rows, so rebuild from the new head instead of reusing stale prefix objects.
-  if (next.length < previous.length || next[0] !== previous[0]) return 0;
-  if (next.length > previous.length && next[previous.length - 1] === previous[previous.length - 1]) return previous.length;
-  if (next.length === previous.length && next[next.length - 1] === previous[previous.length - 1]) return next.length;
-  return Math.max(0, Math.min(previous.length, next.length) - 1);
 }
 
 /// The wrap-up call that is the turn's newest call, once returned, read as its card with its return
@@ -4191,6 +4183,8 @@ function shapeLiveRows(
   workOpen = false,
   clockRows: readonly AcpmuxRow[] = drawn,
   liveCache?: LiveTurnCache,
+  clockPrefix = 0,
+  drawnPrefix = 0,
 ): AcpmuxRow[] {
   // A started chat's card with no row after it is not the latest step. That step is read before the
   // Codex-style runs fold, since its call is what the live line names.
@@ -4217,21 +4211,16 @@ function shapeLiveRows(
   // A notice that opens the rows drawn here starts its stretch too, when the harness's turn began
   // before it.
   // One start and one formula with the ended turn's "Worked for" (`turnClock`).
-  const clockTailKind = clockRows.at(-1)?.kind;
   const cachedClock =
-    liveCache?.clockRowsLength !== undefined &&
-    liveCache.clockLiveStart === turnStartedAtMs &&
-    liveCache.clockTail === clockRows.at(-1) &&
-    clockTailKind === "activity" &&
-    liveCache.clockTailKind === "activity";
+    liveCache?.clockRowsLength === clockPrefix &&
+    clockPrefix === clockRows.length &&
+    liveCache.clockLiveStart === turnStartedAtMs;
   const clock = cachedClock
     ? { start: liveCache.clockStart!, durationMs: liveCache.clockDurationMs, answered: liveCache.clockAnswered! }
     : turnClock(user, clockRows, turnStartedAtMs);
   if (liveCache) {
     liveCache.clockRowsLength = clockRows.length;
     liveCache.clockLiveStart = turnStartedAtMs;
-    liveCache.clockTail = clockRows.at(-1);
-    liveCache.clockTailKind = clockTailKind;
     liveCache.clockStart = clock.start;
     liveCache.clockDurationMs = clock.durationMs;
     liveCache.clockAnswered = clock.answered;
@@ -4243,7 +4232,6 @@ function shapeLiveRows(
     // A call still running before the latest run keeps its own row.
     const carried = lineOnly ? undefined : runningBeforeLastRun(drawn);
     const codex = liveCache?.codex ?? {
-      raw: [],
       length: 0,
       out: [],
       latest: 0,
@@ -4254,7 +4242,7 @@ function shapeLiveRows(
       open: false,
     };
     if (liveCache && !liveCache.codex) liveCache.codex = codex;
-    const rows = codexRuns(drawn, named?.tool.id, lineOnly, carried, arm === "open", codex);
+    const rows = codexRuns(drawn, named?.tool.id, lineOnly, carried, arm === "open", codex, drawnPrefix);
     return codexLiveTurn(user, drawn, rows, last, named, at, clockOffset, trayAgents, start);
   };
   let shaped = shapeAs(chosen);
@@ -5136,7 +5124,6 @@ const FIRST_THOUGHT_MS = 100;
 const OPEN_RUN_STATES = 2;
 
 type CodexRunsCache = {
-  raw: readonly AcpmuxRow[];
   length: number;
   out: readonly AcpmuxRow[];
   latest: number;
@@ -5301,21 +5288,18 @@ function codexRuns(
   carried?: ReadonlySet<string>,
   open = false,
   cache?: CodexRunsCache,
+  changedAt = 0,
 ): AcpmuxRow[] {
-  const changedAt = cache ? liveTurnChangedAt(cache.raw, rows) : 0;
   // A started chats' card after the run is not a step: the run before it is still in flight.
   let latest = rows.length - 1;
   // ends: `latest` falls by one each pass, to 0 at most
   while (latest > 0 && rows[latest]!.kind === STARTED_SESSIONS) latest -= 1;
   let ended = -1;
   if (lineOnly || open) {
-    if (cache && cache.ended >= 0 && cache.length <= rows.length && cache.ended < changedAt) ended = cache.ended;
-    else {
-      const from = cache && changedAt > cache.length ? cache.length : changedAt;
-      for (let at = rows.length - 1; at >= from && ended < 0; at -= 1)
-        if (rows[at]!.kind === "turnSummary") ended = at;
-      if (ended < 0 && cache && cache.ended >= 0 && cache.ended < changedAt) ended = cache.ended;
-    }
+    // A new summary changes which earlier runs are folded. Reuse a summary only in the kept prefix.
+    const from = cache?.lineOnly || cache?.open ? changedAt : 0;
+    for (let at = rows.length - 1; at >= from && ended < 0; at -= 1) if (rows[at]!.kind === "turnSummary") ended = at;
+    if (ended < 0 && cache && cache.ended < from) ended = cache.ended;
   }
   // One pass that pushes, not a `flatMap`: a running turn of thousands of rows is shaped on every
   // record, and a one-row array per row was most of the pass's cost.
@@ -5353,7 +5337,9 @@ function codexRuns(
     cache.lineOnly === lineOnly &&
     cache.open === open &&
     cache.named === named &&
+    cache.ended === ended &&
     cache.length > 0 &&
+    latest >= cache.latest &&
     changedAt >= cache.length - 1;
   const from = append ? cache!.latest : 0;
   const out: AcpmuxRow[] = append ? cache!.out.slice(0, cache!.beforeLatest) : [];
@@ -5365,7 +5351,6 @@ function codexRuns(
     else for (const shaped of shape(row, index)) out.push(shaped);
   }
   if (cache) {
-    cache.raw = rows;
     cache.length = rows.length;
     cache.out = out;
     cache.latest = latest;
@@ -5795,7 +5780,6 @@ type LiveTurnCache = {
   kept: AcpmuxRow[];
   keptAt: number[];
   drawn: AcpmuxRow[];
-  shaped: readonly AcpmuxRow[];
   hasReadWork: boolean;
   worked: boolean;
   workedCount: number;
@@ -5803,8 +5787,6 @@ type LiveTurnCache = {
   summaryOrBackgroundCount: number;
   clockRowsLength?: number;
   clockLiveStart?: number;
-  clockTail?: AcpmuxRow;
-  clockTailKind?: AcpmuxRow["kind"];
   clockStart?: number;
   clockDurationMs?: number;
   clockAnswered?: boolean;
