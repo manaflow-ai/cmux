@@ -111,6 +111,9 @@ public actor StressCodexMac {
     /// `CMUX_MOBILE_STRESS_PAGE_MS=N`: a read of older records (one with a `beforeSeq`) is answered N ms
     /// late, as a Mac far away answers it. The chat's opening read is not.
     private let pageDelayMs = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_PAGE_MS"].flatMap(Int.init) ?? 0
+    /// `CMUX_MOBILE_STRESS_FIRST_PAGE_MS=N`: a read from the chat's start (an `afterSeq` and no `beforeSeq`:
+    /// the chat's first page, and the reads forward from it) is answered N ms late.
+    private let firstPageDelayMs = ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_FIRST_PAGE_MS"].flatMap(Int.init) ?? 0
     private var stream: Stream
     /// A set history is a fixed-seed run: the same ids, times and pauses each launch.
     private var fixed: Bool { history != nil }
@@ -235,8 +238,9 @@ public actor StressCodexMac {
             if Self.pageDelay > 0 { try? await Task.sleep(for: .milliseconds(Self.pageDelay)) }
             let page = self.page(sessionID, params)
             let result = JSONValue.object(["events": .array(page.events), "hasMore": .bool(page.hasMore)])
-            if pageDelayMs > 0, params["beforeSeq"]?.numberValue != nil {
-                let wait = pageDelayMs
+            let forward = params["afterSeq"]?.numberValue != nil && params["beforeSeq"]?.numberValue == nil
+            if (pageDelayMs > 0 && params["beforeSeq"]?.numberValue != nil) || (firstPageDelayMs > 0 && forward) {
+                let wait = forward ? firstPageDelayMs : pageDelayMs
                 Task { [weak self] in
                     try? await Task.sleep(for: .milliseconds(wait))
                     await self?.reply(id, result)

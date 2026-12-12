@@ -3013,7 +3013,13 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         // None kept, or the older pages read since reach into it: it is read against where they end now.
         firstPage = nil
         forwardFrom = nil
-        guard firstPageTask == nil, let end = earlierBefore, let hub, hub.isReady else { return }
+        if let running = firstPageTask {
+            // Asked again while it is read (a jump to the top holds for it): awaited here, the read and its
+            // mapping take this caller's priority instead of the open's low one.
+            Task(priority: .userInitiated) { await running.value }
+            return
+        }
+        guard let end = earlierBefore, let hub, hub.isReady else { return }
         let sessionID = sessionID
         let mapper = records
         let generation = generation

@@ -1186,10 +1186,29 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             && (store.source.readsFirstPage || !store.earlierOnMac)
     }
 
-    /// The chat's first page is read ahead once the chat has been open for a moment
-    /// (`AgentChatStore.readFirstPageAhead`), so a jump to the top has it.
+    /// The chat's first page is read ahead at the open (`AgentChatStore.readFirstPageAhead`, asked by the
+    /// store beside the newest page), so a jump to the top has it. Asked here once more when the list's
+    /// first rows are in: a store that opened before the route was chosen has not asked.
     private var firstPageAsked = false
-    static let firstPageDelay: Duration = .milliseconds(1500)
+
+    /// The chat's first turn is in the store but not in the list: it waits for its rows' heights
+    /// (`steadyCommit`), with nothing older on disk or on the Mac.
+    var firstTurnWaits: Bool {
+        steady != nil && source.pagesHistory && loaded && !store.hasEarlierHistory && steadyWaitingTurns > 0
+    }
+
+    /// Jump to top while the chat's first turns wait for their heights above the list (`firstTurnWaits`):
+    /// the list opens again from the chat's first turn, its first two screens measured now, as it does on
+    /// a first page off disk (`showOldest`), and `landed` is called when they are in. The turns after them
+    /// were in the list and have their heights, so they go in with them. Whether it started.
+    func openAtTop(_ landed: @escaping () -> Void) -> Bool {
+        guard firstTurnWaits, topJump == nil, !seekLands else { return false }
+        committedTurns = []
+        topJump = landed
+        ChatPerfSignal.count("chat.topOpens")
+        reload()
+        return true
+    }
 
     /// Whether the jump to top reads the first page ahead, asked once per open: this runs at every
     /// layout the list lands, and the answer reads the process environment and the defaults.
@@ -1205,10 +1224,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         if ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_NO_FIRST_PAGE_AHEAD"] == "1" { return }
         #endif
         firstPageAsked = true
-        Task(priority: .utility) { @MainActor [weak self] in
-            try? await Task.sleep(for: Self.firstPageDelay)
-            self?.store.readFirstPageAhead()
-        }
+        store.readFirstPageAhead()
     }
 
     // MARK: Edge spinners
