@@ -211,7 +211,7 @@ mod tests {
                         ..Default::default()
                     });
                 }
-                hub.set_status(&s, NotWaiting::Closed);
+                hub.set_status(&s, crate::hub::NotWaiting::Closed);
                 assert_eq!(s.status(), SessionStatus::Closed);
                 s
             }
