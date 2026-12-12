@@ -253,6 +253,75 @@ async fn a_pass_without_cloud_archives_and_colds_logs_and_deletes_nothing() {
     hub.shutdown_all().await;
 }
 
+#[test]
+fn unfinished_takes_count_only_takes_that_left_a_chat_warm() {
+    let log = [
+        json!({"id": "a", "at": 10, "bytesBefore": 0, "offloaded": false}),
+        json!({"id": "a", "at": 20, "bytesBefore": 0, "offloaded": false}),
+        json!({"id": "a", "at": 30, "bytesBefore": 500, "offloaded": false}),
+        json!({"id": "b", "at": 40, "bytesBefore": 0, "offloaded": true}),
+    ]
+    .iter()
+    .map(Value::to_string)
+    .chain(["not json".to_owned()])
+    .collect::<Vec<_>>()
+    .join("\n");
+    let takes = unfinished_takes(&log);
+    assert_eq!(takes.get("a"), Some(&vec![10, 20]));
+    assert!(!takes.contains_key("b"), "offloaded is finished");
+    // UNFINISHED_TAKES_MAX since the chat's last turn: given up; a turn after them starts over.
+    let three = vec![10, 20, 30];
+    assert!(lifecycle_gave_up(Some(&three), 5));
+    assert!(!lifecycle_gave_up(Some(&three), 15), "a turn after the first take");
+    assert!(!lifecycle_gave_up(Some(&vec![10, 20]), 0));
+    assert!(!lifecycle_gave_up(None, 0));
+}
+
+#[tokio::test]
+async fn a_chat_taken_the_cap_times_without_going_cold_is_left_until_its_next_turn() {
+    // A developer Mac, 2026-12-08..10: one chat taken 22 times, every 10 minutes, never cold.
+    // The log is the memory, so a fresh daemon reads the takes of the ones before it.
+    let root =
+        Root(std::env::temp_dir().join(format!("acpmux-lifecycle-{}", uuid::Uuid::now_v7())));
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Local;
+    let now = now_ms();
+    {
+        let store = crate::store::open(&cfg.store, &root.0).unwrap();
+        stored_chat(&*store, "stuck", now - 48 * HOUR, "closed");
+        stored_chat(&*store, "turned", now - 2 * HOUR, "closed");
+        store.flush().unwrap();
+    }
+    let log = root.0.join(LOG);
+    let mut lines = String::new();
+    for n in 0..UNFINISHED_TAKES_MAX as u64 {
+        // Both taken the cap times; "turned" ran a turn after them (ended 2 h ago).
+        for id in ["stuck", "turned"] {
+            let at = now - 10 * HOUR + n * HOUR;
+            lines.push_str(
+                &json!({"id": id, "name": id, "reason": "closed", "bytesBefore": 0,
+                "bytesAfter": 0, "offloaded": false, "at": at})
+                .to_string(),
+            );
+            lines.push('\n');
+        }
+    }
+    std::fs::write(&log, lines).unwrap();
+    let hub = Hub::new(cfg.clone(), crate::store::open(&cfg.store, &root.0).unwrap());
+    let report = tokio::task::spawn_blocking({
+        let hub = hub.clone();
+        let log = log.clone();
+        move || hub.lifecycle_pass(IDLE, false, Some(&log))
+    })
+    .await
+    .unwrap();
+    assert_eq!(report["skipped"]["gave up"], 1, "{report}");
+    assert_eq!(report["archived"], 1, "{report}");
+    assert!(tag(&hub.resolve("stuck").unwrap(), ARCHIVED).is_none(), "left as it was");
+    assert!(tag(&hub.resolve("turned").unwrap(), ARCHIVED).is_some(), "a turn since: taken");
+    hub.shutdown_all().await;
+}
+
 const ARCHIVED: &str = super::super::inactive_archive::ARCHIVED_TAG;
 const ARCHIVED_BY: &str = super::super::inactive_archive::ARCHIVED_BY_TAG;
 
