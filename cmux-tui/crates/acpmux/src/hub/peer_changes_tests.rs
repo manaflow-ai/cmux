@@ -54,7 +54,11 @@ fn round(peers: &[Arc<Peer>], turn: usize) -> Vec<(String, u64, PeerNotice)> {
                 (
                     p.name.clone(),
                     p.generation,
-                    PeerNotice::SessionChanged { session, kind: "status".into(), seq: 0 },
+                    PeerNotice::SessionChanged {
+                        session: std::sync::Arc::new(session),
+                        kind: "status".into(),
+                        seq: 0,
+                    },
                 )
             })
         })
@@ -109,7 +113,7 @@ fn a_purge_or_a_closed_row_is_not_part_of_a_run() {
     let (hub, peers) = linked();
     let peer = &peers[0];
     let purge = PeerNotice::SessionChanged {
-        session: json!({"sessionId": "s1"}),
+        session: std::sync::Arc::new(json!({"sessionId": "s1"})),
         kind: "purged".into(),
         seq: 0,
     };
@@ -119,11 +123,23 @@ fn a_purge_or_a_closed_row_is_not_part_of_a_run() {
     hub.apply_peer_notice(
         &peer.name,
         peer.generation,
-        PeerNotice::SessionChanged { session: closed, kind: "status".into(), seq: 0 },
+        PeerNotice::SessionChanged {
+            session: std::sync::Arc::new(closed),
+            kind: "status".into(),
+            seq: 0,
+        },
     );
-    let again = PeerNotice::SessionChanged { session: row(2, 6), kind: "status".into(), seq: 0 };
+    let again = PeerNotice::SessionChanged {
+        session: std::sync::Arc::new(row(2, 6)),
+        kind: "status".into(),
+        seq: 0,
+    };
     assert!(hub.batchable_change(&peer.name, &again).is_none(), "a closed row's change");
-    let live = PeerNotice::SessionChanged { session: row(3, 6), kind: "status".into(), seq: 0 };
+    let live = PeerNotice::SessionChanged {
+        session: std::sync::Arc::new(row(3, 6)),
+        kind: "status".into(),
+        seq: 0,
+    };
     assert_eq!(hub.batchable_change(&peer.name, &live), Some("s3"));
 }
 
@@ -134,12 +150,20 @@ fn a_run_skips_a_peer_instance_that_is_gone() {
         (
             peers[0].name.clone(),
             peers[0].generation + 1,
-            PeerNotice::SessionChanged { session: row(1, 9), kind: "status".into(), seq: 0 },
+            PeerNotice::SessionChanged {
+                session: std::sync::Arc::new(row(1, 9)),
+                kind: "status".into(),
+                seq: 0,
+            },
         ),
         (
             peers[1].name.clone(),
             peers[1].generation,
-            PeerNotice::SessionChanged { session: row(1, 9), kind: "status".into(), seq: 0 },
+            PeerNotice::SessionChanged {
+                session: std::sync::Arc::new(row(1, 9)),
+                kind: "status".into(),
+                seq: 0,
+            },
         ),
     ];
     let applied = hub.apply_session_changes(notices);
@@ -151,7 +175,7 @@ fn a_run_skips_a_peer_instance_that_is_gone() {
 }
 
 fn changed(session: Value, kind: &str, seq: u64) -> PeerNotice {
-    PeerNotice::SessionChanged { session, kind: kind.into(), seq }
+    PeerNotice::SessionChanged { session: std::sync::Arc::new(session), kind: kind.into(), seq }
 }
 
 /// A turn's changes of one session as they come in a round: whole rows, the last the turn's end.
