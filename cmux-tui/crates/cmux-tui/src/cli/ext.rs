@@ -152,7 +152,11 @@ cmux ext: make a cmux extension and watch it change as you work.
                                and consent text, from the running cmux (--json adds the types)
 
 ext dev options: --build CMD (run instead of the packer), --build-timeout SECS (default 120),
-  --remove-on-exit, --no-install.
+  --remove-on-exit, --no-install, --keep, --install. Run by an agent (ACPMUX_SESSION_ID,
+  CLAUDECODE, CODEX_THREAD_ID, ...), ext dev loads a preview only and removes its copy on exit,
+  so nothing stays in the person's cmux. An agent installs on purpose with --install: the same
+  install card a person gets, and the copy stays. Use it when the person asked to see or use the
+  extension, or when the work is the extension itself. --keep keeps a preview without installing.
 Docs: docs/cmux-next/extensions/dev-loop.md";
 
 /// `ext dev`'s options.
@@ -284,6 +288,10 @@ pub(super) fn parse(words: &[String]) -> Result<Request, String> {
             Ok(Request::New { name, kind, dir, repo })
         }
         "dev" => {
+            // What the words asked for, so an agent's defaults
+            // (`dev::agent_defaults`) never override an explicit flag.
+            let mut said_keep = false;
+            let mut said_install = false;
             let mut options = DevOptions {
                 dir: PathBuf::from("."),
                 once: false,
@@ -300,9 +308,16 @@ pub(super) fn parse(words: &[String]) -> Result<Request, String> {
             while let Some(word) = words.next() {
                 match word.as_str() {
                     "--once" => options.once = true,
-                    "--keep" => options.remove_on_exit = false,
+                    "--keep" => {
+                        options.remove_on_exit = false;
+                        said_keep = true;
+                    }
                     "--remove-on-exit" => options.remove_on_exit = true,
                     "--no-install" => options.install = false,
+                    "--install" => {
+                        options.install = true;
+                        said_install = true;
+                    }
                     "--headless" => options.headless = true,
                     "--build" => {
                         options.build = Some(
@@ -332,6 +347,7 @@ pub(super) fn parse(words: &[String]) -> Result<Request, String> {
                     "--headless goes with --once: cmux ext dev --once --headless --json",
                 ));
             }
+            dev::agent_defaults(&mut options, said_keep, said_install, dev::agent_caller());
             Ok(Request::Dev(options))
         }
         "add" => {
@@ -373,7 +389,7 @@ pub(super) fn parse(words: &[String]) -> Result<Request, String> {
                     },
                     "--record" => record = true,
                     "--no-reload" => no_reload = true,
-                    "--once" | "--keep" | "--remove-on-exit" | "--no-install" => {
+                    "--once" | "--keep" | "--remove-on-exit" | "--no-install" | "--install" => {
                         return Err(usage(&format!(
                             "{word}: ext shot reloads once and installs nothing"
                         )));
@@ -704,7 +720,9 @@ fn run(global: &GlobalArgs, request: Request, json_out: bool, globals: Vec<Strin
             });
             shot::run(global, &options, &globals, json_out)
         }
-        Request::List | Request::Remove { .. } => list_or_remove(global, request, json_out),
+        Request::List | Request::Remove { .. } => {
+            list_or_remove(global, request, json_out, &globals)
+        }
         Request::Reload { app } => reload(global, app.as_deref(), json_out),
         Request::Capabilities { op } => capabilities(global, op.as_deref(), json_out),
         Request::Remix(mut options) => {
@@ -1187,7 +1205,33 @@ copy-paste prompts for common goals: cmux customize prompts\n",
 
 /// `ext list` (the `local/` apps the daemon loads) and `ext remove ID` (drops
 /// the folder `ext dev` made for it; the daemon's reload removes the app).
-fn list_or_remove(global: &GlobalArgs, request: Request, json_out: bool) -> i32 {
+/// `ext remove` of an app cmux records as installed: its folder is gone, and
+/// the installed record goes through `cmux apps remove` (the person's consent
+/// card), so `ext list` and the sidebar stop showing an app with no folder.
+fn drop_installed_record(app: &str, globals: &[String]) -> i32 {
+    let Ok(exe) = std::env::current_exe() else {
+        eprintln!("cmux: cannot find this cmux to run `cmux apps remove {app}`; run it yourself");
+        return 1;
+    };
+    let mut argv = globals.to_vec();
+    argv.extend(["apps".to_owned(), "remove".to_owned(), app.to_owned()]);
+    println!("{app} is still installed in cmux: asking you to remove it (a card in cmux)");
+    match std::process::Command::new(exe).args(argv).stdin(std::process::Stdio::null()).status() {
+        Ok(status) if status.success() => exit::OK,
+        Ok(status) => status.code().unwrap_or(1),
+        Err(error) => {
+            eprintln!("cmux: cannot run `cmux apps remove {app}`: {error}");
+            1
+        }
+    }
+}
+
+fn list_or_remove(
+    global: &GlobalArgs,
+    request: Request,
+    json_out: bool,
+    globals: &[String],
+) -> i32 {
     let (sender, wakes) = channel();
     let mut daemon = match daemon::Daemon::connect(global, sender, wakes) {
         Ok(daemon) => daemon,
@@ -1222,8 +1266,15 @@ fn list_or_remove(global: &GlobalArgs, request: Request, json_out: bool) -> i32 
             match dev::remove_made_folder(&folder) {
                 Ok(true) => {
                     println!("removed {app} (its copy in {} is deleted)", folder.display());
+                    if dev::installed_in(&data, &app) {
+                        return drop_installed_record(&app, globals);
+                    }
                     exit::OK
                 }
+                // The folder is already gone (an older `ext remove` deleted
+                // only the folder) but cmux still records it installed: drop
+                // the record, so `ext list` and the sidebar stop showing it.
+                Ok(false) if dev::installed_in(&data, &app) => drop_installed_record(&app, globals),
                 Ok(false) => {
                     eprintln!(
                         "cmux: `cmux ext dev` did not load {app}; other apps: `cmux apps remove {app}`"

@@ -55,6 +55,15 @@ cmux ext dev --once --json
 Fix what `errors` names and run it again. When `installed` is false, `next` says how the person
 installs it; the load check runs as a preview meanwhile.
 
+When an agent runs `cmux ext dev` (its harness sets `ACPMUX_SESSION_ID`, `CLAUDECODE`,
+`CODEX_THREAD_ID`, ...), the watch loop loads a preview only. It shows no install card and removes
+its copy on exit, so nothing stays in the person's cmux. The loop ends with
+`previewed only; pass --install to keep it in this app`.
+
+To install on purpose, pass `--install`: the person gets the same install card as from their own
+shell, and the copy stays. Do this when the person asked to see or use the extension, or when the
+work is the extension itself. `--keep` keeps the copy as a preview without installing it.
+
 ## See what it rendered
 
 `cmux ext shot` reloads once, as `ext dev --once` does, and then shows what the view rendered in
